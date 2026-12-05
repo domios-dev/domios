@@ -18,6 +18,11 @@
         "limitsSource": {
           "kind": "quota",
           "reader": "statusline-quota"
+        },
+        "limitMessage": {
+          "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+          "suffix": ".",
+          "reset": "duration"
         }
       },
       "deepseek-harness": {
@@ -135,13 +140,6 @@
         "limitsSource": {
           "kind": "account",
           "provider": "codex"
-        }
-      },
-      "gemini": {
-        "fullAccessMode": "yolo",
-        "limitsSource": {
-          "kind": "quota",
-          "reader": "gemini-code-assist"
         }
       }
     },
@@ -284,6 +282,7 @@
     "resume-refused-with-mcp.json",
     "session-models-only.json",
     "prompt-images.json",
+    "prompt-images-path-link.json",
     "prompt-images-refused.json",
     "prompt-images-undeclared.json",
     "prompt-image-bytes-missing.json",

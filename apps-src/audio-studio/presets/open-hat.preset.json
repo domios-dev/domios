@@ -1,0 +1,21 @@
+{
+  "name": "Open hat",
+  "engine": "subtractive",
+  "tags": ["drum", "hat", "open-hat", "default"],
+  "notes": "Shimmering highpassed noise hi-hat with extended sizzle decay.",
+  "params": {
+    "amp.gain": -2,
+    "amp.env": { "a": 0.001, "d": 0.3, "s": 0.0, "r": 0.1, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "osc1.level": 0,
+    "osc2.level": 0,
+    "sub.level": 0,
+    "noise.level": 1.0,
+    "noise.color": "white",
+    "noise.band": { "lo": 5200, "hi": 16000 },
+    "noise.env": { "a": 0.001, "d": 0.28, "s": 0.0, "r": 0.09, "curve": "exp" },
+    "filter.type": "highpass",
+    "filter.cutoff": 5500,
+    "filter.q": 1.4
+  }
+}

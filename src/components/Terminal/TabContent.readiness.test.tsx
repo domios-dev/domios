@@ -11,6 +11,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { TabContent } from "./TabContent";
 import { TerminalTab } from "./TerminalTab";
+import { FIRST_RUN_GA_TAB_MARKER } from "../AgentPicker/constants";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { __setChatSendRepositoryForTest, readChatSends } from "./chatSendStore";
@@ -188,7 +189,7 @@ it("keeps one held bubble and offers Restart after the provider returns to its s
       agent_type: null, agent_session_id: null, session_binding_nonce: "shell-nonce",
       exited_chat_recipient: { provider_id: "body-ready-fixture", nonce: "own-nonce", session_id: "own-session" },
       prior_session_binding_nonces: [{ nonce: "own-nonce", session_id: "own-session" }] });
-    const exited = fixture.host.querySelector('[role="status"][aria-label="Agent exited"]')!;
+    const exited = fixture.host.querySelector('[data-testid="chat-agent-exited"]')!;
     expect(exited).not.toBeNull();
     expect(fixture.host.querySelector('[role="progressbar"]')).toBeNull();
     const editor = enabledComposer(fixture.host)!;
@@ -203,7 +204,7 @@ it("keeps one held bubble and offers Restart after the provider returns to its s
     expect(editor.value).toBe("");
     expect(readChatSends(fixture.tabId).filter(message => message.content === text).map(message => message.status?.state)).toEqual(["held"]);
     expect([...fixture.host.querySelectorAll("[data-chat-window-row]")].filter(row => row.textContent?.includes(text))).toHaveLength(1);
-    await act(async () => exited.querySelector("button")!.click());
+    await act(async () => exited.querySelector<HTMLButtonElement>('button[aria-label="Restart the agent"]')!.click());
     await fixture.patch({ boot_stage: "pty_starting", agent_booting: true, session_binding_nonce: "new-nonce", agent_type: "body-ready-fixture" });
     expect(fixture.commands.filter(command => command === "restart_agent_tab")).toHaveLength(1);
     expect(fixture.commands.filter(command => command === "chat_send_text")).toHaveLength(1);
@@ -314,4 +315,13 @@ it("never renders PTY readiness alerts or Terminal starting on a chat_backend ta
     __setListenForTest(null);
     clearTranscriptWindows();
   }
+});
+
+it("shows a remote peer's unchosen General as unfinished setup rather than a terminal", async () => {
+  const fixture = await mount(false, true);
+  try {
+    await fixture.patch({ description: FIRST_RUN_GA_TAB_MARKER, remote_peer_id: "peer", remote_peer_name: "Box", pty_id: null, agent_type: null, frozen: false });
+    expect(fixture.host.querySelector('[data-testid="remote-setup-pending"]')?.textContent).toContain("Box");
+    expect(fixture.host.querySelector('[data-testid="terminal-tab"]')).toBeNull();
+  } finally { await fixture.dispose(); }
 });

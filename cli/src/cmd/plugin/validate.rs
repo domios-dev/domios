@@ -31,6 +31,8 @@ const AGENT_PROVIDER_EXPORTS: &[(&str, &str)] = &[
     ("extractSessionName", "none"),
     ("parsePrompt", "universal permission-prompt parser"),
     ("buildPromptResponse", "arrow-down + enter"),
+    ("promptTextEntry", "none — typed answers stay in the terminal"),
+    ("textPromptResponse", "none — typed answers stay in the terminal"),
     (
         "directoryTrustPromptResponse",
         "none — directory-trust dialogs stay with the user",

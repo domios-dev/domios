@@ -4,8 +4,8 @@ import type { ExecConversationStep } from "./ExecConversationStep";
 export type ExecOpts = { bin: string, args: Array<string>, env: { [key in string]: string }, stdin: string | null,
 /**
  * Spawn a long-lived process detached: don't wait for exit, return
- * `{code:0, pid}` immediately. Lets a plugin own a daemon (e.g. a transcribe
- * server) without blocking the VM. The plugin stops it itself (e.g. `pkill`).
+ * `{code:0, pid}` immediately. Owned by the host in its own process group
+ * or Job Object until `execClose`, plugin reload/disable/unload, or shutdown.
  */
 detach: boolean,
 /**

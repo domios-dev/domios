@@ -106,3 +106,12 @@ async fn legacy_wake_refusal_waits_for_new_readiness_evidence() {
     assert!(dials.has_changed().unwrap());
     assert_eq!(dials.borrow_and_update().attempt, ready);
 }
+
+#[test]
+fn claim_start_succeeds_once_without_preregistered_extension_slot() {
+    let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(
+        codeterm_service_core::multiplexer::state::MultiplexerState::new().0,
+    );
+    assert!(claim_start(&fixture.service));
+    assert!(!claim_start(&fixture.service));
+}

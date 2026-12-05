@@ -10,6 +10,9 @@ use codeterm_plugin::agent_runtime::*;
 use serde_json::Value;
 use std::sync::Arc;
 
+mod image_input;
+use image_input::prepare_image_input;
+
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
 
 /// The provider failed the turn before any frame reached the runtime, so holding the send would only repeat it.
@@ -261,44 +264,19 @@ fn bound_turn_input(
     runtime_input(classified)
 }
 
-fn prepare_image_input(
-    mut input: TurnInput,
-    local_paths: bool,
-) -> Result<TurnInput, RuntimeFailure> {
-    use base64::Engine;
-    let mut remaining = if local_paths {
-        crate::attachments::CHAT_UPLOAD_CACHE_BYTES
-    } else {
-        MAX_RUNTIME_VALUE_BYTES as u64
-    };
-    for attachment in &mut input.attachments {
-        let is_media = attachment.mime_type.starts_with("image/")
-            || attachment.mime_type.starts_with("audio/");
-        if attachment.data.is_some() || !is_media {
-            continue;
-        }
-        let label = if attachment.mime_type.starts_with("audio/") {
-            "Audio"
-        } else {
-            "Image"
-        };
-        let path = attachment.path.as_deref().ok_or_else(|| {
-            RuntimeFailure::Refused(format!("{label} attachment path is unavailable"))
-        })?;
-        let path = std::path::Path::new(path);
-        let fail = |reason| RuntimeFailure::Refused(format!("{label} was not sent: {reason}"));
-        if local_paths {
-            let size = crate::attachments::validate_complete_file(path, remaining).map_err(fail)?;
-            remaining = remaining.saturating_sub(size);
-        } else {
-            let bytes = crate::attachments::read_complete_file(path, remaining).map_err(fail)?;
-            remaining = remaining.saturating_sub(bytes.len() as u64);
-            attachment.data = Some(base64::prelude::BASE64_STANDARD.encode(bytes));
-        }
+fn submit_operation(
+    context: &RuntimeContext,
+    thread: &str,
+    send_id: &str,
+    input: TurnInput,
+) -> RuntimeOperation {
+    RuntimeOperation::SubmitTurn {
+        thread_id: thread.into(),
+        active_turn_id: context.active_turn_id.clone(),
+        send_id: send_id.into(),
+        input,
+        settings: context.settings.clone(),
     }
-    validate_runtime_size(&input, MAX_RUNTIME_VALUE_BYTES)
-        .map_err(|_| RuntimeFailure::Refused("Images are too large for this agent's inline input limit. Send fewer or smaller images.".into()))?;
-    Ok(input)
 }
 
 pub(crate) async fn submit_loaded(
@@ -360,14 +338,32 @@ pub(crate) async fn submit_loaded(
             .as_ref()
             .and_then(|adapter| adapter.agent_runtime())
             .is_some_and(|capability| capability.local_image_paths);
-        crate::async_runtime::spawn_blocking(move || prepare_image_input(input, local_paths))
-            .await
-            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
-            .and_then(|result| result)
-            .map_err(|reason| DeliveryError::TabBusyRefused {
-                tab: tab.into(),
-                detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
-            })?
+        let svc_clone = svc.clone();
+        let tab_id = tab.to_string();
+        let submit_context = context.clone();
+        let thread = thread.clone();
+        let send_id = pending.send_id.clone();
+        crate::async_runtime::spawn_blocking(move || {
+            let pad_inbox = svc_clone
+                .ensure_agent_pad(&tab_id)
+                .ok()
+                .and_then(|pad| pad.inbox_directory().ok());
+            prepare_image_input(
+                input,
+                local_paths,
+                submit_context,
+                &thread,
+                &send_id,
+                pad_inbox.as_deref(),
+            )
+        })
+        .await
+        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
+        .and_then(|result| result)
+        .map_err(|reason| DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
+        })?
     };
     engine::validate_binding(svc, &session).map_err(|error| before_write(tab, error))?;
     super::capture::validate_if_present(svc, tab, send_id)
@@ -417,13 +413,7 @@ pub(crate) async fn submit_loaded(
     });
     let before_completion = session.completions.lock().sequence();
     let submitted_turn = context.active_turn_id.clone();
-    let operation = RuntimeOperation::SubmitTurn {
-        thread_id: thread.clone(),
-        active_turn_id: context.active_turn_id.clone(),
-        send_id: pending.send_id.clone(),
-        input,
-        settings: context.settings.clone(),
-    };
+    let operation = submit_operation(&context, &thread, &pending.send_id, input);
     let starts = svc.runtime_turn_starts(tab, &context.binding_nonce, context.epoch);
     let before_start = starts.sequence();
     let (result, handed_off) = engine::run_submit(svc, session, process, operation).await;

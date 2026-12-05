@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AppWindow,
   BookOpen,
   Bot,
   Brain,
@@ -11,6 +12,7 @@ import {
   MessageCircle,
   Smartphone,
   Sparkles,
+  Users,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -25,9 +27,11 @@ const SECTION_ICONS: Record<HelpSectionId, LucideIcon> = {
   overview: BookOpen,
   workspaces: Layers,
   agents: Bot,
+  teams: Users,
   plans: GitBranch,
   curator: Lightbulb,
   blueprints: Workflow,
+  apps: AppWindow,
   memory: Brain,
   "supporter-agent": Sparkles,
   mesh: Network,

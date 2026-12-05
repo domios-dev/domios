@@ -1,0 +1,62 @@
+{
+  "kind": "voice",
+  "title": "Voice",
+  "builtIn": true,
+  "params": [
+    { "path": "amp.gain", "type": "number", "min": -60, "max": 12, "unit": "dB", "default": -6, "key": true, "doc": "Output gain" },
+    { "path": "amp.env", "type": "envelope", "default": { "a": 0.008, "d": 0.12, "s": 0.85, "r": 0.14, "curve": "exp" }, "key": true, "doc": "Amplitude envelope" },
+    { "path": "amp.velocity", "type": "number", "min": 0, "max": 1, "default": 0.8, "doc": "Velocity sensitivity" },
+    { "path": "pitch.tune", "type": "number", "min": -1200, "max": 1200, "unit": "c", "default": 0, "doc": "Fine tuning in cents" },
+    { "path": "pitch.glide", "type": "number", "min": 0, "max": 2, "unit": "s", "default": 0, "doc": "Portamento glide time" },
+    { "path": "voices", "type": "integer", "min": 1, "max": 32, "default": 8, "doc": "Maximum polyphony" },
+    { "path": "formantShift", "type": "number", "min": -12, "max": 12, "unit": "st", "default": 0, "key": true, "doc": "Formant frequency shift in semitones (-12 deep robot .. +12 bright)" },
+    { "path": "buzz", "type": "number", "min": 0, "max": 1, "default": 0.75, "key": true, "doc": "Carrier waveform brightness and harmonic buzz" },
+    { "path": "talkbox", "type": "number", "min": 0, "max": 1, "default": 0.85, "key": true, "doc": "Mouth-resonance formant prominence" },
+    { "path": "glideMs", "type": "number", "min": 0, "max": 300, "unit": "ms", "default": 28, "key": true, "doc": "Formant transition glide time in milliseconds" },
+    { "path": "consonant", "type": "number", "min": 0, "max": 1, "default": 0.45, "key": true, "doc": "Consonant frication and plosive noise amount" },
+    { "path": "vibrato", "type": "number", "min": 0, "max": 1, "default": 0.15, "key": true, "doc": "Pitch vibrato depth" },
+    { "path": "carrier", "type": "enum", "values": ["saw", "pulse", "blend"], "default": "blend", "key": true, "doc": "Carrier oscillator waveform" },
+    { "path": "filter.type", "type": "enum", "values": ["off", "lowpass", "highpass", "bandpass", "notch"], "default": "off", "doc": "Post-formant filter mode" },
+    { "path": "filter.cutoff", "type": "number", "min": 20, "max": 20000, "unit": "Hz", "default": 20000, "doc": "Post-formant filter cutoff frequency" },
+    { "path": "filter.q", "type": "number", "min": 0.1, "max": 20, "default": 0.7, "doc": "Post-formant filter resonance Q" },
+    { "path": "filter.env", "type": "envelope", "default": { "a": 0, "d": 0, "s": 1, "r": 0, "curve": "exp" }, "doc": "Post-formant filter envelope" },
+    { "path": "filter.env_amount", "type": "number", "min": -96, "max": 96, "unit": "st", "default": 0, "doc": "Filter envelope depth in semitones" },
+    { "path": "filter.keytrack", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Filter cutoff keyboard tracking" },
+    { "path": "noise.level", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Extra breath noise mix level" },
+    { "path": "noise.color", "type": "enum", "values": ["white", "pink", "brown"], "default": "white", "doc": "Noise spectral color" },
+    { "path": "noise.band", "type": "range", "min": 20, "max": 20000, "unit": "Hz", "default": { "lo": 20, "hi": 20000 }, "doc": "Noise passband frequency range" },
+    { "path": "noise.env", "type": "envelope", "default": { "a": 0.008, "d": 0.12, "s": 0.85, "r": 0.14, "curve": "exp" }, "doc": "Noise amplitude envelope (follows amp.env by default)" },
+    { "path": "lfo.target", "type": "enum", "values": ["off", "pitch", "cutoff", "amp"], "default": "off", "doc": "LFO modulation target" },
+    { "path": "lfo.rate", "type": "number", "min": 0.01, "max": 40, "unit": "Hz", "default": 5, "doc": "LFO rate" },
+    { "path": "lfo.depth", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "LFO modulation depth" }
+  ],
+  "graph": {
+    "nodes": [
+      { "id": "lfo1", "type": "lfo", "params": { "target": "lfo.target", "rate": "lfo.rate", "depth": "lfo.depth" } },
+      { "id": "ampEnv", "type": "env.adsr", "params": { "env": "amp.env" } },
+      { "id": "filtEnv", "type": "env.adsr", "params": { "env": "filter.env" } },
+      { "id": "noiseEnv", "type": "env.adsr", "params": { "env": "noise.env" } },
+      {
+        "id": "vox",
+        "type": "voice.formant",
+        "params": {
+          "carrier": "carrier",
+          "formantShift": "formantShift",
+          "buzz": "buzz",
+          "talkbox": "talkbox",
+          "glideMs": "glideMs",
+          "consonant": "consonant",
+          "vibrato": "vibrato",
+          "tune": "pitch.tune"
+        },
+        "inputs": { "pitchMod": "lfo1:pitch" }
+      },
+      { "id": "nse", "type": "noise", "params": { "level": "noise.level", "color": "noise.color", "band": "noise.band" }, "inputs": { "env": "noiseEnv" } },
+      { "id": "srcMix", "type": "mix", "inputs": { "in": ["vox", "nse"] } },
+      { "id": "flt", "type": "filter.svf", "params": { "type": "filter.type", "cutoff": "filter.cutoff", "q": "filter.q", "envAmount": "filter.env_amount", "keytrack": "filter.keytrack" }, "inputs": { "in": "srcMix", "env": "filtEnv", "lfo": "lfo1:cutoff" } },
+      { "id": "out", "type": "vca", "params": { "gain": "amp.gain", "velocity": "amp.velocity" }, "inputs": { "in": "flt", "env": "ampEnv", "lfo": "lfo1:amp" } }
+    ],
+    "output": "out",
+    "doneWhen": ["ampEnv"]
+  }
+}

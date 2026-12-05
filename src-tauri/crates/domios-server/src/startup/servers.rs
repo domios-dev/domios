@@ -381,10 +381,10 @@ pub(crate) fn start_servers(
     }
 
     drop(phase);
-    let secrets = service_state.secrets.clone();
+    let svc_for_secrets = service_state.clone();
     codeterm_service_core::async_runtime::spawn(async move {
         let init_started = std::time::Instant::now();
-        let store = secrets.read().await.clone();
+        let store = svc_for_secrets.secrets.read().await.clone();
         if let Err(error) = store.init().await {
             log::warn!("[secrets] init failed: {error}");
         } else {
@@ -392,6 +392,10 @@ pub(crate) fn start_servers(
                 "[secrets] init done in {}ms",
                 init_started.elapsed().as_millis()
             );
+            codeterm_service_core::startup::migrate_telegram_token_after_backend_init(
+                &svc_for_secrets,
+            )
+            .await;
         }
     });
 
@@ -545,6 +549,8 @@ pub(crate) fn start_servers(
     let integrations = states.config.lock().integrations.clone();
     if integrations.telegram_enabled {
         codeterm_service_core::startup::spawn_telegram_bridge(service_state.clone());
+    } else {
+        codeterm_service_core::startup::spawn_telegram_token_migration(service_state.clone());
     }
     let _ = general_ready.send(());
     let _ = restore_ready.send(());

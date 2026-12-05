@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('Stable checkout relocation is restricted to GitHub Actions');
 if (process.platform === 'win32') throw new Error('Windows uses the gateway X: mapping');
 
 const workspace = path.resolve(process.env.GITHUB_WORKSPACE);
-const base = process.platform === 'darwin' ? '/private/tmp/domios-ci' : '/tmp/domios-ci';
+const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Caches', 'domios-ci') : '/tmp/domios-ci';
 const checkout = path.join(base, 'checkout');
 const receipt = path.join(base, 'owner.json');
 const identity = {

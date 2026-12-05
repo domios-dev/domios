@@ -8,19 +8,28 @@ fn win32_ctrl_keys_preserve_virtual_key_and_ascii_base_character() {
         for prefix in ["ctrl-", "control-", "c-"] {
             let key = format!("{prefix}{}", char::from(letter));
             assert_eq!(
-                encode_action_key(&key, true, true).unwrap(),
+                encode(&key, true, true).unwrap(),
                 format!("\x1b[{vk};0;{unicode};1;8;1_\x1b[{vk};0;{unicode};0;8;1_").into_bytes()
+            );
+            let control = letter - b'a' + 1;
+            assert_eq!(
+                encode_action_key(&key, true, true, KeyReader::Program).unwrap(),
+                format!("\x1b[{vk};0;{control};1;8;1_\x1b[{vk};0;{control};0;8;1_").into_bytes()
             );
         }
     }
     assert_eq!(
-        encode_action_key("CTRL_C", true, true).unwrap(),
+        encode("CTRL_C", true, true).unwrap(),
         b"\x1b[67;0;99;1;8;1_\x1b[67;0;99;0;8;1_"
     );
     assert_eq!(
-        encode_action_key("ctrl-[", true, true).unwrap(),
+        encode("ctrl-[", true, true).unwrap(),
         b"\x1b[219;0;91;1;8;1_\x1b[219;0;91;0;8;1_"
     );
+}
+
+fn encode(key: &str, windows: bool, win32: bool) -> Option<Vec<u8>> {
+    encode_action_key(key, windows, win32, KeyReader::LineEditor)
 }
 
 #[test]
@@ -41,19 +50,13 @@ fn win32_navigation_and_escape_have_explicit_virtual_keys() {
         ("enter", 13, 13, 0),
     ] {
         assert_eq!(
-            encode_action_key(key, true, true).unwrap(),
+            encode(key, true, true).unwrap(),
             format!("\x1b[{vk};0;{unicode};1;{modifiers};1_\x1b[{vk};0;{unicode};0;{modifiers};1_")
                 .into_bytes()
         );
     }
-    assert_ne!(
-        encode_action_key("ctrl-i", true, true),
-        encode_action_key("tab", true, true)
-    );
-    assert_ne!(
-        encode_action_key("ctrl-m", true, true),
-        encode_action_key("enter", true, true)
-    );
+    assert_ne!(encode("ctrl-i", true, true), encode("tab", true, true));
+    assert_ne!(encode("ctrl-m", true, true), encode("enter", true, true));
 }
 
 #[test]
@@ -62,16 +65,13 @@ fn unix_and_unnegotiated_windows_keep_original_bytes() {
         "ctrl-c", "ctrl-i", "ctrl-m", "esc", "up", "delete", "A", "с", "✓", "space", "unknown",
     ] {
         for (windows, win32) in [(false, false), (false, true), (true, false)] {
-            assert_eq!(
-                encode_action_key(key, windows, win32),
-                action_key_bytes(key)
-            );
+            assert_eq!(encode(key, windows, win32), action_key_bytes(key));
         }
     }
     for key in ["A", "с", "✓", "space"] {
-        assert_eq!(encode_action_key(key, true, true), action_key_bytes(key));
+        assert_eq!(encode(key, true, true), action_key_bytes(key));
     }
-    assert_eq!(encode_action_key("unknown", true, true), None);
+    assert_eq!(encode("unknown", true, true), None);
 }
 
 #[test]

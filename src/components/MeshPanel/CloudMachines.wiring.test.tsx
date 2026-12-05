@@ -1,7 +1,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CloudApiError } from "../../lib/cloudMachines/client";
+import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 import type { CloudReceipt, CloudUsagePayload } from "../../lib/cloudMachines/types";
 import { recordProductEvent } from "../../lib/productAnalytics";
 import { CloudTopUpDialog } from "../billing/CloudTopUpDialog";
@@ -54,7 +55,11 @@ const MACHINE: CloudReceipt = {
 };
 
 const hosts: HTMLDivElement[] = [];
+beforeEach(() => {
+  __setCloudMachinesUiEnabledForTest(true);
+});
 afterEach(() => {
+  __setCloudMachinesUiEnabledForTest(null);
   while (hosts.length) hosts.pop()!.remove();
   vi.mocked(recordProductEvent).mockClear();
 });

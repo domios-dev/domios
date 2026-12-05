@@ -8,7 +8,10 @@ import { ChangeFileView } from "../components/Terminal/tabPanel/ChangeFileView";
 import { DocumentDetail } from "../components/Terminal/tabPanel/DocumentDetail";
 import { configureLocalPreviews, previewFailureMessage } from "./configureLocalPreviews";
 import { invoke, IS_WEB, __setListenForTest } from "./bridge";
-import { clearRelayTarget, selfHost, setRelayTarget, setTokenFor } from "./webApi";
+import { clearRelayTarget, leaseMedia, selfHost, setRelayTarget, setTokenFor } from "./webApi";
+import { clearMediaLeaseCache, configureMediaLeaseLoader } from "../../packages/chat-ui/src/blocks/mediaLease";
+import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
+import { parseDsBlocks, localArtifactFromBlock, parseDsCanvasFile } from "@codeterm/chat-core";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -60,6 +63,9 @@ afterEach(async () => {
   configureHtmlFileLoader(null);
   configureLocalArtifactLoader(null);
   configureLocalArtifactOpener(null);
+  configureMediaLeaseLoader(null);
+  configureMediaInspector(null);
+  clearMediaLeaseCache();
   localStorage.clear();
 });
 
@@ -77,7 +83,8 @@ it("renders image, document and page embeds through invoke and authenticated web
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/report.md", kind: "document" } },
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/view.html", kind: "page" } },
   ]);
-  expect(host.querySelector<HTMLButtonElement>('button[aria-label="Reveal pixel.png"]')?.disabled).toBe(true);
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Actions for pixel.png"]')!.click());
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="Reveal pixel.png"]')?.disabled).toBe(true);
 });
 
 it("renders a remote chat's canvas, canvas image, page and document from its owning tab", async () => {
@@ -97,7 +104,7 @@ it("renders a remote chat's canvas, canvas image, page and document from its own
     expect(request.path).toBe("/api/tabs/host-tab/preview/read");
     reads.push(request.body);
     const data = request.body.kind === "canvas" ? {
-      data: JSON.stringify({ format: "domios.canvas/1", title: "Peer board", items: [
+      data: JSON.stringify({ format: "domios.canvas/2", title: "Peer board", items: [
         { id: "picture", kind: "image", src: imagePath, x: 0, y: 0, w: 320, h: 200 },
       ] }),
       media_type: "application/json",
@@ -186,6 +193,7 @@ it.each(["Documents", "message capsule"])("downloads the scoped original from %s
     downloads.push({ href: this.getAttribute("href")!, name: this.download });
   });
   try {
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Actions for pixel.png"]')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Save pixel.png"]')!.click());
     expect(downloads).toEqual([{ href: originalImage, name: "pixel.png" }]);
     expect(requests[requests.length - 1]).toEqual({ path: "/api/tabs/image-owner/preview/read", body: { path: originalPath, kind: "image-original" } });
@@ -200,23 +208,28 @@ it("shows an original read refusal and clears it while retrying the original", a
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   try {
     const dialog = document.querySelector('[role="dialog"]')!;
-    const save = dialog.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')!;
+    const openMenu = async () => {
+      await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Actions for forbidden.png"]')!.click());
+    };
     expect(dialog.querySelector('button[aria-label="Close image"]')).not.toBeNull();
-    await act(async () => save.click());
+    await openMenu();
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')!.click());
     expect(click).not.toHaveBeenCalled();
     expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save the original image.");
 
     let resolveRetry!: (response: Response) => void;
     retryOriginal = new Promise<Response>(resolve => { resolveRetry = resolve; });
-    await act(async () => save.click());
+    await openMenu();
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')!.click());
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
-    expect(save.disabled).toBe(true);
+    await openMenu();
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')?.disabled).toBe(true);
     await act(async () => {
       resolveRetry(Response.json({ data: originalImage, media_type: "image/png" }));
       await settleDaemon();
     });
     expect(click).toHaveBeenCalledOnce();
-    expect(save.disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')?.disabled).toBe(false);
   } finally {
     click.mockRestore();
   }
@@ -269,7 +282,7 @@ it("opens page, document, image and canvas through web relayTarget even when pre
     const kind = envelope.body?.kind;
     const data = kind === "page" ? { data: "<main>Web relayed page</main>", media_type: "text/html" }
       : kind === "document" ? { data: "# Web relayed doc", media_type: "text/markdown" }
-      : kind === "canvas" ? { data: JSON.stringify({ format: "domios.canvas/1", title: "Web board", items: [{ id: "n1", kind: "note", markdown: "Note", x: 0, y: 0, w: 200, h: 120 }] }), media_type: "application/json" }
+      : kind === "canvas" ? { data: JSON.stringify({ format: "domios.canvas/2", title: "Web board", items: [{ id: "n1", kind: "note", markdown: "Note", x: 0, y: 0, w: 200, h: 120 }] }), media_type: "application/json" }
       : { data: previewImage, media_type: "image/jpeg" };
     return Response.json({ ok: true, status: 200, data });
   });
@@ -347,4 +360,60 @@ it("stops after one retry against an older peer whose prepare never waits and sh
   await act(settleDaemon);
   expect(prepareCalls).toBe(2);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("The machine that has this file needs an update to preview it.");
+});
+
+it("leases local and Mesh remote media streaming URLs without base64 encoding", async () => {
+  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+    const pathname = new URL(input).pathname;
+    if (pathname === "/api/tabs/local-tab/media/lease") {
+      const body = JSON.parse(String(init?.body)) as { path: string };
+      expect(body.path).toBe("/media/track.mp3");
+      return Response.json({ lease: "lease-local-1" });
+    }
+    if (pathname === "/api/mesh/relay-to") {
+      const envelope = JSON.parse(String(init?.body)) as { target_instance_id: string; path: string; body: { path: string } };
+      expect(envelope.path).toBe("/api/tabs/remote-tab/media/lease");
+      return Response.json({ ok: true, status: 200, data: { lease: `lease-${envelope.target_instance_id}` } });
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const localUrl = await leaseMedia("local-tab", "/media/track.mp3");
+  expect(localUrl).toBe(`${selfHost()}/api/tabs/local-tab/media/lease-local-1`);
+  expect(localUrl.startsWith("data:")).toBe(false);
+
+  const compositeUrl = await leaseMedia("mesh:peer-alpha/remote-tab", "/media/clip.mp4");
+  expect(compositeUrl).toBe(`${selfHost()}/api/mesh/relay-media/peer-alpha/remote-tab/lease-peer-alpha`);
+
+  setRelayTarget("peer-beta", "Peer Beta");
+  try {
+    const relayedUrl = await leaseMedia("remote-tab", "/media/hero.glb");
+    expect(relayedUrl).toBe(`${selfHost()}/api/mesh/relay-media/peer-beta/remote-tab/lease-peer-beta`);
+  } finally {
+    clearRelayTarget();
+  }
+});
+
+it("validates all 4 rich media ds-blocks and canvas item kinds", () => {
+  const markdown = [
+    '<ds-audio src="/media/voice.mp3" label="Take 1" meta="0:18" pick="Pick Take 1" />',
+    '<ds-video src="/media/reel.mp4" poster="/media/reel.jpg" label="Vertical Cut" meta="640x1152" pick="Use reel" />',
+    '<ds-model3d src="/media/rig.glb" poster="/media/rig.png" clip="Walk" label="Hero" meta="12k tris" pick="Approve" />',
+    '<ds-compare before="/media/v1.png" after="/media/v2.png" label="Grade" meta="v1 vs v2" pick="Keep v2" />',
+  ].join("\n\n");
+
+  const blocks = parseDsBlocks(markdown).filter((seg) => seg.type === "block");
+  expect(blocks.map((seg) => seg.block.kind)).toEqual(["audio", "video", "model3d", "compare"]);
+  expect(blocks.map((seg) => localArtifactFromBlock(seg.block)?.kind)).toEqual(["audio", "video", "model3d", "compare"]);
+
+  const canvas = parseDsCanvasFile(JSON.stringify({
+    format: "domios.canvas/2",
+    items: [
+      { kind: "audio", src: "/media/voice.mp3", label: "Take 1" },
+      { kind: "video", src: "/media/reel.mp4", poster: "/media/reel.jpg" },
+      { kind: "model3d", src: "/media/rig.glb", clip: "Walk" },
+      { kind: "compare", before: "/media/v1.png", after: "/media/v2.png" },
+    ],
+  }));
+  expect(canvas.ok).toBe(true);
 });

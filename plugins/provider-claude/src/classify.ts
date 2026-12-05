@@ -1,6 +1,8 @@
+import { claudeFirstRunPrompt, isClaudeAuthQuestion } from "./firstRun";
 import { usageParseTodayClock } from "./usage";
 import { parseClaudeWizardPrompt } from "./prompts";
 import { claudeExternalImportsPrompt } from "./externalImports";
+import { claudeFolderTrustPrompt } from "./folderTrust";
 
 export interface TabStateSnapshot {
   tabId: string;
@@ -52,13 +54,37 @@ export function classifyClaudeTabState(snapshot: TabStateSnapshot): TabStateClas
     };
   }
 
+  const firstRun = claudeFirstRunPrompt(screen);
+  if (firstRun && isClaudeAuthQuestion(firstRun.prompt.question)) return {
+    state: "waiting_on_auth", confidence: 0.95,
+    action: { surface: { kind: "auth_prompt", payload: { reason: "login_detected" } } },
+  };
+  if (firstRun) return {
+    state: "clarifying_question", confidence: 1,
+    data: { questions: [firstRun.prompt.question] },
+    action: { surface: { kind: "clarifying_question", payload: { questions: [firstRun.prompt.question] } } },
+  };
+
   // Busy veto: a streaming tab is never parked, so a mid-turn menu isn't read as a prompt.
   if (looksBusy(screen)) return { state: "working", confidence: 0 };
 
+  const folderTrust = claudeFolderTrustPrompt(screen);
+  if (folderTrust) {
+    return {
+      state: "clarifying_question",
+      confidence: 1,
+      data: { questions: [folderTrust.question] },
+      action: { surface: { kind: "clarifying_question", payload: { questions: [folderTrust.question] } } },
+    };
+  }
+
   const activeChoice = activeTerminalChoiceBlock(screen);
+  const authHeading = activeChoice ? choiceHeadingText(screen, activeChoice) : "";
   const authConfidence = activeChoice
-    ? scoreAuthPrompt(activeChoice.options.map((option) => option.label).join("\n"))
-    : 0;
+    ? scoreAuthPrompt(
+        [authHeading, ...activeChoice.options.map((option) => option.label)].filter(Boolean).join("\n"),
+      )
+    : scoreStandaloneAuthPrompt(screen);
   if (authConfidence >= CLASSIFY_THRESHOLD) {
     return {
       state: "waiting_on_auth",
@@ -99,6 +125,16 @@ export function classifyClaudeTabState(snapshot: TabStateSnapshot): TabStateClas
       confidence: cq.confidence,
       data: { questions: cq.questions },
       action: { surface: { kind: "clarifying_question", payload: { questions: cq.questions } } },
+    };
+  }
+
+  const onboardingQuestion = detectFirstRunOnboardingPrompt(screen);
+  if (onboardingQuestion) {
+    return {
+      state: "clarifying_question",
+      confidence: 0.9,
+      data: { questions: [onboardingQuestion] },
+      action: { surface: { kind: "clarifying_question", payload: { questions: [onboardingQuestion] } } },
     };
   }
 
@@ -313,17 +349,114 @@ function questionsAbove(lines: string[], footerIdx: number): string[] {
   return out.reverse();
 }
 
-// Auth prose is scored only inside the structurally active choice labels.
+// Auth prose is scored only inside structurally active choice blocks and their immediate heading.
 function scoreAuthPrompt(screen: string): number {
   const s = String(screen || "");
   let score = 0;
   if (/\bsign[ -]?in\b/i.test(s)) score += 0.5;
   if (/\blog[ -]?in\b/i.test(s)) score += 0.5;
+  if (/\bselect\s+login\s+method\b/i.test(s)) score += 0.5;
+  if (/\bsession\s+expired\b/i.test(s)) score += 0.5;
   if (/\bauthenticat(?:e|ion|ing)\b/i.test(s)) score += 0.5;
   if (/\bo\s?auth\b/i.test(s)) score += 0.6;
   if (/\bapi key\b/i.test(s)) score += 0.6;
   if (/paste\b[^\n]*\b(token|key|code|credential)/i.test(s)) score += 0.6;
   if (/\bauthorization code\b/i.test(s)) score += 0.6;
   if (/enter your\b[^\n]*\b(api key|token|credential)/i.test(s)) score += 0.6;
+  if (/\bclaude\s+account\b/i.test(s) && /\bconsole\s+account\b/i.test(s)) score += 0.4;
   return score > 1 ? 1 : score;
+}
+
+function hasLiveComposerPrompt(lines: string[]): boolean {
+  let seen = 0;
+  for (let i = lines.length - 1; i >= 0 && seen < 4; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || isDividerLine(trimmed)) continue;
+    seen++;
+    if (
+      /^[❯›](?:\s+|$)/.test(trimmed) &&
+      !CLAUDE_MENU_OPTION_RE.test(lines[i]) &&
+      !/^[❯›]\s*[✔✓]\s+/.test(trimmed)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasHighlightedMenu(screen: string, lines: string[]): boolean {
+  const numbered = parseClaudeMenuOptions(screen);
+  if (numbered.length >= 2 && numbered.some((option) => option.highlighted)) return true;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*[❯›]\s+\S/.test(lines[i])) continue;
+    let siblings = 0;
+    for (let j = i + 1; j < lines.length && j <= i + 8; j++) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || isDividerLine(trimmed)) break;
+      if (/^\s{2,}\S/.test(lines[j])) siblings++;
+    }
+    for (let j = i - 1; j >= 0 && j >= i - 8; j--) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || isDividerLine(trimmed)) break;
+      if (/^\s{2,}\S/.test(lines[j])) siblings++;
+    }
+    if (siblings >= 2) return true;
+  }
+  return false;
+}
+
+function choiceHeadingText(screen: string, choice: ActiveTerminalChoiceBlock): string {
+  const lines = String(screen || "").split("\n");
+  const out: string[] = [];
+  let passedOptions = false;
+  for (let i = choice.footerIdx - 1; i >= 0 && out.length < 4; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || isDividerLine(trimmed)) {
+      if (passedOptions && out.length > 0) break;
+      continue;
+    }
+    if (CLAUDE_MENU_OPTION_RE.test(lines[i])) {
+      passedOptions = true;
+      continue;
+    }
+    if (passedOptions) out.push(trimmed);
+  }
+  return out.reverse().join("\n");
+}
+
+function scoreStandaloneAuthPrompt(screen: string): number {
+  const lines = String(screen || "").split("\n");
+  if (hasLiveComposerPrompt(lines)) return 0;
+  const lastIdx = lastMeaningfulLineIndex(lines);
+  if (lastIdx < 0) return 0;
+  const tail = lines.slice(Math.max(0, lastIdx - 5), lastIdx + 1).join("\n");
+  if (/paste\s+code\s+here\s+if\s+prompted/i.test(tail)) return 0.95;
+  if (/\bselect\s+login\s+method\b/i.test(screen)) {
+    const options = parseClaudeMenuOptions(screen);
+    if (options.length >= 2 && options.some((option) => option.highlighted)) return 0.95;
+  }
+  return 0;
+}
+
+function detectFirstRunOnboardingPrompt(screen: string): string | null {
+  const lines = String(screen || "").split("\n");
+  if (hasLiveComposerPrompt(lines)) return null;
+  const lastIdx = lastMeaningfulLineIndex(lines);
+  if (lastIdx < 0) return null;
+  const lastLine = lines[lastIdx].trim();
+  // Single-key continuation notice (e.g. Claude's first-run Security notes).
+  if (/^press\s+enter\s+to\s+continue(?:\s*[·•].*)?$/i.test(lastLine)) {
+    for (let i = 0; i < lastIdx; i++) {
+      const candidate = lines[i].trim();
+      if (candidate && !isDividerLine(candidate) && candidate.length <= 120) return candidate;
+    }
+    return "Press Enter to continue";
+  }
+  // First-run and mid-session theme picker places a live preview below numbered or unnumbered choices.
+  if (/choose\s+the\s+text\s+style/i.test(screen) || /to\s+change\s+this\s+later,\s*run\s+\/theme/i.test(screen)) {
+    if (hasHighlightedMenu(screen, lines)) {
+      return "Choose the text style that looks best with your terminal";
+    }
+  }
+  return null;
 }

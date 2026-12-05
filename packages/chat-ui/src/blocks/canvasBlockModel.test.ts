@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseDsCanvasFile, type DsCanvas } from "@codeterm/chat-core";
-import { CANVAS_LIVE_FRAME_BUDGET, canvasPagerLabel, canvasPagerTargets, canvasViewTarget, chooseLiveFrames, fitPreview, layoutCanvas, noteLabel, noteSpot, reconcilePager, resizeFrame, sentenceCase, stepCanvasPager } from "./canvasBlockModel";
+import { CANVAS_LIVE_FRAME_BUDGET, canvasPagerLabel, canvasPagerTargets, canvasViewTarget, chooseLiveFrames, fitPreview, layoutCanvas, noteLabel, noteSpot, reconcilePager, regionLabelNamesOwner, resizeFrame, sentenceCase, stepCanvasPager } from "./canvasBlockModel";
 import { gestureEdit } from "./canvasEditing";
 
 function canvas(document: unknown): DsCanvas {
-  const parsed = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/1", ...document as object }));
+  const parsed = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/2", ...document as object }));
   assert.ok(parsed.ok, parsed.ok ? "" : parsed.reason);
   return parsed.canvas;
 }
@@ -101,4 +101,40 @@ test("a named view resolves to its pager index and rectangle", () => {
   assert.deepEqual(canvasViewTarget(board, "b"), { index: 1, bounds: { x: 5, y: 6, width: 7, height: 8 } });
   assert.equal(canvasViewTarget(board, "missing"), null);
   assert.equal(canvasViewTarget(board, undefined), null);
+});
+
+test("regionLabelNamesOwner detects standalone owner mentions case-insensitively and avoids redundant pager suffixes", () => {
+  assert.equal(regionLabelNamesOwner("Iris", "Iris"), true);
+  assert.equal(regionLabelNamesOwner("iris", "Iris"), true);
+  assert.equal(regionLabelNamesOwner("Iris review", "Iris"), true);
+  assert.equal(regionLabelNamesOwner("Iris's notes", "Iris"), true);
+  assert.equal(regionLabelNamesOwner("Design (Iris)", "Iris"), true);
+  assert.equal(regionLabelNamesOwner("Osiris", "Iris"), false);
+  assert.equal(regionLabelNamesOwner("Backend", "Sora"), false);
+  assert.equal(regionLabelNamesOwner("Backend", undefined), false);
+
+  const board = canvas({
+    regions: [
+      { id: "r1", name: "Iris review", owner_label: "Iris", x: 0, y: 0, w: 400, h: 300 },
+      { id: "r2", name: "Backend", owner_label: "Sora", x: 440, y: 0, w: 400, h: 300 },
+    ],
+    items: [],
+  });
+  assert.deepEqual(
+    canvasPagerTargets(board, layoutCanvas(board)).map((target) => target.label),
+    ["Iris review", "Backend · Sora"],
+  );
+});
+
+test("a region frame grows so an owner chip never lands on its header", () => {
+  const layout = layoutCanvas(canvas({
+    regions: [{ id: "r", name: "UI", x: 0, y: 0, w: 600, h: 400 }],
+    items: [
+      { kind: "note", markdown: "a", x: 20, y: 36, author: { label: "Owner" } },
+      { kind: "note", markdown: "b", x: 20, y: 220, author: { label: "Owner" } },
+    ],
+  }));
+  const [region] = layout.regions;
+  assert.deepEqual([region.y, region.h], [-16, 416]);
+  assert.equal(layout.bounds.y, -16);
 });

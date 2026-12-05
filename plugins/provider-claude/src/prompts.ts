@@ -1,3 +1,4 @@
+import { firstRunResponse } from "./firstRun";
 import type { ParsedPrompt } from "@codeterm/plugin-sdk";
 import { claudeFolderTrustHighlightedOptionIndex } from "./folderTrust";
 import { claudeExternalImportsPrompt } from "./externalImports";
@@ -305,6 +306,8 @@ export function findQuestion(text: string): string {
 }
 
 export function buildClaudePromptResponse(optionIndex: number, screen: string): string[] {
+  const firstRun = firstRunResponse(optionIndex, screen);
+  if (firstRun) return firstRun;
   if (optionIndex === WIZARD_SUBMIT_VALUE - 1) return buildWizardSubmitResponse(screen);
   if (optionIndex >= WIZARD_MULTI_MASK_BASE - 1) {
     return buildWizardMultiSelectResponse(optionIndex - (WIZARD_MULTI_MASK_BASE - 1), screen);

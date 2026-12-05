@@ -4,18 +4,20 @@ mod warm_bootstrap;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::{
-    extract::{Path, State as AxumState},
+    extract::{Path, Query, State as AxumState},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
     Json, Router,
 };
+use codeterm_neighbors_service::service::account::NeighborsExt as _;
 use codeterm_service_core::service::cloud_machines::{
     spawn_cloud_idle_driver, CloudDeleteMode, CloudError, CloudIdleDriverConfig,
-    CloudIdleDriverHandle, CloudProvisioningPort, CloudTarget, CreateCloudMachineParams,
-    TokioIdleTickWaiter, AUX_KEY_STORAGE_TIER, DEFAULT_IDLE_SLEEP_MINUTES,
-    DEFAULT_WAKE_HOLD_DEADLINE_MS,
+    CloudIdleDriverHandle, CloudMachineController, CloudProvisioningPort, CloudTarget,
+    CreateCloudMachineParams, TokioIdleTickWaiter, AUX_KEY_STORAGE_TIER,
+    DEFAULT_IDLE_SLEEP_MINUTES, DEFAULT_WAKE_HOLD_DEADLINE_MS,
 };
 use serde::Deserialize;
 
@@ -46,6 +48,43 @@ fn resolve_provisioning(state: &AppState) -> Arc<dyn CloudProvisioningPort> {
     Arc::new(AccountCloudProvisioningAdapter {
         svc: state.svc.clone(),
     })
+}
+
+pub(crate) async fn hydrate_cloud_machines(
+    state: &AppState,
+    controller: &CloudMachineController,
+    refresh: bool,
+) {
+    if (!refresh && !controller.needs_backend_sync())
+        || state
+            .svc
+            .try_ext::<codeterm_mesh::cloud_ingress::CloudIngressHandle>()
+            .is_some()
+    {
+        return;
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+        #[cfg(any(test, feature = "test-support"))]
+        let has_override = state.svc.try_ext::<CloudProvisioningOverride>().is_some();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let has_override = false;
+
+        if !has_override {
+            let Ok(account) = state.svc.account().await else {
+                return;
+            };
+            if account.status().await.identity.is_none() {
+                return;
+            }
+        }
+        if refresh || controller.needs_backend_sync() {
+            let provisioning = resolve_provisioning(state);
+            controller
+                .hydrate_backend(provisioning.as_ref(), refresh)
+                .await;
+        }
+    })
+    .await;
 }
 
 /// Start the home-side per-machine driver for every awake cloud machine owned by this controller.
@@ -428,12 +467,20 @@ async fn create_machine(
     Ok(Json(serde_json::to_value(receipt).unwrap_or_default()))
 }
 
+#[derive(Deserialize)]
+struct CloudListQuery {
+    refresh: Option<String>,
+}
+
 async fn list_machines(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
+    Query(query): Query<CloudListQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     require_local_caller(&state, &headers)?;
-    let machines = state.svc.cloud_machines().list();
+    let controller = state.svc.cloud_machines();
+    hydrate_cloud_machines(&state, &controller, query.refresh.as_deref() == Some("1")).await;
+    let machines = controller.list();
     Ok(Json(serde_json::json!({
         "machines": machines,
     })))

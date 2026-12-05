@@ -90,7 +90,7 @@ Local account routes refuse Mesh. POST `/api/account/mesh/session-revoke {instal
 | Method | Path | Body | Description |
 |--------|------|------|-------------|
 | GET | `/api/secure-input/requests` | — | Local Owner only. List pending and recent owner-submitted secure input requests (typed metadata only, never values). |
-| POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for owner submission. |
+| POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for `vault:<NAME>`, `provider-login:<tab>`, `provider-key:<provider>`, or `plugin-input:<plugin-id>:<slot>`. Local `plugin-input` requests validate plugin trust (core/official), enabled state, declared slot, kind, and grant/handler readiness up front and return typed refusal codes on error. |
 | GET | `/api/secure-input/requests/{id}` | — | Local Owner or creating Tab. Read typed request status without exposing submitted values. |
 | POST | `/api/secure-input/requests/{id}/submit` | `{value}` | Strictly Local Owner only. Submit a secret value once for direct delivery to its declared consumer. |
 | POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. |
@@ -117,8 +117,8 @@ Neighbor outgoing history: optional UNIX-ms `delivered_at`, `read_at` (implies d
 | POST | `/api/tabs/{id}/preview/prepare` | — | Index the tab's own session transcript for file references; returns `{state: "ready"\|"indexing", index_id}`. Indexing completion arrives as event `preview-index-state-{id}` (`ready` or `failed`); tabs without a transcript are `ready` at once. Rate-limited |
 | POST | `/api/tabs/{id}/preview/read` | `{path, kind, canvas?}` | Tab-scoped read; see `API-STATE`. `kind: "canvas"` reads a `.canvas.json`; `canvas` names the canvas file that lists `path` as an item |
 | POST | `/api/tabs/{id}/preview/check` | `{paths}` | Tab-scoped existence check |
-| POST | `/api/tabs/{id}/preview/canvas/watch` | `{path, watch}` | Start (`true`) or release (`false`) change events `local-canvas-changed-{id}` `{path}` for a referenced canvas file; returns `{writable, watching}`. `watching: false` means all 16 slots are held by open viewers, none of which is evicted. Owner token only |
-| POST | `/api/tabs/{id}/preview/canvas/write` | `{path, base, document}` | Atomically replace a referenced canvas file that still holds `base`; returns `{status: "written"}` or `{status: "conflict", current}`. Writers in the daemon are serialized per file; an external writer can still land in the instant between the last comparison and the rename. Refuses upload and mesh-delivered copies and new file items; undo may restore exactly a file item (same id, kind and src) an earlier owner write removed from that file. Owner token only |
+| POST | `/api/tabs/{id}/media/lease` | `{path, canvas?}` | Mint a tab-scoped playback lease for a referenced passive media file; returns `{lease, url, mime, bytes}`. |
+| GET | `/api/tabs/{id}/media/{lease}` | — | Stream a leased passive tab media file (also accepts HEAD; supports one byte Range with `no-store` and `nosniff`). |
 
 #### System
 | Method | Path | Body | Description |
@@ -213,7 +213,7 @@ Restore matches normalized `cwd`. `GET /api/mux/state`: newest-first `recently_c
 | GET | `/api/tabs/{id}/reports` | `?clear=true` | Read reports from children (optionally clearing them) |
 | POST | `/api/tabs/{id}/can-spawn` | `{can_spawn: bool}` | Toggle whether tab can spawn children |
 | POST | `/api/tabs/{id}/agent-type` | `{agent_type}` | Mark a tab as running a specific agent provider |
-| POST | `/api/tabs/{id}/prompt/respond` | `{value}` | Respond to the active numbered prompt. `domios tab respond <option> --tab <id>` uses the one-based option shown by status and refuses when the prompt is no longer on screen. |
+| POST | `/api/tabs/{id}/prompt/respond` | `{value, identity?}` or `{text, identity}` | Respond to the active numbered prompt. `domios tab respond <option> --tab <id>` uses the one-based option shown by status and refuses when the prompt is no longer on screen. `text` answers a prompt whose tab reports `pending_prompt_text_entry` (for example a sign-in code); it requires the prompt's `identity` and the provider's live screen. Each prompt occurrence on a launch accepts at most one written answer; a second answer returns `409 stale_prompt` and writes nothing. |
 | POST | `/api/tabs/{id}/prompt/clear` | — | Clear a pending permission prompt |
 | GET | `/api/agents/providers` | — | Versioned catalog emits change events: `id`, `display_name`, models, reasoning efforts/defaults (model overrides win; API-AGENTS), settings, `kind`: `agent` (PTY) or `shell` (chat backend, presets, Chat UI). `availability`: `available`, `unavailable` (spawn refuses before tab creation), `unknown` (warns). Binary lookup: PTY `binary_name`, backend optional `cli_binary`. Debug-only `stub_replay` reports replacement by `CODETERM_STUB_AGENT_CMD`. |
 | POST | `/api/agents/providers/refresh` | `{provider_id}` | Explicitly refreshes a provider's model catalogue before a listing: a catalogue that requires live discovery re-probes; any other catalogue gets the reader-gated re-probe (TTL window, or a changed credential/config/provider binary). Returns `{provider_id, discovery_required, refreshed, reason}`; `reason` names why a probe published nothing and is null after a refresh. |
@@ -225,6 +225,60 @@ Restore matches normalized `cwd`. `GET /api/mux/state`: newest-first `recently_c
 AI setup, provider install/auto-confirm, Pebble/Blueprint webhooks, plugin receivers: `API-INTEGRATIONS`.
 
 Plugin surfaces (`/api/surfaces/*`): `SURFACES`.
+
+#### Workspace Apps
+Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge, and backend contract: `WORKSPACE-APPS`.
+
+| Method | Path | Body / Query | Description |
+|--------|------|--------------|-------------|
+| GET | `/api/apps` | `?workspace_id=&scope=&team_id=&tab_id=` | List running Workspace App instances and saved catalog entries. |
+| GET | `/api/apps/local-origin` | — | Local owner only. Ensure and return the isolated loopback app-content origin. |
+| POST | `/api/apps/open` | `OpenWorkspaceAppRequest` | Open an ephemeral or saved Workspace App (static dir, loopback URL, or managed backend). |
+| POST | `/api/apps/launch` | `LaunchWorkspaceAppRequest` | Launch a new independent instance of a saved Workspace App slug in a scope. |
+| POST | `/api/apps/open-link` | `OpenAppLinkRequest` | Reuse or launch an installed Workspace App in the caller's scope and deliver `{object, payload?}` to its `open` (or explicit) handle (`404 app_not_available` with `install_hint` if unavailable). |
+| POST | `/api/apps/fork` | `{slug, launch?}` | Fork a core or plugin-bundled app into a local copy that shadows its slug everywhere and records its upstream `{slug, revision, version}`. The owner forks directly; an agent caller gets `403 consent_required` and the owner receives a Fork/Deny question for that exact slug and caller, and tapping Fork creates the fork. |
+| POST | `/api/apps/unfork` | `{slug}` | Owner only. Delete the fork of a bundled app; every surface falls back to the bundled app and the slug's app data is kept. |
+| POST | `/api/apps/export` | `DomappExportRequest` | Export a saved, core, or bundled Workspace App as a `.domapp` (`domios.package/1`) package to disk or inline base64. |
+| GET | `/api/apps/saved/{slug}/export` | `?workspace_id=` | Download a saved, core, or bundled Workspace App as a binary `.domapp` (`domios.package/1`) archive. |
+| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` (`domios.package/1`) archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue owner `new_grants` consent `decision_id` when host commands are present. |
+| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` (`domios.package/1`) package with staging-then-swap and owner `new_grants` consent for host commands. |
+| POST | `/api/apps/install` | `InstallWorkspaceAppRequest` | Install an existing saved Workspace App slug into a target scope. |
+| POST | `/api/apps/uninstall` | `UninstallWorkspaceAppRequest` | Uninstall a saved Workspace App slug from a scope (refuses bundled team/plugin apps). |
+| POST | `/api/apps/{app_id}/save` | `SaveWorkspaceAppRequest` | Save or hot-upgrade a running app into the global Apps catalog under a slug. |
+| POST | `/api/apps/{app_id}/bind` | `BindWorkspaceAppRequest` | Owner UI only. Rebind a running app's controller tab or scope. |
+| POST | `/api/apps/{app_id}/handles` | `{open_handles}` | Replace the running app's declared same-workspace open handles. |
+| POST | `/api/apps/{app_id}/post` | `{handle?, payload}` | Deliver a structured message to a running app (same-workspace callers allowed on open handles). |
+| GET | `/api/apps/{app_id}/state` | — | Read the app's latest published JSON state snapshot. |
+| POST | `/api/apps/{app_id}/state` | `{state}` | Update the running app's JSON state snapshot. |
+| GET | `/api/apps/{app_id}/backend-logs` | `?tail=100` | Read bounded captured stdout/stderr lines (1..=200) from a managed backend. |
+| POST | `/api/apps/{app_id}/reload` | — | Bump app revision, trigger live reload, and restart any managed backend. |
+| POST | `/api/apps/{app_id}/dock` | `{zone}` | Dock controlled app into `top`, `right`, `bottom`, or `bottom-right` (reopens collapsed zone; owner UI unrestricted). |
+| POST | `/api/apps/{app_id}/undock` | `{target}` | Undock controlled app to `tab` or `floating` without reload. |
+| POST | `/api/apps/{app_id}/focus` | — | Focus controlled app (reopening collapsed dock zone if hidden). |
+| POST | `/api/apps/{app_id}/reveal-path` | `{path}` | Local owner only (refuses agents and Mesh). Validate and canonicalize a file path strictly inside the app instance's own roots for host-side OS reveal. |
+| POST | `/api/apps/{app_id}/drop-files` | `{paths, drop_id?, max_bytes?}` | Local owner only (refuses agents and Mesh). Copy dropped OS files off the async runtime into the app's import inbox with unique names, size-cap enforcement, and progress events. |
+| DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
+| GET | `/api/apps/root` | — | Read the configured apps folder. |
+| POST | `/api/apps/root` | — | Move managed apps to a new folder. |
+| DELETE | `/api/apps/root/previous` | — | Delete the previous apps folder after a move. |
+| GET | `/api/apps/saved/{slug}/embeds` | — | List an installed app's chat embed views. |
+| GET | `/api/apps/{app_id}/inspect` | — | Inspect a running app's accessible interface. |
+| POST | `/api/apps/{app_id}/ask` | — | Ask about a selected app area. |
+| POST | `/api/apps/{app_id}/inspect-frame` | — | Register or update a local app frame. |
+| POST | `/api/apps/{app_id}/inspect-result` | — | Submit an app frame inspection result. |
+| GET | `/api/apps/saved/{slug}/docs` | — | Read the bundled `SKILL.md` documentation for a visible installed Workspace App (core, bundled, imported, or fork). |
+| DELETE | `/api/apps/saved/{slug}` | — | Owner UI only. Delete a standalone saved app from the global catalog. |
+| DELETE | `/api/apps/saved/{workspace_id}/{slug}` | — | Owner UI only. Delete a standalone saved app scoped to a workspace. |
+| DELETE | `/api/workspaces/{workspace_id}/apps/{slug}` | — | Owner UI only. Workspace-scoped alias to delete a standalone saved app. |
+| ANY | `/api/apps/{app_id}/content` | — | Owner UI only. Serve app entrypoint or proxy managed backend root. |
+| ANY | `/api/apps/{app_id}/content/` | — | Owner UI only. Trailing-slash entrypoint or managed backend root proxy. |
+| ANY | `/api/apps/{app_id}/content/{*rel_path}` | — | Owner UI only. Serve static app asset (GET/HEAD) or proxy managed backend route (any HTTP method). |
+| GET | `/api/canvas/boards` | `?scope=&team_id=&tab_id=` | List `domios.canvas/2` boards visible in caller's scope; see `CANVAS`. |
+| POST | `/api/canvas/boards` | `{id?, title?, scope?}` | Create an empty `domios.canvas/2` board in `tab`, `team`, or `general` scope. |
+| GET | `/api/canvas/boards/{id}` | — | Read a board envelope (`{id, scope, revision, board}`). |
+| POST | `/api/canvas/boards/{id}/regions/claim` | `{id?, name?, x?, y?, w?, h?, color?, expected_revision?}` | Claim or resize a region the caller owns: `id` selects one, else a matching `name`; a new name adds a region. |
+| POST | `/api/canvas/boards/{id}/ops` | `{expected_revision, ops}` | Atomically apply revisioned board ops (`If-Match` or `expected_revision`; `409` on conflict, `403` on foreign region). |
+| GET | `/api/canvas/boards/{id}/export` | — | Export standalone `"domios.canvas/2"` JSON with `"format"` first (also live SSE via app-origin `/events`). |
 
 #### Batch
 | Method | Path | Body | Description |
@@ -254,4 +308,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 263 -->
+<!-- revision: 275 -->

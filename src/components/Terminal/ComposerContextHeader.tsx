@@ -119,19 +119,24 @@ function RemovedPluginBubble({ error }: { error: string }) {
   </ContextPopoverBubble>;
 }
 
+/** A chip says what the job is; where it comes from (" · Audio Studio") stays in its tooltip, and the state is
+ *  carried by the dot, with words only when it asks for something (waiting on you, stopped, failed). */
 function StateBody({ title, state }: { title: string; state: string }) {
+  const label = jobStateLabel(state);
+  const name = title.split(" · ")[0] || title;
+  const quiet = label === "scheduled" || label === "active" || label === "running";
   return (
     <>
       <span className="ct-ctx-bubble__dot" aria-hidden="true" />
-      <span className="ct-ctx-bubble__title">{title}</span>
-      <span className="ct-ctx-bubble__meta">{jobStateLabel(state)}</span>
+      <span className="ct-ctx-bubble__title" title={`${title} · ${label}`}>{name}</span>
+      {quiet ? <span className="sr-only">{label}</span> : <span className="ct-ctx-bubble__meta">{label}</span>}
     </>
   );
 }
 
 function stateTone(state: string): string {
   const label = jobStateLabel(state);
-  if (label === "active") return "active";
+  if (label === "active" || label === "running") return "active";
   if (label === "waiting on you") return "waiting";
   if (label === "stopped") return "stopped";
   return "scheduled";
@@ -188,7 +193,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
       : backgroundProcessLabel(liveItems.length)
     : undefined;
   const backgroundLabel = processLabel ?? (onlySubagents ? subagentLabel : undefined);
-  const { chips, byKey, blueprints, context, refresh } = useTabJobs(tabId, workspaceId, adapter, jobActionAdapter);
+  const { chips, byKey, authorityByKey, remoteTarget, blueprints, context, refresh } = useTabJobs(tabId, workspaceId, adapter, jobActionAdapter);
   const [requested, setRequested] = useState<ContextKind | null>(null);
   const goalTriggerRef = useRef<HTMLButtonElement>(null);
   const [unavailableGoal, setUnavailableGoal] = useState<string | null>(null);
@@ -263,21 +268,24 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   };
 
   const jobBubble = (chip: TabJob) => {
-    const job = byKey.get(tabJobKey(chip));
+    const key = tabJobKey(chip);
+    const job = byKey.get(key);
     if (!job) return null;
     const stoppable = canStopJob(job);
+    const authority = authorityByKey?.get(key);
+    const canDismiss = !authority || (stoppable ? authority.canCancel : authority.canDelete);
     return (
       <ContextBubble
-        key={tabJobKey(chip)}
+        key={key}
         tone={stateTone(chip.state)}
-        onOpen={() => openTabJob(job, workspaceId ? { workspaceId, tabId } : undefined)}
-        dismissLabel={stoppable ? `Stop ${chip.title}` : `Delete ${chip.title}`}
-        dismissTitle={stoppable ? "Stop" : "Delete"}
-        onDismiss={() => {
+        onOpen={() => openTabJob(job, workspaceId ? { workspaceId, tabId } : undefined, remoteTarget)}
+        dismissLabel={canDismiss ? (stoppable ? `Stop ${chip.title}` : `Delete ${chip.title}`) : undefined}
+        dismissTitle={canDismiss ? (stoppable ? "Stop" : "Delete") : undefined}
+        onDismiss={canDismiss ? () => {
           setError(null);
           if (stoppable) void stopMergedJob(job, context).catch(() => setError(`Could not stop ${chip.title}.`));
           else setConfirming(job);
-        }}
+        } : undefined}
       >
         <StateBody title={chip.title} state={chip.state} />
       </ContextBubble>

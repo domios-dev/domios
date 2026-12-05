@@ -192,7 +192,9 @@ fn tail_recent_returns_items_newest_first() {
 #[test]
 fn insert_with_file_prefix_source_path_populates_source_size_and_mtime() {
     let (conn, blobs) = fresh();
-    let dir = std::env::temp_dir().join(format!("memstore-skill-{}", ulid::Ulid::new()));
+    let dir = codeterm_paths::remove_at_exit(
+        std::env::temp_dir().join(format!("memstore-skill-{}", ulid::Ulid::new())),
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let skill_md = dir.join("SKILL.md");
     std::fs::write(&skill_md, "# Test skill\n\nbody content here").unwrap();
@@ -239,7 +241,9 @@ fn insert_with_file_prefix_source_path_populates_source_size_and_mtime() {
 #[test]
 fn get_bumps_updated_at_when_source_file_changes() {
     let (conn, blobs) = fresh();
-    let dir = std::env::temp_dir().join(format!("memstore-getbump-{}", ulid::Ulid::new()));
+    let dir = codeterm_paths::remove_at_exit(
+        std::env::temp_dir().join(format!("memstore-getbump-{}", ulid::Ulid::new())),
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let skill_md = dir.join("SKILL.md");
     std::fs::write(&skill_md, "# v1\n\noriginal").unwrap();
@@ -287,7 +291,9 @@ fn get_bumps_updated_at_when_source_file_changes() {
 #[test]
 fn get_skips_disk_check_when_recently_accessed() {
     let (conn, blobs) = fresh();
-    let dir = std::env::temp_dir().join(format!("memstore-debounce-{}", ulid::Ulid::new()));
+    let dir = codeterm_paths::remove_at_exit(
+        std::env::temp_dir().join(format!("memstore-debounce-{}", ulid::Ulid::new())),
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let skill_md = dir.join("SKILL.md");
     std::fs::write(&skill_md, "# v1\n\noriginal").unwrap();

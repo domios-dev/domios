@@ -285,7 +285,11 @@ impl AgentRuntimeCapability {
                 {
                     return Err(RuntimeManifestError::InvalidProfile);
                 }
-                if !valid_auth_env(&profile.auth_env)
+                if profile
+                    .limit_message
+                    .as_ref()
+                    .is_some_and(|contract| !contract.valid())
+                    || !valid_auth_env(&profile.auth_env)
                     || profile
                         .limits_source
                         .as_ref()

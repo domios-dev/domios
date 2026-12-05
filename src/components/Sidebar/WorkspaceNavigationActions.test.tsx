@@ -25,9 +25,12 @@ async function main() {
       onOpenJobs={(id) => opened.push(`jobs:${id}`)}
       jobs={{ count: 3, running: 1 }}
     />));
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("button"));
+    assert.equal(buttons.length, 2, "workspace header renders only Map and Jobs");
     const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map"]');
     const jobs = host.querySelector<HTMLButtonElement>('button[aria-label="Jobs, 3, 1 running"]');
-    assert.ok(map && jobs, "the Jobs button announces the job count and running state");
+    assert.ok(map && jobs, "Map and Jobs buttons are present and announce counts");
+    assert.equal(host.textContent?.includes("Apps"), false, "Apps button is absent from workspace header");
     assert.equal(map.type, "button");
     assert.equal(jobs.type, "button");
     assert.equal(map.tabIndex, 0);
@@ -38,7 +41,7 @@ async function main() {
     assert.equal(document.activeElement, jobs);
     await act(async () => { map.click(); jobs.click(); });
     assert.deepEqual(opened, ["map:workspace-1", "jobs:workspace-1"]);
-    console.log("Workspace Map and Jobs actions are visible, named, keyboard-focusable, and announce the job state");
+    console.log("Workspace Map and Jobs actions are visible, named, keyboard-focusable, and exclude Apps");
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { accountModel, accountFailure, accountLoginPath } from "./accountModel";
+import { accountModel, accountFailure, accountLoginPath, signInFailureMessage, currentLoginDetails, isCurrentAccountRefresh } from "./accountModel";
 assert.deepEqual(accountModel({ identity: null, pending: false }), { kind: "signed_out" });
 assert.deepEqual(accountModel({ identity: null, pending: true, login_attempt_id: "1" }), { kind: "signed_out" });
 const identity = { uid: "fixture", email: "fixture@example.test", display_name: "Fixture", provider: "fake" };
@@ -39,3 +39,11 @@ assert.deepEqual(accountModel({ identity: null, pending: true, target_mismatch: 
 console.log("3 account target mismatch assertions passed");
 
 assert.deepEqual(accountModel({ identity, pending: false, last_sign_in_failure: { stage: "callback", error: "cancelled" } }), { kind: "signed_in", identity });
+assert.match(signInFailureMessage({ stage: "callback", error: "timeout" }), /timed out/i);
+const login = { attempt_id: "current", url: "https://example.test/", browser_failed: true };
+assert.deepEqual(currentLoginDetails({ identity: null, pending: true, login_attempt_id: "current" }, login), login);
+assert.equal(currentLoginDetails({ identity: null, pending: true, login_attempt_id: "new" }, login), null);
+assert.equal(currentLoginDetails({ identity: null, pending: false, login_attempt_id: "current" }, login), null);
+assert.equal(isCurrentAccountRefresh(1, 2, false), false);
+assert.equal(isCurrentAccountRefresh(2, 2, true), false);
+assert.equal(isCurrentAccountRefresh(2, 2, false), true);

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { AppConfig } from "../../lib/types";
 import { invoke } from "../../lib/bridge";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
+import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 import { MeshPanel } from "./MeshPanel";
 import { webUiSnapshot } from "./webUiFixture.testdata";
 import { GeneralInventorySections } from "../Sidebar/GeneralInventory";
@@ -70,6 +71,7 @@ vi.mock("@codeterm/canvas-camera", async (original) => ({
 }));
 
 it("opens machine management on request and returns to Mesh inventory on the next request", async () => {
+  __setCloudMachinesUiEnabledForTest(true);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
   document.body.append(host);
@@ -115,6 +117,7 @@ it("opens machine management on request and returns to Mesh inventory on the nex
   } finally {
     await act(async () => root.unmount());
     applyCloudAvailability(false);
+    __setCloudMachinesUiEnabledForTest(null);
     host.remove();
   }
 });

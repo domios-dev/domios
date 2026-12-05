@@ -1473,7 +1473,7 @@
     {
       "file": "src-tauri/crates/codeterm-plugin/src/agent_claude/provider/schemas.rs",
       "token": "claude",
-      "count": 16,
+      "count": 15,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
     },
@@ -6756,13 +6756,6 @@
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
-      "file": "src-tauri/crates/codeterm-prompts/src/skill_mirror.rs",
-      "token": "claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
       "file": "src-tauri/crates/codeterm-commands/src/commands/tab/tests.rs",
       "token": "claude",
       "count": 10,
@@ -6988,21 +6981,7 @@
     },
     {
       "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/model_switch/live_command/tests.rs",
-      "token": "agent_claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/model_switch/live_command/tests.rs",
       "token": "Claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/model_switch/live_command/tests.rs",
-      "token": "ClaudeProvider",
       "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
@@ -10703,6 +10682,10 @@
     {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/opencode/runtime_v2.rs",
       "reason": "Provider-owned QuickJS parity on real OpenCode 2.3.0 runtime events and API history."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/switch_confirmation.rs",
+      "reason": "Provider-owned native and JavaScript parity proof on captured model-switch transcript fixtures."
     }
   ]
 }

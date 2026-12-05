@@ -2988,9 +2988,9 @@ function v2Reduce(ctx, raw, frames) {
 function stateFor(ctx, raw) {
   const previous = object2(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.thread !== ctx.threadId)
-    return { epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, messages: /* @__PURE__ */ Object.create(null), parts: /* @__PURE__ */ Object.create(null), echoes: /* @__PURE__ */ Object.create(null), evidenced: [], completed: [], usage: [] };
+    return { epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, messages: /* @__PURE__ */ Object.create(null), parts: /* @__PURE__ */ Object.create(null), echoes: /* @__PURE__ */ Object.create(null), evidenced: [], completed: [], usage: [], errors: [] };
   const state = previous;
-  return { ...state, messages: Object.assign(/* @__PURE__ */ Object.create(null), state.messages), parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part }])), echoes: Object.fromEntries(Object.entries(state.echoes).map(([id, echo]) => [id, { ...echo, files: [...echo.files] }])), evidenced: [...state.evidenced], completed: [...state.completed], usage: [...state.usage] };
+  return { ...state, messages: Object.assign(/* @__PURE__ */ Object.create(null), state.messages), parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part }])), echoes: Object.fromEntries(Object.entries(state.echoes).map(([id, echo]) => [id, { ...echo, files: [...echo.files] }])), evidenced: [...state.evidenced], completed: [...state.completed], usage: [...state.usage], errors: [...state.errors ?? []] };
 }
 function bounded2(map, limit) {
   const keys = Object.keys(map);
@@ -3000,9 +3000,22 @@ function ownSession(event) {
   const params = object2(event.properties);
   return text(params.sessionID) ?? text(object2(params.part).sessionID) ?? text(object2(params.info).sessionID) ?? (String(event.type).startsWith("session.") ? text(object2(params.info).id) : void 0);
 }
+function admitted(state, request2) {
+  return request2.written === true || request2.handedOff === true && state.evidenced.includes(request2.sendId);
+}
 function currentTurn(ctx, state, index) {
   const sequence = ctx.streamWindow?.frameSequences?.[index];
-  return state.turn ?? ctx.activeTurnId ?? ctx.streamWindow?.turnRequests?.find((request2) => request2.written && request2.afterSequence !== void 0 && sequence !== void 0 && sequence > request2.afterSequence)?.turnId;
+  return state.turn ?? ctx.activeTurnId ?? ctx.streamWindow?.turnRequests?.find((request2) => admitted(state, request2) && request2.afterSequence !== void 0 && sequence !== void 0 && sequence > request2.afterSequence)?.turnId;
+}
+function failTurn(ctx, state, turn, error, fallback, events) {
+  const interrupted = error.name === "MessageAbortedError";
+  if (!interrupted) {
+    const { content, remediation } = classifiedTurnError(error, ctx.settings.model, fallback);
+    events.push(...runtimeTurnErrorEvents(ctx.threadId, turn, turn ? ++state.seq : state.seq, content, remediation));
+  }
+  if (turn) completeTurn(state, turn);
+  events.push({ kind: "turnState", threadId: ctx.threadId, ...turn ? { turnId: turn } : {}, state: "idle", detail: interrupted ? "interrupted" : "failed" });
+  if (error.name === "ProviderAuthError") events.push({ kind: "auth", state: "signedOut" }, { kind: "authentication", authentication: { state: "needs_auth", methods: binding(ctx).methods } });
 }
 function completeTurn(state, turn) {
   state.completed.push(turn);
@@ -3014,7 +3027,7 @@ function evidence(ctx, state, part, sequence, events) {
   if (!planned || state.evidenced.includes(planned.sendId)) return;
   const claim = ctx.claimedSends.find((claim2) => claim2.sendId === planned.sendId && claim2.threadId === ctx.threadId);
   const witness2 = ctx.streamWindow?.turnRequests?.find((request2) => request2.sendId === planned.sendId);
-  if (!claim || !witness2?.written || witness2.afterSequence === void 0 || sequence === void 0 || sequence <= witness2.afterSequence) return;
+  if (!claim || !witness2 || !witness2.written && witness2.handedOff !== true || witness2.afterSequence === void 0 || sequence === void 0 || sequence <= witness2.afterSequence) return;
   const echo = state.echoes[planned.sendId] ?? { text: false, files: [] };
   if (part.type === "text" && part.text === claim.input.text && part.synthetic !== true) {
     echo.text = true;
@@ -3063,6 +3076,14 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "usage", threadId: ctx.threadId, usage: { response_id: id, input_tokens: usage.tokens.input, output_tokens: usage.tokens.output, ...count(cache.read) !== void 0 ? { cache_read_tokens: Number(cache.read) } : {}, ...count(cache.write) !== void 0 ? { cache_write_tokens: Number(cache.write) } : {}, ...typeof info.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? { cost_micros: Math.round(info.cost * 1e6) } : {} } });
         }
         if (typeof info.modelID === "string" && typeof info.providerID === "string") events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: { model: `${info.providerID}/${info.modelID}` } });
+        const error = object2(info.error);
+        if (Object.keys(error).length && !state.errors.includes(id)) {
+          const turn = currentTurn(ctx, state, index);
+          if (turn && state.completed.includes(turn)) continue;
+          state.errors.push(id);
+          state.errors = state.errors.slice(-64);
+          failTurn(ctx, state, turn, error, "OpenCode reported a model error", events);
+        }
       }
       continue;
     }
@@ -3111,14 +3132,7 @@ function runtimeReduce(ctx, raw, frames) {
     if (type === "session.error") {
       const error = object2(params.error), turn = currentTurn(ctx, state, index);
       if (turn && state.completed.includes(turn)) continue;
-      const interrupted = error.name === "MessageAbortedError";
-      if (!interrupted) {
-        const { content, remediation } = classifiedTurnError(error, ctx.settings.model, "OpenCode reported a session error");
-        events.push(...runtimeTurnErrorEvents(ctx.threadId, turn, turn ? ++state.seq : state.seq, content, remediation));
-      }
-      if (turn) completeTurn(state, turn);
-      events.push({ kind: "turnState", threadId: ctx.threadId, ...turn ? { turnId: turn } : {}, state: "idle", detail: interrupted ? "interrupted" : "failed" });
-      if (error.name === "ProviderAuthError") events.push({ kind: "auth", state: "signedOut" }, { kind: "authentication", authentication: { state: "needs_auth", methods: binding(ctx).methods } });
+      failTurn(ctx, state, turn, error, "OpenCode reported a session error", events);
     }
   }
   bounded2(state.echoes, 32);
@@ -3715,6 +3729,9 @@ var plugin = {
   parseSessionObservations: sessionObservations,
   usesStructuredChat() {
     return true;
+  },
+  sessionStorePath() {
+    return opencodeDbPath();
   },
   *readStructuredChat(_cwd, sessionId, cursor) {
     const db = opencodeDbPath();

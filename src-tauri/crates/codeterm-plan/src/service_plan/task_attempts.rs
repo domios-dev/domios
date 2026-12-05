@@ -736,19 +736,35 @@ impl PlanStore {
         let task = &read.task;
         super::task_dispatch::task_respawn_status(&task.status)?;
         let source = read.source.take().ok_or(PlanError::TaskNotFound)?;
-        let (task_provider, task_model) = split_provider_model(task.model.as_deref());
+        let (task_provider, task_model) = task
+            .model
+            .as_deref()
+            .and_then(|value| value.split_once(':'))
+            .map(|(provider, model)| (Some(provider.to_owned()), Some(model.to_owned())))
+            .unwrap_or_else(|| split_provider_model(task.model.as_deref()));
         let source_provider = source.provider.clone().or(source.agent_type.clone());
         let provider = request
             .provider
             .or(source_provider.clone())
-            .or(task_provider)
+            .or(task_provider.clone())
             .unwrap_or_else(|| "claude".into());
-        let model = request
-            .model
-            .or(source.model.clone())
-            .or(source.provider_resolved_model.clone())
-            .or(source.requested_model.clone())
-            .or_else(|| source_provider.is_none().then_some(task_model).flatten());
+        let provider_changed = source_provider
+            .as_deref()
+            .is_some_and(|source| source != provider);
+        let model = request.model.or_else(|| {
+            if provider_changed {
+                (task_provider.as_deref() == Some(provider.as_str()))
+                    .then_some(task_model.clone())
+                    .flatten()
+            } else {
+                source
+                    .model
+                    .clone()
+                    .or(source.provider_resolved_model.clone())
+                    .or(source.requested_model.clone())
+                    .or_else(|| source_provider.is_none().then_some(task_model).flatten())
+            }
+        });
         let reasoning_effort = request.reasoning_effort.or(source.reasoning_effort.clone());
         let report_command = task_report_command(plan_id, &task.id);
         let manifest = super::plan_skills::plan_skill_manifest(self, plan_id)?;

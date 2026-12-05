@@ -21,9 +21,19 @@ pub(super) fn start(
         permission_bypass,
         ownership,
         allow_bootstrap,
-        selection,
+        mut selection,
     } = target;
     let session_id = ownership.select_session(session_id);
+    if ownership == LaunchOwnership::Main {
+        let mux_guard = mux.read();
+        if let Some(tab) = mux_guard.get_tab(&tab_id) {
+            selection = super::super::session_contract::preserved_launch_selection(
+                provider_name,
+                super::super::session_contract::TabModelChoice::from_tab(tab),
+                selection,
+            );
+        }
+    }
     if session_id.is_none() {
         if let Err(error) = crate::service::execution_sandbox::enforce_delegation_ceiling(
             svc,
@@ -57,18 +67,17 @@ pub(super) fn start(
             Some(&svc.mem),
         )
     });
-    let model_resolution = session_id.is_none().then(|| {
-        crate::service::spawn::resolve_fresh_agent_model_with_notice(
-            &svc.configuration(),
-            &svc.agent_registry,
-            provider_name,
-            selection.model.clone(),
-            None,
-        )
-    });
+    let use_resume = session_id.is_some();
+    let model_resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+        &svc.configuration(),
+        &svc.agent_registry,
+        provider_name,
+        selection.model.clone(),
+        session_id.as_deref(),
+    );
     let mut model_args = model_resolution
-        .as_ref()
-        .and_then(|resolution| resolution.model.as_deref())
+        .model
+        .as_deref()
         .and_then(|model| {
             svc.agent_registry
                 .with_provider(provider_name, |provider| provider.model_launch_args(model))
@@ -76,19 +85,15 @@ pub(super) fn start(
         .unwrap_or_default();
     let preset_args = selection.preset_args.clone();
     model_args.extend(selection.preset_args);
-    model_args.extend(
-        svc.reasoning_effort_launch_args_or_notice(
-            &tab_id,
-            provider_name,
-            model_resolution
-                .as_ref()
-                .and_then(|resolution| resolution.model.as_deref()),
-            selection.reasoning_effort.as_deref(),
-        ),
-    );
-    if let Some(resolution) = model_resolution.as_ref() {
+    model_args.extend(svc.reasoning_effort_launch_args_or_notice(
+        &tab_id,
+        provider_name,
+        model_resolution.model.as_deref(),
+        selection.reasoning_effort.as_deref(),
+    ));
+    if !use_resume {
         if let Some(tab) = mux.write().get_tab_mut(&tab_id) {
-            crate::service::spawn::persist_model_launch_identity(tab, None, resolution);
+            crate::service::spawn::persist_model_launch_identity(tab, None, &model_resolution);
             crate::service::reasoning_effort::persist_launch_identity(
                 tab,
                 None,
@@ -102,7 +107,7 @@ pub(super) fn start(
             crate::service::restored_launch::RestorableLaunchCapture {
                 provider_id: provider_name,
                 requested_model: selection.model,
-                model: resolution.model.clone(),
+                model: model_resolution.model.clone(),
                 reasoning_effort: selection.reasoning_effort,
                 args: (!preset_args.is_empty()).then_some(preset_args),
                 agent_name: None,
@@ -112,6 +117,30 @@ pub(super) fn start(
                 permission_bypass_requested: permission_bypass,
             },
         );
+    } else if model_resolution.requested_model.is_some()
+        || model_resolution.model.is_some()
+        || selection.reasoning_effort.is_some()
+    {
+        if let Some(tab) = mux.write().get_tab_mut(&tab_id) {
+            if model_resolution.requested_model.is_some() || model_resolution.model.is_some() {
+                crate::service::spawn::persist_model_launch_identity(tab, None, &model_resolution);
+                tab.restorable_launch.captured = true;
+                tab.restorable_launch.requested_model = model_resolution.requested_model.clone();
+                tab.restorable_launch.model = model_resolution.model.clone();
+            }
+            if selection.reasoning_effort.is_some() {
+                crate::service::reasoning_effort::persist_launch_identity(
+                    tab,
+                    None,
+                    selection.reasoning_effort.as_deref(),
+                );
+                tab.restorable_launch.captured = true;
+                tab.restorable_launch.requested_reasoning_effort =
+                    selection.reasoning_effort.clone();
+                tab.restorable_launch.resolved_reasoning_effort =
+                    selection.reasoning_effort.clone();
+            }
+        }
     }
     let cols = 120u16;
     let rows = 40u16;
@@ -276,7 +305,6 @@ pub(super) fn start(
     }
     log::info!("[general-agent] Shell ready, building launch command...");
 
-    let use_resume = session_id.is_some();
     let mut startup_message = None;
     let mut first_turn_planned = false;
     let mut bootstrap_included = false;
@@ -294,6 +322,7 @@ pub(super) fn start(
                     Some(&svc.mem),
                 )),
                 starter_prompt: crate::agent::provider::StarterPrompt::NoStarter,
+                args: (!model_args.is_empty()).then_some(model_args),
                 skip_permissions: permission_bypass,
                 host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
                 ..Default::default()
@@ -535,11 +564,6 @@ pub(super) fn start(
         tab.agent_booting = false;
     }
     svc.emit_boot_stage(&tab_id, BootStage::AgentReady, None);
-    svc.observe_tab_state(
-        &tab_id,
-        crate::service::supporter_tab_state::ObservationTrigger::SpawnReady,
-        "general_agent_launch_ready",
-    );
     let settled_tab = { mux.read().get_tab(&tab_id).cloned() };
     if let Some(tab) = settled_tab.as_ref() {
         svc.general_agent_watchdog_event(tab, super::super::WatchdogEvent::LaunchSettlement);

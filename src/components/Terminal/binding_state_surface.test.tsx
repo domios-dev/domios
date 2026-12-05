@@ -1,4 +1,3 @@
-import { tabActivity } from "../../lib/tabActivity";
 import { Component, act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
@@ -212,8 +211,7 @@ const tests: Test[] = [
   ["binding_state_surface reaches rebind through the visible repair mechanism", async () => {
     installDom();
     const { __setInvokeForTest } = await import("../../lib/bridge");
-    const { AgentStateIndicator } = await import("./AgentStateIndicator");
-    const { SessionBindingRecoveryForm } = await import("./SessionBindingRecoveryForm");
+    const { BindingRepair } = await import("./recovery/BindingRepair");
     const commands: Array<{ command: string; args?: Record<string, unknown> }> = [];
     let recorded: () => void = () => undefined;
     const firstCommand = new Promise<void>((resolve) => {
@@ -226,26 +224,12 @@ const tests: Test[] = [
     };
     __setInvokeForTest(invokeMock);
 
-    function Harness() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <AgentStateIndicator activity={tabActivity({ agent_state: { state: "quiet" } }, "Idle")} onRebind={() => setOpen(true)} />
-          {open && (
-            <SessionBindingRecoveryForm
-              tabId="tab-a"
-              suggestedSessionId="requested-session"
-              onClose={() => setOpen(false)}
-            />
-          )}
-        </>
-      );
-    }
+    const Harness = () => <BindingRepair tabId="tab-a" sessionId="requested-session" />;
 
     const host = document.createElement("div");
     const root = createRoot(host);
     await act(async () => root.render(<Harness />));
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="agent-rebind"]')?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Repair session binding"]')?.click());
     const form = host.querySelector<HTMLFormElement>('[data-testid="session-binding-recovery"]');
     assert(form, "the rail action opens the in-tab recovery form");
     const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');

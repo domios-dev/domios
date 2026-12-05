@@ -47,8 +47,6 @@ pub trait BridgeTabPort: Send + Sync {
     /// own address for that message; the daemon stores it and hands it back to
     /// the same channel later, never reading it.
     fn record_channel_placement(&self, receipt: &PlacementReceipt, locator: &str);
-    fn telegram_token(&self) -> Option<String>;
-    fn telegram_token_path(&self) -> PathBuf;
     /// The single owner of per-tab thread bindings.
     fn threads(&self) -> Arc<ThreadService>;
     fn thread_tabs(&self) -> &dyn ThreadTabs;

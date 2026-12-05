@@ -321,6 +321,41 @@ pub fn cleanup_stale_staging(ctx: PluginCtx) -> Result<(), String> {
     staging::cleanup_stale(&plugins_root())
 }
 
+/// Checks whether `id` may be installed as a third-party local `.dompl` package:
+/// refuses invalid IDs, reserved/system IDs, official-channel IDs, and replacing an
+/// existing official-channel install.
+pub fn check_third_party_import_id_allowed(data_root: &Path, id: &str) -> Result<(), String> {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: None,
+    });
+    install::check_third_party_import_id_allowed(id)
+}
+
+/// Checks `minCodeterm` semver compatibility against `host_version`.
+pub fn check_min_codeterm_compatible(
+    min_codeterm: Option<&str>,
+    host_version: &str,
+) -> Result<(), String> {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: PathBuf::new(),
+        version: Some(host_version.to_string()),
+    });
+    util::compat_check(min_codeterm)
+}
+
+/// Installs a validated, unpacked `.dompl` plugin directory as an unsigned third-party
+/// local install through the shared staging, config-preservation, audit, and lifecycle path.
+pub fn install_unpacked_package(
+    ctx: PluginCtx,
+    staged_dir: &Path,
+    id: &str,
+    file_hash: &str,
+) -> Result<serde_json::Value, String> {
+    let _guard = enter_ctx(ctx);
+    install::install_unpacked_package(staged_dir, id, file_hash)
+}
+
 #[cfg(test)]
 pub(crate) fn test_env_lock() -> &'static std::sync::Mutex<()> {
     use std::sync::{Mutex, OnceLock};

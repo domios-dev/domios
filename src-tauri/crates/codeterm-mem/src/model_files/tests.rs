@@ -34,3 +34,31 @@ fn embedder_candidates_pinned_snapshot_cache_needs_no_ref_and_cannot_follow_anot
         .unwrap();
     assert_eq!(wrong.cached(repo, "config.json"), None);
 }
+
+#[test]
+fn model_cache_dir_shares_dev_cache_and_keeps_prod_separate() {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    let home = PathBuf::from("/machine/home");
+    let dev_path = crate::resolve_model_cache_dir(None, Some(home.clone()), true);
+    assert_eq!(dev_path, home.join(".domios-dev").join("fastembed_cache"));
+
+    let prod_path = crate::resolve_model_cache_dir(None, Some(home.clone()), false);
+    assert_eq!(prod_path, home.join(".domios").join("fastembed_cache"));
+    assert_ne!(dev_path, prod_path);
+
+    let explicit = crate::resolve_model_cache_dir(
+        Some(OsString::from("/custom/embed")),
+        Some(home.clone()),
+        true,
+    );
+    assert_eq!(explicit, PathBuf::from("/custom/embed"));
+
+    let empty_override =
+        crate::resolve_model_cache_dir(Some(OsString::from("")), Some(home.clone()), true);
+    assert_eq!(
+        empty_override,
+        home.join(".domios-dev").join("fastembed_cache")
+    );
+}

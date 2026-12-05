@@ -142,10 +142,12 @@ pub(super) fn claim_restart_attempt(
             });
         }
     }
+    // Automatic recovery throttles only itself, so Restart after a failed recovery relaunches.
     if admission == RestartAdmission::AutomaticRecovery {
         state.last_automatic_restart.insert(tab_id.to_string(), now);
+    } else {
+        state.last_restart.insert(tab_id.to_string(), now);
     }
-    state.last_restart.insert(tab_id.to_string(), now);
     state.in_progress.insert(tab_id.to_string());
     Ok(RestartClaim {
         tracker: tracker.clone(),
@@ -198,6 +200,7 @@ pub trait AgentRestartExt {
         model_switch: Option<&model_switch::ModelSwitchLaunch>,
         mode: RestartMode,
         account: Option<&crate::service::agent_lifecycle::AccountRestartTarget>,
+        returns: RestartReturn,
     ) -> Result<RestartOutcome, RestartAttemptError>;
     fn settle_restored_binding(
         &self,
@@ -357,7 +360,15 @@ impl AgentRestartExt for ServiceContext {
         model_switch: Option<&model_switch::ModelSwitchLaunch>,
         mode: RestartMode,
     ) -> Result<RestartOutcome, RestartAttemptError> {
-        self.restart_live_agent_with_account(snap, force, grace_secs, model_switch, mode, None)
+        self.restart_live_agent_with_account(
+            snap,
+            force,
+            grace_secs,
+            model_switch,
+            mode,
+            None,
+            RestartReturn::Readiness,
+        )
     }
 
     fn restart_live_agent_with_account(
@@ -368,6 +379,7 @@ impl AgentRestartExt for ServiceContext {
         model_switch: Option<&model_switch::ModelSwitchLaunch>,
         mode: RestartMode,
         account: Option<&crate::service::agent_lifecycle::AccountRestartTarget>,
+        returns: RestartReturn,
     ) -> Result<RestartOutcome, RestartAttemptError> {
         if account.is_some()
             && (mode != RestartMode::Standard
@@ -672,6 +684,17 @@ impl AgentRestartExt for ServiceContext {
         );
         drop(pty_claim);
         restart_claim.begin_settling();
+        if returns == RestartReturn::Admission {
+            self.log_restart_timeline("admitted", &outcome);
+            admission::finish_admitted_restart(
+                self,
+                restart_claim,
+                outcome.clone(),
+                snap,
+                attempt_carry_required,
+            );
+            return Ok(outcome);
+        }
 
         let ready = self.finish_observed_restart(
             outcome,
@@ -988,6 +1011,13 @@ impl AgentRestartExt for ServiceContext {
             crate::service::boot_stage::RestartReadiness::Failed { pty_id, reason } => {
                 outcome.new_pty_id = pty_id;
                 self.log_restart_timeline("failed", &outcome);
+                if let Some(session_id) = outcome.session_id.as_deref() {
+                    self.keep_session_after_failed_relaunch(
+                        &outcome.tab_id,
+                        &outcome.provider,
+                        session_id,
+                    );
+                }
                 Err(RestartAttemptError::Failed {
                     outcome,
                     reason,
@@ -1085,6 +1115,8 @@ fn evidenced_transcript_block(snap: &TabRestartSnapshot) -> Option<String> {
 }
 
 mod account;
+pub mod admission;
+pub use admission::RestartReturn;
 pub mod exit_recovery;
 pub mod failed_launch;
 pub mod fresh;

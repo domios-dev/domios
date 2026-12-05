@@ -4,9 +4,11 @@ export type HelpSectionId =
   | "overview"
   | "workspaces"
   | "agents"
+  | "teams"
   | "plans"
   | "curator"
   | "blueprints"
+  | "apps"
   | "memory"
   | "supporter-agent"
   | "mesh"
@@ -19,8 +21,7 @@ export type HelpFigureId =
   | "agent-hierarchy"
   | "plan-pipeline"
   | "task-status-flow"
-  | "supporter-recall"
-  | "supporter-tab-state";
+  | "supporter-recall";
 
 export type HelpSettingsTarget = "supporter-agent" | "telegram-bridge";
 

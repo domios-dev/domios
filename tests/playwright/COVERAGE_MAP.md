@@ -62,6 +62,7 @@
 - [tests/playwright/suites/12-web/multitab-perf.spec.ts](../../tests/playwright/suites/12-web/multitab-perf.spec.ts) - multitab perf covers its Playwright acceptance contract.
 - [tests/playwright/suites/12-web/network-primitives.spec.ts](../../tests/playwright/suites/12-web/network-primitives.spec.ts) - network primitives covers its Playwright acceptance contract.
 - [tests/playwright/suites/12-web/returning-packaged-browser.spec.ts](../../tests/playwright/suites/12-web/returning-packaged-browser.spec.ts) - A returning mobile browser holding a cached DEV service worker and shell picks up the packaged production deploy on reload.
+- [tests/playwright/suites/12-web/sidebar-touch.spec.ts](../../tests/playwright/suites/12-web/sidebar-touch.spec.ts) - sidebar-touch.spec.ts
 - [tests/playwright/suites/12-web/tab-switch-bounce.spec.ts](../../tests/playwright/suites/12-web/tab-switch-bounce.spec.ts) - Web tab switching stays on the user-selected tab after split backend focus updates.
 - [tests/playwright/suites/12-web/voice-indicator.spec.ts](../../tests/playwright/suites/12-web/voice-indicator.spec.ts) - voice indicator covers its Playwright acceptance contract.
 - [tests/playwright/suites/12-web/voice-warm-mic.spec.ts](../../tests/playwright/suites/12-web/voice-warm-mic.spec.ts) - voice warm mic covers its Playwright acceptance contract.
@@ -99,6 +100,7 @@
 
 ### 16-chat-view
 
+- [tests/playwright/suites/16-chat-view/chat-app-embeds-load.spec.ts](../../tests/playwright/suites/16-chat-view/chat-app-embeds-load.spec.ts) - Chat `<ds-app>` embed load, scroll, streaming, multi-tab cap, and live-progress throttle oracle.
 - [tests/playwright/suites/16-chat-view/chat-picker-default.spec.ts](../../tests/playwright/suites/16-chat-view/chat-picker-default.spec.ts) - A tab's opening view follows chat capability until the user chooses otherwise.
 - [tests/playwright/suites/16-chat-view/chat-plan-links.spec.ts](../../tests/playwright/suites/16-chat-view/chat-plan-links.spec.ts) - Structured chat plan/task refs resolve through the global plan index and deep-link across workspaces.
 - [tests/playwright/suites/16-chat-view/chat-rendering.spec.ts](../../tests/playwright/suites/16-chat-view/chat-rendering.spec.ts) - Chat view renders empty, user, assistant, code, and image message shapes.

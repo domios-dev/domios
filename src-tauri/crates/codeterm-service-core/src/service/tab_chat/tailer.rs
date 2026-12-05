@@ -39,6 +39,7 @@ pub struct TailerHandle {
     offset: Arc<AtomicU64>,
     join: Mutex<Option<thread::JoinHandle<()>>>,
     wake: Option<SyncSender<()>>,
+    session_owned: bool,
     reattach: Option<Arc<AtomicBool>>,
 }
 
@@ -81,12 +82,25 @@ impl TailerHandle {
             offset,
             join: Mutex::new(Some(join)),
             wake: None,
+            session_owned: false,
             reattach: None,
         }
     }
 
+    /// A subscriber-owned worker whose wait the host can cut short.
+    pub(super) fn interruptible(
+        stop_flag: Arc<AtomicBool>,
+        offset: Arc<AtomicU64>,
+        join: thread::JoinHandle<()>,
+        wake: SyncSender<()>,
+    ) -> Self {
+        let mut handle = Self::new(stop_flag, offset, join);
+        handle.wake = Some(wake);
+        handle
+    }
+
     pub(crate) fn session_owned(&self) -> bool {
-        self.wake.is_some()
+        self.session_owned
     }
 
     /// Re-read; the subscription is rebuilt only when its watch has proven dead.
@@ -115,6 +129,7 @@ impl TailerHandle {
             offset,
             join: Mutex::new(Some(join)),
             wake: Some(wake),
+            session_owned: true,
             reattach: None,
         }
     }

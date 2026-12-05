@@ -1,34 +1,51 @@
 import { baseDaemonTransport } from "../daemonBootstrap";
 import { assertWebRequestContext, IS_WEB, relayTarget, webRequestContext } from "../webApi";
 import { createTransportClient, decodeTransportResponse } from "../transportClient";
-import { classifyTabTarget } from "../remoteTabTransport";
+import { classifyTabTarget, parseCompositeTabId } from "../remoteTabTransport";
+import type { DictationStart } from "../../../gen/DictationStart";
 import type { DictationStartResult } from "../../../gen/DictationStartResult";
 import type { DictationUpdate } from "../../../gen/DictationUpdate";
 
 export const DICTATION_PCM_BYTES = 16_000;
+const SECURE_OWNER_REASON = "Live dictation needs a direct secure (HTTPS) Domios owner window.";
+const INVALID_REMOTE_REASON = "Invalid remote tab target for dictation.";
+
+interface DictationTarget {
+  tabId: string;
+  remotePeerId?: string;
+}
+
+function resolveDictationTarget(tabId: string, relayPeerId: string | null): DictationTarget {
+  const parsed = parseCompositeTabId(tabId);
+  if (parsed) return { tabId: parsed.remoteTabId, remotePeerId: parsed.peerId };
+  if (classifyTabTarget(tabId).kind === "invalid-remote") throw new Error(INVALID_REMOTE_REASON);
+  return relayPeerId ? { tabId, remotePeerId: relayPeerId } : { tabId };
+}
 
 export function remoteDictationUnavailable(tabId?: string): string | null {
-  return classifyTabTarget(tabId).kind === "local" && !relayTarget()
-    ? null
-    : "Dictation is unavailable over Mesh. Open the composer directly on its host machine.";
+  if (classifyTabTarget(tabId).kind === "invalid-remote") return INVALID_REMOTE_REASON;
+  if (IS_WEB && !window.isSecureContext) return SECURE_OWNER_REASON;
+  return null;
 }
 
 export function createDictationTransport(session: string, tabId: string) {
   const unavailable = remoteDictationUnavailable(tabId);
   if (unavailable) throw new Error(unavailable);
+  const initialRelayPeerId = relayTarget()?.id ?? null;
+  const target = resolveDictationTarget(tabId, initialRelayPeerId);
   const owner = baseDaemonTransport();
   const generation = webRequestContext();
   const token = owner.currentToken();
   const origin = owner.origin();
-  if (!token || relayTarget() || (IS_WEB && (!window.isSecureContext || window.location.origin !== origin))) {
-    throw new Error("Live dictation needs a direct secure (HTTPS) Domios owner window.");
+  if (!token || (IS_WEB && (!window.isSecureContext || window.location.origin !== origin))) {
+    throw new Error(SECURE_OWNER_REASON);
   }
   // Keep redirect and unload semantics intact by using the direct daemon client.
   const client = createTransportClient({ origin, token: () => owner.currentToken() === token ? token : null });
   const path = `/api/dictation/${encodeURIComponent(session)}`;
   const assertCurrent = () => {
     assertWebRequestContext(generation);
-    if (relayTarget() || baseDaemonTransport() !== owner || owner.currentToken() !== token) {
+    if ((relayTarget()?.id ?? null) !== initialRelayPeerId || baseDaemonTransport() !== owner || owner.currentToken() !== token) {
       throw new DOMException("Dictation connection changed", "AbortError");
     }
   };
@@ -56,8 +73,13 @@ export function createDictationTransport(session: string, tabId: string) {
     return { update: result, stopReason: result.stopReason };
   }
   return {
-    async start() {
-      return await post<DictationStartResult>("/api/dictation/start", JSON.stringify({ session, tabId }), AbortSignal.timeout(20_000));
+    async start(signal?: AbortSignal) {
+      const payload: DictationStart = target.remotePeerId
+        ? { session, tabId: target.tabId, remotePeerId: target.remotePeerId }
+        : { session, tabId: target.tabId };
+      const timeout = AbortSignal.timeout(20_000);
+      const startSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      return await post<DictationStartResult>("/api/dictation/start", JSON.stringify(payload), startSignal);
     },
     frame(sequence: number, audio: ArrayBuffer, signal: AbortSignal) {
       return update(sequence, audio, false, signal);

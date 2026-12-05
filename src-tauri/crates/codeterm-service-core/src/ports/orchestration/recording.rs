@@ -88,12 +88,6 @@ impl OrchestrationPort for RecordingOrchestration {
         self.calls.lock().push("reconcile_curator_id");
         Ok(())
     }
-    fn complete_worker_turn_without_report(&self, tab_id: &str, signal: WorkerTurnSignal) {
-        let _ = (tab_id, signal);
-        self.calls
-            .lock()
-            .push("complete_worker_turn_without_report");
-    }
     fn send_refused_report_diagnostic(
         &self,
         reporter_tab_id: &str,

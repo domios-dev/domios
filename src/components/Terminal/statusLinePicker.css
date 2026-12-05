@@ -7,6 +7,20 @@
   flex: 0 1 auto;
 }
 
+/* A model switch in flight: the name and glyph breathe instead of a trailing "Applying…" word. */
+.ct-status-identity-wrap[data-applying] .ct-status-identity__text,
+.ct-status-identity-wrap[data-applying] .ct-status-identity__glyph {
+  animation: ct-identity-applying 1.1s ease-in-out infinite;
+}
+@keyframes ct-identity-applying {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-status-identity-wrap[data-applying] .ct-status-identity__text,
+  .ct-status-identity-wrap[data-applying] .ct-status-identity__glyph { animation: none; opacity: 0.55; }
+}
+
 .ct-status-identity {
   display: inline-flex;
   align-items: baseline;
@@ -70,6 +84,15 @@ button.ct-status-identity {
   opacity: 0.4;
   transform: translateY(-1px);
   transition: opacity var(--ct-duration-fast) ease, transform var(--ct-duration-normal) var(--ct-ease-liquid-settle);
+}
+
+.ct-status-identity__fallback {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ct-warning, var(--ct-muted-fg));
+  font-size: 11px;
 }
 
 button.ct-status-identity:hover,

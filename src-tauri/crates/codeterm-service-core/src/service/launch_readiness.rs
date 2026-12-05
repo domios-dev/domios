@@ -952,7 +952,7 @@ impl ServiceContext {
                 );
             }
         }
-        self.observe_launch_settlement_tab_state(&attempt.tab_id, &settlement);
+        self.general_agent_launch_settled(&attempt.tab_id);
         settlement
     }
 
@@ -1096,7 +1096,7 @@ impl ServiceContext {
         );
     }
 
-    fn notify_recovery_failure_if_needed(
+    pub(crate) fn notify_recovery_failure_if_needed(
         &self,
         tab_id: &str,
         attempt_id: &str,
@@ -1129,10 +1129,11 @@ impl ServiceContext {
             format!(
                 "The agent process exited and its shell is available. Restart this Tab with `{command}`."
             ),
+            false,
         );
     }
 
-    fn raise_agent_exited(&self, tab_id: &str, title: &str, body: String) {
+    fn raise_agent_exited(&self, tab_id: &str, title: &str, body: String, recovery_stopped: bool) {
         self.raise_tab_condition(
             tab_id,
             crate::notification::dedupe::TabCondition::AgentExited,
@@ -1140,6 +1141,7 @@ impl ServiceContext {
                 title: title.to_string(),
                 body,
                 hint: None,
+                recovery_stopped,
             },
         );
     }
@@ -1157,6 +1159,7 @@ impl ServiceContext {
             format!(
                 "Automatic resume did not reach readiness. The shell is available; recover this Tab with `{command}`."
             ),
+            true,
         );
     }
 

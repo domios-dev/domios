@@ -1,0 +1,23 @@
+{
+  "name": "Soft pad",
+  "engine": "subtractive",
+  "tags": ["pad", "warm", "default"],
+  "notes": "Warm slow-attack subtractive pad with gentle lowpass sweep.",
+  "params": {
+    "amp.gain": -8,
+    "amp.env": { "a": 0.45, "d": 0.8, "s": 0.75, "r": 1.2, "curve": "exp" },
+    "amp.velocity": 0.5,
+    "osc1.wave": "saw",
+    "osc1.level": 0.65,
+    "osc1.detune": -9,
+    "osc2.wave": "triangle",
+    "osc2.level": 0.65,
+    "osc2.detune": 9,
+    "filter.type": "lowpass",
+    "filter.cutoff": 1400,
+    "filter.q": 0.8,
+    "filter.env": { "a": 0.7, "d": 1.4, "s": 0.5, "r": 1.0, "curve": "exp" },
+    "filter.env_amount": 16,
+    "filter.keytrack": 0.35
+  }
+}

@@ -1,6 +1,9 @@
-use super::{ffi::*, raw_device_name, raw_device_preparsed_data, raw_input_devices};
+use super::{
+    ffi::*, monotonic_millis, raw_device_name, raw_device_preparsed_data, raw_input_devices,
+};
 use codeterm_local_recording::ReceiverStatusQuery;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
@@ -14,6 +17,12 @@ use windows_sys::Win32::{
 };
 
 static QUERY: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+const QUERY_LOCK_WAIT: Duration = Duration::from_millis(1500);
+
+pub(crate) struct StatusCollection {
+    pub(crate) device: Handle,
+    pub(crate) path: String,
+}
 
 pub(crate) fn same_receiver(selected: &str, candidate: &str) -> bool {
     let selected = selected.to_ascii_uppercase();
@@ -31,8 +40,11 @@ pub(crate) fn same_receiver(selected: &str, candidate: &str) -> bool {
         && a[2].rsplit_once('&').map(|v| v.0) == b[2].rsplit_once('&').map(|v| v.0)
 }
 
-fn selected_path(query: &ReceiverStatusQuery, selected: &str) -> Result<String, String> {
-    let mut found = None;
+pub(crate) fn find_status_collection(
+    query: &ReceiverStatusQuery,
+    selected: &str,
+) -> Result<StatusCollection, String> {
+    let mut found: Option<StatusCollection> = None;
     for device in raw_input_devices().map_err(|_| "receiver_status_inventory_failed")? {
         if device.device_type != 2 {
             continue;
@@ -75,7 +87,13 @@ fn selected_path(query: &ReceiverStatusQuery, selected: &str) -> Result<String, 
                 return Err("receiver_status_descriptor_unavailable".into());
             }
         }
-        if found.replace(path).is_some() {
+        if found
+            .replace(StatusCollection {
+                device: device.device,
+                path,
+            })
+            .is_some()
+        {
             return Err("receiver_status_receiver_ambiguous".into());
         }
     }
@@ -175,34 +193,78 @@ impl Drop for Operation {
     }
 }
 
+struct SelfQueryGuard<'a> {
+    selected: &'a str,
+    finished: bool,
+}
+
+impl<'a> SelfQueryGuard<'a> {
+    fn begin(selected: &'a str) -> Self {
+        super::status_watch::begin_self_query(selected);
+        Self {
+            selected,
+            finished: false,
+        }
+    }
+
+    fn finish(mut self, report: Option<&[u8]>) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+        self.finished = true;
+        super::status_watch::finish_self_query(self.selected, report, monotonic_millis())
+    }
+}
+
+impl Drop for SelfQueryGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = super::status_watch::finish_self_query(self.selected, None, monotonic_millis());
+        }
+    }
+}
+
 pub fn read(query: &ReceiverStatusQuery, selected: &str) -> Result<Vec<u8>, String> {
     if !query.valid() {
         return Err("receiver_status_invalid_declaration".into());
     }
-    let _query = QUERY.try_lock().ok_or("receiver_status_query_busy")?;
-    let path = selected_path(query, selected)?;
-    let name: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    let handle = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            0xc0000000,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
-            null_mut(),
-        )
+    let deferred_notify = {
+        let _query = QUERY
+            .try_lock_for(QUERY_LOCK_WAIT)
+            .ok_or("receiver_status_query_busy")?;
+        let collection = find_status_collection(query, selected)?;
+        let name: Vec<u16> = collection
+            .path
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                0xc0000000,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err("receiver_status_open_failed".into());
+        }
+        let file = File(handle);
+        let size = query.request.len();
+        let guard = SelfQueryGuard::begin(selected);
+        let mut response = Operation::start(file.0, None, size)?;
+        let mut request = Operation::start(file.0, Some(&query.request), size)?;
+        request.finish(2000, size)?;
+        response.finish(3000, size)?;
+        let report = response.bytes[..size].to_vec();
+        let notify = guard.finish(Some(&report));
+        (report, notify)
     };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err("receiver_status_open_failed".into());
+    let (report, notify) = deferred_notify;
+    if let Some(callback) = notify {
+        super::status_watch::emit_change(&callback);
     }
-    let file = File(handle);
-    let size = query.request.len();
-    let mut response = Operation::start(file.0, None, size)?;
-    let mut request = Operation::start(file.0, Some(&query.request), size)?;
-    request.finish(2000, size)?;
-    response.finish(3000, size)?;
-    Ok(response.bytes[..size].to_vec())
+    Ok(report)
 }
 
 #[link(name = "hid")]

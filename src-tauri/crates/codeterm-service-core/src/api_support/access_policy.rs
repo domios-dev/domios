@@ -91,6 +91,7 @@ impl<'a> PeerScope<'a> {
                         Rail => {
                             perms.contains(&Permission::ReadTabs)
                                 || perms.contains(&Permission::ReadOutput)
+                                || perms.contains(&Permission::ManageCrons)
                         }
                         ReadTabs | ReadMux => perms.contains(&Permission::ReadTabs),
                         ReadOutput | ReadPreview => perms.contains(&Permission::ReadOutput),
@@ -146,8 +147,20 @@ pub fn request_path(path: &str) -> &str {
 pub fn is_preview_read(method: &Method, path: &str) -> bool {
     *method == Method::POST
         && scoped_path(request_path(path), "/api/tabs/").is_some_and(|(_, action)| {
-            matches!(action, "preview/read" | "preview/check" | "preview/prepare")
+            matches!(
+                action,
+                "preview/read" | "preview/check" | "preview/prepare" | "media/lease"
+            )
         })
+}
+
+fn is_tab_media_lease_action(action: &str) -> bool {
+    action.strip_prefix("media/").is_some_and(|lease| {
+        lease.len() == 64
+            && lease
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn scoped_path<'a>(path: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
@@ -254,7 +267,8 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "chat-send"
                         | "chat-send/queue"
                         | "chat-send/dismissals"
-                        | "agent/background-work",
+                        | "agent/background-work"
+                        | "prompt-suggestion",
                     ) => ReadOutput,
                     (
                         &Method::GET,
@@ -277,6 +291,9 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "agent/runtime/thread-history",
                     ) => ReadOutput,
                     _ if is_preview_read(method, path) => ReadPreview,
+                    (&Method::GET | &Method::HEAD, action) if is_tab_media_lease_action(action) => {
+                        ReadPreview
+                    }
                     (
                         &Method::POST,
                         "send"
@@ -305,6 +322,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "agent/runtime/retry"
                         | "agent/runtime/goal",
                     ) => WriteTab,
+                    (&Method::DELETE, "prompt-suggestion") => WriteTab,
                     _ => return None,
                 };
                 PeerScope::new(operation, Tab(id))
@@ -451,13 +469,13 @@ pub fn is_local_only_path(path: &str) -> bool {
                 | "/api/mesh/unrevoke"
                 | "/api/surfaces/close"
         )
+        || path.starts_with("/api/mesh/relay-media/")
         || path.starts_with("/api/mesh/peers/disconnect/")
         || path.starts_with("/api/mesh/peers/") && path.ends_with("/access")
         || (path.starts_with("/api/mesh/cloud/") && !path.starts_with("/api/mesh/cloud/peer/"))
-        // Canvas write-back belongs to the owner on this machine; peers only read previews.
-        || (path.starts_with("/api/tabs/") && path.contains("/preview/canvas/"))
         || (path.starts_with("/api/blueprints/") && path.ends_with("/webhook/configure"))
         || (path.starts_with("/api/teams/") && path.ends_with("/adopt-remote"))
+        || (path.starts_with("/api/teams/") && path.ends_with("/members/release"))
         || scoped_path(path, "/api/workspaces/").is_some_and(|(_, action)| {
             scoped_path(action, "tabs/").is_some_and(|(_, action)| action == "close")
         })

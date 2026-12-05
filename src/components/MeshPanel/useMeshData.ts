@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen } from "../../lib/bridge";
+import type { EnrichedPairedPeer } from "../../lib/cloudMachines/types";
 import type { MeshStatus, MeshPeersResponse, PairedPeer } from "../../lib/types";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
@@ -42,6 +43,7 @@ export interface PeerStatus {
   services_fetched_at?: number | null;
   services_loaded?: boolean;
   relay_protocol_version: number;
+  isCloud?: boolean;
 }
 
 export interface MeshData {
@@ -228,6 +230,8 @@ export function useMeshData(refreshKey: number): MeshDataResult {
       const meshPeers = await invoke<MeshPeersResponse>("mesh_list_peers");
       const paired: PeerStatus[] = (meshPeers.paired ?? []).map(
         (p: PairedPeer) => {
+          const enriched = p as EnrichedPairedPeer;
+          const isCloud = enriched.kind === "cloud" || Boolean(enriched.cloud);
           const installation = meshPeers.installations?.find((row) => row.instance_id === p.instance_id);
           const ingress = installation && meshPeers.direct_ingress?.[installation.installation_id];
           return {
@@ -242,6 +246,7 @@ export function useMeshData(refreshKey: number): MeshDataResult {
             domios_version: p.domios_version || dataRef.current.peers.find((peer) => peer.instance_id === p.instance_id)?.domios_version,
             domios_build: p.domios_build || dataRef.current.peers.find((peer) => peer.instance_id === p.instance_id)?.domios_build,
             relay_protocol_version: p.relay_protocol_version,
+            ...(isCloud ? { isCloud: true } : {}),
           };
         },
       );

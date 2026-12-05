@@ -10,7 +10,7 @@ import { onResync } from "../../lib/resync";
 import { createDelayedMessageFeed } from "./delayedMessageFeed";
 import {ProviderCapabilityBadge} from "./ProviderCapabilityBadge";
 import { cachedSlashCommands, slashCommandsEqual } from "../../lib/providerCapabilities";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { ComposerBubbleRow } from "./ComposerBubbles";
 import { ComposerDock } from "./ComposerDock";
 import { useComposerLayout } from "./useComposerLayout";
@@ -77,12 +77,18 @@ import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/Transcri
 import { useDictationDraft, useDictationSelection } from "./voice/dictationDraft";
 import { useLiveDictation } from "./voice/useLiveDictation";
 import { remoteDictationUnavailable } from "../../lib/transport/dictation";
+import { relayTarget } from "../../lib/webApi";
 import { ExpandedDictationStatus } from "./voice/DictationStatus";
 import { createSpaceDictationHold, SPACE_DICTATION_POP_MS } from "./voice/spaceDictationHold";
 import { DICTATION_ACTION } from "../../lib/mentionSources/actions";
 import { canonicalMentionSlice, replaceMentionRange } from "./composerMentionTokens";
 import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
 import { LIVE_TRANSCRIPT_FILES, useLiveTranscriptHost, type LiveTranscriptFiles } from "./useLiveTranscriptPanel";
+import "./liveTranscriptComposer.css";
+import { tabActivity } from "../../lib/tabActivity";
+import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
+import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
+import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
@@ -102,8 +108,8 @@ declare global {
 const NO_SUGGESTIONS: SlashCommandSuggestion[] = [];
 
 export function composerHint(hasCommands: boolean, phone: boolean): string {
-  if (phone) return hasCommands ? "Ask anything · @ tab · / command" : "Ask anything · @ tab";
-  return hasCommands ? "Ask anything · @ to mention a tab · / for commands" : "Ask anything · @ to mention a tab";
+  if (phone) return hasCommands ? "Ask anything, @ mention, / actions" : "Ask anything, @ mention";
+  return hasCommands ? "Ask anything, @ to mention, / for actions" : "Ask anything, @ to mention";
 }
 
 const SlashPicker = memo(function SlashPicker({
@@ -244,6 +250,9 @@ function ChatComposerImpl({
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
   const sendPolicy = useStartupSend(tabId);
+  const secureInput = useTabSecureInput(tabId, isActive);
+  const hasPendingSecureInputRef = useRef(false);
+  hasPendingSecureInputRef.current = Boolean(secureInput.composerPlaceholder);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
 
@@ -267,7 +276,7 @@ function ChatComposerImpl({
   useDictationSelection(dictationDraft, mentionTokens.draft);
   const dictationIdentity = useMuxSelector(useLatestCallback(state => {
     const tab = state.tabs[tabId];
-    return JSON.stringify([tabId, tab?.pty_id, tab?.agent_session_id, tab?.session_binding_nonce]);
+    return JSON.stringify([relayTarget()?.id ?? null, tabId, tab?.pty_id, tab?.agent_session_id, tab?.session_binding_nonce]);
   }, [tabId]));
   const dictationUnavailable = remoteDictationUnavailable(tabId);
   const dictation = useLiveDictation(tabId, dictationIdentity, isActive && !replacement && !liveLocked && !dictationUnavailable, {
@@ -380,8 +389,27 @@ function ChatComposerImpl({
     textareaRef.current?.focus({ preventScroll: true });
   });
   const [composing, setComposing] = useState(false);
+  const [voiceComposerHidden, setVoiceComposerHidden] = useState(false);
+  const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const suggestionDescId = useId();
+  const coarsePointer = useCoarsePointer() || composerDevice === "phone";
+  const agentBusy = useMuxSelector(useLatestCallback((state) => {
+    const tab = state.tabs[tabId];
+    const status = state.tabStatuses[tabId];
+    const activity = tabActivity(tab, status);
+    return activity.active
+      || activity.kind === "waiting-on-user"
+      || status === "Working"
+      || status === "Waiting"
+      || tab?.agent_state?.state === "working"
+      || tab?.agent_runtime_state?.active_turn_started_at_ms != null
+      || Boolean(tab?.agent_runtime_questions?.length);
+  }, [tabId]));
   const capsulesActive = !composing && hasCapsuleTokens(input);
-  const attachInline = async (paths: string[]) => capsules.insert(await classifyAttachmentPaths(paths));
+  const attachInline = async (paths: string[]) => {
+    promptSuggestion.consumeOnInput();
+    return capsules.insert(await classifyAttachmentPaths(paths));
+  };
   const commands = useMuxSelector(useLatestCallback(state => state.tabs[tabId]?.agent_runtime_state?.controls?.commands !== undefined
     ? (state.tabs[tabId]?.agent_runtime_state?.controls?.commands ?? []).map(command => ({name:`/${command.name}`,description:command.description,argumentHint:command.argumentHint}))
     : cachedSlashCommands(state.tabs[tabId]?.provider_signals?.capabilities ?? (state.tabs[tabId]?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined)), [tabId]), slashCommandsEqual);
@@ -408,6 +436,53 @@ function ChatComposerImpl({
 
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
+  const hasDraftContent = input.length > 0
+    || attachments.length > 0
+    || hasCapsuleTokens(input)
+    || capsules.uploads.uploads.length > 0
+    || reply.reply !== null;
+  const promptSuggestion = usePromptSuggestion(tabId, {
+    draftEmpty: input.length === 0,
+    hasAttachments: attachments.length > 0,
+    hasCapsules: hasCapsuleTokens(input) || capsules.uploads.uploads.length > 0,
+    hasReply: reply.reply !== null,
+    agentBusy,
+    hasPendingPrompt: Boolean(pendingPrompt || promptDock || secureInput.composerPlaceholder),
+    hasPluginError: Boolean(pluginError || composerInvalid),
+    pickerOpen,
+    mentionPickerOpen,
+    composing: composing || compositionGate.active,
+    voiceActive: dictation.phase !== "idle" || voiceComposerHidden || liveLocked,
+    isActive,
+  }, Boolean(tabProvider));
+  const prevDraftContentRef = useRef({ tabId, hasDraftContent });
+  useEffect(() => {
+    const prev = prevDraftContentRef.current;
+    prevDraftContentRef.current = { tabId, hasDraftContent };
+    if (prev.tabId === tabId && !prev.hasDraftContent && hasDraftContent) {
+      promptSuggestion.consumeOnInput();
+    }
+  }, [tabId, hasDraftContent, promptSuggestion.consumeOnInput]);
+  const pendingSuggestionCaretRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const caret = pendingSuggestionCaretRef.current;
+    if (caret === null) return;
+    pendingSuggestionCaretRef.current = null;
+    const editor = textareaRef.current;
+    if (editor) {
+      editor.focus({ preventScroll: true });
+      editor.setSelectionRange(caret, caret);
+    }
+  }, [displayInput]);
+  const acceptPromptSuggestion = useLatestCallback(() => {
+    const text = promptSuggestion.accept();
+    if (!text) return;
+    pendingSuggestionCaretRef.current = text.length;
+    setComposerInvalid(false);
+    recall.reset();
+    setInput(text);
+    textareaRef.current?.focus({ preventScroll: true });
+  }, []);
   const mentionPicker = useRef<ComposerMentionsHandle>(null);
   function pickMention(mention: ComposerMention, query: MentionQuery) {
     if (mention.id !== DICTATION_ACTION) { mentionTokens.insert(mention, query); return; }
@@ -434,7 +509,7 @@ function ChatComposerImpl({
 
   useEffect(() => {
     const id = setTimeout(() => {
-      if (isActiveRef.current) textareaRef.current?.focus();
+      if (isActiveRef.current && !hasPendingSecureInputRef.current) textareaRef.current?.focus();
     }, 0);
     return () => clearTimeout(id);
   }, []);
@@ -555,6 +630,7 @@ function ChatComposerImpl({
     if (duplicate) return;
     lastSendRef.current = { text: dupKey, at: Date.now() };
     pendingDraftsRef.current.add(dupKey);
+    secureInput.notePlainChatSubmitted();
     onWillSendMessage(text);
     const voicePendingContent = recordedVoiceAttachments.map(path => formatAttachmentMarker(path, "voice", "voice")).join("\n");
     const replyPreview = quoted
@@ -701,13 +777,14 @@ function ChatComposerImpl({
 
   const openLiveTranscript = useLatestCallback(() => {
     if (!transcript || liveLocked) return;
+    const anchorRect = shellRef.current?.getBoundingClientRect() ?? null;
     if (dictation.active()) {
       void Promise.resolve(dictation.cancel()).finally(() => {
-        transcript.open(tabId, { autostart: true });
+        transcript.open(tabId, { autostart: true, anchorRect });
       });
       return;
     }
-    transcript.open(tabId, { autostart: true });
+    transcript.open(tabId, { autostart: true, anchorRect });
   }, [liveLocked, tabId, transcript]);
 
   if (replacement) return <ComposerDock mode={composerLayout.mode} ref={shellRef}>{replacement}</ComposerDock>;
@@ -720,7 +797,11 @@ function ChatComposerImpl({
       expanded={expandedEditor}
       tabId={tabId}
       onAttach={(paths) => void attachInline(paths)}
-      uploadFiles={capsules.uploads.addFiles}
+      uploadFiles={(files) => {
+        promptSuggestion.consumeOnInput();
+        return capsules.uploads.addFiles(files);
+      }}
+      onComposerHiddenChange={setVoiceComposerHidden}
       onSend={sendFromComposer}
       onSchedule={!liveLocked && dictation.phase === "idle" ? () => { setExpandedEditor(false); openScheduleModal(); } : undefined}
       onSendWithAttachments={(paths) => void send(paths)}
@@ -738,7 +819,11 @@ function ChatComposerImpl({
             <span className="ct-live-lock-title">Live Transcript is listening</span>
             <span className="ct-live-lock-hint hidden sm:inline">Drop or paste files here</span>
           </span>
-          <button type="button" className="ct-live-lock-open" onClick={() => transcript.open(tabId)}>
+          <button
+            type="button"
+            className="ct-live-lock-open"
+            onClick={() => transcript.open(tabId, { anchorRect: shellRef.current?.getBoundingClientRect() ?? null })}
+          >
             <AudioLines size={13} aria-hidden="true" />Open Transcript
           </button>
         </div>
@@ -765,7 +850,7 @@ function ChatComposerImpl({
         onPick={pickSlashCommand}
       />
       {!liveLocked && <ComposerMentions ref={mentionPicker} tabId={tabId} input={displayInput} setInput={mentionTokens.change} onInsert={pickMention} tokens={mentionTokens.draft.tokens}
-        onPicked={refocusComposer} textareaRef={textareaRef} anchorRef={shellRef} />}
+        onPicked={refocusComposer} onActiveChange={setMentionPickerOpen} textareaRef={textareaRef} anchorRef={shellRef} />}
       {plansSink}
       {!sendPolicy.allowed && <span role="status">Connecting to chat — sending is unavailable</span>}
       <ComposerCapsuleField
@@ -785,11 +870,13 @@ function ChatComposerImpl({
           data-tab-id={tabId}
           data-dictating={dictation.phase === "listening" ? "true" : undefined}
           aria-label="Message composer"
+          aria-describedby={promptSuggestion.offered ? suggestionDescId : undefined}
           readOnly={liveLocked}
           aria-invalid={composerInvalid}
           ref={textareaRef}
           value={displayInput}
           onChange={(e) => {
+            if (e.target.value.length > 0) promptSuggestion.consumeOnInput();
             setComposerInvalid(false);
             recall.reset();
             mentionTokens.change(e.target.value, (e.nativeEvent as InputEvent).inputType);
@@ -884,6 +971,26 @@ function ChatComposerImpl({
               reply.clear();
               return;
             }
+            if (
+              e.key === "Tab"
+              && !e.shiftKey
+              && !e.ctrlKey
+              && !e.metaKey
+              && !e.altKey
+              && document.activeElement === e.currentTarget
+              && promptSuggestion.offered
+            ) {
+              e.preventDefault();
+              acceptPromptSuggestion();
+              return;
+            }
+            if (e.key === "Escape" && promptSuggestion.offered) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.nativeEvent.stopPropagation();
+              promptSuggestion.dismiss();
+              return;
+            }
             if (enterIntent === "submit") {
               e.preventDefault();
               sendFromComposer();
@@ -893,7 +1000,7 @@ function ChatComposerImpl({
             if (textareaRef.current) mentionTokens.snapSelection(textareaRef.current);
             dictationDraft.noteSelection(mentionTokens.draft, "insertCompositionText");
             beginComposition(compositionGate);
-            if (capsulesActive) setComposing(true);
+            if (capsulesActive || promptSuggestion.offered) setComposing(true);
             if (typeof window !== "undefined") window.__composerPerf?.compositionEvents.push("start");
           }}
           onCompositionEnd={(e) => {
@@ -907,6 +1014,7 @@ function ChatComposerImpl({
             if (typeof window !== "undefined") window.__composerPerf?.compositionEvents.push("end");
           }}
           onPaste={(e) => {
+            promptSuggestion.consumeOnInput();
             if (liveLocked) {
               e.preventDefault();
               void handlePasteEvent(e.nativeEvent);
@@ -926,9 +1034,12 @@ function ChatComposerImpl({
           onCopy={(e) => { capsules.snapSelection(e.currentTarget); if (!mentionTokens.handleCopy(e, false, capsules.toPortable)) capsules.handleCopy(e, false); }}
           onCut={(e) => { if (liveLocked) { e.preventDefault(); return; } capsules.snapSelection(e.currentTarget); if (!mentionTokens.handleCopy(e, true, capsules.toPortable)) capsules.handleCopy(e, true); }}
           onSelect={(e) => { capsules.snapSelection(e.currentTarget); mentionTokens.snapSelection(e.currentTarget); mentionPicker.current?.syncSelection(e.currentTarget); }}
-          placeholder={pendingPrompt
-            ? "Answer the request above to continue."
-            : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone")}
+          placeholder={secureInput.composerPlaceholder
+            ?? (promptSuggestion.offered
+              ? ""
+              : pendingPrompt
+                ? "Answer the request above to continue."
+                : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone"))}
           enterKeyHint={composerDevice === "phone" ? "enter" : "send"}
           style={{
             color: capsulesActive ? "transparent" : "var(--ct-fg, #c9d1d9)",
@@ -937,6 +1048,16 @@ function ChatComposerImpl({
             margin: composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? "8px 0" : 0,
           }}
         />
+        {promptSuggestion.offered && !secureInput.composerPlaceholder && (
+          <PromptSuggestionOverlay
+            turnKey={promptSuggestion.offered.turnKey}
+            firstLine={promptSuggestion.firstLine}
+            fullText={promptSuggestion.offered.text}
+            descriptionId={suggestionDescId}
+            coarsePointer={coarsePointer}
+            onAccept={acceptPromptSuggestion}
+          />
+        )}
         <ComposerMentionHighlight draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
       </ComposerCapsuleField>
     </ComposerActions>
@@ -987,6 +1108,7 @@ function ChatComposerImpl({
       <div className="mb-2 flex flex-wrap items-center gap-1 pl-8 empty:hidden">
       <ProviderCapabilityBadge tabId={tabId} />
       </div>
+      {secureInput.dock}
       {promptDock}
       <div data-testid="composer-row" className="relative">
         {(composerLayout.scrolls || composerLayout.editorPx >= COMPOSER_MAX_HEIGHT) &&

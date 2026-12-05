@@ -16,10 +16,12 @@ mod view;
 mod view_context;
 
 pub(crate) use activity::{is_agent_method, SurfaceActivityGate};
+pub(crate) use agent_call::block_on_runtime;
 pub use exit::{begin_surface_shutdown, SurfaceShutdown};
 pub use model::SurfaceError;
 pub use model::SurfaceOpenRequest;
-pub(crate) use runtime::SurfaceRuntimeRegistry;
+pub(crate) use model::{surface_renderable, tab_has_owner_identity};
+pub(crate) use runtime::{SurfaceRuntimeRegistry, SurfaceState};
 pub use stream_ops::call_surface;
 pub use stream_ops::open_surface_stream;
 pub use stream_ops::CallOrigin;
@@ -97,7 +99,8 @@ impl ServiceContext {
         let owner = mux
             .resolve_tab_id(owner)
             .unwrap_or_else(|| owner.to_string());
-        let mut removed = false;
+        self.workspace_apps().mark_tab_scope_ended(&owner);
+        let mut removed = true;
         for id in mux.get_children_ids(&owner) {
             if mux
                 .get_tab(&id)

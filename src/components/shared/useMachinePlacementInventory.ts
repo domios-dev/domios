@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke, listen } from "../../lib/bridge";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
+import type { EnrichedMeshPeersResponse } from "../../lib/cloudMachines/types";
 import type { MeshPeersResponse } from "../../lib/types";
 import type { MeshIdentityProjection } from "../../lib/machineIdentity";
 import { machinePlacementChoices, type MachinePlacementChoice } from "../../lib/machinePlacement";
 import { rememberMachineIdentities, useAccountMachineNames } from "../../lib/useMeshMachineIdentities";
 
 export function useMachinePlacementInventory(enabled = true) {
-  const [choices, setChoices] = useState<MachinePlacementChoice[] | null>(null);
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
+  const [response, setResponse] = useState<(MeshPeersResponse & MeshIdentityProjection) | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -17,10 +20,10 @@ export function useMachinePlacementInventory(enabled = true) {
     const refresh = async () => {
       const current = ++generation;
       try {
-        const response = await invoke<MeshPeersResponse & MeshIdentityProjection>("mesh_list_peers");
-        if (!active || current !== generation || !Array.isArray(response?.paired)) return;
-        rememberMachineIdentities(response);
-        setChoices(machinePlacementChoices(response));
+        const next = await invoke<MeshPeersResponse & MeshIdentityProjection>("mesh_list_peers");
+        if (!active || current !== generation || !Array.isArray(next?.paired)) return;
+        rememberMachineIdentities(next);
+        setResponse(next);
         setFailed(false);
       } catch {
         if (active && current === generation) setFailed(true);
@@ -37,6 +40,16 @@ export function useMachinePlacementInventory(enabled = true) {
       stop?.();
     };
   }, [enabled]);
+
+  const choices = useMemo<MachinePlacementChoice[] | null>(() => {
+    if (!response) return null;
+    if (cloudUiEnabled) return machinePlacementChoices(response);
+    const enriched = response as EnrichedMeshPeersResponse & MeshIdentityProjection;
+    return machinePlacementChoices({
+      ...response,
+      paired: (enriched.paired ?? []).filter((peer) => peer.kind !== "cloud" && !peer.cloud),
+    });
+  }, [response, cloudUiEnabled]);
 
   const accountNames = useAccountMachineNames();
   const namedChoices = useMemo(() => choices?.map(choice => ({

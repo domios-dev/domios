@@ -1,0 +1,59 @@
+{
+  "id": "supersaw-pad",
+  "name": "Supersaw pad",
+  "tags": [
+    "pad",
+    "supersaw",
+    "wide"
+  ],
+  "technique": "detuned saw unison",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.drift", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.unison.detune", "knob: native:subtractive.unison.spread", "knob: native:subtractive.unison.voices", "knob: native:subtractive.voices"],
+  "formulas": [
+    "fᵢ = f × 2^(cᵢ/1200)"
+  ],
+  "why": "Small detunings yield moving interference and width without requiring a second melody.",
+  "params": {
+    "unison.detune": {
+      "min": 8,
+      "max": 30,
+      "default": 18,
+      "unit": "cents"
+    },
+    "filter.cutoff": {
+      "min": 1200,
+      "max": 5000,
+      "default": 2600,
+      "unit": "Hz"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "voices": 8,
+      "osc1.wave": "saw",
+      "osc1.level": 0.85,
+      "unison.voices": 7,
+      "unison.detune": 18,
+      "unison.spread": 0.8,
+      "drift": 0.12,
+      "filter.type": "lowpass",
+      "filter.cutoff": 2600,
+      "filter.q": 0.8,
+      "amp.env": {
+        "a": 0.35,
+        "d": 0.8,
+        "s": 0.75,
+        "r": 1.0,
+        "curve": "exp"
+      }
+    }
+  },
+  "references": [
+    {
+      "source": "Adam Szabo, How to Emulate the Supersaw, 2010"
+    }
+  ],
+  "licence": "MIT"
+}

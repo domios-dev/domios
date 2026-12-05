@@ -87,8 +87,10 @@ async fn stop_session_scoped(
         return Err(RuntimeFailure::Superseded.to_string());
     }
     if retirement.is_none() {
+        session.recovery.cancel();
         cancel_stop_retry(svc, tab);
     }
+    svc.clear_prompt_suggestion(tab);
     if retirement.is_none() {
         turn_requests::end_for_lifecycle(
             svc,
@@ -180,6 +182,10 @@ async fn stop_session_scoped(
             publish(svc, tab, &session);
             return Err(reason.to_string());
         }
+        process
+            .recheck_owned_cleanup()
+            .await
+            .map_err(|reason| reason.to_string())?;
     }
     transcript::archive(&session).await;
     {

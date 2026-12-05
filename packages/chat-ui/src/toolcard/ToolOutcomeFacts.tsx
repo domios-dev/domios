@@ -47,7 +47,8 @@ function outcomeFacts(event: ToolEvent): ReactElement[] {
       </span>,
     );
   }
-  if (event.interrupted === true && event.message.toolStatus !== "abandoned") {
+  // The progress fact already names these two statuses.
+  if (event.interrupted === true && !["abandoned", "interrupted"].includes(event.message.toolStatus ?? "")) {
     facts.push(<span key="interrupted" data-testid="toolcard-interrupted">interrupted</span>);
   }
   if (event.backgroundTaskId) {

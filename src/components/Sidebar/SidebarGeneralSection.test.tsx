@@ -58,7 +58,7 @@ async function mount(
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async (expanded: boolean, attachedTabs: Tab[] = [], activeTabId: string = main.id, peers = pairedGenerals) => {
+  const render = async (_expanded: boolean, attachedTabs: Tab[] = [], activeTabId: string = main.id, peers = pairedGenerals) => {
     const renderWorkspace = {
       ...workspace,
       tabs: [...workspace.tabs, ...independentGeneralTabs.map((tab) => tab.id), ...attachedTabs.map((tab) => tab.id)],
@@ -74,7 +74,7 @@ async function mount(
     await act(async () => root.render(
       <SidebarDnd handlers={{ reorderTabs: noop, reorderDisplay: noop, reorderWorkspaces: noop }}>
         <PairedWorkspaceInventoryContext.Provider value={{ generals: peers, browse: null }}>
-          <SidebarGeneralSection workspace={renderWorkspace} expanded={expanded} onToggle={noop} data={data}
+          <SidebarGeneralSection workspace={renderWorkspace} data={data}
             actions={{ ...actions, activateTab: onActivate }} workspaces={[renderWorkspace]} />
         </PairedWorkspaceInventoryContext.Provider>
       </SidebarDnd>,
@@ -84,9 +84,12 @@ async function mount(
   return { host, render, close: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 
+// The Utilities tile in the folded "This machine" row is the shells' only disclosure.
 function utilityToggle(host: HTMLElement) {
-  const button = host.querySelector<HTMLButtonElement>('button[aria-label="UTILITIES 3"]');
+  const button = host.querySelector<HTMLButtonElement>('[data-testid="general-inventory-fold"]');
   expect(button).not.toBeNull();
+  expect(button!.getAttribute("aria-label")).toBe("Utilities, 3");
+  expect(button!.closest('[role="group"][aria-label="This machine"]')).not.toBeNull();
   return button!;
 }
 
@@ -135,24 +138,23 @@ it("expanded Utilities shows each shell exactly once inside its controlled list 
   } finally { await view.close(); }
 });
 
-it("places Main, General teams and standalone agents inside General before New session and Utilities", async () => {
+it("places Main, General teams and standalone agents inside General before the folded inventory, with no New session", async () => {
   const view = await mount();
   try {
     const general = view.host.querySelector('[role="region"][aria-label="General workspace contents"]')!;
-    const mainButton = general.querySelector('button[aria-label="General Agent"]')!;
+    const mainButton = general.querySelector('button[aria-description="General Agent"]')!;
     expect(mainButton.closest('[data-testid="tab-item"]')?.querySelector('.sidebar-tab-body__sub--machine')).toBeNull();
     const teamRegion = general.querySelector('section[aria-label="Quartz team"]')!;
     const solo = general.querySelector('button[aria-label="Open tab Solo"]')!;
-    const newSession = Array.from(general.querySelectorAll("button")).find((button) => button.textContent?.trim() === "New session")!;
-    for (const element of [general, mainButton, teamRegion, solo, newSession]) expect(element).toBeTruthy();
+    const fold = general.querySelector('[data-testid="general-inventory-fold"]')!;
+    for (const element of [general, mainButton, teamRegion, solo, fold]) expect(element).toBeTruthy();
+    expect(Array.from(general.querySelectorAll("button")).some((button) => button.textContent?.trim() === "New session")).toBe(false);
     expect(mainButton.compareDocumentPosition(teamRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(teamRegion.compareDocumentPosition(newSession) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(solo.compareDocumentPosition(newSession) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(newSession.compareDocumentPosition(utilityToggle(view.host)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(solo.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fold).toBe(utilityToggle(view.host));
+    expect(fold.compareDocumentPosition(view.host.querySelector('ul[aria-label="Utility shells"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(general.contains(view.host.querySelector('button[aria-label="Open tab Quartz"]'))).toBe(true);
-    await view.render(false);
-    expect(view.host.querySelector('section[aria-label="Quartz team"]')).toBeNull();
-    expect(shellButtons(view.host)).toHaveLength(0);
+    expect(general.querySelector('[data-testid="general-unit"]')?.contains(mainButton)).toBe(true);
   } finally { await view.close(); }
 });
 
@@ -172,7 +174,7 @@ it("lists paired General rows alphabetically and selects their composite viewer 
     const remoteIds = [...view.host.querySelectorAll<HTMLElement>('[data-tab-id^="mesh:"]')].map(row => row.dataset.tabId);
     expect(remoteIds).toEqual(["mesh:peer-a/main", "mesh:peer-z/main"]);
     const localMain = view.host.querySelector('[data-testid="tab-item"][data-tab-id="main"]');
-    expect(localMain?.getAttribute("aria-label")).toBe("General Agent");
+    expect(localMain?.querySelector('button[aria-description="General Agent"]')?.getAttribute("aria-label")).toBe("Main");
     const unavailable = view.host.querySelector('[data-testid="tab-item"][data-tab-id="mesh:peer-z/main"]');
     expect(unavailable?.getAttribute("aria-label")).toContain("offline");
     expect(unavailable?.textContent).not.toContain("working");
@@ -185,7 +187,7 @@ it("lists paired General rows alphabetically and selects their composite viewer 
   } finally { await view.close(); }
 });
 
-it("adds the shared machine label to local and peer General subtitles only", async () => {
+it("names only another machine under a listed General row; this machine's General reads General agent",async () => {
   const peerId = "peer-general";
   rememberAccountMachineNames(snapshot({
     local_installation_id: "local-installation",
@@ -202,8 +204,9 @@ it("adds the shared machine label to local and peer General subtitles only", asy
   }]);
   try {
     const subtitle = (id: string) => view.host.querySelector(`[data-tab-id="${id}"] [data-testid="tab-subline"]`)?.textContent;
-    expect(subtitle(main.id)).toBe("General Agent · Desk #1");
-    expect(subtitle(viewerId)).toBe("General Agent · Desk #2");
+    expect(subtitle(main.id)).toBe("General agent");
+    expect(view.host.querySelector(`[data-tab-id="${main.id}"] [data-testid="general-agent-subtitle"]`)?.className).toContain("--ct-accent");
+    expect(subtitle(viewerId)).toBe("Desk #2");
     expect(subtitle(manager.id)).not.toContain("Desk");
     expect(view.host.querySelector(`[data-tab-id="${agent.id}"]`)?.textContent).not.toContain("Desk");
   } finally {
@@ -320,10 +323,7 @@ it("filters General in place and preserves its selected row", async () => {
     expect(remote.hidden).toBe(false);
     expect(local.querySelector('button[aria-current="page"]')).toBe(selected);
     expect(view.host.querySelector('[aria-label="New session on another machine"]')).toBeNull();
-    const peerNewSession = view.host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-session"]');
-    expect(peerNewSession).not.toBeNull();
-    expect(peerNewSession?.disabled).toBe(false);
-    expect(peerNewSession?.closest("[hidden]")).toBeNull();
+    expect(view.host.querySelector('[data-testid="sidebar-new-session"]')).toBeNull();
     await act(async () => setSidebarMachineFilter("local"));
     expect(local.hidden).toBe(false);
     expect(remote.hidden).toBe(true);
@@ -335,17 +335,14 @@ it("filters General in place and preserves its selected row", async () => {
   } finally { await view.close(); }
 });
 
-it("keeps General and New session visible for a reachable peer with zero sessions, and hides for an offline empty peer", async () => {
+it("keeps General visible, without New session, for a reachable peer with zero sessions, and hides for an offline empty peer", async () => {
   const onlineEmpty: PairedGeneral = { peerId: "empty-peer", name: "CloudBox", availability: "online", sessions: [] };
   const offlineEmpty: PairedGeneral = { peerId: "offline-peer", name: "OfflineBox", availability: "offline", sessions: [] };
   const view = await mount({}, [onlineEmpty, offlineEmpty]);
   try {
     await act(async () => setSidebarMachineFilter({ id: onlineEmpty.peerId, name: onlineEmpty.name }));
     expect(view.host.querySelector('[data-testid="general-section"]')).not.toBeNull();
-    const newSessionBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-session"]');
-    expect(newSessionBtn).not.toBeNull();
-    expect(newSessionBtn?.disabled).toBe(false);
-    expect(newSessionBtn?.getAttribute("title")).toBe("New session on CloudBox");
+    expect(view.host.querySelector('[data-testid="sidebar-new-session"]')).toBeNull();
 
     await act(async () => setSidebarMachineFilter({ id: offlineEmpty.peerId, name: offlineEmpty.name }));
     expect(view.host.querySelector('[data-testid="general-section"]')).toBeNull();
@@ -355,7 +352,7 @@ it("keeps General and New session visible for a reachable peer with zero session
   } finally { await view.close(); }
 });
 
-it("renders General with Main and New session when a fresh remote projection has only a first-run Main tab", async () => {
+it("renders General with Main, and no New session, when a fresh remote projection has only a first-run Main tab", async () => {
   const firstRunMain: Tab = {
     id: "main-first-run",
     pty_id: null,
@@ -382,10 +379,7 @@ it("renders General with Main and New session when a fresh remote projection has
     expect(remoteRow).not.toBeNull();
     expect(remoteRow?.hidden).toBe(false);
     expect(remoteRow?.textContent).not.toContain("Choose your General Agent");
-    const newSessionBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-session"]');
-    expect(newSessionBtn).not.toBeNull();
-    expect(newSessionBtn?.disabled).toBe(false);
-    expect(newSessionBtn?.getAttribute("title")).toBe("New session on FreshCloud");
+    expect(view.host.querySelector('[data-testid="sidebar-new-session"]')).toBeNull();
   } finally { await view.close(); }
 });
 
@@ -425,16 +419,18 @@ it("keeps Neighbor concierge agents out of the General session rows", async () =
   finally { await view.close(); }
 });
 
-it("collapsed Utilities carries a highlighted shell's mark on its header and hands it back to the row when expanded", async () => {
+// The Utilities tile carries only its count; a highlighted shell's mark lives on its row, shown once expanded.
+it("collapsed Utilities tile carries no attention mark and the highlighted shell's row shows it when expanded", async () => {
   const requested = { ...shells[1], focus_requested: true };
   const view = await mount({ [requested.id]: tabAttention(requested, null, []) });
   try {
-    const toggle = view.host.querySelector<HTMLButtonElement>('button[aria-label="UTILITIES 3, 1 needs attention"]');
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle?.querySelector('[data-kind="requested"]')).not.toBeNull();
-    await act(async () => toggle!.click());
-    expect(toggle!.getAttribute("aria-label")).toBe("UTILITIES 3");
-    expect(toggle!.querySelector("[data-kind]")).toBeNull();
+    const toggle = utilityToggle(view.host);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.querySelector("[data-kind]")).toBeNull();
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Utilities, 3");
+    expect(toggle.querySelector("[data-kind]")).toBeNull();
     const row = view.host.querySelector('button[aria-label="Open tab qa shell, Probe"]')!;
     expect(row.closest("li")?.querySelector('[data-kind="requested"]')).not.toBeNull();
   } finally { await view.close(); }

@@ -125,7 +125,8 @@ where
 {
     let mut errors = Vec::new();
     if let Err(error) = revert_task() {
-        errors.push(format!("task restore failed: {error}"));
+        let prefix = codeterm_types::launch_failure::TASK_RESTORE_FAILURE_PREFIX;
+        errors.push(format!("{prefix}{error}"));
     }
     if let Err(error) = close_tab() {
         errors.push(format!("Tab close failed: {error}"));

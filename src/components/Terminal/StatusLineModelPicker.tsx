@@ -25,6 +25,7 @@ import { declaredAskScope, hostApprovalsChoice, hostFullAccessOverride, pickerSe
 import { PickerSettingSection } from "./PickerSettingSection";
 import {
   currentModelId,
+  describeModelFallback,
   effortAfterModelChange,
   matchesModel,
   pickerModelGroups,
@@ -35,6 +36,7 @@ import {
   statusLineSwitchGate,
   runtimeAgentTooltip,
   pickerHarnessName,
+  type ModelFallbackPresentation,
   type PickerSelection,
   type StatusLineTabFacts,
 } from "./statusLinePickerModel";
@@ -95,6 +97,7 @@ function TabModelIdentity({ tab, label, descriptor, account, triggerLabel, unava
       serviceTierAvailability={tabServiceTierAvailability(tab)}
       currentRuntimeMode={tab.structured_runtime_mode ?? undefined}
       currentEffort={effort?.actual ?? effort?.resolved ?? effort?.requested ?? undefined}
+      modelFallback={describeModelFallback(tab, descriptor)}
       pendingSelection={tab.pending_model_selection ?? (tab.pending_model_switch_observation ? {
         model: tab.pending_model_switch_observation.launched_model,
         effort: effort?.resolved ?? null,
@@ -116,6 +119,7 @@ export function StatusLineModelPicker({
   currentServiceTier,
   currentRuntimeMode,
   serviceTierAvailability,
+  modelFallback,
   pendingSelection,
   runtimeControls,
   runtimeIdentity,
@@ -134,6 +138,7 @@ export function StatusLineModelPicker({
   currentServiceTier?: ServiceTierSelection;
   currentRuntimeMode?: string;
   serviceTierAvailability?: Record<string,readonly import("../../../packages/plugin-sdk/src/agentRuntime").RuntimeServiceTier[]>;
+  modelFallback?: ModelFallbackPresentation | null;
   pendingSelection?: { model: string; effort: string | null; confirmation_pending?: boolean };
 }) {
   const hostApprovals = tab ? hostApprovalsChoice(descriptor, tab.agent_runtime_config, runtimeControls) : undefined;
@@ -239,7 +244,13 @@ export function StatusLineModelPicker({
   const identity = account ? accountIdentity(account, providerName) : null;
   const accountTitle = identity ? `Account: ${identity}` : null;
   const avatar = account && <AccountAvatar account={account} other size={16} />;
-  const displayedLabel = tabMetaParts(confirmedModelName || providerName, tierLabel, selection.effort, selectionStatus).join(" · ");
+  const labelParts = tabMetaParts(confirmedModelName || providerName, tierLabel, selection.effort, selectionStatus);
+  const displayedLabel = labelParts.join(" · ");
+  // The name and its qualifiers stay separate spans so the composer can show "Name effort" with a quieter effort.
+  const labelText = labelParts.length < 2 ? displayedLabel : <>
+    <span className="ct-status-identity__name">{labelParts[0]}</span>
+    <span className="ct-status-identity__meta"><span className="ct-status-identity__sep"> · </span>{labelParts.slice(1).join(" · ")}</span>
+  </>;
   const harnessTitle = (tab ? runtimeAgentLabel(tab) : null) ?? runtimeAgentTooltip(runtimeIdentity) ?? providerName;
   const glyph = descriptor ? (
     <span aria-hidden="true" className="ct-status-identity__glyph" data-testid="status-harness-glyph" title={harnessTitle}>
@@ -248,20 +259,27 @@ export function StatusLineModelPicker({
     </span>
   ) : null;
 
+  const visibleFallback = !applying && !pendingSelection && !applied ? modelFallback ?? null : null;
+
   if (!gate.interactive || !descriptor) {
     return (
       <span className="ct-status-identity-wrap">
-        <span className="ct-status-identity ct-status-identity--static" title={[gate.interactive ? harnessTitle : gate.reason, accountTitle].filter(Boolean).join("\n")}>
+        <span className="ct-status-identity ct-status-identity--static" title={[gate.interactive ? harnessTitle : gate.reason, visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}>
           {glyph}
-          <span className="ct-status-identity__text">{displayedLabel}</span>
+          <span className="ct-status-identity__text">{labelText}</span>
           {avatar}
         </span>
+        {visibleFallback && (
+          <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
+            {visibleFallback.summary}
+          </span>
+        )}
       </span>
     );
   }
 
   return (
-    <span className="ct-status-identity-wrap">
+    <span className="ct-status-identity-wrap" data-applying={applying || undefined}>
       <button
         ref={triggerRef}
         type="button"
@@ -269,16 +287,22 @@ export function StatusLineModelPicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={triggerLabel ?? `Change model, currently ${displayedLabel}${identity ? `, account ${identity}` : ""}`}
-        title={["Change model", accountTitle].filter(Boolean).join("\n")}
+        title={["Change model", visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
         data-testid="status-model-trigger"
         onClick={() => setOpen((value) => !value)}
       >
         {glyph}
-        <span className="ct-status-identity__text">{triggerLabel ?? displayedLabel}</span>
+        <span className="ct-status-identity__text">{triggerLabel ?? labelText}</span>
         {avatar}
         <ChevronDown size={12} strokeWidth={2.25} aria-hidden className="ct-status-identity__chevron" />
       </button>
-      {applying && <span className="ct-status-identity__pending" role="status">Applying…</span>}
+      {/* Applying is shown, not written: the name pulses while the switch lands; the word stays for screen readers. */}
+      {applying && <span className="ct-status-identity__pending sr-only" role="status">Applying…</span>}
+      {visibleFallback && (
+        <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
+          {visibleFallback.summary}
+        </span>
+      )}
       {open && (
         <ModelPickerPopover
           harnessName={pickerHarnessName(descriptor, runtimeIdentity)}

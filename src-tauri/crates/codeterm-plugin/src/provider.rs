@@ -113,6 +113,12 @@ pub struct ProviderPromptKeyStep {
     pub step: Vec<u8>,
 }
 
+/// A live provider screen that accepts one typed answer, such as a sign-in code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptTextEntry {
+    pub link: Option<String>,
+}
+
 /// Bind address for a provider's structured-prompt server (opencode SSE bus).
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]

@@ -17,8 +17,9 @@ export interface JobAction {
   onClick: () => void;
 }
 
-export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, state, actionItems, onOpen, onTriggerRef, error, heldReason }: {
+export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, state, actionItems, onOpen, onTriggerRef, error, heldReason, teamName }: {
   heldReason?: string | null;
+  teamName?: string;
   jobKey: string;
   icon: ReactNode;
   name: string;
@@ -44,6 +45,7 @@ export function JobRow({ jobKey: key, icon, name, meta, idHint, type, tone, stat
           <span className="block truncate text-[length:var(--ct-font-size-sm)] font-medium">{name}</span>
           <span className="block truncate text-xs text-[var(--ct-muted-fg)]">{meta}</span>
         </span>
+        {teamName && <span className="rounded-full border border-[var(--ct-border)] px-2 py-0.5 text-xs text-[var(--ct-muted-fg)]">{teamName}</span>}
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ct-muted-fg)]"><BlueprintPlanLock reason={heldReason} /><span className={`h-1.5 w-1.5 rounded-full ${stateTone(state)}`} aria-hidden="true" />{state}</span>
       </button>
       {actionItems.length > 0 ? <DropdownMenu

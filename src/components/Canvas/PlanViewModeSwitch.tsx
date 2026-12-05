@@ -1,17 +1,38 @@
-import { useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { planViewModeLabel, type ActivePlanViewMode, type PlanViewMode } from "./planViewMode";
 import { usePresence, type PresenceMotion } from "./usePresence";
 
-/** Board stands alone; the plan views share a group and show their own empty state without a plan. */
-const MODE_GROUPS: ReadonlyArray<{ key: "board" | "plan"; modes: readonly ActivePlanViewMode[] }> = [
-  { key: "board", modes: ["board"] },
-  { key: "plan", modes: ["spec", "plan", "tasks"] },
+const BOARD_OPTIONS: readonly SegmentedOption<ActivePlanViewMode>[] = [
+  { value: "board", label: planViewModeLabel("board") },
 ];
 
-const TEMPORARY_TAB_MOTION: PresenceMotion = { enter: "ct-segmented-donut-grow", exit: "ct-plan-view-segment-shrink" };
+const RESOURCE_OPTIONS: readonly SegmentedOption<ActivePlanViewMode>[] = [
+  { value: "apps", label: planViewModeLabel("apps") },
+  { value: "jobs", label: planViewModeLabel("jobs") },
+];
 
-/** A closable tab that exists only while it is selected; choosing any mode removes it. */
+const PLAN_OPTIONS: readonly SegmentedOption<ActivePlanViewMode>[] = [
+  { value: "spec", label: planViewModeLabel("spec") },
+  { value: "plan", label: planViewModeLabel("plan") },
+  { value: "tasks", label: planViewModeLabel("tasks") },
+];
+
+const MODE_GROUPS: ReadonlyArray<{
+  key: "board" | "resources" | "plan";
+  label: string;
+  options: readonly SegmentedOption<ActivePlanViewMode>[];
+}> = [
+  { key: "board", label: "Board view", options: BOARD_OPTIONS },
+  { key: "resources", label: "Team apps and jobs", options: RESOURCE_OPTIONS },
+  { key: "plan", label: "Plan views", options: PLAN_OPTIONS },
+];
+
+const TEMPORARY_TAB_MOTION: PresenceMotion = {
+  enter: "ct-segmented-donut-grow",
+  exit: "ct-plan-view-segment-shrink",
+};
+
 export interface TemporaryModeTab {
   value: string;
   label: string;
@@ -21,12 +42,6 @@ export interface TemporaryModeTab {
   onClose: () => void;
 }
 
-interface ThumbBox {
-  left: number;
-  width: number;
-}
-
-/** One tablist drawn as capsules with a single thumb that glides between them. */
 export function PlanViewModeSwitch({
   value,
   onChange,
@@ -36,85 +51,32 @@ export function PlanViewModeSwitch({
   onChange: (mode: PlanViewMode) => void;
   temporaryTab?: TemporaryModeTab | null;
 }) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const [thumb, setThumb] = useState<ThumbBox | null>(null);
-  const [glide, setGlide] = useState(false);
-  const measuredValue = useRef<string | null>(null);
   const temporary = usePresence<TemporaryModeTab, HTMLDivElement>(temporaryTab ?? null, TEMPORARY_TAB_MOTION);
   const temporaryItem = temporary.item;
   const temporaryClosing = temporary.state === "closing";
 
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    // The first placement lands without motion; every later selection glides, whoever changed it.
-    if (measuredValue.current !== null && measuredValue.current !== value) setGlide(true);
-    measuredValue.current = value;
-    const measure = () => {
-      const active = root.querySelector<HTMLElement>(`[role="tab"][data-value="${value}"]`);
-      if (!active) return;
-      // The temporary capsule enters with a transform (scale), so offsetLeft/offsetWidth
-      // lag its real box; measure the rendered rect against the root instead.
-      const rootRect = root.getBoundingClientRect();
-      const activeRect = active.getBoundingClientRect();
-      const next = { left: activeRect.left - rootRect.left, width: activeRect.width };
-      setThumb((prev) =>
-        prev && Math.abs(prev.left - next.left) < 0.5 && Math.abs(prev.width - next.width) < 0.5
-          ? prev
-          : next,
-      );
-    };
-    measure();
-    // The temporary capsule animates in/out; re-measure once its transform settles.
-    const remeasure = () => measure();
-    root.addEventListener("animationend", remeasure);
-    root.addEventListener("transitionend", remeasure);
-    if (typeof ResizeObserver === "undefined") {
-      return () => {
-        root.removeEventListener("animationend", remeasure);
-        root.removeEventListener("transitionend", remeasure);
-      };
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(root);
-    return () => {
-      observer.disconnect();
-      root.removeEventListener("animationend", remeasure);
-      root.removeEventListener("transitionend", remeasure);
-    };
-  }, [value, temporaryItem?.label]);
-
   return (
     <div
-      ref={rootRef}
-      role="tablist"
-      aria-label="Plan view"
       data-testid="plan-view-mode-switch"
       className="plan-view-modes"
+      role="navigation"
+      aria-label="Team views"
     >
-      <span
-        aria-hidden
-        data-testid="plan-view-mode-thumb"
-        className={`plan-view-modes__thumb${glide ? " plan-view-modes__thumb--glide" : ""}`}
-        style={thumb ? { transform: `translateX(${thumb.left}px)`, width: thumb.width } : { opacity: 0 }}
-      />
       {MODE_GROUPS.map((group) => {
+        const activeInGroup = group.options.some((option) => option.value === value)
+          ? (value as ActivePlanViewMode)
+          : null;
         return (
-          <div key={group.key} data-group={group.key} className="plan-view-modes__group">
-            {group.modes.map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                data-value={mode}
-                aria-selected={mode === value}
-                className="plan-view-modes__option"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onChange(mode)}
-              >
-                {planViewModeLabel(mode)}
-              </button>
-            ))}
+          <div key={group.key} data-group={group.key} className="plan-view-modes__group-slot">
+            <Segmented<ActivePlanViewMode>
+              height={28}
+              aria-label={group.label}
+              data-testid={`plan-view-segmented-${group.key}`}
+              className="plan-view-modes__segmented"
+              value={activeInGroup}
+              options={group.options}
+              onChange={onChange}
+            />
           </div>
         );
       })}

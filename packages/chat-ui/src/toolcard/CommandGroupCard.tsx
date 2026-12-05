@@ -5,6 +5,7 @@ import { ChatCardMenu } from "../ChatCardMenu";
 import { SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
 import { useId, useState } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { SyntaxHighlighter } from "../syntaxHighlighter";
 import { commandGroupSummary, type CommandRow } from "../codeterm/commandShape";
 import { DIFF_HIGHLIGHT_MAX_LINES } from "../MarkdownBody";
@@ -78,7 +79,7 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
 /** One command call made of several shell segments: a compact tree line per segment, one outcome for the whole call. */
 export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigation }: CommandGroupCardProps) {
   const regionId = useId();
-  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("commandGroup:technical", false);
   const title = event.description || (event.commandBatch ? event.title : undefined) || commandGroupSummary(rows);
   const countLabel = `${rows.length} commands`;
 

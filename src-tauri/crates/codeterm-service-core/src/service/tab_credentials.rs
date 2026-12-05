@@ -48,6 +48,10 @@ impl TabCaller {
                 self.validate_claim(Some(claim))?;
             }
         }
+        if method == "system.capabilities" {
+            body.insert("caller_tab_id".into(), self.tab_id.clone().into());
+            return Ok(());
+        }
         if method.starts_with("system.") || method.starts_with("rest_api.") {
             return Ok(());
         }
@@ -230,6 +234,13 @@ impl TabCredentials {
     fn revoke(&self, tab_id: &str) {
         self.0.lock().remove(tab_id);
         self.1.lock().remove(tab_id);
+    }
+
+    fn revoke_all(&self) {
+        let credentials = std::mem::take(&mut *self.0.lock());
+        let handoffs = std::mem::take(&mut *self.1.lock());
+        drop(credentials);
+        drop(handoffs);
     }
 }
 
@@ -581,6 +592,10 @@ impl super::ServiceContext {
 
     pub fn revoke_tab_credential(&self, tab_id: &str) {
         self.tab_credentials.revoke(tab_id);
+    }
+
+    pub fn revoke_all_tab_credentials(&self) {
+        self.tab_credentials.revoke_all();
     }
 }
 

@@ -83,10 +83,12 @@ pub fn run(
     let ownership_registry = ownership_registry_for(&options, &identity)?;
     let owner = PathOwnership::try_acquire(identity.clone(), &ownership_registry)?;
     let owner = Box::leak(Box::new(owner));
+    crate::boot_log::progress("data ownership acquired");
     let process = process::own()?;
     let provenance = process.provenance()?;
     let resources = options.resources.canonicalize()?;
     let native_inventory = crate::native_inventory::load(&resources)?;
+    crate::boot_log::progress("component inventory loaded");
     let shell = Arc::new(ProcessShell {
         paths: ProcessPaths {
             executable: provenance.executable.clone(),
@@ -112,6 +114,7 @@ pub fn run(
     codeterm_build_info::install_version(env!("DOMIOS_VERSION"));
     crate::headless_update::register_if_managed();
     crate::bundle::install();
+    crate::core_apps_bundle::install();
     codeterm_orchestration::register_orchestration();
     codeterm_agent_lifecycle::register_agent_lifecycle();
     codeterm_neighbors_service::register_neighbors();
@@ -174,6 +177,7 @@ pub fn run(
     note(&mut audit, "crash")?;
     codeterm_service_core::crash::record_startup();
     note(&mut audit, "config-credential-hook-state")?;
+    crate::boot_log::progress("startup state recorded");
     let native_events: NativeEventPort = Arc::new(parking_lot::RwLock::new(None));
     let diagnostics_native = native_events.clone();
     let diagnostics_port =
@@ -196,6 +200,7 @@ pub fn run(
     let address = runtime
         .block_on(prepared.listening())
         .map_err(io::Error::other)?;
+    crate::boot_log::progress("API listener ready");
     log::debug!(
         "[boot-operation] API listener health-proven since_process_entry_ms={}",
         boot_started.elapsed().as_millis()
@@ -278,6 +283,7 @@ pub fn run(
         }
     };
     worker_cli.publish();
+    crate::boot_log::progress("worker CLI staged");
     prepared.api.complete("integrity");
     if let Some(server) = &native_server {
         *native_events.write() = Some(server.endpoint());
@@ -637,6 +643,11 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
         Err(error) => errors.push(error.to_string()),
     }
     surfaces.wait();
+    running.service.revoke_all_tab_credentials();
+    let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
+    if stopped_plugin_execs > 0 {
+        log::info!("[shutdown] stopped {stopped_plugin_execs} plugin exec process tree(s)");
+    }
     let stopped_git = codeterm_plugins::stop_live_git_children();
     if stopped_git > 0 {
         log::info!(

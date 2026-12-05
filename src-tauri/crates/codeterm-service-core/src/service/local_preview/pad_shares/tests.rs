@@ -27,7 +27,7 @@ fn admission_pins_exact_own_pad_files_and_canvas_items() {
     let standalone = pad.join("image.png");
     let child_paths = [&child, &foreign, &arbitrary, &linked, &escaped];
     let canvas = format!(
-        r#"{{"format":"domios.canvas/1","items":{}}}"#,
+        r#"{{"format":"domios.canvas/2","items":{}}}"#,
         serde_json::json!(child_paths.map(|path| serde_json::json!({"kind":"document","src":path})))
     );
     let card = |kind, path: &Path| serialize_file_card(kind, &[raw(path)], None).unwrap();
@@ -113,4 +113,20 @@ fn pad_share_store_restores_and_persists_revocation() {
         .unwrap()
         .find("recipient", &file, false)
         .is_none());
+}
+
+#[test]
+fn attached_files_render_as_the_block_their_extension_plays() {
+    for (name, expected) in [
+        ("a.mp4", "video"),
+        ("a.MOV", "video"),
+        ("a.webm", "video"),
+        ("a.mp3", "audio"),
+        ("a.wav", "audio"),
+        ("a.m4a", "audio"),
+        ("a.png", "image"),
+        ("a.pdf", "document"),
+    ] {
+        assert_eq!(attachments::kind(Path::new(name)), expected, "{name}");
+    }
 }

@@ -278,6 +278,12 @@
         "/api/tabs/tab/text?formatted=false"
       ]
     ],
+    "get_tab_screen_info": [
+      [
+        "GET",
+        "/api/tabs/tab/text?formatted=false"
+      ]
+    ],
     "tab_todo_review": [["POST", "/api/tabs/tab/todos/review"]],
     "tab_todo_list": [
       [
@@ -786,18 +792,6 @@
         "/api/tabs/tab/preview/read"
       ]
     ],
-    "write_local_canvas_file": [
-      [
-        "POST",
-        "/api/tabs/tab/preview/canvas/write"
-      ]
-    ],
-    "watch_local_canvas_file": [
-      [
-        "POST",
-        "/api/tabs/tab/preview/canvas/watch"
-      ]
-    ],
     "read_workspace_essence_maps": [
       [
         "POST",
@@ -1134,6 +1128,7 @@
         "/api/teams/team/close"
       ]
     ],
+    "team_release_member": [["POST", "/api/teams/team/members/release"]],
     "mux_add_team_member": [
       [
         "POST",

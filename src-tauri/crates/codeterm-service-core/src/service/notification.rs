@@ -161,6 +161,35 @@ impl ServiceContext {
         )
     }
 
+    /// A daemon-owned failure on a user-facing tab: one record carrying the tab,
+    /// resolved by the condition it announces.
+    pub(crate) fn create_tab_condition_failure(
+        &self,
+        tab_id: &str,
+        condition: TabCondition,
+        title: String,
+        body: String,
+    ) -> String {
+        create_notification_with_delivery(
+            NotificationAdmission::LocalEvent,
+            &self.notif,
+            |_, _| {},
+            title,
+            Some(body),
+            Some("warning"),
+            Ask::about(condition, None),
+            Some(true),
+            NotificationOrigin::local_tab(tab_id.to_string()),
+            |candidate| self.resolve_tab_provenance(candidate),
+            PushDispatch::inert(),
+            SurfaceDispatch {
+                declared: Some(crate::notification::push::NotifyLevel::Failure),
+                desktop: crate::notification::desktop::DesktopPolicy::silent(),
+            },
+            |payload| self.notify_created(payload),
+        )
+    }
+
     /// The same explicit notification, plus the honest answer to "will anyone
     /// see this". The record is opened either way — the report is information
     /// for the caller, never a refusal.

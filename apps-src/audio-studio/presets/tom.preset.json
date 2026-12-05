@@ -1,0 +1,28 @@
+{
+  "name": "Tom",
+  "engine": "fm",
+  "tags": ["drum", "tom", "default"],
+  "notes": "Punchy electronic floor tom with pitch drop and skin attack.",
+  "params": {
+    "amp.gain": -2,
+    "amp.env": { "a": 0.001, "d": 0.22, "s": 0.0, "r": 0.05, "curve": "exp" },
+    "amp.velocity": 0.8,
+    "fm.algorithm": "2>1",
+    "op1.ratio": 1.0,
+    "op1.level": 0.95,
+    "op1.env": { "a": 0.001, "d": 0.2, "s": 0.0, "r": 0.04, "curve": "exp" },
+    "op2.ratio": 0.5,
+    "op2.level": 0.85,
+    "op2.env": { "a": 0.0005, "d": 0.055, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "op2.feedback": 0.2,
+    "op3.level": 0,
+    "op4.level": 0,
+    "noise.level": 0.4,
+    "noise.color": "pink",
+    "noise.band": { "lo": 120, "hi": 2200 },
+    "noise.env": { "a": 0.0005, "d": 0.022, "s": 0.0, "r": 0.008, "curve": "exp" },
+    "filter.type": "lowpass",
+    "filter.cutoff": 900,
+    "filter.q": 1.2
+  }
+}

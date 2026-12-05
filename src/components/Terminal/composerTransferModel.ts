@@ -69,7 +69,23 @@ export function planFileDrop(data: FileTransfer) {
   const needsImageType = files.length === 1 && (imageTypes.length > 0 || advertisesImage(files[0].type))
     && attachmentKindForPath(files[0].name) !== "image";
   const unreadable = files.length === 0 && (isFileTransfer(data) || Array.from(data.types ?? []).includes("text/uri-list"));
-  return { preventNavigation: true, files, needsImageType, error: unreadable ? unreadableFileDrop() : null };
+  const error = unreadable ? unreadableFileDrop() : files.length && files.length < offeredFileCount(data) ? partlyUnreadableDrop() : null;
+  return { preventNavigation: true, files, needsImageType, error };
+}
+
+function offeredFileCount(data: FileTransfer): number {
+  return data.files?.length || Array.from(data.items ?? []).filter(item => item.kind === "file").length;
+}
+
+function partlyUnreadableDrop(): string {
+  return authoredCause("Some dropped files could not be read. Use the file picker to attach them.");
+}
+
+/** A paste that offers a file but yields no bytes must say so instead of doing nothing. */
+export function unreadablePaste(data: FileTransfer): string | null {
+  const offered = Array.from(data.items ?? []).some(item => item.kind === "file");
+  return offered && !extractTransferFiles(data).length
+    ? authoredCause("The pasted file could not be read. Use the file picker to attach it.") : null;
 }
 
 export function unreadableFileDrop(): string {

@@ -8,6 +8,7 @@ mod diagnostics;
 mod dialog;
 mod domios_instance;
 mod drag;
+mod element_shot;
 mod grab;
 mod heuristics;
 mod hit_test;
@@ -51,11 +52,9 @@ use self::inbox::AnnotationInbox;
 use self::input::{input_commands, InputArgs, NavAction};
 use self::page::PageShared;
 use self::snip::SnipStore;
-#[cfg(test)]
-use super::runtime::SurfaceState;
 use super::runtime::{
     AgentCloseMode, SurfaceCallCtx, SurfaceCallOutcome, SurfaceEvents, SurfaceNotice,
-    SurfaceResume, SurfaceRuntime, SurfaceRuntimeFactory,
+    SurfaceResume, SurfaceRuntime, SurfaceRuntimeFactory, SurfaceState,
 };
 use codeterm_browser::process::CloseOutcome;
 use codeterm_browser::profile::ProfileLayout;
@@ -540,7 +539,6 @@ impl SurfaceRuntime for BrowserRuntime {
         self.shared.update(|state| state.owner = name.to_string());
     }
 
-    #[cfg(test)]
     fn state(&self) -> SurfaceState {
         self.shared.state()
     }

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { markVoice } from "@codeterm/chat-core";
 import type { Tab } from "../../../lib/types";
 import { invoke, listen, type UnlistenFn } from "../../../lib/bridge";
+import { invalidatePluginBubble } from "../../../lib/pluginBubbleCache";
+import { usePluginSnapshotStore } from "../../../lib/pluginSnapshotStore";
 import { IS_WEB } from "../../../lib/webApi";
 import { addChatSend, observeDeliveryStatus, removeChatSend } from "../chatSendStore";
 import type { LocalRecordingCommitOutcome } from "../../../../gen/LocalRecordingCommitOutcome";
@@ -102,6 +104,12 @@ function microphoneFailureReason(error: unknown): LocalRecordingCaptureInvalidat
 export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: UseLocalRecordingCaptureOptions) {
   const [state, setState] = useState<LocalRecordingCaptureState>(initialLocalRecordingCaptureState);
   const [setupPluginId, setSetupPluginId] = useState<string | null>(null);
+  const { snapshot } = usePluginSnapshotStore();
+  const recordingPlugins = snapshot.plugins
+    .filter((plugin) => plugin.capabilities?.local_recording_trigger)
+    .map((plugin) => plugin.id)
+    .join(" ");
+  const setupStatusEvents = useRef(new Map<string, LocalRecordingStatus>());
   const listenerReadyRef = useRef<Promise<void> | null>(null);
   const resolveListenerReadyRef = useRef<(() => void) | null>(null);
   if (!listenerReadyRef.current) {
@@ -517,8 +525,10 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
         if (!statusPayload(payload)) return;
         statusRevision += 1;
         transition({ type: "STATUS", status: payload });
+        setupStatusEvents.current.set(payload.pluginId, payload);
+        invalidatePluginBubble(payload.pluginId, null);
         if (payload.granted && payload.enabled && payload.devicesSelected === false) setSetupPluginId(payload.pluginId);
-        else if (payload.devicesSelected || !payload.enabled) setSetupPluginId(null);
+        else setSetupPluginId((current) => current === payload.pluginId ? null : current);
       }),
       runtimeRef.current.listen<CaptureEvent>("local-recording-capture", ({ payload }) => {
         if (!captureEvent(payload)) return;
@@ -551,6 +561,26 @@ export function useLocalRecordingCapture({ tabs, runtime: runtimeOverrides }: Us
       resolveListenerReadyRef.current?.();
     };
   }, [handleInvalidation, startCapture, stopCapture, transition]);
+
+  useEffect(() => {
+    if (!runtimeRef.current.isDesktop || !recordingPlugins) return;
+    let disposed = false;
+    void listenerReadyRef.current?.then(async () => {
+      for (const pluginId of recordingPlugins.split(" ")) {
+        if (disposed) return;
+        const event = setupStatusEvents.current.get(pluginId);
+        const status = await runtimeRef.current.invoke<LocalRecordingStatus>("local_recording_status", { pluginId })
+          .catch(() => null);
+        if (disposed) return;
+        if (setupStatusEvents.current.get(pluginId) !== event || !statusPayload(status)) continue;
+        if (status.granted && status.enabled && status.devicesSelected === false) {
+          setSetupPluginId((current) => current ?? pluginId);
+          return;
+        }
+      }
+    });
+    return () => { disposed = true; };
+  }, [recordingPlugins]);
 
   useEffect(() => {
     const current = stateRef.current;

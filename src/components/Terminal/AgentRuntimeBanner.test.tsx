@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
-import { RuntimeLoginActions, runtimeSignInRequired, signInPlacement } from "./RuntimeLoginActions";
+import { RuntimeLoginActions, runtimeSignInRequired } from "./RuntimeLoginActions";
 import { invoke } from "../../lib/bridge";
 
 vi.mock("../../lib/bridge", () => ({invoke:vi.fn().mockResolvedValue(undefined)}));
@@ -50,7 +50,7 @@ it("offers one fresh-conversation action for a missing saved rollout", async () 
   const retry = vi.fn();
   try {
     await act(async () => root.render(<AgentRuntimeBanner tabId="opaque-tab" state={{state:"degraded",epoch:2,reason:"ConversationMissing: opaque diagnostic"}} onRetry={retry} />));
-    const start = [...host.querySelectorAll("button")].find(button => button.textContent === "Start a new conversation");
+    const start = [...host.querySelectorAll("button")].find(button => button.textContent === "Start new session");
     expect(start).toBeDefined();
     expect([...host.querySelectorAll("button")].some(button => button.textContent === "Try again")).toBe(false);
     await act(async () => start!.click());
@@ -93,21 +93,20 @@ it("shows one typed failure sentence with collapsed technical details", async ()
   try {
     await act(async()=>root.render(<AgentRuntimeBanner tabId="owned" state={{state:"degraded",epoch:1,reason}} onRetry={vi.fn()} />));
     const notice = host.querySelector('[data-testid="runtime-chat-notice"]')!;
-    expect(notice.querySelector('[role="status"]')?.textContent).toBe("The session is already active.");
-    const details = [...notice.querySelectorAll("button")].find(button => button.textContent === "Details")!;
+    expect(notice.getAttribute("aria-label")).toBe("The session is already active");
+    const details = [...notice.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details")!;
     expect(details.getAttribute("aria-expanded")).toBe("false");
     expect(notice.textContent).not.toContain("HTTP 400");
     await act(async () => details.click());
     expect(notice.querySelector("pre")?.textContent).toContain("HTTP 400");
     await act(async()=>root.render(<AgentRuntimeBanner tabId="owned" state={{state:"degraded",epoch:1,reason:JSON.stringify({error:{code:"provider_refused",message:"Provider refused: ProviderRefused: opaque"}})}} onRetry={vi.fn()} />));
-    expect(notice.querySelector('[role="status"]')?.textContent).toBe("The agent refused this operation.");
+    expect(host.querySelector('[data-testid="runtime-chat-notice"]')?.getAttribute("aria-label")).toBe("The agent refused this operation");
 
   } finally {await act(async()=>root.unmount());host.remove();}
 });
 
-it("places the sign-in card in the middle of an empty chat and above the composer once there is a conversation", () => {
+it("asks for a sign-in when the harness reports one is needed", () => {
   const needs = {state:"loaded" as const,epoch:1,authentication:{state:"needs_auth" as const,methods:[]}};
-  expect(signInPlacement(needs,false)).toBe("center");
-  expect(signInPlacement(needs,true)).toBe("inline");
-  expect(signInPlacement({state:"loaded",epoch:1,authentication:{state:"unknown",methods:[]}},false)).toBeNull();
+  expect(runtimeSignInRequired(needs)).toBe(true);
+  expect(runtimeSignInRequired({state:"loaded",epoch:1,authentication:{state:"unknown",methods:[]}})).toBe(false);
 });

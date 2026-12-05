@@ -61,94 +61,20 @@ for (const source of [
 }
 console.log("✓ ACP balance reader: declared reader only, host-filled credential, bounded parse, named failures, no raw body");
 
-const quotaSource = {kind: "quota", reader: "gemini-code-assist"} as const;
 const NOW = 1_000_000;
-const googleSignIn = {geminiSettings: {selectedType: "oauth-personal"}, geminiOauth: {expiresAt: String(NOW + 60_000)}};
-const loaded: FetchResult = {status: 200, body: JSON.stringify({cloudaicompanionProject: "opaque-project", currentTier: {id: "free-tier"}})};
-const quota: FetchResult = {status: 200, body: JSON.stringify({buckets: [
-  {modelId: "gemini-lite", tokenType: "REQUESTS", remainingFraction: 0.97, resetTime: "2026-11-09T00:00:00Z"},
-  {modelId: "gemini-pro", tokenType: "REQUESTS", remainingFraction: 0.875, resetTime: "2026-11-09T00:00:00Z"},
-  {modelId: "gemini-pro", tokenType: "TOKENS", remainingFraction: 0.5, remainingAmount: "500", resetTime: "2026-11-09T06:00:00Z"},
-  {modelId: "gemini-no-fraction", tokenType: "REQUESTS"},
-  {tokenType: "REQUESTS", remainingFraction: 0.1},
-]})};
-
-const read = port([loaded, quota], googleSignIn);
-const stored = JSON.parse(readProfileLimits(read.ports, {profile: "gemini-cli", source: quotaSource}, NOW) as string);
-assert.deepEqual(stored.usage_details.quota.limits, [
-  {label: "gemini-pro", used_percent: 50, resets_at: Date.parse("2026-11-09T06:00:00Z")},
-  {label: "gemini-lite", used_percent: 3, resets_at: Date.parse("2026-11-09T00:00:00Z")},
-], "one row per model at its lowest remaining fraction, closest to the limit first, and buckets without a fraction are skipped");
-assert.equal(typeof stored.usage_details.quota.title, "string");
-assert.equal(stored.raw_text, "", "the response body is never retained");
-assert.equal(JSON.stringify(stored).includes("opaque-project"), false, "the account's project never enters the stored reading");
-assert.deepEqual(read.requests.map(({url, method}) => [url, method]), [
-  ["https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", "POST"],
-  ["https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota", "POST"],
-]);
-assert.deepEqual(JSON.parse(read.requests[1].body!), {project: "opaque-project"});
-for (const sent of read.requests) {
-  assert.deepEqual(sent.credential, {id: "geminiOauth", headers: {Authorization: "Bearer {accessToken}"}}, "the host, not the plugin, fills the sign-in token");
-  assert.equal(sent.headers?.Authorization, undefined);
-}
-
-function quotaFailure(results: FetchResult | FetchResult[], credentials: Record<string, Record<string, string>> = googleSignIn) {
-  const attempt = port(results, credentials);
-  const reply = readProfileLimits(attempt.ports, {profile: "gemini-cli", source: quotaSource}, NOW);
-  assert.equal(typeof reply, "object", JSON.stringify(results).slice(0, 80));
-  return {error: (reply as {error: string}).error, requests: attempt.requests.length};
-}
-
-for (const [mode, expected] of [
-  [{selectedType: "gemini-api-key"}, /API-key quota has no public endpoint.*Google AI Studio/],
-  [{selectedType: "vertex-ai"}, /Vertex AI/],
-  [{selectedType: "opaque-future-mode"}, /sign-in mode/],
-] as const) {
-  const reply = quotaFailure({status: 200, body: "{}"}, {geminiSettings: mode, geminiOauth: googleSignIn.geminiOauth});
-  assert.match(reply.error, expected);
-  assert.equal(reply.requests, 0, "a tab not signed in with Google never reads a leftover login's quota");
-  assert.equal(reply.error.includes("opaque-future-mode"), false, "an unknown settings value is not echoed");
-}
-assert.equal(quotaFailure({status: 200, body: "{}"}, {}).requests, 0, "an unreadable sign-in mode reads nothing");
-const noToken = quotaFailure({status: 200, body: "{}"}, {geminiSettings: googleSignIn.geminiSettings});
-assert.equal(noToken.requests, 0, "a sign-in kept outside a readable file reads nothing");
-const expired = quotaFailure({status: 200, body: "{}"}, {geminiSettings: googleSignIn.geminiSettings, geminiOauth: {expiresAt: String(NOW)}});
-assert.equal(expired.requests, 0, "an expired token is never sent");
-assert.match(expired.error, /expired/);
-
-const unauthorized = quotaFailure({status: 401, body: "opaque-response-body"});
-assert.match(unauthorized.error, /\b401\b/);
-assert.equal(unauthorized.error.includes("opaque-response-body"), false);
-assert.match(quotaFailure([loaded, {status: 403, body: "opaque-response-body"}]).error, /\b403\b/, "a refused quota read names the status");
-assert.equal(quotaFailure({error: "opaque host error"}).error, "opaque host error");
-const noProject = quotaFailure({status: 200, body: JSON.stringify({currentTier: {id: "standard-tier"}})});
-assert.equal(noProject.requests, 1, "without a project no quota request is sent");
-assert.match(noProject.error, /GOOGLE_CLOUD_PROJECT/);
-for (const shape of [
-  {buckets: "none"},
-  {buckets: [{modelId: "gemini-pro", remainingFraction: 1.5}]},
-  {buckets: [{modelId: "gemini-pro", remainingFraction: "0.5"}]},
-  {buckets: [{modelId: "line\nbreak", remainingFraction: 0.5}]},
-  {buckets: Array.from({length: 129}, () => ({modelId: "gemini-pro", remainingFraction: 0.5}))},
-]) {
-  const reply = quotaFailure([loaded, {status: 200, body: JSON.stringify(shape)}]);
-  assert.match(reply.error, /unexpected format/, JSON.stringify(shape).slice(0, 80));
-}
-assert.match(quotaFailure([loaded, {status: 200, body: JSON.stringify({buckets: []})}]).error, /no model quota/, "an account with no buckets is said plainly, not guessed");
+const removedGeminiAttempt = port({status: 200, body: "{}"});
+const removedGeminiReply = readProfileLimits(removedGeminiAttempt.ports, {profile: "gemini-cli", source: {kind: "quota", reader: "gemini-code-assist"}}, NOW);
+assert.match((removedGeminiReply as {error: string}).error, /unknown quota reader/i);
+assert.equal(removedGeminiAttempt.requests.length, 0, "removed gemini-code-assist reader issues zero requests");
 
 const manifest = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8"));
 const runtime = manifest.capabilities.agentRuntime;
 assert.equal(runtime.launchProfiles["gemini-cli"], undefined, "obsolete gemini-cli is not bundled in launchProfiles");
 assert.equal(manifest.permissions.subprocess.allow.includes("gemini"), false, "unused gemini binary is removed from subprocess allowlist");
-assert.deepEqual(runtime.registryDefaults.gemini.limitsSource, quotaSource);
-assert.ok(manifest.permissions.network.allow.includes("cloudcode-pa.googleapis.com"), "the reader's host is declared");
-const declared = Object.fromEntries(manifest.credentials.map((entry: {id: string}) => [entry.id, entry]));
-assert.equal(declared.geminiOauth.file, "~/.gemini/oauth_creds.json");
-assert.deepEqual(declared.geminiOauth.secret, {accessToken: "access_token"}, "the token is a host-only secret field");
-assert.equal(Object.values(declared.geminiOauth.public).some(path => /token/.test(String(path))), false, "no token is a public field");
-assert.deepEqual(declared.geminiSettings.public, {selectedType: "security.auth.selectedType"});
-assert.equal(declared.geminiSettings.secret, undefined);
-console.log("✓ ACP quota reader: Google sign-in only, host-filled token, per-model parse, named reasons, no raw body or project");
+assert.equal(runtime.registryDefaults.gemini, undefined, "obsolete gemini registryDefault is removed");
+assert.equal(manifest.permissions.network.allow.includes("cloudcode-pa.googleapis.com"), false, "private Google internal API host is not allowed");
+assert.equal(manifest.credentials, undefined, "obsolete Gemini OAuth credential file declarations are removed");
+console.log("✓ ACP quota hygiene: private cloudcode-pa/gemini-code-assist reader and OAuth credential declarations removed");
 
 const antigravity = runtime.launchProfiles.antigravity;
 assert.equal(antigravity.binary, "agy");

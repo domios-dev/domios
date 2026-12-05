@@ -5,6 +5,7 @@ pub use codeterm_plugin::agent_commands;
 pub use codeterm_plugin::audit;
 pub use codeterm_plugin::bubble;
 pub use codeterm_plugin::bundle_hash;
+pub use codeterm_plugin::bundled_apps;
 pub use codeterm_plugin::capability;
 pub use codeterm_plugin::chatbackend_provider;
 pub use codeterm_plugin::chatpreprocessor;
@@ -16,6 +17,7 @@ pub use codeterm_plugin::host_traits;
 pub use codeterm_plugin::js_runtime;
 pub use codeterm_plugin::model_catalog;
 pub use codeterm_plugin::plugin_icon;
+pub use codeterm_plugin::plugin_input;
 pub use codeterm_plugin::plugin_manager;
 pub use codeterm_plugin::prompt;
 pub use codeterm_plugin::provider;
@@ -32,6 +34,7 @@ pub use codeterm_plugin::webhook;
 
 pub use codeterm_plugin::plugin_manager::SkillFile;
 pub use codeterm_plugin::AgentProvider;
+pub use codeterm_plugin::{close_plugin_execs, disabled_plugin_ids, shutdown_plugin_execs};
 pub use codeterm_plugin::{set_watcher_service, CapabilityRegistries, HotReloadRegistry};
 pub use codeterm_plugin::{
     CapabilityRegistry, PluginHostCtx, PluginProviderRegistrar, SecretBackendRegistrar,

@@ -6,6 +6,8 @@ mod activity;
 mod runtime_state;
 mod shell;
 pub use shell::{CloseRestoreTabState, ShellActivity, ShellCommandState, ShellPurpose};
+mod lost_turn;
+pub use lost_turn::LostTurn;
 mod managed_tab;
 mod model_identity;
 mod neighbor;
@@ -635,6 +637,9 @@ pub struct Tab {
     /// survived. Read as a presence marker, never as a clock.
     #[serde(skip, default)]
     pub exit_suspected_at: Option<std::time::Instant>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lost_turn: Option<LostTurn>,
     /// True while launch_agent boots the agent TUI in this tab. A booting
     /// TUI silently swallows bracket-paste input, so sends wait this out.
     /// Published so the UI classifies liveness from the same evidence the
@@ -829,6 +834,12 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub pending_prompt_kind: Option<codeterm_types::pty::PromptKind>,
+    // The active prompt accepts one typed answer in Chat, issued by the linked page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_prompt_text_entry: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub pending_prompt_link: Option<String>,
     /// Live 3-state agent classification (working / idle / question + subtype),
     /// computed from the PTY stream by the shared state engine and surfaced to
     /// the chat view. Persisted only with the tab-owned session identity.
@@ -915,6 +926,7 @@ pub struct Tab {
 pub enum TabDescriptionOrigin {
     #[default]
     Default,
+    Session,
     Task,
     User,
 }

@@ -196,6 +196,29 @@ impl ChatSendLedger {
             .filter_map(|id| self.mark_rpc_uncertain(id))
             .collect()
     }
+
+    pub(crate) fn runtime_write_unsettled(&self, tab: &str, thread: Option<&str>) -> bool {
+        let state = self.state.lock();
+        state.by_id.values().any(|status| {
+            status.tab_id == tab
+                && (matches!(
+                    status.state,
+                    ChatSendState::Written | ChatSendState::Unknown
+                ) || (status.state == ChatSendState::Pending
+                    && state.rpc_by_id.contains_key(&status.send_id)))
+                && state
+                    .live_binding_by_id
+                    .get(&status.send_id)
+                    .and_then(|binding| binding.session_id.as_deref())
+                    .or_else(|| {
+                        state
+                            .anchor_by_id
+                            .get(&status.send_id)
+                            .map(|a| a.session_id.as_str())
+                    })
+                    .is_none_or(|bound| Some(bound) == thread)
+        })
+    }
 }
 
 #[cfg(test)]

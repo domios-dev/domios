@@ -9,6 +9,7 @@ import { Button } from "../shared/Button";
 import { ProviderPrerequisitesNotice } from "../shared/ProviderPrerequisitesNotice";
 import { BrandState } from "../brand/BrandState";
 import { brandStateModel } from "../brand/brandStateModel";
+import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 
 export function ProviderNotInstalledNotice({
   tabId,
@@ -161,16 +162,17 @@ export function ProviderNotInstalledNotice({
   );
 
   if (inline) {
-    return (
-      <section
-        role="alert"
-        className="mx-auto my-2 flex w-full max-w-2xl flex-col gap-3 rounded-lg border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4"
-      >
-        <div className="text-sm font-medium text-[var(--ct-fg)]">{title}</div>
-        <p className="m-0 text-xs text-[var(--ct-muted-fg)]">{sentence}</p>
-        {body}
-      </section>
-    );
+    const install: RecoveryAction | undefined = installCommand && manualCheck !== "installed" && manualCheck !== "dispatched"
+      ? { label: installError || manualCheck ? "Retry install" : "Install", ariaLabel: `Install ${info.displayName}`, loading: installing, disabled: busy, testId: "provider-install-action", run: () => { void handleInstall(); } }
+      : undefined;
+    const retry: RecoveryAction | undefined = onRetry || prerequisites.length > 0 || (manualCheck && manualCheck !== "installed")
+      ? { label: "Try again", loading: retrying, disabled: busy, testId: "provider-retry-action", run: () => { void handleRetry(); } }
+      : undefined;
+    return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="provider-not-installed-notice" busy={busy}
+      title={installing ? `Installing ${info.displayName}…` : title} detail={sentence}
+      details={[installCommand, installError, rawReason].filter(Boolean).join("\n\n")}
+      primary={install ?? retry} secondary={install ? retry : undefined}
+      body={prerequisites.length > 0 ? <ProviderPrerequisitesNotice prerequisites={prerequisites} /> : undefined} />;
   }
 
   return (

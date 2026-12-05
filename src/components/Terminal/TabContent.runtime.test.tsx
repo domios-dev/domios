@@ -68,8 +68,8 @@ it("shows sign-in inside General while the bound runtime is signed out and clear
       </MultiplexerActionsContext.Provider>
     </MuxStateStoreContext.Provider>));
     const chat = host.querySelector('[role="region"][aria-label="Tab chat: Main"]')!;
-    const signInCard = () => chat.querySelector('[role="group"][aria-label="Sign in to Fixture"]');
-    expect([...signInCard()!.querySelectorAll("button")].some(button => button.textContent === "Continue in browser")).toBe(true);
+    const signInCard = () => chat.querySelector('[data-agent-id="chat-recovery"] [data-testid="chat-sign-in"]');
+    expect([...signInCard()!.querySelectorAll("button")].some(button => button.textContent === "Sign in")).toBe(true);
     await act(async () => publish({ payload: {
       tab_id: tab.id, session_binding_nonce: "general-binding",
       state: { state: "loaded", epoch: 1, auth: "signedIn", loginProviderName: "Fixture", loginMethods: ["browser"] },
@@ -139,10 +139,10 @@ it("places recovery after the cached transcript with the diagnostic behind Detai
     await act(async () => store.notify());
     await render();
     const log = host.querySelector('[role="log"]')!;
-    const notice = log.querySelector('[data-testid="runtime-chat-notice"]')!;
-    expect(notice.querySelector('[role="status"]')?.textContent).toBe("The agent runtime stopped responding.");
+    const notice = host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')!;
+    expect(notice.getAttribute("aria-label")).toBe("The agent runtime stopped responding");
     expect(log.textContent).not.toContain(reason);
-    const details = [...notice.querySelectorAll("button")].find(button => button.textContent === "Details")!;
+    const details = [...notice.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details")!;
     expect(details.getAttribute("aria-expanded")).toBe("false");
     await act(async () => details.click());
     expect(notice.textContent).toContain(reason);
@@ -195,8 +195,8 @@ it.each([
     expect(log!.closest("[inert]")).toBeNull();
     expect(host.querySelectorAll('[data-testid="chat-message"]').length).toBe(messages.length);
     expect(host.querySelector('textarea[aria-label="Message composer"]')).not.toBeNull();
-    const notice = log!.querySelector('[data-testid="runtime-chat-notice"]')!;
-    const restart = Array.from(host.querySelectorAll("button")).filter(button => button.textContent === "Restart the agent");
+    const notice = host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')!;
+    const restart = Array.from(host.querySelectorAll('button[aria-label="Restart the agent"]')) as HTMLButtonElement[];
     expect(restart.length).toBe(1);
     expect(notice.contains(restart[0])).toBe(true);
     await act(async () => restart[0].click());
@@ -244,10 +244,11 @@ it.each(["agent_launching", "spawn_failed"] as const)("keeps saved chat visible 
     expect(conversation?.textContent).toContain("opaque saved turn");
     for (const row of saved) expect(conversation?.textContent).toContain(row.content);
     expect(conversation?.closest("[inert]")).toBeNull();
-    const start=conversation?.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]');
+    const start=host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Start new session"]');
     expect(start).not.toBeNull();
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
-    expect(conversation?.querySelector("details pre")?.textContent).toBe("opaque provider detail");
+    await act(async()=>[...host.querySelectorAll("button")].find(item=>item.textContent?.trim()==="Details")!.click());
+    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')?.textContent).toBe("opaque provider detail");
     await act(async()=>start!.click());
     expect(requests.filter(request=>request.command==="restart_agent_tab")).toEqual([
       {command:"restart_agent_tab",args:{tabId:tab.id,fresh:true}},
@@ -293,10 +294,10 @@ it("a conversation the harness lost is one notice whose one action starts a new 
     expect(host.querySelector('[aria-label="Runtime needs recovery"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Restart the agent"]')).toBeNull();
     expect(host.querySelector('[data-testid="chat-retry"]')).toBeNull();
-    expect(host.textContent?.split("The agent no longer has this conversation, so it can't continue.").length).toBe(2);
-    const start=host.querySelectorAll<HTMLButtonElement>('button[aria-label="Start a new conversation"]');
+    expect(host.textContent?.split("The agent no longer has this conversation, so it can't continue").length).toBe(2);
+    const start=host.querySelectorAll<HTMLButtonElement>('button[aria-label="Start new session"]');
     expect(start).toHaveLength(1);
-    expect(host.querySelector("details")?.open).toBe(false);
+    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
     await act(async()=>start[0].click());
     expect(requests.filter(request=>request.command==="restart_agent_tab")).toEqual([
       {command:"restart_agent_tab",args:{tabId:tab.id,fresh:true}},
@@ -499,7 +500,7 @@ it("keeps the composer draft and attachment through runtime status changes", asy
     const attachment = host.querySelector('[data-testid="composer-capsule-mirror"]')?.textContent;
     expect(attachment).toContain("preserved.md");
     await emit({ state: "degraded", epoch: 1, reason: "fixture runtime fault" });
-    expect(host.querySelector('[role="log"] [data-testid="runtime-chat-notice"]')).not.toBeNull();
+    expect(host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')).not.toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(draft);
     for (const runtimeState of ["loading", "unloaded"] as const) {
       await emit({ state: runtimeState, epoch: 2, reason: runtimeState === "unloaded" ? "pipe ended" : undefined });
@@ -611,7 +612,7 @@ it("requests one wake when a sleeping tab becomes visible without awaiting mater
     await render(true);
     expect(calls).toEqual([tab.id]);
     expect(host.textContent).toContain("persisted-fixture-content");
-    expect(host.querySelector('[data-testid="session-status-row"]')?.children.length).toBe(0);
+    expect(host.querySelector('[data-testid="session-resume-recovery"]')).toBeNull();
     const waitingStatus = host.querySelector('[data-testid="tab-top-bar"] [role="status"]');
     expect(waitingStatus?.closest('[aria-hidden="true"]')).not.toBeNull();
     await act(async () => {
@@ -633,7 +634,7 @@ it("requests one wake when a sleeping tab becomes visible without awaiting mater
     tab.slept_at_ms = null;
     tab.boot_stage = "agent_ready";
     await render(true);
-    expect(host.querySelector('[data-testid="session-status-row"]')?.children.length).toBe(0);
+    expect(host.querySelector('[data-testid="session-resume-recovery"]')).toBeNull();
     const settledHeaderStatus = host.querySelector('[data-testid="tab-top-bar"] [role="status"]');
     expect(settledHeaderStatus === null || settledHeaderStatus.closest('[aria-hidden="true"]') !== null).toBe(true);
     expect(host.querySelector("textarea")).toBe(composer);
@@ -646,7 +647,7 @@ it("requests one wake when a sleeping tab becomes visible without awaiting mater
   }
 });
 
-it("keeps restore failure notices in session-status-row without showing restoring in the header subtitle", async () => {
+it("offers Resume and a new session in the bottom dock when a sleeping tab would not wake", async () => {
   const tab: Tab = {
     id: "wake-refused-fixture", title: "Fixture", tab_type: "Terminal", cwd: null, pty_id: null, frozen: true, agent_type: "fixture",
     slept_at_ms: 1000, agent_session_id: "saved", session_binding_nonce: "sleep-binding",
@@ -656,7 +657,9 @@ it("keeps restore failure notices in session-status-row without showing restorin
     workspaces: [], tabs: { [tab.id]: tab }, teams: [], active_workspace_id: null, focused_tab_id: tab.id,
     notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [],
   };
+  const restarts: unknown[] = [];
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "restart_agent_tab") restarts.push(args);
     if (command === "wake_tab") {
       return Promise.reject(new PeerTabRelayError(403, "/api/mesh/relay-to", "Opaque wake refusal", "peer_relay_not_authorized"));
     }
@@ -682,10 +685,12 @@ it("keeps restore failure notices in session-status-row without showing restorin
       </MuxStateStoreContext.Provider>,
     ));
     expect(host.querySelector('[data-testid="tab-top-bar"] [role="status"]')).toBeNull();
-    const statusRow = host.querySelector('[data-testid="session-status-row"]');
-    expect(statusRow?.children.length).toBe(1);
-    expect(statusRow?.querySelector('section[aria-label="Session status"] [role="status"]')).not.toBeNull();
-    expect(statusRow?.textContent).toContain("Opaque wake refusal");
+    const dock = host.querySelector('[data-agent-id="chat-recovery"]:not(:empty) [data-testid="session-resume-recovery"]')!;
+    expect(dock).not.toBeNull();
+    expect(restarts).toEqual([]);
+    expect(dock.querySelector('button[aria-label="Start new session"]')).not.toBeNull();
+    await act(async () => dock.querySelector<HTMLButtonElement>('button[aria-label="Resume this session"]')!.click());
+    expect(restarts).toEqual([{ tabId: tab.id }]);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -905,7 +910,7 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
     state = { ...state, tabs: { ...state.tabs, [tab.id]: tab } };
     await act(async () => store.notify());
     await render();
-    expect(ownSurface().querySelector('[role="log"] [data-testid="runtime-chat-notice"]')).not.toBeNull();
+    expect(ownSurface().querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount()); host.remove();
     __setInvokeForTest(null); __setListenForTest(null);

@@ -259,7 +259,8 @@ impl crate::service::ServiceContext {
         claim.settle(
             pty_id,
             launch_owned,
-            |candidate| self.pty.lock().get_session(candidate).is_some(),
+            // A dead child stays registered for its scrollback; its claim must not outlive it.
+            |candidate| self.pty_child_is_live(candidate),
             |selected| {
                 before_link(selected);
                 let mut mux = self.mux.write();

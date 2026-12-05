@@ -1,5 +1,6 @@
 //! Mesh attachment ownership: an attachment belongs to the host of the target tab.
-//! Bytes cross the signed relay and land in the target's upload dir; only a
+//! Bytes cross the signed relay and land in the target tab's Agent Pad inbox
+//! (falling back to the host upload dir only when no pad is available); only a
 //! target-local reference is ever delivered.
 
 use axum::{
@@ -40,6 +41,60 @@ pub fn decode_ingest(req: &IngestRequest) -> Result<(String, Vec<u8>), IngestRef
     Ok((crate::web_routes::sanitize_filename(&req.name), bytes))
 }
 
+enum PadIngestOutcome {
+    Stored(std::path::PathBuf),
+    PadUnavailable(Vec<u8>),
+}
+
+fn store_in_inbox(
+    inbox: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    std::fs::create_dir_all(inbox).map_err(|e| e.to_string())?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let target = inbox.join(format!("{}-{}", &id[..8], name));
+    let mut temp = tempfile::NamedTempFile::new_in(inbox).map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    temp.flush().map_err(|e| e.to_string())?;
+    temp.persist(&target).map_err(|e| e.to_string())?;
+    Ok(codeterm_paths::simplified_path(&target))
+}
+
+async fn store_ingested_attachment(
+    svc: std::sync::Arc<codeterm_service_core::service::ServiceContext>,
+    tab_id: String,
+    fallback_uploads_dir: &std::path::Path,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<std::path::PathBuf, String> {
+    let inbox_name = name.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        match svc
+            .ensure_agent_pad(&tab_id)
+            .and_then(|pad| pad.inbox_directory())
+        {
+            Ok(inbox) => store_in_inbox(&inbox, &inbox_name, &bytes).map(PadIngestOutcome::Stored),
+            Err(error) => {
+                log::debug!(
+                    "[mesh-attachment] pad inbox unavailable for tab {tab_id}: {error}; falling back to uploads dir"
+                );
+                Ok(PadIngestOutcome::PadUnavailable(bytes))
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    match outcome {
+        PadIngestOutcome::Stored(path) => Ok(path),
+        PadIngestOutcome::PadUnavailable(bytes) => {
+            crate::web_routes::store_upload(fallback_uploads_dir, &name, &bytes).await
+        }
+    }
+}
+
 /// `POST /api/tabs/{id}/attachments` — target-host ingest. Voice is transcribed
 /// here, where the bytes live.
 pub async fn ingest(
@@ -48,14 +103,17 @@ pub async fn ingest(
     Path(id): Path<String>,
     Json(req): Json<IngestRequest>,
 ) -> Result<Json<IngestedAttachment>, (StatusCode, String)> {
-    crate::routes::resolve_tab_async(&state, &id)
+    let tab_id = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(|(s, e)| (s, e.to_string()))?;
     let (name, bytes) = decode_ingest(&req).map_err(|r| (r.status(), r.message()))?;
-    let stored = crate::web_routes::store_upload(
+    let size = bytes.len() as u64;
+    let stored = store_ingested_attachment(
+        state.svc.clone(),
+        tab_id,
         &codeterm_service_core::service::web_access::uploads_dir(),
-        &name,
-        &bytes,
+        name,
+        bytes,
     )
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -86,7 +144,7 @@ pub async fn ingest(
     Ok(Json(IngestedAttachment {
         path,
         kind: req.kind,
-        size: bytes.len() as u64,
+        size,
         reference,
     }))
 }

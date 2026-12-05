@@ -1,0 +1,49 @@
+{
+  "id": "grain-cloud",
+  "name": "Windowed grain cloud",
+  "tags": [
+    "granular",
+    "texture",
+    "cloud"
+  ],
+  "technique": "overlapping oscillator grains",
+  "knobReferences": ["knob: wam:essence-lab.color", "knob: wam:essence-lab.gain", "knob: wam:essence-lab.mode", "knob: wam:essence-lab.rate"],
+  "formulas": [
+    "y(t) = \u03a3 sin(2\u03c0f\u1d62t + \u03c6\u1d62) \u00d7 [1 - cos(2\u03c0u\u1d62)]/2"
+  ],
+  "why": "Overlapping short windowed grains with small pitch offsets create motion around a tonal centre.",
+  "params": {
+    "color": {
+      "min": 0.2,
+      "max": 0.8,
+      "default": 0.5
+    },
+    "rate": {
+      "min": 0.15,
+      "max": 0.8,
+      "default": 0.3
+    },
+    "gain": {
+      "min": 0.15,
+      "max": 0.45,
+      "default": 0.3
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "essence-lab",
+    "state": {
+      "mode": 6,
+      "gain": 0.3,
+      "color": 0.5,
+      "rate": 0.3
+    },
+    "note": 50
+  },
+  "references": [
+    {
+      "source": "Curtis Roads, Microsound, 2001"
+    }
+  ],
+  "licence": "MIT"
+}

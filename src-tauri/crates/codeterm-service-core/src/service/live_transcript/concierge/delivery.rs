@@ -341,7 +341,7 @@ pub(super) fn route_body(
     acked_seq: u64,
 ) -> String {
     let pointer = format!(
-        "Live transcript {}–{} (owner tab: {owner}, revision: {}). Ack after handling: domios live-transcript ack --tab {owner} --revision {} --through-seq {}. If not inline, read with: domios live-transcript read --tab {owner} --revision {} --from-seq {} --through-seq {}.",
+        "Live transcript {}–{} (owner tab: {owner}, revision: {}). Ack after ignore/send; for an unfinished thought wait without ack: domios live-transcript ack --tab {owner} --revision {} --through-seq {}. If not inline, read with: domios live-transcript read --tab {owner} --revision {} --from-seq {} --through-seq {}.",
         range.from_seq, range.to_seq, binding.revision, binding.revision, range.to_seq, binding.revision, range.from_seq, range.to_seq,
     );
     if allow_inline {
@@ -388,12 +388,21 @@ fn inline_speech(
         return None;
     }
 
+    let previous = store.forwards().ok()?;
     let mut remaining = budget.saturating_sub(unread.chars().count() + "[CONTEXT]\n".len());
     let mut context = VecDeque::new();
     if let Ok(recent) = store.recent_context(range.from_seq.saturating_sub(1)) {
         for row in recent.into_iter().rev() {
+            if matches!(row.content, TranscriptContent::Paused { .. }) {
+                break;
+            }
             if let TranscriptContent::Speech { text } = row.content {
-                let line = format!("\n{} {}", row.seq, escape_inline(&text));
+                let sent_to = previous
+                    .iter()
+                    .find(|sent| sent.range.from_seq <= row.seq && row.seq <= sent.range.to_seq)
+                    .map(|sent| format!(" [FORWARDED to {}]", escape_inline(&sent.target_title)))
+                    .unwrap_or_default();
+                let line = format!("\n{}{sent_to} {}", row.seq, escape_inline(&text));
                 let Some(next) = remaining.checked_sub(line.chars().count()) else {
                     break;
                 };

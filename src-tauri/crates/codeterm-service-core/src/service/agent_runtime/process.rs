@@ -13,6 +13,7 @@ use tokio::{io::AsyncReadExt, sync::watch};
 
 pub struct Process {
     pub client: Client,
+    pub(in crate::service) pid: Option<u32>,
     pub(super) binary_fingerprint: Option<codeterm_plugin::model_catalog::BinaryFingerprint>,
     pub ended: watch::Receiver<Option<RuntimeFailure>>,
     stop: watch::Sender<Option<bool>>,
@@ -47,6 +48,7 @@ impl Process {
             ended: exit,
             stop,
             boundary: None,
+            pid: None,
             session_baseline: parking_lot::Mutex::new(HashSet::new()),
             first_turn_started: AtomicBool::new(false),
             tracked_os_background: parking_lot::Mutex::new(HashMap::new()),
@@ -180,6 +182,20 @@ impl Process {
         tokio::task::spawn_blocking(move || boundary.reap_orphans(&tree))
             .await
             .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
+    }
+
+    pub(super) async fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
+        #[cfg(windows)]
+        if let Some(boundary) = self
+            .boundary
+            .clone()
+            .filter(|boundary| boundary.cleanup_pending())
+        {
+            tokio::task::spawn_blocking(move || boundary.recheck_owned_cleanup())
+                .await
+                .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))??;
+        }
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -509,6 +525,7 @@ pub(super) fn spawn(
         ended: exit,
         stop,
         boundary: Some(boundary),
+        pid: Some(pid),
         session_baseline: parking_lot::Mutex::new(HashSet::new()),
         first_turn_started: AtomicBool::new(false),
         tracked_os_background: parking_lot::Mutex::new(HashMap::new()),

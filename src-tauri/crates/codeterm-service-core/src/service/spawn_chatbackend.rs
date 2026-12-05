@@ -507,6 +507,26 @@ impl ServiceContext {
                     return Err(error);
                 }
             }
+        } else if let (
+            Some(provisional),
+            Some(super::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id }),
+        ) = (
+            provisional.as_ref(),
+            launch.and_then(|launch| launch.owner_linkage.as_ref()),
+        ) {
+            let cron = self
+                .try_ext::<crate::CronState>()
+                .ok_or("Cron state unavailable before chatBackend admission")?;
+            let owner = provisional.owner();
+            self.reserve_captured_cron_launch(cron, owner)?;
+            self.bind_cron_spawn(
+                cron,
+                &tab_id,
+                job_id,
+                run_id,
+                owner.nonce().map(str::to_string),
+                None,
+            )?;
         }
         let budget_notice = self.workspace_tab_budget_notice(&ws_id);
         let handle = TabHandle {
@@ -722,12 +742,6 @@ impl ServiceContext {
             tab_id,
             plugin_id,
             session_id
-        );
-        let structural = self.classify_startup_nudge_for_hierarchy_report(&tab_id);
-        self.observe_tab_state(
-            &tab_id,
-            crate::service::supporter_tab_state::ObservationTrigger::SpawnReady,
-            structural.reason(),
         );
 
         let replay_tab = tab_id.clone();

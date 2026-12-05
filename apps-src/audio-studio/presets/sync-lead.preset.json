@@ -1,0 +1,7 @@
+{
+  "name": "Sync Lead",
+  "engine": "subtractive",
+  "tags": ["analog", "lead", "sync"],
+  "notes": "Bright dual saw lead with a resonant filter envelope.",
+  "params": { "amp.gain": -6, "osc1.wave": "saw", "osc1.level": 0.7, "osc2.wave": "saw", "osc2.level": 0.55, "osc2.octave": 1, "osc2.ratio": 2.01, "osc2.sync": true, "osc2.sync_env": 15, "filter.type": "lowpass", "filter.cutoff": 5200, "filter.q": 1.8, "filter.env": { "a": 0.002, "d": 0.24, "s": 0.25, "r": 0.12 }, "filter.env_amount": 18 }
+}

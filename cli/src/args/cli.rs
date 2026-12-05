@@ -11,6 +11,7 @@ use crate::mesh_cli::MeshAction;
 
 use super::agent::AgentAction;
 use super::blueprint::BlueprintAction;
+use super::canvas::CanvasAction;
 use super::cron::CronAction;
 use super::debug::DebugAction;
 use super::delayed::DelayedAction;
@@ -35,7 +36,7 @@ use super::spec::SpecAction;
 use super::supporter::SupporterAction;
 use super::surface::SurfaceAction;
 use super::system::SystemAction;
-use super::task::{CanvasAction, TaskAction};
+use super::task::TaskAction;
 use super::team::TeamAction;
 use super::todo::TodoAction;
 use super::update::UpdateAction;
@@ -87,7 +88,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: super::curator::CuratorAction,
     },
-    /// Control the exact local native application and server lifecycle
+    /// Workspace Apps and exact local application lifecycle
     App {
         #[command(subcommand)]
         action: super::app::AppAction,
@@ -470,7 +471,10 @@ pub enum Commands {
         action: RadarAction,
     },
 
-    /// Canvas control commands
+    /// Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls
+    #[command(
+        after_help = "Examples:\n  domios canvas create --title \"Design review\" --scope team --open\n  domios canvas add brd_1a2b3c4d --kind note --markdown \"Summary\"\n  domios canvas focus --task task_123"
+    )]
     Canvas {
         #[command(subcommand)]
         action: CanvasAction,

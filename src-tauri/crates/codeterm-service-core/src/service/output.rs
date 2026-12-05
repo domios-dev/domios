@@ -27,6 +27,8 @@ pub(crate) use manual_update::observation_revision as manual_update_observation_
 mod prompt_steps;
 #[path = "output/shell_markers.rs"]
 mod shell_markers;
+#[path = "output/stable_prompt.rs"]
+mod stable_prompt;
 #[path = "output/trust_launch_detection.rs"]
 mod trust_launch_detection;
 #[cfg(test)]
@@ -232,6 +234,7 @@ impl ServiceContext {
         if screen_changed {
             if let Some(ref pid) = tab_id {
                 self.ext::<crate::usage::TabActivity>().mark(pid);
+                self.emit_startup_screen_progress_if_needed(pid, pty_id);
             }
         }
         let current_status = self.agent_tracker.lock().get_status(pty_id);
@@ -694,29 +697,27 @@ impl ServiceContext {
             composer_position,
             verdict,
             || {
-                let snapshot = crate::agent::tab_state::TabStateSnapshot {
-                    tab_id: tab_id.clone(),
-                    agent_type: agent_type.clone(),
-                    session_id,
-                    cwd,
-                    screen_text: tail,
-                };
-                self.agent_registry
-                    .with_provider(&agent_type, |provider| {
-                        crate::service::provider_signals::classify_for(
-                            self,
-                            &snapshot,
-                            provider.classify_tab_state(&snapshot),
-                        )
-                    })
-                    .flatten()
+                self.classify_tab_screen_for_state(
+                    &tab_id,
+                    &agent_type,
+                    session_id.clone(),
+                    cwd.clone(),
+                    &tail,
+                )
             },
+        );
+        let (verdict, classified_question) = stable_prompt::resolve_stable_prompt_verdict(
+            stable_prompt::StablePromptCheckInput {
+                verdict,
+                has_picker_question: prompt_question.is_some(),
+                screen_lines: &lines,
+                semantic_idle_ms,
+            },
+            || self.classify_tab_screen_for_state(&tab_id, &agent_type, session_id, cwd, &tail),
         );
         let became_idle =
             previous.state != TimelineState::Idle && verdict.state == TimelineState::Idle;
         let mut new_state: AgentLiveState = verdict.into();
-        // Surface the live status/progress line while working (UI shows it verbatim);
-        // when idle, surface the completed-turn summary as a muted secondary line.
         match new_state.state {
             TimelineState::Working => {
                 if let Some(status) = status {
@@ -734,6 +735,7 @@ impl ServiceContext {
             TimelineState::Question => {
                 new_state.question = prompt_question
                     .clone()
+                    .or(classified_question)
                     .or_else(|| extract_question_message(&lines, new_state.subtype));
             }
         }
@@ -763,10 +765,6 @@ impl ServiceContext {
                 // The turn boundary, not a status value: the pass itself runs on the
                 // ledger thread, never here.
                 self.on_agent_turn_settled(&tab_id);
-                self.orchestration().complete_worker_turn_without_report(
-                    &tab_id,
-                    crate::service::orchestration_data::WorkerTurnSignal::IdleTransition,
-                );
             }
         }
     }
@@ -985,6 +983,7 @@ impl ServiceContext {
                     );
                 }
                 let identity = codeterm_types::pty::PromptIdentity::new(prompt_kind, prompt);
+                let text_entry = self.live_prompt_text_entry(agent_type.as_deref(), screen_text);
                 let pending_prompt_changed = {
                     let mut mux = self.mux.write();
                     if let Some(tab) = mux.get_tab_mut(tab_id) {
@@ -992,6 +991,7 @@ impl ServiceContext {
                         let changed = previous_identity.as_ref() != Some(&identity);
                         tab.pending_prompt = Some(prompt.clone());
                         tab.pending_prompt_kind = Some(prompt_kind);
+                        super::prompt_answer::set_text_entry(tab, text_entry);
                         Some((changed, previous_identity))
                     } else {
                         None

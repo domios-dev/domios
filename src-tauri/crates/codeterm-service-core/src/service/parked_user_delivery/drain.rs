@@ -1,6 +1,9 @@
 use super::liveness::{UserClearingEvent, UserHeadLaunch};
 use super::*;
-use crate::service::pending_delivery_payloads::user_sends::UserSendEligibility;
+use crate::service::agent_pad::DeferredImagePrep;
+use crate::service::pending_delivery_payloads::user_sends::{
+    DeferredPrepCommit, UserSendEligibility, UserSendStore,
+};
 
 impl super::super::ServiceContext {
     pub(crate) fn dispatch_ready_user_send(&self, record: &UserSendRecord) {
@@ -59,7 +62,7 @@ impl super::super::ServiceContext {
                 }
             };
         }
-        for _ in 0..crate::service::pending_delivery_payloads::user_sends::MAX_UNSETTLED * 2 {
+        for _ in 0..crate::service::pending_delivery_payloads::user_sends::MAX_UNSETTLED * 3 {
             if store.tab(tab_id).revoked.load(Ordering::Acquire) {
                 return Ok(UserDrain::Idle);
             }
@@ -177,6 +180,66 @@ impl super::super::ServiceContext {
                 }
             }
             let ready = self.user_authority_is_ready(&head.authority);
+            if head.deferred_image_prep {
+                if !ready && !self.can_claim_lazy_first_turn_user_send(&head) {
+                    if let Err(reason) = self.user_readiness_fallback(&head.authority) {
+                        hold!(&head, reason, Readiness);
+                    }
+                }
+                let base_text = store.base_prepared(&head)?;
+                let mut cleanup_guard = None;
+                let commit =
+                    match self.prepare_deferred_pty_image_send(tab_id, base_text, &head.send_id) {
+                        DeferredImagePrep::AuthorityChanged => continue,
+                        DeferredImagePrep::Rejected(error) => DeferredPrepCommit::Rejected(error),
+                        DeferredImagePrep::Ready {
+                            prepared,
+                            pad_file: returned,
+                            cleanup,
+                        } => {
+                            cleanup_guard = Some(cleanup);
+                            let body = match returned
+                                .as_ref()
+                                .map(|path| self.capture_prepared_user_body(tab_id, path))
+                                .transpose()
+                            {
+                                Ok(body) => body,
+                                Err(error) => {
+                                    self.settle_rejected_deferred_user_send(store, &head, &error)?;
+                                    continue;
+                                }
+                            };
+                            match store.final_deferred_transport(&head, &prepared, body.as_ref()) {
+                                Ok(final_transport) => {
+                                    let follow_up = self.user_send_follow_up(
+                                        &head.authority.provider_id,
+                                        &final_transport,
+                                    );
+                                    store.complete_deferred_image_prep(
+                                        &head, &prepared, body, follow_up,
+                                    )?
+                                }
+                                Err(error) => DeferredPrepCommit::Rejected(error),
+                            }
+                        }
+                    };
+                match commit {
+                    DeferredPrepCommit::Committed => {
+                        if let Some(cleanup) = cleanup_guard.as_mut() {
+                            cleanup.disarm();
+                        }
+                        continue;
+                    }
+                    DeferredPrepCommit::Stale => {
+                        drop(self.chat_send_ledger.take_user_submit_claim(&head.send_id));
+                        continue;
+                    }
+                    DeferredPrepCommit::Rejected(error) => {
+                        self.settle_rejected_deferred_user_send(store, &head, &error)?;
+                        continue;
+                    }
+                }
+            }
             let first_turn_claimed = !ready && self.claim_lazy_first_turn_user_send(&head);
             let readiness = if ready || first_turn_claimed {
                 None
@@ -319,5 +382,29 @@ impl super::super::ServiceContext {
             }
         }
         Ok(UserDrain::Idle)
+    }
+
+    fn settle_rejected_deferred_user_send(
+        &self,
+        store: &UserSendStore,
+        head: &UserSendRecord,
+        error: &str,
+    ) -> Result<(), String> {
+        self.chat_send_ledger.take_user_submit_claim(&head.send_id);
+        if store.discard_queued_from_ended_launch(head)? {
+            if let Some(status) = self
+                .chat_send_ledger
+                .expire_owned_before_write(&head.send_id, error)
+            {
+                self.ui.emit(
+                    "chat-send-status",
+                    serde_json::to_value(&status).unwrap_or_default(),
+                );
+            }
+        }
+        if self.local_recordings.has_write_ticket(&head.send_id) {
+            self.local_recordings.retire_write_ticket(&head.send_id);
+        }
+        Ok(())
     }
 }

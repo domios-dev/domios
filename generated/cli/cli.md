@@ -532,7 +532,178 @@ Show recorded consent, queue size and delivery counters
 
 #### `domios app`
 
-Control the exact local native application and server lifecycle
+Workspace Apps and exact local application lifecycle
+
+#### `domios app close`
+
+Close a running Workspace App (stops managed backend and wipes managed ephemeral directories when unsaved)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app delete`
+
+Permanently delete a local saved app, its running instances and data, when the user asks (owner or General; bundled apps are refused)
+
+- `--confirm` — Confirm the permanent deletion
+- `<slug>` — Local saved Workspace App slug
+
+#### `domios app dock`
+
+Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--zone` — Target dock zone (top, right, bottom, or bottom-right; alias: corner)
+
+#### `domios app docs`
+
+Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)
+
+- `<slug>` — Installed Workspace App slug
+
+#### `domios app embeds`
+
+List declared chat embed views and parameter schemas for an installed Workspace App
+
+- `<slug>` — Installed Workspace App slug
+
+#### `domios app export`
+
+Export a saved, core, or bundled Workspace App to a portable .domapp archive
+
+- `--out` — Output .domapp file path (defaults to ./<slug>.domapp)
+- `<slug>` — Workspace App slug to export
+- `--workspace` — Optional workspace ID to help locate legacy saved apps
+
+#### `domios app focus`
+
+Focus a running Workspace App (reopening its dock zone if collapsed)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app fork`
+
+Fork a core or plugin-bundled app into a local copy that replaces it everywhere (owner only; from an agent this asks the owner to approve)
+
+- `--launch` — Launch the fork into General right away (owner only)
+- `<slug>` — Bundled Workspace App slug to fork
+
+#### `domios app handles`
+
+Update declared open handles on a running Workspace App live
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--clear` — Clear all open handles (restricts posting back to controller and owner only)
+- `--open-handle` — Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+
+#### `domios app import`
+
+Preview or import a portable .domapp Workspace App package
+
+- `<file>` — Path to the .domapp archive file
+- `--launch` — Launch the imported app immediately into the target scope
+- `--scope` — Target app scope (tab, team, or general)
+- `--slug` — Optional slug override for the imported app
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--workspace` — Optional workspace ID
+- `--yes` — Confirm and install the package (agents cannot use --yes when host commands require owner consent)
+
+#### `domios app inspect`
+
+Inspect a running Workspace App's live UI as a bounded accessibility outline (read-only)
+
+- `<app>` — Running app ID (e.g. app_1a2b3c4d) or unambiguous running app slug (e.g. canvas)
+- `--depth` — Maximum expanded tree depth (1..=20, default: 6)
+- `--max-lines` — Maximum outline lines / node budget (1..=500, default: 120)
+- `--within` — Scope snapshot to a subtree matching data-agent-id (e.g. slot-S03) or role:name (e.g. region:Timeline)
+
+#### `domios app install`
+
+Install a saved Workspace App from the global catalog into a tab, team, or general scope
+
+- `--scope` — Target scope to install the app into (tab, team, or general)
+- `<slug>` — Saved Workspace App slug
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+
+#### `domios app launch`
+
+Launch or focus a saved Workspace App in its tab, team, or general scope
+
+- `--scope` — Target app scope (tab, team, or general)
+- `<slug>` — Saved Workspace App slug
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--url` — Optional page URL to open when launching a native surface app (e.g. browser)
+- `--workspace` — Optional workspace ID
+
+#### `domios app list`
+
+List active running apps and saved Workspace Apps
+
+- `--all` — List all active and saved apps globally across every scope
+- `--scope` — Filter by app scope (tab, team, or general)
+- `--tab` — Filter by tab ID
+- `--team` — Filter by team ID (matches primary scope or installed scopes)
+- `--workspace` — Filter by workspace ID
+
+#### `domios app logs`
+
+Show recent stdout/stderr logs captured from a running Workspace App's managed backend
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--tail` — Number of most recent log lines to return (1..=200)
+
+#### `domios app open`
+
+Open or focus a registered app in its scope, or create an app from a directory or local URL
+
+- `<app>` — Optional registered Workspace App slug to open directly (e.g. browser)
+- `--backend-arg` — Argument passed to the managed backend command (repeatable; requires --backend-cmd)
+- `--backend-cmd` — Command executable for a managed local app backend supervised by Domios (conflicts with --url)
+- `--backend-health` — Optional HTTP readiness probe path on the managed backend (e.g. /api/health; requires --backend-cmd)
+- `--backend-mount` — URL path prefix proxied to the managed backend in --dir mode (default: /api; requires --backend-cmd)
+- `--bundled-by-team` — Team ID or template slug when this app ships bundled with a team
+- `--cli` — CLI command agents use to drive this app (e.g. vs)
+- `--cli-help` — Help command for the app CLI (e.g. "vs --help"; requires --cli)
+- `--description` — Required short description of the app (1..=240 chars)
+- `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
+- `--entry` — HTML entry file inside the app directory (default: index.html)
+- `--icon` — Required icon key (e.g. box, gamepad, monitor, sparkles, layout)
+- `--open-handle` — Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+- `--opens` — Object kind this app can open via deep links (e.g. audio-project, board; repeatable)
+- `--save` — Persist the app into the global saved Apps catalog immediately
+- `--scope` — Owning app scope (tab, team, or general; defaults to caller's tab for agents)
+- `--skill` — Optional mem skill slug teaching agents how to drive this app (e.g. video-studio)
+- `--slug` — Stable lowercase slug ([a-z0-9-]) for a saved Workspace App
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--title` — Display title shown in the sidebar and app header
+- `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>), or page URL when opening a native surface app
+- `--watch-path` — Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)
+- `--when` — Trigger phrase describing when agents should use this app (repeatable)
+- `--workspace` — Optional owning workspace ID (defaults to the resolved scope's workspace)
+
+#### `domios app open-link`
+
+Open or focus an installed Workspace App in scope on a specific object (delivers { object, payload } on the 'open' handle)
+
+- `--handle` — Optional target handle name (defaults to 'open')
+- `--object` — Target object identifier delivered to the app
+- `--payload` — Optional JSON payload delivered alongside the object
+- `--scope` — Target app scope (tab, team, or general)
+- `<slug>` — Installed Workspace App slug to open or focus
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--workspace` — Optional workspace ID
+
+#### `domios app post`
+
+Deliver a JSON message payload to a running Workspace App via window.domios.onMessage / onHandle
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--handle` — Optional named handle to target (required for non-controlling same-workspace tabs)
+- `<payload>` — JSON payload string delivered to the app
 
 #### `domios app quit`
 
@@ -540,13 +711,75 @@ Quit the exact local application after successful server cleanup and observed ex
 
 - `--exact`
 
+#### `domios app reload`
+
+Trigger a cache-busted reload of a running Workspace App iframe (restarts managed backend if configured)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app root`
+
+Show or safely change the Workspace Apps folder (owner or local General on owner request)
+
+#### `domios app root set`
+
+Safely move saved apps, app data, and runtime apps to a new folder (owner or local General on owner request)
+
+- `--default` — Reset back to the default Domios data directory
+- `<path>` — Target folder path (resolved against current working directory; omit with --default)
+
+#### `domios app root show`
+
+Show the current Workspace Apps folder and its subdirectories
+
+#### `domios app save`
+
+Save a running ephemeral Workspace App into the persistent global Apps catalog
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--cli` — CLI command agents use to drive this app (e.g. vs; omitted keeps existing)
+- `--cli-help` — Help command for the app CLI (e.g. "vs --help"; requires --cli)
+- `--description` — Optional description override
+- `--icon` — Optional icon override
+- `--open-handle` — Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
+- `--opens` — Object kinds this app can open via deep links (repeatable; omitted keeps existing)
+- `--skill` — Mem skill slug teaching agents how to drive this app (omitted keeps existing)
+- `--slug` — Optional slug override ([a-z0-9-])
+- `--title` — Optional display title override
+- `--when` — Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)
+
+#### `domios app search`
+
+Search saved apps by title, triggers and description; run before building a new one
+
+- `<query>` — What the app should do, e.g. `drawing board`
+
+#### `domios app state`
+
+Read the latest JSON state snapshot published by a running Workspace App
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app undock`
+
+Undock a running Workspace App to a full tab or floating window
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--to` — Destination mode after undocking (tab or floating)
+
+#### `domios app unfork`
+
+Delete the owner's fork of a bundled app and fall back to the bundled app (owner only)
+
+- `<slug>` — Forked bundled Workspace App slug
+
 #### `domios appearance`
 
 Propose, review, apply and undo a machine's appearance
 
 #### `domios appearance apply`
 
-Apply a reviewed proposal on the selected machine
+Apply a stored proposal on the selected machine
 
 - `<id>`
 - `--machine`
@@ -571,6 +804,13 @@ Read a stored proposal and its measured contrast
 
 - `<id>`
 - `--machine`
+
+#### `domios appearance switch`
+
+Switch to a Settings theme and return an undoable receipt
+
+- `--machine`
+- `<name>` — Theme ID from theme list
 
 #### `domios appearance tweak`
 
@@ -834,7 +1074,62 @@ Open or reuse a tab's Telegram topic and print where to find it
 
 #### `domios canvas`
 
-Canvas control commands
+Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls
+
+#### `domios canvas add`
+
+Add an item to a Canvas board through the revisioned ops API
+
+- `--after` — Absolute after-image path for compare items (requires --before)
+- `--before` — Absolute before-image path for compare items (requires --after)
+- `<board_id>` — Target Canvas board ID
+- `--clip` — Optional initial animation clip name for model3d items
+- `--h` — Item height in canvas pixels
+- `--html` — Sandboxed HTML markup for html items
+- `--id` — Optional stable item ID (1..=64 ASCII letters, digits, '_' or '-')
+- `--kind` — Item kind (image, html, page, document, note, audio, video, model3d, compare)
+- `--label` — Optional short label for media or compare items
+- `--markdown` — Markdown body for note items
+- `--meta` — Optional metadata line for media or compare items
+- `--poster` — Optional absolute poster image path for video or model3d items
+- `--region` — Target region ID or name (agents default to their own first region, auto-claiming if needed)
+- `--revision` — Expected board revision (omit to fetch current revision first)
+- `--src` — Absolute file path for image, page, document, audio, video, or model3d items
+- `--title` — Optional display title shown on the item card
+- `--w` — Item width in canvas pixels
+- `--x` — Item X coordinate in canvas pixels (provide together with --y)
+- `--y` — Item Y coordinate in canvas pixels (provide together with --x)
+
+#### `domios canvas boards`
+
+List Canvas boards visible in your scope
+
+- `--scope` — Filter by board scope (tab, team, or general)
+- `--tab` — Filter by tab ID
+- `--team` — Filter by team ID
+
+#### `domios canvas create`
+
+Create a new collaborative Canvas board (domios.canvas/2)
+
+- `--open` — Show the created board in your existing Canvas app (launches one only if none runs in that scope)
+- `--scope` — Target board scope (tab, team, or general; defaults to caller's Team, General, or Tab)
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--title` — Optional board display title
+
+#### `domios canvas delete`
+
+Delete a board in your scope
+
+- `<board_id>` — Canvas board ID
+
+#### `domios canvas export`
+
+Export a Canvas board as a standalone domios.canvas/2 JSON file
+
+- `<board_id>` — Target Canvas board ID
+- `--out` — Destination absolute path ending in .canvas.json
 
 #### `domios canvas filter`
 
@@ -849,6 +1144,81 @@ Focus the open canvas on a task, tab, or plan
 - `--plan`
 - `--tab`
 - `--task`
+
+#### `domios canvas list`
+
+List items and regions on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--region` — Filter items by region ID
+
+#### `domios canvas move`
+
+Move or resize an item on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--h` — Optional new height in canvas pixels
+- `<item_id>` — Target item ID
+- `--revision` — Expected board revision (omit to fetch current revision first)
+- `--w` — Optional new width in canvas pixels
+- `--x` — New X coordinate in canvas pixels
+- `--y` — New Y coordinate in canvas pixels
+
+#### `domios canvas open`
+
+Show a board in your existing Canvas app, launching one only if none runs in that scope
+
+- `<board_id>` — Optional board ID to focus in the Canvas app
+- `--scope` — Target app scope (tab, team, or general)
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+
+#### `domios canvas region`
+
+Claim or resize a named region you own; regions are how a board is grouped
+
+- `<board_id>` — Target Canvas board ID
+- `--h` — Region height in canvas pixels
+- `--id` — Existing region ID to resize or rename
+- `--name` — Display name for your region (defaults to your tab title)
+- `--revision` — Optional optimistic-concurrency board revision check
+- `--w` — Region width in canvas pixels
+- `--x` — Region X coordinate in canvas pixels (omit to auto-place)
+- `--y` — Region Y coordinate in canvas pixels (omit to auto-place)
+
+#### `domios canvas remove`
+
+Remove an item from a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `<item_id>` — Target item ID
+- `--revision` — Expected board revision (omit to fetch current revision first)
+
+#### `domios canvas update`
+
+Update an item's title or content on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--html` — Updated sandboxed HTML body for html items
+- `<item_id>` — Target item ID
+- `--markdown` — Updated Markdown body for note items
+- `--revision` — Expected board revision (omit to fetch current revision first)
+- `--src` — Updated absolute file path for src-backed items
+- `--title` — Updated item title
+
+#### `domios canvas view`
+
+Render a spatial text map of a Canvas board with detail levels and windowing
+
+- `--around` — Frame a square window centered on an item ID
+- `<board_id>` — Target Canvas board ID
+- `--detail` — Detail level: overview (regions), layout (grid + legend), or full (content + owner + revision)
+- `--expand` — Expand a merged cluster ID (for example c1) into its bounding window
+- `--max-lines` — Strict maximum output lines (default: 60, minimum: 12); degrades detail instead of silent truncation
+- `--page` — 1-based spatial page index for exact disjoint pagination across items
+- `--radius` — Radius in canvas pixels around --around item (default: 800)
+- `--rect` — Explicit world rectangle window as X,Y,W,H (negative X/Y allowed)
+- `--region` — Frame a named region (matches region ID or case-insensitive name)
 
 #### `domios capabilities`
 
@@ -3567,11 +3937,25 @@ Configure plugin settings. Non-secret fields use the comment-preserving config.y
 - `--set` — Set a field: --set key=value (repeatable)
 - `--values-json` — Set multiple fields from a JSON object (named --values-json so it does not collide with the global --json output flag)
 
+#### `domios plugin export`
+
+Export an installed plugin as a portable `.dompl` package archive
+
+- `<id>` — Installed plugin id to export
+- `--out` — Output `.dompl` file path (defaults to `./<id>.dompl` in the current directory)
+
 #### `domios plugin get`
 
 Show a plugin's agent-facing config and guidance: its config.yaml, settings schema, secret field presence, configHelp, agent verbs, agent guide, and installed/configured/reload state
 
 - `<id>`
+
+#### `domios plugin import`
+
+Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)
+
+- `--accept` — Confirm and install the validated plugin (owner-only; agents can preview but never accept)
+- `<file>` — Path to the `.dompl` package file
 
 #### `domios plugin install`
 
@@ -3762,7 +4146,7 @@ Create a masked owner input request for a closed consumer (never accepts a value
 - `--reason` — Short human-readable reason shown on the owner's masked card
 - `--session-id` — Optional agent session id binding (provider-login:<tab>)
 - `--tab` — Optional target tab id (provider-key:<provider>)
-- `--target` — Explicit consumer: vault:<NAME>, provider-login:<tab>, or provider-key:<provider>
+- `--target` — Explicit consumer: vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>
 - `--ttl-secs` — Request lifetime in seconds (30..=900, default 300)
 
 #### `domios secret status`
@@ -4547,6 +4931,13 @@ Create an Orchestrator + Planner Team in one action. The Plan stays unbound unti
 Recall the templates that fit a goal, best first; the default is always offered
 
 - `<query>` — What the Team should do, in plain words
+
+#### `domios team release-member`
+
+Remove a remote member record from a Team without contacting its peer (Orchestrator only)
+
+- `<member>` — Member as `team show` lists it: mesh:<peer>/<tab>, remote tab ID, or title
+- `<team_id>` — Team ID
 
 #### `domios team rename`
 

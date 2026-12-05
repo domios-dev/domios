@@ -209,6 +209,8 @@ pub struct RestartOptions {
     /// An explicit request relaunches a runtime whose last start the provider refused;
     /// automatic restarts leave that refusal blocking.
     pub retry_refused_start: bool,
+    /// Return once a PTY relaunch is admitted; its binding finishes in the background.
+    pub return_on_admission: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

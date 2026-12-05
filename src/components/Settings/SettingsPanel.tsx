@@ -27,6 +27,7 @@ import { AboutPage } from "./AboutPage";
 import { ShellDiagnosticsBanner } from "./ShellDiagnosticsBanner";
 import { AgentsOverview, AgentProviderScreen } from "./AgentsTab";
 import { ShellProfilesCard } from "./ShellProfilesCard";
+import { AppsFolderCard } from "./AppsFolderCard";
 import { BrowserUploadFolders } from "./BrowserUploadFolders";
 import { EmbedderCard } from "./embedder/EmbedderCard";
 import { GeneralAgentCard } from "./GeneralAgentCard";
@@ -366,7 +367,7 @@ export function SettingsPanel({
                 <SettingsCard
                   icon={<Power size={16} />}
                   title="Startup"
-                  description="Resume the daemon, mesh and crons without opening the app."
+                  description={nativeBridge.autostart ? "Resume the daemon, mesh and crons without opening the app." : "Background work that runs with Domios."}
                 >
                   {nativeBridge.autostart && <Toggle
                     label="Launch Domios on system start"
@@ -386,9 +387,11 @@ export function SettingsPanel({
 
                 <SettingsCard icon={<Palette size={16} />} title="Appearance" description="Theme and wallpaper for this machine"
                   headerRight={onOpenAppearance && <button type="button" autoFocus={focusAppearance} className="ct-settings-link" onClick={() => onOpenAppearance()}>Open Appearance Lab ›</button>}>
-                  <AppearanceLabUndo key={appearancePeerId ?? "local"} peer={appearancePeerId} disabled={themeBusy} />
-                  <label className="ct-settings-toggle">
+                  {/* A div, not a label: the row holds the Undo button, which a label would trigger on any click. */}
+                  <div className="ct-settings-toggle">
                     <span>Theme</span>
+                    <div className="flex items-center gap-1.5">
+                    <AppearanceLabUndo key={appearancePeerId ?? "local"} peer={appearancePeerId} disabled={themeBusy} compact />
                     <div className="w-56 min-w-0">
                       <DropdownSelect
                         data-testid="settings-theme-select"
@@ -403,7 +406,8 @@ export function SettingsPanel({
                         }))}
                       />
                     </div>
-                  </label>
+                    </div>
+                  </div>
                   <div className="flex items-center gap-2">
                     <div className="flex gap-1 flex-1">
                       {[
@@ -430,7 +434,7 @@ export function SettingsPanel({
                         type="button"
                         data-testid="settings-open-themes-folder"
                         onClick={() => nativeBridge.openFolder(themesDir)}
-                        className="ct-bar-pill ct-settings-link"
+                        className="ct-settings-link text-[12px]"
                         title={`Open ${themesDir}`}
                       >
                         Themes folder
@@ -487,6 +491,7 @@ export function SettingsPanel({
                 </SettingsCardAnchor>
 
                 <ShellProfilesCard config={localConfig} onUpdate={update} />
+                <AppsFolderCard peerId={remoteTarget?.id} />
                 <BrowserUploadFolders config={localConfig} onSave={async next => {
                   const draftVersion = ++draftVersionRef.current;
                   writeVersionRef.current++;

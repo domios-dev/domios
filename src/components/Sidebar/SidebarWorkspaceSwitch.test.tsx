@@ -377,7 +377,7 @@ it("selecting Team tabs retains General, Utilities and both rows of workspace ca
   try {
     const pinned = view.host.querySelector<HTMLElement>('[data-testid="general-section"]')!;
     const grid = view.host.querySelector<HTMLElement>('[data-testid="workspace-card-grid"]')!;
-    const utilities = pinned.querySelector('button[aria-label="UTILITIES 1"]')!;
+    const utilities = pinned.querySelector('[data-testid="general-inventory-fold"][aria-label="Utilities, 1"]')!;
     expect(pinned).not.toBeNull();
     expect(utilities?.getAttribute("aria-expanded")).toBe("false");
     expect(grid.children).toHaveLength(9);
@@ -613,15 +613,12 @@ it("keeps one workspace switcher and falls back to one visible workspace when fi
   const menu = document.getElementById(actions.getAttribute("aria-controls")!)!;
   const rename = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-rename"]')!;
   const restart = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-restart-session"]')!;
-  const reconnect = menu.querySelector<HTMLButtonElement>('[data-testid="chat-reconnect"]')!;
   const close = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-close"]')!;
   expect(rename.getAttribute("aria-disabled")).toBeNull();
   expect(restart.getAttribute("aria-disabled")).toBeNull();
   expect(close.getAttribute("aria-disabled")).toBeNull();
-  expect(reconnect.getAttribute("aria-disabled")).toBe("true");
-  expect(document.getElementById(reconnect.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
-  await act(async () => reconnect.click());
-  expect(actions.getAttribute("aria-expanded")).toBe("true");
+  // A restartable agent tab offers Restart only; Reconnect is reserved for tabs with nothing to restart.
+  expect(menu.querySelector('[data-testid="chat-reconnect"]')).toBeNull();
 
   expect(row(host, "local-worker")).toBeNull();
   expect(mux.state.activeTabIds).toEqual({ "Local home": "local-worker" });
@@ -881,7 +878,10 @@ it("closes the selected online remote workspace from its accessible read-only he
   await closeFromHeader();
   let dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Close Peer home on BLACKSTAR"]');
   expect(dialog).not.toBeNull();
-  expect(dialog?.textContent).toContain("Other agent tabs (2)");
+  expect(dialog?.querySelector('[data-testid="close-group-other-agents"]')?.getAttribute("data-count")).toBe("2");
+  expect(dialog?.textContent).toContain("Other agents");
+  expect(dialog?.textContent).toContain("peer-lead");
+  expect(dialog?.textContent).toContain("other-worker");
   expect(remoteCloseCalls.requested).toEqual([{ peerId, workspaceId: remoteId, availability: "online", protected: false }]);
   await act(async () => dialog?.querySelector<HTMLButtonElement>("button")?.click());
   expect(remoteCloseCalls.confirmed).toEqual([]);
@@ -1135,12 +1135,13 @@ it("collapses non-local machine groups by default with 6 machines, persists chev
   expect(localToggle.getAttribute("aria-expanded")).toBe("false");
   expect(viewport.scrollTop).toBe(280);
 
-  const workspacesSectionToggle = host.querySelector<HTMLButtonElement>('[data-testid="workspaces-section-toggle"]')!;
-  await act(async () => workspacesSectionToggle.click());
-  expect(workspacesSectionToggle.getAttribute("aria-expanded")).toBe("false");
-  expect(sections()).toHaveLength(0);
-  await act(async () => workspacesSectionToggle.click());
-  expect(workspacesSectionToggle.getAttribute("aria-expanded")).toBe("true");
+  // WORKSPACES is a plain heading, always expanded: it has no disclosure of its own.
+  const workspacesHeading = host.querySelector<HTMLElement>('[data-testid="workspaces-section-toggle"]')!;
+  expect(workspacesHeading.tagName).toBe("H2");
+  expect(workspacesHeading.textContent).toBe("WORKSPACES");
+  expect(workspacesHeading.hasAttribute("aria-expanded")).toBe(false);
+  expect(workspacesHeading.querySelector("button")).toBeNull();
+  await act(async () => workspacesHeading.click());
   expect(sections()).toHaveLength(6);
   expect(host.querySelector<HTMLButtonElement>(
     '[data-testid="workspace-machine-section"][data-peer-id="peer-rog"] [data-testid="workspace-machine-toggle"]',

@@ -29,7 +29,7 @@ import { isCronRunning } from "../Jobs/jobsModel";
 import type { JobsTarget } from "../Jobs/JobsView";
 import type { TabAttention } from "./tabAttention";
 import { curatorTabAttention, groupAttention, tabAttention } from "./tabAttention";
-import { surfaceOwnerTitle } from "../../lib/surfaceTab";
+import { isSurfaceTab, surfaceOwnerTitle } from "../../lib/surfaceTab";
 import { SidebarCronRow } from "./SidebarResourceRow";
 import { SidebarShellRow, SidebarOwnerTabRow, SidebarSortableBlock } from "./SidebarShellRow";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter, wholeSidebarTeam } from "./sidebarMachineFilter";
@@ -37,6 +37,20 @@ import { surfaceAttachmentsByOwner } from "./surfaceAttachmentModel";
 import { AgentChecklistDisclosure, type ChecklistToggle } from "./AgentChecklist";
 import { showsChecklist } from "./agentChecklistModel";
 import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
+import {
+  applyWorkspaceAppOrder,
+  filterAppsByScope,
+  partitionWorkspaceAppsByController,
+  useAllApps,
+  useWorkspaceAppsOrder,
+  useWorkspaceAppsSelection,
+  workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+} from "../../lib/workspaceApps";
+import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
+import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
+import { applyOpenAppPlacementAndFocus } from "../Apps/workspaceAppBridgeOpenApp";
+import { shouldShowTabInSidebarStrip } from "../Apps/workspaceAppHostModel";
 
 import {
   addableTeamRoles,
@@ -49,6 +63,8 @@ import {
 export type { TeamTabMember } from "./workspaceTeamModel";
 
 import type { TeamPlanCountMeta } from "./teamTaskStatus";
+
+const EMPTY_APPS: readonly ActiveAppInstance[] = [];
 
 type TeamPlan = Plan & { team_id?: string | null };
 type TeamSection = { teamId: string; index: number };
@@ -175,6 +191,8 @@ export interface SidebarWorkspaceTabsProps {
   onRenameTab: (tabId: string, title: string) => void;
   onNewSession?: () => void;
   newSessionTitle?: string;
+  /** Accessible name of the New session button; defaults to naming the workspace. */
+  newSessionLabel?: string;
   newSessionDisabledReason?: string;
   newSessionDisabled?: boolean;
   onRenameTeam?: (teamId: string, name: string, managerTabId: string | null) => void | Promise<void>;
@@ -219,6 +237,7 @@ export function SidebarWorkspaceTabs({
   onRenameTab,
   onNewSession,
   newSessionTitle,
+  newSessionLabel,
   newSessionDisabledReason,
   newSessionDisabled = false,
   onRenameTeam,
@@ -232,10 +251,19 @@ export function SidebarWorkspaceTabs({
   const configuredFilter = useSidebarMachineFilter();
   const filter = useContext(SidebarWholeWorkspace) ? "all" : configuredFilter;
   const { jobs: workspaceCrons, refresh: refreshCrons } = useWorkspaceCrons(ws.id);
+  const { active: activeApps, saved: savedApps } = useAllApps();
+  const liveTabIds = useMemo(() => new Set(Object.keys(tabs)), [tabs]);
+  const appOrder = useWorkspaceAppsOrder(ws.id);
+  const appSelection = useWorkspaceAppsSelection();
+  const activeAppId = appSelection.activeAppId;
   const conciergeIds = useNeighborGatewayIds();
   // A tab bound to a Neighbor lives under that Neighbor, wherever it was created.
+  // Owner-opened (unowned) surfaces live in the Apps host rather than as loose tabs in the strip.
   const sortedTabs = useMemo(
-    () => visibleWorkspaceTabs(allSortedTabs, tabs).filter((tab) => !isConciergeTab(tab) && !conciergeIds.has(tab.id)),
+    () =>
+      visibleWorkspaceTabs(allSortedTabs, tabs).filter(
+        (tab) => !isConciergeTab(tab) && !conciergeIds.has(tab.id) && shouldShowTabInSidebarStrip(tab),
+      ),
     [allSortedTabs, tabs, conciergeIds],
   );
   const membersByTeam = useMemo(() => groupWorkspaceTeamMembers(sortedTabs), [sortedTabs]);
@@ -246,6 +274,16 @@ export function SidebarWorkspaceTabs({
     [sortedTabs, attachmentsByOwner],
   );
   const { attachedIds, looseTabs, looseChildIds } = dragModel;
+  const boundAppsByTab = useMemo(() => {
+    if (activeApps.length === 0) return new Map<string, ActiveAppInstance[]>();
+    const ownerTabIds = new Set(sortedTabs.filter((tab) => !attachedIds.has(tab.id) && !isSurfaceTab(tab)).map((tab) => tab.id));
+    const { boundByTab } = partitionWorkspaceAppsByController(activeApps, ownerTabIds);
+    const ordered = new Map<string, ActiveAppInstance[]>();
+    for (const [tabId, apps] of boundByTab) {
+      ordered.set(tabId, applyWorkspaceAppOrder(apps, appOrder));
+    }
+    return ordered;
+  }, [activeApps, sortedTabs, attachedIds, appOrder]);
   const visibleTree = useMemo(() => {
     if (filter === "all") return null;
     const visible = new Set<string>();
@@ -299,6 +337,18 @@ export function SidebarWorkspaceTabs({
   const activateRowTab = useLatestCallback(onActivateTab, []);
   const closeRowTab = useLatestCallback(onCloseTab, []);
   const renameRowTab = useLatestCallback(onRenameTab, []);
+  const openBoundApp = useLatestCallback((workspaceId: string, appId: string) => {
+    const matched = activeApps.find((item) => item.app_id === appId);
+    if (matched) {
+      applyOpenAppPlacementAndFocus({ ...matched, workspace_id: matched.workspace_id || workspaceId });
+      return;
+    }
+    workspaceAppsSelectionStore.openApp(workspaceId, appId);
+  }, [activeApps]);
+  const closeBoundApp = useLatestCallback((appId: string) => {
+    const title = activeApps.find((item) => item.app_id === appId)?.title;
+    void stopSidebarWorkspaceApp(appId, title);
+  }, [activeApps]);
   const sharedRow = {
     workspaceId: ws.id,
     activeTabId: wsActiveTabId,
@@ -329,6 +379,10 @@ export function SidebarWorkspaceTabs({
       tab={member.tab} index={member.index} showStartedBy={shell}
       checklistToggle={checklist?.toggle} detail={checklist?.detail}
       attachments={attachmentsByOwner.get(member.tab.id) ?? []}
+      boundApps={boundAppsByTab.get(member.tab.id) ?? EMPTY_APPS}
+      activeAppId={activeAppId}
+      onOpenApp={openBoundApp}
+      onCloseApp={closeBoundApp}
       tabs={tabs} planIndex={planIndex}
       closingTabIds={closingTabIds} appearingTabIds={appearingTabIds}
       compact={compact} group="team" groupKey={`${section.teamId}:${section.index}`}
@@ -378,6 +432,10 @@ export function SidebarWorkspaceTabs({
     const renderOwner = (checklistToggle?: ChecklistToggle) => (
       <SidebarOwnerTabRow
         tab={tab} index={index} attachments={attachmentsByOwner.get(tab.id) ?? []} context="loose"
+        boundApps={boundAppsByTab.get(tab.id) ?? EMPTY_APPS}
+        activeAppId={activeAppId}
+        onOpenApp={openBoundApp}
+        onCloseApp={closeBoundApp}
         tabs={tabs} planIndex={planIndex}
         closingTabIds={closingTabIds} appearingTabIds={appearingTabIds}
         compact={compact} group="team" groupKey={tab.id} pinnedIds={[]}
@@ -385,7 +443,7 @@ export function SidebarWorkspaceTabs({
       />
     );
     return (
-      <SidebarSortableBlock key={tab.id} hidden={visibleTree !== null && !visibleTree.has(tab.id)} tab={tab} group={group} groupKey={groupKey} pinnedIds={pinnedIds}
+      <SidebarSortableBlock key={tab.id} hidden={visibleTree !== null && !visibleTree.has(tab.id)} tab={tab} workspaceId={ws.id} group={group} groupKey={groupKey} pinnedIds={pinnedIds}
         toWorkspaceOrder={toWorkspaceOrder} className="sidebar-tab-tree-row">
         <AgentChecklistDisclosure plans={plans} tabId={tab.id} title={tab.title}>
           {(toggle, detail) => <>{renderOwner(showsChecklist(tab) ? toggle : undefined)}{showsChecklist(tab) && detail}</>}
@@ -461,6 +519,9 @@ export function SidebarWorkspaceTabs({
         }
       : undefined;
     const teamCrons = workspaceCrons.filter((job) => job.team_id === teamId);
+    const teamApps = filterAppsByScope(activeApps, savedApps, { kind: "team", team_id: teamId });
+    const teamAgentTabIds = members.map((member) => member.tab.id);
+    const teamAppsLabel = `${plan?.title.trim() || team.name?.trim() || "Team"} apps`;
 
     rows.push(
       <SortableRow
@@ -478,6 +539,20 @@ export function SidebarWorkspaceTabs({
         plan={plan}
         planCountMeta={planCountMeta}
         tabs={tabs}
+        appsSection={
+          <ScopedAppsSidebarSection
+            scope={{ kind: "team", team_id: teamId }}
+            workspaceId={ws.id}
+            sectionLabel={teamAppsLabel}
+            active={teamApps.active}
+            saved={teamApps.saved}
+            allActive={activeApps}
+            scopeTabIds={teamAgentTabIds}
+            liveTabIds={liveTabIds}
+            touchMode={touchMode}
+            testId="team-apps-section"
+          />
+        }
         workingManagerCount={countWorkingTabs(managers.map((member) => member.tab), tabStatuses)}
         workingAgentCount={countWorkingTabs(agents.map((member) => member.tab), tabStatuses)}
         workingTerminalCount={countWorkingTabs(terminals.map((member) => member.tab), tabStatuses)}
@@ -559,9 +634,12 @@ export function SidebarWorkspaceTabs({
             <button
               type="button"
               data-testid="sidebar-new-session"
+              aria-label={newSessionLabel ?? `New session in ${ws.name}`}
               onClick={onNewSession}
               disabled={newSessionDisabled}
               aria-disabled={newSessionDisabled}
+              // An empty workspace makes its first session the one clear action: a wide dashed tile.
+              data-empty={rows.length === 0 && !observedRows ? "true" : undefined}
               className={`sidebar-new-session flex min-w-0 flex-1 items-center gap-2 px-3 ${touchMode ? "min-h-[44px] py-2" : "py-1"} rounded-md text-[var(--ct-muted)] hover:text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] disabled:opacity-40 disabled:hover:bg-transparent transition-colors`}
               // The cursor tip is the visual affordance; the control still carries
               // its own explanation, which is what a reader and a test can see.

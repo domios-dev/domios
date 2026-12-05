@@ -169,7 +169,7 @@ pub async fn list_tabs(
     let mut tabs = codeterm_service_core::service::remote_tabs::ordinary_tab_projection(
         &state.mesh,
         state.svc.remote_workers.as_ref(),
-        state.svc.remote_teams.as_ref(),
+        &state.svc,
         local,
         requested_workspace.as_deref(),
     )

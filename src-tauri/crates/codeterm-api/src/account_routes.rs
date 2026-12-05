@@ -203,6 +203,33 @@ pub async fn cancel_login(
     }
 }
 
+pub async fn login_details(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    caller: Option<Extension<CallerIdentity>>,
+) -> Result<(axum::http::HeaderMap, Json<serde_json::Value>), Error> {
+    admit(caller.as_ref())?;
+    let (url, browser_failed) = state
+        .svc
+        .account()
+        .await
+        .map_err(unavailable)?
+        .login_details(&id)
+        .await
+        .ok_or((StatusCode::NOT_FOUND, "Sign-in is no longer pending".into()))?;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok((
+        headers,
+        Json(
+            serde_json::json!({"attempt_id": id, "url": url.map(|url| url.to_string()), "browser_failed": browser_failed}),
+        ),
+    ))
+}
+
 pub(crate) const MAX_CALLBACK_REQUEST_BYTES: usize = 8 * 1024;
 const MAX_CALLBACK_URL_BYTES: usize = 4 * 1024;
 
@@ -210,6 +237,8 @@ const MAX_CALLBACK_URL_BYTES: usize = 4 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct AccountCallback {
     url: String,
+    #[serde(default)]
+    attempt_id: Option<String>,
 }
 
 pub async fn callback(
@@ -217,13 +246,21 @@ pub async fn callback(
     caller: Option<Extension<CallerIdentity>>,
     input: Result<Json<AccountCallback>, JsonRejection>,
 ) -> Result<StatusCode, Error> {
+    let attempt_id = input
+        .as_ref()
+        .ok()
+        .and_then(|Json(value)| value.attempt_id.clone());
     dispatch_callback(caller.as_ref(), input, |callback| async move {
         let account = state
             .svc
             .account()
             .await
             .map_err(|_| unavailable("Account callback service unavailable".into()))?;
-        account.complete(callback).await.map_err(callback_failure)
+        match attempt_id {
+            Some(id) => account.complete_login(&id, callback).await,
+            None => account.complete(callback).await,
+        }
+        .map_err(callback_failure)
     })
     .await
 }

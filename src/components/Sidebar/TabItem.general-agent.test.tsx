@@ -58,8 +58,8 @@ async function main() {
     "General subtitle is exact",
   );
   assert(
-    general.host.querySelector('button[aria-label="General Agent"]'),
-    "General activation has an exact accessible name",
+    general.host.querySelector('button[aria-label="Main"][aria-description="General Agent"]'),
+    "General activation is named by its tab, with the role as description",
   );
   assert(!general.host.textContent?.includes("Orchestrator"), "General row never says Orchestrator");
   await act(async () => general.root.unmount());

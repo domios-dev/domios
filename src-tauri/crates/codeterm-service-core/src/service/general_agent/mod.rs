@@ -41,7 +41,9 @@ pub use first_run::{
     complete_first_run_core, ensure_first_run_tab, needs_first_run_picker, purge_snapshot_ghosts,
     purge_snapshot_ghosts_with_evictions, snapshot_has_protected_main, FIRST_RUN_TAB_MARKER,
 };
-pub use fresh_session::FreshGeneralSessionRequest;
+pub use fresh_session::{
+    second_general_refusal, FreshGeneralSessionRequest, SECOND_GENERAL_REFUSED,
+};
 pub use identity::{confine_general_agent_kind, is_general_agent, GENERAL_AGENT_KIND};
 pub use instructions::{generate_instructions, sync_identity_to_mem};
 pub use lifecycle::{
@@ -55,14 +57,25 @@ pub use team_membership::{
 pub(crate) use watchdog::WatchdogEvent;
 pub use workspace::{
     apply_general_chat_view_default, default_chat_view_for_provider, ensure_general_workspace,
-    ensure_general_workspace_with_evictions, general_workspace_id,
+    ensure_general_workspace_named, ensure_general_workspace_with_evictions, general_workspace_id,
 };
 
 pub const GENERAL_ALIAS: &str = "general";
 /// Second alias for the GA tab — `domios tab ... main` resolves to it too.
 pub const MAIN_ALIAS: &str = "main";
 pub const GENERAL_WORKSPACE_NAME: &str = "General";
-pub const GENERAL_TAB_TITLE: &str = "Main";
+/// The General agent's name when the owner has not chosen one; it is the General tab's title.
+pub const DEFAULT_GENERAL_NAME: &str = "Domios";
+
+/// The General tab's title for a configured name: the trimmed name, or the default when it is blank.
+pub fn general_tab_title(configured: &str) -> &str {
+    let name = configured.trim();
+    if name.is_empty() {
+        DEFAULT_GENERAL_NAME
+    } else {
+        name
+    }
+}
 
 /// Get the General Agent workspace directory.
 /// `~/.domios/general/` (or `~/.domios-dev/general/` for dev builds).

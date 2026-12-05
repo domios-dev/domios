@@ -9,7 +9,7 @@ fn github_reports_failing_before_completion_with_failed_and_timed_out_job_names(
         let reading = github_reading(&probe(resource), json!({"status":"in_progress", "conclusion":"", "url":"https://example.com/run", "jobs":[
             {"name":"Linux", "conclusion":"failure"}, {"name":"Windows", "conclusion":"timed_out"}, {"name":"macOS", "conclusion":"success"}
         ]})).unwrap().unwrap();
-        assert_eq!(reading.state, "failing");
+        assert_eq!(reading.state, "pending");
         assert_eq!(reading.output["failed_jobs"], json!(["Linux", "Windows"]));
         assert_eq!(reading.output["status"], "in_progress");
         assert!(reading.summary.contains("Windows"));
@@ -25,7 +25,14 @@ fn github_reports_failing_before_completion_with_failed_and_timed_out_job_names(
         )
         .unwrap()
         .unwrap();
-        assert_eq!(reading.state, "done");
+        assert_eq!(
+            reading.state,
+            if status == "completed" {
+                "done"
+            } else {
+                "pending"
+            }
+        );
         assert_eq!(reading.output["conclusion"], conclusion);
     }
     assert!(
@@ -53,4 +60,23 @@ fn github_runner_reading_counts_label_matches_across_pages_and_busy_is_online() 
     assert_eq!(reading.state, "offline");
     assert_eq!(reading.output["online_count"], 0);
     assert!(github_reading(&probe, json!({"message":"denied"})).is_err());
+}
+
+#[test]
+fn github_run_status_distinguishes_pending_from_completion() {
+    for (status, conclusion, expected) in [
+        ("queued", "", "pending"),
+        ("in_progress", "", "pending"),
+        ("waiting", "", "pending"),
+        ("completed", "success", "done"),
+        ("completed", "failure", "done"),
+    ] {
+        let reading = github_reading(
+            &probe("jobs"),
+            json!({"status":status,"conclusion":conclusion,"jobs":[]}),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(reading.state, expected, "{status}/{conclusion}");
+    }
 }

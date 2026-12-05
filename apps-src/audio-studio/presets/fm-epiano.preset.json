@@ -1,0 +1,24 @@
+{
+  "name": "FM e-piano",
+  "engine": "fm",
+  "tags": ["keys", "fm", "epiano", "default"],
+  "notes": "Classic tine electric piano pairing a warm 1:1 carrier pair with a crisp 14x tine attack.",
+  "params": {
+    "amp.gain": -6,
+    "amp.env": { "a": 0.003, "d": 1.2, "s": 0.25, "r": 0.45, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "fm.algorithm": "2>1 4>3",
+    "op1.ratio": 1,
+    "op1.level": 0.85,
+    "op1.env": { "a": 0.003, "d": 1.1, "s": 0.25, "r": 0.4, "curve": "exp" },
+    "op2.ratio": 1,
+    "op2.level": 0.35,
+    "op2.env": { "a": 0.002, "d": 0.55, "s": 0.05, "r": 0.2, "curve": "exp" },
+    "op3.ratio": 1,
+    "op3.level": 0.3,
+    "op3.env": { "a": 0.001, "d": 0.45, "s": 0.0, "r": 0.2, "curve": "exp" },
+    "op4.ratio": 14,
+    "op4.level": 0.22,
+    "op4.env": { "a": 0.001, "d": 0.12, "s": 0.0, "r": 0.08, "curve": "exp" }
+  }
+}

@@ -33,6 +33,16 @@ macro_rules! agent_provider_prompt_detection {
             None
         }
 
+        /// The live screen accepts one typed answer; `None` keeps text out of Chat.
+        fn prompt_text_entry(&self, _screen: &str) -> Option<crate::provider::PromptTextEntry> {
+            None
+        }
+
+        /// Keys for one typed answer on this exact live screen, or `None` to refuse.
+        fn text_prompt_response(&self, _text: &str, _screen: &str) -> Option<Vec<Vec<u8>>> {
+            None
+        }
+
         /// Recognize this provider's directory-trust dialog on the live screen.
         /// Core sends a key only when `is_directory_trusted` authorizes the exact cwd.
         fn directory_trust_prompt_response(

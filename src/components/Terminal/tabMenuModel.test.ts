@@ -110,41 +110,38 @@ function child(parent: TabMenuSubmenuEntry | undefined, id: string): TabMenuLeaf
   return parent?.entries.find((entry) => entry.id === id);
 }
 
-it("the session header carries the tab name alongside its copyable session", () => {
+it("only the header menu names the tab beside its copyable session", () => {
   const namedTab = tab({ title: "Chat", agent_session_id: "fixture-uuid" });
   for (const surface of SURFACES) {
     const header = buildTabMenu(input(surface, { tab: namedTab })).find(entry => entry.kind === "header");
-    expect(header).toEqual({ kind: "header", id: "session", title: namedTab.title, testId: "tab-menu-copy-session-id", sessionId: namedTab.agent_session_id, copyAction: { type: "copySessionId", sessionId: namedTab.agent_session_id } });
+    expect(header).toEqual({ kind: "header", id: "session", title: surface === "header" ? namedTab.title : null, testId: "tab-menu-copy-session-id", sessionId: namedTab.agent_session_id, copyAction: { type: "copySessionId", sessionId: namedTab.agent_session_id } });
   }
 });
 
 describe("tab menu model", () => {
-  it("lists the same actions on both surfaces except the header-only auto-confirm toggle", () => {
-    const sidebar = shape(buildTabMenu(input("sidebar")));
-    const header = shape(buildTabMenu(input("header")));
-    const autoConfirm = header.find((entry) => entry.id === "auto-confirm");
-    expect(autoConfirm?.kind).toBe("check");
-    expect(autoConfirm?.testId).toBe("tab-permission-auto-confirm");
-    expect(sidebar.some((entry) => entry.id === "auto-confirm")).toBe(false);
-    expect(header.filter((entry) => entry.id !== "auto-confirm")).toEqual(sidebar);
+  it("lists the same actions in the same order on both surfaces", () => {
+    const sidebar = shape(buildTabMenu(input("sidebar", { canOpenLiveTranscript: true })));
+    const header = shape(buildTabMenu(input("header", { canOpenLiveTranscript: true })));
+    expect(header).toEqual(sidebar);
     expect(sidebar.map((entry) => entry.id)).toEqual([
       "session",
       "rename",
       "make-orchestrator",
       "make-planner",
       "provider",
-      "reconnect",
       "restart",
+      "auto-confirm",
       "plugins",
+      "live-transcript",
       "close",
     ]);
   });
 
-  it("offers model switching on General and provider handoff on every managed agent", () => {
+  it("offers one harness switch, which also changes the model, and no separate model menu", () => {
     for (const surface of SURFACES) {
       const general = buildTabMenu(input(surface, { tab: tab({ role: "Manager", role_profile: "general_agent" } as never) }));
       const ids = general.map((entry) => entry.id);
-      expect(ids).toContain("model");
+      expect(ids).not.toContain("model");
       expect(ids).toContain("provider");
     }
   });
@@ -203,10 +200,11 @@ describe("tab menu model", () => {
     }
   });
 
-  it("disables both session actions while the header reconnects", () => {
+  it("offers one Restart, disabled while the header reconnects", () => {
     const entries = buildTabMenu(input("header", { busy: { reconnecting: true, restarting: false } }));
-    const disabled = entries.flatMap((entry) => (entry.kind === "item" && (entry.id === "reconnect" || entry.id === "restart") ? [entry.disabled] : []));
-    expect(disabled).toEqual([true, true]);
+    const recovery = entries.filter((entry) => entry.kind === "item" && (entry.id === "reconnect" || entry.id === "restart"));
+    expect(recovery.map((entry) => entry.id)).toEqual(["restart"]);
+    expect(recovery[0]?.kind === "item" ? recovery[0].disabled : null).toBe(true);
   });
 
   it("offers neither rename nor close on a protected tab", () => {
@@ -216,13 +214,13 @@ describe("tab menu model", () => {
     }
   });
 
-  it("marks the current model and opens the harness switch directly on another harness", () => {
-    const entries = buildTabMenu(input("sidebar", { tab: tab({ role: "Manager", role_profile: "general_agent" } as never) }));
-    const model = child(submenu(entries, "model"), "model-model-a");
-    expect(model?.kind === "item" ? model.selected : null).toBe(true);
+  it("opens the harness switch on the current harness, where a new model changes in place", () => {
+    const current = tab({ role: "Manager", role_profile: "general_agent" } as never);
+    const entries = buildTabMenu(input("sidebar", { tab: current }));
     const provider = entries.find((entry) => entry.id === "provider");
     expect(provider?.kind).toBe("item");
-    expect(provider?.kind === "item" ? provider.action : null).toEqual({ type: "switchProvider", providerId: OTHER.id });
+    expect(provider?.kind === "item" ? provider.label : null).toBe("Switch harness…");
+    expect(provider?.kind === "item" ? provider.action : null).toEqual({ type: "switchProvider", providerId: current.agent_type });
   });
 });
 
@@ -283,18 +281,12 @@ for (const surface of SURFACES) {
     expect(entries.map(entry => entry.id)).toEqual(["close"]);
   });
 }
-it("seeds the harness switch with an installed, catalogued target first on both menu surfaces", () => {
-  const third = descriptor("third-provider");
+it("seeds the harness switch with the current harness whatever else is installed, on both menu surfaces", () => {
   for (const surface of SURFACES) {
-    const seeded = (descriptors: ProviderDescriptor[]) => {
+    for (const descriptors of [[CURRENT, { ...OTHER, availability: "unavailable" as const }], [CURRENT, descriptor("third-provider")]]) {
       const entry = buildTabMenu(input(surface, { descriptors })).find((candidate) => candidate.id === "provider");
-      return entry?.kind === "item" ? entry.action : null;
-    };
-    expect(seeded([CURRENT, { ...OTHER, availability: "unavailable" }, third])).toEqual({ type: "switchProvider", providerId: third.id });
-    expect(seeded([CURRENT, { ...OTHER, availability: "unavailable" }])).toEqual({ type: "switchProvider", providerId: OTHER.id });
-    const uncatalogued = { ...descriptor("uncatalogued-provider"), available_models: [] };
-    expect(seeded([CURRENT, uncatalogued, third])).toEqual({ type: "switchProvider", providerId: third.id });
-    expect(seeded([CURRENT, uncatalogued])).toEqual({ type: "switchProvider", providerId: uncatalogued.id });
+      expect(entry?.kind === "item" ? entry.action : null).toEqual({ type: "switchProvider", providerId: CURRENT.id });
+    }
   }
 });
 
@@ -308,7 +300,7 @@ for (const surface of SURFACES) {
       const entries = buildTabMenu(input(surface, {
         lock, descriptor: { ...CURRENT, supports_session_fork: true },
       }));
-      for (const id of ["rename", "make-orchestrator", "provider", "reconnect", "restart", "fork"]) {
+      for (const id of ["rename", "make-orchestrator", "provider", "restart", "fork"]) {
         const entry = entries.find(candidate => candidate.id === id);
         expect(Boolean(entry)).toBe(true);
         if (!entry || entry.kind === "header" || entry.kind === "separator") throw new Error("Missing action");

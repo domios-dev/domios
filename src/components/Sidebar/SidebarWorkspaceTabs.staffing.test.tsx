@@ -43,7 +43,8 @@ test("team menu enables staffing only for a Team with a manager", async () => {
   await act(async () => chevron?.click());
   assert(chevron?.getAttribute("aria-expanded") === "false", "bottom handle click collapses Team");
   assert(chevron?.querySelector(".sidebar-team-disclosure-label")?.textContent?.trim() === "Show", "collapsed Team exposes the hover Show label");
-  assert(chevron?.querySelector(".sidebar-team-disclosure-count")?.textContent?.trim() === "1 tab", "collapsed Team shows its tab count beside the centered handle");
+  assert(!chevron?.querySelector(".sidebar-team-disclosure-count"), "collapsed Team shows only its handle, no tab count beside it");
+  assert(chevron?.getAttribute("aria-label")?.includes("1 tab") === true, "collapsed Team names its tab count to assistive technology");
   await act(async () => chevron?.click());
   assert(chevron?.getAttribute("aria-expanded") === "true", "bottom handle click expands Team");
   const outsideFocus = document.createElement("button");
@@ -75,8 +76,7 @@ test("team menu enables staffing only for a Team with a manager", async () => {
   assert(closed.join(",") === TEAM.id, "Close Team reports the exact Team id");
   assert(host.querySelector(`section[aria-label="${TEAM.name}"]`), "Team identity remains visible without a plan");
   assert(!host.querySelector('[data-testid="team-plan-button"]'), "no plan button is rendered without a plan");
-  const emptyCounts = host.querySelectorAll('[data-testid="team-status-tally"] .ct-plan-status-breakdown-count');
-  assert(emptyCounts.length === 4 && Array.from(emptyCounts).every((count) => count.textContent === "0"), "a Team without a plan exposes four zero counts");
+  assert(host.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet", "a Team without a plan exposes its empty state");
   assert(host.querySelector('[data-testid="team-donut"]'), "a Team without a plan retains its status ring");
   canvasFocusStore.closeWorkspace();
   await act(async () => root.unmount());

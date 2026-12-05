@@ -2,6 +2,7 @@ pub mod controller;
 mod controller_idle;
 mod controller_reconcile;
 mod controller_storage;
+mod controller_usage;
 mod controller_wake;
 mod controller_warm;
 mod enrichment;
@@ -89,6 +90,12 @@ impl ServiceContext {
             self.set_ext(CloudMachinesHandle(controller)).is_ok(),
             "cloud_machines test controller must be installed before first access"
         );
+    }
+
+    pub fn mark_cloud_backend_sync_needed(&self) {
+        if let Some(handle) = self.try_ext::<CloudMachinesHandle>() {
+            handle.0.mark_backend_sync_needed();
+        }
     }
 
     pub fn cloud_machines(&self) -> Arc<CloudMachineController> {

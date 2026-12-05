@@ -8,6 +8,7 @@ pub(crate) mod blocking;
 mod bootstrap;
 pub(crate) mod capacity_retry;
 pub(crate) mod capture;
+pub mod chat_markers;
 pub mod children;
 pub mod cli_exception;
 mod client_bridge;
@@ -30,6 +31,8 @@ pub mod launch_profile_install;
 pub mod launch_profile_setup;
 #[cfg(unix)]
 pub(crate) mod lease;
+mod limit_message;
+pub mod liveness;
 pub mod login;
 pub mod lost_session;
 pub mod model;
@@ -37,6 +40,7 @@ mod model_unavailable;
 mod owned_context;
 #[cfg(any(unix, test))]
 mod ownership;
+mod parent_push;
 pub mod plan_warning;
 pub mod process;
 mod process_boundary;
@@ -48,6 +52,7 @@ pub mod reset_credits;
 pub mod session_list;
 pub mod thread_history;
 mod transcript;
+mod turn_end;
 pub(crate) mod update;
 pub use projections::latest as projections_latest;
 pub use projections::read_for_tab as read_usage_for_tab;
@@ -59,7 +64,7 @@ pub mod restart;
 pub mod restore;
 pub use restore::all as restore_all;
 mod restore_attempt;
-mod rpc;
+pub(crate) mod rpc;
 mod selections;
 pub mod start_failure;
 mod subscriber;
@@ -85,7 +90,7 @@ pub async fn retry(
     if !requested_for_tab(svc, tab) {
         return Err("Tab has no agent runtime capability".into());
     }
-    let attempt = engine::ensure(svc, tab).await;
+    let attempt = engine::ensure_addressed(svc, tab).await;
     let session = attempt
         .ok()
         .or_else(|| engine::for_tab(tab))

@@ -66,6 +66,8 @@ impl NeighborsExt for ServiceContext {
             rpc_capability(method).is_some_and(|capability| capability.require(&permission).is_ok())
         })
         .collect();
-        Ok(Some(serde_json::json!({"methods":methods,"plugins":[]})))
+        Ok(Some(
+            serde_json::json!({"methods":methods,"plugins":[],"apps":[]}),
+        ))
     }
 }

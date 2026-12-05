@@ -163,6 +163,7 @@ module.exports = {
                 &serde_json::json!({}),
                 &session,
                 None,
+                false,
             )
             .await;
             let _peer = transport.await.unwrap();

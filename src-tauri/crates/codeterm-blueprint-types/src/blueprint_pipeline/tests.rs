@@ -332,7 +332,12 @@ fn github_step_round_trips_validates_scope_and_routes_query_failure() {
     assert_eq!(github.output_type(), IoType::Text);
     assert_eq!(
         github.outcomes().unwrap(),
-        BTreeSet::from(["done".into(), "failed".into(), "failing".into()])
+        BTreeSet::from([
+            "done".into(),
+            "failed".into(),
+            "failing".into(),
+            "pending".into()
+        ])
     );
     let mut step = command("GitHub jobs", IoType::Text);
     step.kind = github;

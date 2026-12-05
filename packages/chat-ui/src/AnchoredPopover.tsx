@@ -14,6 +14,8 @@ export interface AnchoredPopoverProps {
   /** Space between anchor and popover; hover popovers pass 0 so the pointer never crosses a gap. */
   gap?: number;
   keepSide?: boolean;
+  /** Shift vertically within the viewport when neither side alone fits the full height. */
+  shift?: boolean;
   bottomSheet?: boolean;
   children: ReactNode;
   className?: string;
@@ -27,8 +29,15 @@ export interface AnchoredPopoverProps {
   portalContainer?: Element | null;
 }
 
-function inAnyPopover(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-anchored-popover]") !== null;
+// A modal dialog above this popover owns its own presses and keys; one that contains the popover does not.
+function inForeignModalDialog(target: EventTarget | null, own: Element | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const dialog = target.closest('[data-modal-dialog], [role="dialog"][aria-modal="true"]');
+  return dialog !== null && !(own && dialog.contains(own));
+}
+
+function inAnyPopover(target: EventTarget | null, own: Element | null): boolean {
+  return target instanceof Element && (target.closest("[data-anchored-popover]") !== null || inForeignModalDialog(target, own));
 }
 
 /** The one way to float content next to an anchor: portaled, flipped and clamped inside the visual viewport. */
@@ -39,6 +48,7 @@ export function AnchoredPopover({
   placement = "bottom-start",
   gap,
   keepSide,
+  shift,
   bottomSheet = false,
   children,
   className = "",
@@ -53,7 +63,7 @@ export function AnchoredPopover({
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;
-  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide });
+  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift });
   const anchorElement = "current" in anchor ? anchor : null;
 
   // Capture phase: triggers often sit in containers that stop pointer and key propagation.
@@ -61,11 +71,11 @@ export function AnchoredPopover({
   useEffect(() => {
     if (!open || !onClose) return;
     const outside = (event: PointerEvent) => {
-      if (inAnyPopover(event.target) || (event.target instanceof Node && anchorElement?.current?.contains(event.target))) return;
+      if (inAnyPopover(event.target, contentRef.current) || (event.target instanceof Node && anchorElement?.current?.contains(event.target))) return;
       onClose();
     };
     const escape = (event: KeyboardEvent) => {
-      if (inAnyPopover(event.target)) return;
+      if (inAnyPopover(event.target, contentRef.current)) return;
       const active = document.activeElement;
       const returnFocus = !active || active === document.body || Boolean(contentRef.current?.contains(active));
       if (dismissOnEscape(event, onClose) && returnFocus) anchorElement?.current?.focus({ preventScroll: true });
@@ -87,6 +97,7 @@ export function AnchoredPopover({
       data-anchored-popover=""
       data-side={position?.side}
       onKeyDown={(event) => {
+        if (inForeignModalDialog(event.target, contentRef.current)) return;
         if (onClose && dismissOnEscape(event, onClose)) anchorElement?.current?.focus({ preventScroll: true });
       }}
       onPointerEnter={onPointerEnter}

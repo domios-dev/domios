@@ -151,10 +151,19 @@ async function setupFixture(
   pluginId = "fake-git",
   watchMode: WatchMode = "auto",
   fixedIdentity?: string,
+  recordingTrigger = false,
 ) {
   const { act, createRoot, React, window } = await setupHappyDom();
   const bridge = await import("../../lib/bridge");
   const snapshotStore = await import("../../lib/pluginSnapshotStore");
+  const tabMenu = await import("../../lib/pluginTabMenu");
+  const emptyMenu = { items: [], receiverTargets: {} };
+  const inactiveMenuHost = {
+    available: () => false,
+    load: async () => emptyMenu,
+    run: async () => emptyMenu,
+    watch: async () => () => {},
+  };
   const cache = await import("../../lib/pluginBubbleCache");
   const repoWatch = await import("../../lib/repoWatch");
   const { PluginBubbles } = await import("./PluginBubbles");
@@ -166,7 +175,7 @@ async function setupFixture(
   bridge.__setInvokeForTest(async <T,>(cmd: string): Promise<T> => {
     if (cmd === "plugin_manager_snapshot") {
       return {
-        plugins: [{ id: pluginId, display_name: "Fake", capabilities: { status_bubble: true } }],
+        plugins: [{ id: pluginId, display_name: "Fake", capabilities: { status_bubble: true, local_recording_trigger: recordingTrigger } }],
         channels: [],
         diff: [],
         marketplace: [],
@@ -174,6 +183,9 @@ async function setupFixture(
     }
     return undefined as unknown as T;
   });
+  if (recordingTrigger) {
+    tabMenu.__setPluginTabMenuForTest({ items: [], receiverTargets: { [pluginId]: "target" } }, inactiveMenuHost);
+  }
 
   let calls = 0;
   cache.__setPluginBubbleFetcherForTest(async () => {
@@ -202,6 +214,7 @@ async function setupFixture(
       return calls;
     },
     teardown: () => {
+      if (recordingTrigger) tabMenu.__setPluginTabMenuForTest(emptyMenu, inactiveMenuHost);
       bridge.__setInvokeForTest(null);
       cache.__resetPluginBubbleCacheForTest();
       snapshotStore.__resetPluginSnapshotStoreForTest();
@@ -237,6 +250,22 @@ function renderMany(fx: Fixture, cwd: string, count: number) {
     );
   });
 }
+
+test("a recording-trigger plugin never renders a duplicate text bubble in PluginBubbles", async () => {
+  const fx = await setupFixture("recording", "auto", undefined, true);
+  await render(fx, { cwd: "/target-repo", tabId: "target", isActive: true });
+  await drain(fx.act);
+  assert(!fx.host.textContent?.includes("clean"), "target tab already renders its compact receiver pill instead of a duplicate bubble");
+  await render(fx, { cwd: "/other-repo", tabId: "other", isActive: true });
+  await drain(fx.act);
+  assert(!fx.host.textContent?.includes("clean"), "non-target tabs also hide the old text-only recording bubble");
+  const before = fx.calls;
+  fx.cache.invalidatePluginBubble("recording", null);
+  await drain(fx.act);
+  assertEqual(fx.calls, before + 1, "one invalidation refreshes the shared recording bubble");
+  await fx.act(async () => fx.root.unmount());
+  fx.teardown();
+});
 
 test("a hidden tab performs zero status-bubble provider calls", async () => {
   const fx = await setupFixture();

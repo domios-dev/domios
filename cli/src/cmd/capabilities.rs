@@ -101,20 +101,152 @@ fn render_plugins(value: &Value) -> String {
     out
 }
 
+/// One line per saved Workspace App visible to the caller's scope.
+fn render_apps(value: &Value) -> String {
+    let Some(apps) = value.get("apps").and_then(Value::as_array) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for app in apps {
+        let Some(slug) = app.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        let title = app.get("title").and_then(Value::as_str).unwrap_or(slug);
+        let description = app
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let when: Vec<&str> = app
+            .get("when")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let opens: Vec<&str> = app
+            .get("opens")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let embeds: Vec<&str> = app
+            .get("embeds")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let scopes: Vec<&str> = app
+            .get("installed_scopes")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let running: Vec<&str> = app
+            .get("running")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let cli_cmd = app
+            .get("cli")
+            .and_then(|c| c.get("command"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let cli_help = app
+            .get("cli")
+            .and_then(|c| c.get("help"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let skill = app
+            .get("skill")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let editable = app.get("editable").and_then(Value::as_bool).unwrap_or(true);
+        let is_core = app.get("core").and_then(Value::as_bool).unwrap_or(false);
+        let fork_hint = app
+            .get("fork_hint")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let forked_from = app
+            .get("forked_from")
+            .filter(|v| v.is_object())
+            .and_then(|v| {
+                let orig = v.get("slug").and_then(Value::as_str)?;
+                let rev = v.get("revision").and_then(Value::as_u64).unwrap_or(1);
+                let moved = v.get("upstream_updated").and_then(Value::as_bool) == Some(true);
+                let note = if moved { " (upstream updated)" } else { "" };
+                Some(format!("{orig}@r{rev}{note}"))
+            });
+        let default_launch = format!("domios app launch {slug} --scope team|general|tab");
+        let launch = app
+            .get("launch")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&default_launch);
+
+        let mut line = format!("app {slug} ({title})");
+        if let Some(desc) = description {
+            line.push_str(&format!(" — {desc}"));
+        }
+        if editable {
+            line.push_str("  editable");
+        } else if is_core {
+            match fork_hint {
+                Some(hint) => line.push_str(&format!("  core (fork to modify: `{hint}`)")),
+                None => line.push_str("  core"),
+            }
+        } else if let Some(hint) = fork_hint {
+            line.push_str(&format!("  bundled (fork to modify: `{hint}`)"));
+        } else {
+            line.push_str("  bundled");
+        }
+        if let Some(origin) = forked_from {
+            line.push_str(&format!("  forked_from: {origin}"));
+        }
+        if !when.is_empty() {
+            line.push_str(&format!("  when: {}", when.join(" | ")));
+        }
+        if !opens.is_empty() {
+            line.push_str(&format!("  opens: {}", opens.join(", ")));
+        }
+        if !embeds.is_empty() {
+            line.push_str(&format!("  embeds: {}", embeds.join(", ")));
+        }
+        if !scopes.is_empty() {
+            line.push_str(&format!("  scopes: {}", scopes.join(", ")));
+        }
+        let running_text = if running.is_empty() {
+            "none".to_string()
+        } else {
+            running.join(", ")
+        };
+        line.push_str(&format!("  running: {running_text}"));
+        if let Some(cmd) = cli_cmd {
+            match cli_help {
+                Some(help) => line.push_str(&format!("  cli: `{cmd}` (help: `{help}`)")),
+                None => line.push_str(&format!("  cli: `{cmd}`")),
+            }
+        }
+        if let Some(skill_slug) = skill {
+            line.push_str(&format!("  skill: {skill_slug}"));
+        }
+        line.push_str(&format!("  [launch: `{launch}`]\n"));
+        out.push_str(&line);
+    }
+    out
+}
+
 pub fn render(value: &Value) -> String {
-    let plugins = render_plugins(value);
+    // Apps lead so `capabilities | head` keeps them as the plugin list grows.
+    let mut header = render_apps(value);
+    header.push_str(&render_plugins(value));
     let Some(methods) = value
         .get("methods")
         .and_then(Value::as_array)
         .or_else(|| value.as_array())
     else {
-        return if plugins.is_empty() {
+        return if header.is_empty() {
             "No capabilities reported.\n".into()
         } else {
-            plugins
+            header
         };
     };
-    let mut out = plugins;
+    let mut out = header;
     for method in methods.iter().filter_map(Value::as_str) {
         match project(method) {
             Projection::Cli(path) => {
@@ -171,5 +303,85 @@ mod tests {
         assert!(line_a.contains("zz-one") && line_a.contains("zz-two <x>"));
         assert_eq!(out.lines().filter(|l| l.contains("opaque-b")).count(), 1);
         assert!(out.contains("system.identify  [CLI: `domios identify`]"));
+    }
+
+    #[test]
+    fn capabilities_list_each_saved_app_with_triggers_scopes_running_cli_skill_and_launch_on_one_line(
+    ) {
+        let out = render(&json!({
+            "methods": ["system.identify"],
+            "plugins": [],
+            "apps": [
+                {
+                    "slug": "media-bench",
+                    "title": "Media Bench",
+                    "description": "Timeline editor and exporter",
+                    "when": ["edit video", "make a short video"],
+                    "opens": ["video-project", "clip"],
+                    "installed_scopes": ["general", "team:team_1"],
+                    "running": ["app_11111111"],
+                    "cli": {"command": "mb", "help": "mb --help"},
+                    "skill": "media-bench",
+                    "editable": true,
+                    "forked_from": {"slug": "base-media", "revision": 3},
+                    "launch": "domios app launch media-bench --scope team|general|tab"
+                },
+                {
+                    "slug": "minimal-tool",
+                    "title": "Minimal Tool",
+                    "description": "Compact helper",
+                    "when": [],
+                    "installed_scopes": ["general"],
+                    "running": [],
+                    "editable": false,
+                    "fork_hint": "domios app fork minimal-tool",
+                    "launch": "domios app launch minimal-tool --scope team|general|tab"
+                },
+                {
+                    "slug": "canvas",
+                    "title": "Canvas",
+                    "description": "Core visual board",
+                    "core": true,
+                    "when": ["draw diagram"],
+                    "installed_scopes": ["general"],
+                    "running": [],
+                    "editable": false,
+                    "fork_hint": "domios app fork canvas",
+                    "launch": "domios app launch canvas --scope team|general|tab"
+                }
+            ]
+        }));
+        let full_line = out
+            .lines()
+            .find(|line| line.starts_with("app media-bench (Media Bench)"))
+            .expect("full app line");
+        assert!(full_line.contains("Timeline editor and exporter"));
+        assert!(full_line.contains("editable"));
+        assert!(full_line.contains("forked_from: base-media@r3"));
+        assert!(full_line.contains("when: edit video | make a short video"));
+        assert!(full_line.contains("opens: video-project, clip"));
+        assert!(full_line.contains("scopes: general, team:team_1"));
+        assert!(full_line.contains("running: app_11111111"));
+        assert!(full_line.contains("cli: `mb` (help: `mb --help`)"));
+        assert!(full_line.contains("skill: media-bench"));
+        assert!(full_line.contains("domios app launch media-bench --scope team|general|tab"));
+        assert_eq!(out.lines().filter(|l| l.contains("media-bench")).count(), 1);
+
+        let minimal_line = out
+            .lines()
+            .find(|line| line.starts_with("app minimal-tool (Minimal Tool)"))
+            .expect("minimal app line");
+        assert!(minimal_line.contains("bundled (fork to modify: `domios app fork minimal-tool`)"));
+        assert!(minimal_line.contains("running: none"));
+        assert!(!minimal_line.contains("when:"));
+        assert!(!minimal_line.contains("cli:"));
+        assert!(!minimal_line.contains("skill:"));
+        assert!(minimal_line.contains("domios app launch minimal-tool --scope team|general|tab"));
+
+        let core_line = out
+            .lines()
+            .find(|line| line.starts_with("app canvas (Canvas)"))
+            .expect("core app line");
+        assert!(core_line.contains("core (fork to modify: `domios app fork canvas`)"));
     }
 }

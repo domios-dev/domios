@@ -2,14 +2,19 @@ use std::path::{Path, PathBuf};
 
 use codeterm_team_package::{MemoryKind, PackageMemory};
 
+use super::domios_apps::{
+    is_safe_portable_env_key, is_sensitive_env_key, is_valid_atp_secret_name,
+};
 use super::{
-    automation_port, deferred, knowledge_dir, mem_kind, AutomationItem, Landed, PayloadPort,
-    SkillFolder, TeamMemory,
+    automation_port, deferred, mem_kind, AppSetupSpec, AutomationItem, CollectedTeamApp, Landed,
+    PayloadPort, SkillFolder, TeamBundledAppSpec, TeamMemory,
 };
 use crate::mem::backend::WriteContext;
 use crate::mem::{MemScope, NewMemItem};
 use crate::service::plan::plan_skills::{create_plan_skill, list_plan_skills, NewPlanSkill};
 use crate::service::plan::PlanError;
+use crate::service::team_exchange::scrub::detect_app_secret;
+use crate::service::workspace_apps::{self, AppBackendSpec, AppScope, WorkspaceAppSource};
 use crate::service::ServiceContext;
 
 const ACTOR: &str = "system:team-templates";
@@ -23,6 +28,175 @@ const MEMORY_KINDS: [(MemoryKind, &str); 3] = [
 ];
 /// Chats and session history belong to the people who had them; bake leaves them behind.
 const HISTORY_KINDS: [&str; 3] = ["conversation", "daily", "summary"];
+
+pub(crate) struct AppTreeScan {
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+/// Reads an app directory for portable packaging, stripping dependency/build/VCS artifacts,
+/// runtime state/secret files, and host-local `domios-app.json`.
+pub(crate) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
+    read_app_tree_with_limits(
+        root,
+        MAX_TREE_FILES,
+        MAX_TREE_FILE_BYTES,
+        workspace_apps::store::MAX_SAVE_BYTES,
+    )
+}
+
+pub(crate) fn read_app_tree_with_limits(
+    root: &Path,
+    max_files: usize,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<AppTreeScan, String> {
+    let mut out = Vec::new();
+    let mut total_bytes: u64 = 0;
+    if !root.is_dir() {
+        return Ok(AppTreeScan { files: out });
+    }
+    codeterm_util::safe_tree::refuse_linked_ancestors(root)?;
+    let mut pending = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let metadata = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            if codeterm_util::safe_tree::is_link(&metadata) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if metadata.is_dir() {
+                if workspace_apps::store::is_portable_stripped_dir(&name) {
+                    continue;
+                }
+                let relative = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                pending.push((entry.path(), relative));
+            } else if metadata.is_file() {
+                if (prefix.is_empty() && name == workspace_apps::store::MANIFEST_FILE)
+                    || workspace_apps::store::is_portable_stripped_file(&name)
+                {
+                    continue;
+                }
+                let relative = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if metadata.len() > max_file_bytes {
+                    return Err(format!("`{relative}` exceeds {max_file_bytes} bytes"));
+                }
+                if out.len() >= max_files {
+                    return Err(format!("more than {max_files} files under one folder"));
+                }
+                total_bytes = total_bytes.saturating_add(metadata.len());
+                if total_bytes > max_total_bytes {
+                    return Err(format!("app files exceed {max_total_bytes} bytes"));
+                }
+                out.push((
+                    relative,
+                    std::fs::read(entry.path()).map_err(|error| error.to_string())?,
+                ));
+            }
+        }
+    }
+    out.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(AppTreeScan { files: out })
+}
+
+fn inferred_node_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
+    let pkg_json = scan
+        .files
+        .iter()
+        .find(|(path, _)| path == "package.json")
+        .map(|(_, bytes)| bytes.as_slice())?;
+    let parsed: serde_json::Value = serde_json::from_slice(pkg_json).ok()?;
+    let has_deps = parsed
+        .get("dependencies")
+        .and_then(|deps| deps.as_object())
+        .is_some_and(|map| !map.is_empty());
+    if !has_deps {
+        return None;
+    }
+    let has_lockfile = scan
+        .files
+        .iter()
+        .any(|(path, _)| path == "package-lock.json");
+    let subcmd = if has_lockfile { "ci" } else { "install" };
+    Some(AppSetupSpec {
+        command: "npm".to_string(),
+        args: vec![
+            subcmd.to_string(),
+            "--omit=dev".to_string(),
+            "--ignore-scripts".to_string(),
+        ],
+    })
+}
+
+fn inferred_python_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
+    let requirements = scan
+        .files
+        .iter()
+        .find(|(path, _)| path == "requirements.txt")
+        .map(|(_, bytes)| bytes.as_slice())?;
+    let text = std::str::from_utf8(requirements).ok()?;
+    let has_dep = text.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    });
+    if !has_dep {
+        return None;
+    }
+    Some(AppSetupSpec {
+        command: "python3".to_string(),
+        args: vec![
+            "-c".to_string(),
+            "import os, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'venv', '.venv']); py = os.path.join('.venv', 'Scripts' if os.name == 'nt' else 'bin', 'python.exe' if os.name == 'nt' else 'python'); subprocess.check_call([py, '-m', 'pip', 'install', '-r', 'requirements.txt'])".to_string(),
+        ],
+    })
+}
+
+fn is_python_backend(backend: &AppBackendSpec) -> bool {
+    let lower = backend.command.to_ascii_lowercase();
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(lower.as_str());
+    matches!(
+        base,
+        "python" | "python3" | "python.exe" | "python3.exe" | "uvicorn" | "gunicorn" | "flask"
+    ) || lower.contains(".venv")
+        || lower.contains("/venv/")
+        || lower.contains("\\venv\\")
+}
+
+pub(crate) fn inferred_app_setup(
+    backend: Option<&AppBackendSpec>,
+    scan: &AppTreeScan,
+) -> Option<AppSetupSpec> {
+    let backend = backend?;
+    if is_python_backend(backend) {
+        inferred_python_setup(scan).or_else(|| inferred_node_setup(scan))
+    } else {
+        inferred_node_setup(scan).or_else(|| inferred_python_setup(scan))
+    }
+}
+
+pub(crate) fn sanitize_backend_env(
+    env: &std::collections::BTreeMap<String, String>,
+) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
+    let mut kept = std::collections::BTreeMap::new();
+    let mut secret_asks = Vec::new();
+    for (key, value) in env {
+        let value_is_secret = detect_app_secret(value).is_some();
+        if is_safe_portable_env_key(key) && !value_is_secret {
+            kept.insert(key.clone(), value.clone());
+        } else if (is_sensitive_env_key(key) || value_is_secret) && is_valid_atp_secret_name(key) {
+            secret_asks.push(key.clone());
+        }
+    }
+    (kept, secret_asks)
+}
 
 pub(super) struct ServicePort<'a> {
     pub svc: &'a ServiceContext,
@@ -147,13 +321,21 @@ pub(super) fn install_plan_skill(
     Ok(())
 }
 
+fn knowledge_dir_in(data_dir: &Path, team_id: &str) -> PathBuf {
+    data_dir.join("teams").join(team_id).join("knowledge")
+}
+
 impl PayloadPort for ServicePort<'_> {
     fn write_file(&self, team_id: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-        write_under(&knowledge_dir(team_id), path, bytes)
+        write_under(
+            &knowledge_dir_in(&self.svc.agent_pad_data_dir, team_id),
+            path,
+            bytes,
+        )
     }
 
     fn files(&self, team_id: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
-        read_tree(&knowledge_dir(team_id))
+        read_tree(&knowledge_dir_in(&self.svc.agent_pad_data_dir, team_id))
     }
 
     fn seed_memory(&self, team_id: &str, memory: &PackageMemory) -> Result<(), String> {
@@ -267,5 +449,89 @@ impl PayloadPort for ServicePort<'_> {
             Some(port) => port.list(team_id),
             None => Ok(Vec::new()),
         }
+    }
+
+    fn apps(&self, team_id: &str) -> Result<Vec<CollectedTeamApp>, String> {
+        let mut collected = Vec::new();
+        let apps_paths = workspace_apps::paths::AppsPaths::from_service(&self.svc);
+        for app in workspace_apps::store::list_all_saved_apps(apps_paths.root()) {
+            if app.bundled_by_plugin.is_some() {
+                continue;
+            }
+            let belongs_to_team = matches!(&app.scope, AppScope::Team { team_id: id } if id == team_id)
+                || app.bundled_by_team.as_deref() == Some(team_id)
+                || app
+                    .installed_scopes
+                    .iter()
+                    .any(|scope| matches!(scope, AppScope::Team { team_id: id } if id == team_id));
+            if !belongs_to_team {
+                continue;
+            }
+            let WorkspaceAppSource::Dir { path, entry } = &app.source else {
+                continue;
+            };
+            let canonical_root = Path::new(path)
+                .canonicalize()
+                .map_err(|error| format!("app `{}` directory unreadable: {error}", app.slug))?;
+            let scan = read_app_tree(&canonical_root)?;
+            if scan.files.is_empty() {
+                continue;
+            }
+            let setup = inferred_app_setup(app.backend.as_ref(), &scan);
+            let mut secret_env_asks = Vec::new();
+            let backend = app.backend.clone().map(|mut spec| {
+                if let Some(raw_cwd) = spec.cwd.as_deref() {
+                    let cwd_path = Path::new(raw_cwd);
+                    if cwd_path.is_absolute() {
+                        if let Ok(canon_cwd) = cwd_path.canonicalize() {
+                            if canon_cwd == canonical_root {
+                                spec.cwd = Some(".".to_string());
+                            } else if let Ok(rel) = canon_cwd.strip_prefix(&canonical_root) {
+                                spec.cwd = Some(rel.to_string_lossy().replace('\\', "/"));
+                            }
+                        }
+                    }
+                }
+                let (safe_env, stripped_asks) = sanitize_backend_env(&spec.env);
+                spec.env = safe_env;
+                secret_env_asks = stripped_asks;
+                spec
+            });
+            collected.push(CollectedTeamApp {
+                spec: TeamBundledAppSpec {
+                    slug: app.slug.clone(),
+                    title: app.title,
+                    description: app.description,
+                    icon: app.icon,
+                    dir: format!("apps/{}", app.slug),
+                    entry: entry.clone(),
+                    auto_open: false,
+                    open_handles: app.open_handles,
+                    opens: app.opens,
+                    when: app.when,
+                    cli: app.cli,
+                    skill: app.skill,
+                    backend,
+                    setup,
+                },
+                files: scan.files,
+                secret_env_asks,
+            });
+        }
+        collected.sort_by(|left, right| left.spec.slug.cmp(&right.spec.slug));
+        Ok(collected)
+    }
+
+    fn install_bundled_app(
+        &self,
+        team_id: &str,
+        spec: &TeamBundledAppSpec,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<(), String> {
+        self.svc
+            .workspace_apps()
+            .register_team_bundled_app(self.svc, team_id, spec, files)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 }

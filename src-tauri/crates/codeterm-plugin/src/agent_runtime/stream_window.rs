@@ -20,6 +20,10 @@ pub struct RuntimeTurnRequestWitness {
     pub after_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub written: bool,
+    /// The request left the host but its admission is unproven: only an exact own-message echo
+    /// may count as evidence for it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub handed_off: bool,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -50,7 +54,7 @@ pub(super) fn validate(
                 || request
                     .after_sequence
                     .is_some_and(|sequence| sequence > 9_007_199_254_740_991)
-                || request.written && request.after_sequence.is_none()
+                || (request.written || request.handed_off) && request.after_sequence.is_none()
         })
     {
         return Err(RuntimeFailure::new(

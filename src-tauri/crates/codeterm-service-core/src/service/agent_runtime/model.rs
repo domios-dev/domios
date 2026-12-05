@@ -58,6 +58,7 @@ pub enum RuntimeFailure {
         message: String,
     },
     Deadline,
+    OwnedCleanupPending(String),
     HookFailed(String),
     Refused(String),
     ReplyRefused {
@@ -95,7 +96,8 @@ impl std::fmt::Display for RuntimeFailure {
                 requested,
             } => {
                 formatter.write_str(if *requested {
-                    "Runtime stopped"
+                    // Domios ended it, so the exit code is its own termination, not a provider crash.
+                    "Runtime stopped by Domios"
                 } else {
                     "Runtime exited"
                 })?;
@@ -121,6 +123,9 @@ impl std::fmt::Display for RuntimeFailure {
             }
             Self::ProtocolError { code, message } => write!(formatter, "Agent protocol error {code}: {message}"),
             Self::Deadline => formatter.write_str("Runtime did not respond in time"),
+            Self::OwnedCleanupPending(reason) => {
+                write!(formatter, "Owned runtime process cleanup: {reason}")
+            }
             Self::HookFailed(reason) => write!(formatter, "Provider operation failed: {reason}"),
             Self::Refused(reason) => write!(formatter, "{REFUSED_PREFIX}{reason}"),
             Self::ReplyRefused { status } => write!(formatter, "{REFUSED_PREFIX}HTTP prompt reply ({status})"),
@@ -258,6 +263,7 @@ impl RuntimeFailure {
         Some(match self {
             Self::Deadline => Code::Deadline,
             Self::SpawnFailed { .. }
+            | Self::OwnedCleanupPending(_)
             | Self::ProcessExited { .. }
             | Self::PipeEof
             | Self::PipeFailure { .. }
@@ -642,7 +648,16 @@ fn attachment_inputs_match(
 ) -> bool {
     observed.len() == expected.len()
         && observed.iter().zip(expected).all(|(observed, expected)| {
-            observed.mime_type == expected.mime_type
+            // Path-only wire attachments (e.g. localImage) carry no MIME field on the wire,
+            // so the exact file path and absent inline/URL payloads are the wire identity.
+            let path_only =
+                expected.path.is_some() && expected.data.is_none() && expected.url.is_none();
+            let mime_matches = if path_only {
+                !observed.mime_type.is_empty()
+            } else {
+                observed.mime_type == expected.mime_type
+            };
+            mime_matches
                 && observed.path == expected.path
                 && observed.data == expected.data
                 && observed.url == expected.url

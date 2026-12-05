@@ -17,8 +17,6 @@ function useProviderQuestionAnswer(tabId: string, prompt: PendingPrompt, readOnl
       await invoke("mux_respond_prompt", promptResponseArgs(tabId, value, prompt, "provider"));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-      answering.current = false;
-      setBusy(false);
     }
   }
   return { answer, busy, error };

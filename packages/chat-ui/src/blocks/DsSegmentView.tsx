@@ -14,7 +14,7 @@ export const DsSegmentView = React.memo(function DsSegmentView({ segment, fontSc
     const onOpen = () => observeBlockInteraction(host, segment.block.kind, "open");
     if (segment.block.kind === "html") return <HtmlPreviewBlock text={segment.block.html} onOpen={onOpen} />;
     if (artifact) return <LocalArtifactBlock directive={artifact} onOpen={onOpen} renderMarkdown={(text) => <RichMarkdown text={text} fontScale={fontScale} localArtifacts={false} interactivePreviews={false} />} />;
-    return <>{renderDsCard(segment.block)}</>;
+    return <>{renderDsCard(segment.block, segment.id)}</>;
   }
   if (segment.type === "diagram") return <CodeBlock text={segment.text} language="mermaid" maxHeight={MERMAID_BLOCK_MAX_HEIGHT} collapsible collapseAfterLines={LONG_CODE_PREVIEW_LINES} />;
   if (segment.type === "inert") return <pre className="my-2 whitespace-pre-wrap break-words text-xs"><code>{segment.text}</code></pre>;

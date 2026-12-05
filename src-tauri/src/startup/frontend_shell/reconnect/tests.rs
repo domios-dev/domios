@@ -108,6 +108,22 @@ async fn failed_root_event_preserves_the_exact_branch_for_the_next_attempt() {
 }
 
 #[test]
+fn failures_join_a_wait_for_the_server_instead_of_replacing_its_page() {
+    let mut incident = Incident {
+        waiting: true,
+        exhausted: true,
+        ..Default::default()
+    };
+    for code in [
+        FailureCode::NativeDisconnect,
+        FailureCode::ClientRetryRefused,
+        FailureCode::StartupRefused,
+    ] {
+        assert_eq!(incident.failure(code), Decision::Join);
+    }
+}
+
+#[test]
 fn only_a_new_navigation_can_complete_an_active_incident() {
     let mut incident = Incident {
         after_navigation: 8,

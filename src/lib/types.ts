@@ -97,6 +97,7 @@ export interface ExpectedChatRecipient {
 }
 export type Tab = Pick<WireSnapshotTab, "id" | "pty_id" | "tab_type" | "title" | "cwd"> & Partial<Omit<LocalTabNullability<WireSnapshotTab>, "agent_runtime_config" | "agent_runtime_questions" | "agent_runtime_state" | "title_pending_local" | "remote_peer_id" | "remote_peer_name" | "remote_tab_id" | "remote_channels" | "provider_signals" | "pending_model_selection" | "pending_model_switch_observation" | "context_epoch_archives" | "watcher" | "agent_state">> & {
   exited_chat_recipient?: { provider_id: string; nonce: string; session_id: string };
+  lost_turn?: { id: string; session_id: string; at_ms: number };
   workspace_id?: import("../../gen/Workspace").Workspace["id"] | null;
   session_bound?: import("../../gen/TabBootStageEvent").TabBootStageEvent["session_bound"];
   watcher?: WatcherSpec | null;
@@ -110,6 +111,9 @@ export type Tab = Pick<WireSnapshotTab, "id" | "pty_id" | "tab_type" | "title" |
   remote_peer_name?: string;
   remote_tab_id?: string;
   remote_team_id?: string;
+  /** Set by the daemon on a remote Team member row, with the peer's own status label. */
+  remote_team_member?: { tab_id: string };
+  status?: string;
   remote_workspace_id?: string | null;
   /** The peer's own PTY for a remote tab; `pty_id` stays the composite id this machine routes by. */
   remote_pty_id?: string | null;
@@ -186,7 +190,7 @@ export type CronRunInfo = Required<Pick<LocalCronRunInfo, "run_id" | "started_at
 
 type WireCronJob = import("../../gen/CronJob").CronJob;
 type LocalCronJob = { [K in keyof WireCronJob]: K extends "description" | "team_id" | "model" | "reasoning_effort" | "cwd" | "role" | "creator_tab_id" | "report_target_tab_id" | "last_run" | "next_run" | "jitter_max_ms" ? WireCronJob[K] | null : WireCronJob[K] };
-export type CronJob = Required<Pick<LocalCronJob, "id" | "name" | "description" | "workspace_id" | "schedule" | "enabled" | "agent" | "model" | "reasoning_effort" | "task" | "cwd" | "role" | "oneshot" | "max_history" | "created_at" | "next_run" | "jitter_max_ms"> > & Partial<Omit<LocalCronJob, "last_run">> & { last_run: CronRunInfo | null };
+export type CronJob = Required<Pick<LocalCronJob, "id" | "name" | "description" | "workspace_id" | "schedule" | "enabled" | "agent" | "model" | "reasoning_effort" | "task" | "cwd" | "role" | "oneshot" | "max_history" | "created_at" | "next_run" | "jitter_max_ms"> > & Partial<Omit<LocalCronJob, "last_run">> & { last_run: CronRunInfo | null; curator_team_name?: string | null; curator_plan_name?: string | null };
 
 export type ShellProfile = import("../../gen/ShellProfile").ShellProfile;
 

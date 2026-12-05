@@ -73,7 +73,11 @@ pub fn github_reading(
         .collect();
     let failing = status != "completed" && !failed_jobs.is_empty();
     let names = failed_jobs.join(", ");
-    let state = if failing { "failing" } else { "done" };
+    let state = if status == "completed" {
+        "done"
+    } else {
+        "pending"
+    };
     let summary = if failing {
         format!("failing · {names}")
     } else {

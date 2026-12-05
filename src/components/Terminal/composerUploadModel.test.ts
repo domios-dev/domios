@@ -3,8 +3,9 @@ import test from "node:test";
 import { VIDEO_SNIFF_BYTES, imageMimeType, parseAttachmentMarkers } from "@codeterm/chat-core";
 import { runtimePlan } from "../../../plugins/provider-codex/src/runtime";
 import type { RuntimeContext } from "@codeterm/plugin-sdk";
-import { capsuleSpans, capsuleToken, EMPTY_CAPSULES, serializeCapsuleDraft, type CapsuleRegistry } from "./composerCapsules";
-import { createComposerUploads, draftHasPendingUploads, type ComposerUpload } from "./composerUploadModel";
+import { capsuleSpans, capsuleToken, decodeCapsuleRegistry, encodeCapsuleRegistry, EMPTY_CAPSULES, serializeCapsuleDraft, type CapsuleRegistry } from "./composerCapsules";
+import { createComposerUploads, draftHasPendingUploads, interruptedUploads, type ComposerUpload } from "./composerUploadModel";
+import { uploadTimeLimitMs } from "./attachmentUploadModel";
 
 function fixture(store: (blob: Blob, name: string) => Promise<string>) {
   let registry: CapsuleRegistry = EMPTY_CAPSULES;
@@ -144,4 +145,36 @@ test("video reserves an uploading capsule before bounded asynchronous header rea
   assert(h.draft().endsWith("typing remains available"));
   assert.equal(h.uploads().length, 0);
   assert.equal(parseAttachmentMarkers(serializeCapsuleDraft(h.draft(), h.registry())).attachments[0].label, "video1");
+});
+
+test("an opaque iPhone file with no type or extension is named from its bytes before it is stored", async () => {
+  const names: string[] = [];
+  const bytes = new Uint8Array([0, 0, 0, 24, ...Buffer.from("ftypheic")]);
+  const h = fixture(async (_blob, name) => { names.push(name); return `/pad/${name}`; });
+  await h.controller.add(new Blob([bytes]), "7F3A-photo");
+  assert.deepEqual(names, ["7F3A-photo.heic"]);
+  assert.equal(Object.values(h.registry())[0]?.path, "/pad/7F3A-photo.heic");
+  assert.deepEqual(h.uploads(), []);
+});
+
+test("an async file that never settles ends as a retryable failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = fixture(() => new Promise<string>(() => {}));
+  const done = h.controller.add(new Blob(["pixels"], { type: "image/heic" }), "photo.heic");
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(uploadTimeLimitMs(6));
+  await done;
+  assert.equal(h.uploads()[0]?.state, "failed");
+  assert.equal(h.uploads()[0]?.failure?.retryable, true);
+});
+
+test("a reload during upload restores a failed, removable capsule instead of an unexplained token", async () => {
+  const h = fixture(() => new Promise<string>(() => {}));
+  void h.controller.add(new Blob(["pixels"], { type: "image/heic" }), "photo.heic");
+  const restored = decodeCapsuleRegistry(encodeCapsuleRegistry(h.registry()));
+  const [orphan] = interruptedUploads(restored, []);
+  assert.equal(orphan?.state, "failed");
+  assert.equal(orphan?.label, capsuleSpans(h.draft())[0]?.label);
+  assert.deepEqual(decodeCapsuleRegistry(encodeCapsuleRegistry(restored)), restored);
+  h.controller.dispose();
 });

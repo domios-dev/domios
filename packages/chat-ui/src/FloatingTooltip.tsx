@@ -8,10 +8,12 @@ import {
   type ReactNode,
 } from "react";
 import { AnchoredPopover } from "./AnchoredPopover";
+import type { FloatingPlacement } from "./floatingPosition";
 
 interface FloatingTooltipProps {
   content: ReactNode;
   children: ReactNode;
+  placement?: FloatingPlacement;
   className?: string;
   style?: CSSProperties;
   tooltipClassName?: string;
@@ -24,6 +26,7 @@ interface FloatingTooltipProps {
 export function FloatingTooltip({
   content,
   children,
+  placement = "top-start",
   className,
   style,
   tooltipClassName,
@@ -82,7 +85,7 @@ export function FloatingTooltip({
       >
         {children}
       </span>
-      <AnchoredPopover open={open} anchor={anchorRef} placement="top-start" gap={8} onClose={hide}>
+      <AnchoredPopover open={open} anchor={anchorRef} placement={placement} gap={8} onClose={hide}>
           <div
             id={tooltipId}
             role="tooltip"

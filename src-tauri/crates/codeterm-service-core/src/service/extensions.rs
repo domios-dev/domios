@@ -197,6 +197,8 @@ fn required() -> Vec<(TypeId, &'static str)> {
         key::<codeterm_plugin::local_recording::LocalRecordingRegistryHandle>(),
         key::<codeterm_plugin::tab_menu::TabMenuRegistryHandle>(),
         key::<codeterm_plugin::surfaces::SurfaceRegistryHandle>(),
+        key::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(),
+        key::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(),
         key::<Arc<crate::service::surface::SurfaceRuntimeRegistry>>(),
         key::<Arc<crate::service::surface::SurfaceActivityGate>>(),
         key::<ReceiverTargets>(),

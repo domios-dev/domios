@@ -3,12 +3,14 @@ import { Check } from "lucide-react";
 import { MachineGlyph } from "../../../../src/components/shared/MachineGlyph";
 import { MachineIdentityControls, MachineJoinPreview } from "../../../../src/components/MeshPanel/MachineIdentityControls";
 import { MachineIdentityEditor } from "../../../../src/components/MeshPanel/MachineIdentityEditor";
-import { MACHINE_COLORS, MACHINE_KINDS, machineLabel, type MachineIdentity, type MachineKind } from "../../../../src/lib/machineIdentity";
+import { MACHINE_KINDS, machineLabel, type MachineIdentity, type MachineKind } from "../../../../src/lib/machineIdentity";
 import { ForcePseudo, PhoneViewport } from "../stageTools";
 import { defineSpecimen } from "../types";
 
 const kinds = Object.keys(MACHINE_KINDS) as MachineKind[];
 const sizes = ["mark-12", "mark-15", "tile", "rail"] as const;
+// Machines no longer carry a colour of their own; the glyph takes its tone from the machine's theme accent.
+const TONES = ["#58a6ff", "#3fb950", "#d29922", "#f778ba", "#8b949e"] as const;
 const cast = [
   { name: "ROG", kind: "desktop", color: "teal", status: "online" },
   { name: "BLACKSTAR", kind: "laptop", color: "blue", status: "active 2h ago" },
@@ -24,7 +26,7 @@ function Palette() {
       <h3>{size}</h3>
       {kinds.map(kind => <div key={kind} className="flex flex-wrap items-center gap-2">
         <span className="w-28">{MACHINE_KINDS[kind].label}</span>
-        {MACHINE_COLORS.map(color => <MachineGlyph key={color} kind={kind} color={color} size={size} label={`${color} ${MACHINE_KINDS[kind].word}`} />)}
+        {TONES.map(tone => <MachineGlyph key={tone} kind={kind} tone={tone} size={size} label={`${tone} ${MACHINE_KINDS[kind].word}`} />)}
       </div>)}
     </section>)}
   </div>;
@@ -63,7 +65,7 @@ function MachineSpecimen({ mode }: { mode: Mode }) {
   if (mode === "phone") return <PhoneViewport><div className="px-3 py-2">{preview(true)}</div></PhoneViewport>;
   if (mode === "join" || mode === "expanded") return <div className="ct-card grid w-80 gap-3 p-3">{preview(mode === "expanded")}<button type="button" className="ct-menu-row">Join</button></div>;
   return <div className="ct-menu w-80"><MachineIdentityEditor name="ROG" value={identity} setValue={setIdentity}
-    error={mode === "error" && failed ? "The machine is unreachable." : undefined} retry={() => setFailed(false)} /></div>;
+    error={mode === "error" && failed ? "The machine is unreachable." : undefined} retry={() => setFailed(false)} onClose={() => {}} phone={false} /></div>;
 }
 
 export default defineSpecimen({

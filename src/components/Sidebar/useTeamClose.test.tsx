@@ -3,7 +3,7 @@ import type { Notice } from "../../lib/notices";
 import { Window } from "happy-dom";
 
 const window = new Window({ url: "http://localhost/" });
-for (const key of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "Event"] as const) {
+for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLInputElement", "SVGElement", "Element", "Node", "Event"] as const) {
   Object.defineProperty(globalThis, key, { value: window[key], configurable: true });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -37,9 +37,9 @@ async function main() {
     document.body.appendChild(host);
     const root = createRoot(host);
     await act(async () => root.render(<Harness />));
-    const button = [...host.querySelectorAll("button")].find(button => button.textContent === "Close Team")!;
+    const button = [...document.body.querySelectorAll("button")].find(button => button.textContent === "Close Team")!;
     await act(async () => button.click());
-    assert.equal(host.querySelector('[role="dialog"]'), null);
+    assert.equal(document.body.querySelector('[role="dialog"]'), null);
     assert(host.querySelector('[role="status"][aria-label="Closing Team"]'));
     return root;
   }
@@ -111,24 +111,24 @@ async function main() {
   root = createRoot(host);
   await act(async () => root.render(<PreviewHarness />));
   const click = async (label: string) => {
-    const button = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+    const button = [...document.body.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
     assert(button, label);
     await act(async () => button.click());
   };
   await click("Open");
-  assert(host.querySelector('[role="dialog"][aria-label="Close Team"]'));
-  assert(host.querySelector('[role="status"][aria-label="Reading Team inventory"]'));
+  assert(document.body.querySelector('[role="dialog"][aria-label="Close Team"]'));
+  assert(document.body.querySelector('[role="status"][aria-label="Checking jobs and lanes…"]'));
   await click("Close Team");
   assert.equal(confirmations, 0);
   await act(async () => resolvePreview({ teams: [team], agentTitles: [], blueprints: [] }));
-  assert(host.textContent?.includes("Test Cron"));
+  assert(document.body.textContent?.includes("Test Cron"));
   await click("Close Team");
   assert.equal(confirmations, 1);
   await click("Open");
   await click("Cancel");
   assert(signal?.aborted);
   await act(async () => resolvePreview({ teams: [team], agentTitles: [], blueprints: [] }));
-  assert.equal(host.querySelector('[role="dialog"]'), null);
+  assert.equal(document.body.querySelector('[role="dialog"]'), null);
   await act(async () => root.unmount());
 }
 void main();

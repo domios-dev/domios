@@ -9,6 +9,7 @@
 @import "@xterm/xterm/css/xterm.css";
 @import "./agent-state.css";
 @import "../components/Terminal/composerDock.css";
+@import "../components/Terminal/recovery/recovery.css";
 @import "../components/Terminal/messageActions.css";
 @import "../components/Terminal/statusLinePicker.css";
 @import "../components/Terminal/chatDeliveryState.css";
@@ -46,6 +47,8 @@
 @import "../components/Automation/blueprint.css";
 @import "../components/Terminal/tabPanel/tabPanel.css";
 @import "../components/brand/BrandState.css";
+@import "../components/Titlebar/WindowControls.css";
+@import "../components/Apps/detachedAppWindow.css";
 
 @theme inline {
   --radius-xs: calc(.125rem * var(--ct-roundness, 1));
@@ -211,7 +214,8 @@ body {
   .ct-btn-ghost,
   .ct-btn-primary,
   .ct-btn-outline,
-  .ct-btn-danger {
+  .ct-btn-danger,
+  .ct-btn-danger-solid {
     min-height: var(--ct-control-height-small);
     /* Restore the horizontal breathing room the height-shrink left out — plain/compact/ghost buttons have no side padding of their own. */
     padding-left: 0.7rem;
@@ -895,6 +899,20 @@ button {
   background: color-mix(in srgb, var(--ct-red) 16%, transparent);
 }
 
+.ct-btn-danger-solid {
+  background: var(--ct-red);
+  color: var(--ct-bg);
+  border: 1px solid transparent;
+}
+
+.ct-btn-danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-red) 88%, var(--ct-fg));
+}
+
+.ct-btn-danger-solid:disabled {
+  opacity: 0.45;
+}
+
 .ct-btn-capsule,
 .ct-btn-capsule-add {
   height: 1.75rem;
@@ -1093,7 +1111,8 @@ button {
   max-width: 100%;
   padding: 0 11px 0 9px;
   font-size: 11px;
-  line-height: 1;
+  /* The title and body truncate with overflow hidden, so the line box must hold descenders. */
+  line-height: 16px;
 }
 
 .ct-notification-bell-ring {
@@ -1233,21 +1252,41 @@ button {
   opacity: 0;
 }
 
-/* Plan view modes: Board in its own capsule, the plan views in another, one thumb gliding across both. */
+/* Team view header: three frosted Segmented controls with 8px gap and horizontal scroll on narrow screens. */
 .plan-view-modes {
   position: relative;
   min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.plan-view-modes::-webkit-scrollbar {
+  display: none;
+}
+.plan-view-modes__group-slot {
   display: inline-flex;
-  align-items: stretch;
-  gap: 6px;
-  height: 26px;
+  flex-shrink: 0;
+}
+.plan-view-modes__segmented {
+  flex-shrink: 0;
+  backdrop-filter: blur(var(--ct-blur-sm));
 }
 .plan-view-modes__group {
   display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  box-sizing: border-box;
   padding: 3px;
   border: 1px solid var(--ct-border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--ct-surface) 80%, transparent);
+  backdrop-filter: blur(var(--ct-blur-sm));
   transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
 }
 .plan-view-modes__thumb {
@@ -1334,6 +1373,10 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 18px;
+}
+.plan-view-modes__option--temporary[aria-selected="true"] {
+  border: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
 }
 .plan-view-modes__close {
   position: relative;
@@ -1427,7 +1470,7 @@ button {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: clamp(360px, 43vw, 720px);
+  width: var(--side-panel-width, clamp(360px, 43vw, 720px));
   max-width: calc(100% - 12px);
   height: 100%;
   min-height: 0;
@@ -3212,6 +3255,19 @@ button {
   cursor: pointer;
 }
 
+.sidebar-show-all-link {
+  border: 0;
+  padding: 3px 5px;
+  background: transparent;
+  color: var(--ct-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sidebar-show-all-link:hover {
+  text-decoration: underline;
+}
+
 .sidebar-team-cron-name {
   overflow: hidden;
   color: var(--ct-fg);
@@ -3220,8 +3276,37 @@ button {
   white-space: nowrap;
 }
 
+.sidebar-team-cron-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.sidebar-team-cron-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-team-cron-meta {
+  overflow: hidden;
+  color: var(--ct-muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-team-cron-run-tab {
+  margin-left: 24px;
+}
+
 .sidebar-team-cron-state {
   margin-left: auto;
+  flex-shrink: 0;
   color: var(--ct-muted);
   font-size: 9px;
 }

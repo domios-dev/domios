@@ -43,6 +43,7 @@ async fn rest_respawn_uses_source_intent_for_launch_params_and_lane_preflight() 
                 task.execution_intent = TaskExecutionIntent::RepositoryMutation;
                 task.interruption.execution_intent = task_default;
                 task.execution_attempts[0].execution_intent = Some(source_intent.clone());
+                task.execution_attempts[0].acknowledged_at = Some(6);
                 Ok(())
             })
             .unwrap();

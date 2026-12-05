@@ -197,3 +197,28 @@ pub async fn clean_restart(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(debug_assertions)]
+#[derive(serde::Deserialize)]
+pub struct FailNextRecoveryBody {
+    pub tab_id: String,
+    pub cause: codeterm_service_core::service::recovery_fault::ForcedRecoveryCause,
+}
+
+/// Fault injection (debug builds only): the tab's next restart or resume fails with `cause`.
+#[cfg(debug_assertions)]
+pub async fn fail_next_recovery(
+    AxumState(state): AxumState<AppState>,
+    Json(body): Json<FailNextRecoveryBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let tab_id = state
+        .svc
+        .mux
+        .read()
+        .resolve_tab_id(&body.tab_id)
+        .ok_or((StatusCode::NOT_FOUND, "Tab not found".to_string()))?;
+    codeterm_service_core::service::recovery_fault::arm(&tab_id, body.cause);
+    Ok(Json(
+        serde_json::json!({"tab_id": tab_id, "armed": body.cause}),
+    ))
+}

@@ -197,9 +197,14 @@ fn run_registered_git(mut command: Command, epoch: u64) -> Result<(), String> {
     if crate::git_probe::epoch() != epoch {
         return Err("plugin channel git operation cancelled".into());
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| git_failure(&format!("failed to start git: {e}")))?;
+    let mut child = command.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            log::debug!("[plugins] git channels cannot update: git is not installed");
+            super::channel_failure::GIT_UNAVAILABLE.to_string()
+        } else {
+            git_failure(&format!("failed to start git: {e}"))
+        }
+    })?;
     let mut stderr = child.stderr.take().expect("git stderr is piped");
     let child: LiveGitChild = std::sync::Arc::new(std::sync::Mutex::new(child));
     live.push(child.clone());

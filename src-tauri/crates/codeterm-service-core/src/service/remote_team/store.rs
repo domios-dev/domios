@@ -1,4 +1,6 @@
-use super::{IncomingTransfer, OutgoingTransfer, RemoteTeamFinalization, RemoteTeamMember};
+use super::{
+    IncomingTransfer, OutgoingTransfer, RemoteMemberView, RemoteTeamFinalization, RemoteTeamMember,
+};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +18,8 @@ pub struct RemoteTeamData {
     pub closing_teams: BTreeSet<String>,
     #[serde(default)]
     pub finalizations: BTreeMap<String, RemoteTeamFinalization>,
+    #[serde(default)]
+    pub views: BTreeMap<String, RemoteMemberView>,
 }
 
 struct Published {

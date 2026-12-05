@@ -1,5 +1,7 @@
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import { isTabDragDisabled } from "./tabDragModel";
+import { isSurfaceTab } from "../../lib/surfaceTab";
+import { surfaceAppIdForTab } from "../Apps/workspaceAppHostModel";
 import { memo } from "react";
 import type { Tab, TabStatus } from "../../lib/types";
 import type { TabTabActivity } from "../Canvas/tabTabActivity";
@@ -184,7 +186,15 @@ export const SidebarSingleTabRow = memo(function SidebarSingleTabRow({
     <SortableRow
       id={`${TAB_PREFIX}${rowProps.tab.id}`}
       disabled={isTabDragDisabled(rowProps.tab)}
-      data={{ group, groupKey, pinnedIds, toWorkspaceOrder }}
+      data={{
+        group,
+        groupKey,
+        workspaceId: rowProps.workspaceId,
+        canBindApp: rowProps.variant !== "attachment",
+        ...(isSurfaceTab(rowProps.tab) ? { surfaceAppId: surfaceAppIdForTab(rowProps.tab.id) } : {}),
+        pinnedIds,
+        toWorkspaceOrder,
+      }}
     >
       <SidebarTabItemRow {...rowProps} />
     </SortableRow>

@@ -896,3 +896,69 @@ test("an empty runtime catalogue preserves the tab model and exposes catalogue r
     assert.equal(button("Apply").disabled, true);
   } finally { await view.unmount(); }
 });
+
+test("real provider fallback surfaces its reason beside the actual model without fighting it", async () => {
+  const { setAgentDescriptors } = await import("../../lib/agentDescriptorCache");
+  const { TabStatusLineModelPicker } = await import("./StatusLineModelPicker");
+  const provider: ProviderDescriptor = {
+    ...descriptor("live_command"),
+    id: "claude-fallback-fixture",
+    display_name: "Claude Code",
+    available_models: [
+      { id: "opus", display_name: "Opus 5.5" },
+      { id: "sonnet", display_name: "Sonnet 5.5" },
+    ],
+  };
+  setAgentDescriptors([provider]);
+  let switches = 0;
+  __setTabModelApiForTest({
+    switchModel: async () => { switches += 1; },
+    restartAndSwitchModel: async () => { switches += 1; },
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const fallbackTab = {
+    id: "general",
+    pty_id: "pty-1",
+    agent_type: provider.id,
+    agent_requested_model: "opus",
+    agent_provider_resolved_model: "sonnet",
+    agent_session_model: "sonnet",
+    model_identity_mismatch: {
+      requested_model: "opus",
+      provider_resolved_model: "opus",
+      actual_model: "sonnet",
+      reason: "Opus limit reached",
+    },
+  } as unknown as Tab;
+  try {
+    await act(async () => root.render(
+      <MultiplexerActionsContext.Provider value={toastActions}>
+        <TabStatusLineModelPicker tab={fallbackTab} label="Claude Code · Sonnet 5.5" />
+      </MultiplexerActionsContext.Provider>,
+    ));
+    assert.equal(host.querySelector('[data-testid="status-model-trigger"]')?.textContent, "Sonnet 5.5");
+    assert.equal(
+      host.querySelector('[data-testid="status-model-fallback"]')?.textContent,
+      "Claude Code switched to Sonnet 5.5: Opus limit reached",
+    );
+    assert.equal(switches, 0, "surfacing a provider fallback must never force a switch back");
+
+    await act(async () => root.render(
+      <MultiplexerActionsContext.Provider value={toastActions}>
+        <TabStatusLineModelPicker
+          tab={{ ...fallbackTab, agent_session_model: "opus", model_identity_mismatch: undefined }}
+          label="Claude Code · Opus 5.5"
+        />
+      </MultiplexerActionsContext.Provider>,
+    ));
+    assert.equal(host.querySelector('[data-testid="status-model-trigger"]')?.textContent, "Opus 5.5");
+    assert.equal(host.querySelector('[data-testid="status-model-fallback"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    setAgentDescriptors([]);
+    __setTabModelApiForTest(null);
+  }
+});

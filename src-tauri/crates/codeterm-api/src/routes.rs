@@ -8,13 +8,14 @@ use axum::{
 use tower_http::{catch_panic::CatchPanicLayer, compression::CompressionLayer};
 
 use super::{
-    agent_done_routes, agent_routes, ai_helper_routes, bridge_routes, clipboard_routes,
-    config_routes, cron_routes, debug_routes, essence_map_routes, fs_routes, health_routes,
-    inbound_webhook, logs_routes, mem_routes, mesh_inventory, mesh_routes, network_routes,
-    notification_routes, output_stream, pasteboard_routes, plan_routes, plugin_host_action_routes,
-    plugin_tab_menu_routes, pty_routes, services_routes, session_routes, stream_mux,
-    surface_routes, tab_agent_routes, tab_routes, team_mission_control_routes, team_spend,
-    theme_routes, updater_routes, usage_routes, web_routes, webhook_routes, workspace_routes,
+    agent_done_routes, agent_routes, ai_helper_routes, bridge_routes, canvas_board_routes,
+    clipboard_routes, config_routes, cron_routes, debug_routes, essence_map_routes, fs_routes,
+    health_routes, inbound_webhook, logs_routes, mem_routes, mesh_inventory, mesh_routes,
+    network_routes, notification_routes, output_stream, pasteboard_routes, plan_routes,
+    plugin_host_action_routes, plugin_package_routes, plugin_tab_menu_routes, pty_routes,
+    services_routes, session_routes, stream_mux, surface_routes, tab_agent_routes, tab_routes,
+    team_mission_control_routes, team_spend, theme_routes, updater_routes, usage_routes,
+    web_routes, webhook_routes, workspace_app_routes, workspace_routes,
 };
 
 mod cors;
@@ -106,20 +107,7 @@ pub(super) fn create_router_with_preview_admission(
                 &preview_check_admission,
             ),
         )
-        .route(
-            "/api/tabs/{id}/preview/canvas/write",
-            super::local_preview_routes::canvas_bounded(
-                post(super::local_preview_routes::canvas_write),
-                &super::local_preview_routes::admission(),
-            ),
-        )
-        .route(
-            "/api/tabs/{id}/preview/canvas/watch",
-            super::local_preview_routes::canvas_bounded(
-                post(super::local_preview_routes::canvas_watch),
-                &super::local_preview_routes::admission(),
-            ),
-        )
+        .merge(super::tab_media_routes::router())
         .route(
             "/api/automation/blueprints/solutions/list",
             post(super::blueprint_solution_routes::list),
@@ -386,6 +374,11 @@ pub(super) fn create_router_with_preview_admission(
     let router = tab_agent_routes::mount(router);
     #[cfg(debug_assertions)]
     let router = router.route(
+        "/api/debug/recovery/fail-next",
+        post(debug_routes::fail_next_recovery),
+    );
+    #[cfg(debug_assertions)]
+    let router = router.route(
         "/api/dev/inject-cast",
         post(super::dev_cast_routes::inject_cast),
     );
@@ -403,6 +396,9 @@ pub(super) fn create_router_with_preview_admission(
         .route("/api/mesh/inventory", get(mesh_inventory::inventory))
         .merge(super::runtime_login::router())
         .merge(super::tab_todo_routes::router())
+        .merge(workspace_app_routes::router())
+        .merge(plugin_package_routes::router())
+        .merge(canvas_board_routes::router())
         .merge(super::client_selection_routes::router())
         .route(
             "/api/tabs/{id}/agent/runtime/retry",
@@ -610,6 +606,10 @@ pub(super) fn create_router_with_preview_admission(
         .route("/api/account/backend", get(super::account_routes::backend))
         .route("/api/account/login", post(super::account_routes::login))
         .route(
+            "/api/account/login/{id}",
+            get(super::account_routes::login_details),
+        )
+        .route(
             "/api/account/login/{id}/cancel",
             post(super::account_routes::cancel_login),
         )
@@ -660,7 +660,12 @@ pub(super) fn create_router_with_preview_admission(
             get(crate::account_mesh_routes::machine_identity)
                 .post(crate::account_mesh_routes::set_machine_identity),
         )
-        .route("/api/mesh/relay-to", post(mesh_routes::mesh_relay_to_peer))
+        .route(
+            "/api/mesh/relay-to",
+            post(mesh_routes::mesh_relay_to_peer).layer(axum::extract::DefaultBodyLimit::max(
+                super::mesh_attachment::MESH_ATTACHMENT_RELAY_BODY_LIMIT,
+            )),
+        )
         .route(
             "/api/mesh/attachments/transfer",
             post(super::mesh_attachment::transfer),
@@ -691,6 +696,10 @@ pub(super) fn create_router_with_preview_admission(
         .route(
             "/api/teams/{team_id}/adopt-remote",
             post(super::remote_team_routes::adopt_remote),
+        )
+        .route(
+            "/api/teams/{team_id}/members/release",
+            post(super::remote_team_routes::release),
         )
         .route(
             "/api/mesh/worker-transfer-info",
@@ -736,6 +745,10 @@ pub(super) fn create_router_with_preview_admission(
             "/api/mesh/relay-asset/{peer}/{*path}",
             get(mesh_routes::mesh_relay_asset),
         )
+        .route(
+            "/api/mesh/relay-media/{peer}/{tab}/{lease}",
+            get(mesh_routes::relay::mesh_relay_media),
+        )
         .route("/api/mesh/refresh", post(mesh_routes::mesh_refresh))
         .route(
             "/api/mesh/account-presence",
@@ -770,6 +783,10 @@ pub(super) fn create_router_with_preview_admission(
             post(blocking_json(web_routes::plugin_glance)),
         )
         .route("/api/plugins/bubble", post(web_routes::plugin_bubble))
+        .route(
+            "/api/plugins/recording-setup",
+            plugin_host_action_routes::owner_post(blocking_json(web_routes::recording_setup)),
+        )
         .route(
             "/api/plugins/remote-task-call",
             plugin_host_action_routes::owner_post(blocking_json(web_routes::remote_task_call))

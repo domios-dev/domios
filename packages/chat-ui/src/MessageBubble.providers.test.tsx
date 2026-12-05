@@ -252,7 +252,8 @@ test("Codex injected transcript rows render as collapsed neutral artifacts", asy
   try {
     assertIncludes(host, "System context", "Codex instructions label");
     assertIncludes(host, "Environment context", "Codex environment label");
-    assertIncludes(host, "Turn interrupted", "Codex turn aborted label");
+    assert(host.querySelectorAll('[data-testid="chat-turn-interrupted-marker"]').length === 1, "Codex aborted turn marker");
+    assert(!textOf(host).includes("<turn_aborted>"), "raw aborted turn record should not render");
     assert(
       !textOf(host).includes("Full instructions visible only after expansion."),
       "Codex instructions should be collapsed by default",

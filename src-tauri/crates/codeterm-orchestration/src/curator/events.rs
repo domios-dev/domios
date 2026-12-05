@@ -32,6 +32,30 @@ impl CuratorEventsExt for ServiceContext {
                     return;
                 }
             };
+            plans.extend(
+                service
+                    .try_ext::<codeterm_service_core::CronState>()
+                    .into_iter()
+                    .flat_map(|cron| {
+                        cron.lock()
+                            .list()
+                            .iter()
+                            .filter_map(|job| job.name.strip_prefix("curator:").map(str::to_owned))
+                            .collect::<Vec<_>>()
+                    }),
+            );
+            let teams: Vec<String> = service
+                .mux
+                .read()
+                .all_tabs()
+                .filter(|tab| tab.role_profile.as_deref() == Some("curator"))
+                .filter_map(|tab| tab.team_id.clone())
+                .collect();
+            plans.extend(
+                teams
+                    .iter()
+                    .filter_map(|team| service.plan_store.plan_id_for_team(team)),
+            );
             let mut pending = plans.clone();
             loop {
                 if !pending.is_empty() {
@@ -41,6 +65,9 @@ impl CuratorEventsExt for ServiceContext {
                         let Ok(now) = worker.curator_now() else {
                             return;
                         };
+                        if let Err(error) = worker.remove_orphan_curator_crons(None) {
+                            log::error!("[curator] orphan cleanup: {error}");
+                        }
                         for id in batch {
                             if let Err(error) = worker.reconcile_curator_id(&id, now) {
                                 log::error!("[curator] reconcile {id}: {error}");
@@ -144,12 +171,37 @@ impl CuratorEventsExt for ServiceContext {
         let Some(cron) = self.try_ext::<codeterm_service_core::CronState>() else {
             return Ok(());
         };
+        self.remove_orphan_curator_crons(Some(id))
+            .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
         let read = match self.plan_store.curator_schedule_projection(id) {
             Ok(read) => read,
             Err(codeterm_service_core::service::plan::PlanError::NotFound) => return Ok(()),
             Err(error) => return Err(error),
         };
         let plan = read.metadata();
+        let orphans: Vec<String> = self
+            .mux
+            .read()
+            .all_tabs()
+            .filter(|tab| {
+                tab.role_profile.as_deref() == Some("curator")
+                    && tab.team_id == plan.team_id
+                    && tab.team_id.is_some()
+                    && !self
+                        .ext_or_init(super::recovery::PendingFinish::default)
+                        .0
+                        .lock()
+                        .contains(&tab.id)
+                    && super::recovery::is_orphan(plan.control_loop.running.as_ref(), &tab.id)
+            })
+            .map(|tab| tab.id.clone())
+            .collect();
+        for tab in orphans {
+            super::recovery::recover_pad(self, id, &tab, now)
+                .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
+            super::recovery::close_orphan(self, id, &tab)
+                .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
+        }
         #[cfg(test)]
         super::reconciliation::test_boundary::observe(self, id, true);
         if let Some(index) = self.try_ext::<CuratorTabs>() {

@@ -238,8 +238,8 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
       composer.dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
     });
     await act(async () => updateRemoteChatPeers({ paired: [], local_instance_name: "Local" }));
-    const card = log.querySelector('[data-testid="remote-chat-notice"]')!;
-    assert(card.querySelector('[role="status"]')?.textContent === "ROG isn't paired with this computer anymore.", "one named sentence");
+    const card = host.querySelector('[data-testid="remote-chat-notice"]')!;
+    assert(card.getAttribute("role") === "status" && card.getAttribute("aria-label") === "ROG isn't paired with this computer anymore", "one named sentence");
     assert(log.textContent?.includes("cached reply"), "cached transcript stays available");
     assert(host.querySelector("textarea") === composer && composer.placeholder === placeholder && !composer.disabled, "composer stays usable");
     assert(composer.value === draft, "the draft survives loss of pairing");
@@ -253,7 +253,7 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
     });
     assert(composer.value === draft, "an unavailable send does not clear the draft");
     assert(!commands.includes("chat_send_text"), "an unavailable send does not reach chat delivery");
-    const details = [...card.querySelectorAll("button")].find(button => button.textContent === "Details")!;
+    const details = [...card.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details")!;
     assert(details.getAttribute("aria-expanded") === "false" && !card.querySelector("pre"), "Details starts collapsed");
     await act(async () => details.click());
     assert(card.querySelector("pre")?.textContent?.includes("Machine: ROG (remote-f)"), "details name the machine");
@@ -263,7 +263,7 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
     await act(async () => [...card.querySelectorAll("button")].find(button => button.textContent === "Open Mesh")!.click());
     assert(meshOpens === 1, "the single action opens Mesh");
     await act(async () => meshPeer(true));
-    assert(!log.querySelector('[data-testid="remote-chat-notice"]'), "re-pairing clears the notice");
+    assert(!host.querySelector('[data-testid="remote-chat-notice"]'), "re-pairing clears the notice");
     assert(log.textContent?.includes("cached reply"), "recovery preserves cached text");
   } finally {
     await act(async () => root.unmount());
@@ -291,7 +291,7 @@ test("remote retry sends proven offline messages only and checks uncertain deliv
       if (args?.text === "uncertain payload") throw new Error("relay request timed out");
       return { tab_id: id, send_id: "one", correlationId: args?.clientToken, state: "delivered", sequence: 1, ledger_id: "fixture", retained_from: 1, error: null };
     });
-  const card = () => host.querySelector('[role="log"] [data-testid="remote-chat-notice"]')!;
+  const card = () => host.querySelector('[data-testid="remote-chat-notice"]')!;
   const retry = () => [...card().querySelectorAll("button")].find(button => button.textContent === "Try again")!;
   try {
     assert(!commands.includes("chat_start"), "known offline skips attachment");
@@ -977,7 +977,7 @@ test("Tab header reconnect control requests a hook-owned reattach", async () => 
           tabId="header-tab"
           cwd={null}
           showSwitch={false}
-          tabMenu={headerTabMenu({ id: "header-tab", pty_id: null, tab_type: "Terminal", title: "Header", cwd: null, agent_type: "claude" })}
+          tabMenu={headerTabMenu({ id: "header-tab", pty_id: null, tab_type: "Terminal", title: "Header", cwd: null, backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "session" } })}
           isActive={true}
         />
       </MultiplexerActionsContext.Provider>

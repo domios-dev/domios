@@ -202,7 +202,7 @@ export function useLiveDictation(tabId: string, identity: string, enabled: boole
     pending.current = true;
     setPhase("starting");
     try {
-      const result = await transport.start();
+      const result = await transport.start(capture.controller.signal);
       if (owned.current !== capture) { if (result.state === "ready") await transport.cancel().catch(() => {}); return; }
       if (!enabledRef.current || identityRef.current !== capture.identity) { discard(capture); return; }
       if (result.state !== "ready") {

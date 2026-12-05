@@ -18,15 +18,18 @@
 }
 
 .ct-user-bubble-row {
-  --ct-bubble-max: min(40rem, 85%);
+  --ct-bubble-max: 100%;
   --ct-delivery-space: 7px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  max-width: var(--ct-bubble-max);
+}
+
+.ct-user-bubble-row:has(> .ct-delivery:not(.ct-delivery--inline)) {
   max-width: min(var(--ct-bubble-max), calc(100% - var(--ct-delivery-space) - 8px));
 }
 
 @container (max-width: 479px) {
-  .ct-user-bubble-row { --ct-bubble-max: 88%; }
   .ct-user-bubble { --ct-bubble-pad-x: 14px; }
 }
 

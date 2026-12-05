@@ -10,7 +10,7 @@ The account registry is the only source of machines in Mesh and `domios mesh pee
 
 Each side verifies current signed membership and possession of both the installation and Mesh keys over one transcript, then checks the newest locally verified server-signed registry revision. Missing, revoked or mismatched slots are refused. Peers exchange signed registry revisions before admission; higher verified revisions win. Linking and retries make no server calls. Peers using the older online-permit protocol must update. Account endpoints locate a peer; they never authorize it. One registry observation supplies a serialized connection wave. Rate-limit deadlines apply to the entire wave; concurrent lifecycle events cannot start overlapping waves.
 
-`domios mesh status` returns identity, transport, publication, refusal and account machine summaries to authenticated local agents. Account mutations and credential-bearing account details remain local-owner only.
+`domios mesh status` returns identity, transport, publication, refusal and account machine summaries to authenticated local agents. Account mutations and credential-bearing account details remain local-owner only. Remove another machine via CLI with `domios mesh remove <machine>` (owner-only; signs out an online machine first, refuses the current machine, and lets a removed machine rejoin on a fresh sign-in). Toggle local Mesh visibility without touching Tailscale via `domios mesh offline` and `domios mesh online` (hot-reload). Reach a peer's General Agent with `--tab main --mesh PEER`; say "report back" when requesting a reply.
 
 A machine's kind icon is suggested when it joins. Change it from **My machines** or the machine card menu. Peers learn the choice from the installation's signed Mesh announcement. To change a local or paired machine from a terminal, use:
 
@@ -200,4 +200,4 @@ Idle sleep, lease renewal, and wake-on-use: after the idle window (`mesh.cloud_i
 
 Cost visibility: `domios mesh peers`, `domios tab list`, and cloud spawn/dispatch receipts surface `kind=cloud`, provider, size, rate per hour, state, uptime, and a cost notice.
 
-<!-- revision: 91 -->
+<!-- revision: 92 -->

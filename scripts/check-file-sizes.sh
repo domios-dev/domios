@@ -68,7 +68,8 @@ while read -r lines file; do
 done < <(find "$ROOT" \( -type d \( \
         -name target -o -name node_modules -o -name dist -o -name build -o \
         -name gen -o -name references -o -name vendor -o -name pty-fork -o \
-        -name .git -o -name .claude -o -path "$ROOT/refs" -o -path "$artifact_prune_path" \
+        -name .git -o -name .claude -o -path "$ROOT/refs" -o -path "$ROOT/apps-src" -o \
+        -path "$artifact_prune_path" \
     \) -prune \) -o \( -type f \( \
         -name '*.rs' -o \
         -name '*.ts' -o \

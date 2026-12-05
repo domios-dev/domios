@@ -1,0 +1,44 @@
+{
+  "id": "phase-distortion",
+  "name": "Phase distortion lead",
+  "tags": [
+    "phase-distortion",
+    "lead",
+    "digital"
+  ],
+  "technique": "piecewise phase warp",
+  "knobReferences": ["knob: wam:essence-lab.color", "knob: wam:essence-lab.gain", "knob: wam:essence-lab.mode", "knob: wam:essence-lab.rate"],
+  "formulas": [
+    "q(p) = p/(2d) for p < d, otherwise 1/2 + (p-d)/(2(1-d)); y = sin(2\u03c0q)"
+  ],
+  "why": "Warping phase changes harmonic balance while preserving the note period.",
+  "params": {
+    "color": {
+      "min": 0.2,
+      "max": 0.8,
+      "default": 0.5
+    },
+    "gain": {
+      "min": 0.15,
+      "max": 0.45,
+      "default": 0.3
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "essence-lab",
+    "state": {
+      "mode": 4,
+      "gain": 0.3,
+      "color": 0.5,
+      "rate": 0.3
+    },
+    "note": 50
+  },
+  "references": [
+    {
+      "source": "Original Audio Studio implementation of phase distortion"
+    }
+  ],
+  "licence": "MIT"
+}

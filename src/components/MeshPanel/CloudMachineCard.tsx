@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { Moon } from "lucide-react";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import {
   cloudMachineCardView,
   type CloudFailurePresentation,
@@ -41,6 +42,8 @@ function CloudMachineCardComponent({
   onRename,
   renameUnavailable,
 }: CloudMachineCardProps) {
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
+  if (!cloudUiEnabled) return null;
   const view = cloudMachineCardView(machine, usage, Boolean(onTopUp));
   const preparing = view.state === "creating" || view.state === "enrolling";
   const clickable = Boolean(onClick) && !preparing && view.state !== "failed";

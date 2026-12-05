@@ -6,7 +6,7 @@ import { reducer } from "./reducer";
 import type { ExtendedState } from "./tree";
 import {
   shouldRefreshRemoteTabs, remoteTabsFromOrdinaryProjection,
-  applyRemotePeerAgentStates, refreshAttachedRemoteAgentStates,
+  applyRemotePeerAgentStates, refreshAttachedRemoteAgentStates, remoteMemberStatuses,
 } from "./remoteTabProjection";
 
 const local: Tab = { id: "local", pty_id: null, tab_type: "Terminal", title: "Local", cwd: null };
@@ -178,4 +178,25 @@ test("an attachment the answering peer no longer lists leaves; an unreachable pe
   assert.deepEqual(Object.keys(refreshed.tabs), [kept.id]);
   const offline = await refreshAttachedRemoteAgentStates(projected, {}, async () => { throw new Error("offline"); });
   assert.deepEqual(Object.keys(offline.tabs).sort(), [closed.id, kept.id].sort());
+});
+
+test("a remote Team member shows its peer's activity and leaves no status once removed", () => {
+  const member = (id: string, status?: string): Tab => ({
+    ...attachedTab(id), remote_team_member: { tab_id: id }, description: "Fix the sidebar", status,
+  });
+  const busy = member("busy", "working");
+  const unseen = member("unseen");
+  assert.deepEqual(remoteMemberStatuses({ [busy.id]: busy, [unseen.id]: unseen, local }),
+    { [busy.id]: "Working", [unseen.id]: null });
+  const empty: ExtendedState = {
+    workspaces: [], tabs: {}, teams: [], notifications: [], tabStatuses: {},
+    toasts: [], activeTabIds: {}, generation: 0, pendingCloses: [],
+    active_workspace_id: null, focused_tab_id: null,
+  };
+  const live = reducer(empty, { type: "SET_REMOTE_TABS", tabs: { [busy.id]: busy } });
+  assert.equal(live.tabStatuses[busy.id], "Working");
+  assert.equal(live.tabs[busy.id].description, "Fix the sidebar");
+  const gone = reducer(live, { type: "SET_REMOTE_TABS", tabs: {} });
+  assert.equal(gone.tabs[busy.id], undefined);
+  assert.equal(gone.tabStatuses[busy.id], undefined);
 });

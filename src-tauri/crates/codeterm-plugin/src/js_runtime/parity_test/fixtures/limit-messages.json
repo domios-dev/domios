@@ -1,0 +1,9 @@
+[
+ {"name":"duration","valid":true,"contract":{"prefix":"Quota resets in ","suffix":".","reset":"duration"}},
+ {"name":"time","valid":true,"contract":{"prefix":"Reset at ","suffix":"","reset":"time"}},
+ {"name":"empty prefix","valid":false,"contract":{"prefix":"","suffix":".","reset":"duration"}},
+ {"name":"control","valid":false,"contract":{"prefix":"quota\n","suffix":".","reset":"duration"}},
+ {"name":"unknown reset","valid":false,"contract":{"prefix":"quota","suffix":".","reset":"epoch"}},
+ {"name":"unknown field","valid":false,"contract":{"prefix":"quota","suffix":".","reset":"duration","extra":true}},
+ {"name":"missing suffix","valid":false,"contract":{"prefix":"quota","reset":"duration"}}
+]

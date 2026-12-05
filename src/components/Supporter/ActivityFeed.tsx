@@ -5,9 +5,10 @@ import type { SupporterActivity } from "./activity";
 import { groupReflexes } from "./reflexFeed";
 import { useSupporterResource } from "./useSupporterResource";
 
-export function ActivityFeed({ api, teamId, embedded = false }: { api: ApiConfig; teamId?: string; embedded?: boolean }) {
+export function ActivityFeed({ api, teamId, embedded = false, memoryOnly = false }: { api: ApiConfig; teamId?: string; embedded?: boolean; memoryOnly?: boolean }) {
   const query = new URLSearchParams({ limit: "50" });
   if (teamId) query.set("team_id", teamId);
+  if (memoryOnly) query.set("memory_only", "true");
   const { data, failed } = useSupporterResource<{ entries: SupporterActivity[] }>(
     api, `/api/supporter/activity?${query}`,
   );
@@ -31,7 +32,7 @@ export function ActivityFeed({ api, teamId, embedded = false }: { api: ApiConfig
           const validTime = Number.isFinite(row.time) && !Number.isNaN(date.getTime());
           const Icon = row.icon;
           const time = validTime ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
-          const chip = row.tone === "fallback" ? "fallback" : row.tone === "skipped" ? "skipped" : row.confidence === "low" ? "low confidence" : undefined;
+          const chip = row.fallbackHint ? "fallback" : row.tone === "skipped" ? "skipped" : row.confidence === "low" ? "low confidence" : undefined;
           const accessibleName = `${time} · ${row.phrase}${row.count > 1 ? ` · ×${row.count}` : ""}${chip ? ` · ${chip}` : ""}`;
           return (
             <li
@@ -49,7 +50,7 @@ export function ActivityFeed({ api, teamId, embedded = false }: { api: ApiConfig
               <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
               <span className="ct-reflex-row__phrase">{row.phrase}</span>
               <span className="ct-reflex-row__count">{row.count > 1 ? `×${row.count}` : ""}</span>
-              {chip && <span className="ct-reflex-row__chip">{chip}</span>}
+              {chip && <span className="ct-reflex-row__chip" title={row.fallbackHint}>{chip}</span>}
             </li>
           );
         })}

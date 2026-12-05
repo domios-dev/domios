@@ -9,6 +9,7 @@ import { runtimeJson } from "./runtimeJson";
 import { assertRuntimePlan, assertRuntimeReduction } from "./runtimeAuthority";
 import { reduceTool } from "../src/runtimeReduceTools";
 import { fitTextReduction } from "../src/runtimeReduceBudget";
+import { utf8Length } from "../src/runtimeReduceAccounting";
 const runtimePlan=(...args:Parameters<typeof sourcePlan>)=>{const plan=runtimeJson(sourcePlan(...args),"runtimePlan");assertRuntimePlan(args[0],args[1],plan);return plan;};
 const runtimeResponse=(...args:Parameters<typeof sourceResponse>)=>{const step=runtimeJson(sourceResponse(...args),"runtimeResponse");if (step.kind === "continue") assertRuntimePlan(args[0],args[1],step.plan);return step;};
 const runtimeReduce=(...args:Parameters<typeof sourceReduce>)=>{const reduction=runtimeJson(sourceReduce(...args),"runtimeReduce");assertRuntimeReduction(reduction);return reduction;};
@@ -641,4 +642,29 @@ console.log("✓ ACP serialized reduction byte limit degrades only the affected 
   const event:AgentEvent={kind:"chatItem",threadId:"session-fixture",item:{id:"omitted-sizing",seq:1,type:"assistant",content}};
   const reduced=fitTextReduction(state as unknown as JsonValue,[event]);
   assert.deepEqual(reduced.events,[event],"omitted object values and null array slots cannot consume the text budget");
+}
+{
+  const referenceUtf8=(value:string):number=>{
+    let bytes=0;
+    for (let i=0;i<value.length;) {
+      const code=value.codePointAt(i)!;
+      bytes+=code<=127 ? 1 : code<=2047 ? 2 : code<=65535 ? 3 : 4;
+      i+=code>65535 ? 2 : 1;
+    }
+    return bytes;
+  };
+  for (const sample of ["","ascii\n\"\\","é雪🌍","\ud800","\udc00","\ud800\ud800\udc00","\ud800\udc00\udc00","\udc00\ud800",`${"a".repeat(32767)}🌍${"b".repeat(32768)}`]) {
+    assert.equal(utf8Length(sample),referenceUtf8(sample));
+  }
+  const straddling=`${"a".repeat(32767)}🌍`.repeat(128)+"x".repeat(64*1024);
+  const offset=utf8Length(straddling);
+  const state={chunk:{id:"chunk-boundary",offset,chars:straddling.length},offsetById:{"chunk-boundary":{offset,chars:straddling.length}}};
+  const reduced=fitTextReduction(state as unknown as JsonValue,[{kind:"chatItem",threadId:"session-fixture",item:{id:"chunk-boundary",seq:1,type:"assistant",content:straddling}}]);
+  const item=reduced.events[0];
+  assert.ok(item?.kind === "chatItem");
+  assert.equal(item.item.content.isWellFormed(),true,"chunked budget cut preserves surrogate pairs across 32 KiB boundaries");
+  assert.ok(Buffer.byteLength(JSON.stringify(reduced))<=4*1024*1024);
+  const nextState=reduced.state as {chunk:{offset:number};offsetById:Record<string,{offset:number}>};
+  assert.equal(nextState.chunk.offset,utf8Length(item.item.content));
+  assert.equal(nextState.offsetById["chunk-boundary"].offset,utf8Length(item.item.content));
 }

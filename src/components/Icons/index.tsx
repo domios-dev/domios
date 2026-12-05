@@ -200,12 +200,6 @@ export function FolderPlusIcon({ size = 12, className, style }: IconProps) {
   );
 }
 
-/** Extensions — 2×2 grid of rounded squares (nav + titlebar entry). */
-/** A single puzzle piece — the "extensions" affordance (matches the browser idiom). */
-export function ExtensionsIcon({ size = 14, className, style }: IconProps) {
-  return <RawIcon raw={extensionsSvg} size={size} className={className} style={style} />;
-}
-
 /** Generic plugin fallback when a plugin ships no icon. Same puzzle piece. */
 export function PuzzleIcon({ size = 18, className, style }: IconProps) {
   return <RawIcon raw={extensionsSvg} size={size} className={className} style={style} />;

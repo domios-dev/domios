@@ -1,0 +1,1198 @@
+@import "../shared/areaAsk/areaAsk.css";
+
+.workspace-apps-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 6px 4px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.scoped-apps-section {
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.scoped-apps-section.is-drop-ready {
+  min-height: 28px;
+}
+
+.scoped-apps-section.is-drop-over {
+  background: color-mix(in srgb, var(--ct-accent) 10%, transparent);
+  outline: 1.5px solid var(--ct-accent);
+  outline-offset: -1.5px;
+}
+
+.scoped-apps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scoped-app-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  min-height: 28px;
+  margin: 0 6px 1px 12px;
+  border-radius: 5px;
+  color: var(--ct-muted-fg);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.scoped-app-row.is-touch {
+  min-height: 40px;
+}
+
+.scoped-app-row:hover,
+.scoped-app-row.is-menu-open {
+  background: var(--ct-hover);
+  color: var(--ct-fg);
+}
+
+.scoped-app-row.is-active {
+  background: var(--ct-active);
+  color: var(--ct-fg);
+}
+
+.scoped-app-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  border: 0;
+  padding: 4px 4px 4px 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scoped-app-row.is-touch .scoped-app-row-main {
+  min-height: 40px;
+  padding: 6px 4px 6px 8px;
+}
+
+.scoped-app-row-main:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+
+.scoped-app-row-main:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.scoped-app-icon-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  color: var(--ct-muted-fg);
+  flex-shrink: 0;
+  transition: opacity 160ms var(--ct-ease-decel, cubic-bezier(0, 0, 0.2, 1));
+}
+
+.scoped-app-row[data-pane-hidden] .scoped-app-icon-tile {
+  opacity: 0.45;
+}
+
+.scoped-app-pane-hidden {
+  flex: none;
+  color: var(--ct-muted-fg);
+}
+
+.scoped-app-title {
+  flex: 1;
+  min-width: 0;
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ct-fg);
+  transition: color 160ms var(--ct-ease-decel, cubic-bezier(0, 0, 0.2, 1));
+}
+
+.scoped-app-row[data-state="stopped"] .scoped-app-title {
+  color: var(--ct-muted-fg);
+}
+
+.scoped-app-row[data-state="stopped"] .scoped-app-icon-tile {
+  opacity: 0.6;
+}
+
+.scoped-app-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ct-muted-fg);
+}
+
+.scoped-app-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-green);
+  flex-shrink: 0;
+}
+
+.scoped-app-running-dot[data-breathing="true"] {
+  animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .scoped-app-running-dot[data-breathing="true"] {
+    animation: none;
+  }
+
+  .scoped-app-icon-tile,
+  .scoped-app-title {
+    transition: none;
+  }
+}
+
+.scoped-app-row-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding-right: 4px;
+  opacity: 0;
+  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+
+.scoped-app-row:hover .scoped-app-row-menu,
+.scoped-app-row:focus-within .scoped-app-row-menu,
+.scoped-app-row.is-active .scoped-app-row-menu,
+.scoped-app-row.is-menu-open .scoped-app-row-menu,
+.scoped-app-row.is-touch .scoped-app-row-menu {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .scoped-app-row .scoped-app-row-menu {
+    opacity: 1;
+  }
+}
+
+.workspace-apps-sidebar-list.is-drop-ready {
+  min-height: 28px;
+}
+
+.workspace-apps-sidebar-list.is-drop-over {
+  background: color-mix(in srgb, var(--ct-accent) 10%, transparent);
+  outline: 1.5px solid var(--ct-accent);
+  outline-offset: -1.5px;
+}
+
+.workspace-apps-owner-drop-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: calc(5px * var(--ct-roundness, 1));
+  border: 1px dashed color-mix(in srgb, var(--ct-accent) 45%, var(--ct-border));
+  color: var(--ct-muted-fg);
+  font-size: 11px;
+}
+
+.workspace-app-sidebar-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 6px 3px 8px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  color: var(--ct-muted-fg);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-app-sidebar-row.is-touch {
+  min-height: 40px;
+  padding: 6px 8px 6px 10px;
+}
+
+.workspace-app-sidebar-row:hover {
+  background: var(--ct-hover);
+  color: var(--ct-fg);
+}
+
+.workspace-app-sidebar-row.is-active {
+  background: var(--ct-active);
+  color: var(--ct-fg);
+}
+
+.workspace-app-sidebar-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-app-sidebar-main:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.workspace-app-sidebar-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.workspace-app-attachment-row:not(:has(> .active-tab-pill)):hover,
+.workspace-app-attachment-row.is-menu-open:not(:has(> .active-tab-pill)) {
+  background: var(--ct-sidebar-hover, var(--ct-hover));
+}
+
+.workspace-app-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-accent);
+  flex-shrink: 0;
+}
+
+.workspace-app-attachment-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-muted);
+  flex-shrink: 0;
+}
+
+.workspace-app-attachment-live-dot[data-live="true"] {
+  background: var(--ct-green);
+  animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .workspace-app-attachment-live-dot[data-live="true"] {
+    animation: none;
+  }
+}
+
+.workspace-app-attachment-row:hover .workspace-app-attachment-menu,
+.workspace-app-attachment-row:focus-within .workspace-app-attachment-menu,
+.workspace-app-attachment-row.is-active .workspace-app-attachment-menu,
+.workspace-app-attachment-row.is-menu-open .workspace-app-attachment-menu,
+.workspace-app-attachment-row.is-touch .workspace-app-attachment-menu {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .workspace-app-attachment-row .workspace-app-attachment-menu {
+    opacity: 1;
+  }
+}
+
+[data-dnd-app-drop-target="true"] {
+  outline: 1.5px solid var(--ct-accent);
+  outline-offset: -1.5px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  background: color-mix(in srgb, var(--ct-accent) 10%, transparent);
+}
+
+.workspace-app-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.workspace-app-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  border: 1px solid var(--ct-border);
+  background: var(--ct-bg);
+  color: var(--ct-fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.workspace-app-btn:hover:not(:disabled) {
+  background: var(--ct-hover);
+}
+
+.workspace-app-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.workspace-app-btn.is-primary {
+  background: var(--ct-accent);
+  border-color: var(--ct-accent);
+  color: var(--ct-on-accent, #ffffff);
+}
+
+.workspace-app-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.workspace-app-btn.is-danger {
+  color: var(--ct-red, #ff7b72);
+}
+
+.workspace-app-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-bg);
+}
+
+.workspace-app-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  font-size: 12px;
+  outline: none;
+}
+
+.workspace-app-input:focus {
+  border-color: var(--ct-accent);
+}
+
+.workspace-app-host-shell {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-app-host-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-app-host-body {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-app-host-sidebar {
+  display: flex;
+  flex-shrink: 0;
+  min-height: 0;
+}
+
+.workspace-app-host-workspace {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-app-host-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  transition:
+    margin-right var(--ct-duration-normal, 180ms) cubic-bezier(0, 0, 0.2, 1),
+    margin-bottom var(--ct-duration-normal, 180ms) cubic-bezier(0, 0, 0.2, 1);
+}
+
+.workspace-app-host-shell.is-resizing .workspace-app-host-main,
+.workspace-app-host-shell.is-resizing .dock-zone-slot,
+.workspace-app-host-shell.is-resizing .workspace-app-surface.is-docked {
+  transition: none;
+}
+
+.dock-zone-slot {
+  background: var(--ct-bg);
+}
+
+.dock-zone-slot.is-top {
+  flex-shrink: 0;
+  width: 100%;
+  transition: height var(--ct-duration-normal, 180ms) cubic-bezier(0, 0, 0.2, 1);
+}
+
+.dock-zone-slot.is-right,
+.dock-zone-slot.is-bottom,
+.dock-zone-slot.is-corner {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Unified 5px zone and split dividers with 1px centered line and 150ms hover delay to 2px accent (Iris §4). */
+.dock-zone-divider {
+  position: absolute;
+  z-index: 28;
+  pointer-events: auto;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.dock-zone-divider.is-vertical {
+  cursor: col-resize;
+}
+
+.dock-zone-divider.is-horizontal {
+  cursor: row-resize;
+}
+
+.dock-zone-divider::before {
+  content: "";
+  position: absolute;
+  background: var(--ct-border);
+  transition:
+    background-color 120ms ease 0ms,
+    width 120ms ease 0ms,
+    height 120ms ease 0ms,
+    left 120ms ease 0ms,
+    top 120ms ease 0ms;
+}
+
+.dock-zone-divider.is-vertical::before {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+}
+
+.dock-zone-divider.is-horizontal::before {
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+}
+
+.dock-zone-divider:hover::before {
+  background: var(--ct-accent);
+  transition-delay: 150ms;
+}
+
+.dock-zone-divider.is-vertical:hover::before,
+.dock-zone-divider.is-vertical.is-dragging::before,
+.dock-zone-divider.is-vertical.is-cross-linked::before,
+.dock-zone-divider.is-vertical:focus-visible::before {
+  left: 1.5px;
+  width: 2px;
+  background: var(--ct-accent);
+}
+
+.dock-zone-divider.is-horizontal:hover::before,
+.dock-zone-divider.is-horizontal.is-dragging::before,
+.dock-zone-divider.is-horizontal.is-cross-linked::before,
+.dock-zone-divider.is-horizontal:focus-visible::before {
+  top: 1.5px;
+  height: 2px;
+  background: var(--ct-accent);
+}
+
+.dock-zone-divider.is-dragging::before,
+.dock-zone-divider.is-cross-linked::before,
+.dock-zone-divider:focus-visible::before {
+  transition-delay: 0ms;
+}
+
+.dock-cross-junction {
+  position: absolute;
+  z-index: 29;
+  pointer-events: auto;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-app-host-main,
+  .dock-zone-slot.is-top,
+  .dock-zone-divider::before {
+    transition: none;
+  }
+}
+
+.workspace-app-surfaces-layer {
+  pointer-events: none;
+}
+
+.workspace-app-surface {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-app-surface.is-floating {
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 16%, transparent);
+  background: var(--ct-surface, var(--ct-bg));
+  overflow: hidden;
+}
+
+.workspace-app-surface.is-floating.is-collapsed {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 15%, transparent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+.workspace-app-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--ct-bg);
+  color: var(--ct-fg);
+  overflow: hidden;
+}
+
+.workspace-app-view.is-collapsed {
+  background: var(--ct-surface, var(--ct-bg));
+}
+
+.workspace-app-header {
+  container-type: inline-size;
+  container-name: workspace-app-header;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 7%, transparent);
+  /* The app's header sits in the window chrome: the same ground as the titlebar, sidebar and the app's own
+     toolbar below it, not a separate tinted band. */
+  background: var(--ct-bg);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.workspace-app-header:not(.is-detached) {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.workspace-app-header.is-compact {
+  height: 34px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.workspace-app-header.is-compact-dock {
+  height: 34px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
+}
+
+.workspace-app-header:not(.is-detached)[data-dragging="true"],
+.workspace-app-header.is-compact[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.workspace-app-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.workspace-app-header.is-compact .workspace-app-header-left,
+.workspace-app-header.is-compact-dock .workspace-app-header-left {
+  gap: 6px;
+}
+
+.workspace-app-icon-tile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
+  color: var(--ct-fg);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.workspace-app-header-title {
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ct-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-app-header-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.workspace-app-header.is-compact .workspace-app-header-agent {
+  gap: 6px;
+}
+
+/* A narrow split pane truncates the agent name rather than dropping it. */
+.workspace-app-header.is-docked .workspace-app-header-agent {
+  flex: 0 1 auto;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.workspace-app-header-sep {
+  color: var(--ct-muted-fg);
+  opacity: 0.4;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.workspace-app-owner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-app-owner-btn > svg {
+  flex-shrink: 0;
+}
+
+.workspace-app-header-left .workspace-app-popover-anchor {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 180px;
+}
+
+.workspace-app-header.is-compact .workspace-app-header-left .workspace-app-popover-anchor {
+  max-width: 112px;
+}
+
+.workspace-app-header.is-compact .workspace-app-owner-btn {
+  height: 24px;
+}
+
+@container workspace-app-header (max-width: 379px) {
+  .workspace-app-header.is-compact .workspace-app-header-agent {
+    display: none;
+  }
+}
+
+@container workspace-app-header (max-width: 419px) {
+  .workspace-app-header:not(.is-compact):not(.is-detached):not(.is-docked) .workspace-app-header-agent {
+    display: none;
+  }
+}
+
+.workspace-app-owner-btn:hover:not(:disabled),
+.workspace-app-owner-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
+  color: var(--ct-fg);
+}
+
+.workspace-app-owner-btn:focus-visible,
+.workspace-app-ico-btn:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.workspace-app-owner-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-app-live-dot.is-bound {
+  background: var(--ct-green, #3fb950);
+}
+
+.workspace-app-header-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.workspace-app-ico-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-app-ico-btn.is-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.workspace-app-ico-btn:hover:not(:disabled),
+.workspace-app-ico-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
+  color: var(--ct-fg);
+}
+
+.workspace-app-ico-btn.is-active {
+  background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  color: var(--ct-fg);
+}
+
+.workspace-app-ico-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.workspace-app-sep-v {
+  width: 1px;
+  height: 14px;
+  background: color-mix(in srgb, var(--ct-fg) 9%, transparent);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.workspace-app-float-pill {
+  height: 34px;
+  padding: 0 6px 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ct-fg);
+  background: var(--ct-surface, var(--ct-bg));
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  white-space: nowrap;
+}
+
+.workspace-app-float-pill[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.workspace-app-pill-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-app-float-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+  z-index: 4;
+}
+
+.workspace-app-float-resize::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 10px;
+  height: 10px;
+  border-right: 2px solid var(--ct-muted-fg);
+  border-bottom: 2px solid var(--ct-muted-fg);
+  border-radius: 0 0 3px 0;
+  opacity: 0.45;
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+
+.workspace-app-float-resize:hover::after,
+.workspace-app-float-resize:focus-visible::after {
+  opacity: 0.9;
+  border-color: var(--ct-fg);
+}
+
+.workspace-app-notice {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  white-space: nowrap;
+}
+
+.workspace-app-notice.is-warn {
+  border-color: color-mix(in srgb, var(--ct-yellow, #d29922) 55%, var(--ct-border));
+}
+
+.workspace-app-action-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-red, #e5534b) 12%, var(--ct-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--ct-red, #e5534b) 40%, var(--ct-border));
+}
+
+.workspace-app-popover-anchor {
+  position: relative;
+  min-width: 0;
+}
+
+.workspace-app-header-right .workspace-app-popover-anchor {
+  flex-shrink: 0;
+}
+
+.workspace-app-popover {
+  min-width: 220px;
+  padding: 6px;
+  border-radius: calc(8px * var(--ct-roundness, 1));
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  color-scheme: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.workspace-app-popover-label {
+  font-size: 11px;
+  color: var(--ct-muted-fg);
+  padding: 2px 2px 0;
+}
+
+.workspace-app-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ct-fg);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-app-menu-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.workspace-app-menu-item-meta {
+  font-size: 11px;
+  color: var(--ct-muted-fg);
+}
+
+.workspace-app-menu-item:hover {
+  background: var(--ct-hover);
+}
+
+.workspace-app-menu-item.is-selected {
+  background: var(--ct-active);
+}
+
+.workspace-app-iframe-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--ct-bg);
+}
+
+.workspace-app-iframe-wrap.is-collapsed-hidden {
+  display: none;
+}
+
+.workspace-app-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--ct-bg);
+}
+
+.workspace-app-iframe.is-pointer-shielded,
+:root[data-surface-pointer-shield="true"] .workspace-app-iframe {
+  pointer-events: none;
+}
+
+.workspace-app-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 12%, transparent);
+  border-radius: calc(999px * var(--ct-roundness, 1));
+  background: transparent;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.workspace-app-ask-btn.is-compact {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.workspace-app-ask-btn:hover:not(:disabled):not([aria-pressed="true"]):not(.is-active) {
+  background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
+  color: var(--ct-fg);
+}
+
+.workspace-app-ask-btn[aria-pressed="true"],
+.workspace-app-ask-btn.is-active {
+  border-color: var(--ct-accent);
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  color: var(--ct-ask-pressed-fg, var(--ct-accent));
+}
+
+.workspace-app-ask-btn[aria-pressed="true"]:hover:not(:disabled),
+.workspace-app-ask-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
+}
+
+.workspace-app-ask-btn:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.workspace-app-ask-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.workspace-app-ask-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
+}
+
+/* Desktop app rows share the agent rows' geometry: the icon starts on the titles' left line, the state ends on
+   the glyph lane's right line, and on hover the state gives way to the row kebab in that same lane. */
+.scoped-app-row:not(.is-touch) {
+  position: relative;
+  margin: 0 0 1px;
+  border-radius: 8px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-row-main {
+  padding: 4px 6px 4px 12px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-running {
+  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.scoped-app-row:not(.is-touch) .scoped-app-row-menu {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  padding-right: 0;
+  transform: translateY(-50%);
+}
+.scoped-app-row:not(.is-touch):hover .scoped-app-running,
+.scoped-app-row:not(.is-touch).is-menu-open .scoped-app-running,
+.scoped-app-row:not(.is-touch):has(:focus-visible) .scoped-app-running {
+  opacity: 0;
+}
+.scoped-app-row:not(.is-touch).is-active:not(:hover):not(.is-menu-open) .scoped-app-row-menu {
+  opacity: 0;
+}
+
+/* A team's apps read as chips too: one wrapping line of capsules on the rows' text line; the running state is a
+   green dot inside the chip, and the menu stays on hover at the chip's end. */
+.scoped-apps-list:not([data-touch-mode="true"] *) {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 12px 8px 18px;
+}
+.scoped-apps-list:not([data-touch-mode="true"] *) > * { display: contents; }
+.scoped-app-row:not(.is-touch) {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 24px;
+  margin: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+}
+.scoped-app-row:not(.is-touch):hover,
+.scoped-app-row:not(.is-touch).is-menu-open { background: color-mix(in srgb, var(--ct-fg) 11%, transparent); }
+.scoped-app-row:not(.is-touch).is-active { background: color-mix(in srgb, var(--ct-accent) 16%, transparent); }
+.scoped-app-row:not(.is-touch) .scoped-app-row-main {
+  min-height: 24px;
+  gap: 6px;
+  padding: 2px 10px 2px 6px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { width: 14px; height: 14px; background: transparent; }
+.scoped-app-row:not(.is-touch) .scoped-app-title { flex: 0 1 auto; max-width: 140px; font-size: 12px; color: var(--ct-muted-fg); }
+.scoped-app-row:not(.is-touch):hover .scoped-app-title { color: var(--ct-fg); }
+.scoped-app-row:not(.is-touch) .scoped-app-running { margin-left: 0; font-size: 0; gap: 0; opacity: 1 !important; }
+.scoped-app-row:not(.is-touch) .scoped-app-row-menu { display: none; }
+.scoped-apps-list:not([data-touch-mode="true"] *) > * {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Drop targets inside a team card keep the card's breathing room: the hint is inset from the card edges with the
+   rows' rhythm, and a highlighted target is a soft inset wash that follows the card's corners, not a hard frame
+   pressed against them. */
+.sidebar-team-unit .workspace-apps-owner-drop-hint {
+  margin: 4px 8px 6px;
+  min-height: 30px;
+  border-radius: 9px;
+  border-color: color-mix(in srgb, var(--ct-accent) 35%, transparent);
+}
+.sidebar-team-unit [data-dnd-app-drop-target="true"] {
+  outline: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ct-accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 45%, transparent);
+}
+.sidebar-team-unit[data-dnd-app-drop-target="true"] {
+  outline: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ct-accent) 6%, var(--team-surface, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 45%, transparent);
+}
+/* The dragged app lifts as its full chip, never a truncated stub. */
+.app-card-drag-preview { max-width: none; white-space: nowrap; }
+
+/* One drop area per team: while an app is dragged, the whole team card is the target. Its header no longer lights
+   separately, the hint becomes a quiet line inside the card, and when the pointer is over any of the card's drop
+   zones the card itself takes one soft wash and ring that follow its corners. */
+.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) [data-dnd-app-drop-target="true"]:not(.sidebar-team-unit),
+.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) .scoped-apps-section.is-drop-over,
+.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) .workspace-apps-sidebar-list.is-drop-over {
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.sidebar-team-unit .workspace-apps-owner-drop-hint {
+  margin: 2px 8px 6px;
+  min-height: 26px;
+  border: 0;
+  color: color-mix(in srgb, var(--ct-muted-fg) 80%, transparent);
+  transition: color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) {
+  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), box-shadow var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-team-unit:has(.workspace-apps-owner-drop-hint):has([data-dnd-app-drop-target="true"], .is-drop-over),
+.sidebar-team-unit[data-dnd-app-drop-target="true"]:has(.workspace-apps-owner-drop-hint) {
+  background: color-mix(in srgb, var(--ct-accent) 7%, var(--team-surface, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 50%, transparent);
+}
+.sidebar-team-unit:has(.workspace-apps-owner-drop-hint):has([data-dnd-app-drop-target="true"], .is-drop-over) .workspace-apps-owner-drop-hint,
+.sidebar-team-unit[data-dnd-app-drop-target="true"] .workspace-apps-owner-drop-hint {
+  color: var(--ct-accent);
+}
+/* Same life for chips in an Apps list. */
+.scoped-app-row:not(.is-touch) .scoped-app-title { color: color-mix(in srgb, var(--ct-fg) 86%, var(--ct-bg)); }
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: color-mix(in srgb, var(--ct-fg) 72%, var(--ct-bg)); }
+.scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); }
+.scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-accent) 12%, transparent); }
+.scoped-app-row:not(.is-touch):hover { background: color-mix(in srgb, var(--ct-accent) 18%, transparent); }
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: var(--ct-accent); }
+.scoped-app-row:not(.is-touch) .scoped-app-title { color: var(--ct-fg); }
+.scoped-app-row:not(.is-touch), .scoped-app-row:not(.is-touch) .scoped-app-row-main { min-height: 22px; }
+.scoped-app-row:not(.is-touch) .scoped-app-title { font-size: 11px; }
+/* The refresh icon turns while the app reloads. */
+.workspace-app-ico-btn[data-busy="true"] svg { animation: ct-spin 0.8s linear infinite; }
+@keyframes ct-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .workspace-app-ico-btn[data-busy="true"] svg { animation: none; } }

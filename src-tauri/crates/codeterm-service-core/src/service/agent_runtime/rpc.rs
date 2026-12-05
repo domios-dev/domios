@@ -16,13 +16,16 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{broadcast, mpsc, oneshot, watch},
 };
+pub(super) mod admission;
 mod frame;
 pub(super) mod http;
+use admission::{admit, Admission, AdmissionInput};
 use frame::{read_frame, Inbound, INBOUND_FRAME_LIMIT};
 
 pub type Reply = Result<Value, RpcFailure>;
 type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
 type PendingResponse = oneshot::Receiver<Result<TurnReply, RuntimeFailure>>;
+type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 
 pub(super) struct TurnReply {
     pub result: Reply,
@@ -31,13 +34,13 @@ pub(super) struct TurnReply {
 
 pub(super) struct WriteWitness {
     boundary: AtomicU64,
-    completion: watch::Sender<Option<Result<(), RuntimeFailure>>>,
+    admission: watch::Sender<Admission>,
 }
 impl Default for WriteWitness {
     fn default() -> Self {
         Self {
             boundary: AtomicU64::new(0),
-            completion: watch::channel(None).0,
+            admission: watch::channel(Admission::Pending).0,
         }
     }
 }
@@ -46,27 +49,64 @@ impl WriteWitness {
         self.boundary.load(Ordering::Acquire).checked_sub(1)
     }
     pub(super) fn written(&self) -> bool {
-        matches!(&*self.completion.borrow(), Some(Ok(())))
+        matches!(&*self.admission.borrow(), Admission::Written)
+    }
+    /// The request left the host and awaits its first proof of admission.
+    pub(super) fn handed_off(&self) -> bool {
+        matches!(&*self.admission.borrow(), Admission::HandedOff)
+    }
+    pub(super) fn admission(&self) -> watch::Receiver<Admission> {
+        self.admission.subscribe()
     }
     fn begin(&self, sequence: u64) {
         self.boundary.store(sequence + 1, Ordering::Release);
     }
+    #[cfg(test)]
+    pub(super) fn hand_off_for_test(&self, sequence: u64) {
+        self.begin(sequence);
+        self.hand_off();
+    }
+    fn apply(&self, input: AdmissionInput) {
+        self.admission
+            .send_if_modified(|current| match admit(current, input) {
+                Some(next) => {
+                    *current = next;
+                    true
+                }
+                None => false,
+            });
+    }
+    fn hand_off(&self) {
+        self.apply(AdmissionInput::HandOff);
+    }
+    /// Exact own-session echo of this request's prompt: admission proof independent of the reply.
+    pub(super) fn own_echo(&self) {
+        self.apply(AdmissionInput::OwnEcho);
+    }
     fn finish(&self, result: Result<(), RuntimeFailure>) {
-        self.completion.send_if_modified(|current| {
-            if matches!(current, Some(Ok(()))) || current.is_some() && result.is_err() {
-                return false;
-            }
-            *current = Some(result);
-            true
+        self.apply(match result {
+            Ok(()) => AdmissionInput::Receipt,
+            Err(reason) => AdmissionInput::Failed(reason),
         });
     }
-    pub(super) async fn wait(&self) -> Result<(), RuntimeFailure> {
-        let mut completion = self.completion.subscribe();
-        loop {
-            if let Some(result) = completion.borrow_and_update().clone() {
-                return result;
+    /// Waits until the request left the pending state: handed off, written or failed.
+    pub(super) async fn wait_departed(&self) {
+        let mut admission = self.admission.subscribe();
+        while matches!(*admission.borrow_and_update(), Admission::Pending) {
+            if admission.changed().await.is_err() {
+                return;
             }
-            completion
+        }
+    }
+    pub(super) async fn wait(&self) -> Result<(), RuntimeFailure> {
+        let mut admission = self.admission.subscribe();
+        loop {
+            match admission.borrow_and_update().clone() {
+                Admission::Written => return Ok(()),
+                Admission::Failed(reason) => return Err(reason),
+                Admission::Pending | Admission::HandedOff => {}
+            }
+            admission
                 .changed()
                 .await
                 .map_err(|_| RuntimeFailure::PipeEof)?;
@@ -106,6 +146,12 @@ impl Write {
         Ok(())
     }
 
+    fn hand_off(&self) {
+        if let Some(witness) = &self.turn_write {
+            witness.hand_off();
+        }
+    }
+
     fn finish(self, result: Result<(), RuntimeFailure>) {
         if let Some(witness) = &self.turn_write {
             witness.finish(result.clone());
@@ -140,6 +186,7 @@ struct Inner {
     event_sequence: AtomicU64,
     initial_events: Mutex<Option<broadcast::Receiver<Ingress>>>,
     ended: watch::Sender<Option<RuntimeFailure>>,
+    admitted_turn: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -275,6 +322,7 @@ impl Client {
             events,
             initial_events: Mutex::new(Some(initial_events)),
             ended,
+            admitted_turn: AtomicBool::new(false),
         }));
         (client, messages)
     }
@@ -353,7 +401,7 @@ impl Client {
         call: &RpcCall,
         guard: Option<PrewriteGuard>,
     ) -> Result<Reply, RuntimeFailure> {
-        let (pending, received) = self.start_request(call, guard, None).await?;
+        let (pending, received) = self.start_request(call, guard).await?;
         let result = tokio::time::timeout(Duration::from_secs(30), received)
             .await
             .map_err(|_| RuntimeFailure::Deadline)?
@@ -362,20 +410,66 @@ impl Client {
         result.map(|reply| reply.result)
     }
 
+    pub(crate) async fn request_with_timeout(
+        &self,
+        call: &RpcCall,
+        timeout: Duration,
+    ) -> Result<Reply, RuntimeFailure> {
+        let (pending, received) = self.start_request(call, None).await?;
+        let result = tokio::time::timeout(timeout, received)
+            .await
+            .map_err(|_| RuntimeFailure::Deadline)?
+            .map_err(|_| RuntimeFailure::PipeEof)?;
+        drop(pending);
+        result.map(|reply| reply.result)
+    }
+
+    /// A launch is warm once one of its turn requests was admitted; until then the first prompt
+    /// may wait on the runtime's own first-session setup.
+    pub(super) fn warm(&self) -> bool {
+        self.0.admitted_turn.load(Ordering::Acquire)
+    }
+
     pub(super) async fn request_turn(
         &self,
         call: &RpcCall,
         guard: Option<PrewriteGuard>,
         anchor: Arc<WriteWitness>,
     ) -> Result<TurnReply, RuntimeFailure> {
-        let (pending, received) = match self.start_request(call, guard, Some(anchor.clone())).await
-        {
-            Ok(pending) => pending,
-            Err(reason) => {
-                anchor.finish(Err(reason.clone()));
-                return Err(reason);
+        // The anchor's admission bounds a turn request, not its write receipt.
+        let (pending, received, receipt) =
+            match self.enqueue_request(call, guard, Some(anchor.clone())) {
+                Ok(queued) => queued,
+                Err(reason) => {
+                    anchor.finish(Err(reason.clone()));
+                    return Err(reason);
+                }
+            };
+        let admitted = async {
+            tokio::select! {
+                result = anchor.wait() => result,
+                receipt = receipt => match receipt {
+                    Ok(_) => anchor.wait().await,
+                    // A closing writer dropped this request unsent.
+                    Err(_) => {
+                        let reason = self.0.state.lock().closed.clone().unwrap_or(RuntimeFailure::PipeEof);
+                        anchor.finish(Err(reason));
+                        anchor.wait().await
+                    }
+                },
             }
         };
+        let bound = admission::admission_bound(self.warm());
+        match tokio::time::timeout(bound, admitted).await {
+            Ok(Ok(())) => self.0.admitted_turn.store(true, Ordering::Release),
+            Ok(Err(reason)) => return Err(reason),
+            Err(_) => {
+                anchor.finish(Err(RuntimeFailure::Deadline));
+                if !anchor.written() {
+                    return Err(RuntimeFailure::Deadline);
+                }
+            }
+        }
         let result = received.await.map_err(|_| RuntimeFailure::PipeEof)?;
         drop(pending);
         result
@@ -385,8 +479,18 @@ impl Client {
         &self,
         call: &RpcCall,
         guard: Option<PrewriteGuard>,
-        turn_write: Option<Arc<WriteWitness>>,
     ) -> Result<(PendingRequest, PendingResponse), RuntimeFailure> {
+        let (pending, received, receipt) = self.enqueue_request(call, guard, None)?;
+        self.await_receipt(receipt).await?;
+        Ok((pending, received))
+    }
+
+    fn enqueue_request(
+        &self,
+        call: &RpcCall,
+        guard: Option<PrewriteGuard>,
+        turn_write: Option<Arc<WriteWitness>>,
+    ) -> Result<(PendingRequest, PendingResponse, WriteReceipt), RuntimeFailure> {
         let id = RpcId::Number(self.0.next_id.fetch_add(1, Ordering::Relaxed));
         let (reply, received) = oneshot::channel();
         {
@@ -400,13 +504,12 @@ impl Client {
             client: self.clone(),
             id: id.clone(),
         };
-        self.queue_with_anchor(
+        let receipt = self.enqueue(
             json!({"id":id,"method":call.method,"params":call.params}),
             guard,
             turn_write,
-        )
-        .await?;
-        Ok((pending, received))
+        )?;
+        Ok((pending, received, receipt))
     }
 
     pub async fn notify(&self, call: &RpcCall) -> Result<(), RuntimeFailure> {
@@ -436,14 +539,16 @@ impl Client {
         frame: Value,
         guard: Option<PrewriteGuard>,
     ) -> Result<(), RuntimeFailure> {
-        self.queue_with_anchor(frame, guard, None).await
+        let receipt = self.enqueue(frame, guard, None)?;
+        self.await_receipt(receipt).await
     }
-    async fn queue_with_anchor(
+
+    fn enqueue(
         &self,
         mut frame: Value,
         guard: Option<PrewriteGuard>,
         turn_write: Option<Arc<WriteWitness>>,
-    ) -> Result<(), RuntimeFailure> {
+    ) -> Result<WriteReceipt, RuntimeFailure> {
         if let Some(reason) = self.0.state.lock().closed.clone() {
             return Err(reason);
         }
@@ -467,6 +572,10 @@ impl Client {
                 stream: "stdin".into(),
                 reason: error.to_string(),
             })?;
+        Ok(receipt)
+    }
+
+    async fn await_receipt(&self, receipt: WriteReceipt) -> Result<(), RuntimeFailure> {
         tokio::time::timeout(Duration::from_secs(15), receipt)
             .await
             .map_err(|_| RuntimeFailure::Deadline)?

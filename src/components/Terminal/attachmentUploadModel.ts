@@ -21,7 +21,7 @@ export function classifyUploadFailure(error: unknown): UploadFailure {
     } catch { message = "The attachment could not be uploaded."; }
   }
   const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
-  const interrupted = error instanceof TypeError || (error instanceof Error && ["AbortError", "NotReadableError"].includes(error.name));
+  const interrupted = error instanceof TypeError || (error instanceof Error && ["AbortError", "NotReadableError", "TimeoutError"].includes(error.name));
   const multipart = status === 400 && /multipart\/form-data/i.test(raw);
   return { message, status: typeof status === "number" ? status : undefined, retryable: interrupted || multipart || status === 408 || status === 429 || (typeof status === "number" && status >= 500) };
 }
@@ -44,6 +44,19 @@ export function uploadCardPresence(hovered: boolean): UploadCardPresence {
   return hovered ? "hover" : "announce";
 }
 
+/** A minute plus the time the file needs on a 64 KB/s uplink. */
+export function uploadTimeLimitMs(bytes: number): number {
+  return 60_000 + Math.ceil(bytes / 64);
+}
+
+// A promised file (iOS) or a stalled request may never settle; the capsule must still end.
+function bounded<T>(task: Promise<T>, limitMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Object.assign(new Error("Upload timed out"), { name: "TimeoutError" })), limitMs);
+    task.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 export function createAttachmentUploads(dependencies: {
   store: (blob: Blob, name: string) => Promise<string>;
   attach: (paths: string[], upload: AttachmentUpload) => unknown;
@@ -59,7 +72,7 @@ export function createAttachmentUploads(dependencies: {
   async function run(upload: AttachmentUpload, attach = true) {
     try {
       if (upload.blob.size > MAX_TEMP_FILE_DECODED_BYTES) throw Object.assign(new Error("Attachment exceeds the upload size limit"), { status: 413 });
-      const path = await dependencies.store(upload.blob, upload.name);
+      const path = await bounded(dependencies.store(upload.blob, upload.name), uploadTimeLimitMs(upload.blob.size));
       if ((!active && !detached.has(upload.id)) || !uploads.some((item) => item.id === upload.id)) return;
       if (!path.trim()) throw new Error("Upload returned no attachment path");
       if (attach && !detached.has(upload.id)) await dependencies.attach([path], upload);

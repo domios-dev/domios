@@ -9,6 +9,7 @@ use crate::agent::registry::AgentRegistry;
 
 pub fn start(_codeterm_dir: PathBuf, agent_registry: Arc<AgentRegistry>) {
     install_bridge_rules_for_all(&agent_registry);
+    crate::service::skill_mirror::mirror_skills_for_registry(&agent_registry);
 }
 
 /// Install the complete CodeTerm host rule on every registered provider.

@@ -1,0 +1,7 @@
+{
+  "name": "Analog Unison Saw",
+  "engine": "subtractive",
+  "tags": ["analog", "lead", "unison"],
+  "notes": "Seven gently detuned saw voices with wide stereo spread.",
+  "params": { "amp.gain": -9, "voices": 8, "osc1.wave": "saw", "osc1.level": 0.85, "unison.voices": 7, "unison.detune": 18, "unison.spread": 0.8, "drift": 0.12, "filter.type": "lowpass", "filter.cutoff": 7200, "filter.q": 0.8 }
+}

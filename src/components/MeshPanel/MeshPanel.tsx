@@ -10,6 +10,7 @@ import { MeshCanvas, type CanvasCloud, type RecentPush } from "./MeshCanvas";
 import { useCloudMachines } from "./useCloudMachines";
 import { cloudHoursPurchasedEvent } from "../../lib/cloudMachines/analytics";
 import { useCloudMachinesEnabled } from "../../lib/cloudMachines/availability";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import { cloudCreateDecision, type CloudFailurePresentation } from "../../lib/cloudMachines/stateModel";
 import type { TopUpMode } from "../../lib/cloudMachines/topUpModel";
 import type { CloudReceipt } from "../../lib/cloudMachines/types";
@@ -66,19 +67,27 @@ interface Props {
 export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: Props) {
   const touchUi = useTouchOptimizedUi();
   const account = useMeshAccount();
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
   const cloudEnabled = useCloudMachinesEnabled();
   const accountPlan = useAccountPlan(account.presence === "signed_in" ? (account.uid ?? null) : null);
   const connecting = useMeshConnections(config.mesh.enabled);
   const goOnline = useCallback(async () => {
     await invoke("mesh_set_enabled", { enabled: true });
   }, []);
-  const [activeTab, setActiveTab] = useState<MeshTab>(tabRequest?.tab ?? "inventory");
-  const [slotOpen, setSlotOpen] = useState(Boolean(tabRequest?.newMachine));
+  const [activeTab, setActiveTab] = useState<MeshTab>(
+    tabRequest?.newMachine && !cloudUiEnabled ? "network" : (tabRequest?.tab ?? "inventory"),
+  );
+  const [slotOpen, setSlotOpen] = useState(Boolean(tabRequest?.newMachine && cloudUiEnabled));
   useLayoutEffect(() => {
     if (!tabRequest) return;
+    if (tabRequest.newMachine && !cloudUiEnabled) {
+      setActiveTab("network");
+      setSlotOpen(false);
+      return;
+    }
     setActiveTab(tabRequest.tab);
     if (tabRequest.newMachine) setSlotOpen(true);
-  }, [tabRequest]);
+  }, [tabRequest, cloudUiEnabled]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [registryRefreshKey, setRegistryRefreshKey] = useState(0);
   const data = useMeshData(refreshKey);
@@ -100,8 +109,12 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
   const unavailable = !meshOff && meshDataUnavailable(data);
   const graphReady = data.loaded;
   const inventoryShown = activeTab === "inventory" && !meshOff && graphReady;
-  const canvasAccount = useCanvasAccount(data.peers, triggerRefresh, registryRefreshKey, account, inventoryShown);
-  const canvasPeers = useMemo(() => accountCanvasPeers(canvasAccount.canvas, data.peers), [canvasAccount.canvas, data.peers]);
+  const visiblePeers = useMemo(
+    () => (cloudUiEnabled ? data.peers : data.peers.filter((peer) => !peer.isCloud)),
+    [cloudUiEnabled, data.peers],
+  );
+  const canvasAccount = useCanvasAccount(visiblePeers, triggerRefresh, registryRefreshKey, account, inventoryShown);
+  const canvasPeers = useMemo(() => accountCanvasPeers(canvasAccount.canvas, visiblePeers), [canvasAccount.canvas, visiblePeers]);
 
   useEffect(() => {
     let unlistenHealth: (() => void) | null = null;
@@ -190,14 +203,19 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     wakeTarget?: { machineId: string; peerId: string; machineName: string };
     creating?: boolean;
   } | null>(null);
+  useEffect(() => {
+    if (cloudUiEnabled) return;
+    setSlotOpen(false);
+    setDrawerState((current) => (current?.kind === "cloud" ? null : current));
+  }, [cloudUiEnabled]);
   const cloud = useCloudMachines(
-    account.presence === "signed_in" && (inventoryShown || drawerState?.kind === "cloud"),
+    cloudUiEnabled && account.presence === "signed_in" && (inventoryShown || drawerState?.kind === "cloud"),
     cloudEnabled,
     refreshAll,
   );
   const machineCounts = useMemo(() => {
     const base = accountCanvasMachineCounts(canvasAccount.canvas, canvasPeers);
-    if (cloud.machines.length === 0) return base;
+    if (!cloudUiEnabled || cloud.machines.length === 0) return base;
     const { activeCloud, nonCloudPeers, accountNodes } = deduplicateMeshInputs(
       canvasPeers,
       canvasAccount.canvas,
@@ -212,7 +230,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
       total: countProjectedMeshMachines(canvasPeers, canvasAccount.canvas, cloud.machines),
       connected: 1 + connectedPeers + connectedCloud + connectedNodes,
     };
-  }, [canvasAccount.canvas, canvasPeers, cloud.machines]);
+  }, [canvasAccount.canvas, canvasPeers, cloud.machines, cloudUiEnabled]);
   const isFreePlan = accountPlan.plan !== null && !accountPlan.plan.fullAccess && accountPlan.plan.plan === "free";
 
   useEffect(() => {
@@ -286,6 +304,30 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
 
   const canvasCloud = useMemo<CanvasCloud | undefined>(() => {
     if (account.presence !== "signed_in") return undefined;
+    if (!cloudUiEnabled) {
+      return {
+        machines: [],
+        usage: null,
+        isFree: isFreePlan,
+        slotOpen: false,
+        pendingCreate: null,
+        selectedMachineId: null,
+        busyMachineId: null,
+        onOpenSlot: () => {
+          setSlotOpen(false);
+          setActiveTab("network");
+        },
+        onCloseSlot: () => setSlotOpen(false),
+        onCreateCloud: undefined,
+        onPairComputer: () => {
+          setSlotOpen(false);
+          setActiveTab("network");
+        },
+        onSelectMachine: () => {},
+        onTopUpMachine: undefined,
+        onFailureAction: () => {},
+      };
+    }
     return {
       machines: cloud.machines,
       usage: cloud.usage,
@@ -312,7 +354,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
       onWakeMachine: cloud.wake,
       onFailureAction: handleCloudFailureAction,
     };
-  }, [account.presence, cloud, cloudEnabled, isFreePlan, slotOpen, drawerState, handleCreateCloud, handleCloudFailureAction]);
+  }, [account.presence, cloud, cloudEnabled, cloudUiEnabled, isFreePlan, slotOpen, drawerState, handleCreateCloud, handleCloudFailureAction]);
 
   const cloudDrawerControls = useMemo(() => ({
     machines: cloud.machines,
@@ -472,7 +514,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
               touch={touchUi}
               onRefresh={() => {
                 refreshAll();
-                void cloud.refreshAll();
+                if (cloudUiEnabled) void cloud.refreshAll();
               }}
               webCard={webCard}
               webStatus={deriveWebUiView(serve?.snapshot, serveLoading).label}
@@ -510,7 +552,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
           onClose={closeDrawer}
           onActionDone={() => setRefreshKey((k) => k + 1)}
           onAnnouncement={setMeshAnnouncement}
-          cloudDrawer={cloudDrawerControls}
+          cloudDrawer={cloudUiEnabled ? cloudDrawerControls : undefined}
         />
         {cloudEnabled && topUpDialog && (
           <CloudTopUpDialog

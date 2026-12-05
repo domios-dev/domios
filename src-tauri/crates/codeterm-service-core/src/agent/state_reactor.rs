@@ -663,8 +663,8 @@ fn line_has_option_number(line: &str, value: &str) -> bool {
 }
 
 fn line_has_option(line: &str, option: &crate::multiplexer::types::PromptOption) -> bool {
-    line_has_option_number(line, &option.value)
-        || line.trim_start().starts_with(option.label.trim())
+    let line = line.trim_start().trim_start_matches('✔').trim_start();
+    line_has_option_number(line, &option.value) || line.starts_with(option.label.trim())
 }
 
 fn execute_action(svc: &ServiceState, tab_id: &str, action: TabStateAction) {

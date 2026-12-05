@@ -1,0 +1,21 @@
+{
+  "name": "Closed hat",
+  "engine": "subtractive",
+  "tags": ["drum", "hat", "closed-hat", "default"],
+  "notes": "Tight highpassed metallic noise hi-hat with crisp short decay.",
+  "params": {
+    "amp.gain": -2,
+    "amp.env": { "a": 0.0005, "d": 0.05, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "osc1.level": 0,
+    "osc2.level": 0,
+    "sub.level": 0,
+    "noise.level": 1.0,
+    "noise.color": "white",
+    "noise.band": { "lo": 5800, "hi": 16000 },
+    "noise.env": { "a": 0.0005, "d": 0.048, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "filter.type": "highpass",
+    "filter.cutoff": 6500,
+    "filter.q": 1.6
+  }
+}

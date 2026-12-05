@@ -196,14 +196,21 @@ pub(super) fn settings_schema() -> Vec<SettingField> {
     ]
 }
 
+fn config_dir() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|home| home.join(".claude"))
+}
+
+pub(super) fn skill_mirror_dir() -> Option<std::path::PathBuf> {
+    config_dir().map(|dir| dir.join("skills"))
+}
+
 pub(super) fn install_bridge_rule(payload: &str) -> Result<(), String> {
     if !crate::global_writes::machine_global_write_allowed() {
         log::info!("[agent-claude] skipped global rule write for non-owner instance");
         return Ok(());
     }
-    let rules_dir = dirs::home_dir()
+    let rules_dir = config_dir()
         .ok_or_else(|| "no home directory".to_string())?
-        .join(".claude")
         .join("rules");
     install_bridge_rule_at(&rules_dir, payload)
 }
@@ -286,9 +293,8 @@ pub(super) fn uninstall_bridge_rule() -> Result<(), String> {
         log::info!("[agent-claude] skipped global rule removal for non-owner instance");
         return Ok(());
     }
-    let path = dirs::home_dir()
+    let path = config_dir()
         .ok_or_else(|| "no home directory".to_string())?
-        .join(".claude")
         .join("rules")
         .join("codeterm.md");
     let removable = std::fs::read_to_string(&path).is_ok_and(|content| {

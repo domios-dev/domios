@@ -1,4 +1,7 @@
-use super::{AgentRestartError, RestartAttemptError, RestartMode, RestartOptions, RestartOutcome};
+use super::{
+    AgentRestartError, RestartAttemptError, RestartMode, RestartOptions, RestartOutcome,
+    RestartReturn,
+};
 use crate::prelude::*;
 use crate::service::ServiceContext;
 
@@ -29,7 +32,13 @@ impl RestartOptionsExt for ServiceContext {
             handoff_history,
             fresh,
             retry_refused_start,
+            return_on_admission,
         } = options;
+        let returns = if return_on_admission {
+            RestartReturn::Admission
+        } else {
+            RestartReturn::Readiness
+        };
         let (resolved, current_provider, backing) = {
             let mux = self.mux.read();
             let resolved = mux
@@ -77,6 +86,7 @@ impl RestartOptionsExt for ServiceContext {
                 None,
                 RestartMode::Standard,
                 Some(account),
+                RestartReturn::Readiness,
             );
         }
         if let Some(source) = current_provider.as_deref() {
@@ -113,7 +123,15 @@ impl RestartOptionsExt for ServiceContext {
                 .into());
             }
             let snap = self.fresh_restart_snapshot(tab_id, force)?;
-            return self.restart_live_agent(snap, force, grace_secs, None, RestartMode::Fresh);
+            return self.restart_live_agent_with_account(
+                snap,
+                force,
+                grace_secs,
+                None,
+                RestartMode::Fresh,
+                None,
+                returns,
+            );
         }
         if handoff_history && target_provider.is_none() {
             return Err(AgentRestartError::BadRequest(
@@ -137,12 +155,14 @@ impl RestartOptionsExt for ServiceContext {
             if current_provider != target_provider {
                 let mut snap = self.snapshot_tab_for_restart(tab_id)?;
                 self.prepare_provider_change(&mut snap, target_provider, handoff_history)?;
-                return self.restart_live_agent(
+                return self.restart_live_agent_with_account(
                     snap,
                     force,
                     grace_secs,
                     None,
                     RestartMode::Standard,
+                    None,
+                    returns,
                 );
             }
         }
@@ -150,15 +170,39 @@ impl RestartOptionsExt for ServiceContext {
             return outcome;
         }
         if let Some(snap) = self.failed_launch_restart_snapshot(tab_id)? {
-            return self.restart_live_agent(snap, force, grace_secs, None, RestartMode::SkipExit);
+            return self.restart_live_agent_with_account(
+                snap,
+                force,
+                grace_secs,
+                None,
+                RestartMode::SkipExit,
+                None,
+                returns,
+            );
         }
         if let Some(snap) = self.unverified_launch_shell_snapshot(tab_id)? {
-            return self.restart_live_agent(snap, force, grace_secs, None, RestartMode::SkipExit);
+            return self.restart_live_agent_with_account(
+                snap,
+                force,
+                grace_secs,
+                None,
+                RestartMode::SkipExit,
+                None,
+                returns,
+            );
         }
         if let Some(exited_tab_id) = self.absent_restart_target(tab_id)? {
             return self.recover_exited_provider(&exited_tab_id, force, false);
         }
         let snap = self.snapshot_tab_for_restart(tab_id)?;
-        self.restart_live_agent(snap, force, grace_secs, None, RestartMode::Standard)
+        self.restart_live_agent_with_account(
+            snap,
+            force,
+            grace_secs,
+            None,
+            RestartMode::Standard,
+            None,
+            returns,
+        )
     }
 }

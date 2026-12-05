@@ -127,6 +127,7 @@ pub(crate) async fn load(
     session: &Arc<Session>,
     process: &Arc<Process>,
     operation: RuntimeOperation,
+    exact: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let result = run(svc, provider, session, process, operation.clone()).await;
     let RuntimeOperation::ResumeThread {
@@ -137,7 +138,7 @@ pub(crate) async fn load(
     else {
         return result;
     };
-    if !matches!(result, Err(RuntimeFailure::ConversationMissing)) {
+    if exact || !matches!(result, Err(RuntimeFailure::ConversationMissing)) {
         return result.map_err(|reason| super::super::restore::refusal(svc, session, None, reason));
     }
     validate_binding(svc, session)?;

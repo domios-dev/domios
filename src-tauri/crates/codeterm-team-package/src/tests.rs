@@ -515,11 +515,13 @@ fn authored_builtin_packages_are_indexed_and_valid() {
         [
             "default",
             "design-studio",
+            "hardware-lab",
             "marketing-studio",
             "video-studio"
         ]
     );
     for (folder, package) in [
+        ("hardware-lab", "dev.domios/hardware-lab"),
         ("video-studio", "dev.domios/video-studio"),
         ("design-studio", "dev.domios/design-studio"),
         ("marketing-studio", "dev.domios/marketing-studio"),

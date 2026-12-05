@@ -623,6 +623,7 @@ fn disk_transcript_survives_restart_without_replay_and_with_resume_refusal() {
                 instructions: String::new(),
                 settings: Default::default(),
             },
+            false,
         ));
         if refuse_resume {
             let failure = result.unwrap_err();
@@ -799,4 +800,42 @@ fn archived_session_that_never_settled_a_turn_reads_from_its_session_log() {
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].content, "opaque logged");
+}
+
+#[test]
+fn stored_runtime_history_populates_envelope_segments_for_routed_user_frames() {
+    use codeterm_wire::envelope::MessageSegment;
+    let (fixture, cwd, _provider, tab_id) = fixture(true);
+    let routed = serde_json::json!({
+        "session": "own-thread",
+        "messages": [
+            {
+                "id": "u-tab",
+                "type": "user",
+                "content": "<domios from=\"tab\" label=\"Main\" tab=\"46137477\">opaque routed body</domios>"
+            },
+            {
+                "id": "u-cli",
+                "type": "user",
+                "content": "<domios from=\"cli\">opaque cli body</domios>"
+            }
+        ]
+    });
+    std::fs::write(cwd.path().join("own-thread.runtime"), format!("{routed}\n")).unwrap();
+
+    let started = super::super::runtime_stored::start(&fixture.service, &tab_id, "sub-1")
+        .unwrap()
+        .expect("stored snapshot");
+    let rows = started.messages.expect("messages");
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].segments_version.is_some());
+    assert!(matches!(
+        rows[0].segments.as_deref(),
+        Some([MessageSegment::Frame { from, body, .. }]) if from == "tab" && body == "opaque routed body"
+    ));
+    assert!(rows[1].segments_version.is_some());
+    assert!(matches!(
+        rows[1].segments.as_deref(),
+        Some([MessageSegment::UnknownFrame { attrs, body, .. }]) if attrs.get("from").map(String::as_str) == Some("cli") && body == "opaque cli body"
+    ));
 }

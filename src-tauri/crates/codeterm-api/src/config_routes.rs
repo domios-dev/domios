@@ -185,12 +185,17 @@ pub async fn patch_config_api(
     headers: HeaderMap,
     Json(body): Json<PatchConfigBody>,
 ) -> Response {
-    if body
-        .key
-        .iter()
-        .chain(body.partial.keys())
-        .any(|key| key.split('.').next() == Some("chat_wallpaper"))
-    {
+    if body.key.iter().chain(body.partial.keys()).any(|key| {
+        if key == "chat_wallpaper" {
+            return body.partial.get("chat_wallpaper").is_none_or(|wallpaper| {
+                serde_json::to_value(&state.config.lock().chat_wallpaper)
+                    .ok()
+                    .as_ref()
+                    != Some(wallpaper)
+            });
+        }
+        key.starts_with("chat_wallpaper.")
+    }) {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -199,6 +204,40 @@ pub async fn patch_config_api(
                     "message": "Use PUT /api/chat-wallpaper to change the chat wallpaper.",
                     "method": "PUT",
                     "path": "/api/chat-wallpaper",
+                }
+            })),
+        )
+            .into_response();
+    }
+    if body.key.as_deref() == Some("apps.root") {
+        return crate::workspace_app_routes::root::handle_config_apps_root_patch(
+            &state,
+            origin,
+            headers,
+            body.value.as_ref(),
+        )
+        .await
+        .into_response();
+    }
+    if body.key.iter().chain(body.partial.keys()).any(|key| {
+        if key == "apps" {
+            return body.partial.get("apps").is_none_or(|apps| {
+                serde_json::to_value(&state.config.lock().apps)
+                    .ok()
+                    .as_ref()
+                    != Some(apps)
+            });
+        }
+        key.starts_with("apps.")
+    }) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": {
+                    "code": "apps_root_route_required",
+                    "message": "Use POST /api/apps/root, `domios app root set <path>`, or `domios config set apps.root <path>` to change the apps folder.",
+                    "method": "POST",
+                    "path": "/api/apps/root",
                 }
             })),
         )
@@ -386,6 +425,7 @@ async fn apply_config_patch(
     // Detect rename so can sync mesh state + push the new name to peers. Mirror of the same logic in the Tauri update_config command.
     let prev_name = state.config.lock().mesh.instance_name.clone();
     let prev_mesh_enabled = state.config.lock().mesh.enabled;
+    let prev_telegram_enabled = cfg.integrations.telegram_enabled;
     let neighbors_changed = cfg.neighbors.enabled != new_cfg.neighbors.enabled;
     let new_name = new_cfg.mesh.instance_name.clone();
     let new_mesh_enabled = new_cfg.mesh.enabled;
@@ -427,6 +467,16 @@ async fn apply_config_patch(
     }
 
     if serde_json::to_value(&cfg.plugins).ok() != serde_json::to_value(&new_cfg.plugins).ok() {
+        let disabled_plugins =
+            codeterm_service_core::plugin::disabled_plugin_ids(&cfg.plugins, &new_cfg.plugins);
+        if !disabled_plugins.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for id in disabled_plugins {
+                    codeterm_service_core::plugin::close_plugin_execs(&id);
+                }
+            })
+            .await;
+        }
         if let Err(error) =
             codeterm_commands::update::discovery::plugins_changed(state.svc.ui.clone()).await
         {
@@ -446,6 +496,12 @@ async fn apply_config_patch(
     );
     if neighbors_changed {
         state.svc.neighbors_config_changed();
+    }
+
+    if !prev_telegram_enabled && new_cfg.integrations.telegram_enabled {
+        codeterm_service_core::startup::spawn_telegram_bridge(state.svc.clone());
+    } else if prev_telegram_enabled && !new_cfg.integrations.telegram_enabled {
+        codeterm_service_core::startup::spawn_stop_telegram_bridge(state.svc.clone());
     }
 
     if mesh_toggled {

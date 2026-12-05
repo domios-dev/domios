@@ -93,6 +93,8 @@ impl MultiplexerState {
             chat_view: false,
             pending_prompt: None,
             pending_prompt_kind: None,
+            pending_prompt_text_entry: false,
+            pending_prompt_link: None,
             agent_state: None,
             turn_resume: None,
             auto_approve: false,
@@ -102,6 +104,7 @@ impl MultiplexerState {
             connected_services: vec![],
             agent_set_at: None,
             exit_suspected_at: None,
+            lost_turn: None,
             agent_booting: false,
             hidden: false,
             audience: Default::default(),
@@ -349,6 +352,32 @@ impl MultiplexerState {
         }
         tab.description = description;
         tab.description_origin = super::super::types::TabDescriptionOrigin::Task;
+        Ok(true)
+    }
+
+    // Precedence: explicit (`User`, or legacy `Default` with text) > task-derived (`Task`) > provider `SessionTitle` (`Session`).
+    pub fn set_session_tab_description(
+        &mut self,
+        tab_id: &str,
+        description: String,
+    ) -> Result<bool, String> {
+        self.refuse_locked_tab(tab_id)?;
+        let tab = self
+            .tabs
+            .get_mut(tab_id)
+            .ok_or_else(|| format!("Tab not found: {}", tab_id))?;
+        let blocked = matches!(
+            tab.description_origin,
+            super::super::types::TabDescriptionOrigin::User
+                | super::super::types::TabDescriptionOrigin::Task
+        ) || (tab.description_origin
+            == super::super::types::TabDescriptionOrigin::Default
+            && tab.description.is_some());
+        if blocked || tab.description.as_deref() == Some(description.as_str()) {
+            return Ok(false);
+        }
+        tab.description = Some(description);
+        tab.description_origin = super::super::types::TabDescriptionOrigin::Session;
         Ok(true)
     }
 

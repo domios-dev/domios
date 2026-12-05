@@ -20,7 +20,12 @@ pub mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_exit::clear_agent_identity_for_lifecycle_exit;
 
-pub const MAX_TAB_DESCRIPTION_CHARS: usize = 200;
+mod description;
+pub(crate) use description::normalize_optional_tab_description;
+pub use description::{
+    normalize_tab_description, sanitize_auto_tab_description, task_tab_description,
+    MAX_TAB_DESCRIPTION_CHARS,
+};
 pub const MAX_TAB_TITLE_CHARS: usize = 64;
 pub const TAB_TITLE_ERROR: &str =
     "tab title must be one word of at most 64 characters with no whitespace or control characters; put descriptive text in description";
@@ -47,16 +52,6 @@ pub fn validate_tab_title(title: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) fn normalize_optional_tab_description(
-    value: Option<String>,
-) -> Result<Option<String>, String> {
-    value
-        .as_deref()
-        .map(normalize_tab_description)
-        .transpose()
-        .map(Option::flatten)
-}
-
 /// Prefix on every self-termination refusal so transports can classify it.
 pub const SELF_CLOSE_REFUSAL_PREFIX: &str = "self-termination refused";
 pub(crate) const UNATTRIBUTED_CLOSE_REFUSAL_PREFIX: &str = "tab close refused";
@@ -66,6 +61,7 @@ mod remote_close;
 pub use remote_close::REMOTE_TAB_CLOSE_REFUSAL_PREFIX;
 mod rename_guard;
 mod respond_screen;
+mod respond_text;
 mod scrollback;
 mod task_personality;
 
@@ -82,52 +78,6 @@ pub(crate) fn is_coordinator(
     codeterm_types::agent::role_kind::anchors_team(role, role_profile)
         || is_plan_owner
         || is_bound_planner
-}
-
-pub fn normalize_tab_description(value: &str) -> Result<Option<String>, String> {
-    // Surrounding whitespace, tabs included, is trimmed rather than refused.
-    let trimmed = value.trim();
-    if trimmed
-        .chars()
-        .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
-    {
-        return Err("description must be one line without control characters".into());
-    }
-    if trimmed.chars().count() > MAX_TAB_DESCRIPTION_CHARS {
-        return Err(format!(
-            "description must be {} characters or fewer",
-            MAX_TAB_DESCRIPTION_CHARS
-        ));
-    }
-    if trimmed.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(trimmed.to_string()))
-    }
-}
-
-const SIDEBAR_DESCRIPTION_CHARS: usize = 60;
-
-pub fn task_tab_description(task_name: &str, override_text: Option<&str>) -> String {
-    if let Some(override_text) = override_text.map(str::trim).filter(|text| !text.is_empty()) {
-        return override_text.to_string();
-    }
-
-    let normalized = task_name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chars = normalized.chars().collect::<Vec<_>>();
-    if chars.len() <= SIDEBAR_DESCRIPTION_CHARS {
-        return normalized;
-    }
-
-    let prefix = chars[..SIDEBAR_DESCRIPTION_CHARS]
-        .iter()
-        .collect::<String>();
-    prefix
-        .rsplit_once(' ')
-        .map(|(before, _)| before.trim_end())
-        .filter(|before| !before.is_empty())
-        .unwrap_or(&prefix)
-        .to_string()
 }
 
 fn epoch_ms() -> u64 {
@@ -213,7 +163,7 @@ impl ServiceContext {
         super::task_files::release_tab(self, tab_id);
         self.cancel_agent_startup_supervision(tab_id);
         let pad_result = if cleanup != TabCloseCleanup::KeepPad {
-            self.revoke_agent_pad(tab_id)
+            self.retire_agent_pad(tab_id)
         } else {
             Ok(())
         };
@@ -224,6 +174,7 @@ impl ServiceContext {
             self.settle_lanes_held_by_closed_tab(tab_id);
         }
         self.prompt_detector.lock().remove_tab(tab_id);
+        crate::service::prompt_answer::forget_tab(tab_id);
         self.forget_permission_auto_confirm(tab_id);
         self.forget_directory_trust(tab_id);
         crate::service::folder_trust_carryover::forget_tab(tab_id);
@@ -463,13 +414,6 @@ impl ServiceContext {
             self.mux.write().abort_tab_close(&reservation);
             return Err(error);
         }
-        if provider_id.is_some() {
-            self.observe_tab_state(
-                &canonical_tab_id,
-                super::supporter_tab_state::ObservationTrigger::TabExit,
-                "tab_close",
-            );
-        }
         let (close_result, history_batch, utility_shells) = {
             let mut mux = self.mux.write();
             if let Err(error) = validate_commit(&mut mux, &canonical_tab_id) {
@@ -528,6 +472,7 @@ impl ServiceContext {
         self.retire_public_send_launch(&canonical_tab_id);
         self.reap_orphaned_startup_teams();
         self.retire_closed_tab_notifications(&canonical_tab_id);
+        self.remove_prompt_suggestion(&canonical_tab_id);
         self.release_bridge_threads(&canonical_tab_id);
         session_persist::persist_session_after_close(self);
         self.emit_state_changed(MuxEmitCause::TabLifecycle);
@@ -1065,13 +1010,12 @@ impl ServiceContext {
                 return Ok(outcome);
             }
         };
-        let pty = self.pty.clone();
-        std::thread::spawn(move || {
-            for step in steps {
-                let _ = pty.lock().write(&pty_id, &step);
-            }
-        });
-
+        let fence = self.prompt_answer_fence(tab_id, &tab, &pty_id);
+        if self.write_claimed_prompt_answer(tab_id, fence, steps)
+            != crate::service::prompt_answer::ClaimVerdict::Granted
+        {
+            return Ok(RespondPromptOutcome::StalePrompt);
+        }
         self.mark_prompt_responded(tab_id, option_index, response_identity.as_ref());
         self.emit_state_changed(MuxEmitCause::Prompt);
         Ok(RespondPromptOutcome::Sent)
@@ -1187,6 +1131,9 @@ mod launch_artifact_close_tests;
 
 #[cfg(test)]
 mod tab_title_tests;
+
+#[cfg(test)]
+mod failed_relaunch_tests;
 
 #[path = "tab/runtime_prompt.rs"]
 mod runtime_prompt;

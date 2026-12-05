@@ -191,7 +191,6 @@ impl ServiceContext {
         let general_exit = ga_snapshot
             .as_ref()
             .is_some_and(crate::service::general_agent::is_general_agent);
-        let captured_exit = self.capture_exit_tab_observation(tab_id);
         self.observe_agent_startup_launch_command_finished(tab_id, pty_id, exit_code);
         let exited = self.claim_launch_exit(tab_id, Some(pty_id), exit_code, proof);
         let cron_run_reaped = self.run_watcher.fail_cron_on_process_exit(
@@ -219,7 +218,6 @@ impl ServiceContext {
         if general_exit {
             log::info!("[agent-lifecycle] provider exited to a surviving shell: tab={tab_id}");
         }
-        self.observe_captured_tab_exit(tab_id, captured_exit);
         if let (Some(tab), Some(key)) = (ga_snapshot, ga_tree_key) {
             self.general_agent_provider_exit_event(&tab, &key);
         }

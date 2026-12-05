@@ -52,6 +52,15 @@ async function render(element: React.ReactElement): Promise<HTMLElement> {
   return host;
 }
 
+/** Opens the card's collapsed Details and returns the raw technical text. */
+async function openDetails(host: HTMLElement): Promise<string> {
+  const toggles = Array.from(host.querySelectorAll("button")).filter(button => button.textContent?.trim() === "Details");
+  assert(toggles.length === 1, "one Details");
+  assert(toggles[0].getAttribute("aria-expanded") === "false" && !host.querySelector("pre"), "technical details start collapsed");
+  await act(async () => toggles[0].click());
+  return host.querySelector("pre")?.textContent ?? "";
+}
+
 async function main() {
   for (const failureCode of ["session_load_refused", "runtime_start_unbound"] as const) {
     await test(`typed ${failureCode} offers one fresh restart in the same tab`, async () => {
@@ -70,7 +79,7 @@ async function main() {
         const host = await render(<ChatSetupState tab={p} view={{ kind: "none" }} providerName="fixture" />);
         const start = host.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]');
         assert(start, "typed refusal exposes fresh recovery with the transcript body still active");
-        assert(host.querySelector("details pre")?.textContent === "opaque provider detail", "raw detail is preserved once");
+        assert(await openDetails(host) === "opaque provider detail", "raw detail is preserved once");
         await act(async () => { start.click(); start.click(); });
         assert(start.disabled, "repeated activation is disabled while the restart is pending");
         assert(JSON.stringify(requests) === JSON.stringify([{ command: "restart_agent_tab", args: { tabId: p.id, fresh: true } }]), "one explicit fresh restart targets the current tab");
@@ -78,24 +87,27 @@ async function main() {
         assert(!start.disabled, "the action settles after completion");
         const generic = await render(<ChatSetupState tab={{ ...p, agent_runtime_state: { ...p.agent_runtime_state, failureCode: "provider_refused" } }}
           view={chatSetupView(p)} providerName="fixture" />);
-        assert(!generic.querySelector('button[aria-label="Start new session"]'), "identical provider text cannot select fresh recovery");
+        // An ordinary launch failure keeps Restart as its fix; a fresh session is only the quiet alternative.
+        assert(generic.querySelector('button[aria-label="Restart the agent"]'), "identical provider text cannot select fresh recovery");
       } finally { __setInvokeForTest(null); }
     });
   }
-  await test("an attach that reports a lost conversation is the one start-new-conversation notice, not a retry", async () => {
+  await test("an attach that reports a lost conversation is the one start-new-session notice, not a retry", async () => {
     __setInvokeForTest(async <T,>(): Promise<T> => undefined as T);
     try {
       const reason = "opaque-path → HTTP 409: ConversationMissing: opaque provider detail";
       const host = await render(<ChatSetupState tab={tab("agent_ready")} view={{ kind: "attach_failed", reason }} providerName="fixture" />);
       assert(!host.querySelector('[aria-label="Chat connection failed"]'), "no connection-failure card");
       assert(!host.querySelector('[data-testid="chat-retry"]'), "no Retry that cannot succeed");
-      assert(host.querySelectorAll('button[aria-label="Start a new conversation"]').length === 1, "one action that helps");
-      assert(host.querySelector("details pre")?.textContent === reason, "the raw cause stays in collapsed Details");
-      const other = await render(<ChatSetupState tab={tab("agent_ready")} view={{ kind: "attach_failed", reason: "opaque-path → HTTP 409: opaque" }} providerName="fixture" />);
-      assert(other.querySelector('[data-testid="chat-retry"]'), "other attach failures keep Retry");
+      assert(host.querySelectorAll('button[aria-label="Start new session"]').length === 1, "one action that helps");
+      assert(await openDetails(host) === reason, "the raw cause stays in collapsed Details");
+      let retries = 0;
+      const other = await render(<ChatSetupState tab={tab("agent_ready")} view={{ kind: "attach_failed", reason: "opaque-path → HTTP 409: opaque" }} providerName="fixture" onRetry={() => { retries++; }} />);
+      await act(async () => other.querySelector<HTMLButtonElement>('[data-testid="chat-retry"]')?.click());
+      assert(retries === 1, "other attach failures keep Retry");
     } finally { __setInvokeForTest(null); }
   });
-  await test("a failed new conversation folds into the one notice and its action is the retry", async () => {
+  await test("a failed new session folds into the one notice and its action is the retry", async () => {
     const requests: string[] = [];
     __setInvokeForTest(async <T,>(command: string): Promise<T> => {
       requests.push(command);
@@ -105,14 +117,13 @@ async function main() {
       const p = { ...tab("spawn_failed"), agent_runtime_state: { state: "degraded" as const, epoch: 1,
         failureCode: "thread_not_found" as const, reason: "opaque missing detail" } };
       const host = await render(<ChatSetupState tab={p} view={{ kind: "none" }} providerName="fixture" />);
-      const start = host.querySelector<HTMLButtonElement>('button[aria-label="Start a new conversation"]')!;
+      const start = host.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]')!;
       await act(async () => { start.click(); });
       assert(host.querySelectorAll("section").length === 1, "one notice, not a second card");
-      assert(host.textContent?.includes("A new conversation couldn't start. Try again."), "the failure is the notice's cause line");
-      assert(host.querySelectorAll("details").length === 1, "one Details");
-      const raw = host.querySelector("details pre")?.textContent ?? "";
+      assert(host.textContent?.includes("A new session didn't start. Try again."), "the failure is the notice's cause line");
+      const raw = await openDetails(host);
       assert(raw.indexOf("opaque restart refusal") === 0 && raw.includes("opaque missing detail"), "the new failure leads, the original cause follows");
-      await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Start a new conversation"]')!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]')!.click(); });
       assert(requests.filter(command => command === "restart_agent_tab").length === 2, "pressing the action again retries");
     } finally { __setInvokeForTest(null); }
   });
@@ -125,7 +136,7 @@ async function main() {
     try {
       const p = tab("launch_binding_unconfirmed", "opaque-binding-failure");
       const host = await render(<ChatSetupState tab={p} view={chatSetupView(p)} providerName="fixture" />);
-      const restart = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Restart agent");
+      const restart = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Restart");
       assert(restart, "unconfirmed launch exposes Restart");
       await act(async () => restart.click());
       assert(requests.length === 1 && requests[0].command === "restart_agent_tab", "restart reaches the generic backend once");
@@ -207,8 +218,7 @@ async function main() {
     assert(!host.querySelector('[data-testid="chat-setup-state"]'), "loading ends on a failure");
     assert(host.querySelector('[data-testid="chat-launch-failed"]'), "shared failure surface is rendered");
     assert(host.querySelector('[role="alert"]'), "failure is announced");
-    assert(host.querySelector('details')?.textContent?.includes(p.boot_failure_reason!), "the opaque backend reason stays inside Details");
-    assert(!host.querySelector('details')?.open, "technical details start collapsed");
+    assert((await openDetails(host)).includes(p.boot_failure_reason!), "the opaque backend reason stays inside Details");
   });
 
   await test("missing provider art uses the shared loading mark", async () => {
@@ -264,7 +274,7 @@ async function main() {
     );
     const reported = host.querySelector('[data-testid="chat-transcript-unavailable"]');
     assert(reported, "reported failure is rendered");
-    assert(reported.getAttribute("role") === "status", "reported failure is announced as a status");
+    assert(reported.getAttribute("role") === "alert", "a blocking failure is announced as an alert");
     assert(
       (reported.getAttribute("aria-label") ?? "").length > 0,
       "reported failure carries an accessible name",

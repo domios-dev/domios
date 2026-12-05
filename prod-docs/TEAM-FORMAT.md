@@ -46,6 +46,43 @@ Domios attaches authority only to a built-in manager name of kind `manager`. Any
 
 Removed fields (`persona`, `extends`, `single`, `includes`, `intent`, `needs`, `model: inherit`) are errors.
 
+## Domios bundled apps (x-domios)
+
+To share a single Workspace App without a Team, export it as a standalone `.domapp` package (`domios docs WORKSPACE-APPS`).
+
+Domios bundles Team-scoped Workspace Apps inside standard ATP packages using the top-level `x-domios` vendor extension. Because `x-*` keys are opaque to ATP, packages with bundled apps stay 100% valid under unmodified ATP validators (`domios team check` and `atp-validate`).
+
+App assets live under `apps/<slug>/...` as ordinary entries in top-level `files:` (so every archive/folder entry stays referenced, and start preview still flags executable scripts or managed backends). `x-domios.apps` declares how Domios registers and runs each bundled app:
+
+```yaml
+x-domios:
+  apps:
+    - slug: sprint-board
+      title: Sprint Board
+      description: Live team sprint tracker
+      icon: layout
+      dir: apps/sprint-board
+      entry: index.html
+      auto_open: true
+      open_handles: [checkin]
+      backend:
+        command: node
+        args: [server.mjs]
+        mount: /api
+        health_path: /api/health
+        startup_timeout_ms: 10000
+        cwd: .
+        env:
+          NODE_ENV: production
+      setup:
+        command: npm
+        args: [ci, --omit=dev, --ignore-scripts]
+```
+
+- Required app fields: `slug`, `title`, `description`, `icon`, `dir`. Optional: `entry` (default `index.html`), `auto_open`, `open_handles`, `backend` (`command`, `args`, `mount`, `health_path`, `startup_timeout_ms`, `cwd`, `env`), and `setup` (`command`, `args`).
+- **Baking artifact & secret stripping:** `domios team distill` strips heavy dependencies, build caches, OS metadata, runtime state, and secret files when bundling app files (`node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `.git`, `.next`, `.nuxt`, `.turbo`, `.cache`, `.DS_Store`, `Thumbs.db`, `*.pyc`, `*.pyo`, `.env`, `.env.*`, `*.db`, `*.sqlite`, `*.sqlite3`, `*.sqlite-wal`, `*.sqlite-shm`, `*.log`, `*.pem`, `*.key`, `*.p12`, `*.pfx`) while preserving manifests and lockfiles (`package.json`, `package-lock.json`, `requirements.txt`, etc.). App source files under `apps/**` are scanned for leaked credentials without rewriting JS/JSON bytes (export fails listing offending files if a real secret is detected), and raw `backend.env` secret values are omitted (safe keys like `NODE_ENV` travel; sensitive keys become `secrets:` asks). When `node_modules` is stripped from a managed-backend Node app and no explicit `setup` is set, Domios adds `setup` automatically (`npm ci --omit=dev --ignore-scripts` when `package-lock.json` is present, otherwise `npm install --omit=dev --ignore-scripts`); when `.venv`/`venv` is stripped alongside `requirements.txt`, Domios infers cross-platform `.venv` creation and `pip install -r requirements.txt` inside `.venv`.
+- **Start behavior in Domios:** preview collapses all `apps/<dir>/*` files into one `app:<slug>` row showing exact `setup` and/or `backend` commands and requires owner consent (`new_grants`) before running any host command. Files under `x-domios.apps[].dir` register into the Workspace Apps catalog with `bundled_by_team` and `scope: team` instead of copying into `teams/<id>/knowledge/` (and if `x-domios` fails to parse, `apps/` files are never leaked into `knowledge/`). Bundled apps respect start opt-outs, run `setup` in staging before swapping into the catalog (with `CODETERM_*` control env vars stripped), disambiguate colliding slugs to `<slug>-<team_short>` instead of clobbering another owner/Team's app, and refuse standalone deletion (`403 app_bundled_with_team`).
+
 ## YAML rules
 
 YAML 1.2, one document. No anchors, aliases, tags or duplicate keys; tabs never indent; CRLF is read as LF; NUL is refused. Text has no interpolation. The canonical writer uses literal blocks (`|`, `|-`, `|+`, with an indentation indicator when the first line starts with whitespace) for multi-line text, flow lists for short single-line lists, and double quotes for anything plain style would change.
@@ -54,4 +91,4 @@ YAML 1.2, one document. No anchors, aliases, tags or duplicate keys; tabs never 
 
 Errors make a package invalid; warnings do not. A skill a role names but the package lacks is the warning `unresolved_skill`, and the role starts without it. Host gaps such as a missing harness, MCP tool or secret binding are shown at start, not reported by the format check. Every finding carries a stable code, for example `missing_role_kind`, `reserved_worker_name`, `missing_instructions`, `invalid_role_name`, `invalid_start`, `removed_field`, `unknown_field`, `missing_field`, `missing_file`, `unreferenced_entry`, `path_escape`, `linked_entry`, `unknown_same_as`, `same_as_cycle`, `icon_not_image`, `svg_script`, `yaml_alias` or `tab_indentation`.
 
-<!-- revision: 3 -->
+<!-- revision: 6 -->

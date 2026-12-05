@@ -1,0 +1,56 @@
+{
+  "protocol_version": 1,
+  "slug": "audio-studio",
+  "title": "Audio Studio",
+  "icon": "music",
+  "description": "Agent-first audio studio for sample slicing, modular synthesis, sound analysis, composition, deterministic rendering, and owner review.",
+  "entry": "index.html",
+  "embeds": [
+    {
+      "id": "render-progress", "title": "Render progress", "description": "Live render status and result.",
+      "route": "/embed/render-progress", "live": true, "throttle_ms": 500,
+      "params": { "type": "object", "required": ["project"], "properties": { "project": { "type": "string", "minLength": 1 } }, "additionalProperties": false },
+      "height": { "min": 180, "max": 180, "default": 180 }, "open_object": "project"
+    },
+    {
+      "id": "mix", "title": "Mix comparison", "description": "Latest and previous renders.",
+      "route": "/embed/mix", "live": false,
+      "params": { "type": "object", "required": ["project"], "properties": { "project": { "type": "string", "minLength": 1 } }, "additionalProperties": false },
+      "height": { "min": 180, "max": 180, "default": 180 }, "open_object": "project"
+    },
+    {
+      "id": "play", "title": "Arrangement preview", "description": "Play an arrangement or range.",
+      "route": "/embed/play", "live": false,
+      "params": { "type": "object", "required": ["project"], "properties": { "project": { "type": "string", "minLength": 1 }, "from": { "type": "integer", "minimum": 1 }, "to": { "type": "integer", "minimum": 2 }, "track": { "type": "string", "minLength": 1 } }, "additionalProperties": false },
+      "height": { "min": 160, "max": 160, "default": 160 }, "open_object": "project"
+    }
+  ],
+  "open_handles": [
+    "open_project",
+    "cue"
+  ],
+  "when": [
+    "compose or arrange music tracks and patterns",
+    "import, trim, loop, or auto-slice audio samples",
+    "design synthesizer instruments and patches",
+    "analyze sound pitch, partials, or spectrograms",
+    "fit a synthesizer instrument from an audio sample",
+    "render deterministic WAV mixes and stems",
+    "review audio projects and respond to owner questions",
+    "export audio mixes linked to video projects",
+    "open an audio studio project in the workspace UI"
+  ],
+  "cli": {
+    "command": "aus",
+    "help": "aus --help"
+  },
+  "skill": "audio-studio",
+  "backend": {
+    "cmd": "node",
+    "args": [
+      "dist/server/index.mjs"
+    ],
+    "mount": "/api",
+    "health": "/api/health"
+  }
+}

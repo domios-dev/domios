@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import { hostBridgeAvailable } from "./hostBridge";
-import { invalidateActivePluginBubbles, refreshPluginBubble } from "./pluginBubbleCache";
+import { invalidateActivePluginBubbles, invalidatePluginBubble, refreshPluginBubble } from "./pluginBubbleCache";
 
 export type PluginTabMenuAction = "receiverTarget";
 
@@ -32,6 +32,16 @@ export interface PluginTabMenuHost {
   watch(onChange: () => void): Promise<UnlistenFn>;
 }
 
+export function handlePluginTabMenuContribution(kind: string, onChange: () => void): void {
+  if (kind.startsWith("status_bubble:invalidate:")) {
+    invalidatePluginBubble(kind.slice("status_bubble:invalidate:".length), null);
+  } else if (kind.startsWith("status_bubble:")) {
+    refreshPluginBubble(kind.slice("status_bubble:".length));
+  } else {
+    onChange();
+  }
+}
+
 const bridgeHost: PluginTabMenuHost = {
   available: hostBridgeAvailable,
   load: () => invoke<PluginTabMenuState>("plugin_tab_menu"),
@@ -42,11 +52,7 @@ const bridgeHost: PluginTabMenuHost = {
       tabId,
     }),
   watch: (onChange) => listen<{ kind: string }>("contributions-changed", ({ payload }) => {
-    if (payload.kind.startsWith("status_bubble:")) {
-      refreshPluginBubble(payload.kind.slice("status_bubble:".length));
-    } else {
-      onChange();
-    }
+    handlePluginTabMenuContribution(payload.kind, onChange);
   }),
 };
 

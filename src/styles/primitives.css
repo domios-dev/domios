@@ -137,6 +137,30 @@
   font-weight: 600;
 }
 .ct-liquid-segmented__icon { display: inline-flex; flex: 0 0 auto; }
+.ct-liquid-segmented__pip {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ct-warn, #d29922);
+  box-shadow: 0 0 0 2px var(--ct-bg);
+  pointer-events: none;
+}
+
+@keyframes ct-view-crossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.ct-view-crossfade {
+  animation: ct-view-crossfade 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-view-crossfade {
+    animation: none;
+  }
+}
 
 .ct-liquid-segmented__option:focus-visible {
   outline: none;
@@ -199,6 +223,7 @@
   animation: ct-loading-settle var(--ct-duration-normal) var(--ct-ease-liquid-settle) calc(var(--ct-duration-instant) * 2) both;
 }
 @keyframes ct-loading-settle { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes ct-run-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 @media (prefers-reduced-motion: reduce) {
   .ct-deferred-presence[data-phase] { animation-duration: 1ms; }

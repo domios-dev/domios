@@ -190,6 +190,130 @@
   border-radius: var(--appearance-radius);
 }
 .ct-appearance-card[data-state="undone"] { opacity: .88; }
+
+/* A proposed look is shown, not described: the card takes the chat column's full width and wears the look itself. */
+.ct-appearance-card[data-look-preview] {
+  max-width: none;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--ct-bg);
+  box-shadow: inset 0 0 0 1px var(--ct-border), var(--ct-shadow-capsule, none);
+  border-radius: calc(16px * var(--ct-roundness, 1));
+}
+.ct-appearance-stage {
+  position: relative;
+  min-height: 236px;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 20px;
+  padding: 20px 20px 22px;
+  isolation: isolate;
+  perspective: 1100px;
+}
+.ct-appearance-stage > .ct-chat-wallpaper { z-index: -1; }
+/* A soft wash from the look's own background at the top keeps the name readable over any wallpaper. */
+.ct-appearance-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 45%;
+  z-index: -1;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--ct-bg) 82%, transparent), transparent);
+  pointer-events: none;
+}
+.ct-appearance-stage__title { grid-column: 1; grid-row: 1; display: grid; gap: 8px; min-width: 0; padding-top: 4px; }
+.ct-appearance-stage__title h3 { font-size: 24px; line-height: 1.15; letter-spacing: -0.015em; }
+.ct-appearance-stage__title h3 svg { color: var(--ct-accent); }
+.ct-appearance-stage__title p { margin: 0; color: var(--ct-muted-fg); font-size: 13px; line-height: 1.45; max-width: 32ch; }
+/* The miniature window: the look's own surface and contour, tilted slightly so it reads as a thumbnail. */
+.ct-appearance-stage__window {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  min-width: 0;
+  border: 1px solid var(--ct-border);
+  border-radius: calc(12px * var(--ct-roundness, 1));
+  background: color-mix(in srgb, var(--ct-bg) 86%, transparent);
+  box-shadow: var(--ct-shadow-capsule, none);
+  /* The tilt swings the far edge outward, so the window keeps clear of the card's edge. */
+  margin: 6px 18px 6px 0;
+  transform: rotateY(-9deg) rotateX(4deg) rotateZ(-1deg);
+  transform-origin: left center;
+  overflow: hidden;
+}
+.ct-appearance-stage__bar {
+  display: flex;
+  gap: 5px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ct-border);
+  background: color-mix(in srgb, var(--ct-surface) 70%, transparent);
+}
+.ct-appearance-stage__bar i { width: 6px; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--ct-fg) 22%, transparent); }
+.ct-appearance-stage__chat {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.ct-appearance-stage__chat p { margin: 0; color: var(--ct-fg); }
+.ct-appearance-stage__chat code {
+  padding: 1px 5px;
+  border-radius: calc(5px * var(--ct-roundness, 1));
+  background: color-mix(in srgb, var(--ct-fg) 9%, transparent);
+  font-family: var(--ct-font-mono);
+  font-size: 11.5px;
+}
+.ct-appearance-stage__me {
+  justify-self: end;
+  padding: 4px 10px;
+  border-radius: calc(14px * var(--ct-roundness, 1));
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+}
+.ct-appearance-stage__status { display: flex; flex-wrap: wrap; gap: 10px; color: var(--ct-muted-fg); font-size: 10.5px; }
+.ct-appearance-stage__status span { display: inline-flex; align-items: center; gap: 5px; }
+.ct-appearance-stage__status i { width: 7px; height: 7px; border-radius: 999px; }
+/* A composer drawn as shapes, not words: a faint line and the accent send dot. */
+.ct-appearance-stage__composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 5px 5px 10px;
+  border: 1px solid var(--ct-border);
+  border-radius: calc(12px * var(--ct-roundness, 1));
+  background: color-mix(in srgb, var(--ct-surface) 92%, transparent);
+}
+.ct-appearance-stage__composer b {
+  flex: 0 1 45%;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-muted-fg) 32%, transparent);
+}
+.ct-appearance-stage__composer i { margin-left: auto; width: 18px; height: 18px; border-radius: 999px; background: var(--ct-accent); }
+@container (max-width: 520px) {
+  .ct-appearance-stage { grid-template-columns: minmax(0, 1fr); }
+  .ct-appearance-stage__title { grid-row: 1; }
+  .ct-appearance-stage__window { grid-column: 1; grid-row: 2; transform: none; }
+}
+/* The palette sits in the stage's free lower-left corner, under the name. */
+.ct-appearance-stage__swatches { grid-column: 1; grid-row: 1; align-self: end; justify-self: start; padding-left: 4px; }
+@container (max-width: 520px) {
+  .ct-appearance-stage__swatches { grid-row: 3; }
+}
+.ct-appearance-card[data-look-preview] .ct-appearance-card__swatches {
+  display: flex;
+  gap: 0;
+}
+.ct-appearance-card[data-look-preview] .ct-appearance-card__swatches i {
+  width: 22px;
+  height: 22px;
+  margin: 0 -4px 0 0;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px var(--ct-bg), inset 0 0 0 1px color-mix(in srgb, var(--ct-fg) 14%, transparent);
+}
+.ct-appearance-card[data-look-preview] footer { border-top-color: var(--ct-border); }
 .ct-appearance-card__body {
   display: grid;
   align-items: start;
@@ -323,6 +447,35 @@
 .ct-quick-wallpaper__choices label { color: var(--ct-muted-fg); font-size: .72rem; text-align: center; cursor: pointer; }
 .ct-quick-wallpaper__choices label:has(:checked) { color: var(--ct-fg); }
 .ct-quick-wallpaper__choices input:is(:checked, :focus-visible) + .ct-quick-wallpaper__thumb { outline: 2px solid var(--ct-accent); outline-offset: 1px; }
+/* The row reads like Theme and Font: a label on the left, the tiles on the right, "More" as the last tile. */
+.ct-quick-wallpaper__label { font-size: 13px; color: var(--ct-fg); }
+.ct-quick-wallpaper__more {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  color: var(--ct-muted-fg);
+  font-size: .72rem;
+  cursor: pointer;
+}
+.ct-quick-wallpaper__more .ct-quick-wallpaper__thumb {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--ct-border-default);
+  background: transparent;
+}
+.ct-quick-wallpaper__more:is(:hover, :focus-visible) { color: var(--ct-fg); }
+.ct-quick-wallpaper__more:focus-visible .ct-quick-wallpaper__thumb { outline: 2px solid var(--ct-accent); outline-offset: 1px; }
+.ct-settings-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: calc(8px * var(--ct-roundness, 1));
+  color: var(--ct-muted-fg);
+}
+.ct-settings-icon-btn:is(:hover, :focus-visible):not(:disabled) { color: var(--ct-fg); background: color-mix(in srgb, var(--ct-hover) 70%, transparent); }
+.ct-settings-icon-btn:disabled { opacity: .5; }
 
 
 @media (max-width: 480px) {

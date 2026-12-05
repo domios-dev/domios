@@ -45,12 +45,30 @@ pub(super) struct StoreState {
     write_uncertain: bool,
 }
 
+fn default_source_range() -> TranscriptRange {
+    TranscriptRange {
+        from_seq: 0,
+        to_seq: 0,
+    }
+}
+
+fn read_forward(path: &Path) -> io::Result<TranscriptForward> {
+    let mut forward = read_private::<TranscriptForward>(path, MAX_RECORD_BYTES)?
+        .ok_or_else(|| invalid_data("Transcript forward is missing"))?;
+    if forward.source_range.from_seq == 0 {
+        forward.source_range = forward.range;
+    }
+    Ok(forward)
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptForward {
     pub forward_id: String,
     pub epoch_id: Option<String>,
     pub range: TranscriptRange,
+    #[serde(default = "default_source_range")]
+    pub source_range: TranscriptRange,
     pub at_ms: u64,
     pub target_tab_id: String,
     pub target_title: String,
@@ -258,8 +276,7 @@ impl TranscriptStore {
             }) {
                 continue;
             }
-            let mut forward: TranscriptForward = read_private(&path, MAX_RECORD_BYTES)?
-                .ok_or_else(|| invalid_data("Transcript forward is missing"))?;
+            let mut forward = read_forward(&path)?;
             if forward.forward_id != forward_id || forward_path(&self.inner.root, &forward) != path
             {
                 return Err(invalid_data("Transcript forward identity mismatch"));
@@ -291,8 +308,7 @@ impl TranscriptStore {
         paths
             .iter()
             .map(|path| {
-                let forward = read_private::<TranscriptForward>(path, MAX_RECORD_BYTES)?
-                    .ok_or_else(|| invalid_data("Transcript forward is missing"))?;
+                let forward = read_forward(path)?;
                 if forward_path(&self.inner.root, &forward) != *path {
                     return Err(invalid_data("Transcript forward identity mismatch"));
                 }

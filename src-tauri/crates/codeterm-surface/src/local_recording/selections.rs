@@ -102,11 +102,16 @@ impl RecordingSelectionStore {
         Ok(())
     }
 
-    pub fn enabled(&self, plugin_id: &str) -> Result<bool, String> {
+    pub fn restore_enabled(&self, plugin_id: &str) -> Result<bool, String> {
         if !self.enabled_readable {
             return Err("recording_preference_store_unavailable".into());
         }
-        Ok(self.enabled.lock().get(plugin_id).copied().unwrap_or(false))
+        let mut prefs = self.enabled.lock();
+        if let Some(enabled) = prefs.get(plugin_id) {
+            return Ok(*enabled);
+        }
+        self.save_enabled(&mut prefs, plugin_id, true)?;
+        Ok(true)
     }
 
     pub fn set_enabled(&self, plugin_id: &str, enabled: bool) -> Result<(), String> {
@@ -114,6 +119,15 @@ impl RecordingSelectionStore {
             return Err("recording_preference_store_unavailable".into());
         }
         let mut prefs = self.enabled.lock();
+        self.save_enabled(&mut prefs, plugin_id, enabled)
+    }
+
+    fn save_enabled(
+        &self,
+        prefs: &mut EnabledPreferences,
+        plugin_id: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
         let mut next = prefs.clone();
         next.insert(plugin_id.into(), enabled);
         let json = serde_json::to_string(&next).map_err(|error| error.to_string())?;

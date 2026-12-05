@@ -278,6 +278,7 @@ fn read_stored_window(
         ),
     };
     handoff_origin::restore(provider.id(), session, &mut messages);
+    let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
     let projection_us = projecting.elapsed().as_micros();
     Ok(Some(StoredWindow {
         messages,

@@ -1,9 +1,11 @@
 use serde_json::{json, Value};
 
+use crate::server::model_errors::launch_refusal;
 use crate::server::JsonRpcError;
 use codeterm_service_core::plan::TaskExecutionAttempt;
 use codeterm_service_core::service::plan::{RemoteRecoveryAttemptRead, RemoteWorkerBindingRead};
 use codeterm_service_core::service::ServiceState;
+use codeterm_types::launch_failure::{AttemptState, LaunchLedger, LaunchOperation};
 
 pub(crate) fn observe_worker(
     svc: &ServiceState,
@@ -123,6 +125,21 @@ pub(crate) fn respawn_remote(
     attempt: &TaskExecutionAttempt,
     now: u64,
 ) -> Result<Value, JsonRpcError> {
+    let mut ledger = LaunchLedger::new(LaunchOperation::respawn_from_params(params.as_ref()));
+    ledger.resolved(plan, task);
+    respawn_remote_recorded(params, svc, plan, task, attempt, now, &mut ledger)
+        .map_err(|error| launch_refusal(error, &ledger))
+}
+
+fn respawn_remote_recorded(
+    params: &Option<Value>,
+    svc: &ServiceState,
+    plan: &str,
+    task: &str,
+    attempt: &TaskExecutionAttempt,
+    now: u64,
+    ledger: &mut LaunchLedger,
+) -> Result<Value, JsonRpcError> {
     if params
         .as_ref()
         .and_then(|body| body.get("launch_profile"))
@@ -130,22 +147,32 @@ pub(crate) fn respawn_remote(
         .is_some()
         || attempt.launch_profile.is_some()
     {
+        ledger.recover_with(ledger.operation.inspect_attempts());
         return Err(super::invalid_dispatch(
             "launch_profile selection is local-only for task respawn; the recorded profile cannot be dropped",
         ));
     }
-    recover_remote_attempts(svc, plan, task, now, true)?;
+    ledger.at("remote source Worker closure");
+    recover_remote_attempts(svc, plan, task, now, true).inspect_err(|_| {
+        ledger.remote(AttemptState::Uncertain(attempt.id.clone()));
+    })?;
     let source = svc
         .plan_store
         .show_task_attempt(plan, task, &attempt.id)
         .map_err(super::super::plan::plan_rpc_err)?;
     if source.attempt.closed_at.is_none() {
+        let peer = attempt.mesh_peer.as_deref().unwrap_or_default();
+        ledger.recover_with(format!(
+            "domios tab close --tab {} --mesh {peer}",
+            attempt.executor_tab_id
+        ));
         return Err(super::invalid_dispatch(
             "remote attempt still has a live Worker; close its remote tab before respawning",
         ));
     }
+    ledger.attempt(AttemptState::Retired(attempt.id.clone()));
     let forwarded = remote_respawn_params(params, attempt);
-    super::remote::dispatch(&Some(forwarded), svc, now)
+    super::remote::dispatch_with_ledger(&Some(forwarded), svc, now, ledger)
 }
 
 fn remote_respawn_params(params: &Option<Value>, attempt: &TaskExecutionAttempt) -> Value {

@@ -1,0 +1,33 @@
+{
+  "name": "808 kick",
+  "engine": "fm",
+  "tags": ["drum", "kick", "808", "default"],
+  "notes": "808-style sine kick with fast FM phase-sweep pitch drop and transient beater click.",
+  "params": {
+    "amp.gain": -1,
+    "amp.env": { "a": 0.001, "d": 0.17, "s": 0.0, "r": 0.03, "curve": "exp" },
+    "amp.velocity": 0.7,
+    "fm.algorithm": "2>1 3>1",
+    "op1.ratio": 1.0,
+    "op1.level": 1.0,
+    "op1.env": { "a": 0.001, "d": 0.15, "s": 0.0, "r": 0.03, "curve": "exp" },
+    "op2.ratio": 0.65,
+    "op2.level": 1.0,
+    "op2.env": { "a": 0.0005, "d": 0.075, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "op2.feedback": 0.35,
+    "op3.ratio": 4.2,
+    "op3.level": 0.95,
+    "op3.env": { "a": 0.0005, "d": 0.018, "s": 0.0, "r": 0.006, "curve": "exp" },
+    "op3.feedback": 0.6,
+    "op4.level": 0,
+    "noise.level": 0.9,
+    "noise.color": "brown",
+    "noise.band": { "lo": 45, "hi": 2400 },
+    "noise.env": { "a": 0.0005, "d": 0.05, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "filter.type": "lowpass",
+    "filter.cutoff": 550,
+    "filter.q": 1.1,
+    "filter.env": { "a": 0.0005, "d": 0.03, "s": 0.0, "r": 0.01, "curve": "exp" },
+    "filter.env_amount": 42
+  }
+}

@@ -94,8 +94,12 @@ impl SupporterRuntime {
         tab.and_then(|tab| self.team_resolver.get().and_then(|resolve| resolve(tab)))
     }
 
+    pub fn memory_feed(&self, limit: usize, team: Option<&str>) -> std::io::Result<Vec<Value>> {
+        self.journal.lock().feed(limit, team, true)
+    }
+
     pub fn feed(&self, limit: usize, team: Option<&str>) -> std::io::Result<Vec<Value>> {
-        self.journal.lock().feed(limit, team)
+        self.journal.lock().feed(limit, team, false)
     }
 
     fn alerts(&self, adapter: &str, alerts: Vec<SpendAlert>) {

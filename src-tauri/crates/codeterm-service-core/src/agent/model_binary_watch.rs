@@ -302,6 +302,63 @@ fn touches_any(event: &Event, targets: &[PathBuf]) -> bool {
     })
 }
 
+type Stamps = Vec<Option<InputStamp>>;
+
+/// Per provider: the CLI and credential stamps the capability probes were built against.
+/// Only a handled input event advances one, so a watch reinstall never hides a change.
+fn probe_baselines() -> &'static Mutex<HashMap<String, Stamps>> {
+    static BASELINES: std::sync::OnceLock<Mutex<HashMap<String, Stamps>>> =
+        std::sync::OnceLock::new();
+    BASELINES.get_or_init(Mutex::default)
+}
+
+fn seed_probe_baseline(key: &str, inputs: &[PathBuf]) {
+    probe_baselines()
+        .lock()
+        .entry(key.to_owned())
+        .or_insert_with(|| input_stamps(inputs));
+}
+
+fn probe_inputs_changed(key: &str, inputs: &[PathBuf]) -> bool {
+    let current = input_stamps(inputs);
+    let prior = probe_baselines()
+        .lock()
+        .insert(key.to_owned(), current.clone());
+    prior.is_none_or(|prior| !same_input_stamps(&prior, &current))
+}
+
+/// A tool rewrites its catalogue cache on every start with only a fresh timestamp; that
+/// refreshes the catalogue but respawns the probes only when the CLI or credentials moved.
+fn on_watched_input_changed(provider: Arc<dyn AgentProvider>, probes_stale: bool) {
+    if probes_stale {
+        on_catalogue_input_changed(provider);
+        return;
+    }
+    log::debug!(
+        "[model_catalog] refresh trigger source=catalogue-file provider={}",
+        provider.id()
+    );
+    model_catalog::invalidate_inputs(provider.id());
+    refresh_agent_provider(provider, true);
+}
+
+fn discovered_ids() -> &'static Mutex<HashMap<String, std::collections::BTreeSet<String>>> {
+    static IDS: std::sync::OnceLock<Mutex<HashMap<String, std::collections::BTreeSet<String>>>> =
+        std::sync::OnceLock::new();
+    IDS.get_or_init(Mutex::default)
+}
+
+/// Records a discovery; true when its model set differs from the previous discovery's,
+/// which is when probe overlays built against the old set go stale.
+fn discovered_set_moved(provider: &str, models: &[codeterm_plugin::provider::ModelInfo]) -> bool {
+    let current: std::collections::BTreeSet<String> =
+        models.iter().map(|model| model.id.clone()).collect();
+    discovered_ids()
+        .lock()
+        .insert(provider.to_owned(), current.clone())
+        .is_some_and(|prior| prior != current)
+}
+
 /// Re-probe without the TTL after a declared catalogue input changes.
 pub fn on_catalogue_input_changed(provider: Arc<dyn AgentProvider>) {
     log::debug!(
@@ -333,7 +390,17 @@ pub fn refresh_agent_provider(provider: Arc<dyn AgentProvider>, force: bool) {
                 "[model_catalog] running provider discovery provider={} force={force}",
                 provider.id()
             );
-            let _ = model_catalog::refresh_models(provider.clone(), force).await;
+            let discovered = model_catalog::refresh_models(provider.clone(), force).await;
+            if discovered
+                .as_deref()
+                .is_some_and(|models| discovered_set_moved(provider.id(), models))
+            {
+                let id = provider.id().to_owned();
+                let _ = crate::async_runtime::spawn_blocking(move || {
+                    crate::service::capability_probe::invalidate_and_rebuild(&id)
+                })
+                .await;
+            }
             let watched = provider.clone();
             let admission = watchers().admit(pty_key(watched.as_ref()));
             let _ =
@@ -403,9 +470,14 @@ fn install_admitted(provider: Arc<dyn AgentProvider>, admission: Admission) {
     if let Some(binary) = &binary {
         targets.push(binary.clone());
     }
+    let probe_key = pty_key(provider.as_ref());
+    let mut probe_inputs = provider.model_credential_files();
+    probe_inputs.extend(binary.clone());
+    seed_probe_baseline(&probe_key, &probe_inputs);
     let watched_provider = provider.clone();
     let on_change: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        on_catalogue_input_changed(watched_provider.clone());
+        let probes_stale = probe_inputs_changed(&probe_key, &probe_inputs);
+        on_watched_input_changed(watched_provider.clone(), probes_stale);
     });
     let installed = watchers().watch(admission, targets, on_change);
     log::debug!(

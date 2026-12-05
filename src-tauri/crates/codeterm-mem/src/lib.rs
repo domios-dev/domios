@@ -80,16 +80,28 @@ pub use reindex::{
 pub use search::{SearchHit, SearchQuery};
 pub use store::{MemItem, MemKind, MemScope, NewMemItem};
 
-pub fn model_cache_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CODETERM_EMBED_CACHE_DIR") {
+pub(crate) fn resolve_model_cache_dir(
+    override_dir: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+    is_dev: bool,
+) -> PathBuf {
+    if let Some(dir) = override_dir.filter(|value| !value.is_empty()) {
         return PathBuf::from(dir);
     }
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(codeterm_paths::dir_name())
+    home.unwrap_or_else(std::env::temp_dir)
+        .join(if is_dev { ".domios-dev" } else { ".domios" })
         .join("fastembed_cache")
+}
+
+pub fn model_cache_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    resolve_model_cache_dir(
+        std::env::var_os("CODETERM_EMBED_CACHE_DIR"),
+        home,
+        codeterm_paths::is_dev_instance(),
+    )
 }
 
 /// Cap on concurrent long-running mem operations (dreaming, extraction,

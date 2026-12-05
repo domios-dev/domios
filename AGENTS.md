@@ -29,16 +29,22 @@
 - Move inline test bodies to `<name>/tests.rs`, retaining `mod tests;` in source.
 - Run `bash scripts/check-file-sizes.sh --fail`; its exclusions cover generated/vendor/build artifacts.
 
+## Working loop (owner rule)
+
+1. Workers write code in lanes and never compile Rust (no `cargo`, `test-one`, `nextest`, `lane-check`, DEV builds); they may run focused TS/JS tests and `tsc`, commit, and report Rust selectors.
+2. The QA/build owner merges the finished wave in the canonical checkout (never a worktree), removes merged lanes and closes their Workers, then builds DEV once.
+3. DEV first: restart DEV with a warning to its users and test every feature live with screenshots. QA reports all findings in one batch; fixes go out grouped by area, one Worker per area.
+4. Tests only after DEV works: run the tests of what changed, once per wave; long suites run on CI (sharded) and once on the release SHA. No extra local test batches.
+
 ## Build, run, test
 
-- Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards. Keep recipes and recovery procedures in those skills.
-- Workers run lightweight tests and scoped QA autonomously. Compilation and heavy builds stay centralized with one build owner; no parallel Worker Cargo/DEV builds or alternate targets to evade the gateway.
-- Merge and finish edits before formatting/generating once. Never change sources while compiling. Batch selectors into one compile per crate/profile; fix reported failures together and recheck only failed or newly affected proof.
-- Commit, then hand the exact SHA to live QA immediately; its candidate build is the compile check. Long regressions run on CI in parallel, with one broad release gate on the release SHA. Do not block live QA behind repeated local suites.
-- Run owning focused checks, changed TS/JS tests, formatting and size/boundary guards; run `pnpm check:api-effects` when effects change. Require zero compiler errors/warnings; any unavoidable lint exception must be narrow and justified. Report unrun checks honestly.
-- No git hooks: never add hook scripts or set `core.hooksPath`; checks run through explicit gates and CI.
-- Use Team utility tabs with timeouts for builds/checks; DEV servers have no timeout. Follow `utility-shell-reports`. A busy gateway refuses: continue source work, never poll/retry or evade it. `--wait-build` requires intentional blocking.
-- Never hand-edit generated files. Regenerate CLI contracts only when definitions change; use the owning skill for generators and self-install.
+- Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards.
+- Local DEV builds need no keys (without them: local-only, no cloud sign-in). DEV on another machine: `dev-run` skill, *DEV on another machine*.
+- Never change sources while compiling. Batch selectors into one compile per crate/profile; recheck only failed or newly affected proof.
+- Require zero compiler errors/warnings; any lint exception is narrow and justified. Run size/boundary guards and `pnpm check:api-effects` when effects change. Report unrun checks honestly.
+- No git hooks; checks run through explicit gates and CI.
+- Builds/checks run in Team utility tabs with timeouts; DEV servers in `--purpose dev` tabs without one (`utility-shell-reports`). A busy gateway refuses: continue source work, never poll or evade it.
+- Never hand-edit generated files; regenerate CLI contracts only when definitions change.
 
 ## Build speed (worktrees, tests, profiles)
 
@@ -62,7 +68,7 @@
 - UI checks cover accessible controls, handlers, and behavior, not CSS classes, copy, layout internals, or component implementation.
 - Test prompt delivery/substitution mechanisms with opaque fragments, never baked-in wording or shared phrases.
 - No sleeps, live agents, or real network in unit tests. Playwright is opt-in when it is the right oracle; report flakiness honestly.
-- QA DEV peers on any machine: agents sign in to QA accounts themselves, never waiting for the owner. Follow `.agents/skills/qa-peers/SKILL.md` (Automated QA sign-in); a machine missing the local QA secrets re-provisions them with the `qa-account-reprovision` mem skill.
+- QA DEV peers on any machine: agents sign in to QA accounts themselves, never waiting for the owner. Before any QA sign-in, read the local memory record from `domios mem search "Domios QA test accounts"`: it holds the secret names, the proven sign-in steps and troubleshooting, and stays out of this repository. Follow `.agents/skills/qa-peers/SKILL.md` (Automated QA sign-in); a machine missing the local QA secrets re-provisions them with the `qa-account-reprovision` mem skill.
 
 ## Bench safety: NEVER call raw `codeterm` against dev — use the lib
 
@@ -139,10 +145,6 @@ Provider contracts live in `essences/core.md`; load `provider-authoring` before 
 - New or changed provider contracts require native/JS parity on shared fixtures. Audit every new plugin host API against its filesystem, SQLite and environment authority and QuickJS limitations.
 - Official plugins version independently: manifest, package and channel metadata must agree; `minCodeterm` states the required host capability. Use `scripts/release-plugin.mjs` and the plugin release skill/procedure rather than changing generated bundles by hand. Startup must not downgrade a newer installed channel release.
 - System plugins live in this repository's `plugins/` channel (`codeterm-core`). Other official capability plugins live in `~/Developer/codeterm-plugins` (`domios-dev/domios-plugins`). Local installation does not authorize replacing reserved system IDs; use their official channel.
-
-## Code navigation
-
-Prefer cached SCIP indexes for definitions, references, and implementation graphs; use `rg` for exact text.
 
 ## GitHub and release
 

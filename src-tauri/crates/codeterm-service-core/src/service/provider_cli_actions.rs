@@ -34,7 +34,7 @@ pub(crate) fn operation_command(
         CliOperation::Install => &status.installer,
         CliOperation::Update => &status.updater,
     };
-    command.clone().ok_or_else(|| {
+    let command = command.clone().ok_or_else(|| {
         if matches!(operation, CliOperation::Update) {
             if let Some(reason) = &status.update_refusal {
                 return reason.clone();
@@ -44,7 +44,42 @@ pub(crate) fn operation_command(
             "Provider has no CLI {} command for {platform}",
             operation.label()
         )
-    })
+    })?;
+    if matches!(operation, CliOperation::Install) {
+        check_install_prerequisites(&command, &status.installer_prerequisites, platform)?;
+    }
+    Ok(command)
+}
+
+fn check_install_prerequisites(
+    command: &str,
+    prerequisites: &[codeterm_plugin::provider_cli::CommandPrerequisite],
+    platform: &str,
+) -> Result<(), String> {
+    // Conditional commands may provide alternatives; their probes are advisory.
+    if !command.trim_start().starts_with("curl ")
+        || command.contains("&&")
+        || command.contains("||")
+        || command.contains(';')
+        || command.contains('\n')
+        || command.contains("$(")
+        || command.trim_start().starts_with("if ")
+        || command.contains(" else ")
+    {
+        return Ok(());
+    }
+    if let Some(item) = prerequisites
+        .iter()
+        .find(|item| item.installed == Some(false))
+    {
+        let hint = if platform == "linux" && item.binary == "curl" {
+            "Install curl (Ubuntu: sudo apt install curl), then retry."
+        } else {
+            item.hint.as_str()
+        };
+        return Err(format!("{} is required: {}", item.binary, hint));
+    }
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -132,7 +167,12 @@ pub fn launch_with_dispatch(
         svc.provider_registry
             .compute_cli_status(provider, platform)?
     } else {
-        super::provider_cli::provider_cli_status(&svc.provider_registry, provider, platform)?
+        super::provider_cli::provider_cli_status_with_refresh(
+            &svc.provider_registry,
+            provider,
+            platform,
+            true,
+        )?
     };
     if explicit_update && status.resolved_path.is_none() {
         return Err("CLI executable cannot be resolved".into());
@@ -258,6 +298,9 @@ pub fn launch_with_dispatch(
             let success = if explicit_update {
                 update::verified(completion.and_then(ExecCompletion::exit_code), target.as_ref().map(|v| v.latest_version.as_str()), new_version.as_deref())
             } else { completion.and_then(ExecCompletion::exit_code) == Some(0) && status.as_ref().and_then(|s| s.installed) == Some(true) };
+            if explicit_update && success {
+                update::prune_releases(&service, &provider, verified_path.as_deref());
+            }
             let summary = if explicit_update {
                 if success { format!("{} CLI updated to {}", provider, new_version.as_deref().unwrap_or_default()) }
                 else { format!("{}; installed version could not be verified as the requested target", completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())) }
@@ -283,13 +326,18 @@ pub fn launch_with_dispatch(
                 }
             }
             if matches!(operation, CliOperation::Install) {
-                publish_availability(&service, &provider, &monitor_tab);
+                service.ui.emit("provider-availability-changed", serde_json::json!({
+                    "provider": provider, "availability": status.as_ref().map(|s| s.availability), "tab_id": monitor_tab,
+                }));
             }
             service.ui.emit("provider-cli-completed", serde_json::to_value(serde_json::json!({
                 "provider": provider, "operation": operation, "tab_id": monitor_tab,
                 "success": success, "old_version": old_version, "new_version": new_version,
                 "exit_code": completion.and_then(ExecCompletion::exit_code), "status": status, "summary": summary,
             })).unwrap_or_default());
+            if matches!(operation, CliOperation::Install) {
+                refresh_catalogue(&service, &provider);
+            }
             if let Some(caller) = caller.filter(|_| !explicit_update) {
                 report_completion(&service, &caller, &monitor_tab, &summary);
             }
@@ -303,23 +351,10 @@ pub fn launch_with_dispatch(
     })
 }
 
-/// Re-probe the provider the installer just finished and push its answer, so
-/// an open picker flips without polling.
-fn publish_availability(svc: &ServiceContext, provider: &str, tab_id: &str) {
+fn refresh_catalogue(svc: &ServiceContext, provider: &str) {
     if let Some(agent) = svc.agent_registry.provider_arc(provider) {
         crate::agent::model_binary_watch::on_catalogue_input_changed(agent);
     }
-    let availability = svc
-        .provider_registry
-        .describe_all()
-        .into_iter()
-        .find(|descriptor| descriptor.id == provider)
-        .map(|descriptor| descriptor.availability)
-        .unwrap_or_default();
-    svc.ui.emit(
-        "provider-availability-changed",
-        serde_json::json!({ "provider": provider, "availability": availability, "tab_id": tab_id }),
-    );
 }
 
 fn completion_summary(
@@ -392,7 +427,7 @@ fn extract_failure_tail(screen: &str) -> Option<String> {
     let tail: Vec<&str> = lines[..end]
         .iter()
         .rev()
-        .filter(|line| !line.starts_with("$env:Path ="))
+        .filter(|line| !line.starts_with("$env:Path =") && !is_powershell_error_decoration(line))
         .take(4)
         .copied()
         .collect::<Vec<_>>()
@@ -411,6 +446,12 @@ fn extract_failure_tail(screen: &str) -> Option<String> {
         clipped.push('…');
         Some(clipped)
     }
+}
+
+/// PowerShell prints the cause first, then position and category lines that
+/// would otherwise fill the tail and hide it.
+fn is_powershell_error_decoration(line: &str) -> bool {
+    line.starts_with('+') || (line.starts_with("At ") && line.contains(" char:"))
 }
 
 fn is_shell_prompt_line(line: &str) -> bool {

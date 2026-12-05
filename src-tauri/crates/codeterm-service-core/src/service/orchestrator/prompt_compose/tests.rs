@@ -589,3 +589,93 @@ fn worker_kind_prompt_reaches_task_bound_and_taskless_launches() {
         }
     }
 }
+
+#[test]
+fn core_apps_section_reaches_managers_and_roleless_but_never_leaks_managers_only_to_workers() {
+    use include_dir::{Dir, DirEntry, File};
+
+    static MGR_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "mgr-board/domios-app.json",
+            br#"{"title":"Mgr Board","description":"Manager-only planning board","icon":"layout","audience":"managers"}"#,
+        )),
+        DirEntry::File(File::new("mgr-board/index.html", b"<html></html>")),
+    ];
+    static ALL_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "all-pad/domios-app.json",
+            br#"{"title":"All Pad","description":"Shared pad for every role","icon":"sparkles","audience":"all"}"#,
+        )),
+        DirEntry::File(File::new("all-pad/index.html", b"<html></html>")),
+    ];
+    static MGR_ONLY_ROOT: Dir<'static> =
+        Dir::new("", &[DirEntry::Dir(Dir::new("mgr-board", MGR_ENTRIES))]);
+    static MIXED_ROOT: Dir<'static> = Dir::new(
+        "",
+        &[
+            DirEntry::Dir(Dir::new("mgr-board", MGR_ENTRIES)),
+            DirEntry::Dir(Dir::new("all-pad", ALL_ENTRIES)),
+        ],
+    );
+
+    {
+        let _guard = crate::service::workspace_apps::core_apps::install_for_test(
+            &[(
+                "mgr-board",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            )],
+            &MGR_ONLY_ROOT,
+        );
+        for (role, profile) in [
+            (Some("Orchestrator"), None),
+            (Some("Manager"), Some("planner")),
+            (Some("Manager"), Some("cartographer")),
+            (Some("Manager"), Some("curator")),
+            (None, None),
+        ] {
+            let prompt =
+                super::role_onboarding_task(Some("opaque-task"), role, profile, None).unwrap();
+            assert!(
+                prompt.contains("Core apps:\n- mgr-board (Mgr Board):"),
+                "{role:?}/{profile:?} must receive managers core app"
+            );
+        }
+        let worker =
+            super::role_onboarding_task(Some("opaque-task"), Some("Worker"), None, None).unwrap();
+        assert!(
+            !worker.contains("Core apps:"),
+            "worker must not receive Core apps heading when only managers apps exist"
+        );
+        assert!(
+            !worker.contains("mgr-board"),
+            "managers-only core app must never leak into worker prompt"
+        );
+        assert!(worker.contains(crate::prompts::PLUGIN_DISCOVERY_RULE.trim()));
+    }
+
+    {
+        let _guard = crate::service::workspace_apps::core_apps::install_for_test(
+            &[
+                (
+                    "mgr-board",
+                    "0000000000000000000000000000000000000000000000000000000000000000",
+                ),
+                (
+                    "all-pad",
+                    "1111111111111111111111111111111111111111111111111111111111111111",
+                ),
+            ],
+            &MIXED_ROOT,
+        );
+        let orch =
+            super::role_onboarding_task(Some("opaque-task"), Some("Orchestrator"), None, None)
+                .unwrap();
+        assert!(orch.contains("mgr-board"));
+        assert!(orch.contains("all-pad"));
+
+        let worker =
+            super::role_onboarding_task(Some("opaque-task"), Some("Worker"), None, None).unwrap();
+        assert!(worker.contains("all-pad"));
+        assert!(!worker.contains("mgr-board"));
+    }
+}

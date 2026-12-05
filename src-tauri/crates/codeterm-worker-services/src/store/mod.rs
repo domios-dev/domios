@@ -10,20 +10,25 @@ pub use types::*;
 use parking_lot::Mutex;
 use rusqlite::Connection;
 use std::path::Path;
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 pub struct ServicesStore {
     conn: Arc<Mutex<Connection>>,
+    health_writes: AtomicU64,
 }
 
 impl ServicesStore {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute("PRAGMA foreign_keys = ON", [])?;
+        // A rollback journal creates and deletes a file on every probe commit.
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         init_schema(&conn)?;
         migrate_schema(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            health_writes: AtomicU64::new(0),
         })
     }
 
@@ -34,6 +39,7 @@ impl ServicesStore {
         init_schema(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            health_writes: AtomicU64::new(0),
         })
     }
 

@@ -9,6 +9,7 @@ mod background_work;
 mod context;
 mod detection;
 mod external_imports;
+mod first_run;
 mod folder_trust;
 pub mod hook_ownership;
 pub mod integration;
@@ -490,6 +491,9 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn parse_prompt(&self, text: &str) -> Option<codeterm_types::pty::PendingPrompt> {
+        if let Some((prompt, _)) = first_run::parse(text) {
+            return Some(prompt);
+        }
         if let Some((prompt, _)) = external_imports::parse(text) {
             return Some(prompt);
         }
@@ -504,6 +508,15 @@ impl AgentProvider for ClaudeProvider {
             })
     }
 
+    fn prompt_text_entry(&self, screen: &str) -> Option<crate::provider::PromptTextEntry> {
+        first_run::oauth(screen)
+            .map(|(_, link)| crate::provider::PromptTextEntry { link: Some(link) })
+    }
+
+    fn text_prompt_response(&self, text: &str, screen: &str) -> Option<Vec<Vec<u8>>> {
+        first_run::text_response(text, screen)
+    }
+
     fn has_hooks(&self) -> bool {
         true
     }
@@ -512,6 +525,41 @@ impl AgentProvider for ClaudeProvider {
         &self,
         snapshot: &crate::tab_state::TabStateSnapshot,
     ) -> Option<crate::tab_state::TabStateClassification> {
+        if let Some((prompt, _)) = first_run::parse(&snapshot.screen_text) {
+            let is_login = first_run::is_auth(&prompt);
+            return Some(crate::tab_state::TabStateClassification {
+                state: if is_login {
+                    crate::tab_state::TabState::WaitingOnAuth
+                } else {
+                    crate::tab_state::TabState::ClarifyingQuestion
+                },
+                confidence: if is_login { 0.95 } else { 1.0 },
+                data: if is_login {
+                    None
+                } else {
+                    Some(crate::tab_state::TabStateData {
+                        questions: Some(vec![prompt.question.clone()]),
+                        ..Default::default()
+                    })
+                },
+                action: Some(crate::tab_state::TabStateAction {
+                    surface: Some(crate::tab_state::Surface {
+                        kind: if is_login {
+                            "auth_prompt"
+                        } else {
+                            "clarifying_question"
+                        }
+                        .into(),
+                        payload: if is_login {
+                            serde_json::json!({"reason": "login_detected"})
+                        } else {
+                            serde_json::json!({"questions": [prompt.question]})
+                        },
+                    }),
+                    ..Default::default()
+                }),
+            });
+        }
         let (prompt, _) = external_imports::parse(&snapshot.screen_text)?;
         Some(crate::tab_state::TabStateClassification {
             state: crate::tab_state::TabState::ClarifyingQuestion,
@@ -535,6 +583,9 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn build_prompt_response(&self, option_index: usize, screen: &str) -> Vec<Vec<u8>> {
+        if let Some(steps) = first_run::response(option_index, screen) {
+            return steps;
+        }
         let trust_index = folder_trust::current_option_index(screen);
         let current = trust_index
             .or_else(|| highlighted_option_index(screen))
@@ -688,6 +739,10 @@ impl AgentProvider for ClaudeProvider {
 
     fn supports_lazy_skills(&self) -> bool {
         true
+    }
+
+    fn skill_mirror_dir(&self) -> Option<std::path::PathBuf> {
+        schemas::skill_mirror_dir()
     }
 
     fn icon_hint(&self) -> Option<&str> {

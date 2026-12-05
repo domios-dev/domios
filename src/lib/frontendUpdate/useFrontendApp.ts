@@ -30,8 +30,10 @@ export function useFrontendApp(selection: FrontendSelection): boolean {
       const checkpoint = frontendSignals.checkpointView();
       if (selection.pageSnapshot) {
         const saved = loadClientPageSelection();
-        savedSelection.current = saved;
         const route = initialPageSelection(selection.pageSnapshot, saved);
+        savedSelection.current = route.active_workspace_id
+          ? { workspaceId: route.active_workspace_id, tabId: route.focused_tab_id } : null;
+        if (savedSelection.current) saveClientPageSelection(savedSelection.current);
         if (route.active_workspace_id) {
           selection.selectWorkspace(route.active_workspace_id);
           const tabId = route.activeTabIds[route.active_workspace_id];

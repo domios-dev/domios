@@ -35,6 +35,7 @@ export function SecretBackendDetail({
   actionBusy,
   activity,
   activityDisplayMap,
+  embedded = false,
 }: {
   entry: CatalogEntry;
   config: AppConfigShape;
@@ -42,6 +43,7 @@ export function SecretBackendDetail({
   actionBusy?: string | null;
   activity?: PluginActivity;
   activityDisplayMap?: PluginActivityDisplayMap;
+  embedded?: boolean;
 }) {
   const backendId = entry.id;
   const secretsCfg = config.integrations?.secrets ?? {};
@@ -174,20 +176,30 @@ export function SecretBackendDetail({
 
   return (
     <div className="flex flex-col gap-4" data-testid="extensions-secret-backend-detail" data-plugin-id={entry.id}>
-      <PluginDetailHeader
-        entry={entry}
-        busy={actionBusy}
-        onAction={(kind, target, options) => onAction?.(kind, target, options)}
-        activity={activity}
-        activityDisplayMap={activityDisplayMap}
-      />
+      {!embedded && (
+        <PluginDetailHeader
+          entry={entry}
+          busy={actionBusy}
+          onAction={(kind, target, options) => onAction?.(kind, target, options)}
+          activity={activity}
+          activityDisplayMap={activityDisplayMap}
+        />
+      )}
 
       <label
-        className="ct-card ct-card--static flex items-start gap-2.5 px-3.5 py-3"
-        style={{
-          cursor: busy ? "default" : "pointer",
-          background: isActive ? "color-mix(in srgb, var(--ct-accent) 8%, var(--ct-bg))" : undefined,
-        }}
+        className={
+          embedded
+            ? "store-inspector-inline-toggle"
+            : "ct-card ct-card--static flex items-start gap-2.5 px-3.5 py-3"
+        }
+        style={
+          embedded
+            ? { cursor: busy ? "default" : "pointer" }
+            : {
+                cursor: busy ? "default" : "pointer",
+                background: isActive ? "color-mix(in srgb, var(--ct-accent) 8%, var(--ct-bg))" : undefined,
+              }
+        }
       >
         <input
           type="checkbox"
@@ -200,7 +212,7 @@ export function SecretBackendDetail({
         <div>
           <div className="text-[13px] font-medium text-[var(--ct-fg)]">Use as your default secret store</div>
           <div className="mt-0.5 text-xs leading-relaxed text-[var(--ct-muted-fg)]">
-            When on, this plugin handles all <code>codeterm mem secret</code> reads and writes. Off falls back to the
+            When on, this plugin handles all <code>domios mem secret</code> reads and writes. Off falls back to the
             built-in local file store.
           </div>
         </div>
@@ -210,7 +222,11 @@ export function SecretBackendDetail({
         <div
           role="status"
           data-testid="extensions-secret-backend-fallback"
-          className="ct-card ct-card--static border border-[var(--ct-yellow)]/40 px-3.5 py-3 text-xs space-y-1"
+          className={
+            embedded
+              ? "space-y-1 border-l-2 border-[var(--ct-yellow)] pl-3 text-xs"
+              : "ct-card ct-card--static border border-[var(--ct-yellow)]/40 px-3.5 py-3 text-xs space-y-1"
+          }
         >
           <div className="font-medium text-[var(--ct-yellow)]">
             Local secret storage is active ({backendId} unavailable)
@@ -228,7 +244,7 @@ export function SecretBackendDetail({
             <PluginView pluginId={entry.id} api={config.api} embedded />
           </div>
           {st === "unlocked" && (
-            <div className="ct-card ct-card--static space-y-3 p-4">
+            <div className={embedded ? "space-y-3 pt-2 border-t border-[color-mix(in_srgb,var(--ct-fg)_8%,transparent)]" : "ct-card ct-card--static space-y-3 p-4"}>
               <div>
                 <GroupLabel className="mb-1.5 text-xs">Default organization</GroupLabel>
                 <select

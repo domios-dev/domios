@@ -12,6 +12,8 @@ and infrastructure failures still block; never hide diagnostics or inflate basel
 
 Shared Workers use `./build.sh fmt --paths <owned-files>` after declaring edit paths; repository-wide formatting belongs to the integrator. Local mutating dispatch shares canonical by default, selecting a lane for overlap or `build-breaking` work. Stage and commit only owned paths. Shared compile failures identify foreign source paths without changing their nonzero exit. Remaining lanes retain the serialized shared intermediate cache and separate final targets. Sccache's Rust cwd hashing is not normalized by `SCCACHE_BASEDIRS`; do not claim equal worktree keys from that setting. DEV policy remains incremental without sccache.
 
+`build.sh` and the gateway exit 77 for Rust compiles from task-bound Worker/reviewer tabs and their utility shells (`scripts/build-caller-guard.mjs` lists the operations; add new compiling ones there).
+
 ## Prerequisites
 
 ### Windows
@@ -30,23 +32,28 @@ Shared Workers use `./build.sh fmt --paths <owned-files>` after declaring edit p
 - `build-essential`, `libwebkit2gtk-4.1-dev`, `libssl-dev`, `libgtk-3-dev`
 - Rust, Node.js, pnpm
 
-## Local Linux package
+## Local Windows and Linux packages
 
-Use the normal gateway entry for a local Debian package, including its frontend,
-CLI and embedded resources:
+Build unsigned local installers through the shared final component stage. On Windows,
+from Git Bash in the checkout, build NSIS with:
 
 ```bash
-cat > /tmp/codeterm-local-bundle.json <<'EOF'
-{"bundle":{"createUpdaterArtifacts":false}}
-EOF
-./build.sh release-bundle --bundles deb --config /tmp/codeterm-local-bundle.json --ci
+./build.sh release-bundle --bundles nsis --ci
 ```
 
-`release-bundle` forwards trailing Tauri flags, including config paths with spaces.
-This override produces a local installer without updater artifacts; public
-publishing keeps the signed release workflow. The package is written under
-`src-tauri/target/release/bundle/deb` unless the normal target policy selects
-another existing target root.
+On Linux, build a Debian package and AppImage together, or select `deb` alone:
+
+```bash
+./build.sh release-bundle --bundles deb,appimage --ci
+```
+
+The installers are under `src-tauri/target/release/bundle/` unless the target
+policy selects another root. `release-bundle` accepts `--bundles`, `--config`
+(with a JSON string or path), and `--ci` for these local packages; a config is
+applied to both compilation and bundling. Updater artifacts are disabled for
+local packages. CI signs public releases separately. Linux AppImage bundling
+sets `NO_STRIP` to preserve the staged component bytes; the release smoke checks
+the extracted manifest against both executables.
 
 Hosted Linux/Windows arm64 use `release-arm64-compile TAG SOURCE_SHA ARCHIVE` with
 an explicit `CARGO_BUILD_TARGET` and `CODETERM_USE_SCCACHE=0`. This operation builds
@@ -241,19 +248,15 @@ configured compile-time project values, rebuilding mesh and server consumers.
 Firebase keys remain scoped to server compilation; release configuration and
 the entitlement verification policy retain their existing behavior.
 
-Local `dev` and `dev-server` read build secrets from the main checkout's ignored
-`.env`, resolved through Git's common directory. Lanes read that same local file;
-never copy it into a lane, CI job, archive or artifact. Values remain private to
-the launcher until their existing compiler phase needs them. Release and CI keep
-their existing secure sources and never load this file.
+**A local DEV build needs no keys.** Without `.env` or any key, `dev` builds
+local-only: no cloud sign-in, no remote cache. A clean machine just runs `dev`.
 
-Run `./build.sh dev-env` once to create it from the configured vault, and rerun
-after rotating a build key. The operation preserves unrelated entries, atomically
-updates the build entries, refuses CI or a Git-tracked path, and limits access to
-the current user (mode 0600 on Unix, protected user-only ACL on Windows). It prints
-key names only. Verify exclusion with `git check-ignore .env` in the main
-checkout. Missing configuration reports the missing key name without its value.
-The keys are `DOMIOS_FIREBASE_API_KEY`, `DOMIOS_FIREBASE_PROJECT_ID`,
+Optional keys live in the main checkout's ignored `.env` (resolved through Git's
+common directory; lanes read the same file; never copy it into a lane, CI job,
+archive or artifact). Release and CI use their own secret sources and never load
+it. `./build.sh dev-env` fills it from the vault (rerun after rotating a key): it
+keeps unrelated entries, refuses CI or a Git-tracked path, restricts access to the
+current user, and prints key names only. The optional keys are `DOMIOS_FIREBASE_API_KEY`, `DOMIOS_FIREBASE_PROJECT_ID`,
 `DOMIOS_FIREBASE_APP_ID`, `DOMIOS_ACCOUNT_REDEEM_URL`, `DOMIOS_QA_PROJECT_ID`,
 `DOMIOS_QA_FIREBASE_API_KEY`, `DOMIOS_QA_FIREBASE_APP_ID`,
 `DOMIOS_BILLING_FUNCTIONS_URL`, `DOMIOS_SCCACHE_S3_ACCESS_KEY`,
@@ -355,6 +358,8 @@ already resumes the calling tab with a default continuation intent. Keep the
 command short unless the continuation itself must be customized.
 
 ## Choose one operation
+
+Builds, tests and the sccache server run at normal priority. `CODETERM_BUILD_PRIORITY=background` lowers compile and test trees (below normal; `nice 10` on Unix) and gives priority back when a DEV runtime launches.
 
 The service-core Tauri reach ratchet runs in verify, release-preflight and the
 file-sizes QA/CI gate. Run `bash scripts/check-tauri-reach.sh` for focused proof. Its
@@ -500,15 +505,19 @@ and compact unit/stale-reason entries enter the job JSON. History shows up to te
 rebuilt units per job, ranked by observed dirty events; the complete list is in
 JSON. Missing Cargo reasons stay unknown. This counts invalidations, not CPU time.
 
-Normal idle cache-server starts enable `sccache::server=debug` and write
-`sccache-server.log` in the gateway directory (or use `SCCACHE_ERROR_LOG`). Each
-job copies only its new `CannotCache` lines into `jobs/<id>.sccache.log`, preserving
-the observed Rust unit, crate type and reason (including build scripts and
-proc-macros). A pre-existing server keeps its logging configuration: per-unit
-evidence remains unavailable until a normal owned idle server transition enables
-logging. History says so alongside aggregate non-cacheable reason counts; do not
-restart a matching live server solely to populate history. Raw side logs remain
-diagnostic artifacts, not a second job store. No history can reconstruct old reasons.
+Normal idle cache-server starts log at `SCCACHE_LOG=warn` to `sccache-server.log`
+in the gateway directory (or `SCCACHE_ERROR_LOG`), and rotate the log when it
+exceeds `CODETERM_SCCACHE_LOG_MAX_MB` (default **50 MiB**, configured in
+`scripts/cache-retention.config.json`), keeping at most one bounded
+`sccache-server.log.1` backup. Persistent debug-level logging is off by default;
+set `CODETERM_SCCACHE_DEBUG_LOG=1` (or an explicit `SCCACHE_LOG`) when starting an
+idle server to capture `sccache::server=debug` per-unit `CannotCache` lines into
+`jobs/<id>.sccache.log`. A pre-existing server keeps its logging configuration:
+per-unit evidence remains unavailable until an idle server transition enables
+debug logging. History says so alongside aggregate non-cacheable reason counts; do
+not restart a matching live server solely to populate history. Raw side logs
+remain diagnostic artifacts, not a second job store. No history can reconstruct
+old reasons.
 
 Check syntax with `bash -n build.sh && bash -n scripts/build-gateway.sh && bash -n scripts/cache-policy.sh` and inspect
 `./build.ps1 build-history --last 5 --json` on BLACKSTAR.
@@ -669,7 +678,7 @@ default toolchain.
 
 GitHub Actions jobs, hosted and self-hosted, normalize `SCCACHE_BASEDIRS` because
 each job owns one checkout. Linux and macOS release jobs relocate their physical
-clone to `/tmp/domios-ci/checkout` (`/private/tmp/domios-ci/checkout` on macOS),
+clone to `/tmp/domios-ci/checkout` (`~/Library/Caches/domios-ci/checkout` on macOS),
 retain the runner workspace as a symlink, and restore it in an always step.
 An exclusive owner receipt refuses concurrent jobs or abandoned storage; inspect
 the recorded run before recovering a failed restoration. Symlinks alone do not
@@ -757,6 +766,8 @@ Mesh peers run the same verbs in their own gateway, with their own warm cache an
 | `./build.sh test-one <scope> <name> --peer <name>` and `--prereq DIFF` on any peer verb | `test-one` runs the same focused test in the peer's gateway. `--prereq DIFF` ships a unified diff (base64 in the job command) that the peer applies with `git apply --index` and commits locally on top of the job SHA before the runner starts. Use it for an identical prerequisite such as a unix compile fix the SHA predates. The commit is never pushed, the next job's checkout discards it, and check-queue then checks `HEAD`. The dispatcher prints and records the diff's name and sha256. A diff that does not apply reports `outcome=bootstrap_failed stage=prereq` and leaves the checkout clean at the SHA. |
 | `./build.sh peer-route [--os OS]` | Shows what `--peer auto` would choose. |
 
+A refused dispatch (CLI failure, or a reply naming no job tab) exits non-zero with `peer <name> refused the job tab: ...`; check `node --test scripts/build-incidents.test.mjs`.
+
 Dispatch returns at once with `peer-job: id=... peer=... remote-tab=... deadline=...` and writes a record under `<gateway dir>/peer-jobs/`. The SHA must be on a remote-tracking branch (push first). Completion is one message to the calling agent tab (`CODETERM_TAB_ID`, or `--reply-tab`) through `domios send --require-agent --mesh <origin instance id>`; nothing polls. The message starts `[peer-job <id>] peer=<peer> verb=<verb> sha=<sha> outcome=passed|failed|busy|deadline exit=N wall=Ns`, then the same summary lines the local verb prints (`errors=`, `warnings=... failing=`, `app-test ...` receipts, `check-queue: sha=...`, nextest `Summary [...] N tests run: ...`, `check-workspace: ...`), up to 12 error or failing-test lines, and `remote-log=<peer path> gateway-log=<peer gateway log>`. Bootstrap failures report `outcome=not_setup|busy|bootstrap_failed stage=<step>` instead.
 
 `--peer auto` reads each OS-matching routable peer's load over mesh: `domios tab list --mesh <peer>` finds its `Buildpeer` tab and `domios tab exec --mesh <peer>` runs `./build.sh peer-status`, which first reaps a dead gateway owner or queue ticket exactly as `gateway-status` does (so a cancelled CI job's orphaned lock never reads as busy), then prints one `PEER_STATUS {json}` line (gateway state, active job, queue length, last job end, peer job lock). The least-loaded idle peer wins, ties going to the peer idle longest; a peer that is unreachable, not set up or slower than the 20 s probe deadline is skipped, and when no peer is idle the dispatch exits 75 with each peer's state.
@@ -810,7 +821,15 @@ Missing-checkout targets and targets unused for `CODETERM_CACHE_MAX_AGE_DAYS` (d
 
 At the same hook, installed `cargo-sweep` prunes the current checkout's `src-tauri/target` and `cli/target` with the same configurable age. An unavailable sweep tool prints one installation hint; sweep failures do not fail a build. `SCCACHE_CACHE_SIZE` is explicitly exported with default **10G** before starting sccache. An already-running server retains its startup configuration: apply changed sccache limits only by restarting it with the gateway idle, never during compilation.
 
-Run `./build.sh gc --dry-run` to preview or `./build.sh gc` to reclaim immediately (Windows: `./build.ps1 gc --dry-run` / `./build.ps1 gc`). Manual GC acquires the machine gateway, bypasses the hourly throttle, and reports exceptional bytes reclaimed plus sweep output. Dry-run preserves artifacts and the hourly timestamp. Normal targets have an age policy; current artifacts and protected exceptional targets can exceed their usual retained size.
+Run `./build.sh gc --dry-run` to preview or `./build.sh gc` to reclaim immediately (Windows: `./build.ps1 gc --dry-run` / `./build.ps1 gc`). Manual GC acquires the machine gateway, bypasses the hourly throttle, and reports bytes reclaimed across all retention steps. Dry-run preserves artifacts and the hourly timestamp. If one retention step fails, GC logs the failure, continues the remaining steps, and exits non-zero at the end so one broken step never blocks the rest of retention.
+
+Cargo writes `CACHEDIR.TAG` only in final target directories, not in `CARGO_BUILD_BUILD_DIR` (`lanes` or hashed `build/<2hex>/<14hex>` directories). GC guards (`cargo-build-gc.py`, `cargo-build-gc.mjs`, `rust-build-dir-retention.mjs`) therefore recognize a Cargo cache directory by a positive marker (`CACHEDIR.TAG`, `.rustc_info.json`, or `.domios-intermediates.json`) inside the strict cache layout, refusing anything outside it. Superseded-unit trimming covers both live hashed build directories and `lanes`.
+
+Incremental retention defaults live in `scripts/cache-retention.config.json` (with optional additive overrides in `<gateway>/cache-retention.config.json` or environment variables):
+- `CODETERM_INCREMENTAL_IDLE_HOURS` (default **2**): idle age threshold for pruning superseded incremental variants and old `s-*` sessions across `build/*/*`, `lanes`, and checkout targets.
+- `CODETERM_INCREMENTAL_MAX_VARIANTS` (default **1**): hard cap on retained incremental variants per crate and profile in the check-worktree and `lanes` (newest variant kept; other live build directories keep up to 3 active variants within the idle window before trimming to 1).
+- `CODETERM_SCCACHE_LOG_MAX_MB` (default **50**): caps and rotates `sccache-server.log` on idle sccache starts and during idle `build.sh gc`.
+- `CODETERM_QA_RESIDUE_TTL_DAYS` (default **3**): `build.sh gc` and hourly retention sweep caches (`fastembed_cache`, `frontend-bundles`, `cache`), `logs`, `crashes`, and `pdb` from non-running named `~/.domios-dev-*` instance directories and their `com.domios.dev.*` WebView2 profiles once idle past the TTL (preserving instance config, DBs, and secrets; empty residue-only dirs and orphaned WebView2 profiles whose instance dir is gone entirely are removed). Protected peer names (`acceptance-r161`, `curated`, plus any machine-local entries in `<gateway>/cache-retention.config.json` or `CODETERM_PROTECTED_DEV_INSTANCES`) are read from config, never hard-coded in scripts. Default `~/.domios-dev`, `com.domios.dev`, and prod `~/.domios` / `com.domios.app` are never touched.
 
 Check-queue worktrees live in `check-worktrees/<common-gitdir-hash>/check-worktree`
 inside the gateway. Linked lanes share their repository's checkout; independent

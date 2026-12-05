@@ -69,16 +69,23 @@ fn recording_enabled_preference_round_trips_per_plugin() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("local-recording-selections.json");
     let store = RecordingSelectionStore::open(path.clone());
-    assert!(!store.enabled("own").unwrap());
-    store.set_enabled("own", true).unwrap();
+    let enabled_path = enabled_path(&path);
+    assert!(!enabled_path.exists());
+    assert!(store.restore_enabled("own").unwrap());
+    assert_eq!(
+        std::fs::read_to_string(enabled_path).unwrap(),
+        r#"{"own":true}"#
+    );
     store.set_enabled("other", false).unwrap();
 
-    let reopened = RecordingSelectionStore::open(path);
-    assert!(reopened.enabled("own").unwrap());
-    assert!(!reopened.enabled("other").unwrap());
-    assert!(!reopened.enabled("missing").unwrap());
+    let reopened = RecordingSelectionStore::open(path.clone());
+    assert!(reopened.restore_enabled("own").unwrap());
+    assert!(!reopened.restore_enabled("other").unwrap());
+    assert!(reopened.restore_enabled("missing").unwrap());
     reopened.set_enabled("own", false).unwrap();
-    assert!(!reopened.enabled("own").unwrap());
+    assert!(!RecordingSelectionStore::open(path)
+        .restore_enabled("own")
+        .unwrap());
 }
 
 #[test]
@@ -88,7 +95,7 @@ fn recording_enabled_failed_save_does_not_change_memory() {
     std::fs::write(&blocker, b"").unwrap();
     let store = RecordingSelectionStore::open(blocker.join("selections.json"));
     assert!(store.set_enabled("own", true).is_err());
-    assert!(!matches!(store.enabled("own"), Ok(true)));
+    assert!(store.restore_enabled("own").is_err());
 }
 
 #[test]
@@ -99,7 +106,7 @@ fn recording_enabled_corrupt_store_refuses_read_and_write() {
     std::fs::write(&enabled_path, "{broken").unwrap();
     let store = RecordingSelectionStore::open(selections_path);
     assert_eq!(
-        store.enabled("own").unwrap_err(),
+        store.restore_enabled("own").unwrap_err(),
         "recording_preference_store_unavailable"
     );
     assert_eq!(

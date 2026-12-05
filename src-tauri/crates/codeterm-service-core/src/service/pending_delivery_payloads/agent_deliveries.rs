@@ -128,6 +128,8 @@ pub(crate) struct AgentDeliveryStore {
     epoch: String,
     root_initialized: Mutex<bool>,
     tabs: Mutex<HashMap<String, Arc<AgentDeliveryTab>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    sealed: AtomicBool,
 }
 
 impl AgentDeliveryStore {
@@ -137,7 +139,19 @@ impl AgentDeliveryStore {
             epoch: uuid::Uuid::new_v4().to_string(),
             root_initialized: Mutex::new(false),
             tabs: Mutex::new(HashMap::new()),
+            #[cfg(any(test, feature = "test-support"))]
+            sealed: AtomicBool::new(false),
         }
+    }
+
+    /// Fixture teardown: no operation loads a tab again, and every disk operation already
+    /// under a tab's lock finishes before this returns, so the data directory can be removed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seal_for_test(&self, deadline: std::time::Duration) -> bool {
+        self.sealed.store(true, Ordering::Release);
+        let tabs: Vec<_> = self.tabs.lock().values().cloned().collect();
+        tabs.iter()
+            .all(|tab| tab.index.try_lock_for(deadline).is_some())
     }
 
     pub(crate) fn enqueue(
@@ -427,9 +441,9 @@ impl AgentDeliveryStore {
         tab_id: &str,
     ) -> Result<Vec<AgentDeliveryReceipt>, String> {
         let tab = self.tab(tab_id);
+        // Receipt I/O stays under the tab lock, so a fixture seal waits for it.
         let mut loaded = tab.index.lock();
         self.load(&tab, &mut loaded)?;
-        drop(loaded);
         let dir = pending_receipts_dir(&tab);
         owner_directory(dir.parent().ok_or("agent delivery receipt root missing")?)?;
         owner_directory(&dir)?;
@@ -470,7 +484,6 @@ impl AgentDeliveryStore {
         let tab = self.tab(&receipt.tab_id);
         let mut loaded = tab.index.lock();
         self.load(&tab, &mut loaded)?;
-        drop(loaded);
         persist_receipt(&pending_receipt_path(&tab, &receipt.id)?, receipt)
     }
 
@@ -484,7 +497,6 @@ impl AgentDeliveryStore {
         let tab = self.tab(&receipt.tab_id);
         let mut loaded = tab.index.lock();
         self.load(&tab, &mut loaded)?;
-        drop(loaded);
         receipt.exact_text.clear();
         receipt.anchor = None;
         persist_receipt(&settled_receipt_path(&tab, &receipt.id)?, receipt)?;
@@ -591,6 +603,10 @@ impl AgentDeliveryStore {
     }
 
     fn discover_tab_ids(&self, report: impl FnOnce(usize, &str)) -> Result<Vec<String>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.sealed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -689,6 +705,10 @@ impl AgentDeliveryStore {
         tab: &AgentDeliveryTab,
         loaded: &'a mut Option<AgentDeliveryIndex>,
     ) -> Result<&'a mut AgentDeliveryIndex, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.sealed.load(Ordering::Acquire) {
+            return Err("agent delivery outbox is sealed for fixture teardown".into());
+        }
         if loaded.is_none() {
             let mut initialized = self.root_initialized.lock();
             if !*initialized {

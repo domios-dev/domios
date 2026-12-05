@@ -8,6 +8,7 @@ pub mod analytics;
 pub mod appearance;
 pub mod blueprint;
 pub mod bridge;
+pub mod canvas;
 pub mod capabilities;
 pub mod cron;
 pub mod curator;
@@ -125,3 +126,4 @@ pub(crate) fn render_workspace_map(
 }
 
 pub mod app;
+pub mod app_workspace;

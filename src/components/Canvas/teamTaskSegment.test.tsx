@@ -332,7 +332,7 @@ describe("shared task side panel", () => {
     await openFromTasksBoard(host, KEYED);
 
     expect(shellMode(host)).toBe("tasks");
-    expect(tabNames(host)).toEqual(["Board", "Spec", "Plan", "Tasks"]);
+    expect(tabNames(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks"]);
     const panel = sidePanel() as HTMLElement;
     expect(panel.getAttribute("role")).toBe("dialog");
     expect(panel.getAttribute("aria-label")).toBe("Task CT-7 Render the segment");
@@ -422,7 +422,7 @@ describe("temporary task segment through show full", () => {
     await openFull(host, KEYED);
 
     expect(sidePanel()).toBeNull();
-    expect(tabNames(host)).toEqual(["Board", "Spec", "Plan", "Tasks", "Task CT-7"]);
+    expect(tabNames(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks", "Task CT-7"]);
     const tab = modeTab(host, "task");
     expect(tab.getAttribute("aria-selected")).toBe("true");
     expect(tab.closest("[data-group]")?.previousElementSibling?.getAttribute("data-group")).toBe("plan");
@@ -444,7 +444,7 @@ describe("temporary task segment through show full", () => {
     await openFull(host, KEYED);
 
     await act(async () => (host.querySelector('[data-testid="plan-view-temporary-tab-close"]') as HTMLButtonElement).click());
-    expect(tabNames(host)).toEqual(["Board", "Spec", "Plan", "Tasks"]);
+    expect(tabNames(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks"]);
     expect(shellMode(host)).toBe("tasks");
     expect(document.activeElement).toBe(modeTab(host, "tasks"));
   });

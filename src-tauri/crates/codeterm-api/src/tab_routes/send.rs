@@ -92,6 +92,7 @@ pub async fn chat_send_text(
     let tab_id = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(SendRejection::from)?;
+    state.svc.clear_prompt_suggestion(&tab_id);
     let owner = state.clone();
     let target = tab_id.clone();
     let client_token = body.client_token.clone();
@@ -557,6 +558,9 @@ pub async fn send_text(
         .map_err(|_| DeliveryError::TabNotReachableOnPeer {
             tab: raw_tab_id.clone(),
         })?;
+    if !body.raw && body.actions.is_none() {
+        state.svc.clear_prompt_suggestion(&tab_id);
+    }
     authority::bind_source(&state, &headers, &mut body, svc_token_match.is_some())?;
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
     let local_tab = matches!(

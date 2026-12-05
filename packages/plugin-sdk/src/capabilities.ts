@@ -145,6 +145,10 @@ export interface AgentProvider {
   /** Implement only when a resumed session drops the launch-time system prompt. */
   buildResumeCommandWithContext?(params: ResumeParams): string | null;
   buildPromptResponse?(optionIndex: number, screen?: string): string[];
+  /** The live screen accepts one typed answer (a sign-in code); `link` is the page that issues it. */
+  promptTextEntry?(screen: string): { link: string | null } | null;
+  /** Base64 steps typing one answer plus Enter on this exact live screen, or `null` to refuse. */
+  textPromptResponse?(text: string, screen: string): string[] | null;
   /** Directory-trust dialog on the live screen: one base64 key, `[]` to hold it, `null` when none is shown. */
   directoryTrustPromptResponse?(screen: string): string[] | null;
   /** Best-effort persistence for an exact folder already authorized by the host. */
@@ -225,6 +229,8 @@ export interface AgentProvider {
   structuredToolFileDiffs?(part: unknown): FileDiff[] | null;
   usesStructuredChat?(): boolean;
   readStructuredChat?(cwd: string, sessionId: string, cursor?: string | null): unknown;
+  /** The store file every session writes to; the host re-reads when it or a sibling like `-wal` changes. */
+  sessionStorePath?(): string | null;
   checkIntegration?(): unknown;
   installIntegration?(apiPort: number, options: (OptionalWireFields<import("./gen/IntegrationInstallOptions").IntegrationInstallOptions, "repair">)): unknown;
   uninstallIntegration?(): unknown;
@@ -632,6 +638,35 @@ export interface AgentCommandHandler {
   onAgentCommand(ctx: AgentCommandCtx): ({result: NonNullable<import("./gen/AgentCommandOut").AgentCommandOut["result"]>; catalogueChanged?: import("./gen/AgentCommandOut").AgentCommandOut["catalogueChanged"]}) | ({error: NonNullable<import("./gen/AgentCommandOut").AgentCommandOut["error"]>});
 }
 
+// ── onPluginInput (closed plugin-input secure input consumer) ──
+
+export type PluginInputKind = "password" | "code" | "token" | "key";
+export type PluginInputMode = "one_shot" | "persistent";
+
+export interface PluginInputSlotDecl {
+  id: string;
+  kind: PluginInputKind;
+  mode: PluginInputMode;
+  reason: string;
+  /** Required for persistent slots (`domios:plugin:<plugin-id>:<key>`); must be omitted for one_shot slots. */
+  vaultName?: string;
+}
+
+export interface PluginInputContext {
+  slot: string;
+  kind: PluginInputKind;
+  requestId: string;
+  value: string;
+}
+
+export type PluginInputResult =
+  | { ok: true }
+  | { ok: false; error?: string; uncertain?: boolean };
+
+export interface PluginInputHandler {
+  onPluginInput(ctx: PluginInputContext): PluginInputResult;
+}
+
 // ── The default-export shape: every capability method optional ──
 
 export interface PluginModule
@@ -646,6 +681,7 @@ export interface PluginModule
     Partial<ChatPreprocessor>,
     Partial<WebhookReceiver>,
     Partial<AgentCommandHandler>,
+    Partial<PluginInputHandler>,
     Partial<SurfaceAgentHandler>,
     Partial<ModelProviderConfig> {
   onPermissionChanged?(event: PermissionChangedEvent): void | import("./gen/HostError").HostError;

@@ -440,6 +440,8 @@ pub struct Capabilities {
     /// What `pickFile` may bring in; required by, and only allowed with, that action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_inputs: Option<super::ViewInputs>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_slots: Vec<crate::plugin_input::PluginInputSlotDecl>,
     #[serde(default, flatten, skip_serializing)]
     pub(crate) unknown: std::collections::BTreeMap<String, serde_json::Value>,
 }

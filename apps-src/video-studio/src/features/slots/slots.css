@@ -1,0 +1,399 @@
+/* ============================================================================
+ * Generalized Shot Slots, Hover Triptych & Socket Render-Content Inspector
+ * ============================================================================
+ * Strictly consumes --ct-* / --vs-* tokens. Zero hex colors in chrome,
+ * zero ALL CAPS, type floor >= 11px, dot+word statuses.
+ */
+
+/* Timeline Shot Slot DOM Overlay */
+.vs-slot-overlays-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  overflow: hidden;
+}
+
+.vs-slot-card {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-default, var(--vs-border-default));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  pointer-events: auto;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color var(--vs-duration-fast) var(--vs-ease-decel),
+    background var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-slot-card.is-ready-take {
+  background: var(--vs-track-video-fill);
+  border-color: var(--vs-track-video);
+}
+
+.vs-slot-card.is-hold {
+  border-color: var(--ct-border-default, var(--vs-border-default));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-slot-card.is-selected {
+  border-color: var(--ct-accent, var(--vs-accent));
+  box-shadow: 0 0 0 1px var(--ct-accent, var(--vs-accent));
+}
+
+.vs-slot-thumb {
+  width: 44px;
+  height: 100%;
+  max-height: 32px;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-slot-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-slot-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vs-slot-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vs-slot-id {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-slot-beat {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vs-slot-row-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vs-slot-gates {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vs-slot-gate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+.vs-slot-gate-chip.is-ok {
+  color: var(--ct-ok, var(--vs-ok));
+}
+
+.vs-slot-gate-chip.is-err {
+  color: var(--ct-err, var(--vs-err));
+}
+
+.vs-slot-gate-chip.is-warn {
+  color: var(--ct-warn, var(--vs-warn));
+}
+
+/* Hover Triptych Card (Guide | Key | Selected take) */
+.vs-slot-triptych {
+  position: fixed;
+  z-index: 82;
+  width: 440px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-default, var(--vs-border-default));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  box-shadow: var(--vs-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.vs-slot-triptych-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-slot-triptych-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-slot-triptych-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vs-slot-triptych-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vs-slot-triptych-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 5px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-slot-triptych-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-slot-triptych-slate {
+  padding: 4px 6px;
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  text-align: center;
+  line-height: 1.25;
+}
+
+.vs-slot-triptych-label {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vs-slot-triptych-gates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+}
+
+.vs-slot-triptych-gate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+.vs-slot-triptych-gate-sep {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  opacity: 0.6;
+}
+
+.vs-slot-hold-line,
+.vs-slot-hold-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.vs-slot-hold-line .vs-status-dot,
+.vs-slot-hold-banner .vs-status-dot {
+  margin-top: 5px;
+}
+
+/* Preview Slate Card for unrendered / held shot slots */
+.vs-slot-preview-slate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  text-align: center;
+}
+
+/* Inspector Slot Take Rows */
+.vs-slot-take-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-slot-take-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-slot-take-row.is-selected {
+  border-color: var(--ct-accent, var(--vs-accent));
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+}
+
+.vs-slot-owner-note-line {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ct-fg, var(--vs-fg));
+  word-break: break-word;
+}
+
+/* Large Ordered Refs & Keys Gallery (Socket Render-Content Inspector) */
+.vs-slot-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vs-slot-gallery.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.vs-slot-gallery-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vs-slot-gallery-card.is-hero {
+  grid-column: 1 / -1;
+}
+
+.vs-slot-gallery-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-slot-gallery-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-slot-gallery-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-slot-gallery-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.vs-slot-gallery-role {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-slot-gallery-caption {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-slot-prompt-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ct-fg, var(--vs-fg));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vs-slot-prompt-text.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

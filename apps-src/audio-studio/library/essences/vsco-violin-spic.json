@@ -1,0 +1,46 @@
+{
+  "id": "vsco-violin-spic",
+  "name": "VSCO violin ensemble spiccato",
+  "tags": [
+    "orchestral",
+    "strings",
+    "spiccato",
+    "pitched"
+  ],
+  "technique": "licensed recording in the native sampler",
+  "knobReferences": [
+    "knob: native:sampler.amp.gain"
+  ],
+  "formulas": [
+    "playback rate = source rate / output rate × 2^((note-root)/12)"
+  ],
+  "why": "A recorded violin section short bow; the source label says C4, but the measured root is C5 (MIDI 72); the sampler repitches from that root. See knowledge:genre-palette-gaps and knowledge:capabilities-sampler.",
+  "params": {
+    "amp.gain": {
+      "min": -18,
+      "max": -6,
+      "default": -9,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "sampler",
+    "asset": "genre-palettes/vsco-violin-spic.wav",
+    "sha256": "b734950875dff1dd7cda7c4721901516560b99f5655c3ffd40b6dc43c16e9c2f",
+    "root": 72,
+    "sourceUrl": "https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings/Violin%20Section/Spic/VlnEns_Spic_C4_v1_rr1.wav",
+    "patch": {
+      "amp.gain": -9
+    },
+    "author": "Sam Gossner and Simon Dalzell; editing by Elan Hickler",
+    "licenceUrl": "https://versilian-studios.com/vsco-community/",
+    "licenceChecked": "2026-12-03"
+  },
+  "references": [
+    {
+      "source": "https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings/Violin%20Section/Spic/VlnEns_Spic_C4_v1_rr1.wav",
+      "note": "Author: Sam Gossner and Simon Dalzell; editing by Elan Hickler; CC0-1.0; licence verified 2026-12-03 at https://versilian-studios.com/vsco-community/."
+    }
+  ],
+  "licence": "CC0-1.0"
+}

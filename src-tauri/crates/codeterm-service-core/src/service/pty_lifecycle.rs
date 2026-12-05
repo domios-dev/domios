@@ -461,11 +461,6 @@ fn handle_pty_death_with_cause(
     generation: u64,
     shutdown: Option<crate::crash::lifecycle::ShutdownReason>,
 ) -> PtyDeathOutcome {
-    let observed_tab = { svc.mux.read().tab_id_for_pty(pty_id) };
-    let captured_exit = observed_tab
-        .as_deref()
-        .filter(|_| shutdown.is_none())
-        .and_then(|tab| svc.capture_exit_tab_observation(tab));
     if !handle_pty_screen_death(&svc.pty, &svc.screen_state, pty_id, generation) {
         log::debug!(
             "[backend-reader] ignoring stale EOF for pty {} generation {}",
@@ -542,7 +537,6 @@ fn handle_pty_death_with_cause(
         return PtyDeathOutcome::PreservedForRecovery;
     }
     {
-        svc.observe_captured_tab_exit(pid, captured_exit);
         if let Some(tab) = ga_snapshot.as_ref() {
             svc.general_agent_watchdog_event(tab, super::general_agent::WatchdogEvent::PtyDeath);
         }

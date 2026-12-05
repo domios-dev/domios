@@ -1,13 +1,11 @@
 import { isConciergeTab } from "../../lib/tabInputPolicy";
 import { useMemo } from "react";
-import type { ApiConfig, Workspace } from "../../lib/types";
+import type { Workspace } from "../../lib/types";
 import type { JobsOpenScope } from "../Jobs/jobsLayout";
 import type { JobsTarget } from "../Jobs/JobsView";
 import { GeneralInventory } from "./GeneralInventory";
 import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
 import { GeneralWorkspaceTabs } from "./GeneralWorkspaceTabs";
-import { SidebarDisclosure } from "./SidebarDisclosure";
-import { SpinalCordButton } from "./SpinalCord";
 import {
   useWorkspaceTabActions,
   type SidebarWorkspaceDetailActions,
@@ -19,34 +17,61 @@ import { useAppearingTabs } from "./useAppearingTabs";
 import { projectUtilityShells } from "../General/generalOverviewModel";
 import { isSurfaceTab, surfaceOwnerId } from "../../lib/surfaceTab";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
-import { GeneralListMachineContext, TabItem } from "./TabItem";
-import { localInstanceLabel } from "../../lib/localInstanceName";
-import { useAccountMachineNames, useMeshMachineIdentities } from "../../lib/useMeshMachineIdentities";
+import { GeneralListContext, TabItem } from "./TabItem";
 import { observedGeneralViewers } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { remoteViewerIdentity } from "../../lib/remoteTabPortal";
+import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
+import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
+import { attachmentInset, ownerRowInset } from "./surfaceAttachmentModel";
+import { APP_PREFIX, SortableRow, TAB_PREFIX } from "./sortable";
+import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
+import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
+import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
+import {
+  filterAppsByScope,
+  resolveAppScope,
+  surfaceTabIdFromAppId,
+  useAllApps,
+  useWorkspaceAppsSelection,
+  workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+  type SavedWorkspaceApp,
+} from "../../lib/workspaceApps";
+import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
+
+const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
 /** The protected General workspace: its agents and the machine-wide inventory below them. */
-export function SidebarGeneralSection({ workspace, expanded, onToggle, providerId, api, data, actions, workspaces, onOpenJobs }: {
+export function SidebarGeneralSection({ workspace, providerId, data, actions, workspaces, onOpenJobs, onOpenServices }: {
   workspace: Workspace;
-  expanded: boolean;
-  onToggle: () => void;
   providerId?: string;
-  api?: ApiConfig;
   data: SidebarWorkspaceDetailData;
   actions: SidebarWorkspaceDetailActions;
   workspaces: Workspace[];
   onOpenJobs?: (workspaceId: string, target?: JobsTarget, scope?: JobsOpenScope) => void;
+  /** Opens the machine's services (the Mesh view). */
+  onOpenServices?: () => void;
 }) {
   const { generals } = usePairedWorkspaceInventory();
-  const machineNames = useAccountMachineNames();
-  const { local_instance_name } = useMeshMachineIdentities();
-  const localMachine = machineNames.local ?? local_instance_name ?? localInstanceLabel();
   const machineFilter = useSidebarMachineFilter();
   const pairedGenerals = useMemo(() => [...generals].sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) || a.peerId.localeCompare(b.peerId)), [generals]);
   const viewers = useMemo(() => observedGeneralViewers(pairedGenerals, data.tabs, workspace.id), [pairedGenerals, data.tabs, workspace.id]);
   const workspaceId = workspace.id;
+  const selectedPeerId = typeof machineFilter === "object" ? machineFilter.peerId : null;
+  const selectedPeer = selectedPeerId
+    ? pairedGenerals.find((peer) => peer.peerId === selectedPeerId)
+    : undefined;
+  const selectedPeerReachable = selectedPeer?.availability === "online";
+  const selectedPeerGeneralWorkspaceId = selectedPeer?.sessions[0]?.tab.workspace_id ?? "";
+  const appDrop = useAppScopeDrop(
+    { kind: "general" },
+    selectedPeerId ? selectedPeerGeneralWorkspaceId : workspaceId,
+    Boolean(selectedPeerId && !selectedPeerReachable),
+    () => {},
+    selectedPeerId,
+  );
   const sortedTabs = useMemo(() => tabsInWorkspace(workspace.tabs, data.tabs), [workspace.tabs, data.tabs]);
   const conciergeIds = useNeighborGatewayIds();
   const sessionTabs = useMemo(() => {
@@ -73,10 +98,39 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
     uiFontScale: data.uiFontScale,
   }), [data, appearingTabIds]);
 
-  const selectedPeer = typeof machineFilter === "object"
-    ? pairedGenerals.find((peer) => peer.peerId === machineFilter.peerId)
-    : undefined;
-  const selectedPeerReachable = selectedPeer?.availability === "online";
+  const selectedPeerApps = useAllApps(Boolean(selectedPeerId && selectedPeerReachable), selectedPeerId);
+  const appSelection = useWorkspaceAppsSelection();
+  const selectedPeerActiveAppId =
+    selectedPeerId && (appSelection.activeAppPeerId ?? null) === selectedPeerId
+      ? appSelection.activeAppId
+      : null;
+  const selectedPeerGeneralApps = useMemo(
+    () =>
+      selectedPeerId
+        ? filterAppsByScope(selectedPeerApps.active, selectedPeerApps.saved, { kind: "general" })
+        : null,
+    [selectedPeerId, selectedPeerApps.active, selectedPeerApps.saved],
+  );
+  const selectedPeerBoundByViewer = useMemo(() => {
+    const bound = new Map<string, ActiveAppInstance[]>();
+    if (!selectedPeerId || selectedPeerApps.active.length === 0) return bound;
+    const rawToViewerId = new Map<string, string>();
+    for (const { peer, session } of viewers) {
+      if (peer.peerId !== selectedPeerId) continue;
+      rawToViewerId.set(session.viewerId, session.viewerId);
+      rawToViewerId.set(session.tab.id, session.viewerId);
+    }
+    for (const app of selectedPeerApps.active) {
+      if (app.source?.kind === "surface") continue;
+      const scope = resolveAppScope(app);
+      const targetViewerId = scope.kind === "tab" ? rawToViewerId.get(scope.tab_id) : undefined;
+      if (!targetViewerId) continue;
+      const list = bound.get(targetViewerId);
+      if (list) list.push(app);
+      else bound.set(targetViewerId, [app]);
+    }
+    return bound;
+  }, [selectedPeerId, selectedPeerApps.active, viewers]);
 
   if (typeof machineFilter === "object"
     && !selectedPeerReachable
@@ -87,39 +141,85 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
 
   return (
     <section data-testid="general-section" className="sidebar-general-section" role="region" aria-label={`${workspace.name} workspace contents`}>
-      <div className="sidebar-structural-header sidebar-general-header w-full">
-        <SidebarDisclosure data-testid="general-section-toggle" className="sidebar-structural-toggle min-w-0" expanded={expanded} onClick={onToggle}>
-          <span className="sidebar-structural-label">GENERAL</span>
-        </SidebarDisclosure>
-        <SpinalCordButton api={api} />
-      </div>
-      {expanded && <GeneralListMachineContext.Provider value={localMachine}><GeneralWorkspaceTabs
+      {/* One General agent, on the same backing as a workspace's team card, with what the machine runs folded under it. */}
+      <div {...appDrop} data-testid="general-unit" className="sidebar-team-unit sidebar-general-unit">
+      <GeneralListContext.Provider value><GeneralWorkspaceTabs
         workspace={workspace}
         providerId={providerId}
         generalCwd={generalCwd}
-        observedRows={viewers.map(({ peer, session, attached }, index) => (
-          <TabItem
-            key={session.viewerId}
-            tab={attached ?? { ...session.tab, id: session.viewerId }}
-            index={index}
-            isActive={isWorkspaceTabActive(isActiveVisual, data.workspaceCanvasActive, session.viewerId, data.activeTabIds[workspaceId])}
-            onClick={() => activateTab(session.viewerId)}
-            onClose={() => (attached ? actions.closeTab : closeObserved)(
-              workspaceId,
-              session.viewerId,
-              session.tab.title,
-              attached?.remote_workspace_id ?? session.tab.workspace_id ?? undefined,
-            )}
-            onRename={!session.tab.protected ? title => renameTab(session.viewerId, title) : undefined}
-            canClose={!session.tab.protected}
-            readOnly={!attached}
-            workspaceId={workspaceId}
-            hasAgent={Boolean(session.tab.agent_type)}
-            status={data.tabStatuses[session.viewerId] ?? session.status ?? null}
-            attention={attached ? data.attention[session.viewerId] : null}
-            observedMachine={{ peerId: peer.peerId, name: peer.name, availability: peer.availability, cached: peer.cached && !attached }}
-          />
-        ))}
+        observedRows={viewers.map(({ peer, session, attached }, index) => {
+          const isSelectedPeer = peer.peerId === selectedPeerId;
+          // General shows this machine's agent only; another machine's General appears when that machine is selected.
+          const rowHidden = !(typeof machineFilter === "object" && isSelectedPeer);
+          const boundApps = isSelectedPeer ? selectedPeerBoundByViewer.get(session.viewerId) ?? [] : [];
+          const renderOwner = () => (
+            <SortableRow
+              key={session.viewerId}
+              id={`${TAB_PREFIX}${session.viewerId}`}
+              disabled
+              hidden={rowHidden}
+              data={{
+                group: "tab",
+                groupKey: `${peer.peerId}:general`,
+                workspaceId: session.tab.workspace_id || selectedPeerGeneralWorkspaceId,
+                peerId: peer.peerId,
+                bindTabId: session.tab.id,
+                canBindApp: peer.availability === "online",
+              }}
+            >
+              <TabItem
+                tab={attached ?? { ...session.tab, id: session.viewerId }}
+                index={index}
+                isActive={isWorkspaceTabActive(isActiveVisual, data.workspaceCanvasActive, session.viewerId, data.activeTabIds[workspaceId])}
+                onClick={() => activateTab(session.viewerId)}
+                onClose={() => (attached ? actions.closeTab : closeObserved)(
+                  workspaceId,
+                  session.viewerId,
+                  session.tab.title,
+                  attached?.remote_workspace_id ?? session.tab.workspace_id ?? undefined,
+                )}
+                onRename={!session.tab.protected ? title => renameTab(session.viewerId, title) : undefined}
+                canClose={!session.tab.protected}
+                readOnly={!attached}
+                workspaceId={workspaceId}
+                hasAgent={Boolean(session.tab.agent_type)}
+                status={data.tabStatuses[session.viewerId] ?? session.status ?? null}
+                attention={attached ? data.attention[session.viewerId] : null}
+                observedMachine={{ peerId: peer.peerId, name: peer.name, availability: peer.availability, cached: peer.cached && !attached }}
+              />
+            </SortableRow>
+          );
+          if (boundApps.length === 0) return renderOwner();
+          const insetPx = attachmentInset(ownerRowInset("loose", data.touchMode));
+          const extraAttachments: ExtraSurfaceAttachment[] = boundApps.map((app) => ({
+            id: `${APP_PREFIX}${app.app_id}`,
+            node: (
+              <WorkspaceAppAttachmentRow
+                app={app}
+                workspaceId={app.workspace_id || selectedPeerGeneralWorkspaceId}
+                peerId={peer.peerId}
+                isActive={selectedPeerActiveAppId === app.app_id}
+                insetPx={insetPx}
+                touchMode={data.touchMode}
+                uiFontScale={data.uiFontScale}
+                sortable={selectedPeerReachable}
+                onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peer.peerId)}
+                onClose={(appId) => { void stopSidebarWorkspaceApp(appId, app.title, peer.peerId); }}
+              />
+            ),
+          }));
+          return (
+            <SurfaceOwnerBlock
+              key={session.viewerId}
+              ownerId={session.viewerId}
+              attachments={[]}
+              extraAttachments={extraAttachments}
+              compact={false}
+              renderOwner={renderOwner}
+              renderAttachment={() => null}
+            />
+          );
+        })}
         activeTabId={data.activeTabIds[workspaceId] ?? null}
         sortedTabs={sessionTabs}
         tabs={data.tabs}
@@ -150,8 +250,31 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
         closingTeamIds={data.closingTeamIds}
         onCloseTeam={closeTeam}
         onOpenSentinelJob={openSentinelJob}
-      /></GeneralListMachineContext.Provider>}
-      {expanded && <div hidden={typeof machineFilter === "object"}><GeneralInventory
+      /></GeneralListContext.Provider>
+      {selectedPeerId && selectedPeerReachable && selectedPeerGeneralApps && (
+        <ScopedAppsSidebarSection
+          scope={{ kind: "general" }}
+          workspaceId={selectedPeerGeneralWorkspaceId}
+          peerId={selectedPeerId}
+          sectionLabel="Apps"
+          active={selectedPeerGeneralApps.active}
+          saved={EMPTY_SAVED_APPS}
+          allActive={selectedPeerApps.active}
+          touchMode={data.touchMode}
+          testId="general-apps-section"
+          onOpenApp={(wsId, appId) => {
+            const surfaceTabId = surfaceTabIdFromAppId(appId);
+            if (surfaceTabId) {
+              activateTab(surfaceFocusTabId(surfaceTabId, selectedPeerId));
+              return;
+            }
+            workspaceAppsSelectionStore.openApp(wsId, appId, selectedPeerId);
+          }}
+        />
+      )}
+      <div hidden={typeof machineFilter === "object"}><GeneralInventory
+        folded
+        onShowServices={onOpenServices}
         generalWorkspaceId={workspaceId}
         onShowAllJobs={() => onOpenJobs?.(workspaceId, undefined, "machine")}
         workspaces={workspaces}
@@ -162,7 +285,8 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
         onCloseTab={actions.closeTab}
         onRenameTab={actions.renameTab}
         onNavigate={actions.activateTab}
-      /></div>}
+      /></div>
+      </div>
     </section>
   );
 }

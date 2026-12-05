@@ -25,9 +25,10 @@ impl ServiceContext {
         {
             let store = self.notif.lock();
             if let Some(existing) = store.list(false).into_iter().find(|record| {
-                store
-                    .answer_slot(&record.id)
-                    .is_some_and(|slot| slot.daemon_request.as_deref() == Some(&request))
+                !record.resolved
+                    && store.answer_slot(&record.id).is_some_and(|slot| {
+                        slot.answered.is_none() && slot.daemon_request.as_deref() == Some(&request)
+                    })
             }) {
                 return Ok(existing.id.clone());
             }
@@ -105,6 +106,10 @@ impl ServiceContext {
                 .starts_with(crate::service::machine_identity::MACHINE_IDENTITY_REQUEST)
             {
                 self.answer_machine_identity(&request, label)?
+            } else if request
+                .starts_with(crate::service::workspace_apps::fork::model::APP_FORK_REQUEST)
+            {
+                self.answer_app_fork(&request, label)?
             } else {
                 handler
                     .handler

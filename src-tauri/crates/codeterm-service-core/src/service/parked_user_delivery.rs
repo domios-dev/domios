@@ -264,25 +264,53 @@ impl super::ServiceContext {
             || self.latch_user_authority_ready(authority)
     }
 
-    fn claim_lazy_first_turn_user_send(&self, record: &UserSendRecord) -> bool {
-        let authority = &record.authority;
+    fn lazy_first_turn_owner_ready(&self, authority: &UserSendAuthority) -> bool {
         let owner = self
             .pending_delivery_payloads
             .user_sends
             .tab(&authority.tab_id);
-        if owner.revoked.load(Ordering::Acquire)
-            || owner.failed.load(Ordering::Acquire)
-            || !self.user_authority_pty_generation_is_current(authority)
-            || !self
+        !owner.revoked.load(Ordering::Acquire)
+            && !owner.failed.load(Ordering::Acquire)
+            && self.user_authority_pty_generation_is_current(authority)
+            && self
                 .agent_registry
                 .with_provider(&authority.provider_id, |provider| {
                     provider.session_starts_on_first_user_turn()
                 })
                 .unwrap_or(false)
-        {
+    }
+
+    fn claim_lazy_first_turn_user_send(&self, record: &UserSendRecord) -> bool {
+        let authority = &record.authority;
+        if !self.lazy_first_turn_owner_ready(authority) {
             return false;
         }
         self.claim_lazy_first_turn_input(authority, &record.send_id)
+    }
+
+    pub(super) fn can_claim_lazy_first_turn_user_send(&self, record: &UserSendRecord) -> bool {
+        let authority = &record.authority;
+        if !self.lazy_first_turn_owner_ready(authority) {
+            return false;
+        }
+        let mux = self.mux.read();
+        let Some(tab) = mux.get_tab(&authority.tab_id) else {
+            return false;
+        };
+        self.user_authority_matches_launch(tab, authority)
+            && crate::service::boot_stage::first_turn_input_is_ready(tab)
+            && lazy_first_turn_session_matches(tab, authority)
+            && tab.provisional_launch.as_ref().is_some_and(|launch| {
+                launch.pty_id == authority.pty_id.as_deref().unwrap_or_default()
+                    && launch.binding_nonce == authority.binding_nonce
+                    && launch.awaiting_binding_ack
+                    && launch.first_turn_input_ready
+                    && !launch.first_turn_payload_written
+                    && launch
+                        .first_turn_admitted_send_id
+                        .as_deref()
+                        .is_none_or(|admitted| admitted == record.send_id)
+            })
     }
 
     pub fn claim_lazy_first_turn_input(

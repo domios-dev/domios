@@ -457,6 +457,11 @@ fn transport_table_matches_declared_behaviour() {
         );
     }
 
+    let view = transport_for(&parse(&["codeterm", "canvas", "view", "brd_1"]));
+    assert_eq!(view.local, Local::Socket);
+    assert_eq!(view.mesh_relay, MeshRelay::Fallthrough);
+    assert_eq!(view.api_verdict, ApiVerdict::Rest);
+
     for (argv, local) in FROZEN_MEM_LOCAL {
         assert_eq!(
             transport_for(&parse(argv)).local,

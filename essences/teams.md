@@ -22,6 +22,10 @@ A role's model is an ordered preference list, a reference to another role's reso
 
 Packages received from others stay unverified with no default grants. Builtin packages and templates saved by the owner or their agents on this machine need no consent. Imported or shared packages require the owner's consent once per exact name, version and content hash, enforced by the host and remembered across restarts. Package updates never automatically change an active Team's registrations. The owner may explicitly sync one built-in manager's instructions from the shipped default after reviewing a diff and approving both content hashes; other role settings remain pinned and new instructions take effect on the next fresh launch. Lineage records which package a baked template was derived from.
 
+## Bundled apps
+
+A package may carry [Workspace Apps](workspace_apps.md) without changing the base package format: app files travel as ordinary package files under `apps/<slug>/` and Domios metadata travels in the opaque `x-domios` vendor extension, which other hosts ignore. Export strips dependency, build, VCS, environment, database, log and key artifacts and refuses detected secrets in app files. Consent shows each app as one collapsed `app:<slug>` item alongside the grants it adds. Starting a Team installs its apps for that Team, prepares dependencies without running package install scripts and inside an isolated environment, refuses a slug owned by another Team or plugin, and Team close removes the apps it installed.
+
 ## Scope
 
 Version one has no plan, spec or task templates and never exports plans.

@@ -623,6 +623,30 @@ fn agent_restart_impossible_fails_nonzero() {
     }
 }
 
+#[test]
+fn agent_restart_returns_on_admission_with_its_status() {
+    for (readiness, status) in [
+        ("starting", "status=starting"),
+        ("waiting_for_your_answer", "status=waiting for your answer"),
+    ] {
+        let val = serde_json::json!({
+            "session_action": "fresh_launch",
+            "restart_accepted": true,
+            "agent_ready": false,
+            "readiness": readiness,
+        });
+        assert!(restart_response_outcome(reqwest::StatusCode::ACCEPTED, &val).is_ok());
+        assert!(render_restart_success(&val, "tab-a").contains(status));
+    }
+    let unadmitted = serde_json::json!({
+        "session_action": "fresh_launch",
+        "restart_accepted": false,
+        "agent_ready": false,
+        "readiness": "starting",
+    });
+    assert!(restart_response_outcome(reqwest::StatusCode::ACCEPTED, &unadmitted).is_err());
+}
+
 /// Guard: a restart the daemon genuinely failed (e.g. a real foreign-session
 /// refusal) must still surface as an `Err` so the CLI exits non-zero.
 #[test]

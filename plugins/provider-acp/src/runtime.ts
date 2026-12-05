@@ -390,17 +390,29 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
       for (const attachment of op.input.attachments) {
         if (attachment.path) seenPaths.add(attachment.path);
         if (attachment.mimeType.startsWith("image/")) {
-          if (promptCaps.image !== true)
+          if (promptCaps.image === true && attachment.data) {
+            blocks.push({type:"image",data:attachment.data,mimeType:attachment.mimeType});
+          } else if (attachment.path || attachment.url) {
+            const uri=attachment.url || pathToFileUri(attachment.path!);
+            const name=attachment.path ? attachmentFileName(attachment.path) : attachment.id;
+            blocks.push({type:"resource_link",uri,name,mimeType:attachment.mimeType});
+          } else if (promptCaps.image !== true) {
             return refusePlan("This ACP agent did not declare image support. Remove image attachments before sending.");
-          if (!attachment.data)
+          } else {
             return refusePlan("Image attachment bytes are unavailable. The message was not sent.");
-          blocks.push({type:"image",data:attachment.data,mimeType:attachment.mimeType});
+          }
         } else if (attachment.mimeType.startsWith("audio/")) {
-          if (promptCaps.audio !== true)
+          if (promptCaps.audio === true && attachment.data) {
+            blocks.push({type:"audio",data:attachment.data,mimeType:attachment.mimeType});
+          } else if (attachment.path || attachment.url) {
+            const uri=attachment.url || pathToFileUri(attachment.path!);
+            const name=attachment.path ? attachmentFileName(attachment.path) : attachment.id;
+            blocks.push({type:"resource_link",uri,name,mimeType:attachment.mimeType});
+          } else if (promptCaps.audio !== true) {
             return refusePlan("This ACP agent did not declare audio support. Remove audio attachments before sending.");
-          if (!attachment.data)
+          } else {
             return refusePlan("Audio attachment bytes are unavailable. The message was not sent.");
-          blocks.push({type:"audio",data:attachment.data,mimeType:attachment.mimeType});
+          }
         } else if (attachment.data && promptCaps.embeddedContext === true) {
           const uri=attachment.url || (attachment.path ? pathToFileUri(attachment.path) : `urn:domios:attachment:${encodeURIComponent(attachment.id)}`);
           blocks.push({type:"resource",resource:{uri,mimeType:attachment.mimeType,blob:attachment.data}});

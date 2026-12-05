@@ -108,6 +108,22 @@ pub fn switch(
     mode: Option<&str>,
     service_tier: Option<codeterm_plugin::agent_runtime::RuntimeServiceTierSelection>,
 ) -> Result<ModelSwitchOutcome, ModelSwitchError> {
+    let outcome = apply_switch(svc, tab, model, effort, mode, service_tier)?;
+    if !model.trim().is_empty() {
+        let previous = outcome.previous_model.as_deref();
+        super::chat_markers::model_switched(svc, tab, previous, &outcome.launched_model);
+    }
+    Ok(outcome)
+}
+
+fn apply_switch(
+    svc: &ServiceContext,
+    tab: &str,
+    model: &str,
+    effort: Option<&str>,
+    mode: Option<&str>,
+    service_tier: Option<codeterm_plugin::agent_runtime::RuntimeServiceTierSelection>,
+) -> Result<ModelSwitchOutcome, ModelSwitchError> {
     let provider = svc
         .mux
         .read()

@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use codeterm_types::server_bootstrap::last_diagnostic_line;
+use codeterm_types::server_bootstrap::{last_diagnostic_line, progress_step};
 
 /// How the job object holding the server, if any, ties its lifetime to the launcher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +129,11 @@ pub fn release_launch_stderr() -> io::Result<()> {
 
 const STDERR_LINE_BYTES: u64 = 4 * 1024;
 
-pub(crate) fn track_last_line(reader: impl Read, last: &Mutex<Option<String>>) {
+pub(crate) fn track_last_line(
+    reader: impl Read,
+    last: &Mutex<Option<String>>,
+    on_progress: impl Fn(&str),
+) {
     let mut reader = io::BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -140,7 +144,9 @@ pub(crate) fn track_last_line(reader: impl Read, last: &Mutex<Option<String>>) {
         {
             Ok(0) | Err(_) => return,
             Ok(_) => {
-                if let Some(text) = last_diagnostic_line(&line) {
+                if let Some(step) = progress_step(&String::from_utf8_lossy(&line)) {
+                    on_progress(step);
+                } else if let Some(text) = last_diagnostic_line(&line) {
                     *last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(text);
                 }
             }
@@ -155,13 +161,21 @@ pub(crate) struct StderrTail {
 }
 
 impl StderrTail {
+    #[cfg(test)]
     pub(crate) fn follow(stderr: Option<impl Read + Send + 'static>) -> Self {
+        Self::follow_progress(stderr, |_| {})
+    }
+
+    pub(crate) fn follow_progress(
+        stderr: Option<impl Read + Send + 'static>,
+        on_progress: impl Fn(&str) + Send + 'static,
+    ) -> Self {
         let last = Arc::new(Mutex::new(None));
         let (sender, closed) = mpsc::channel();
         if let Some(stderr) = stderr {
             let tracked = last.clone();
             std::thread::spawn(move || {
-                track_last_line(stderr, &tracked);
+                track_last_line(stderr, &tracked, on_progress);
                 let _ = sender.send(());
             });
         }
@@ -182,6 +196,38 @@ pub(crate) fn with_stderr_detail(error: io::Error, detail: Option<String>) -> io
     match detail {
         Some(detail) => io::Error::new(error.kind(), format!("{error}: {detail}")),
         None => error,
+    }
+}
+
+pub(crate) enum LaunchEvent {
+    Progress(String),
+    Reply(io::Result<String>),
+}
+
+/// Waits for the readiness line; only silence between boot steps fails, never a slow total boot.
+pub(crate) fn await_readiness(
+    events: &mpsc::Receiver<LaunchEvent>,
+    idle: Duration,
+    mut relay: impl FnMut(&str),
+) -> io::Result<String> {
+    let mut step = String::from("process start");
+    loop {
+        match events.recv_timeout(idle) {
+            Ok(LaunchEvent::Progress(next)) => {
+                relay(&next);
+                step = next;
+            }
+            Ok(LaunchEvent::Reply(reply)) => return reply,
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "Server launch made no progress for {} s after step '{step}'",
+                        idle.as_secs()
+                    ),
+                ))
+            }
+        }
     }
 }
 

@@ -791,14 +791,15 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
         workspace.join("repo-check.png"),
         workspace.join("src/diagram.svg"),
     ];
+    let other_image = data.join("provisioned-workspaces/other/image.png");
     let denied = [
         workspace.join(".env"),
         workspace.join("secrets/key.png"),
         data.join("config.json"),
         pads.join("foreign/report.md"),
-        data.join("provisioned-workspaces/other/image.png"),
+        data.join("provisioned-workspaces/other/report.md"),
     ];
-    for file in allowed.iter().chain(&denied) {
+    for file in allowed.iter().chain(&denied).chain([&other_image]) {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, b"fixture").unwrap();
     }
@@ -809,6 +810,7 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
             allowed
                 .iter()
                 .chain(&denied)
+                .chain([&other_image])
                 .map(|file| path_key(file))
                 .collect(),
             PreviewRoots {
@@ -843,6 +845,19 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
         );
     }
     assert!(
+        html_preview::read_local_image_file(other_image.to_str().unwrap(), &scoped).is_ok(),
+        "passive media in another provisioned workspace previews as image"
+    );
+    assert!(
+        html_preview::open_passive_media_file(other_image.to_str().unwrap(), &scoped).is_ok(),
+        "passive media in another provisioned workspace opens as passive media"
+    );
+    assert_eq!(
+        read(&scoped, &other_image).unwrap_err(),
+        "Preview path is private",
+        "document reads outside the tab's own workspace stay refused"
+    );
+    assert!(
         read(&scoped, &unreferenced).is_err(),
         "unreferenced workspace files stay refused"
     );
@@ -857,6 +872,8 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
         );
     }
 }
+
+mod provisioned_workspace;
 
 #[test]
 fn pasted_attachment_markers_never_grant_references_with_or_without_provider_segments() {
@@ -923,7 +940,7 @@ fn canvas_file_items_authorize_through_the_board_and_write_back_skips_upload_buc
     for path in [&item, &hidden, &secret, &other] {
         std::fs::write(path, b"image").unwrap();
     }
-    let body = serde_json::json!({"format": "domios.canvas/1", "items": [
+    let body = serde_json::json!({"format": "domios.canvas/2", "items": [
         {"kind": "image", "src": item.to_string_lossy()},
         {"kind": "image", "src": hidden.to_string_lossy()},
         {"kind": "image", "src": secret.to_string_lossy()},
@@ -977,4 +994,175 @@ fn canvas_file_items_authorize_through_the_board_and_write_back_skips_upload_buc
             .unwrap_err(),
         "Preview path is not writable"
     );
+}
+
+#[test]
+fn passive_media_mime_allowlist_covers_all_passive_types_and_refuses_active_html_and_svg() {
+    for (name, expected) in [
+        ("a.mp3", "audio/mpeg"),
+        ("a.wav", "audio/wav"),
+        ("a.ogg", "audio/ogg"),
+        ("a.m4a", "audio/mp4"),
+        ("a.weba", "audio/webm"),
+        ("a.flac", "audio/flac"),
+        ("v.mp4", "video/mp4"),
+        ("v.m4v", "video/mp4"),
+        ("v.webm", "video/webm"),
+        ("v.mov", "video/quicktime"),
+        ("m.glb", "model/gltf-binary"),
+        ("i.png", "image/png"),
+        ("i.jpg", "image/jpeg"),
+        ("i.jpeg", "image/jpeg"),
+        ("i.gif", "image/gif"),
+        ("i.webp", "image/webp"),
+        ("i.avif", "image/avif"),
+        ("i.bmp", "image/bmp"),
+    ] {
+        let mime = crate::html_preview::passive_media_mime(std::path::Path::new(name));
+        assert_eq!(mime, Some(expected), "{name}");
+        assert!(
+            crate::html_preview::is_passive_media_mime(expected),
+            "{expected}"
+        );
+    }
+    for active in [
+        "page.html",
+        "page.htm",
+        "icon.svg",
+        "app.js",
+        "note.md",
+        "scene.gltf",
+    ] {
+        assert_eq!(
+            crate::html_preview::passive_media_mime(std::path::Path::new(active)),
+            None,
+            "{active}"
+        );
+    }
+    for mime in [
+        "text/html",
+        "text/html; charset=utf-8",
+        "image/svg+xml",
+        "application/javascript",
+    ] {
+        assert!(!crate::html_preview::is_passive_media_mime(mime), "{mime}");
+    }
+}
+
+#[test]
+fn passive_media_policy_allows_own_pad_cross_tab_pad_and_host_dirs_while_blocking_secrets_and_svg()
+{
+    let temp = tempfile::tempdir().unwrap();
+    let home = crate::html_preview::preview_test_root(temp.path());
+    let data = home.join(".domios");
+    let agent_pads = data.join("runtime/agent-pads");
+    let own_pad = agent_pads.join("tab-a");
+    let other_pad = agent_pads.join("tab-b");
+    let ssh_dir = home.join(".ssh");
+    let host_dir = home.join("domios-promo");
+    for dir in [&own_pad, &other_pad, &ssh_dir, &host_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let own_audio = own_pad.join("clips/voice.wav");
+    let cross_video = other_pad.join("renders/demo.mp4");
+    let cross_glb = other_pad.join("models/bot.glb");
+    let cross_png = other_pad.join("shots/before.png");
+    let cross_svg = other_pad.join("shots/vector.svg");
+    let host_video = host_dir.join("promo.mp4");
+    let host_html = host_dir.join("index.html");
+    let host_empty = host_dir.join("empty.mp3");
+    let ssh_png = ssh_dir.join("key.png");
+    let env_png = host_dir.join(".env.png");
+    let token_mp3 = host_dir.join("api_token.mp3");
+    let domios_secret = data.join("secrets/leak.png");
+    let root_pad_file = agent_pads.join("direct.mp3");
+    let unreferenced = host_dir.join("unreferenced.mp4");
+
+    for (path, bytes) in [
+        (&own_audio, b"RIFF".as_slice()),
+        (&cross_video, b"ftyp".as_slice()),
+        (&cross_glb, b"glTF".as_slice()),
+        (&cross_png, b"PNG!".as_slice()),
+        (&cross_svg, b"<svg/>".as_slice()),
+        (&host_video, b"mp4!".as_slice()),
+        (&host_html, b"<html/>".as_slice()),
+        (&host_empty, b"".as_slice()),
+        (&ssh_png, b"ssh!".as_slice()),
+        (&env_png, b"env!".as_slice()),
+        (&token_mp3, b"tok!".as_slice()),
+        (&domios_secret, b"sec!".as_slice()),
+        (&root_pad_file, b"root".as_slice()),
+        (&unreferenced, b"none".as_slice()),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    let refs: std::collections::HashSet<String> = [
+        &own_audio,
+        &cross_video,
+        &cross_glb,
+        &cross_png,
+        &cross_svg,
+        &host_video,
+        &host_html,
+        &host_empty,
+        &ssh_png,
+        &env_png,
+        &token_mp3,
+        &domios_secret,
+        &root_pad_file,
+    ]
+    .into_iter()
+    .map(|p| path_key(p))
+    .collect();
+
+    let policy = PreviewPolicy::for_context(
+        refs,
+        PreviewRoots {
+            configured: Vec::new(),
+            private: vec![data.clone()],
+            uploads: Vec::new(),
+            own_pad: Some(own_pad),
+            agent_pads: Some(agent_pads),
+            workspace: Some(host_dir),
+            ssh: Some(ssh_dir),
+        },
+    )
+    .unwrap();
+
+    for (path, expected_mime) in [
+        (&own_audio, "audio/wav"),
+        (&cross_video, "video/mp4"),
+        (&cross_glb, "model/gltf-binary"),
+        (&cross_png, "image/png"),
+        (&host_video, "video/mp4"),
+    ] {
+        let mut opened =
+            crate::html_preview::open_passive_media_file(path.to_str().unwrap(), &policy)
+                .unwrap_or_else(|e| panic!("expected {} to open: {e}", path.display()));
+        assert_eq!(opened.mime, expected_mime);
+        assert_eq!(opened.size, 4);
+        assert_eq!(opened.read_exact_at(1, 2).unwrap().len(), 2);
+    }
+
+    for refused in [
+        &cross_svg,
+        &host_html,
+        &host_empty,
+        &ssh_png,
+        &env_png,
+        &token_mp3,
+        &domios_secret,
+        &root_pad_file,
+        &unreferenced,
+    ] {
+        assert!(
+            crate::html_preview::open_passive_media_file(refused.to_str().unwrap(), &policy)
+                .is_err(),
+            "expected {} to be refused",
+            refused.display()
+        );
+    }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use codeterm_types::agent::chat_types::{ChatMsg, RichMessage};
+use codeterm_types::agent::chat_types::RichMessage;
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::OnceLock};
 
@@ -225,29 +225,22 @@ fn observe_at(
         let decision = state
             .retry
             .finish(id, Some(&RuntimeTurnDetail::Failed), now);
-        let stopped = decision == Decision::Stopped;
         match apply_decision(svc, tab, Some(session.into()), &mut state.retry, decision) {
-            Ok(Some(content)) => lines.push((content, stopped)),
+            Ok(Some(line)) => lines.push(line),
             Ok(None) => {}
             Err(error) => log::warn!("[capacity-retry] {error}"),
         }
     }
     drop(states);
     crate::delayed_send::emit_changed(svc, tab);
-    for (content, stopped) in lines {
-        if stopped {
-            super::notice::stopped(svc, tab, nonce, &content);
+    for line in lines {
+        if line.stopped() {
+            super::notice::stopped(svc, tab, nonce, &line.content());
         }
-        let item = ChatMsg {
-            id: format!("capacity-retry:{}", uuid::Uuid::new_v4().simple()),
-            kind: "system".into(),
-            content,
-            ..Default::default()
-        };
         crate::service::tab_chat::structured_sink::emit_chat_msgs(
             svc.ui.as_ref(),
             tab,
-            &[item],
+            &[line.chat_item()],
             None,
             Some(session),
             Some(nonce),

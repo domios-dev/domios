@@ -197,6 +197,7 @@ corresponding authorized epoch. Raw history access follows the active binding.
 | POST | `/api/live-transcript/{tab}/pause` | Owner explicit capture pause and speech flush |
 | POST | `/api/live-transcript/{tab}/resume` | Owner resume capture admission |
 | POST | `/api/live-transcript/{tab}/route` | Owner manual route of an exact sequence range |
+| POST | `/api/live-transcript/{tab}/trigger` | Owner explicit immediate trigger of live-transcript routing |
 | POST | `/api/live-transcript/{tab}/feedback` | Owner feedback verdict (`good_send` or `wrong_send`) on a routed forward (`{forwardId, verdict, note?}`) |
 | POST | `/api/live-transcript/{tab}/ack` | Active consumer acknowledgement through a processed sequence |
 | POST | `/api/live-transcript/{tab}/mark-seen` | Active consumer seen-cursor update at the current revision |
@@ -205,4 +206,4 @@ corresponding authorized epoch. Raw history access follows the active binding.
 | POST | `/api/live-transcript/capture/{lease}/pause/{sequence}` | Flush and record an explicit owner pause marker on the lease |
 | POST | `/api/live-transcript/capture/{lease}/cancel` | Cancel an active capture lease |
 
-<!-- revision: 12 -->
+<!-- revision: 13 -->

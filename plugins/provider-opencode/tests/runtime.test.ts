@@ -95,6 +95,35 @@ check("legacy upstream failures reach the provider-error alert and settle the ex
     ]);
   }
 });
+check("a handed-off prompt is admitted only by its own exact echo",()=>{
+  const {ctx,frames,message}=prepared("fixture-handed-off");
+  ctx.streamWindow!.turnRequests=[{sendId:"send-owned",turnId:message,afterSequence:100,handedOff:true}];
+  const events=runtimeReduce(ctx,null,frames).events;
+  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence"),[{kind:"sendEvidence",threadId:ctx.threadId,sendId:"send-owned",turnId:message,itemId:message}]);
+  assert.equal(events.filter(event=>event.kind === "turnState" && event.state === "idle").length,1);
+  const other=prepared("fixture-handed-off-foreign");
+  other.ctx.streamWindow!.turnRequests=[{sendId:"send-owned",turnId:other.message,afterSequence:100,handedOff:true}];
+  other.ctx.claimedSends[0].input={text:"a different prompt",attachments:[]};
+  const foreign=runtimeReduce(other.ctx,null,other.frames).events;
+  assert.equal(foreign.filter(event=>event.kind === "sendEvidence").length,0);
+  assert.equal(foreign.filter(event=>event.kind === "turnState").length,0,"an unproven handoff owns no turn state");
+});
+check("legacy assistant message errors show the provider text and settle the turn once",()=>{
+  const {ctx,message:turnId}=prepared("legacy-message-error");
+  const error={name:"UnknownError",data:{message:"opaque provider failure"}};
+  const updated:RuntimeFrame={kind:"notification",method:"http/event",params:{type:"message.updated",properties:{info:{id:"msg_assistant",sessionID:ctx.threadId!,role:"assistant",error}}}};
+  const session:RuntimeFrame={kind:"notification",method:"http/event",params:{type:"session.error",properties:{sessionID:ctx.threadId!,error}}};
+  const idle:RuntimeFrame={kind:"notification",method:"http/event",params:{type:"session.idle",properties:{sessionID:ctx.threadId!}}};
+  ctx.streamWindow!.frameSequences=[101,102,103,104];
+  const reduced=runtimeReduce(ctx,null,[updated,session,idle,updated]);
+  assert.deepEqual(reduced.events,[
+    {kind:"notice",threadId:ctx.threadId,message:"opaque provider failure"},
+    {kind:"chatItem",threadId:ctx.threadId,item:{id:`${turnId}:error`,seq:1,type:"system",systemSubtype:"api_error",toolFlowId:turnId,content:"opaque provider failure"}},
+    {kind:"turnState",threadId:ctx.threadId,turnId,state:"idle",detail:"failed"},
+  ]);
+  ctx.streamWindow!.frameSequences=[105];
+  assert.deepEqual(runtimeReduce(ctx,reduced.state,[updated]).events,[],"a replayed message error stays settled");
+});
 check("legacy interruption settles without a provider-error alert",()=>{
   const {ctx,message:turnId}=prepared("legacy-interrupted");
   const frame:RuntimeFrame={kind:"notification",method:"http/event",params:{type:"session.error",properties:{sessionID:ctx.threadId!,error:{name:"MessageAbortedError"}}}};

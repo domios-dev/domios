@@ -24,6 +24,94 @@ __export(plugin_exports, {
 });
 module.exports = __toCommonJS(plugin_exports);
 
+// plugins/provider-claude/src/firstRun.ts
+var OAUTH_HEADER = "Browser didn't open? Use the URL below to sign in (c to copy)";
+var OAUTH_ENTRY = "Paste code here if prompted";
+var OAUTH_FOOTER = "Esc to go back";
+var AUTH_QUESTIONS = ["Select login method:", OAUTH_HEADER];
+function isClaudeAuthQuestion(question) {
+  return AUTH_QUESTIONS.includes(question);
+}
+function claudeOAuthScreen(screen) {
+  const lines = screen.replace(/\r/g, "").split("\n").map((line) => line.trim());
+  const header = lines.indexOf(OAUTH_HEADER);
+  if (header < 0) return null;
+  const entry = lines.findIndex((line, index) => index > header && line.startsWith(OAUTH_ENTRY));
+  if (entry < 0) return null;
+  const footer = lines.findIndex((line, index) => index > entry && line === OAUTH_FOOTER);
+  if (footer < 0 || lines.slice(footer + 1).some((row) => /^[❯>›]/.test(row))) return null;
+  const link = lines.slice(header + 1, entry).join("");
+  if (!link.startsWith("https://") || !link.includes("/oauth/authorize?") || /\s/.test(link)) return null;
+  return { prompt: { question: OAUTH_HEADER, options: [["Back", "1"]] }, link };
+}
+function claudeTextPromptResponse(text2, screen) {
+  if (!claudeOAuthScreen(screen)) return null;
+  const code = String(text2).trim();
+  if (!code || /[\u0000-\u001f\u007f-\u009f]/.test(code)) return null;
+  return [utf8Base64(code), "DQ=="];
+}
+function utf8Base64(text2) {
+  const bytes2 = [];
+  for (const char of text2) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 128) bytes2.push(code);
+    else if (code < 2048) bytes2.push(192 | code >> 6, 128 | code & 63);
+    else if (code < 65536) bytes2.push(224 | code >> 12, 128 | code >> 6 & 63, 128 | code & 63);
+    else bytes2.push(240 | code >> 18, 128 | code >> 12 & 63, 128 | code >> 6 & 63, 128 | code & 63);
+  }
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < bytes2.length; i += 3) {
+    const n = bytes2[i] << 16 | (bytes2[i + 1] ?? 0) << 8 | (bytes2[i + 2] ?? 0);
+    out += alphabet[n >> 18 & 63] + alphabet[n >> 12 & 63] + (i + 1 < bytes2.length ? alphabet[n >> 6 & 63] : "=") + (i + 2 < bytes2.length ? alphabet[n & 63] : "=");
+  }
+  return out;
+}
+function claudeFirstRunPrompt(screen) {
+  const oauth = claudeOAuthScreen(screen);
+  if (oauth) return { prompt: oauth.prompt, focused: 0 };
+  const lines = screen.replace(/\r/g, "").split("\n").map((line) => line.trim());
+  const theme = lines.findIndex((line) => line === "Choose the text style that looks best with your terminal");
+  const login = lines.findIndex((line) => line === "Select login method:");
+  const bypass = lines.findIndex((line) => line === "WARNING: Claude Code running in Bypass Permissions mode");
+  if (lines.includes("Security notes:") && lines.filter(Boolean).slice(-1)[0] === "Press Enter to continue") {
+    return { prompt: { question: "Security notes:", options: [["Continue", "1"]] }, focused: 0 };
+  }
+  let question;
+  let rows;
+  let afterRows;
+  if (theme >= 0 && lines[theme + 1] === "To change this later, run /theme") {
+    question = lines[theme];
+    rows = lines.slice(theme + 2, theme + 9);
+    afterRows = lines.slice(theme + 9);
+  } else if (login >= 0) {
+    question = lines[login];
+    rows = lines.slice(login + 1, login + 4);
+    afterRows = lines.slice(login + 4);
+  } else if (bypass >= 0) {
+    question = lines[bypass];
+    const footer = lines.findIndex((line, index) => index > bypass && line === "Enter to confirm \xB7 Esc to cancel");
+    if (footer < 2) return null;
+    rows = lines.slice(footer - 2, footer);
+    afterRows = lines.slice(footer + 1);
+  } else return null;
+  if (afterRows.some((row) => /^[❯>›]/.test(row))) return null;
+  const focused = rows.findIndex((row) => /^[❯>]/.test(row));
+  if (focused < 0 || rows.filter((row) => /^[❯>]/.test(row)).length !== 1) return null;
+  const labels = rows.map((row) => row.replace(/^[❯>]\s*/, "").replace(/^✔\s*/, "").replace(/^\d+\.\s+/, "").trim());
+  if (theme >= 0 && (labels.length !== 7 || labels[0] !== "Auto (match terminal)" || labels.some((label) => !label))) return null;
+  if (login >= 0 && (labels.length !== 3 || !labels[0].startsWith("Claude account with subscription") || !labels[1].startsWith("Anthropic Console account") || !labels[2].startsWith("3rd-party platform"))) return null;
+  if (bypass >= 0 && (labels.length !== 2 || labels[0] !== "No, exit" || labels[1] !== "Yes, I accept")) return null;
+  return { prompt: { question, options: labels.map((label, index) => [label, String(index + 1)]) }, focused };
+}
+function firstRunResponse(index, screen) {
+  if (claudeOAuthScreen(screen)) return index === 0 ? ["Gw=="] : null;
+  const parsed = claudeFirstRunPrompt(screen);
+  if (!parsed || index < 0 || index >= parsed.prompt.options.length) return null;
+  const delta = index - parsed.focused;
+  return [...Array(Math.abs(delta)).fill(delta >= 0 ? "G1tC" : "G1tB"), "DQ=="];
+}
+
 // plugins/provider-shared/usageRecord.ts
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 var count = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
@@ -1895,6 +1983,114 @@ function claudeFileDiffs(result) {
   return record3.type === "create" && typeof record3.content === "string" ? [{ ...fileDiff(path, createdHunks(record3.content)), kind: "add" }] : [];
 }
 
+// plugins/provider-claude/src/turnInterrupted.ts
+var TURN_INTERRUPTED_RE = /^\[Request interrupted by user(?:[ \t]+for[ \t]+([A-Za-z0-9](?:[A-Za-z0-9 _-]{0,46}[A-Za-z0-9_-])?))?\]$/;
+function parseTurnInterruptedText(text2) {
+  const match = TURN_INTERRUPTED_RE.exec(text2.trim());
+  if (!match) return null;
+  const reason = match[1];
+  return reason ? { reason } : {};
+}
+function turnInterruptedBlock(event) {
+  return {
+    kind: "text",
+    data: {
+      text: "",
+      subtype: "turn_interrupted",
+      ...event.reason ? { reason: event.reason } : {}
+    }
+  };
+}
+function inspectUserContentArrayForInterruption(content) {
+  const nonEmptyTextIndices = [];
+  let hasNonText = false;
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i];
+    if (!block || typeof block.type !== "string") continue;
+    if (block.type === "text") {
+      if (typeof block.text === "string" && block.text.trim()) {
+        nonEmptyTextIndices.push(i);
+      }
+    } else {
+      hasNonText = true;
+    }
+  }
+  if (nonEmptyTextIndices.length !== 1) return {};
+  const index = nonEmptyTextIndices[0];
+  const parsed = parseTurnInterruptedText(content[index]?.text ?? "");
+  if (!parsed) return {};
+  if (!hasNonText) return { standalone: parsed };
+  return { trailing: parsed, skipIndex: index };
+}
+
+// plugins/provider-claude/src/modelCommand.ts
+var MODEL_COMMAND_ECHO_RE = /^\s*<command-name>\s*\/model\s*<\/command-name>\s*<command-message>\s*model\s*<\/command-message>(?:\s*<command-args>[^<>]*<\/command-args>)?\s*$/i;
+var STDOUT_OPEN = "<local-command-stdout>";
+var STDOUT_CLOSE = "</local-command-stdout>";
+var ANSI_CSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
+function unwrapStdout(text2) {
+  const trimmed = text2.trim();
+  if (!trimmed.startsWith(STDOUT_OPEN) || !trimmed.endsWith(STDOUT_CLOSE)) return null;
+  const inner = trimmed.slice(STDOUT_OPEN.length, trimmed.length - STDOUT_CLOSE.length);
+  if (inner.includes(STDOUT_CLOSE)) return null;
+  return inner.replace(ANSI_CSI_RE, "").trim();
+}
+function cleanLabel(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return void 0;
+  return trimmed;
+}
+function extractTargetLabel(rest) {
+  const trimmed = rest.trim();
+  const backtick = /^(`+)([^`\r\n]+?)\1/.exec(trimmed);
+  if (backtick) return cleanLabel(backtick[2]);
+  const bare = trimmed.split(
+    /\s+(?:for this session only\b|and saved as your default\b|with\b|·)/i
+  )[0];
+  return cleanLabel(bare ?? "");
+}
+function isModelCommandEcho(text2) {
+  return MODEL_COMMAND_ECHO_RE.test(text2);
+}
+function parseModelCommandStdout(text2) {
+  const stdout = unwrapStdout(text2);
+  if (!stdout) return null;
+  const setMatch = /^Set model to\s+(.+)$/i.exec(stdout);
+  if (setMatch) {
+    const model = extractTargetLabel(setMatch[1]);
+    return model ? { action: "switched", model } : null;
+  }
+  const keptMatch = /^Kept model as\s+(.+)$/i.exec(stdout);
+  if (keptMatch) {
+    const model = extractTargetLabel(keptMatch[1]);
+    return model ? { action: "kept", model } : null;
+  }
+  if (/^Kept the workspace[’']s current model$/i.test(stdout) || /^Kept the model\b/i.test(stdout)) {
+    return { action: "kept" };
+  }
+  return null;
+}
+function modelSwitchBlock(event) {
+  return {
+    kind: "text",
+    data: {
+      text: "",
+      subtype: "model_switch",
+      action: event.action,
+      ...event.model ? { model: event.model } : {}
+    }
+  };
+}
+function modelCommandEchoBlock() {
+  return {
+    kind: "text",
+    data: {
+      text: "",
+      subtype: "model_switch_command"
+    }
+  };
+}
+
 // plugins/provider-claude/src/toolFields.ts
 function canonicalToolFields(name, input) {
   const tool = name.trim();
@@ -2590,6 +2786,8 @@ function findQuestion(text2) {
   return lines.length > 0 ? lines[lines.length - 1] : "";
 }
 function buildClaudePromptResponse(optionIndex, screen) {
+  const firstRun = firstRunResponse(optionIndex, screen);
+  if (firstRun) return firstRun;
   if (optionIndex === WIZARD_SUBMIT_VALUE - 1) return buildWizardSubmitResponse(screen);
   if (optionIndex >= WIZARD_MULTI_MASK_BASE - 1) {
     return buildWizardMultiSelectResponse(optionIndex - (WIZARD_MULTI_MASK_BASE - 1), screen);
@@ -2708,9 +2906,33 @@ function classifyClaudeTabState(snapshot) {
       action: { surface: { kind: "clarifying_question", payload: { questions: [imports.question] } } }
     };
   }
+  const firstRun = claudeFirstRunPrompt(screen);
+  if (firstRun && isClaudeAuthQuestion(firstRun.prompt.question)) return {
+    state: "waiting_on_auth",
+    confidence: 0.95,
+    action: { surface: { kind: "auth_prompt", payload: { reason: "login_detected" } } }
+  };
+  if (firstRun) return {
+    state: "clarifying_question",
+    confidence: 1,
+    data: { questions: [firstRun.prompt.question] },
+    action: { surface: { kind: "clarifying_question", payload: { questions: [firstRun.prompt.question] } } }
+  };
   if (looksBusy(screen)) return { state: "working", confidence: 0 };
+  const folderTrust = claudeFolderTrustPrompt(screen);
+  if (folderTrust) {
+    return {
+      state: "clarifying_question",
+      confidence: 1,
+      data: { questions: [folderTrust.question] },
+      action: { surface: { kind: "clarifying_question", payload: { questions: [folderTrust.question] } } }
+    };
+  }
   const activeChoice = activeTerminalChoiceBlock(screen);
-  const authConfidence = activeChoice ? scoreAuthPrompt(activeChoice.options.map((option) => option.label).join("\n")) : 0;
+  const authHeading = activeChoice ? choiceHeadingText(screen, activeChoice) : "";
+  const authConfidence = activeChoice ? scoreAuthPrompt(
+    [authHeading, ...activeChoice.options.map((option) => option.label)].filter(Boolean).join("\n")
+  ) : scoreStandaloneAuthPrompt(screen);
   if (authConfidence >= CLASSIFY_THRESHOLD) {
     return {
       state: "waiting_on_auth",
@@ -2746,6 +2968,15 @@ function classifyClaudeTabState(snapshot) {
       confidence: cq.confidence,
       data: { questions: cq.questions },
       action: { surface: { kind: "clarifying_question", payload: { questions: cq.questions } } }
+    };
+  }
+  const onboardingQuestion = detectFirstRunOnboardingPrompt(screen);
+  if (onboardingQuestion) {
+    return {
+      state: "clarifying_question",
+      confidence: 0.9,
+      data: { questions: [onboardingQuestion] },
+      action: { surface: { kind: "clarifying_question", payload: { questions: [onboardingQuestion] } } }
     };
   }
   const partial = rl.confidence > cq.confidence ? rl.confidence : cq.confidence;
@@ -2914,13 +3145,99 @@ function scoreAuthPrompt(screen) {
   let score = 0;
   if (/\bsign[ -]?in\b/i.test(s)) score += 0.5;
   if (/\blog[ -]?in\b/i.test(s)) score += 0.5;
+  if (/\bselect\s+login\s+method\b/i.test(s)) score += 0.5;
+  if (/\bsession\s+expired\b/i.test(s)) score += 0.5;
   if (/\bauthenticat(?:e|ion|ing)\b/i.test(s)) score += 0.5;
   if (/\bo\s?auth\b/i.test(s)) score += 0.6;
   if (/\bapi key\b/i.test(s)) score += 0.6;
   if (/paste\b[^\n]*\b(token|key|code|credential)/i.test(s)) score += 0.6;
   if (/\bauthorization code\b/i.test(s)) score += 0.6;
   if (/enter your\b[^\n]*\b(api key|token|credential)/i.test(s)) score += 0.6;
+  if (/\bclaude\s+account\b/i.test(s) && /\bconsole\s+account\b/i.test(s)) score += 0.4;
   return score > 1 ? 1 : score;
+}
+function hasLiveComposerPrompt(lines) {
+  let seen = 0;
+  for (let i = lines.length - 1; i >= 0 && seen < 4; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || isDividerLine(trimmed)) continue;
+    seen++;
+    if (/^[❯›](?:\s+|$)/.test(trimmed) && !CLAUDE_MENU_OPTION_RE.test(lines[i]) && !/^[❯›]\s*[✔✓]\s+/.test(trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+function hasHighlightedMenu(screen, lines) {
+  const numbered = parseClaudeMenuOptions(screen);
+  if (numbered.length >= 2 && numbered.some((option) => option.highlighted)) return true;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*[❯›]\s+\S/.test(lines[i])) continue;
+    let siblings = 0;
+    for (let j = i + 1; j < lines.length && j <= i + 8; j++) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || isDividerLine(trimmed)) break;
+      if (/^\s{2,}\S/.test(lines[j])) siblings++;
+    }
+    for (let j = i - 1; j >= 0 && j >= i - 8; j--) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || isDividerLine(trimmed)) break;
+      if (/^\s{2,}\S/.test(lines[j])) siblings++;
+    }
+    if (siblings >= 2) return true;
+  }
+  return false;
+}
+function choiceHeadingText(screen, choice) {
+  const lines = String(screen || "").split("\n");
+  const out = [];
+  let passedOptions = false;
+  for (let i = choice.footerIdx - 1; i >= 0 && out.length < 4; i--) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || isDividerLine(trimmed)) {
+      if (passedOptions && out.length > 0) break;
+      continue;
+    }
+    if (CLAUDE_MENU_OPTION_RE.test(lines[i])) {
+      passedOptions = true;
+      continue;
+    }
+    if (passedOptions) out.push(trimmed);
+  }
+  return out.reverse().join("\n");
+}
+function scoreStandaloneAuthPrompt(screen) {
+  const lines = String(screen || "").split("\n");
+  if (hasLiveComposerPrompt(lines)) return 0;
+  const lastIdx = lastMeaningfulLineIndex(lines);
+  if (lastIdx < 0) return 0;
+  const tail = lines.slice(Math.max(0, lastIdx - 5), lastIdx + 1).join("\n");
+  if (/paste\s+code\s+here\s+if\s+prompted/i.test(tail)) return 0.95;
+  if (/\bselect\s+login\s+method\b/i.test(screen)) {
+    const options = parseClaudeMenuOptions(screen);
+    if (options.length >= 2 && options.some((option) => option.highlighted)) return 0.95;
+  }
+  return 0;
+}
+function detectFirstRunOnboardingPrompt(screen) {
+  const lines = String(screen || "").split("\n");
+  if (hasLiveComposerPrompt(lines)) return null;
+  const lastIdx = lastMeaningfulLineIndex(lines);
+  if (lastIdx < 0) return null;
+  const lastLine = lines[lastIdx].trim();
+  if (/^press\s+enter\s+to\s+continue(?:\s*[·•].*)?$/i.test(lastLine)) {
+    for (let i = 0; i < lastIdx; i++) {
+      const candidate = lines[i].trim();
+      if (candidate && !isDividerLine(candidate) && candidate.length <= 120) return candidate;
+    }
+    return "Press Enter to continue";
+  }
+  if (/choose\s+the\s+text\s+style/i.test(screen) || /to\s+change\s+this\s+later,\s*run\s+\/theme/i.test(screen)) {
+    if (hasHighlightedMenu(screen, lines)) {
+      return "Choose the text style that looks best with your terminal";
+    }
+  }
+  return null;
 }
 
 // plugins/provider-claude/src/permissionPrompt.ts
@@ -3103,6 +3420,8 @@ var plugin = {
   hasEventMarkers(chunk) {
     const c = String(chunk || "");
     if (c.indexOf("\u276F") !== -1) return true;
+    if (c.indexOf("Press Enter to continue") !== -1) return true;
+    if (c.indexOf("Paste code here if prompted") !== -1) return true;
     if (c.indexOf("Enter to select") !== -1) return true;
     if (c.indexOf("Submit") !== -1 && (c.indexOf("\u2610") !== -1 || c.indexOf("\u2714") !== -1)) return true;
     if (c.indexOf("proceed") !== -1) return true;
@@ -3151,6 +3470,8 @@ var plugin = {
   updatePromptSafeChoice,
   parseSwitchConfirmationPrompt,
   parsePrompt(text2) {
+    const firstRun = claudeFirstRunPrompt(text2);
+    if (firstRun) return firstRun.prompt;
     const imports = claudeExternalImportsPrompt(text2);
     if (imports) return { question: imports.question, options: imports.options };
     const onboarding = claudeOnboardingPrompt(text2);
@@ -3165,6 +3486,13 @@ var plugin = {
   },
   buildPromptResponse(optionIndex, screen) {
     return buildClaudePromptResponse(optionIndex, String(screen || ""));
+  },
+  promptTextEntry(screen) {
+    const oauth = claudeOAuthScreen(String(screen || ""));
+    return oauth ? { link: oauth.link } : null;
+  },
+  textPromptResponse(text2, screen) {
+    return claudeTextPromptResponse(String(text2 ?? ""), String(screen || ""));
   },
   *preTrustDirectory(path) {
     return yield* claudeTrustRecord(host, path, true);
@@ -3230,11 +3558,11 @@ var plugin = {
       } catch (_) {
         continue;
       }
-      if (!v || !v.message) continue;
+      if (!v || typeof v !== "object") continue;
       const stdout = declarationJson ? host.commandTranscriptStdout(line, declarationJson) : null;
       const fam = stdout ? extractSetModelFamily(stdout) : null;
       if (fam) return fam;
-      const m = v.message.model;
+      const m = v.message?.model;
       if (typeof m === "string" && m && m !== "<synthetic>") {
         return familyFromModelId(m);
       }
@@ -3699,13 +4027,23 @@ function* parseSessionDelta(chunk) {
     let role;
     let sourceSubtype = typeof v.subtype === "string" ? v.subtype : null;
     let timelineMarker;
+    let trailingInterrupted;
     if (t === "system") {
       role = "system";
       const sysText = typeof v.content === "string" ? v.content : Array.isArray(v.content) ? v.content.filter((c) => c && c.type === "text").map((c) => c.text || "").join("\n") : "";
-      const sdata = { text: sysText };
-      if (typeof v.subtype === "string") sdata.subtype = v.subtype;
-      if (typeof v.level === "string") sdata.level = v.level;
-      blocks.push({ kind: "text", data: sdata });
+      const modelSwitch = parseModelCommandStdout(sysText);
+      if (modelSwitch) {
+        sourceSubtype = "model_switch";
+        blocks.push(modelSwitchBlock(modelSwitch));
+      } else if (isModelCommandEcho(sysText)) {
+        sourceSubtype = "model_switch_command";
+        blocks.push(modelCommandEchoBlock());
+      } else {
+        const sdata = { text: sysText };
+        if (typeof v.subtype === "string") sdata.subtype = v.subtype;
+        if (typeof v.level === "string") sdata.level = v.level;
+        blocks.push({ kind: "text", data: sdata });
+      }
     } else if (t === "user" || t === "assistant") {
       role = t;
       const msg = v.message;
@@ -3714,12 +4052,27 @@ function* parseSessionDelta(chunk) {
       if (typeof content === "string") {
         const agentNotice = t === "user" ? yield* subAgentNotificationBlock(content, v) : null;
         const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
+        const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
+        const modelSwitch = t === "user" && !agentNotice && !taskStatus && !interrupted ? parseModelCommandStdout(content) : null;
+        const modelEcho = t === "user" && !agentNotice && !taskStatus && !interrupted && !modelSwitch && isModelCommandEcho(content);
         if (agentNotice) {
           blocks.push(agentNotice);
         } else if (taskStatus) {
           role = "status";
           sourceSubtype = "task_notification";
           blocks.push({ kind: "text", data: { text: taskStatus, subtype: sourceSubtype } });
+        } else if (interrupted) {
+          role = "system";
+          sourceSubtype = "turn_interrupted";
+          blocks.push(turnInterruptedBlock(interrupted));
+        } else if (modelSwitch) {
+          role = "system";
+          sourceSubtype = "model_switch";
+          blocks.push(modelSwitchBlock(modelSwitch));
+        } else if (modelEcho) {
+          role = "system";
+          sourceSubtype = "model_switch_command";
+          blocks.push(modelCommandEchoBlock());
         } else if (t === "user" && isCompactSummaryRow(v, content)) {
           role = "system";
           sourceSubtype = "compact_summary";
@@ -3729,57 +4082,66 @@ function* parseSessionDelta(chunk) {
           blocks.push({ kind: "text", data: { text: content } });
         }
       } else if (Array.isArray(content)) {
-        for (let j = 0; j < content.length; j++) {
-          const b = content[j];
-          if (!b || typeof b.type !== "string") continue;
-          const data = {};
-          for (const k in b) {
-            if (Object.prototype.hasOwnProperty.call(b, k) && k !== "type") {
-              data[k] = b[k];
+        const arrayInterruption = t === "user" ? inspectUserContentArrayForInterruption(content) : {};
+        if (arrayInterruption.standalone) {
+          role = "system";
+          sourceSubtype = "turn_interrupted";
+          blocks.push(turnInterruptedBlock(arrayInterruption.standalone));
+        } else {
+          trailingInterrupted = arrayInterruption.trailing;
+          for (let j = 0; j < content.length; j++) {
+            if (j === arrayInterruption.skipIndex) continue;
+            const b = content[j];
+            if (!b || typeof b.type !== "string") continue;
+            const data = {};
+            for (const k in b) {
+              if (Object.prototype.hasOwnProperty.call(b, k) && k !== "type") {
+                data[k] = b[k];
+              }
             }
-          }
-          if (b.type === "tool_use" && isSubAgentCall(data.name, data.input)) {
-            const agent = subAgentCallBlock(data.id, data.input);
-            if (agent) {
-              blocks.push(agent);
-              continue;
+            if (b.type === "tool_use" && isSubAgentCall(data.name, data.input)) {
+              const agent = subAgentCallBlock(data.id, data.input);
+              if (agent) {
+                blocks.push(agent);
+                continue;
+              }
             }
-          }
-          if (b.type === "tool_use") {
-            const canonical = canonicalToolFields(
-              typeof data.name === "string" ? data.name : "",
-              data.input
-            );
-            data.tool_kind = canonical.kind;
-            data.tool_summary = canonical.summary;
-            data.tool_detail = canonical.detail;
-            data.tool_edits = canonical.edits;
-            const description = toolDescription(data.input);
-            if (description) data.tool_description = description;
-            if (typeof msg.id === "string" && msg.id) data.tool_flow_id = msg.id;
-            const sourceId = exactSourceIdentity(v.uuid);
-            if (sourceId) data.tool_call_source_id = sourceId;
-          } else if (b.type === "thinking") {
-            delete data.signature;
-          }
-          if (b.type === "tool_result") {
-            const agent = subAgentLaunchBlock(data.tool_use_id, v.toolUseResult);
-            if (agent) {
-              blocks.push(agent);
-              continue;
+            if (b.type === "tool_use") {
+              const canonical = canonicalToolFields(
+                typeof data.name === "string" ? data.name : "",
+                data.input
+              );
+              data.tool_kind = canonical.kind;
+              data.tool_summary = canonical.summary;
+              data.tool_detail = canonical.detail;
+              data.tool_edits = canonical.edits;
+              const description = toolDescription(data.input);
+              if (description) data.tool_description = description;
+              if (typeof msg.id === "string" && msg.id) data.tool_flow_id = msg.id;
+              const sourceId = exactSourceIdentity(v.uuid);
+              if (sourceId) data.tool_call_source_id = sourceId;
+            } else if (b.type === "thinking") {
+              delete data.signature;
             }
-            const outcome = commandOutcome(v.toolUseResult);
-            if (outcome) Object.assign(data, outcome);
-            const sourceId = exactSourceIdentity(v.sourceToolAssistantUUID);
-            data.tool_pairing = sourceId ? "exact" : "unavailable";
-            if (sourceId) data.tool_call_source_id = sourceId;
+            if (b.type === "tool_result") {
+              const agent = subAgentLaunchBlock(data.tool_use_id, v.toolUseResult);
+              if (agent) {
+                blocks.push(agent);
+                continue;
+              }
+              const outcome = commandOutcome(v.toolUseResult);
+              if (outcome) Object.assign(data, outcome);
+              const sourceId = exactSourceIdentity(v.sourceToolAssistantUUID);
+              data.tool_pairing = sourceId ? "exact" : "unavailable";
+              if (sourceId) data.tool_call_source_id = sourceId;
+            }
+            blocks.push({ kind: b.type, data });
           }
-          blocks.push({ kind: b.type, data });
-        }
-        const results = blocks.filter((block) => block.kind === "tool_result");
-        if (t === "user" && results.length === 1) {
-          const diffs = claudeFileDiffs(v.toolUseResult);
-          if (diffs.length > 0) results[0].data.file_diffs = diffs;
+          const results = blocks.filter((block) => block.kind === "tool_result");
+          if (t === "user" && results.length === 1) {
+            const diffs = claudeFileDiffs(v.toolUseResult);
+            if (diffs.length > 0) results[0].data.file_diffs = diffs;
+          }
         }
       } else {
         continue;
@@ -3809,7 +4171,7 @@ function* parseSessionDelta(chunk) {
       emitObservations();
       continue;
     }
-    if (!blocks.length) {
+    if (!blocks.length && !trailingInterrupted) {
       emitObservations();
       continue;
     }
@@ -3818,25 +4180,45 @@ function* parseSessionDelta(chunk) {
     }
     const context = parseContextUsage(v);
     const backgroundToolCalls = parseBackgroundToolCalls(v);
-    out.push({
-      ...context ? { context_usage: context } : {},
-      provider_observations: parseSessionObservations(v),
-      provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
-      background_work: parseBackgroundWork(v),
-      ...backgroundToolCalls.length ? { background_tool_calls: backgroundToolCalls } : {},
-      role,
-      blocks,
-      ts,
-      uuid: typeof v.uuid === "string" ? v.uuid : null,
-      isMeta: v.isMeta === true ? true : null,
-      sourceType: typeof v.type === "string" ? v.type : null,
-      sourceSubtype,
-      level: typeof v.level === "string" ? v.level : null,
-      isCompactSummary: v.isCompactSummary === true ? true : null,
-      isVisibleInTranscriptOnly: v.isVisibleInTranscriptOnly === true ? true : null,
-      timelineMarker,
-      timestamp: timestamp2
-    });
+    if (blocks.length) {
+      out.push({
+        ...context ? { context_usage: context } : {},
+        provider_observations: parseSessionObservations(v),
+        provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
+        background_work: parseBackgroundWork(v),
+        ...backgroundToolCalls.length ? { background_tool_calls: backgroundToolCalls } : {},
+        role,
+        blocks,
+        ts,
+        uuid: typeof v.uuid === "string" ? v.uuid : null,
+        isMeta: v.isMeta === true ? true : null,
+        sourceType: typeof v.type === "string" ? v.type : null,
+        sourceSubtype,
+        level: typeof v.level === "string" ? v.level : null,
+        isCompactSummary: v.isCompactSummary === true ? true : null,
+        isVisibleInTranscriptOnly: v.isVisibleInTranscriptOnly === true ? true : null,
+        timelineMarker,
+        timestamp: timestamp2
+      });
+    }
+    if (trailingInterrupted) {
+      out.push({
+        provider_observations: blocks.length ? null : parseSessionObservations(v),
+        provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
+        background_work: blocks.length ? [] : parseBackgroundWork(v),
+        role: "system",
+        blocks: [turnInterruptedBlock(trailingInterrupted)],
+        ts,
+        uuid: typeof v.uuid === "string" && v.uuid ? `${v.uuid}:interrupted` : null,
+        isMeta: null,
+        sourceType: typeof v.type === "string" ? v.type : null,
+        sourceSubtype: "turn_interrupted",
+        level: null,
+        isCompactSummary: null,
+        isVisibleInTranscriptOnly: null,
+        timestamp: timestamp2
+      });
+    }
   }
   stampRows(previousRow);
   return { messages: out };
@@ -3874,6 +4256,7 @@ function parseSessionMessages(text2) {
       continue;
     }
     if (!text22 || !text22.trim()) continue;
+    if (msgType === "user" && (parseTurnInterruptedText(text22) || isModelCommandEcho(text22) || parseModelCommandStdout(text22))) continue;
     let ts = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

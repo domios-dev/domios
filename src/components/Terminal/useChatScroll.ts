@@ -117,6 +117,8 @@ export function useChatScroll({
   const prependSnapshotRef = useRef<PendingPrependSnapshot | null>(null);
   const prependVersionRef = useRef(prependVersion);
   prependVersionRef.current = prependVersion;
+  const messageCountRef = useRef(messageCount);
+  messageCountRef.current = messageCount;
   const lastViewportRef = useRef<ChatViewportGeometry>({
     scrollTop: initial.top, scrollHeight: 0, clientHeight: 0,
   });
@@ -213,11 +215,13 @@ export function useChatScroll({
 
   const pinToBottom = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || !active || !isChatScrollReady("pinned", loading, messageCount) || userScrollingRef.current) return;
+    if (!el || !active || !isChatScrollReady("pinned", loading, messageCountRef.current) || userScrollingRef.current) return;
+    const wasPinned = modeRef.current === "pinned";
     writeScrollTop(el, chatLayoutScrollTarget("pinned", el, null));
     setMode("pinned", el, "pin");
+    if (wasPinned && newerRef.current.count > 0) onModeChangeRef.current?.("pinned");
     setShowScrollDown(false);
-  }, [active, loading, messageCount, setMode, userScrollingRef, writeScrollTop]);
+  }, [active, loading, setMode, userScrollingRef, writeScrollTop]);
 
   const scrollToBottom = useCallback(() => {
     if (userScrollingRef.current) {
@@ -256,11 +260,13 @@ export function useChatScroll({
     const unhandledUserScroll = shouldCaptureChatAnchor(lastViewportRef.current, el, userScrollingRef.current);
     if (!anchor || unhandledUserScroll) {
       contentAnchorRef.current = captureChatContentAnchor(el);
+      updateScrollDown(el);
       return;
     }
     const target = chatScrollTopForAnchor(el, anchor);
     if (target == null) {
       contentAnchorRef.current = captureChatContentAnchor(el);
+      updateScrollDown(el);
       return;
     }
     writeScrollTop(el, chatLayoutScrollTarget("detached", el, target));
@@ -553,7 +559,7 @@ export function useChatScroll({
     }
     const el = scrollRef.current;
     if (el && active && !gesture.owned && newerCount > 0 && el.clientHeight > 0) updateScrollDown(el);
-  }, [active, gesture.owned, newerCount, updateScrollDown]);
+  }, [active, gesture.owned, loading, newerCount, updateScrollDown]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;

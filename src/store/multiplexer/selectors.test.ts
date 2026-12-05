@@ -9,6 +9,7 @@ import {
   selectTabTitleMap,
   selectTabCommunicationNameMap,
   selectTeams,
+  selectTabAsks,
   teamsEqual,
 } from "./selectors";
 import type { ExtendedState } from "./tree";
@@ -106,3 +107,15 @@ assert.equal(teamsAfter[0].lifecycle, "active", "teams selector exposes lifecycl
 assert.equal(teamsEqual(teamsBefore, teamsAfter), false, "teams equality does not mask a renamed lifecycle change");
 
 console.log("selectors.test.ts: all passed");
+
+const promptTab: Tab = { ...sampleTab("prompt"), pending_prompt_kind: "provider",
+  pending_prompt: { question: "Choose", options: [{ label: "One", value: "1" }] } };
+const promptState = sampleState({ prompt: promptTab });
+promptState.notifications = [{ id: "notice", tab_id: "prompt", workspace_id: null, title: "Choose", body: null,
+  severity: "Warning", level: "action_needed", timestamp: 1, read: false,
+  answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+  actions: [{ type: "respond_prompt_option", label: "One", value: "1",
+    identity: { kind: "provider", options: [{ label: "One", value: "1" }] } }] }];
+assert.equal(selectTabAsks(promptState, "prompt").length, 1);
+assert.equal(selectTabAsks({ ...promptState, notifications: [{ ...promptState.notifications[0], resolved: true }] }, "prompt").length, 0);
+assert.equal(selectTabAsks({ ...promptState, tabs: { prompt: { ...promptTab, agent_type: "codex", pending_prompt: null, pending_prompt_kind: null } } }, "prompt").length, 0);

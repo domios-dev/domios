@@ -1,6 +1,7 @@
 mod body_source;
 pub(crate) mod cli_status;
 mod context;
+pub(crate) mod package;
 mod receiver_target;
 mod update;
 mod validate;
@@ -10,6 +11,17 @@ use codeterm_plugins::{PluginAction as Action, PluginChannelAction as ChannelAct
 use std::io::IsTerminal;
 
 pub fn handle_plugin(json: bool, action: PluginAction) {
+    match action {
+        PluginAction::Export { id, out } => {
+            package::run_export(json, &id, out.as_deref());
+            return;
+        }
+        PluginAction::Import { file, accept } => {
+            package::run_import(json, &file, accept);
+            return;
+        }
+        _ => {}
+    }
     let (ctx, daemon) =
         context::resolve(&action).unwrap_or_else(|error| crate::cmd::print::fail(1, error));
     let report_cli = matches!(
@@ -26,6 +38,14 @@ pub fn handle_plugin(json: bool, action: PluginAction) {
     let result = match action {
         PluginAction::Validate { dir } => {
             validate::run(json, std::path::Path::new(&dir));
+            return;
+        }
+        PluginAction::Export { id, out } => {
+            package::run_export(json, &id, out.as_deref());
+            return;
+        }
+        PluginAction::Import { file, accept } => {
+            package::run_import(json, &file, accept);
             return;
         }
         PluginAction::Pass(parts) => {
@@ -105,6 +125,13 @@ fn convert_action(action: PluginAction) -> Result<Action, String> {
             grant,
             revoke,
         } => {
+            if grant
+                .iter()
+                .chain(&revoke)
+                .any(|key| key == "local_recording")
+            {
+                return Err("Change microphone recording permission in the local Domios UI".into());
+            }
             let secret = secret
                 .map(|field| read_secret_stdin().map(|value| (field, value)))
                 .transpose()?;
@@ -128,8 +155,13 @@ fn convert_action(action: PluginAction) -> Result<Action, String> {
         }),
         PluginAction::Pass(parts) => Ok(Action::Pass(parts)),
         // Handled in handle_plugin — no codeterm-plugins counterpart.
-        PluginAction::Validate { .. } | PluginAction::ReceiverTarget { .. } => {
-            unreachable!("validate and receiver-target never reach the plugins crate")
+        PluginAction::Validate { .. }
+        | PluginAction::Export { .. }
+        | PluginAction::Import { .. }
+        | PluginAction::ReceiverTarget { .. } => {
+            unreachable!(
+                "validate, export, import, and receiver-target never reach the plugins crate"
+            )
         }
     }
 }

@@ -77,6 +77,7 @@ export function defaultConfig(): AppConfig {
     },
     agents: {},
     live_transcript: { configured: false, provider: "", model: "", trigger: "", default_mic_tap: false },
+    prompt_suggestions_enabled: true,
     general_agent: {
       capability_hints: true,
       model: null,
@@ -87,6 +88,7 @@ export function defaultConfig(): AppConfig {
       max_restart_attempts: 3,
       restart_delay_s: 60,
       first_run_complete: false,
+      name: "Domios",
     },
     memory: {
       backend: "sqlite", workers_per_provider: 3, dreaming_timeout_seconds: 1800, librarian_enabled: true,

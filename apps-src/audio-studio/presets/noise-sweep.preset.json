@@ -1,0 +1,23 @@
+{
+  "name": "Noise sweep",
+  "engine": "subtractive",
+  "tags": ["fx", "noise", "riser", "default"],
+  "notes": "Resonant bandpass white/pink noise riser sweeping upward across 4 octaves.",
+  "params": {
+    "amp.gain": -6,
+    "amp.env": { "a": 0.6, "d": 0.4, "s": 0.8, "r": 0.5, "curve": "lin" },
+    "amp.velocity": 0.5,
+    "osc1.level": 0,
+    "osc2.level": 0,
+    "sub.level": 0,
+    "noise.level": 1.0,
+    "noise.color": "pink",
+    "noise.band": { "lo": 100, "hi": 14000 },
+    "noise.env": { "a": 0.6, "d": 0.4, "s": 0.8, "r": 0.5, "curve": "lin" },
+    "filter.type": "bandpass",
+    "filter.cutoff": 260,
+    "filter.q": 4.2,
+    "filter.env": { "a": 1.6, "d": 0.4, "s": 1.0, "r": 0.4, "curve": "exp" },
+    "filter.env_amount": 54
+  }
+}

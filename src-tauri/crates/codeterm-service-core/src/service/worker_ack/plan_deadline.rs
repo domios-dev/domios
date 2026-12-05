@@ -822,7 +822,6 @@ impl ServiceContext {
     /// no agent behind it gets nothing.
     pub(crate) fn nudge_unacknowledged_startup(&self, tab_id: &str, attempt_id: &str) {
         let structural = self.classify_startup_nudge(tab_id);
-        self.shadow_tab_state(tab_id, structural);
         if !structural.delivers() {
             return;
         }

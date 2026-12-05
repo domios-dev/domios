@@ -117,3 +117,57 @@ async fn http_ack_keeps_written_evidence_window_until_own_completion_event() {
     .await
     .unwrap();
 }
+
+fn handed_off_turn(session: &Session) -> Arc<PendingTurn> {
+    let witness = Arc::new(rpc::WriteWitness::default());
+    witness.hand_off_for_test(4);
+    let pending = Arc::new(PendingTurn {
+        context: session.context.lock().clone(),
+        send_id: "send".into(),
+        settled: AtomicBool::new(false),
+        refused: AtomicBool::new(false),
+        observed: AtomicBool::new(false),
+        had_predecessor: false,
+        started_at: now(),
+        order: 1,
+        activity: tokio::sync::OnceCell::new(),
+        written_input: tokio::sync::OnceCell::new(),
+        turn: "turn".into(),
+        witness,
+        outcome: watch::channel(None).0,
+        cancelled: watch::channel(false).0,
+    });
+    session
+        .turn_requests
+        .lock()
+        .insert("send".into(), pending.clone());
+    pending
+}
+
+#[tokio::test]
+async fn a_handed_off_prompt_reaches_the_reducer_and_only_its_exact_echo_admits_it() {
+    let (_fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let pending = handed_off_turn(&session);
+    let window = tokio::time::timeout(Duration::from_secs(5), stream_window(&session, vec![5]))
+        .await
+        .expect("the stream window must not wait on an unproven handoff");
+    let witness = &window.turn_requests[0];
+    assert_eq!(witness.after_sequence, Some(4));
+    assert!(witness.handed_off && !witness.written);
+    let thread = session.context.lock().thread_id.clone().unwrap();
+    assert!(!evidence(&session, "send", &thread, "foreign-turn"));
+    assert!(!evidence(&session, "send", "foreign-thread", "turn"));
+    assert!(
+        pending.witness.handed_off(),
+        "foreign evidence admits nothing"
+    );
+    assert!(evidence(&session, "send", &thread, "turn"));
+    assert!(pending.witness.written());
+    assert!(matches!(
+        pending.outcome.borrow().clone(),
+        Some(Ok(RuntimeResult::TurnAccepted { .. }))
+    ));
+    let window = stream_window(&session, vec![6]).await;
+    assert!(window.turn_requests[0].written && !window.turn_requests[0].handed_off);
+}

@@ -81,6 +81,8 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
   const [openedProposal, setOpenedProposal] = useState<AppearanceProposal>();
   const [presetPreview, setPresetPreview] = useState<AppearanceLook>();
   const wallpaperRevision = useRef(0);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const [category, setCategory] = useState<AppearanceLabCategory>(showWallpaperOwn ? "wallpaper" : "presets");
   const phone = usePhoneViewport();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -132,6 +134,8 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
       const look = detail.receipt.state === "undone" ? detail.receipt.previous : detail.receipt.look;
       setCurrent(previous => previous && { ...previous, look, active: detail.receipt.can_undo ? detail.receipt : null });
       setDraft(look);
+      // Applying a look (here or from a chat card) finishes the Lab's job; Undo stays on the card.
+      if (detail.receipt.state === "applied") closeRef.current(false);
     };
     window.addEventListener(APPEARANCE_CHANGED, onChange);
     return () => window.removeEventListener(APPEARANCE_CHANGED, onChange);
@@ -229,6 +233,8 @@ function AppearanceLab({ config, open, showWallpaperOwn, state, panelRef, onProj
       if (receipt?.can_undo) {
         if (panelRef.current?.contains(document.activeElement)) panelRef.current.focus();
         setJustApplied(receipt);
+        // The look is on; the Lab closes instead of lingering on an "Applied" screen.
+        onClose(false);
       }
     } catch (failure) {
       clearAppearancePress(button);

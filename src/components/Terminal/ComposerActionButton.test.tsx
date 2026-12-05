@@ -228,24 +228,45 @@ function pointerEvent(type: string, init: Record<string, unknown>, timeStamp: nu
   return event;
 }
 
-test("remote dictation explains its host requirement and exposes no local microphone action", async () => {
-  const tabId = "mesh:blackstar/elgar";
-  const reason = remoteDictationUnavailable(tabId);
-  expect(reason).toContain("host machine");
-  expect(() => createDictationTransport("session", tabId)).toThrow("host machine");
-  let starts = 0;
-  const { button } = await renderButton(voiceHandle({ mainIsSend: false }), {
-    dictation: dictationHandle({ start: async () => { starts++; } }),
-    dictationUnavailableReason: reason,
-  });
-  assertEq(button.getAttribute("aria-label"), "Dictation unavailable", "remote mic label");
-  assertEq(button.getAttribute("aria-description"), reason, "remote mic explains its availability");
-  await act(async () => {
-    button.dispatchEvent(pointerEvent("pointerdown", {}, 1000));
-    button.dispatchEvent(pointerEvent("pointerup", {}, 1100));
-    button.click();
-  });
-  assertEq(starts, 0, "remote mic never starts dictation");
+test("remote mesh composer enables local dictation on a secure owner window and blocks unavailable contexts", async () => {
+  const originalSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+  try {
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    const remoteTabId = "mesh:blackstar/elgar";
+    expect(remoteDictationUnavailable(remoteTabId)).toBeNull();
+    let remoteStarts = 0;
+    const { button: remoteButton } = await renderButton(voiceHandle({ mainIsSend: false }), {
+      dictation: dictationHandle({ start: async () => { remoteStarts++; } }),
+      dictationUnavailableReason: remoteDictationUnavailable(remoteTabId),
+    });
+    assertEq(remoteButton.getAttribute("aria-label"), "Start dictation", "remote mic stays enabled");
+    assertEq(remoteButton.getAttribute("aria-disabled"), null, "remote mic is clickable");
+    await act(async () => {
+      remoteButton.dispatchEvent(pointerEvent("pointerdown", {}, 1000));
+      remoteButton.dispatchEvent(pointerEvent("pointerup", {}, 1100));
+    });
+    assertEq(remoteStarts, 1, "remote mic starts local dictation");
+
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    const reason = remoteDictationUnavailable(remoteTabId);
+    expect(reason).toContain("HTTPS");
+    expect(() => createDictationTransport("session", remoteTabId)).toThrow("HTTPS");
+    let blockedStarts = 0;
+    const { button: blockedButton } = await renderButton(voiceHandle({ mainIsSend: false }), {
+      dictation: dictationHandle({ start: async () => { blockedStarts++; } }),
+      dictationUnavailableReason: reason,
+    });
+    assertEq(blockedButton.getAttribute("aria-label"), "Dictation unavailable", "unavailable mic label");
+    assertEq(blockedButton.getAttribute("aria-description"), reason, "unavailable mic explains its availability");
+    await act(async () => {
+      blockedButton.dispatchEvent(pointerEvent("pointerdown", {}, 1000));
+      blockedButton.dispatchEvent(pointerEvent("pointerup", {}, 1100));
+      blockedButton.click();
+    });
+    assertEq(blockedStarts, 0, "unavailable mic never starts dictation");
+  } finally {
+    if (originalSecure) Object.defineProperty(window, "isSecureContext", originalSecure);
+  }
 });
 
 test("idle dictation button keeps round chrome, bloom glyphs, and tap-to-toggle without triggering send", async () => {
@@ -287,21 +308,27 @@ test("idle dictation button keeps round chrome, bloom glyphs, and tap-to-toggle 
   assertEq(counts.sends, 0, "stopping dictation must not accidentally trigger send");
 });
 
-test("dictation hold stops on release, drag-up locks, and drag-left cancels", async () => {
-  const counts = { starts: 0, stops: 0, cancels: 0 };
+test("dictation hold finishes and sends on release, drag-up locks, and drag-left cancels", async () => {
+  const counts = { starts: 0, stops: 0, finishes: 0, sends: 0, cancels: 0 };
   const dictation = dictationHandle({
     start: async () => { counts.starts++; },
     stop: async () => { counts.stops++; },
+    finishThen: (after) => { counts.finishes++; after(); },
     cancel: () => { counts.cancels++; },
   });
-  const { button } = await renderButton(voiceHandle({ mainIsSend: false }), { dictation });
+  const { button } = await renderButton(voiceHandle({ mainIsSend: false }), {
+    dictation,
+    onSend: () => { counts.sends++; },
+  });
 
   await act(async () => {
     button.dispatchEvent(pointerEvent("pointerdown", { clientX: 100, clientY: 100 }, 1000));
     button.dispatchEvent(pointerEvent("pointerup", { clientX: 100, clientY: 100 }, 1400));
   });
   assertEq(counts.starts, 1, "hold must start dictation");
-  assertEq(counts.stops, 1, "holding >220ms must stop on release");
+  assertEq(counts.finishes, 1, "holding >220ms must finish and send on release");
+  assertEq(counts.sends, 1, "hold release must invoke onSend once finalized");
+  assertEq(counts.stops, 0, "hold release uses finishThen instead of stop-only");
   assertEq(counts.cancels, 0, "hold release must not cancel");
 
   await act(async () => {
@@ -310,7 +337,8 @@ test("dictation hold stops on release, drag-up locks, and drag-left cancels", as
     button.dispatchEvent(pointerEvent("pointerup", { clientX: 100, clientY: 30 }, 2500));
   });
   assertEq(counts.starts, 2, "drag-up must start dictation");
-  assertEq(counts.stops, 1, "dragging up must lock hands-free");
+  assertEq(counts.finishes, 1, "dragging up must lock hands-free without sending");
+  assertEq(counts.sends, 1, "dragging up must not send");
   assertEq(counts.cancels, 0, "dragging up must not cancel");
 
   await act(async () => {
@@ -319,7 +347,8 @@ test("dictation hold stops on release, drag-up locks, and drag-left cancels", as
     button.dispatchEvent(pointerEvent("pointerup", { clientX: 50, clientY: 100 }, 3200));
   });
   assertEq(counts.starts, 3, "drag-left must start dictation");
-  assertEq(counts.stops, 1, "dragging left must not stop");
+  assertEq(counts.finishes, 1, "dragging left must not finish/send");
+  assertEq(counts.sends, 1, "dragging left must not send");
   assertEq(counts.cancels, 1, "dragging left must cancel dictation");
 });
 
@@ -383,15 +412,17 @@ test("Live Transcript preference opens on short tap without starting dictation",
   expect(start).not.toHaveBeenCalled();
 });
 
-test("Live Transcript preference still dictates on hold and cancels before promoting on swipe up", async () => {
+test("Live Transcript preference still dictates and sends on hold release, and cancels before promoting on swipe up", async () => {
   vi.useFakeTimers();
   const start = vi.fn(async () => undefined);
   const stop = vi.fn(async () => undefined);
+  const onSend = vi.fn();
+  const finishThen = vi.fn((after: () => void) => { after(); });
   let finishCancellation!: () => void;
   const cancel = vi.fn(() => new Promise<void>(resolve => { finishCancellation = resolve; }));
   const open = vi.fn();
   const { button, host } = await renderButton(voiceHandle({ mainIsSend: false }), {
-    dictation: dictationHandle({ start, stop, cancel }), onOpenLiveTranscript: open, liveTranscriptOnTap: true,
+    dictation: dictationHandle({ start, stop, finishThen, cancel }), onOpenLiveTranscript: open, onSend, liveTranscriptOnTap: true,
   });
   const atMic = { clientX: 100, clientY: 100 };
   await act(async () => {
@@ -401,7 +432,9 @@ test("Live Transcript preference still dictates on hold and cancels before promo
   expect(start).toHaveBeenCalledOnce();
   expect(host.querySelector('[data-testid="composer-voice-lock-pill"]')).not.toBeNull();
   await act(async () => { button.dispatchEvent(pointerEvent("pointerup", atMic, 1250)); });
-  expect(stop).toHaveBeenCalledOnce();
+  expect(finishThen).toHaveBeenCalledOnce();
+  expect(onSend).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
 
   await act(async () => {
@@ -415,5 +448,25 @@ test("Live Transcript preference still dictates on hold and cancels before promo
   expect(open).not.toHaveBeenCalled();
   await act(async () => { finishCancellation(); });
   expect(open).toHaveBeenCalledOnce();
-  expect(stop).toHaveBeenCalledOnce();
+  expect(finishThen).toHaveBeenCalledOnce();
+});
+
+test("swipe-up opens Live Transcript for mouse and touch even when pointer capture is lost mid-drag", async () => {
+  for (const pointerType of ["mouse", "touch"] as const) {
+    const open = vi.fn();
+    const cancel = vi.fn();
+    const { button, root } = await renderButton(voiceHandle({ mainIsSend: false }), {
+      dictation: dictationHandle({ cancel }),
+      onOpenLiveTranscript: open,
+    });
+    await act(async () => {
+      button.dispatchEvent(pointerEvent("pointerdown", { pointerType, clientX: 100, clientY: 200 }, 5000));
+      button.dispatchEvent(pointerEvent("lostpointercapture", { pointerType, clientX: 100, clientY: 185 }, 5010));
+      document.body.dispatchEvent(pointerEvent("pointermove", { pointerType, clientX: 100, clientY: 120 }, 5020));
+      document.body.dispatchEvent(pointerEvent("pointerup", { pointerType, clientX: 100, clientY: 120 }, 5030));
+    });
+    expect(open).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+    await act(async () => { root.unmount(); });
+  }
 });

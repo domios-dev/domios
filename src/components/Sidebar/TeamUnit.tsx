@@ -11,7 +11,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { describeError } from "../../lib/describeError";
 import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type AnimationEvent as ReactAnimationEvent, type ReactNode, type RefObject } from "react";
-import { ChevronLeft, ChevronRight, ClipboardList, LogOut, PackagePlus, Pencil, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, ClipboardList, Clock3, LogOut, PackagePlus, Pencil, SquareTerminal, UserPlus } from "lucide-react";
 import { SaveTemplateDialog } from "../TeamTemplates/SaveTemplateDialog";
 import { TemplateExportDialog } from "../TeamTemplates/TemplateExportDialog";
 import { templateTitle, type TemplateSummary } from "../../lib/teamTemplates/startModel";
@@ -35,6 +35,8 @@ import { refusalText } from "../../lib/refusalText";
 import { useProviderModelUsage } from "../../hooks/useProviderModelUsage";
 import { formatModelUsage, hasModelUsage, usageForModel } from "../../lib/modelGroups";
 import { remoteTeamName } from "./remoteOwnership";
+import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
+import type { AppScope } from "../../lib/workspaceApps";
 import { TeamMachinePill, useTeamMachine } from "./RemoteTabPresentation";
 
 export interface SidebarTeamActions {
@@ -443,6 +445,9 @@ export interface TeamUnitProps {
   planCountMeta?: TeamPlanCountMeta;
   workspaceName?: string;
   tabs: Record<string, Tab>;
+  appsSection?: ReactNode;
+  appDropScope?: AppScope;
+  appDropPeerId?: string | null;
   managers: ReactNode;
   managerCount: number;
   workers: ReactNode;
@@ -488,6 +493,9 @@ export function TeamUnit({
   planCountMeta,
   workspaceName,
   tabs,
+  appsSection,
+  appDropScope,
+  appDropPeerId,
   managers,
   managerCount,
   workers,
@@ -550,6 +558,16 @@ export function TeamUnit({
   useEffect(() => setName(team.name?.trim() || "Team"), [team.name]);
 
   const headerRef = useRef<HTMLDivElement>(null);
+  const appDrop = useAppScopeDrop(
+    appDropScope ?? { kind: "team", team_id: team.id },
+    team.workspace_id,
+    Boolean(team.locked || (team.remote_peer_id && !appDropPeerId)),
+    () => {
+      setExpanded(true);
+      persistTeamDisclosureState(team.id, { expanded: true });
+    },
+    appDropPeerId,
+  );
 
   const toggleExpanded = () => {
     setExpanded((current) => {
@@ -709,7 +727,8 @@ export function TeamUnit({
         />
       )}
       <div
-        ref={headerRef}
+        {...appDrop}
+        ref={node => { headerRef.current = node; appDrop.ref(node); }}
         className={`sidebar-team-header${plan && !editing ? " sidebar-team-header-active" : ""}${planMotion.completionSweep ? " sidebar-plan-entry-completion" : ""}`}
         data-menu-dismissed={menuDismissed ? "true" : undefined}
         onClick={(event) => {
@@ -788,6 +807,7 @@ export function TeamUnit({
           data-team-card-region="lower-card"
           data-team-card-hit-target="team-card-activation"
         >
+          {appsSection}
           {managerCount > 0 && (
             <div
               role="group"
@@ -822,30 +842,35 @@ export function TeamUnit({
               {agentsExpanded && <div className="sidebar-team-member-list">{agents}</div>}
             </div>
           )}
-          {terminalCount > 0 && (
-            <div
-              role="group"
-              aria-label={`${displayTitle} utility shells`}
-              data-testid="terminals-section"
-              className="sidebar-team-section"
-            >
-              <SidebarSectionHeader kind="utilities" count={terminalCount} working={workingTerminalCount} expanded={terminalsExpanded} attention={attention.utilities} data-testid="terminals-collapse-toggle" onClick={toggleTerminalsExpanded} />
-              {terminalsExpanded && (
-                <div className="sidebar-team-member-list">{terminals}</div>
+          {/* A team's utilities and jobs fold into the same row of small icon tiles as the General agent's; each
+              opens its rows in place. */}
+          {(terminalCount > 0 || cronCount > 0 || jobsUnavailable) && (
+            <div className="sidebar-general-tiles sidebar-team-tiles" role="group" aria-label={`${displayTitle} utilities and jobs`}>
+              {terminalCount > 0 && (
+                <button type="button" data-testid="terminals-collapse-toggle" className="sidebar-general-tile"
+                  aria-expanded={terminalsExpanded} data-working={workingTerminalCount > 0 || undefined}
+                  title={`Utilities: ${terminalCount}`} aria-label={`Utilities, ${terminalCount}`} onClick={toggleTerminalsExpanded}>
+                  <SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{terminalCount}</span>
+                  {attention.utilities && <span className="tab-attention-mark" data-kind={attention.utilities.level} aria-hidden />}
+                </button>
+              )}
+              {(cronCount > 0 || jobsUnavailable) && (
+                <button type="button" data-testid="crons-collapse-toggle" className="sidebar-general-tile"
+                  aria-expanded={cronsExpanded} data-working={workingCronCount > 0 || undefined}
+                  title={`Jobs: ${cronCount}`} aria-label={`Jobs, ${cronCount}`} onClick={toggleCronsExpanded}>
+                  <Clock3 size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{cronCount}</span>
+                </button>
               )}
             </div>
           )}
+          {terminalCount > 0 && (
+            <div role="group" aria-label={`${displayTitle} utility shells`} data-testid="terminals-section" className="sidebar-team-section" hidden={!terminalsExpanded}>
+              {terminalsExpanded && <div className="sidebar-team-member-list">{terminals}</div>}
+            </div>
+          )}
           {(cronCount > 0 || jobsUnavailable) && (
-            <div
-              role="group"
-              aria-label={`${displayTitle} jobs`}
-              data-testid="crons-section"
-              className="sidebar-team-section"
-            >
-              <SidebarSectionHeader kind="jobs" count={cronCount} working={workingCronCount} expanded={cronsExpanded} data-testid="crons-collapse-toggle" onClick={toggleCronsExpanded} />
-              {cronsExpanded && (
-                <div className="sidebar-team-member-list">{crons}</div>
-              )}
+            <div role="group" aria-label={`${displayTitle} jobs`} data-testid="crons-section" className="sidebar-team-section" hidden={!cronsExpanded}>
+              {cronsExpanded && <div className="sidebar-team-member-list">{crons}</div>}
             </div>
           )}
         </div>
@@ -867,11 +892,6 @@ export function TeamUnit({
         <span className="sidebar-team-disclosure-label" aria-hidden="true">
           {expanded ? "Hide" : "Show"}
         </span>
-        {!expanded && (
-          <span className="sidebar-team-disclosure-count" aria-hidden="true">
-            {teamTabCount} {teamTabCount === 1 ? "tab" : "tabs"}
-          </span>
-        )}
       </button>
     </section>
   );

@@ -1,7 +1,7 @@
 import { VIDEO_SNIFF_BYTES, attachmentKindForUpload, attachmentKindForPath, validateAttachment } from "@codeterm/chat-core";
 import { createAttachmentUploads, type AttachmentUpload } from "./attachmentUploadModel";
 import { addCapsule, capsuleSpans, type CapsuleRegistry, type ComposerCapsule } from "./composerCapsules";
-import { imageUploadName } from "./composerTransferModel";
+import { identifyOpaqueImage, imageUploadName } from "./composerTransferModel";
 
 export interface ComposerUpload extends AttachmentUpload { label: string }
 
@@ -15,7 +15,19 @@ export async function validatedStore(store: (blob: Blob, name: string) => Promis
   const head = kind === "video" ? new Uint8Array(await blob.slice(0, VIDEO_SNIFF_BYTES).arrayBuffer()) : undefined;
   const verdict = validateAttachment({ kind, size: blob.size, head });
   if (!verdict.ok) throw new Error(verdict.error);
-  return store(blob, imageUploadName(name, blob.type));
+  const image = isOpaque(blob, name) ? await identifyOpaqueImage(new File([blob], name)) : null;
+  return image ? store(image, image.name) : store(blob, imageUploadName(name, blob.type));
+}
+
+function isOpaque(blob: Blob, name: string): boolean {
+  return (!blob.type || blob.type === "application/octet-stream") && !/\.[a-z0-9]{1,8}$/i.test(name);
+}
+
+/** Capsules restored from a draft whose upload died with the page; the bytes are gone, so only removal remains. */
+export function interruptedUploads(registry: CapsuleRegistry, live: readonly ComposerUpload[]): ComposerUpload[] {
+  return Object.values(registry).flatMap(({ label, uploadId, displayName }) => uploadId === undefined || uploadId >= 0 || live.some(item => item.id === uploadId)
+    ? [] : [{ id: uploadId, label, name: displayName ?? label, blob: new Blob(), state: "failed" as const,
+      failure: { message: "Upload was interrupted. Remove it and attach the file again.", retryable: false } }]);
 }
 
 export function createComposerUploads(deps: {

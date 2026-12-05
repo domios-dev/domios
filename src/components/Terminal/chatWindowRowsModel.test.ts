@@ -79,6 +79,8 @@ const invisibleMessages = [
 ] satisfies NormalizedChatMessage[];
 assert.deepEqual(chatWindowRows(invisibleMessages.map((msg) => ({ msg }))), []);
 assert.deepEqual(chatWindowRows([{ msg: { id: "aborted", type: "system", systemSubtype: "turn_aborted", content: "" } }]).map(({ msg }) => msg.id), ["aborted"]);
+assert.deepEqual(chatWindowRows([{ msg: { id: "interrupted", type: "system", systemSubtype: "turn_interrupted", content: "" } }]).map(({ msg }) => msg.id), ["interrupted"]);
+assert.deepEqual(chatWindowRows([{ msg: { id: "model-switch", type: "system", systemSubtype: "model_switch", content: "" } }]).map(({ msg }) => msg.id), ["model-switch"]);
 
 const queuedMessage = {
   id: "queued-message",

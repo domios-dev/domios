@@ -1,10 +1,12 @@
 import { nativeBridge } from "./nativeBridge";
-import { configureCanvasFilePort, configureHtmlFileLoader, configureLocalArtifactLoader, configureLocalArtifactOpener, type CanvasFilePort, type CanvasWriteResult, type LocalPreviewFile } from "@codeterm/chat-ui";
-import { invoke, listen } from "./bridge";
+import { configureHtmlFileLoader, configureLocalArtifactLoader, configureLocalArtifactOpener, configureMediaLeaseLoader, type LocalPreviewFile } from "@codeterm/chat-ui";
+import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
+import { planSidePanelStore } from "../components/Canvas/planSidePanelStore";
+import { invoke } from "./bridge";
 import { recordClientHealth } from "./clientJournal";
 import { remoteChatFailure, remoteChatState } from "./remoteChatState";
 import { classifyTabTarget } from "./remoteTabTransport";
-import { relayTarget } from "./webApi";
+import { leaseMedia, relayTarget } from "./webApi";
 
 const PREVIEW_UNAVAILABLE = "This file cannot be previewed. It may be missing or access is restricted.";
 const MACHINE_OFFLINE = "The machine that has this file is offline.";
@@ -44,34 +46,6 @@ export function previewFailureMessage(
   return PREVIEW_UNAVAILABLE;
 }
 
-/** Canvas write-back and change events stay on this machine; a peer's tab shows its canvases read-only. */
-const canvasFilePort: CanvasFilePort = {
-  write: (path, tabId, base, document) => invoke<CanvasWriteResult>("write_local_canvas_file", { path, tabId, base, document }),
-  async watch(path, tabId, onChange) {
-    if (relayTarget() !== null || classifyTabTarget(tabId).kind !== "local") return { writable: false, watching: false, release() {} };
-    const unlisten = await listen<{ path?: string }>(`local-canvas-changed-${tabId}`, (event) => { if (event.payload?.path === path) onChange(); });
-    try {
-      const { writable, watching } = await invoke<{ writable: boolean; watching: boolean }>("watch_local_canvas_file", { path, tabId, watch: true });
-      // A refused watch holds no slot, so releasing it must not free another viewer's.
-      if (!watching) unlisten();
-      let released = !watching;
-      return {
-        writable,
-        watching,
-        release() {
-          if (released) return;
-          released = true;
-          unlisten();
-          void invoke("watch_local_canvas_file", { path, tabId, watch: false }).catch(() => {});
-        },
-      };
-    } catch (error) {
-      unlisten();
-      throw error;
-    }
-  },
-};
-
 let watchingImages = false;
 
 async function measuredPreview<T>(tabId: string | undefined, load: () => Promise<T>): Promise<T> {
@@ -96,7 +70,15 @@ export function configureLocalPreviews(): void {
   }
   configureHtmlFileLoader((path, tabId, canvas) => measuredPreview(tabId, () => invoke<string>("read_html_preview_file", { path, tabId, ...(canvas ? { canvas } : {}) })));
   configureLocalArtifactLoader((path, kind, tabId, canvas) => measuredPreview(tabId, () => invoke<LocalPreviewFile>("read_local_preview_file", { path, kind, tabId, ...(canvas ? { canvas } : {}) })));
-  configureCanvasFilePort(canvasFilePort);
+  configureMediaLeaseLoader((tabId, path, signal) => measuredPreview(tabId, () => leaseMedia(tabId, path, signal)));
+  configureMediaInspector((target) => {
+    planSidePanelStore.open({
+      planId: "",
+      documentsTabId: target.tabId ?? "",
+      tabView: "inspector",
+      mediaInspector: target,
+    });
+  });
   configureLocalArtifactOpener(
     nativeBridge.window ? (path) => nativeBridge.revealFile(path) : null,
     (tabId) => Boolean(nativeBridge.window) && relayTarget() === null && classifyTabTarget(tabId).kind === "local",

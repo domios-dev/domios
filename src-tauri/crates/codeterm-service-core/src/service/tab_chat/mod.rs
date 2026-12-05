@@ -34,6 +34,7 @@ pub mod session_window;
 pub mod snapshot_flight;
 mod snapshot_rows;
 pub mod snapshot_source;
+mod store_signal;
 pub mod store_watch;
 mod stored_snapshot;
 pub mod structured_poller;
@@ -352,7 +353,7 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
             .map(String::from);
         if matches!(
             subtype.as_deref(),
-            Some("turn_duration" | "stop_hook_summary")
+            Some("turn_duration" | "stop_hook_summary" | "model_switch_command")
         ) {
             return out;
         }
@@ -362,6 +363,49 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
                 kind: "status".into(),
                 content: "Context compacted".into(),
                 system_subtype: subtype,
+                timestamp: ts,
+                ..Default::default()
+            });
+            return out;
+        }
+        if subtype.as_deref() == Some("turn_interrupted") {
+            let reason = rich
+                .blocks
+                .first()
+                .and_then(|b| b.data.get("reason"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            out.push(ChatMsg {
+                id: id_at(0),
+                kind: "system".into(),
+                content: content.trim().to_string(),
+                system_subtype: subtype,
+                tool_input: reason.map(|r| serde_json::json!({ "reason": r })),
+                timestamp: ts,
+                ..Default::default()
+            });
+            return out;
+        }
+        if subtype.as_deref() == Some("model_switch") {
+            let block = rich.blocks.first();
+            let mut meta = serde_json::Map::new();
+            for key in ["action", "model"] {
+                if let Some(value) = block
+                    .and_then(|b| b.data.get(key))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    meta.insert(key.into(), serde_json::Value::String(value.to_owned()));
+                }
+            }
+            out.push(ChatMsg {
+                id: id_at(0),
+                kind: "system".into(),
+                content: content.trim().to_string(),
+                system_subtype: subtype,
+                tool_input: (!meta.is_empty()).then_some(serde_json::Value::Object(meta)),
                 timestamp: ts,
                 ..Default::default()
             });

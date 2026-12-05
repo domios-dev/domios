@@ -86,6 +86,34 @@ function assertSingleInputSurface(r: any, kind: string, name: string) {
 
 const plugin = loadClaude();
 
+for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt", 1], ["bypass.txt", 2]] as const) {
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", file), "utf8");
+  const prompt = plugin.parsePrompt(screen);
+  eq(prompt?.options?.length, count, `${file} exposes the captured choices`);
+  for (let index = 0; index < count; index++) {
+    eq(plugin.buildPromptResponse(index, screen), [...Array(index).fill("G1tC"), "DQ=="], `${file} choice ${index + 1} uses down then enter`);
+  }
+  assert(["clarifying_question", "waiting_on_auth"].includes(classify(plugin, screen)?.state), `${file} surfaces input`);
+  eq(plugin.parsePrompt(`${screen}\n❯ ready composer`), null, `${file} history is not an active prompt`);
+}
+
+{
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", "oauth.txt"), "utf8");
+  const stale = `${screen}\n❯ ready composer`;
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  eq(plugin.parsePrompt(screen)?.options, [["Back", "1"]], "oauth exposes Back");
+  eq(plugin.buildPromptResponse(0, screen), ["Gw=="], "oauth Back is Esc");
+  eq(classify(plugin, screen)?.state, "waiting_on_auth", "oauth waits on auth");
+  const link = plugin.promptTextEntry(screen)?.link ?? "";
+  assert(link.startsWith("https://claude.ai/oauth/authorize?") && link.endsWith("state=fixture-state") && !/\s/.test(link), "oauth link joins wrapped rows", link);
+  eq(plugin.textPromptResponse(" opaque#1 ", screen), [b64("opaque#1"), "DQ=="], "code once then Enter");
+  eq(plugin.textPromptResponse("é€𝄞", screen), [b64("é€𝄞"), "DQ=="], "code is utf8");
+  for (const refused of ["", "  ", "a\nb", "a\u001bb"]) eq(plugin.textPromptResponse(refused, screen), null, `refuses ${JSON.stringify(refused)}`);
+  eq(plugin.textPromptResponse("opaque", stale), null, "history screen refuses text");
+  eq(plugin.promptTextEntry(stale), null, "history screen has no text entry");
+  eq(plugin.parsePrompt(stale), null, "history oauth is not an active prompt");
+}
+
 assert(typeof plugin.classifyTabState === "function", "classifyTabState is exported");
 
 {
@@ -300,6 +328,116 @@ console.log("\n--- filled composer under angle-bracket history is not a live men
     null,
     "a filled composer below a menu is the input prompt",
   );
+}
+
+console.log("\n--- first-run & mid-session prompts (theme, security notes, login, oauth, session expired) ---\n");
+{
+  const themeScreen = [
+    "Choose the text style that looks best with your terminal:",
+    "To change this later, run /theme",
+    "",
+    "❯ 1. Dark mode ✔",
+    "  2. Light mode",
+    "  3. Dark mode (colorblind-friendly)",
+    "",
+    "╭────────────────────────╮",
+    "│ Preview text           │",
+    "╰────────────────────────╯",
+  ].join("\n");
+  const rTheme = classify(plugin, themeScreen);
+  eq(rTheme?.state, "clarifying_question", "first-run theme picker with preview classifies as clarifying_question");
+  assertSingleInputSurface(rTheme, "clarifying_question", "first-run theme picker");
+
+  const securityNotes = [
+    "Security notes:",
+    "",
+    "1. Claude can make mistakes.",
+    "2. Only use Claude Code with code you trust.",
+    "",
+    "Press Enter to continue",
+  ].join("\n");
+  const rSec = classify(plugin, securityNotes);
+  eq(rSec?.state, "clarifying_question", "security notes Press Enter to continue classifies as clarifying_question");
+  assertSingleInputSurface(rSec, "clarifying_question", "security notes");
+  assertNoInputRequest(classify(plugin, `${securityNotes}\n❯ `), "security notes with live composer does not fire");
+
+  const loginMethod = [
+    "Select login method:",
+    "",
+    "❯ 1. Claude account with subscription",
+    "  2. Anthropic Console account",
+  ].join("\n");
+  const rLogin = classify(plugin, loginMethod);
+  eq(rLogin?.state, "waiting_on_auth", "login method classifies as waiting_on_auth");
+  assertSingleInputSurface(rLogin, "auth_prompt", "login method");
+
+  const sessionExpired = [
+    "Your session expired. Sign in again to continue.",
+    "",
+    "❯ 1. Claude account with subscription",
+    "  2. Anthropic Console account",
+    "",
+    "Enter to confirm",
+  ].join("\n");
+  const rExpired = classify(plugin, sessionExpired);
+  eq(rExpired?.state, "waiting_on_auth", "mid-session expired classifies as waiting_on_auth");
+  assertSingleInputSurface(rExpired, "auth_prompt", "mid-session expired");
+
+  const oauthPaste = [
+    "Browser didn't open? Use the url below to sign in (c to copy)",
+    "https://claude.ai/oauth/authorize?code_challenge=abc",
+    "Paste code here if prompted >",
+  ].join("\n");
+  const rOauth = classify(plugin, oauthPaste);
+  eq(rOauth?.state, "waiting_on_auth", "OAuth paste screen classifies as waiting_on_auth");
+  assertSingleInputSurface(rOauth, "auth_prompt", "OAuth paste screen");
+}
+
+{
+  // Real Claude v2.1.334 unnumbered first-run theme picker + mid-session /theme after scrollback composer.
+  const firstRunUnnumberedTheme = [
+    "Welcome to Claude Code v2.1.334",
+    " Let's get started.",
+    "",
+    " Choose the text style that looks best with your terminal",
+    " To change this later, run /theme",
+    "",
+    " ❯ ✔ Auto (match terminal)",
+    "     Dark mode",
+    "     Light mode",
+    "     Dark mode (colorblind-friendly)",
+    "",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  1  function greet() {}",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  Syntax theme: Monokai Extended (ctrl+t to disable)",
+  ].join("\n");
+  const r = classify(plugin, firstRunUnnumberedTheme);
+  eq(r?.state, "clarifying_question", "v2.1.334 unnumbered theme picker classifies as clarifying_question");
+  assertSingleInputSurface(r, "clarifying_question", "v2.1.334 unnumbered theme picker");
+
+  const midSessionTheme = [
+    "✻ Baked for 3s · done 19:43",
+    "",
+    "❯ /theme",
+    "",
+    "────────────────────────────────────────────",
+    "  Theme",
+    "  Choose the text style that looks best with your terminal",
+    "",
+    "      Auto (match terminal)",
+    "  ❯ ✔ Dark mode",
+    "      Light mode",
+    "      Dark mode (colorblind-friendly)",
+    "",
+    "  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "   Syntax theme: Monokai Extended (ctrl+t to disable)",
+    "",
+    "  Enter to select · Esc to cancel",
+  ].join("\n");
+  const rMid = classify(plugin, midSessionTheme);
+  eq(rMid?.state, "clarifying_question", "mid-session /theme after scrollback prompt classifies as clarifying_question");
+  assertSingleInputSurface(rMid, "clarifying_question", "mid-session /theme");
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

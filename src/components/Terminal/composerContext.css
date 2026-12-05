@@ -6,7 +6,7 @@
   --ct-ctx-delayed: var(--ct-tone-delayed);
   display: flex;
   flex-direction: column;
-  padding-inline: var(--ct-composer-gutter-x);
+  padding-inline: var(--ct-composer-stack-gutter, var(--ct-composer-gutter-x));
 }
 
 .ct-ctx__head {
@@ -15,7 +15,7 @@
   gap: 10px;
   min-width: 0;
   min-height: 28px;
-  padding: 2px 8px 8px;
+  padding: 2px 8px 8px var(--ct-composer-text-inset, 8px);
   border-bottom: 1px solid var(--ct-border-subtle);
   font-size: 13px;
   color: var(--ct-muted-fg);
@@ -102,6 +102,8 @@ button.ct-ctx__title:hover .ct-ctx__primary {
 }
 
 .ct-ctx__kinds[hidden] { display: none; }
+/* The round side buttons never make the header row taller, so the input sits at the same height with or without them. */
+.ct-ctx__head .ct-ctx__kinds { margin-block: -5px; }
 
 .ct-ctx-kind {
   --ct-ctx-kind: var(--ct-ctx-blueprints);
@@ -758,3 +760,54 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
 
 .ct-ctx-bubble[data-tone="heartbeat"] { color: var(--ct-accent); border-color: color-mix(in srgb, var(--ct-accent) 35%, transparent); }
 .ct-ctx-bubble[data-tone="heartbeat"] .ct-ctx-bubble__meta { color: inherit; }
+
+/* ===== The composer's job and schedule tray in the chip language of the sidebar =====
+   No patterned band between the plan line and the input: the chips sit on the composer's own ground, on the
+   input's left edge, as quiet tinted capsules of their kind. */
+.ct-ctx__strip,
+.ct-ctx__strip[data-kind] {
+  gap: 6px;
+  padding: 2px 0 8px;
+  border-bottom: 0;
+  background: none;
+  background-image: none;
+}
+.ct-ctx__strip .ct-ctx-bubble {
+  height: 24px;
+  border: 0;
+  background: color-mix(in srgb, var(--ct-ctx-kind) 12%, transparent);
+  font-size: 12px;
+}
+.ct-ctx__strip .ct-ctx-bubble:hover {
+  background: color-mix(in srgb, var(--ct-ctx-kind) 18%, transparent);
+}
+.ct-ctx__strip .ct-ctx-bubble[data-tone="waiting"] {
+  background: color-mix(in srgb, var(--ct-warn) 14%, transparent);
+  box-shadow: none;
+}
+.ct-ctx__strip .ct-ctx-bubble__meta {
+  font-family: inherit;
+  color: var(--ct-muted-fg);
+}
+/* Smaller chips with air above and below, set in a little from the composer's edge. */
+.ct-ctx__strip,
+.ct-ctx__strip[data-kind] {
+  gap: 6px;
+  padding: 6px 0 10px 10px;
+}
+.ct-ctx__strip .ct-ctx-bubble {
+  height: 22px;
+  font-size: 11.5px;
+}
+/* Scheduled reads as a ring in the kind's colour (waiting for its time); running is the filled dot. */
+.ct-ctx__strip .ct-ctx-bubble[data-tone="scheduled"] .ct-ctx-bubble__dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ct-ctx-kind);
+}
+
+/* No rule under the plan line: right above the rounded input it ran past the input's corners. The input's own
+   edge separates them. */
+.ct-ctx .ct-ctx__head { border-bottom: 0; padding-bottom: 11px; }
+/* The chips line up under the plan line's icon and keep clear air above the input. */
+.ct-ctx__strip,
+.ct-ctx__strip[data-kind] { padding: 4px 0 14px calc(var(--ct-composer-text-inset, 8px) + 2px); }

@@ -1,0 +1,45 @@
+{
+  "id": "dune-braam",
+  "name": "Calculator braam",
+  "tags": [
+    "formula",
+    "dune",
+    "braam"
+  ],
+  "technique": "bundled WAM pitch functions",
+  "knobReferences": ["knob: wam:dune-calc.bpm", "knob: wam:dune-calc.bright", "knob: wam:dune-calc.gain", "knob: wam:dune-calc.layer"],
+  "formulas": [
+    "g = clamp((q - 0.85)/0.15, 0, 1); y = (A + (B-A) smoothstep(g))/12"
+  ],
+  "why": "Detuned saw chords glide slowly and swell through a lowpass.",
+  "params": {
+    "gain": {
+      "min": 0.1,
+      "max": 0.5,
+      "default": 0.3
+    },
+    "bright": {
+      "min": 0.2,
+      "max": 0.8,
+      "default": 0.5
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "dune-calc",
+    "state": {
+      "layer": 1,
+      "bpm": 84,
+      "gain": 0.3,
+      "bright": 0.5
+    },
+    "note": 38
+  },
+  "references": [
+    {
+      "source": "Audio Studio dune-calc processor",
+      "note": "MIT; five original processor layers"
+    }
+  ],
+  "licence": "MIT"
+}

@@ -20,11 +20,11 @@ Must run on the **source** machine. Running it through `--mesh PEER` is rejected
 
 1. **Source preflight.** Read local `/api/bridge/state` and `/api/identify` to confirm the bridge is reachable and grab the source's `instance_name`. Idempotency check: if `--to` equals the source name, exit `0` with a noop log.
 2. **Resolve peer.** Look up the target via `/api/mesh/peers`, pick the first reachable address + `api_port`. Missing peer → exit `5`.
-3. **Target preflight (via mesh relay).** `GET /api/health` and `GET /api/bridge/state` against the target through `/api/mesh/relay`. Verify `token_present || has_secret_in_vault` (skipped with `--force`). No token and no vault entry → exit `5` (`no token and no Bitwarden secret 'telegram_bot_token' in vault`). If the target is already serving and the source is not, exit `0` with `already migrated`.
+3. **Target preflight (via mesh relay).** `GET /api/health` and `GET /api/bridge/state` against the target through `/api/mesh/relay`. Verify `token_present || has_secret_in_vault` (skipped with `--force`). Missing `telegram_bot_token` in the target's secret store → exit `5`. If the target is already serving and the source is not, exit `0` with `already migrated`.
 4. **Disable source config.** `PATCH /api/config integrations.telegram_enabled=false` locally — persisted before stopping the supervisor so a crash during stop doesn't leave config and runtime disagreeing.
 5. **Release source.** `POST /api/bridge/stop {timeout_ms: 30000}`. The supervisor's `op_guard()` (a tokio Mutex) serializes this against any concurrent start/stop, including the one that's about to fire on the target.
 6. **Enable target config (via relay).** `PATCH /api/config integrations.telegram_enabled=true` on the target so future reboots auto-start the bridge there.
-7. **Claim target (via relay).** `POST /api/bridge/start {ensure_token: true, wait_for_lock_ms: <claim-timeout>}` against the target. The handler resolves the token from the **target's own** vault if the local file is missing, persists it locally, then waits for `last_poll_ok >= started_at`.
+7. **Claim target (via relay).** `POST /api/bridge/start {wait_for_lock_ms: <claim-timeout>}` against the target. The handler resolves `telegram_bot_token` directly from the **target's own** host-local `<data_dir>/.secrets` slot (offline, independent of Bitwarden), starts the poller, then waits for `last_poll_ok >= started_at`.
 8. **Verify.** Re-query both states. Source must be `active=false`, target must be `active=true`. Any mismatch triggers rollback.
 9. **Rollback (default).** If the target claim or verification fails, re-enable source config and call `POST /api/bridge/start` locally. If the source rollback succeeds, exit `1` (migration failed but cluster is consistent). If rollback also fails, exit `7` and print the manual repair command:
    ```
@@ -34,7 +34,7 @@ Must run on the **source** machine. Running it through `--mesh PEER` is rejected
 
 ### Secret locality guarantee
 
-Each daemon resolves its own vault. The CLI never reads `telegram_bot_token` from the source machine and never sends it across the wire — `--ensure-token` only ever fires on the daemon that already owns the secret store. This matches the existing local-only contract for `--mesh PEER mem secret …` (which exits `7`) and the daemon's refusal to relay `/api/secrets/*` over mesh transport. Each peer holds its own vault scoped to its own local secret store, full stop.
+Each daemon resolves its own host-local `<data_dir>/.secrets` slot (`domios.bridge:telegram_bot_token`). The CLI never reads `telegram_bot_token` from the source machine and never sends it across the wire — the daemon that starts the bridge always reads its own host-local credential directly. This matches the existing local-only contract for `--mesh PEER mem secret …` (which exits `7`) and the daemon's refusal to relay `/api/secrets/*` over mesh transport. Each peer holds its own local credentials, full stop.
 
 ### Flags
 
@@ -58,4 +58,4 @@ Each daemon resolves its own vault. The CLI never reads `telegram_bot_token` fro
 | `6` | Usage error (e.g. ran via `--mesh` — must run on the source machine) |
 | `7` | Split-brain (rollback also failed — manual repair needed) |
 
-<!-- revision: 6 -->
+<!-- revision: 8 -->

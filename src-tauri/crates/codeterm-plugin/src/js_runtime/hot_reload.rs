@@ -18,7 +18,7 @@ mod blueprint_step_tests;
 mod fs_events;
 mod install;
 mod registration;
-pub use install::with_quiesced_install;
+pub use install::{has_watcher, with_quiesced_install};
 
 #[derive(Clone)]
 struct Tracked {
@@ -58,12 +58,19 @@ pub struct CapabilityRegistries {
     pub local_recording: crate::local_recording::LocalRecordingRegistryHandle,
     pub tab_menu: crate::tab_menu::TabMenuRegistryHandle,
     pub surfaces: crate::surfaces::SurfaceRegistryHandle,
+    pub bundled_apps: crate::bundled_apps::BundledAppRegistryHandle,
+    pub plugin_input: crate::plugin_input::PluginInputRegistryHandle,
     pub secret: Option<Arc<dyn SecretBackendRegistrar>>,
 }
 
 impl CapabilityRegistries {
     pub fn register_plugin(&self, manifest: &PluginManifest, vm: &Arc<super::PluginVm>) {
-        self.register_plugin_with_core(manifest, vm, false);
+        self.register_plugin_with_trust(
+            manifest,
+            vm,
+            false,
+            crate::plugin_input::PluginInputTrust::Untrusted,
+        );
     }
 
     pub fn register_plugin_with_core(
@@ -71,6 +78,21 @@ impl CapabilityRegistries {
         manifest: &PluginManifest,
         vm: &Arc<super::PluginVm>,
         core: bool,
+    ) {
+        let input_trust = if core {
+            crate::plugin_input::PluginInputTrust::Core
+        } else {
+            crate::plugin_input::PluginInputTrust::Untrusted
+        };
+        self.register_plugin_with_trust(manifest, vm, core, input_trust);
+    }
+
+    pub fn register_plugin_with_trust(
+        &self,
+        manifest: &PluginManifest,
+        vm: &Arc<super::PluginVm>,
+        core: bool,
+        input_trust: crate::plugin_input::PluginInputTrust,
     ) {
         let id = &manifest.id;
         if crate::plugin_id::validate(id).is_err() || id != vm.plugin_id() {
@@ -145,11 +167,16 @@ impl CapabilityRegistries {
         if caps.decision_model.enabled {
             self.decision_model.register(
                 id.clone(),
-                Arc::new(super::JsDecisionModel::new(
-                    vm.clone(),
-                    id.clone(),
-                    caps.decision_model.token_mode,
-                )),
+                Arc::new(
+                    super::JsDecisionModel::new(
+                        vm.clone(),
+                        id.clone(),
+                        caps.decision_model.token_mode,
+                    )
+                    .with_runtime_start_verb(
+                        super::decision_model::declares_runtime_start_verb(&manifest.agent_verbs),
+                    ),
+                ),
             );
         }
         if caps.secret_backend.enabled() {
@@ -234,6 +261,21 @@ impl CapabilityRegistries {
         if !renderable.is_empty() {
             self.surfaces.register(id.clone(), Arc::new(renderable));
         }
+        if !manifest.resolved_apps.is_empty() {
+            self.bundled_apps
+                .register(id.clone(), Arc::new(manifest.resolved_apps.clone()));
+        }
+        self.plugin_input.register(
+            id.clone(),
+            Arc::new(super::JsPluginInputHandler::new(
+                vm.clone(),
+                id.clone(),
+                manifest.display_name.clone(),
+                input_trust,
+                vm.declared_secrets_granted(),
+                caps.input_slots.clone(),
+            )),
+        );
         if vm.agent_commands_allowed() {
             self.agent_command.register(
                 id.clone(),
@@ -264,6 +306,7 @@ impl CapabilityRegistries {
 
     fn deregister_common(&self, id: &str) {
         super::host_transfer::deactivate(id);
+        super::host_exec::drop_plugin_jobs(id);
         crate::media_delivery::revoke_plugin(id);
         self.decision_model.unregister(id);
         self.transcribe.unregister(id);
@@ -282,6 +325,8 @@ impl CapabilityRegistries {
         self.local_recording.unregister(id);
         self.tab_menu.unregister(id);
         self.surfaces.unregister(id);
+        self.bundled_apps.unregister(id);
+        self.plugin_input.unregister(id);
     }
 }
 
@@ -411,6 +456,17 @@ impl HotReloadRegistry {
             .and_then(std::sync::Weak::upgrade)
         {
             service.local_recording_plugin_registered(id);
+        }
+    }
+
+    pub(super) fn notify_bundled_apps_changed(&self, id: &str, removed: bool) {
+        if let Some(service) = self
+            .service
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            service.plugin_bundled_apps_changed(id, removed);
         }
     }
 
@@ -815,6 +871,7 @@ impl HotReloadRegistry {
         let mut provider_changed = false;
         let mut tab_menu_changed = false;
         let mut agent_commands_changed = false;
+        let mut removed_bundled_app_plugins: Vec<String> = Vec::new();
         let event_sources_changed = !removed.is_empty();
         for id in removed {
             self.vms.lock().remove(&id);
@@ -822,11 +879,17 @@ impl HotReloadRegistry {
             provider_changed |= self.caps.chatbackend.contains(&id);
             tab_menu_changed |= self.caps.tab_menu.contains(&id);
             agent_commands_changed |= self.caps.agent_command.contains(&id);
+            if self.caps.bundled_apps.contains(&id) {
+                removed_bundled_app_plugins.push(id.clone());
+            }
             self.caps.deregister_plugin(&id);
             self.pending_reload.lock().remove(&id);
             self.activated_startup.lock().remove(&id);
             self.load_errors.lock().remove(&id);
             log::info!("[plugin-watcher] unregistered {id} (folder removed)");
+        }
+        for plugin_id in removed_bundled_app_plugins {
+            self.notify_bundled_apps_changed(&plugin_id, true);
         }
         if provider_changed {
             self.emit_agent_provider_changed();

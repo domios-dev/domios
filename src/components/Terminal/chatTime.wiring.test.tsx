@@ -38,7 +38,7 @@ it("renders separators from the day model between consecutive local days", async
 });
 
 it("hides the side time gutter until the side margin fits it", async () => {
-  let width = 1007;
+  let width = 879;
   let composerLeft = 20;
   let resized = () => {};
   vi.stubGlobal("ResizeObserver", class {
@@ -67,7 +67,7 @@ it("hides the side time gutter until the side margin fits it", async () => {
     expect(time.hidden).toBe(true);
     const surface = host.querySelector<HTMLElement>("[role='log']")!;
     expect(surface.style.getPropertyValue("--ct-chat-content-inset")).toBe(surface.style.getPropertyValue("--ct-chat-composer-inset"));
-    width = 1008;
+    width = 880;
     await act(async () => resized());
     expect(time.hidden).toBe(false);
     width = 700;

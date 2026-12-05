@@ -241,6 +241,17 @@ pub fn stop_worker(svc: &super::ServiceContext) -> Result<(), String> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
+pub(crate) fn stop_fixture_worker(svc: &super::ServiceContext) -> Result<(), String> {
+    let Some(worker) = svc.try_ext::<SessionPersistenceWorker>() else {
+        return Ok(());
+    };
+    if worker.mailbox.state.lock().stopping {
+        return Ok(());
+    }
+    stop_worker(svc)
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn flush_session_persistence(svc: &super::ServiceContext) -> Result<(), String> {
     ensure_worker(svc)?.flush()
 }

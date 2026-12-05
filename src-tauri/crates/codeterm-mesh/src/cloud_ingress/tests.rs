@@ -722,18 +722,30 @@ async fn provider_proxy_wss_runs_bootstrap_enrolled_publication_renewal_and_enfo
                 alg: "Ed25519".into(),
             };
             *home.authority.renewal.lock() = Some((grant("renewed"), grant("registry")));
-            super::recover_expired_cloud(&home.mesh, route.clone(), &cloud.installation_id)
-                .await
-                .unwrap();
+            let (channel, recovered) = super::connect_enrolled_or_recover(
+                home.mesh.clone(),
+                route.clone(),
+                &cloud.installation_id,
+                std::time::Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+            assert!(recovered);
             assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
-            let channel =
-                super::connect_enrolled(home.mesh.clone(), route.clone(), &cloud.installation_id)
-                    .await
-                    .unwrap();
             assert_eq!(
                 channel.peer_membership().unwrap().expires_at,
                 START + 3 * MEMBERSHIP_TTL
             );
+            let (_, recovered_again) = super::connect_enrolled_or_recover(
+                home.mesh.clone(),
+                route.clone(),
+                &cloud.installation_id,
+                std::time::Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+            assert!(!recovered_again);
+            assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
 
             // 5. Wrong hostname fails TLS verification with IngressError::TlsFailed
             let wrong_host = super::CloudRoute::ProviderProxy {

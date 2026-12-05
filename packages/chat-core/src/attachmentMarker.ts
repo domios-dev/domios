@@ -51,7 +51,8 @@ const VIDEO_MIME: Record<string, string> = {
   mov: "video/quicktime",
   webm: "video/webm",
 };
-const DOCUMENT_EXTENSIONS = new Set(["md", "markdown", "txt", "log", "json", "yaml", "yml", "toml", "csv"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "oga", "m4a", "weba", "flac"]);
+const DOCUMENT_EXTENSIONS =new Set(["md", "markdown", "txt", "log", "json", "yaml", "yml", "toml", "csv"]);
 const CAMERA_IMAGE_EXTENSIONS = new Set(["heic", "heif", "tif", "tiff"]);
 
 // Only the typed attachment form matches; a routed `<domios from=...>` frame is provenance, never an attachment.
@@ -83,6 +84,12 @@ export function attachmentKindForPath(path: string): AttachmentKind {
   return isVideoPath(path) ? "video" : "file";
 }
 
+/** The player a file needs, matching the passive-media allowlist of the host. */
+export function playableMediaKind(path: string): "audio" | "video" | null {
+  if (isVideoPath(path)) return "video";
+  return AUDIO_EXTENSIONS.has(extension(path)) ? "audio" : null;
+}
+
 /** The local preview kind a Documents list can open, or null when the file has no preview. */
 export function attachmentPreviewKind(attachment: AttachmentMarker): LocalArtifactKind | null {
   const ext = extension(attachment.path);
@@ -90,6 +97,8 @@ export function attachmentPreviewKind(attachment: AttachmentMarker): LocalArtifa
   if (attachment.kind === "video") return ext in VIDEO_MIME ? "video" : null;
   if (attachment.kind === "folder") return null;
   if ((CONTEXT_TEXT_KINDS as readonly string[]).includes(attachment.kind)) return "document";
+  const media = playableMediaKind(attachment.path);
+  if (media) return media;
   if (ext === "html" || ext === "htm") return "page";
   return DOCUMENT_EXTENSIONS.has(ext) ? "document" : null;
 }

@@ -9,3 +9,5 @@ export async function once(event: string, handler: Parameters<typeof mockListen>
 }
 
 export async function emit(): Promise<void> {}
+
+export async function emitTo(): Promise<void> {}

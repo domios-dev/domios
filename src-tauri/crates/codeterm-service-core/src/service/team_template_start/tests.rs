@@ -227,3 +227,117 @@ fn custom_with_team_managers_get_pickers_keyed_by_role_name() {
         ["orchestrator", "security_lead"]
     );
 }
+
+#[test]
+fn preview_collapses_bundled_app_files_and_requires_new_grants_consent_for_commands() {
+    use crate::service::team_template_payload::domios_apps::{
+        build_x_domios_extension, set_extension, AppSetupSpec, TeamBundledAppSpec, X_DOMIOS_KEY,
+    };
+    use crate::service::workspace_apps::AppBackendSpec;
+    use codeterm_team_package::contracts::{ConsentReason, TemplateProvenance};
+    use codeterm_team_package::PackageFile;
+
+    let mut pkg = package(HEAD);
+    let app = TeamBundledAppSpec {
+        slug: "sprint-board".into(),
+        title: "Sprint Board".into(),
+        description: "Interactive team sprint tracker".into(),
+        icon: "layout".into(),
+        dir: "apps/sprint-board".into(),
+        entry: "index.html".into(),
+        auto_open: false,
+        open_handles: Vec::new(),
+        opens: Vec::new(),
+        when: Vec::new(),
+        cli: None,
+        skill: None,
+        backend: Some(AppBackendSpec {
+            command: "node".into(),
+            args: vec!["server.mjs".into()],
+            cwd: Some(".".into()),
+            env: BTreeMap::new(),
+            mount: "/api".into(),
+            health_path: Some("/api/health".into()),
+            startup_timeout_ms: None,
+        }),
+        setup: Some(AppSetupSpec {
+            command: "npm".into(),
+            args: vec!["ci".into(), "--omit=dev".into(), "--ignore-scripts".into()],
+        }),
+    };
+    let ext = build_x_domios_extension(None, &[app]).unwrap();
+    set_extension(&mut pkg.extensions, X_DOMIOS_KEY, Some(ext));
+
+    // Add one normal knowledge file + many bundled app files.
+    pkg.document.files.push(PackageFile {
+        path: "notes/guide.md".into(),
+        description: Some("Team guide".into()),
+        content: None,
+    });
+    pkg.entries
+        .insert("notes/guide.md".into(), b"# Guide\n".to_vec());
+    for rel in [
+        "apps/sprint-board/index.html",
+        "apps/sprint-board/app.js",
+        "apps/sprint-board/styles.css",
+        "apps/sprint-board/server.mjs",
+        "apps/sprint-board/package.json",
+    ] {
+        pkg.document.files.push(PackageFile {
+            path: rel.into(),
+            description: Some("Bundled Domios app: Sprint Board".into()),
+            content: None,
+        });
+        pkg.entries.insert(rel.into(), b"console.log(1);".to_vec());
+    }
+
+    let ledger = ConsentLedger::default();
+    // Even a locally Saved template carrying app setup/backend must raise NewGrants consent.
+    let preview = preview_resolved(
+        ResolvedTemplate {
+            package: pkg.clone(),
+            provenance: TemplateProvenance::Saved,
+            warnings: Vec::new(),
+        },
+        &TargetCatalogue::default(),
+        &ledger,
+    );
+
+    let file_ids: Vec<&str> = preview
+        .payload
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(file_ids, vec!["file:notes/guide.md", "app:sprint-board"]);
+    let app_item = preview
+        .payload
+        .iter()
+        .find(|item| item.id == "app:sprint-board")
+        .expect("collapsed app payload item");
+    assert_eq!(app_item.label, "App: Sprint Board (sprint-board)");
+    assert!(app_item.executable);
+    let desc = app_item.description.as_deref().unwrap_or_default();
+    assert!(
+        desc.contains("npm ci --omit=dev --ignore-scripts"),
+        "{desc}"
+    );
+    assert!(desc.contains("node server.mjs"), "{desc}");
+    let script = app_item.script_path.as_deref().unwrap_or_default();
+    assert!(
+        script.contains("npm ci --omit=dev --ignore-scripts"),
+        "{script}"
+    );
+    assert!(script.contains("node server.mjs"), "{script}");
+
+    let consent = preview
+        .consent
+        .expect("executable bundled app must require consent even when Saved");
+    assert_eq!(consent.reasons, vec![ConsentReason::NewGrants]);
+
+    // Imported package raises both UnverifiedPackage and NewGrants.
+    let imported_reasons = consent_reasons(&pkg, TemplateProvenance::Imported);
+    assert_eq!(
+        imported_reasons,
+        vec![ConsentReason::UnverifiedPackage, ConsentReason::NewGrants]
+    );
+}

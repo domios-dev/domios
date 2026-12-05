@@ -274,6 +274,8 @@ pub fn start(
     codeterm_util::named_thread::spawn("blueprint-scheduler", move || {
         let (generation, wake_condvar) = &*wake;
         let mut unavailable_incident: Option<String> = None;
+        // Held for the scheduler's life: every wake would otherwise reopen the ledger and its schema.
+        let _plugin_ledger = crate::pipeline::plugin::ledger(&svc).ok();
         loop {
             let mut plugin_deadline = None;
             let Some(owner) = probe_owner.upgrade() else {

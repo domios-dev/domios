@@ -154,6 +154,7 @@ pub(super) fn dispatch(
                 "team.close",
                 "team.adopt_plan",
                 "team.adopt_agent",
+                "team.release_member",
                 "team.add_member",
                 "team.channel",
                 "team.template.list",
@@ -366,7 +367,15 @@ pub(super) fn dispatch(
             let plugins = codeterm_service_core::service::plugin_skills::granted_catalogs(
                 svc.ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
             );
-            return Ok(serde_json::json!({ "methods": methods, "plugins": plugins }));
+            let caller_tab_id = opt_string_param(&params, "caller_tab_id");
+            let apps = svc
+                .workspace_apps()
+                .capabilities_projection(svc, caller_tab_id.as_deref());
+            return Ok(serde_json::json!({
+                "methods": methods,
+                "plugins": plugins,
+                "apps": apps,
+            }));
         }
         "mesh.status" => {
             let mesh = svc.ext::<codeterm_service_core::MeshStateHandle>();
@@ -484,6 +493,9 @@ pub(super) fn dispatch_with_post_response(
 ) -> Result<(serde_json::Value, Option<super::PostResponseAction>), JsonRpcError> {
     if method == "cron.complete" {
         return cron::dispatch_complete(&params, svc);
+    }
+    if method == "plan.curator.finish" {
+        return super::plan_curator::dispatch_finish(&params, svc);
     }
     dispatch(method, params, mux, pty, notif, output_buf, svc).map(|result| (result, None))
 }

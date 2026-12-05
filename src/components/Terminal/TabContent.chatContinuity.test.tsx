@@ -352,8 +352,8 @@ async function main(): Promise<void> {
     !host.querySelector('[data-testid="chat-setup-state"]'),
     "hydrated transcript remained covered by stale ShellReady",
   );
-  const agentState = host.querySelector('[data-testid="agent-state"]');
-  assert(agentState?.textContent?.includes("model-live"), "model identity was not preserved");
+  const composer = host.querySelector('[data-testid="composer-input-shell"]');
+  assert(composer?.textContent?.includes("model-live"), "model identity was not preserved");
   assert(
     chatControl.getAttribute("aria-selected") === "true",
     "same-authority refresh did not retain Chat mode",

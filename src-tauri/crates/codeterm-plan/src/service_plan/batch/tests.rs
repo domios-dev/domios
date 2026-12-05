@@ -6,7 +6,7 @@ use std::path::PathBuf;
 fn store_with_plan() -> (PlanStore, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
-    std::mem::forget(dir);
+    codeterm_paths::remove_at_exit(dir.keep());
     let store = PlanStore::new_for_test(&root);
     let mut plan = Plan::new(
         "Batch".into(),
@@ -19,7 +19,7 @@ fn store_with_plan() -> (PlanStore, String) {
 }
 
 fn store_with_plan_root() -> (PathBuf, PlanStore, String) {
-    let root = tempfile::tempdir().unwrap().keep();
+    let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
     let store = PlanStore::new_for_test(&root);
     let mut plan = Plan::new(
         "Batch".into(),

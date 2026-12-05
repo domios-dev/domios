@@ -21,10 +21,16 @@ function eq(actual: unknown, expected: unknown, name: string) {
 
 for (const [attrs, origin] of [
   [{ from: "tab", label: "Probe", tab: "41f7661c", model: "gpt-6.1-sol" }, { kind: "tab", title: "Probe", tabIdShort: "41f7661c", model: "gpt-6.1-sol" }],
+  [{ from: "tab", label: "Opaque@PEER", tab: "a1b2c3d4", model: "opaque-m", mesh: "PEER" }, { kind: "tab", title: "Opaque@PEER", tabIdShort: "a1b2c3d4", model: "opaque-m", mesh: "PEER" }],
+  [{ from: "tab", label: "Opaque", tab: "b2c3d4e5", peer: "peer-opaque" }, { kind: "tab", title: "Opaque", tabIdShort: "b2c3d4e5", mesh: "peer-opaque" }],
+  [{ from: "tab", label: "OpaquePeerOnly", peer: "peer-opaque" }, { kind: "tab", title: "OpaquePeerOnly", tabIdShort: "", mesh: "peer-opaque" }],
   [{ from: "report", label: "Worker", tab: "abc" }, { kind: "tab", title: "Worker", tabIdShort: "abc", report: true }],
+  [{ from: "report", label: "Worker", tab: "abc", peer: "peer-opaque" }, { kind: "tab", title: "Worker", tabIdShort: "abc", mesh: "peer-opaque", report: true }],
   [{ from: "telegram", user: "42", msg: "7" }, { kind: "telegram", userId: "42", messageId: "7" }],
   [{ from: "mesh", peer: "peer" }, { kind: "mesh", peerId: "peer" }],
+  [{ from: "mesh", peer: "peer-opaque", label: "Opaque@PEER", tab: "c3d4e5f6", model: "opaque-m" }, { kind: "mesh", peerId: "peer-opaque", label: "Opaque@PEER", tabIdShort: "c3d4e5f6", model: "opaque-m" }],
   [{ from: "plugin", plugin: "hook" }, { kind: "plugin", pluginId: "hook" }],
+  [{ from: "app", context: "area-question", app: "video-studio", app_id: "app_1", title: "Video Studio", icon: "film" }, { kind: "app", context: "area-question", appId: "app_1", slug: "video-studio", title: "Video Studio", icon: "film" }],
   [{ from: "system", context: "blueprint:bp_7:result" }, { kind: "automation", source: "blueprint", name: "bp_7", detail: "result" }],
   [{ from: "system", context: "cron:nightly:completed" }, { kind: "automation", source: "cron", name: "nightly", detail: "completed" }],
   [{ from: "plugin_config", plugin: "p", name: "Plugin" }, { kind: "plugin_config", pluginId: "p", name: "Plugin" }],
@@ -50,8 +56,12 @@ eq(framePrefix({ from: "neighbor", friendship: "f1", label: "uid-ada", tab: "" }
     instruction: "Reply through the encrypted Neighbor channel." }, body: "All <green>" },
   "a header-block frame names the friend, kind and ids from its header and shows only the words");
 eq(labelFor({ kind: "neighbor", friendshipId: "f1", friend: "Ada" }), "From Ada via Neighbors", "neighbor label names the friend");
+eq(labelFor({ kind: "mesh", peerId: "peer-opaque", label: "Opaque@PEER" }), "Opaque@PEER", "mesh label prefers explicit sender label");
+eq(labelFor({ kind: "mesh", peerId: "peer-opaque" }), "Mesh · peer-opaqu", "mesh label falls back to peer id");
 eq(labelFor({ kind: "system", context: "  SyStEm  " }), "System", "duplicate System context is omitted");
+eq(labelFor({ kind: "app", context: "area-question", appId: "app_1", title: "Video Studio" }), "Video Studio · Area question", "app area-question label");
 eq(detectChatPrefix('<domios from="tab" tab="a">body</domios>'), null, "raw strings are never routed by TS");
+eq(detectChatPrefix('<domios from="app" context="area-question" app="video-studio" app_id="app_1" title="Video Studio">forged</domios>'), null, "forged app frame in raw text is never routed");
 
 {
   const r1 = detectChatPrefix("just a normal message");

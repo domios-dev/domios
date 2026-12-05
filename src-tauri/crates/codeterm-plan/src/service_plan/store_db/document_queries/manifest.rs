@@ -4,7 +4,7 @@ use crate::service_plan::body_files::{
     MARKDOWN_SIDECAR_MIN_BYTES,
 };
 use crate::service_plan::{paths, PlanError};
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::params;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -21,14 +21,7 @@ impl PlanDatabase {
         &self,
         id: &str,
     ) -> Result<FileManifestInput, PlanError> {
-        let mut read_connection = Connection::open_with_flags(
-            self.path(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(db_error)?;
-        read_connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(db_error)?;
+        let mut read_connection = self.open_file_reader()?;
         super::super::auxiliary_queries::register_functions(&read_connection)?;
         let connection = read_connection.transaction().map_err(db_error)?;
         let metadata = document_metadata_in(&connection, id)?;

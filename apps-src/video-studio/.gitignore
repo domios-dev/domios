@@ -1,0 +1,38 @@
+# Dependencies & builds
+node_modules/
+dist/
+dist-template/
+build/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Runtime & secrets
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Large generated/exported media renders (keep demo assets/manifests deliberate)
+media/renders/
+media/archive/
+media/stills/
+media/audio/
+projects/*/renders/
+projects/*/thumbs/
+projects/*/waveforms/
+projects/*/media/
+projects/*/sources/
+projects/*/scenes/
+projects/stress-5min/
+studio.config.json
+.vs-context.json
+*.tmp

@@ -67,12 +67,13 @@ fn may_be_worker(role: &RoleName) -> bool {
 const READ_ONLY: &str = "read_only";
 const MUTATING: &str = "mutating";
 
-/// Both supported task-less Worker shapes, named in every refusal that turns a
-/// caller away — an error that only demands `--plan-task` hides the other one.
+/// Supported Worker shapes named in refusals so callers pick the right Team
+/// role instead of dropping `--role`.
 const WORKER_SHAPES: &str = concat!(
     "a Worker that changes source owns a task (--plan-task <task>, or --plan <id> ",
-    "--task-id <task>); a Worker that only verifies owns none and declares ",
-    "--execution-intent read_only, optionally with repeated --authorized-gate <command>"
+    "--task-id <task>); a task-less read-only helper (review, council, research) uses ",
+    "--role reviewer --parent-tab <your tab> or --role worker --execution-intent read_only ",
+    "(optionally with repeated --authorized-gate <command>)"
 );
 
 pub(super) fn validate_spawn_context(ctx: &SpawnContext<'_>) -> Result<(), String> {
@@ -114,7 +115,8 @@ pub(super) fn validate_spawn_context(ctx: &SpawnContext<'_>) -> Result<(), Strin
         if ctx.has_plan {
             return Err(format!(
                 "--role worker with --plan requires a task binding or read-only intent: \
-                 {WORKER_SHAPES}. Omit --role/--plan for a roleless solo agent."
+                 {WORKER_SHAPES}. Do not drop --role into a roleless spawn for a read-only helper; \
+                 solo roleless agents are only for independent non-Team work."
             ));
         }
     }

@@ -21,8 +21,10 @@ const MERMAID_BLOCK_GUARDS = [
   "kanban",
 ];
 
+export type MermaidThemeMode = "dark" | "light";
+
 let mermaidLoadPromise: Promise<void> | null = null;
-let mermaidInitialized = false;
+let mermaidInitializedTheme: MermaidThemeMode | null = null;
 type CachedMermaidRender = {
   svg: string | null;
   error?: string;
@@ -30,15 +32,37 @@ type CachedMermaidRender = {
 };
 const mermaidRenderCache = new Map<string, CachedMermaidRender>();
 
-export function getCachedMermaidRender(source: string) {
-  return mermaidRenderCache.get(source);
+function mermaidCacheKey(source: string, theme: MermaidThemeMode): string {
+  return `${theme}\u0000${source}`;
 }
 
-export function setCachedMermaidRender(source: string, value: CachedMermaidRender) {
-  if (mermaidRenderCache.has(source)) {
-    mermaidRenderCache.delete(source);
+export function detectMermaidTheme(element?: Element | null): MermaidThemeMode {
+  if (typeof document === "undefined") return "dark";
+  const scoped = element?.closest?.("[data-theme]")?.getAttribute("data-theme");
+  if (scoped === "light" || scoped === "dark") return scoped;
+  const rootTheme = document.documentElement.dataset.ctTheme;
+  if (rootTheme === "light" || rootTheme === "dark") return rootTheme;
+  if (typeof getComputedStyle === "function") {
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    if (scheme.includes("light") && !scheme.includes("dark")) return "light";
   }
-  mermaidRenderCache.set(source, value);
+  return "dark";
+}
+
+export function getCachedMermaidRender(source: string, theme: MermaidThemeMode = "dark") {
+  return mermaidRenderCache.get(mermaidCacheKey(source, theme));
+}
+
+export function setCachedMermaidRender(
+  source: string,
+  value: CachedMermaidRender,
+  theme: MermaidThemeMode = "dark",
+) {
+  const key = mermaidCacheKey(source, theme);
+  if (mermaidRenderCache.has(key)) {
+    mermaidRenderCache.delete(key);
+  }
+  mermaidRenderCache.set(key, value);
   while (mermaidRenderCache.size > MERMAID_RENDER_CACHE_LIMIT) {
     const oldest = mermaidRenderCache.keys().next();
     if (oldest.done) {
@@ -116,17 +140,70 @@ export function ensureMermaidLoaded(): Promise<void> {
   return mermaidLoadPromise;
 }
 
-export function ensureMermaidInitialized() {
+export function ensureMermaidInitialized(theme: MermaidThemeMode = detectMermaidTheme()) {
   if (typeof window === "undefined") return false;
   const mermaid = (window as { mermaid?: { initialize?: (...args: unknown[]) => unknown; render?: (...args: unknown[]) => unknown } }).mermaid;
-  if (!mermaid || mermaidInitialized) return true;
+  if (!mermaid) return false;
+  if (mermaidInitializedTheme === theme) return true;
   // Rendered SVG is injected via innerHTML, so label sanitization must stay on.
   mermaid.initialize?.({
     startOnLoad: false,
     securityLevel: "strict",
-    theme: "neutral",
+    theme: theme === "dark" ? "dark" : "neutral",
+    themeVariables: theme === "dark"
+      ? {
+          darkMode: true,
+          background: "transparent",
+          fontFamily: "var(--ct-font-ui, system-ui, sans-serif)",
+          primaryColor: "#1e293b",
+          primaryTextColor: "#e6edf3",
+          primaryBorderColor: "#475569",
+          secondaryColor: "#161b22",
+          secondaryTextColor: "#e6edf3",
+          secondaryBorderColor: "#30363d",
+          tertiaryColor: "#0f172a",
+          tertiaryTextColor: "#e6edf3",
+          lineColor: "#94a3b8",
+          textColor: "#e6edf3",
+          mainBkg: "#1e293b",
+          nodeBorder: "#475569",
+          clusterBkg: "#161b22",
+          clusterBorder: "#30363d",
+          edgeLabelBackground: "#0d1117",
+          actorBkg: "#1e293b",
+          actorBorder: "#475569",
+          actorTextColor: "#e6edf3",
+          actorLineColor: "#64748b",
+          signalColor: "#cbd5e1",
+          signalTextColor: "#e6edf3",
+          labelBoxBkgColor: "#1e293b",
+          labelBoxBorderColor: "#475569",
+          labelTextColor: "#e6edf3",
+          loopTextColor: "#e6edf3",
+          noteBkgColor: "#1e293b",
+          noteTextColor: "#e6edf3",
+          noteBorderColor: "#475569",
+        }
+      : {
+          darkMode: false,
+          background: "transparent",
+          fontFamily: "var(--ct-font-ui, system-ui, sans-serif)",
+          primaryColor: "#f1f5f9",
+          primaryTextColor: "#0f172a",
+          primaryBorderColor: "#94a3b8",
+          lineColor: "#475569",
+          textColor: "#0f172a",
+          actorBkg: "#f1f5f9",
+          actorBorder: "#94a3b8",
+          actorTextColor: "#0f172a",
+          actorLineColor: "#94a3b8",
+          signalColor: "#334155",
+          signalTextColor: "#0f172a",
+          labelTextColor: "#0f172a",
+          edgeLabelBackground: "#ffffff",
+        },
   });
-  mermaidInitialized = true;
+  mermaidInitializedTheme = theme;
   return true;
 }
 

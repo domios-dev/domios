@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import {
   __setPluginTabMenuForTest,
+  handlePluginTabMenuContribution,
   type PluginTabMenuHost,
   type PluginTabMenuState,
 } from "../../lib/pluginTabMenu";
@@ -12,7 +13,10 @@ import { ReceiverTargetMarks } from "./ReceiverTargetMark";
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
 
 import { __setInvokeForTest } from "../../lib/bridge";
-import { __setPluginBubbleFetcherForTest } from "../../lib/pluginBubbleCache";
+import {
+  __resetPluginBubbleCacheForTest,
+  __setPluginBubbleFetcherForTest,
+} from "../../lib/pluginBubbleCache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -96,13 +100,26 @@ describe("receiver_target_mark", () => {
     cleanup(root, host);
   });
 
-  it("receiver_target_mark uses the honest puzzle fallback when sanitized icon data is unavailable", () => {
-    const menu = menuState({ "real-receiver": "tab-a" });
+  it("receiver_target_mark uses the plugin monogram or known-mark fallback when sanitized icon data is unavailable", () => {
+    const menu = menuState({ "real-receiver": "tab-a", lark: "tab-a" });
     menu.items[0] = { ...menu.items[0], iconSvg: null, iconColor: null };
+    menu.items.push({
+      pluginId: "lark",
+      itemId: "receiver-target",
+      label: "Receive events here",
+      action: "receiverTarget",
+      iconSvg: null,
+      iconColor: null,
+    });
     const { host, root } = renderSurface(menu);
-    const mark = host.querySelector("button[data-receiver-plugin-id]");
-    expect(mark?.querySelector("svg")).not.toBeNull();
-    expect(mark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status");
+    const customMark = host.querySelector('button[data-receiver-plugin-id="real-receiver"]');
+    const monogram = customMark?.querySelector<HTMLElement>('[aria-hidden="true"]');
+    expect(monogram?.textContent).toBe("R");
+    expect(customMark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status");
+
+    const knownMark = host.querySelector('button[data-receiver-plugin-id="lark"]');
+    expect(knownMark?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(knownMark?.getAttribute("aria-label")).toBe("Show lark receiver status");
     cleanup(root, host);
   });
 
@@ -231,5 +248,60 @@ describe("bubble capability decisions", () => {
     expect(host.querySelector('[aria-label="Show pebble receiver status"]')).not.toBeNull();
     expect(calls).toEqual([]);
     cleanup(root, host);
+  });
+
+  it("refreshes the displayed metric on status_bubble:invalidate and popover open without reloading the tab menu", async () => {
+    __resetPluginBubbleCacheForTest();
+    let metric = "88%";
+    const calls: Array<{ pluginId: string; refresh: boolean }> = [];
+    __setPluginBubbleFetcherForTest(async (pluginId, _cwd, _tabId, refresh) => {
+      calls.push({ pluginId, refresh });
+      return { label: `real-receiver ${metric}`, tone: "accent" };
+    });
+
+    const { host, root } = renderSurface(menuState({ "real-receiver": "tab-a" }));
+    await flush();
+    const mark = host.querySelector<HTMLButtonElement>("button[data-receiver-plugin-id='real-receiver']");
+    expect(mark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status (88%)");
+    expect(calls).toEqual([{ pluginId: "real-receiver", refresh: true }]);
+
+    // Daemon-driven invalidation forces a fresh statusBubble computation (refresh=true) without reloading tab menu.
+    let menuReloads = 0;
+    metric = "64%";
+    await act(async () => {
+      handlePluginTabMenuContribution("status_bubble:invalidate:real-receiver", () => { menuReloads += 1; });
+    });
+    await flush();
+    expect(menuReloads).toBe(0);
+    expect(mark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status (64%)");
+    expect(calls[calls.length - 1]).toEqual({ pluginId: "real-receiver", refresh: true });
+
+    // Background completion event reads the updated cache (refresh=false) without reloading tab menu.
+    await act(async () => {
+      handlePluginTabMenuContribution("status_bubble:real-receiver", () => { menuReloads += 1; });
+    });
+    await flush();
+    expect(menuReloads).toBe(0);
+    expect(calls[calls.length - 1]).toEqual({ pluginId: "real-receiver", refresh: false });
+
+    // Opening the popover invalidates once for a fresh reading; clicking while already open does not duplicate.
+    const callsBeforeOpen = calls.length;
+    metric = "52%";
+    await act(async () => {
+      mark?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
+    await flush();
+    expect(calls.length).toBe(callsBeforeOpen + 1);
+    expect(calls[calls.length - 1]).toEqual({ pluginId: "real-receiver", refresh: true });
+    expect(mark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status (52%)");
+
+    await act(async () => {
+      mark?.click();
+    });
+    await flush();
+    expect(calls.length).toBe(callsBeforeOpen + 1);
+
+    cleanup(root, host);
+    __resetPluginBubbleCacheForTest();
   });
 });

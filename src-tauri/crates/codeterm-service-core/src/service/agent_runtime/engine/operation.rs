@@ -304,6 +304,9 @@ async fn run_inner(
         .clone()
         .ok_or(RuntimeFailure::Superseded)?;
     let capability = adapter.agent_runtime().ok_or(RuntimeFailure::Superseded)?;
+    if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
+        super::super::limit_message::attach(&mut context, &capability);
+    }
     validate_runtime_operation(&context, operation)
         .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))?;
     let next = plan(session, &context, operation).await;
@@ -677,6 +680,14 @@ async fn run_inner(
                 if reason.code == RuntimeFailureCode::AuthenticationRequired {
                     super::super::declared_controls::require_authentication(svc, session);
                     return Err(RuntimeFailure::SignInRequired);
+                }
+                if reason.code == RuntimeFailureCode::Deadline
+                    && matches!(
+                        operation,
+                        RuntimeOperation::Initialize | RuntimeOperation::ResumeThread { .. }
+                    )
+                {
+                    return Err(RuntimeFailure::Deadline);
                 }
                 if reason.code == RuntimeFailureCode::SessionLoadRefused
                     && matches!(operation, RuntimeOperation::ResumeThread { .. })

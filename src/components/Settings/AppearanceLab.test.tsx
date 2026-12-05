@@ -314,7 +314,7 @@ it("previews the latest palette input per frame and audits on pause or commit", 
   }
 });
 
-it("keeps the applied receipt and named Undo available beyond eight seconds", async () => {
+it("closes itself after its own Apply through the named theme route", async () => {
   const machine = { id: "fixture", name: "Desk" };
   const look: AppearanceLook = { theme: DEFAULT_THEME, wallpaper: null, tuning: null };
   const nextTheme = { ...DEFAULT_THEME, name: "Evening" };
@@ -330,34 +330,18 @@ it("keeps the applied receipt and named Undo available beyond eight seconds", as
     window.dispatchEvent(new CustomEvent("test-appearance-change", { detail: { target, receipt: result } }));
     return result;
   });
-  api.changeAppearance.mockImplementation(async (_target, _id, action) => {
-    const result = action === "undo" ? { ...receipt, state: "undone", can_undo: false } : receipt;
-    window.dispatchEvent(new CustomEvent("test-appearance-change", { detail: { receipt: result } }));
-    return result;
-  });
   const lab = mountLab();
-  const undo = `Undo · back to ${DEFAULT_THEME.name}`;
   try {
     await lab.render();
-    expect(lab.button(undo)).toBeUndefined();
     await act(async () => [...lab.host.querySelectorAll("button")].find(button => button.textContent === nextTheme.name)!.click());
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await act(async () => lab.button("Apply")!.click());
     expect(api.switchAppearanceTheme).toHaveBeenLastCalledWith({ machine: "local" }, {
       kind: "preset", name: nextTheme.name, expected: look,
     });
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(lab.close).not.toHaveBeenCalled();
-    expect(lab.status()).toMatch(/^Applied Evening · \d{2}:\d{2}$/);
-    expect(lab.button(undo)?.disabled).toBe(false);
-    expect(lab.panel()?.querySelector('button[aria-label="Close Appearance Lab"]')).not.toBeNull();
-
-    await act(async () => lab.button(undo)!.click());
-    expect(api.changeAppearance).toHaveBeenLastCalledWith({ machine: "local" }, receipt.id, "undo");
     expect(lab.close).toHaveBeenCalledWith(false);
-    expect(lab.host.querySelector('[role="toolbar"]')).toBeNull();
+    expect(lab.close).not.toHaveBeenCalledWith(true);
+    expect(lab.panel()).toBeNull();
   } finally {
-    vi.useRealTimers();
     await lab.cleanup();
   }
 });
@@ -472,7 +456,7 @@ it("stages the preset wallpaper fallback and applies through the named theme rou
     expect(api.switchAppearanceTheme).toHaveBeenLastCalledWith({ machine: "local" }, {
       kind: "preset", name: preset.name, expected: look,
     });
-    expect(lab.host.textContent).toContain("Applied Light fixture · wallpaper switched to the theme's for readability");
+    expect(lab.close).toHaveBeenCalledWith(false);
   } finally {
     await lab.cleanup();
   }
@@ -626,7 +610,7 @@ it("offers the owner the theme wallpaper when the proposal keeps a machine overr
   try {
     await act(async () => root.render(renderAppearanceCard("proposal", "fixture")));
     expect(node.textContent).toContain("the machine’s wallpaper (Dots) stays on top");
-    expect(node.textContent).toContain("Theme wallpaper: SVG");
+    expect(node.textContent).toContain("This look includes SVG wallpaper");
     const useTheme = [...node.querySelectorAll("button")].find(button => button.textContent === "Use theme wallpaper");
     expect(useTheme).toBeDefined();
     await act(async () => useTheme!.click());
@@ -641,7 +625,7 @@ it("offers the owner the theme wallpaper when the proposal keeps a machine overr
 });
 
 it.each([
-  { id: "fixture", action: "Apply", status: "Proposal", peer: undefined },
+  { id: "fixture", action: "Apply", status: undefined, peer: undefined },
   { id: "peer", action: "Apply to Desk #2", status: "For Desk #2", peer: "peer" },
 ])("uses the titlebar display name only for a remote card ($id)", async ({ id, action, status, peer }) => {
   const look = { theme: DEFAULT_THEME, wallpaper: null, tuning: null };
@@ -674,7 +658,7 @@ it.each([
     expect(footerStatus()).toBe(peer ? "✓ Applied to Desk #2" : "✓ Applied");
     await act(async () => button("Undo").click());
     expect(api.changeAppearance).toHaveBeenLastCalledWith({ machine: id, peer }, "proposal", "undo");
-    expect(footerStatus()).toBe(`↶ Undone · back to ${DEFAULT_THEME.name}`);
+    expect(footerStatus()).toBe("Undone");
     expect(button("Apply again")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
@@ -706,7 +690,7 @@ it("shows an applied tweak with its changed value and Undo", async () => {
     expect(buttonNames()).toEqual(["Undo", "Open in Lab"]);
     await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
     expect(api.changeAppearance).toHaveBeenLastCalledWith({ machine: "fixture" }, "tweak", "undo");
-    expect(status()).toBe("↶ Undone");
+    expect(status()).toBe("Undone");
     expect(buttonNames()).toEqual(["Open in Lab"]);
   } finally {
     await act(async () => root.unmount());

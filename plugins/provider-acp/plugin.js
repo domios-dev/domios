@@ -98,12 +98,15 @@ var methods = {
 // plugins/provider-acp/src/runtimeReduceAccounting.ts
 var mapKeys = ["items", "controls", "warnings", "offsetById"];
 var totalsByState = /* @__PURE__ */ new WeakMap();
+var ASCII_ONLY = /^[\x00-\x7f]*$/;
+var NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
 function utf8Length(value) {
-  let bytes = 0;
-  for (let index = 0; index < value.length; ) {
-    const code = value.codePointAt(index);
-    bytes += code <= 127 ? 1 : code <= 2047 ? 2 : code <= 65535 ? 3 : 4;
-    index += code > 65535 ? 2 : 1;
+  if (ASCII_ONLY.test(value)) return value.length;
+  let bytes = value.length;
+  NON_ASCII_RUN.lastIndex = 0;
+  for (let match = NON_ASCII_RUN.exec(value); match; match = NON_ASCII_RUN.exec(value)) {
+    const code = match[0].charCodeAt(0);
+    bytes += code <= 2047 || code >= 55296 && code <= 56319 && match[0].length >= 2 ? match[0].length : match[0].length * 2;
   }
   return bytes;
 }
@@ -583,61 +586,6 @@ function readJson(fetch, opts, subject, parse) {
     }
   });
 }
-var CODE_ASSIST = "https://cloudcode-pa.googleapis.com/v1internal";
-var GEMINI_QUOTA = "Gemini quota";
-var modelId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-function codeAssistRequest(method, body2) {
-  return {
-    url: `${CODE_ASSIST}:${method}`,
-    method: "POST",
-    timeoutMs: 15e3,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body2),
-    credential: { id: "geminiOauth", headers: { Authorization: "Bearer {accessToken}" } }
-  };
-}
-function codeAssistLimits(body2) {
-  const buckets = JSON.parse(body2).buckets;
-  if (!Array.isArray(buckets) || buckets.length > 128) return null;
-  const lowest = /* @__PURE__ */ new Map();
-  for (const bucket of buckets) {
-    if (bucket?.modelId == null || bucket.remainingFraction == null) continue;
-    const fraction = bucket.remainingFraction;
-    if (typeof bucket.modelId !== "string" || !modelId.test(bucket.modelId) || typeof fraction !== "number" || !(fraction >= 0 && fraction <= 1)) return null;
-    const known = lowest.get(bucket.modelId);
-    if (!known || fraction < known.fraction) lowest.set(bucket.modelId, { fraction, resetTime: bucket.resetTime });
-  }
-  return [...lowest].map(([label2, { fraction, resetTime }]) => {
-    const resets = typeof resetTime === "string" ? Date.parse(resetTime) : NaN;
-    return { label: label2, used_percent: Math.round((1 - fraction) * 1e3) / 10, resets_at: Number.isFinite(resets) ? resets : null };
-  }).sort((a, b) => b.used_percent - a.used_percent || a.label.localeCompare(b.label));
-}
-function noGoogleQuotaReason(mode) {
-  if (mode === "gemini-api-key") return "Gemini API-key quota has no public endpoint; check usage in Google AI Studio";
-  if (mode === "vertex-ai") return "Vertex AI quota is not readable here; check usage in the Google Cloud console";
-  if (mode === void 0) return "Gemini has no readable sign-in yet, so no quota can be read";
-  return "This Gemini sign-in mode reports no quota";
-}
-function geminiCodeAssistQuota({ fetch, credentialPublic }, nowMs) {
-  return credentialPublic("geminiSettings", (settings) => {
-    if (settings?.selectedType !== "oauth-personal") return { error: noGoogleQuotaReason(settings?.selectedType) };
-    return credentialPublic("geminiOauth", (login) => {
-      if (!login) return { error: "Gemini's Google sign-in is not in a file Domios can read, so no quota can be read" };
-      if (!(Number(login.expiresAt) > nowMs)) return { error: "Gemini's sign-in token has expired; quota reads again once Gemini renews it" };
-      const metadata = { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
-      return readJson(fetch, codeAssistRequest("loadCodeAssist", { metadata }), GEMINI_QUOTA, (body2) => {
-        const project = JSON.parse(body2).cloudaicompanionProject;
-        if (typeof project !== "string" || !project) return { error: "This Google account uses its own GOOGLE_CLOUD_PROJECT, which Domios cannot read, so no quota can be read" };
-        return readJson(fetch, codeAssistRequest("retrieveUserQuota", { project }), GEMINI_QUOTA, (quotaBody) => {
-          const limits = codeAssistLimits(quotaBody);
-          if (!limits) return { error: `${GEMINI_QUOTA} response has an unexpected format` };
-          if (!limits.length) return { error: "Gemini reported no model quota for this account" };
-          return snapshot("subscription", { quota: { title: "Gemini model quota", limits } }, nowMs);
-        });
-      });
-    });
-  });
-}
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -742,7 +690,6 @@ function statusLinePushQuota() {
   return { error: "Status line quota updates arrive from the agent hook" };
 }
 var quotaReaders = {
-  "gemini-code-assist": geminiCodeAssistQuota,
   "statusline-quota": statusLinePushQuota
 };
 var own = (table, key) => Object.prototype.hasOwnProperty.call(table, key) ? table[key] : void 0;
@@ -765,1206 +712,6 @@ function readProfileLimits(ports, request2, nowMs) {
     const balance = reader.parse(body2);
     return balance ? snapshot("api", { balance }, nowMs) : { error: "Balance response has an unexpected format" };
   });
-}
-
-// plugins/provider-acp/src/runtimeControls.ts
-var object2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-function label(value) {
-  if (typeof value !== "string" || !value.length || value.length > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
-  let bytes = 0;
-  for (const character of value) {
-    const point = character.codePointAt(0);
-    if (point >= 55296 && point <= 57343) return false;
-    bytes += point <= 127 ? 1 : point <= 2047 ? 2 : point <= 65535 ? 3 : 4;
-  }
-  return bytes <= 256;
-}
-function description(value) {
-  if (typeof value !== "string") return void 0;
-  const normalized = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!normalized.length) return void 0;
-  let out = "", bytes = 0;
-  for (const character of normalized) {
-    const point = character.codePointAt(0);
-    if (point >= 55296 && point <= 57343) continue;
-    const size2 = point <= 127 ? 1 : point <= 2047 ? 2 : point <= 65535 ? 3 : 4;
-    if (bytes + size2 > 512) break;
-    out += character;
-    bytes += size2;
-  }
-  return out.length ? out : void 0;
-}
-function list(value, limit) {
-  return Array.isArray(value) && value.length <= limit ? value.map(object2) : [];
-}
-function commands(value) {
-  const seen = /* @__PURE__ */ new Set();
-  return list(value, 128).flatMap((command) => {
-    if (!label(command.name) || /[\s/]/.test(command.name) || seen.has(command.name)) return [];
-    seen.add(command.name);
-    const hint = object2(command.input).hint;
-    return [{
-      name: command.name,
-      description: typeof command.description === "string" ? command.description.slice(0, 4096) : "",
-      ...typeof hint === "string" ? { argumentHint: hint.slice(0, 4096) } : {}
-    }];
-  });
-}
-function configOptions(value) {
-  const seen = /* @__PURE__ */ new Set();
-  return list(value, 64).flatMap((config) => {
-    if (!label(config.id) || !label(config.name) || seen.has(config.id)) return [];
-    seen.add(config.id);
-    const optionDescription = description(config.description);
-    if (config.type === "boolean" && typeof config.currentValue === "boolean") {
-      return [{
-        id: config.id,
-        name: config.name,
-        kind: "boolean",
-        currentValue: config.currentValue ? "true" : "false",
-        options: [],
-        ...label(config.category) ? { category: config.category } : {},
-        ...optionDescription ? { description: optionDescription } : {}
-      }];
-    }
-    const grouped = [];
-    for (const entry of list(config.options, 128)) {
-      if (Array.isArray(entry.options)) {
-        const groupLabel = label(entry.name) ? entry.name : label(entry.group) ? entry.group : void 0;
-        for (const nested of list(entry.options, 128)) grouped.push({ entry: nested, group: groupLabel });
-      } else {
-        grouped.push({ entry });
-      }
-    }
-    const ids = /* @__PURE__ */ new Set();
-    const options = grouped.slice(0, 128).flatMap(({ entry, group }) => {
-      if (!label(entry.value) || !label(entry.name) || ids.has(entry.value)) return [];
-      ids.add(entry.value);
-      const choiceDescription = description(entry.description);
-      return [{
-        value: entry.value,
-        name: entry.name,
-        ...choiceDescription ? { description: choiceDescription } : {},
-        ...group ? { group } : {}
-      }];
-    });
-    if (config.type !== "select" || !label(config.currentValue)) return [{
-      id: config.id,
-      name: config.name,
-      currentValue: String(config.currentValue).slice(0, 256) || "Unknown",
-      options: [],
-      ...optionDescription ? { description: optionDescription } : {}
-    }];
-    return [{
-      id: config.id,
-      name: config.name,
-      currentValue: config.currentValue,
-      options,
-      ...label(config.category) ? { category: config.category } : {},
-      ...optionDescription ? { description: optionDescription } : {}
-    }];
-  });
-}
-function modelOption(settings) {
-  return settings?.configOptions?.find((option) => option.category === "model");
-}
-function effortOption(settings) {
-  return settings?.configOptions?.find((option) => option.category === "thought_level");
-}
-function sessionModel(value, declared = []) {
-  if (modelOption({ configOptions: declared })) return void 0;
-  const models = object2(value), seen = /* @__PURE__ */ new Set();
-  const options = list(models.availableModels, 128).flatMap((model) => {
-    if (!label(model.modelId) || !label(model.name) || seen.has(model.modelId)) return [];
-    seen.add(model.modelId);
-    return [{ value: model.modelId, name: model.name }];
-  });
-  if (!label(models.currentModelId) || !seen.has(models.currentModelId)) return void 0;
-  let id = "acp-session-model";
-  while (declared.some((option) => option.id === id)) id += "-";
-  return { id, name: "Model", category: "model", currentValue: models.currentModelId, options };
-}
-function selectedSessionModel(settings, id, value) {
-  const option = settings?.configOptions?.find((option2) => option2.id === id);
-  if (!option || !label(value) || !option.options.some((choice) => choice.value === value)) return void 0;
-  return { configOptions: settings.configOptions.map((option2) => option2.id === id ? { ...option2, currentValue: value } : option2), model: value };
-}
-function sessionSettings(value) {
-  const response = object2(value), modes = object2(response.modes);
-  const seen = /* @__PURE__ */ new Set();
-  const config = Array.isArray(response.configOptions) ? configOptions(response.configOptions) : void 0;
-  const fallback = sessionModel(response.models, config);
-  const declared = fallback ? [...(config ?? []).slice(0, 63), fallback] : config;
-  const model = modelOption({ configOptions: declared })?.currentValue;
-  const effort = effortOption({ configOptions: declared })?.currentValue;
-  return {
-    ...declared ? { configOptions: declared, ...model ? { model } : {}, ...effort ? { effort } : {} } : {},
-    ...Array.isArray(modes.availableModes) ? { modes: list(modes.availableModes, 64).flatMap((mode) => {
-      if (!label(mode.id) || !label(mode.name) || seen.has(mode.id)) return [];
-      seen.add(mode.id);
-      return [{ id: mode.id, name: mode.name }];
-    }) } : {},
-    ...label(modes.currentModeId) && seen.has(modes.currentModeId) ? { mode: modes.currentModeId } : {}
-  };
-}
-function authentication(methods2, authenticated, required) {
-  return { state: authenticationState(methods2, { authenticated, required }), methods: methods2.map((method) => ({ id: method.id, name: method.name, available: method.type === "agent" })) };
-}
-
-// plugins/provider-acp/src/runtimeReduceSeen.ts
-var BITS = 4096;
-function bits(id) {
-  return [2166136261, 374761393].map((seed) => {
-    let hash = seed;
-    for (let index = 0; index < id.length; index++) {
-      hash ^= id.charCodeAt(index);
-      hash = Math.imul(hash, 16777619) >>> 0;
-    }
-    return hash % BITS;
-  });
-}
-function decode(filter) {
-  const bytes = new Uint8Array(BITS / 8);
-  if (filter?.length === BITS / 4) for (let index = 0; index < bytes.length; index++) bytes[index] = Number.parseInt(filter.slice(index * 2, index * 2 + 2), 16);
-  return bytes;
-}
-function evictedMayInclude(filter, id) {
-  if (filter === void 0) return false;
-  const bytes = decode(filter);
-  return bits(id).every((bit) => ((bytes[bit >> 3] ?? 0) & 1 << bit % 8) !== 0);
-}
-function recordEvicted(filter, ids) {
-  if (!ids.length) return filter;
-  const bytes = decode(filter);
-  for (const id of ids) for (const bit of bits(id)) bytes[bit >> 3] = (bytes[bit >> 3] ?? 0) | 1 << bit % 8;
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-// plugins/provider-acp/src/runtimeReduce.ts
-var OFFSET_BUDGET = 16384;
-var TOOL_ROW_BUDGET = 32768;
-var MAX_SESSION_TITLE_CHARS = 64;
-function sanitizeSessionTitle(value) {
-  if (typeof value !== "string") return void 0;
-  const normalized = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!normalized.length) return void 0;
-  let out = "", chars = 0, bytes = 0;
-  for (const character of normalized) {
-    const point = character.codePointAt(0);
-    if (point >= 55296 && point <= 57343) continue;
-    const size2 = point <= 127 ? 1 : point <= 2047 ? 2 : point <= 65535 ? 3 : 4;
-    if (chars >= MAX_SESSION_TITLE_CHARS || bytes + size2 > 256) break;
-    out += character;
-    chars++;
-    bytes += size2;
-  }
-  const trimmed = out.trim();
-  return trimmed.length ? trimmed : void 0;
-}
-function stopReasonNotice(reason) {
-  if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit" };
-  if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit" };
-  if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request" };
-  return void 0;
-}
-var json = (value) => value;
-function boundedText(value, maxBytes) {
-  if (utf8Length(value) <= maxBytes) return { value, truncated: false };
-  const suffix = "\u2026";
-  const suffixBytes = utf8Length(suffix);
-  let output = "", bytes = 0;
-  for (const character of value) {
-    const size2 = utf8Length(character);
-    if (bytes + size2 + suffixBytes > maxBytes) break;
-    output += character;
-    bytes += size2;
-  }
-  return { value: output + suffix, truncated: true };
-}
-var jsonBytes = (value) => utf8Length(JSON.stringify(value));
-function retainedToolRow(row) {
-  const retained = { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, collapsed: true };
-  for (const key of ["toolTitle", "toolName"]) if (typeof row[key] === "string") retained[key] = boundedText(row[key], 128).value;
-  if (row.toolKind) retained.toolKind = row.toolKind;
-  if (row.toolStatus) retained.toolStatus = row.toolStatus;
-  if (row.toolError !== void 0) retained.toolError = row.toolError;
-  if (row.toolInterrupted !== void 0) retained.toolInterrupted = row.toolInterrupted;
-  if (row.toolExitCode !== void 0) retained.toolExitCode = row.toolExitCode;
-  if (typeof row.toolBackgroundTaskId === "string") retained.toolBackgroundTaskId = boundedText(row.toolBackgroundTaskId, 128).value;
-  if (typeof row.toolSummary === "string") retained.toolSummary = boundedText(row.toolSummary, 128).value;
-  if (typeof row.toolDetail === "string") retained.toolDetail = boundedText(row.toolDetail, 192).value;
-  if (typeof row.toolArgs === "string") retained.toolArgs = boundedText(row.toolArgs, 192).value;
-  if (row.toolInput !== void 0 && jsonBytes(row.toolInput) <= 256) retained.toolInput = row.toolInput;
-  if (row.fileDiffs !== void 0 && jsonBytes(row.fileDiffs) <= 384) retained.fileDiffs = row.fileDiffs;
-  const locs = row.toolLocations;
-  if (locs !== void 0 && jsonBytes(locs) <= 384) retained.toolLocations = locs;
-  for (const key of ["toolInput", "toolArgs", "toolDetail", "fileDiffs", "toolLocations", "toolSummary"]) {
-    if (jsonBytes(retained) <= 1024) break;
-    delete retained[key];
-  }
-  return retained;
-}
-function boundedToolRow(row) {
-  if (typeof row.toolResult === "string") row.toolResult = boundedOutput(row.toolResult, TOOL_OUTPUT_BUDGET);
-  if (jsonBytes(withoutImages(row)) <= TOOL_ROW_BUDGET) return row;
-  const result = { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, collapsed: true };
-  let truncated = false;
-  for (const key of ["toolTitle", "toolName"]) if (typeof row[key] === "string") {
-    const bounded = boundedText(row[key], 256);
-    result[key] = bounded.value;
-    truncated || (truncated = bounded.truncated);
-  }
-  if (row.toolKind) result.toolKind = row.toolKind;
-  if (row.toolStatus) result.toolStatus = row.toolStatus;
-  if (row.toolError !== void 0) result.toolError = row.toolError;
-  if (row.toolInterrupted !== void 0) result.toolInterrupted = row.toolInterrupted;
-  if (row.toolExitCode !== void 0) result.toolExitCode = row.toolExitCode;
-  if (typeof row.toolBackgroundTaskId === "string") result.toolBackgroundTaskId = boundedText(row.toolBackgroundTaskId, 128).value;
-  if (typeof row.toolSummary === "string") {
-    const bounded = boundedText(row.toolSummary, 256);
-    result.toolSummary = bounded.value;
-    truncated || (truncated = bounded.truncated);
-  }
-  if (typeof row.toolDetail === "string") {
-    const bounded = boundedText(row.toolDetail, 768);
-    result.toolDetail = bounded.value;
-    truncated || (truncated = bounded.truncated);
-  }
-  if (row.toolResult !== void 0) result.toolResult = row.toolResult;
-  if (row.attachments) result.attachments = row.attachments;
-  if (typeof row.toolArgs === "string") {
-    const bounded = boundedText(row.toolArgs, 384);
-    result.toolArgs = bounded.value;
-    truncated || (truncated = bounded.truncated);
-  }
-  if (row.toolInput !== void 0) {
-    if (jsonBytes(row.toolInput) <= 2048) result.toolInput = row.toolInput;
-    else truncated = true;
-  }
-  if (row.fileDiffs !== void 0) {
-    if (jsonBytes(row.fileDiffs) <= 12288) result.fileDiffs = row.fileDiffs;
-    else truncated = true;
-  }
-  const locs = row.toolLocations;
-  if (locs !== void 0) {
-    if (jsonBytes(locs) <= 2048) result.toolLocations = locs;
-    else truncated = true;
-  }
-  const note = "ACP tool details were shortened to fit the display budget.";
-  if (truncated) {
-    result.toolDetail = [result.toolDetail, note].filter(Boolean).join("\n");
-  }
-  for (const key of ["toolInput", "toolArgs", "toolDetail", "toolSummary", "toolLocations", "fileDiffs"]) {
-    if (jsonBytes(withoutImages(result)) <= TOOL_ROW_BUDGET) break;
-    delete result[key];
-    if (!result.toolDetail?.includes(note)) result.toolDetail = [result.toolDetail, note].filter(Boolean).join("\n");
-  }
-  return result;
-}
-function toolPatch(row, previous) {
-  const patch = { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {} };
-  if (!previous) return { ...row };
-  for (const key of Object.keys(row)) {
-    if (["id", "seq", "type", "content", "toolId"].includes(key)) continue;
-    const value = row[key];
-    const old = previous[key];
-    if (value !== void 0 && value !== old && (old === void 0 || JSON.stringify(value) !== JSON.stringify(old)))
-      patch[key] = value;
-  }
-  return patch;
-}
-function initial(ctx, raw, cursor) {
-  const previous = object(raw);
-  if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId)
-    return {
-      epoch: ctx.epoch,
-      nonce: ctx.bindingNonce,
-      sessionId: ctx.threadId,
-      replay: cursor.replay,
-      prompt: cursor.prompt,
-      turn: cursor.prompt || 1,
-      ordinal: 0,
-      seq: 0,
-      items: /* @__PURE__ */ Object.create(null),
-      offsetById: /* @__PURE__ */ Object.create(null),
-      warnings: /* @__PURE__ */ Object.create(null),
-      controls: /* @__PURE__ */ Object.create(null),
-      evidenced: [],
-      compacted: [],
-      seenItems: [],
-      loading: cursor.loading,
-      settled: false,
-      started: false
-    };
-  const state = previous;
-  const copy = {
-    ...state,
-    items: Object.assign(/* @__PURE__ */ Object.create(null), state.items),
-    offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById),
-    warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings),
-    controls: { ...state.controls },
-    evidenced: [...state.evidenced],
-    compacted: [...state.compacted],
-    seenItems: [...state.seenItems],
-    ...state.chunk ? { chunk: { ...state.chunk } } : {},
-    ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
-  };
-  copyAccounting(state, copy);
-  if (copy.replay !== cursor.replay) {
-    copy.replay = cursor.replay;
-    copy.turn = 1;
-    copy.ordinal = 0;
-    copy.seenItems = [];
-    clearEntries(copy, "offsetById");
-    delete copy.evictedMessages;
-    delete copy.chunk;
-    delete copy.turnUsage;
-    copy.settled = false;
-    copy.started = false;
-  } else if (copy.prompt !== cursor.prompt) {
-    copy.turn = Math.max(copy.turn + 1, cursor.prompt);
-    copy.ordinal = 0;
-    copy.seenItems = [];
-    clearEntries(copy, "offsetById");
-    delete copy.evictedMessages;
-    delete copy.chunk;
-    delete copy.turnUsage;
-    copy.settled = false;
-    copy.started = false;
-  }
-  copy.prompt = cursor.prompt;
-  copy.loading = cursor.loading;
-  return copy;
-}
-function emit(state, events, row, patch = false) {
-  const previous = state.items[row.id];
-  row.seq = previous?.seq ?? ++state.seq;
-  if (row.type === "tool_call") row = boundedToolRow(row);
-  else if (row.type !== "image" && jsonBytes(row) > TOOL_ROW_BUDGET) {
-    row = {
-      id: row.id,
-      seq: row.seq,
-      type: row.type,
-      content: "[ACP row truncated: update exceeded the display budget]",
-      ...row.toolStatus ? { toolStatus: row.toolStatus } : {},
-      ...row.toolId ? { toolId: row.toolId } : {}
-    };
-  }
-  const retained = row.type === "tool_call" ? retainedToolRow(row) : {
-    ...previous,
-    id: row.id,
-    seq: row.seq,
-    type: row.type,
-    content: "",
-    ...row.toolId ? { toolId: row.toolId } : {},
-    ...row.toolTitle ? { toolTitle: Array.from(row.toolTitle).slice(0, 256).join("") } : {},
-    ...row.toolName ? { toolName: Array.from(row.toolName).slice(0, 256).join("") } : {},
-    ...row.toolKind ? { toolKind: row.toolKind } : {},
-    ...row.toolStatus ? { toolStatus: row.toolStatus } : {}
-  };
-  if (row.toolStatus === "running" && !previous && !admitToolIdentity(state, {
-    id: row.id,
-    seq: row.seq,
-    type: row.type,
-    content: "",
-    ...row.toolId ? { toolId: row.toolId } : {},
-    ...row.toolTitle ? { toolTitle: row.toolTitle } : {},
-    ...row.toolName ? { toolName: row.toolName } : {},
-    ...row.toolKind ? { toolKind: row.toolKind } : {},
-    toolStatus: row.toolStatus
-  })) {
-    let exhausted = { ...row, toolStatus: "interrupted", toolInterrupted: true, toolDetail: "[ACP tool tracking capacity exhausted]" };
-    exhausted = boundedToolRow(exhausted);
-    events.push({ kind: "chatItem", threadId: state.sessionId, item: exhausted });
-    return;
-  }
-  putEntry(state, "items", row.id, retained);
-  if (patch) {
-    const update = toolPatch(row, previous);
-    if (Object.keys(update).some((key) => !["id", "seq", "type", "content", "toolId"].includes(key)))
-      events.push({ kind: "chatItemPatch", threadId: state.sessionId, item: update });
-  } else events.push({ kind: "chatItem", threadId: state.sessionId, item: row });
-}
-function emitImage(state, events, image, admitImage) {
-  const id = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
-  emit(state, events, image.data.length > IMAGE_DATA_BUDGET || !admitImage(image.data.length) ? { id, seq: 0, type: "assistant", content: imageTooLarge(image.data) } : { id, seq: 0, type: "image", content: "", imageData: image.data, imageMimeType: image.mimeType });
-}
-function admitToolIdentity(state, retained) {
-  let bytes = mapBytes(state, "items") + utf8Length(JSON.stringify({ [retained.id]: retained })) - 1;
-  const submittedId = `${state.sessionId}:turn:${state.turn}:item:1`;
-  for (const [id, row] of Object.entries(state.items)) {
-    if (bytes <= 16384) break;
-    if (row.toolStatus === "running" || id === state.chunk?.id || id === submittedId) continue;
-    bytes += removeEntry(state, "items", id);
-  }
-  return bytes <= 16384;
-}
-function rememberOffset(state, base, cursor) {
-  removeEntry(state, "offsetById", base);
-  const entry = utf8Length(JSON.stringify({ [base]: cursor }));
-  if (entry > OFFSET_BUDGET) return;
-  let bytes = mapBytes(state, "offsetById") + entry;
-  const evicted = [];
-  for (const known of Object.keys(state.offsetById)) {
-    if (bytes <= OFFSET_BUDGET) break;
-    bytes += removeEntry(state, "offsetById", known);
-    evicted.push(known);
-  }
-  const filter = recordEvicted(state.evictedMessages, evicted);
-  if (filter !== void 0) state.evictedMessages = filter;
-  putEntry(state, "offsetById", base, cursor);
-}
-function rememberControl(state, kind, update) {
-  const encoded = JSON.stringify(update);
-  if (encoded.length <= 16384) putEntry(state, "controls", kind, JSON.parse(encoded));
-}
-function warnInvalidToolCallId(state, events) {
-  const key = "invalid_tool_call_id";
-  if (!Object.prototype.hasOwnProperty.call(state.warnings, key) && Object.keys(state.warnings).length >= 32) return;
-  const count2 = state.warnings[key] ?? 0;
-  putEntry(state, "warnings", key, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
-  if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: "Refused ACP tool update with invalid or oversized toolCallId" });
-}
-function warn(state, events, rawKind) {
-  const kind = rawKind.slice(0, 128);
-  if (!Object.prototype.hasOwnProperty.call(state.warnings, kind) && Object.keys(state.warnings).length >= 32) return;
-  const count2 = state.warnings[kind] ?? 0;
-  putEntry(state, "warnings", kind, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
-  if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: `Ignored unknown ACP session update: ${kind}` });
-}
-function closeChunk(ctx, state, events) {
-  const chunk = state.chunk;
-  if (chunk?.kind === "user_message_chunk" && !state.loading) {
-    const claim = ctx.claimedSends.find((claim2) => claim2.sendId === chunk.echo && claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.attachments.length === 0 && claim2.input.text.length === chunk.chars);
-    if (claim) {
-      if (!events.some((event) => event.kind === "chatItem" && event.item.id === chunk.id))
-        events.push({ kind: "chatItem", threadId: state.sessionId, item: { ...state.items[chunk.id], content: claim.input.text } });
-      state.evidenced.push(claim.sendId);
-      events.push({ kind: "sendEvidence", threadId: state.sessionId, sendId: claim.sendId, turnId: ctx.activeTurnId ?? `${state.sessionId}:turn:${state.turn}`, itemId: chunk.id });
-    }
-  }
-  delete state.chunk;
-}
-function streamTurnUsage(raw) {
-  const value = object(object(raw).turnUsage);
-  return typeof value.input_tokens === "number" && typeof value.output_tokens === "number" ? value : void 0;
-}
-function settleStream(ctx, raw, reason, apiError) {
-  const source = object(raw);
-  if (!ctx.threadId) return { state: raw, events: [] };
-  const detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" ? { detail: "failed" } : {};
-  if (source.sessionId !== ctx.threadId || source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce)
-    return { state: raw, events: [{ kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
-  const state = source;
-  if (state.settled) return { state: raw, events: [] };
-  const next = { ...state, items: Object.assign(/* @__PURE__ */ Object.create(null), state.items), offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById), controls: { ...state.controls }, warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings), evidenced: [...state.evidenced], settled: true };
-  delete next.turnUsage;
-  copyAccounting(state, next);
-  const events = [];
-  closeChunk(ctx, next, events);
-  for (const row of Object.values(next.items)) if (row.toolStatus === "running")
-    emit(next, events, { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, toolStatus: "interrupted", toolInterrupted: true }, true);
-  const turnId = `${state.sessionId}:turn:${state.turn}`;
-  if (apiError) {
-    emit(next, events, {
-      id: `${turnId}:error`,
-      seq: 0,
-      type: "system",
-      systemSubtype: "api_error",
-      toolFlowId: turnId,
-      content: boundedText(apiError.content || "Provider request failed", 4096).value,
-      toolInput: apiError.toolInput
-    });
-  } else {
-    const stopNotice = stopReasonNotice(reason);
-    if (stopNotice) {
-      emit(next, events, {
-        id: `${turnId}:stop_reason`,
-        seq: 0,
-        type: "system",
-        systemSubtype: "turn_stop_reason",
-        toolFlowId: turnId,
-        toolInput: { stopReason: stopNotice.reason },
-        content: stopNotice.label
-      });
-    }
-  }
-  events.push({ kind: "turnState", threadId: ctx.threadId, turnId, state: "idle", ...detail });
-  boundState(next);
-  return { state: json(next), events };
-}
-function clientRequest(method) {
-  return [methods.requestPermission, methods.elicitation, "fs/read_text_file", "fs/write_text_file", "terminal/create", "terminal/output", "terminal/wait_for_exit", "terminal/kill", "terminal/release"].includes(method);
-}
-function startTurn(ctx, state, events) {
-  if (!state.loading && !state.settled && state.prompt > 0 && !state.started && !ctx.activeTurnId) {
-    state.started = true;
-    events.push({ kind: "turnState", threadId: state.sessionId, turnId: `${state.sessionId}:turn:${state.turn}`, state: "working" });
-  }
-}
-function submittedRow(state, events, submitted, evidenced) {
-  const id = `${state.sessionId}:turn:${state.turn}:item:1`;
-  if (!state.items[id]) {
-    state.ordinal = Math.max(state.ordinal, 1);
-    emit(state, events, { id, seq: 0, type: "user", content: submitted.input.text });
-  }
-  if (evidenced && !state.evidenced.includes(submitted.sendId)) {
-    if (!events.some((event) => event.kind === "chatItem" && event.item.id === id))
-      events.push({ kind: "chatItem", threadId: state.sessionId, item: { ...state.items[id], content: submitted.input.text } });
-    state.evidenced.push(submitted.sendId);
-    events.push({ kind: "sendEvidence", threadId: state.sessionId, sendId: submitted.sendId, turnId: `${state.sessionId}:turn:${state.turn}`, itemId: id });
-  }
-  if (submitted.input.attachments.length) {
-    for (const event of events) if (event.kind === "chatItem" && event.item.id === id)
-      event.item.attachments = [...submitted.input.attachments];
-  }
-}
-var MODE_MARKER = /^\[MODE_UPDATE\] ([A-Za-z][\w-]*)$/;
-function sessionUpdate(raw) {
-  const update = object(raw);
-  const content = object(update.content);
-  if (update.sessionUpdate !== "agent_message_chunk" || update.messageId != null || content.type !== "text" || typeof content.text !== "string") return update;
-  const marker2 = MODE_MARKER.exec(content.text);
-  return marker2 ? { sessionUpdate: "current_mode_update", currentModeId: marker2[1] } : update;
-}
-function reduceStream(ctx, raw, frames, cursor, submitted, retainSubmitted = false, admitImage = imageAdmission()) {
-  if (!ctx.threadId) return { state: raw, events: [] };
-  const state = initial(ctx, raw, cursor);
-  const events = [];
-  const ownSubmitted = submitted && ctx.claimedSends.some((claim) => claim.sendId === submitted.sendId && claim.threadId === state.sessionId) ? submitted : void 0;
-  if (retainSubmitted && ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, false);
-  let bounded = false;
-  for (const frame of frames) {
-    const params = object(frame.params);
-    if (params.sessionId !== ctx.threadId) continue;
-    try {
-      if (frame.kind === "notification" && frame.method === methods.extensionUpdate) {
-        const update2 = object(params.update);
-        if (text(update2.sessionUpdate) === "turn_completed") {
-          const context = contextUsage(ctx.threadId, update2);
-          if (context) events.push(context);
-          const tokens = usageFromPayload(update2);
-          if (tokens && !state.loading && !cursor.unattributed) state.turnUsage = tokens;
-        }
-        continue;
-      }
-      if (ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, false);
-      if (frame.kind === "request" && clientRequest(frame.method)) {
-        if (!cursor.unattributed) startTurn(ctx, state, events);
-        continue;
-      }
-      if (frame.kind !== "notification" || frame.method !== "session/update") continue;
-      const update = sessionUpdate(params.update);
-      const kind = text(update.sessionUpdate);
-      if (!kind) continue;
-      if (!cursor.unattributed) startTurn(ctx, state, events);
-      if (ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, true);
-      if (kind === "user_message_chunk" || kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
-        if (state.settled && !state.loading) continue;
-        const content = object(update.content);
-        let chunkText;
-        if (content.type === "text" && typeof content.text === "string") {
-          chunkText = content.text;
-        } else if (kind === "agent_message_chunk" && content.type === "image") {
-          const image = inlineImage(content.mimeType, content.data);
-          if (image) {
-            closeChunk(ctx, state, events);
-            emitImage(state, events, image, admitImage);
-            if (!cursor.unattributed && !state.loading && !state.started)
-              events.push({ kind: "turnState", threadId: ctx.threadId, turnId: ctx.activeTurnId ?? `${ctx.threadId}:turn:${state.turn}`, state: "working" });
-          }
-          continue;
-        } else if (kind === "agent_message_chunk" && content.type === "resource_link") {
-          const uri = text(content.uri);
-          if (!uri) continue;
-          const filePath = fileUriToPath(uri);
-          const target = filePath ?? uri;
-          const label2 = (text(content.title) ?? text(content.name) ?? target).replace(/[\[\]]/g, "");
-          chunkText = `[${label2}](${target})`;
-        } else if (kind === "agent_message_chunk" && content.type === "resource") {
-          const resource = object(content.resource);
-          const image = inlineImage(resource.mimeType, resource.blob);
-          if (image) {
-            closeChunk(ctx, state, events);
-            emitImage(state, events, image, admitImage);
-            continue;
-          }
-          const uri = text(resource.uri);
-          const filePath = uri ? fileUriToPath(uri) : void 0;
-          const target = filePath ?? uri;
-          const body2 = typeof resource.text === "string" ? resource.text : void 0;
-          if (body2 && target) chunkText = `[${target}](${target})
-
-${body2}`;
-          else if (body2) chunkText = body2;
-          else if (target) chunkText = `[${target}](${target})`;
-          else continue;
-        } else if (kind === "agent_message_chunk" && content.type === "audio") {
-          chunkText = `[Audio (${text(content.mimeType) ?? "audio"})]`;
-        } else {
-          continue;
-        }
-        if (kind === "user_message_chunk" && submitted && state.evidenced.includes(submitted.sendId)) continue;
-        const messageId = text(update.messageId);
-        const explicit = messageId ? `${kind}:${messageId}` : void 0;
-        const base = explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : void 0;
-        if (!state.chunk || state.chunk.kind !== kind || base && state.chunk.id !== (state.offsetById[base]?.row ?? base)) {
-          closeChunk(ctx, state, events);
-          if (kind === "user_message_chunk" && state.loading && state.ordinal > 0) {
-            state.turn++;
-            state.ordinal = 0;
-            state.seenItems = [];
-            clearEntries(state, "offsetById");
-            delete state.evictedMessages;
-          }
-          state.ordinal++;
-          const key2 = explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : void 0;
-          const known = key2 ? state.offsetById[key2] : void 0;
-          const resumed = key2 !== void 0 && !known && evictedMayInclude(state.evictedMessages, key2);
-          const id = !key2 ? `${ctx.threadId}:turn:${state.turn}:item:${state.ordinal}` : known?.row ?? (resumed ? `${key2}:continued:${state.seq + 1}` : key2);
-          state.chunk = { kind, id, offset: known?.offset ?? 0, chars: known?.chars ?? 0, ...known?.echo ? { echo: known.echo } : {} };
-        }
-        const chunk = state.chunk;
-        if (kind === "user_message_chunk" && !state.loading) {
-          const claim = ctx.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.attachments.length === 0 && (chunk.chars === 0 || claim2.sendId === chunk.echo) && claim2.input.text.slice(chunk.chars, chunk.chars + chunkText.length) === chunkText);
-          if (claim) chunk.echo = claim.sendId;
-          else delete chunk.echo;
-        }
-        chunk.chars += chunkText.length;
-        const type = kind === "user_message_chunk" ? "user" : kind === "agent_thought_chunk" ? "thinking" : "assistant";
-        const previous = state.items[chunk.id];
-        const row = { id: chunk.id, seq: previous?.seq ?? ++state.seq, type, content: "", ...type === "thinking" ? { collapsed: true } : {} };
-        events.push(chunk.offset ? { kind: "chatItemAppend", threadId: state.sessionId, itemId: row.id, content: chunkText, offset: chunk.offset } : { kind: "chatItem", threadId: state.sessionId, item: { ...row, content: chunkText } });
-        chunk.offset += utf8Length(chunkText);
-        putEntry(state, "items", row.id, row);
-        const key = explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : void 0;
-        if (key) rememberOffset(state, key, { offset: chunk.offset, chars: chunk.chars, ...chunk.echo ? { echo: chunk.echo } : {}, ...chunk.id !== key ? { row: chunk.id } : {} });
-        if (!cursor.unattributed && !state.loading && !state.started && kind === "agent_message_chunk") events.push({ kind: "turnState", threadId: ctx.threadId, turnId: ctx.activeTurnId ?? `${ctx.threadId}:turn:${state.turn}`, state: "working" });
-        continue;
-      }
-      if (kind === "tool_call" || kind === "tool_call_update") {
-        if (state.settled && !state.loading) continue;
-        closeChunk(ctx, state, events);
-        const rawId = text(update.toolCallId);
-        const id = validToolCallId(rawId);
-        if (!id) {
-          if (rawId) warnInvalidToolCallId(state, events);
-          continue;
-        }
-        const previous = state.items[id];
-        if (!state.seenItems.includes(id)) {
-          state.ordinal++;
-          state.seenItems.push(id);
-        }
-        const imageNotices = [];
-        const row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
-        if (row && (previous || kind === "tool_call")) {
-          emit(state, events, row, kind === "tool_call_update");
-          if (imageNotices.length) {
-            const noticeId = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
-            emit(state, events, { id: noticeId, seq: 0, type: "assistant", content: imageNotices.join("\n") });
-          }
-        }
-      } else if (kind === "plan") {
-        closeChunk(ctx, state, events);
-        const id = `${ctx.threadId}:plan`;
-        if (!state.seenItems.includes(id)) {
-          state.ordinal++;
-          state.seenItems.push(id);
-        }
-        emit(state, events, planRow(ctx.threadId, update, state.items[id], state.seq + 1));
-      } else if (["available_commands_update", "config_option_update", "session_info_update", "current_mode_update"].includes(kind)) {
-        rememberControl(state, kind, update);
-        if (kind === "available_commands_update" && Array.isArray(update.availableCommands))
-          events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: { commands: commands(update.availableCommands) } });
-        if (kind === "config_option_update" && Array.isArray(update.configOptions))
-          events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: sessionSettings(update) });
-        if (kind === "current_mode_update" && typeof update.currentModeId === "string")
-          events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: { mode: update.currentModeId } });
-        if (kind === "session_info_update") {
-          const title = sanitizeSessionTitle(update.title);
-          if (title && title !== state.lastTitle) {
-            state.lastTitle = title;
-            events.push({ kind: "sessionTitle", threadId: ctx.threadId, title });
-          }
-          const compaction = object(object(update._meta).compaction);
-          if (!Object.keys(compaction).length) continue;
-          const id = text(compaction.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
-          if (!state.compacted.includes(id)) {
-            state.compacted.push(id);
-            events.push({ kind: "contextCompacted", threadId: ctx.threadId, itemId: id });
-          }
-        }
-      } else if (kind === "usage_update" || kind === "turn_completed" || kind === "quota_update") {
-        const mapped = contextUsage(ctx.threadId, update);
-        if (mapped) events.push(mapped);
-        const tokens = usageFromPayload(update);
-        if (tokens && !state.loading && !cursor.unattributed) state.turnUsage = tokens;
-        const quotaPayload = update.quota !== void 0 ? update : object(update._meta).quota !== void 0 ? object(update._meta) : null;
-        if (quotaPayload) {
-          const parsedQuota = parseStatusLineQuota(quotaPayload, Date.now());
-          if (parsedQuota && parsedQuota.limits.length) {
-            const rateLimits = parsedQuota.limits.slice(0, 4).map((limit) => ({
-              window: limit.label.toLowerCase().replace(/\s+/g, "-"),
-              usedPercent: limit.used_percent,
-              ...limit.resets_at !== null && limit.resets_at >= 0 ? { resetsAt: limit.resets_at } : {}
-            })).filter((limit) => limit.window.length > 0 && limit.window.length <= 128);
-            if (rateLimits.length) events.push({ kind: "rateLimits", threadId: ctx.threadId, rateLimits });
-          }
-        }
-      } else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
-        const id = text(update.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
-        if (!state.compacted.includes(id)) {
-          state.compacted.push(id);
-          events.push({ kind: "contextCompacted", threadId: ctx.threadId, itemId: id });
-        }
-      } else if (kind === "agent_notice") {
-        if (typeof update.message === "string" && update.message.length)
-          events.push({ kind: "notice", threadId: ctx.threadId, message: update.message.slice(0, 4096) });
-      } else warn(state, events, kind);
-    } finally {
-      boundState(state);
-      bounded = true;
-    }
-  }
-  if (!bounded) boundState(state);
-  return { state: json(state), events };
-}
-function boundState(state) {
-  for (const key of ["evidenced", "compacted", "seenItems"]) state[key] = state[key].slice(-32);
-  let bytes = utf8Length(JSON.stringify({ ...state, items: {}, controls: {}, warnings: {}, offsetById: {} }));
-  for (const key of mapKeys) bytes += mapBytes(state, key) - 2;
-  for (const key of ["items", "controls", "warnings"]) {
-    for (const id of Object.keys(state[key])) {
-      if (bytes <= 47e3) break;
-      const value = state[key][id];
-      if (id === state.chunk?.id || key === "items" && object(value).toolStatus === "running") continue;
-      bytes += removeEntry(state, key, id);
-    }
-  }
-  for (const key of ["evidenced", "compacted", "seenItems"]) {
-    while (bytes > 47e3 && state[key].length) {
-      const count2 = state[key].length;
-      const removed = state[key].shift();
-      bytes -= utf8Length(JSON.stringify(removed)) + (count2 > 1 ? 1 : 0);
-    }
-  }
-}
-
-// plugins/provider-acp/src/runtimeReduceBudget.ts
-var omitted = (value) => value === void 0 || typeof value === "function" || typeof value === "symbol";
-var MAX_BYTES = 4 * 1024 * 1024 - 1024;
-var MAX_EVENTS = 1024;
-var MAX_STATE_BYTES = 256 * 1024;
-var marker = "\n[ACP row truncated: runtime reduction byte limit]";
-var utf8 = (code) => code <= 127 ? 1 : code <= 2047 ? 2 : code <= 65535 ? 3 : 4;
-var escaped = (code) => code < 32 ? code === 8 || code === 9 || code === 10 || code === 12 || code === 13 ? 2 : 6 : code === 34 || code === 92 ? 2 : code >= 55296 && code <= 57343 ? 6 : utf8(code);
-function stringBytes(value) {
-  let json2 = 2, raw = 0;
-  for (let index = 0; index < value.length; ) {
-    const code = value.codePointAt(index);
-    json2 += escaped(code);
-    raw += utf8(code);
-    index += code > 65535 ? 2 : 1;
-  }
-  return { json: json2, raw };
-}
-function size(value) {
-  if (omitted(value)) return 0;
-  if (typeof value === "string") return stringBytes(value).json;
-  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4;
-  if (value === null) return 4;
-  if (typeof value === "boolean") return value ? 4 : 5;
-  if (typeof value !== "object") return MAX_BYTES + 1;
-  if (Array.isArray(value)) return 2 + Math.max(0, value.length - 1) + value.reduce((sum, entry) => sum + (omitted(entry) ? 4 : size(entry)), 0);
-  const entries = Object.entries(value).filter(([, entry]) => !omitted(entry));
-  return 2 + Math.max(0, entries.length - 1) + entries.reduce((sum, [key, entry]) => sum + stringBytes(key).json + 1 + size(entry), 0);
-}
-function upperBound(value) {
-  if (omitted(value)) return 0;
-  if (typeof value === "string") return value.length * 6 + 2;
-  if (typeof value === "number") return 32;
-  if (value === null || typeof value === "boolean") return 5;
-  if (typeof value !== "object") return MAX_BYTES + 1;
-  let total = 2;
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      total += (omitted(entry) ? 4 : upperBound(entry)) + 1;
-      if (total > MAX_BYTES) break;
-    }
-  } else {
-    for (const [key, entry] of Object.entries(value)) {
-      if (omitted(entry)) continue;
-      total += key.length * 6 + 4 + upperBound(entry);
-      if (total > MAX_BYTES) break;
-    }
-  }
-  return total;
-}
-function body(event) {
-  if (event.kind === "chatItemAppend") return { id: event.itemId, content: event.content };
-  if (event.kind === "chatItem" && ["user", "assistant", "thinking"].includes(event.item.type)) return event.item;
-}
-function replace(event, content) {
-  return event.kind === "chatItem" ? { ...event, item: { ...event.item, content } } : { ...event, content };
-}
-function prefix(value, budget) {
-  let length = 0, cost = 0, raw = 0;
-  while (length < value.length) {
-    const code = value.codePointAt(length), next = escaped(code);
-    if (next > budget) break;
-    budget -= next;
-    cost += next;
-    raw += utf8(code);
-    length += code > 65535 ? 2 : 1;
-  }
-  return { value: value.slice(0, length), cost, raw };
-}
-function shift(state, events, index, id, removed) {
-  forgetAccounting(state);
-  let delta = 0;
-  for (let next = index + 1; next < events.length; next++) {
-    const event = events[next];
-    if (event.kind === "chatItemAppend" && event.itemId === id) {
-      delta += String(event.offset - removed).length - String(event.offset).length;
-      events[next] = { ...event, offset: event.offset - removed };
-    }
-  }
-  const cursor = state;
-  if (cursor.chunk?.id === id) {
-    const before = size(cursor.chunk);
-    cursor.chunk = { ...cursor.chunk, offset: cursor.chunk.offset - removed };
-    delete cursor.chunk.echo;
-    delta += size(cursor.chunk) - before;
-  }
-  const key = Object.keys(cursor.offsetById ?? {}).find((key2) => (cursor.offsetById[key2].row ?? key2) === id);
-  const previous = key === void 0 ? void 0 : cursor.offsetById[key];
-  if (key !== void 0 && previous) {
-    cursor.offsetById[key] = { ...previous, offset: previous.offset - removed };
-    delete cursor.offsetById[key].echo;
-    delta += size(cursor.offsetById[key]) - size(previous);
-  }
-  return delta;
-}
-function fitTextReduction(state, source) {
-  if (source.length <= MAX_EVENTS && upperBound(source) + MAX_STATE_BYTES + 32 <= MAX_BYTES) return { state, events: source };
-  const events = [...source];
-  const bounded = { state, events };
-  if (events.length > MAX_EVENTS) {
-    let thread;
-    for (let index = events.length - 1; index >= 0 && events.length >= MAX_EVENTS; index--) {
-      const text2 = body(events[index]);
-      if (!text2) continue;
-      const event = events[index];
-      if ("threadId" in event) thread = event.threadId;
-      shift(state, events, index, text2.id, stringBytes(text2.content).raw);
-      events.splice(index, 1);
-    }
-    if (thread) events.push({ kind: "notice", threadId: thread, message: "ACP text omitted: runtime reduction event limit" });
-  }
-  let measured = size({ state, events: [] }) + Math.max(0, events.length - 1);
-  const candidates = events.flatMap((event, index) => {
-    const text2 = body(event);
-    if (!text2) {
-      measured += size(event);
-      return [];
-    }
-    const { json: cost, raw } = stringBytes(text2.content);
-    measured += size(replace(event, "")) - 2 + cost;
-    return [{ index, text: text2, cost, raw }];
-  });
-  let excess = measured - MAX_BYTES;
-  if (excess <= 0) return bounded;
-  const markerBytes = stringBytes(marker);
-  candidates.sort((a, b) => b.cost - a.cost || a.index - b.index);
-  for (const { index, text: text2, cost, raw } of candidates) {
-    if (excess <= 0) break;
-    if (cost <= markerBytes.json) continue;
-    const kept = prefix(text2.content, Math.max(0, cost - 2 - excess - (markerBytes.json - 2) - 64));
-    events[index] = replace(events[index], kept.value + marker);
-    excess -= cost - (kept.cost + markerBytes.json);
-    excess += shift(state, events, index, text2.id, raw - kept.raw - markerBytes.raw);
-  }
-  return bounded;
-}
-
-// plugins/provider-acp/src/runtimePrompts.ts
-var kinds = /* @__PURE__ */ new Set(["allow_once", "allow_always", "reject_once", "reject_always"]);
-var kindLabels = { allow_once: "Allow once", allow_always: "Always allow", reject_once: "Reject", reject_always: "Always reject" };
-var actions = { read: "read", search: "read", edit: "write", delete: "write", move: "write", execute: "command" };
-var object3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-function fail(message) {
-  throw { code: "provider_refused", message };
-}
-function readable(value, limit = 384) {
-  if (typeof value !== "string") return "";
-  const text2 = value.slice(0, limit + 1).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-  if (value.length <= limit) return text2;
-  let end = Math.min(text2.length, limit - 1);
-  if (/[\uD800-\uDBFF]/.test(text2[end - 1])) end--;
-  return `${text2.slice(0, end)}\u2026`;
-}
-function lineCount(value) {
-  if (typeof value !== "string" || !value.length) return 0;
-  let count2 = value.endsWith("\n") ? 0 : 1;
-  for (let i = 0; i < value.length; i++) if (value[i] === "\n") count2++;
-  return count2;
-}
-function preview(value, prefix2 = "") {
-  const text2 = readable(value);
-  if (!text2) return [];
-  const lines2 = text2.split("\n", 4);
-  if (lines2[lines2.length - 1] === "") lines2.pop();
-  return lines2.slice(0, 3).map((line) => `${prefix2}${line}`).concat(lines2.length > 3 ? ["\u2026"] : []);
-}
-function displayPath(path) {
-  if (path.startsWith("\\\\?\\UNC\\")) return "\\\\" + path.slice(8);
-  return path.replace(/^(?:\\\\\?\\|\/\/\?\/)(?=[a-z]:[\\/])/i, "").replace(/[\x00-\x1f\x7f]/g, "\uFFFD");
-}
-function writeHeader(tool) {
-  if (tool.kind !== "edit" || !Array.isArray(tool.content)) return "";
-  const diffs = tool.content.map(object3).filter((entry) => entry.type === "diff");
-  const path = diffs[0]?.path;
-  if (diffs.length !== 1 || typeof path !== "string" || !path.length || path.length > 4096) return "";
-  return `Writes ${displayPath(path)} (+${lineCount(diffs[0].newText)}/-${lineCount(diffs[0].oldText)} lines)
-`;
-}
-function permissionQuestion(tool) {
-  const title = readable(tool.title, 256).trim() || "Tool permission requested";
-  const kind = readable(tool.kind, 64).trim();
-  const lines2 = [kind && kind !== "other" ? `${title}
-Kind: ${kind}` : title];
-  const paths = /* @__PURE__ */ new Set();
-  const addPath = (value) => {
-    const path = readable(value, 512);
-    if (path && !paths.has(path) && paths.size < 4) {
-      paths.add(path);
-      lines2.push(`Path: ${path}`);
-    }
-  };
-  if (Array.isArray(tool.locations)) for (const location of tool.locations.slice(0, 4)) addPath(object3(location).path);
-  const input = object3(tool.rawInput);
-  addPath(input.path);
-  const command = readable(input.command || input.commandLine || input.cmd, 768);
-  if (command) lines2.push(`Command: ${command}`);
-  if (Array.isArray(tool.content)) for (const entry of tool.content.slice(0, 4)) {
-    const content = object3(entry);
-    if (content.type === "diff") {
-      addPath(content.path);
-      lines2.push(`Diff: ${readable(content.path, 512) || "file"} (+${lineCount(content.newText)} added, -${lineCount(content.oldText)} removed lines)`);
-      lines2.push(...preview(content.oldText, "- "), ...preview(content.newText, "+ "));
-    } else if (content.type === "content") {
-      const block = object3(content.content);
-      if (block.type === "text") lines2.push(...preview(block.text));
-    }
-  }
-  lines2.push("Allow this tool call?");
-  const header = writeHeader(tool);
-  const budget = Math.max(0, 2048 - header.length);
-  return header + (budget ? readable(lines2.join("\n"), budget) : "");
-}
-function permissionDiffs(tool) {
-  if (!Array.isArray(tool.content)) return [];
-  const diffs = [];
-  for (const entry of tool.content.slice(0, 4)) {
-    const content = object3(entry);
-    if (content.type !== "diff") continue;
-    const mapped = diff(content);
-    if (mapped && !mapped.omitted) diffs.push(mapped.value);
-  }
-  return diffs;
-}
-function parseSafeHttpUrl(raw) {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048 || /[\x00-\x1f\x7f\s]/.test(trimmed)) return void 0;
-  const match = /^(https?):\/\/([^/?#]+)([/?#].*)?$/i.exec(trimmed);
-  if (!match) return void 0;
-  const scheme = match[1].toLowerCase();
-  const authority = match[2];
-  if (authority.includes("@")) return void 0;
-  const hostMatch = /^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?$/.exec(authority);
-  if (!hostMatch) return void 0;
-  const host2 = hostMatch[1].toLowerCase();
-  if (hostMatch[2]) {
-    const port = Number(hostMatch[2]);
-    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return void 0;
-  }
-  const loopback = host2 === "localhost" || host2 === "127.0.0.1" || host2 === "[::1]";
-  if (scheme === "http" && !loopback) return void 0;
-  return { url: trimmed, host: authority };
-}
-function decodeElicitationFields(schemaRaw) {
-  const schema = object3(schemaRaw);
-  const props = object3(schema.properties);
-  const propKeys = Object.keys(props);
-  if (propKeys.length > 32) return void 0;
-  const requiredSet = new Set(
-    Array.isArray(schema.required) ? schema.required.filter((item) => typeof item === "string" && item.length > 0) : []
-  );
-  const fields2 = [];
-  for (const name of propKeys) {
-    if (!name || name.length > 128) continue;
-    const spec = object3(props[name]);
-    const type = spec.type;
-    if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean") return void 0;
-    const field = { name, type, ...requiredSet.has(name) ? { required: true } : {} };
-    if (typeof spec.title === "string" && spec.title.trim()) field.title = readable(spec.title, 128).trim();
-    if (typeof spec.description === "string" && spec.description.trim()) field.description = readable(spec.description, 256).trim();
-    if (type === "string") {
-      if (Array.isArray(spec.enum) && spec.enum.length > 0 && spec.enum.length <= 64 && spec.enum.every((item) => typeof item === "string")) {
-        field.enum = spec.enum;
-        if (Array.isArray(spec.enumNames) && spec.enumNames.length === spec.enum.length && spec.enumNames.every((item) => typeof item === "string"))
-          field.enumNames = spec.enumNames.map((item) => readable(item, 128));
-      }
-      if (typeof spec.format === "string" && ["email", "uri", "date", "date-time", "password"].includes(spec.format)) field.format = spec.format;
-      if (typeof spec.minLength === "number" && Number.isSafeInteger(spec.minLength) && spec.minLength >= 0) field.minLength = spec.minLength;
-      if (typeof spec.maxLength === "number" && Number.isSafeInteger(spec.maxLength) && spec.maxLength >= 0) field.maxLength = spec.maxLength;
-      if (typeof spec.default === "string") field.default = readable(spec.default, 512);
-    } else if (type === "number" || type === "integer") {
-      if (typeof spec.minimum === "number" && Number.isFinite(spec.minimum)) field.minimum = spec.minimum;
-      if (typeof spec.maximum === "number" && Number.isFinite(spec.maximum)) field.maximum = spec.maximum;
-      if (typeof spec.default === "number" && Number.isFinite(spec.default)) field.default = spec.default;
-    } else if (typeof spec.default === "boolean") {
-      field.default = spec.default;
-    }
-    fields2.push(field);
-  }
-  return { fields: fields2, required: fields2.filter((field) => field.required).map((field) => field.name) };
-}
-function elicitationPrompt(data) {
-  const mode = data.mode === "url" ? "url" : data.mode === void 0 || data.mode === "form" ? "form" : void 0;
-  if (!mode) return void 0;
-  const message = readable(data.message, 1024).trim();
-  if (mode === "url") {
-    const parsed = typeof data.url === "string" ? parseSafeHttpUrl(data.url) : void 0;
-    if (!parsed) return void 0;
-    const question2 = message || `Open ${parsed.host} to sign in`;
-    const elicitation2 = { mode: "url", message: question2, url: parsed.url, host: parsed.host };
-    return {
-      prompt: {
-        question: question2,
-        options: [{ label: "Open sign-in", value: "accept" }, { label: "Decline", value: "decline" }],
-        elicitation: elicitation2
-      },
-      elicitation: elicitation2
-    };
-  }
-  const decoded = decodeElicitationFields(data.requestedSchema);
-  if (!decoded) return void 0;
-  const question = message || "Input requested";
-  const elicitation = { mode: "form", message: question, fields: decoded.fields, required: decoded.required };
-  return {
-    prompt: {
-      question,
-      options: [],
-      elicitation
-    },
-    elicitation
-  };
-}
-function validateElicitationContent(fields2, raw) {
-  const output = {};
-  for (const field of fields2) {
-    const has = Object.prototype.hasOwnProperty.call(raw, field.name) && raw[field.name] !== void 0 && raw[field.name] !== null;
-    if (!has) {
-      if (field.required) fail(`Missing required field: ${field.title ?? field.name}`);
-      continue;
-    }
-    const val = raw[field.name];
-    if (field.type === "string") {
-      if (typeof val !== "string") fail(`Field ${field.name} must be text`);
-      if (field.required && !val.trim()) fail(`Field ${field.title ?? field.name} cannot be empty`);
-      if (field.minLength !== void 0 && val.length < field.minLength) fail(`Field ${field.name} is shorter than ${field.minLength}`);
-      if (field.maxLength !== void 0 && val.length > field.maxLength) fail(`Field ${field.name} exceeds ${field.maxLength} characters`);
-      if (field.enum && !field.enum.includes(val)) fail(`Field ${field.name} must match an allowed option`);
-      output[field.name] = val;
-    } else if (field.type === "number" || field.type === "integer") {
-      if (typeof val !== "number" || !Number.isFinite(val)) fail(`Field ${field.name} must be a number`);
-      if (field.type === "integer" && !Number.isSafeInteger(val)) fail(`Field ${field.name} must be a whole number`);
-      if (field.minimum !== void 0 && val < field.minimum) fail(`Field ${field.name} must be at least ${field.minimum}`);
-      if (field.maximum !== void 0 && val > field.maximum) fail(`Field ${field.name} must be at most ${field.maximum}`);
-      output[field.name] = val;
-    } else {
-      if (typeof val !== "boolean") fail(`Field ${field.name} must be true or false`);
-      output[field.name] = val;
-    }
-  }
-  return output;
-}
-function runtimePrompt(ctx, method, params) {
-  const data = object3(params);
-  if (!ctx.threadId || data.sessionId !== ctx.threadId) return void 0;
-  if (method === methods.elicitation) return elicitationPrompt(data);
-  if (method !== methods.requestPermission) return void 0;
-  const tool = object3(data.toolCall);
-  if (typeof tool.toolCallId !== "string" || !tool.toolCallId || !Array.isArray(data.options) || !data.options.length || data.options.length > 16) return void 0;
-  const seen = /* @__PURE__ */ new Set();
-  const options = data.options.map(object3);
-  if (options.some((option) => {
-    if (typeof option.optionId !== "string" || !option.optionId || option.optionId.length > 4096 || seen.has(option.optionId) || typeof option.name !== "string" || option.name.length > 4096 || typeof option.kind !== "string" || !kinds.has(option.kind)) return true;
-    seen.add(option.optionId);
-    return false;
-  })) return void 0;
-  const question = permissionQuestion(tool);
-  const fileDiffs = permissionDiffs(tool);
-  const prompt = {
-    question,
-    options: options.map((option) => ({ label: readable(option.name, 128).trim() || kindLabels[option.kind], value: String(option.optionId) })),
-    ...fileDiffs.length ? { file_diffs: fileDiffs } : {}
-  };
-  return {
-    prompt,
-    permission: { action: actions[String(tool.kind)] ?? "other", options: options.map((option) => ({ value: String(option.optionId), decision: option.kind })) },
-    ...fileDiffs.length ? { fileDiffs } : {}
-  };
-}
-function runtimeAnswer(ctx, method, params, _id, answer) {
-  const request2 = runtimePrompt(ctx, method, params);
-  if (!request2) fail(method === methods.elicitation ? "Elicitation request does not belong to this session" : "Permission request does not belong to this session");
-  if (method === methods.elicitation) {
-    if (answer.kind === "cancel") return { action: "cancel" };
-    const data = object3(params);
-    if (data.mode === "url") {
-      if (answer.kind !== "choice" || answer.values.length !== 1 || !["accept", "decline"].includes(answer.values[0]))
-        fail("URL elicitation requires accept or decline");
-      return { action: answer.values[0] };
-    }
-    if (answer.kind !== "text") fail("Form elicitation requires a structured response");
-    let parsed;
-    try {
-      parsed = object3(JSON.parse(answer.text));
-    } catch {
-      fail("Form elicitation response must be valid JSON");
-    }
-    const action = parsed.action;
-    if (action === "decline" || action === "cancel") return { action };
-    if (action !== "accept") fail("Form elicitation action must be accept, decline, or cancel");
-    const decoded = decodeElicitationFields(data.requestedSchema);
-    if (!decoded) fail("Elicitation schema is invalid");
-    return { action: "accept", content: validateElicitationContent(decoded.fields, object3(parsed.content)) };
-  }
-  const prompt = request2.prompt;
-  if (answer.kind === "cancel") return { outcome: { outcome: "cancelled" } };
-  if (answer.kind !== "choice" || answer.values.length !== 1 || !prompt.options.some((option) => option.value === answer.values[0]))
-    fail("Permission requires one declared optionId");
-  return { outcome: { outcome: "selected", optionId: answer.values[0] } };
-}
-
-// plugins/provider-acp/src/launchSelection.ts
-function launchSelection(requested, reported, attempted) {
-  for (const [category, value, title] of [["model", requested.model, "model"], ["thought_level", requested.effort, "reasoning effort"]]) {
-    if (!value) continue;
-    const option = reported?.configOptions?.find((option2) => option2.category === category);
-    const offered = option?.options.map((choice) => choice.value).join(", ") || "none";
-    const choices = Array.from(offered).slice(0, 2e3).join("");
-    if (!option || !option.options.some((choice) => choice.value === value))
-      return { kind: "refused", message: `Requested ${title} '${value}' is not offered; offered values: ${choices}` };
-    if (option.currentValue === value) continue;
-    if (attempted.includes(category))
-      return { kind: "refused", message: `Agent did not confirm requested ${title} '${value}'; offered values: ${choices}` };
-    return { kind: "set", category, id: option.id, value };
-  }
-  return { kind: "complete" };
 }
 
 // plugins/provider-acp/src/runtimeQuota.ts
@@ -2420,6 +1167,1276 @@ function classifyPromptQuotaError(error, nowMs = Date.now()) {
   }
   return null;
 }
+function classifyLimitMessage(content, contract, nowMs = Date.now()) {
+  if (!contract || content.length > MAX_TEXT_SCAN_CHARS || !Number.isSafeInteger(nowMs) || nowMs < 0) return null;
+  const value = content.trim();
+  if (!value.startsWith(contract.prefix) || !value.endsWith(contract.suffix) || value.length < contract.prefix.length + contract.suffix.length) return null;
+  const captured = value.slice(contract.prefix.length, value.length - contract.suffix.length);
+  const duration = contract.reset === "duration" ? parseExactDurationMs(captured) : null;
+  const retryAtMs = duration !== null ? validFutureTimestamp(nowMs + duration, nowMs) : contract.reset === "time" ? parseEpochOrIsoMs(captured, nowMs) : null;
+  return retryAtMs === null ? null : { retryable: false, retryableKind: "rate_limited_until", retryAtMs };
+}
+
+// plugins/provider-acp/src/runtimeControls.ts
+var object2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function label(value) {
+  if (typeof value !== "string" || !value.length || value.length > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
+  let bytes = 0;
+  for (const character of value) {
+    const point = character.codePointAt(0);
+    if (point >= 55296 && point <= 57343) return false;
+    bytes += point <= 127 ? 1 : point <= 2047 ? 2 : point <= 65535 ? 3 : 4;
+  }
+  return bytes <= 256;
+}
+function description(value) {
+  if (typeof value !== "string") return void 0;
+  const normalized = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized.length) return void 0;
+  let out = "", bytes = 0;
+  for (const character of normalized) {
+    const point = character.codePointAt(0);
+    if (point >= 55296 && point <= 57343) continue;
+    const size2 = point <= 127 ? 1 : point <= 2047 ? 2 : point <= 65535 ? 3 : 4;
+    if (bytes + size2 > 512) break;
+    out += character;
+    bytes += size2;
+  }
+  return out.length ? out : void 0;
+}
+function list(value, limit) {
+  return Array.isArray(value) && value.length <= limit ? value.map(object2) : [];
+}
+function commands(value) {
+  const seen = /* @__PURE__ */ new Set();
+  return list(value, 128).flatMap((command) => {
+    if (!label(command.name) || /[\s/]/.test(command.name) || seen.has(command.name)) return [];
+    seen.add(command.name);
+    const hint = object2(command.input).hint;
+    return [{
+      name: command.name,
+      description: typeof command.description === "string" ? command.description.slice(0, 4096) : "",
+      ...typeof hint === "string" ? { argumentHint: hint.slice(0, 4096) } : {}
+    }];
+  });
+}
+function configOptions(value) {
+  const seen = /* @__PURE__ */ new Set();
+  return list(value, 64).flatMap((config) => {
+    if (!label(config.id) || !label(config.name) || seen.has(config.id)) return [];
+    seen.add(config.id);
+    const optionDescription = description(config.description);
+    if (config.type === "boolean" && typeof config.currentValue === "boolean") {
+      return [{
+        id: config.id,
+        name: config.name,
+        kind: "boolean",
+        currentValue: config.currentValue ? "true" : "false",
+        options: [],
+        ...label(config.category) ? { category: config.category } : {},
+        ...optionDescription ? { description: optionDescription } : {}
+      }];
+    }
+    const grouped = [];
+    for (const entry of list(config.options, 128)) {
+      if (Array.isArray(entry.options)) {
+        const groupLabel = label(entry.name) ? entry.name : label(entry.group) ? entry.group : void 0;
+        for (const nested of list(entry.options, 128)) grouped.push({ entry: nested, group: groupLabel });
+      } else {
+        grouped.push({ entry });
+      }
+    }
+    const ids = /* @__PURE__ */ new Set();
+    const options = grouped.slice(0, 128).flatMap(({ entry, group }) => {
+      if (!label(entry.value) || !label(entry.name) || ids.has(entry.value)) return [];
+      ids.add(entry.value);
+      const choiceDescription = description(entry.description);
+      return [{
+        value: entry.value,
+        name: entry.name,
+        ...choiceDescription ? { description: choiceDescription } : {},
+        ...group ? { group } : {}
+      }];
+    });
+    if (config.type !== "select" || !label(config.currentValue)) return [{
+      id: config.id,
+      name: config.name,
+      currentValue: String(config.currentValue).slice(0, 256) || "Unknown",
+      options: [],
+      ...optionDescription ? { description: optionDescription } : {}
+    }];
+    return [{
+      id: config.id,
+      name: config.name,
+      currentValue: config.currentValue,
+      options,
+      ...label(config.category) ? { category: config.category } : {},
+      ...optionDescription ? { description: optionDescription } : {}
+    }];
+  });
+}
+function modelOption(settings) {
+  return settings?.configOptions?.find((option) => option.category === "model");
+}
+function effortOption(settings) {
+  return settings?.configOptions?.find((option) => option.category === "thought_level");
+}
+function sessionModel(value, declared = []) {
+  if (modelOption({ configOptions: declared })) return void 0;
+  const models = object2(value), seen = /* @__PURE__ */ new Set();
+  const options = list(models.availableModels, 128).flatMap((model) => {
+    if (!label(model.modelId) || !label(model.name) || seen.has(model.modelId)) return [];
+    seen.add(model.modelId);
+    return [{ value: model.modelId, name: model.name }];
+  });
+  if (!label(models.currentModelId) || !seen.has(models.currentModelId)) return void 0;
+  let id = "acp-session-model";
+  while (declared.some((option) => option.id === id)) id += "-";
+  return { id, name: "Model", category: "model", currentValue: models.currentModelId, options };
+}
+function selectedSessionModel(settings, id, value) {
+  const option = settings?.configOptions?.find((option2) => option2.id === id);
+  if (!option || !label(value) || !option.options.some((choice) => choice.value === value)) return void 0;
+  return { configOptions: settings.configOptions.map((option2) => option2.id === id ? { ...option2, currentValue: value } : option2), model: value };
+}
+function sessionSettings(value) {
+  const response = object2(value), modes = object2(response.modes);
+  const seen = /* @__PURE__ */ new Set();
+  const config = Array.isArray(response.configOptions) ? configOptions(response.configOptions) : void 0;
+  const fallback = sessionModel(response.models, config);
+  const declared = fallback ? [...(config ?? []).slice(0, 63), fallback] : config;
+  const model = modelOption({ configOptions: declared })?.currentValue;
+  const effort = effortOption({ configOptions: declared })?.currentValue;
+  return {
+    ...declared ? { configOptions: declared, ...model ? { model } : {}, ...effort ? { effort } : {} } : {},
+    ...Array.isArray(modes.availableModes) ? { modes: list(modes.availableModes, 64).flatMap((mode) => {
+      if (!label(mode.id) || !label(mode.name) || seen.has(mode.id)) return [];
+      seen.add(mode.id);
+      return [{ id: mode.id, name: mode.name }];
+    }) } : {},
+    ...label(modes.currentModeId) && seen.has(modes.currentModeId) ? { mode: modes.currentModeId } : {}
+  };
+}
+function authentication(methods2, authenticated, required) {
+  return { state: authenticationState(methods2, { authenticated, required }), methods: methods2.map((method) => ({ id: method.id, name: method.name, available: method.type === "agent" })) };
+}
+
+// plugins/provider-acp/src/runtimeReduceSeen.ts
+var BITS = 4096;
+function bits(id) {
+  return [2166136261, 374761393].map((seed) => {
+    let hash = seed;
+    for (let index = 0; index < id.length; index++) {
+      hash ^= id.charCodeAt(index);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return hash % BITS;
+  });
+}
+function decode(filter) {
+  const bytes = new Uint8Array(BITS / 8);
+  if (filter?.length === BITS / 4) for (let index = 0; index < bytes.length; index++) bytes[index] = Number.parseInt(filter.slice(index * 2, index * 2 + 2), 16);
+  return bytes;
+}
+function evictedMayInclude(filter, id) {
+  if (filter === void 0) return false;
+  const bytes = decode(filter);
+  return bits(id).every((bit) => ((bytes[bit >> 3] ?? 0) & 1 << bit % 8) !== 0);
+}
+function recordEvicted(filter, ids) {
+  if (!ids.length) return filter;
+  const bytes = decode(filter);
+  for (const id of ids) for (const bit of bits(id)) bytes[bit >> 3] = (bytes[bit >> 3] ?? 0) | 1 << bit % 8;
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// plugins/provider-acp/src/runtimeReduce.ts
+var OFFSET_BUDGET = 16384;
+var TOOL_ROW_BUDGET = 32768;
+var MAX_SESSION_TITLE_CHARS = 64;
+function sanitizeSessionTitle(value) {
+  if (typeof value !== "string") return void 0;
+  const normalized = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized.length) return void 0;
+  let out = "", chars = 0, bytes = 0;
+  for (const character of normalized) {
+    const point = character.codePointAt(0);
+    if (point >= 55296 && point <= 57343) continue;
+    const size2 = point <= 127 ? 1 : point <= 2047 ? 2 : point <= 65535 ? 3 : 4;
+    if (chars >= MAX_SESSION_TITLE_CHARS || bytes + size2 > 256) break;
+    out += character;
+    chars++;
+    bytes += size2;
+  }
+  const trimmed = out.trim();
+  return trimmed.length ? trimmed : void 0;
+}
+function stopReasonNotice(reason) {
+  if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit" };
+  if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit" };
+  if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request" };
+  return void 0;
+}
+var json = (value) => value;
+function boundedText(value, maxBytes) {
+  if (utf8Length(value) <= maxBytes) return { value, truncated: false };
+  const suffix = "\u2026";
+  const suffixBytes = utf8Length(suffix);
+  let output = "", bytes = 0;
+  for (const character of value) {
+    const size2 = utf8Length(character);
+    if (bytes + size2 + suffixBytes > maxBytes) break;
+    output += character;
+    bytes += size2;
+  }
+  return { value: output + suffix, truncated: true };
+}
+var jsonBytes = (value) => utf8Length(JSON.stringify(value));
+function retainedToolRow(row) {
+  const retained = { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, collapsed: true };
+  for (const key of ["toolTitle", "toolName"]) if (typeof row[key] === "string") retained[key] = boundedText(row[key], 128).value;
+  if (row.toolKind) retained.toolKind = row.toolKind;
+  if (row.toolStatus) retained.toolStatus = row.toolStatus;
+  if (row.toolError !== void 0) retained.toolError = row.toolError;
+  if (row.toolInterrupted !== void 0) retained.toolInterrupted = row.toolInterrupted;
+  if (row.toolExitCode !== void 0) retained.toolExitCode = row.toolExitCode;
+  if (typeof row.toolBackgroundTaskId === "string") retained.toolBackgroundTaskId = boundedText(row.toolBackgroundTaskId, 128).value;
+  if (typeof row.toolSummary === "string") retained.toolSummary = boundedText(row.toolSummary, 128).value;
+  if (typeof row.toolDetail === "string") retained.toolDetail = boundedText(row.toolDetail, 192).value;
+  if (typeof row.toolArgs === "string") retained.toolArgs = boundedText(row.toolArgs, 192).value;
+  if (row.toolInput !== void 0 && jsonBytes(row.toolInput) <= 256) retained.toolInput = row.toolInput;
+  if (row.fileDiffs !== void 0 && jsonBytes(row.fileDiffs) <= 384) retained.fileDiffs = row.fileDiffs;
+  const locs = row.toolLocations;
+  if (locs !== void 0 && jsonBytes(locs) <= 384) retained.toolLocations = locs;
+  for (const key of ["toolInput", "toolArgs", "toolDetail", "fileDiffs", "toolLocations", "toolSummary"]) {
+    if (jsonBytes(retained) <= 1024) break;
+    delete retained[key];
+  }
+  return retained;
+}
+function boundedToolRow(row) {
+  if (typeof row.toolResult === "string") row.toolResult = boundedOutput(row.toolResult, TOOL_OUTPUT_BUDGET);
+  if (jsonBytes(withoutImages(row)) <= TOOL_ROW_BUDGET) return row;
+  const result = { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, collapsed: true };
+  let truncated = false;
+  for (const key of ["toolTitle", "toolName"]) if (typeof row[key] === "string") {
+    const bounded = boundedText(row[key], 256);
+    result[key] = bounded.value;
+    truncated || (truncated = bounded.truncated);
+  }
+  if (row.toolKind) result.toolKind = row.toolKind;
+  if (row.toolStatus) result.toolStatus = row.toolStatus;
+  if (row.toolError !== void 0) result.toolError = row.toolError;
+  if (row.toolInterrupted !== void 0) result.toolInterrupted = row.toolInterrupted;
+  if (row.toolExitCode !== void 0) result.toolExitCode = row.toolExitCode;
+  if (typeof row.toolBackgroundTaskId === "string") result.toolBackgroundTaskId = boundedText(row.toolBackgroundTaskId, 128).value;
+  if (typeof row.toolSummary === "string") {
+    const bounded = boundedText(row.toolSummary, 256);
+    result.toolSummary = bounded.value;
+    truncated || (truncated = bounded.truncated);
+  }
+  if (typeof row.toolDetail === "string") {
+    const bounded = boundedText(row.toolDetail, 768);
+    result.toolDetail = bounded.value;
+    truncated || (truncated = bounded.truncated);
+  }
+  if (row.toolResult !== void 0) result.toolResult = row.toolResult;
+  if (row.attachments) result.attachments = row.attachments;
+  if (typeof row.toolArgs === "string") {
+    const bounded = boundedText(row.toolArgs, 384);
+    result.toolArgs = bounded.value;
+    truncated || (truncated = bounded.truncated);
+  }
+  if (row.toolInput !== void 0) {
+    if (jsonBytes(row.toolInput) <= 2048) result.toolInput = row.toolInput;
+    else truncated = true;
+  }
+  if (row.fileDiffs !== void 0) {
+    if (jsonBytes(row.fileDiffs) <= 12288) result.fileDiffs = row.fileDiffs;
+    else truncated = true;
+  }
+  const locs = row.toolLocations;
+  if (locs !== void 0) {
+    if (jsonBytes(locs) <= 2048) result.toolLocations = locs;
+    else truncated = true;
+  }
+  const note = "ACP tool details were shortened to fit the display budget.";
+  if (truncated) {
+    result.toolDetail = [result.toolDetail, note].filter(Boolean).join("\n");
+  }
+  for (const key of ["toolInput", "toolArgs", "toolDetail", "toolSummary", "toolLocations", "fileDiffs"]) {
+    if (jsonBytes(withoutImages(result)) <= TOOL_ROW_BUDGET) break;
+    delete result[key];
+    if (!result.toolDetail?.includes(note)) result.toolDetail = [result.toolDetail, note].filter(Boolean).join("\n");
+  }
+  return result;
+}
+function toolPatch(row, previous) {
+  const patch = { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {} };
+  if (!previous) return { ...row };
+  for (const key of Object.keys(row)) {
+    if (["id", "seq", "type", "content", "toolId"].includes(key)) continue;
+    const value = row[key];
+    const old = previous[key];
+    if (value !== void 0 && value !== old && (old === void 0 || JSON.stringify(value) !== JSON.stringify(old)))
+      patch[key] = value;
+  }
+  return patch;
+}
+function initial(ctx, raw, cursor) {
+  const previous = object(raw);
+  if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId)
+    return {
+      epoch: ctx.epoch,
+      nonce: ctx.bindingNonce,
+      sessionId: ctx.threadId,
+      replay: cursor.replay,
+      prompt: cursor.prompt,
+      turn: cursor.prompt || 1,
+      ordinal: 0,
+      seq: 0,
+      items: /* @__PURE__ */ Object.create(null),
+      offsetById: /* @__PURE__ */ Object.create(null),
+      warnings: /* @__PURE__ */ Object.create(null),
+      controls: /* @__PURE__ */ Object.create(null),
+      evidenced: [],
+      compacted: [],
+      seenItems: [],
+      loading: cursor.loading,
+      settled: false,
+      started: false
+    };
+  const state = previous;
+  const copy = {
+    ...state,
+    items: Object.assign(/* @__PURE__ */ Object.create(null), state.items),
+    offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById),
+    warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings),
+    controls: { ...state.controls },
+    evidenced: [...state.evidenced],
+    compacted: [...state.compacted],
+    seenItems: [...state.seenItems],
+    ...state.chunk ? { chunk: { ...state.chunk } } : {},
+    ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
+  };
+  copyAccounting(state, copy);
+  if (copy.replay !== cursor.replay) {
+    copy.replay = cursor.replay;
+    copy.turn = 1;
+    copy.ordinal = 0;
+    copy.seenItems = [];
+    clearEntries(copy, "offsetById");
+    delete copy.evictedMessages;
+    delete copy.chunk;
+    delete copy.turnUsage;
+    delete copy.finalAssistant;
+    copy.settled = false;
+    copy.started = false;
+  } else if (copy.prompt !== cursor.prompt) {
+    copy.turn = Math.max(copy.turn + 1, cursor.prompt);
+    copy.ordinal = 0;
+    copy.seenItems = [];
+    clearEntries(copy, "offsetById");
+    delete copy.evictedMessages;
+    delete copy.chunk;
+    delete copy.turnUsage;
+    delete copy.finalAssistant;
+    copy.settled = false;
+    copy.started = false;
+  }
+  copy.prompt = cursor.prompt;
+  copy.loading = cursor.loading;
+  return copy;
+}
+function emit(state, events, row, patch = false) {
+  const previous = state.items[row.id];
+  row.seq = previous?.seq ?? ++state.seq;
+  if (row.type === "tool_call") row = boundedToolRow(row);
+  else if (row.type !== "image" && jsonBytes(row) > TOOL_ROW_BUDGET) {
+    row = {
+      id: row.id,
+      seq: row.seq,
+      type: row.type,
+      content: "[ACP row truncated: update exceeded the display budget]",
+      ...row.toolStatus ? { toolStatus: row.toolStatus } : {},
+      ...row.toolId ? { toolId: row.toolId } : {}
+    };
+  }
+  const retained = row.type === "tool_call" ? retainedToolRow(row) : {
+    ...previous,
+    id: row.id,
+    seq: row.seq,
+    type: row.type,
+    content: "",
+    ...row.toolId ? { toolId: row.toolId } : {},
+    ...row.toolTitle ? { toolTitle: Array.from(row.toolTitle).slice(0, 256).join("") } : {},
+    ...row.toolName ? { toolName: Array.from(row.toolName).slice(0, 256).join("") } : {},
+    ...row.toolKind ? { toolKind: row.toolKind } : {},
+    ...row.toolStatus ? { toolStatus: row.toolStatus } : {}
+  };
+  if (row.toolStatus === "running" && !previous && !admitToolIdentity(state, {
+    id: row.id,
+    seq: row.seq,
+    type: row.type,
+    content: "",
+    ...row.toolId ? { toolId: row.toolId } : {},
+    ...row.toolTitle ? { toolTitle: row.toolTitle } : {},
+    ...row.toolName ? { toolName: row.toolName } : {},
+    ...row.toolKind ? { toolKind: row.toolKind } : {},
+    toolStatus: row.toolStatus
+  })) {
+    let exhausted = { ...row, toolStatus: "interrupted", toolInterrupted: true, toolDetail: "[ACP tool tracking capacity exhausted]" };
+    exhausted = boundedToolRow(exhausted);
+    events.push({ kind: "chatItem", threadId: state.sessionId, item: exhausted });
+    return;
+  }
+  putEntry(state, "items", row.id, retained);
+  if (patch) {
+    const update = toolPatch(row, previous);
+    if (Object.keys(update).some((key) => !["id", "seq", "type", "content", "toolId"].includes(key)))
+      events.push({ kind: "chatItemPatch", threadId: state.sessionId, item: update });
+  } else events.push({ kind: "chatItem", threadId: state.sessionId, item: row });
+}
+function emitImage(state, events, image, admitImage) {
+  const id = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
+  emit(state, events, image.data.length > IMAGE_DATA_BUDGET || !admitImage(image.data.length) ? { id, seq: 0, type: "assistant", content: imageTooLarge(image.data) } : { id, seq: 0, type: "image", content: "", imageData: image.data, imageMimeType: image.mimeType });
+}
+function admitToolIdentity(state, retained) {
+  let bytes = mapBytes(state, "items") + utf8Length(JSON.stringify({ [retained.id]: retained })) - 1;
+  const submittedId = `${state.sessionId}:turn:${state.turn}:item:1`;
+  for (const [id, row] of Object.entries(state.items)) {
+    if (bytes <= 16384) break;
+    if (row.toolStatus === "running" || id === state.chunk?.id || id === submittedId) continue;
+    bytes += removeEntry(state, "items", id);
+  }
+  return bytes <= 16384;
+}
+function rememberOffset(state, base, cursor) {
+  removeEntry(state, "offsetById", base);
+  const entry = utf8Length(JSON.stringify({ [base]: cursor }));
+  if (entry > OFFSET_BUDGET) return;
+  let bytes = mapBytes(state, "offsetById") + entry;
+  const evicted = [];
+  for (const known of Object.keys(state.offsetById)) {
+    if (bytes <= OFFSET_BUDGET) break;
+    bytes += removeEntry(state, "offsetById", known);
+    evicted.push(known);
+  }
+  const filter = recordEvicted(state.evictedMessages, evicted);
+  if (filter !== void 0) state.evictedMessages = filter;
+  putEntry(state, "offsetById", base, cursor);
+}
+function rememberControl(state, kind, update) {
+  const encoded = JSON.stringify(update);
+  if (encoded.length <= 16384) putEntry(state, "controls", kind, JSON.parse(encoded));
+}
+function warnInvalidToolCallId(state, events) {
+  const key = "invalid_tool_call_id";
+  if (!Object.prototype.hasOwnProperty.call(state.warnings, key) && Object.keys(state.warnings).length >= 32) return;
+  const count2 = state.warnings[key] ?? 0;
+  putEntry(state, "warnings", key, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
+  if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: "Refused ACP tool update with invalid or oversized toolCallId" });
+}
+function warn(state, events, rawKind) {
+  const kind = rawKind.slice(0, 128);
+  if (!Object.prototype.hasOwnProperty.call(state.warnings, kind) && Object.keys(state.warnings).length >= 32) return;
+  const count2 = state.warnings[kind] ?? 0;
+  putEntry(state, "warnings", kind, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
+  if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: `Ignored unknown ACP session update: ${kind}` });
+}
+function closeChunk(ctx, state, events) {
+  const chunk = state.chunk;
+  if (chunk?.kind === "user_message_chunk" && !state.loading) {
+    const claim = ctx.claimedSends.find((claim2) => claim2.sendId === chunk.echo && claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.attachments.length === 0 && claim2.input.text.length === chunk.chars);
+    if (claim) {
+      if (!events.some((event) => event.kind === "chatItem" && event.item.id === chunk.id))
+        events.push({ kind: "chatItem", threadId: state.sessionId, item: { ...state.items[chunk.id], content: claim.input.text } });
+      state.evidenced.push(claim.sendId);
+      events.push({ kind: "sendEvidence", threadId: state.sessionId, sendId: claim.sendId, turnId: ctx.activeTurnId ?? `${state.sessionId}:turn:${state.turn}`, itemId: chunk.id });
+    }
+  }
+  delete state.chunk;
+}
+function streamTurnUsage(raw) {
+  const value = object(object(raw).turnUsage);
+  return typeof value.input_tokens === "number" && typeof value.output_tokens === "number" ? value : void 0;
+}
+function settleStream(ctx, raw, reason, apiError, nowMs) {
+  const source = object(raw);
+  if (!ctx.threadId) return { state: raw, events: [] };
+  let detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" ? { detail: "failed" } : {};
+  if (source.sessionId !== ctx.threadId || source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce)
+    return { state: raw, events: [{ kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
+  const state = source;
+  if (state.settled) return { state: raw, events: [] };
+  const next = { ...state, items: Object.assign(/* @__PURE__ */ Object.create(null), state.items), offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById), controls: { ...state.controls }, warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings), evidenced: [...state.evidenced], settled: true };
+  delete next.turnUsage;
+  copyAccounting(state, next);
+  const events = [];
+  closeChunk(ctx, next, events);
+  for (const row of Object.values(next.items)) if (row.toolStatus === "running")
+    emit(next, events, { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, toolStatus: "interrupted", toolInterrupted: true }, true);
+  const turnId = `${state.sessionId}:turn:${state.turn}`;
+  const contract = object(ctx.providerSettings).limitMessage;
+  const signal = reason === "end_turn" && typeof next.finalAssistant === "string" ? classifyLimitMessage(next.finalAssistant, contract, nowMs) : null;
+  delete next.finalAssistant;
+  if (!apiError && signal) {
+    apiError = { content: state.finalAssistant ?? "Rate limit reached", toolInput: signal };
+    detail = { detail: "failed" };
+  }
+  if (apiError) {
+    emit(next, events, {
+      id: `${turnId}:error`,
+      seq: 0,
+      type: "system",
+      systemSubtype: "api_error",
+      toolFlowId: turnId,
+      content: boundedText(apiError.content || "Provider request failed", 4096).value,
+      toolInput: apiError.toolInput
+    });
+  } else {
+    const stopNotice = stopReasonNotice(reason);
+    if (stopNotice) {
+      emit(next, events, {
+        id: `${turnId}:stop_reason`,
+        seq: 0,
+        type: "system",
+        systemSubtype: "turn_stop_reason",
+        toolFlowId: turnId,
+        toolInput: { stopReason: stopNotice.reason },
+        content: stopNotice.label
+      });
+    }
+  }
+  events.push({ kind: "turnState", threadId: ctx.threadId, turnId, state: "idle", ...detail });
+  boundState(next);
+  return { state: json(next), events };
+}
+function clientRequest(method) {
+  return [methods.requestPermission, methods.elicitation, "fs/read_text_file", "fs/write_text_file", "terminal/create", "terminal/output", "terminal/wait_for_exit", "terminal/kill", "terminal/release"].includes(method);
+}
+function startTurn(ctx, state, events) {
+  if (!state.loading && !state.settled && state.prompt > 0 && !state.started && !ctx.activeTurnId) {
+    state.started = true;
+    events.push({ kind: "turnState", threadId: state.sessionId, turnId: `${state.sessionId}:turn:${state.turn}`, state: "working" });
+  }
+}
+function submittedRow(state, events, submitted, evidenced) {
+  const id = `${state.sessionId}:turn:${state.turn}:item:1`;
+  if (!state.items[id]) {
+    state.ordinal = Math.max(state.ordinal, 1);
+    emit(state, events, { id, seq: 0, type: "user", content: submitted.input.text });
+  }
+  if (evidenced && !state.evidenced.includes(submitted.sendId)) {
+    if (!events.some((event) => event.kind === "chatItem" && event.item.id === id))
+      events.push({ kind: "chatItem", threadId: state.sessionId, item: { ...state.items[id], content: submitted.input.text } });
+    state.evidenced.push(submitted.sendId);
+    events.push({ kind: "sendEvidence", threadId: state.sessionId, sendId: submitted.sendId, turnId: `${state.sessionId}:turn:${state.turn}`, itemId: id });
+  }
+  if (submitted.input.attachments.length) {
+    for (const event of events) if (event.kind === "chatItem" && event.item.id === id)
+      event.item.attachments = [...submitted.input.attachments];
+  }
+}
+var MODE_MARKER = /^\[MODE_UPDATE\] ([A-Za-z][\w-]*)$/;
+function sessionUpdate(raw) {
+  const update = object(raw);
+  const content = object(update.content);
+  if (update.sessionUpdate !== "agent_message_chunk" || update.messageId != null || content.type !== "text" || typeof content.text !== "string") return update;
+  const marker2 = MODE_MARKER.exec(content.text);
+  return marker2 ? { sessionUpdate: "current_mode_update", currentModeId: marker2[1] } : update;
+}
+function reduceStream(ctx, raw, frames, cursor, submitted, retainSubmitted = false, admitImage = imageAdmission()) {
+  if (!ctx.threadId) return { state: raw, events: [] };
+  const state = initial(ctx, raw, cursor);
+  const events = [];
+  const ownSubmitted = submitted && ctx.claimedSends.some((claim) => claim.sendId === submitted.sendId && claim.threadId === state.sessionId) ? submitted : void 0;
+  if (retainSubmitted && ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, false);
+  let bounded = false;
+  for (const frame of frames) {
+    const params = object(frame.params);
+    if (params.sessionId !== ctx.threadId) continue;
+    try {
+      if (frame.kind === "notification" && frame.method === methods.extensionUpdate) {
+        const update2 = object(params.update);
+        if (text(update2.sessionUpdate) === "turn_completed") {
+          const context = contextUsage(ctx.threadId, update2);
+          if (context) events.push(context);
+          const tokens = usageFromPayload(update2);
+          if (tokens && !state.loading && !cursor.unattributed) state.turnUsage = tokens;
+        }
+        continue;
+      }
+      if (ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, false);
+      if (frame.kind === "request" && clientRequest(frame.method)) {
+        if (!cursor.unattributed) startTurn(ctx, state, events);
+        continue;
+      }
+      if (frame.kind !== "notification" || frame.method !== "session/update") continue;
+      const update = sessionUpdate(params.update);
+      const kind = text(update.sessionUpdate);
+      if (!kind) continue;
+      if (!cursor.unattributed) startTurn(ctx, state, events);
+      if (ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, true);
+      if (kind === "user_message_chunk" || kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+        if (state.settled && !state.loading) continue;
+        const content = object(update.content);
+        let chunkText;
+        if (content.type === "text" && typeof content.text === "string") {
+          chunkText = content.text;
+        } else if (kind === "agent_message_chunk" && content.type === "image") {
+          const image = inlineImage(content.mimeType, content.data);
+          if (image) {
+            delete state.finalAssistant;
+            closeChunk(ctx, state, events);
+            emitImage(state, events, image, admitImage);
+            if (!cursor.unattributed && !state.loading && !state.started)
+              events.push({ kind: "turnState", threadId: ctx.threadId, turnId: ctx.activeTurnId ?? `${ctx.threadId}:turn:${state.turn}`, state: "working" });
+          }
+          continue;
+        } else if (kind === "agent_message_chunk" && content.type === "resource_link") {
+          const uri = text(content.uri);
+          if (!uri) continue;
+          const filePath = fileUriToPath(uri);
+          const target = filePath ?? uri;
+          const label2 = (text(content.title) ?? text(content.name) ?? target).replace(/[\[\]]/g, "");
+          chunkText = `[${label2}](${target})`;
+        } else if (kind === "agent_message_chunk" && content.type === "resource") {
+          const resource = object(content.resource);
+          const image = inlineImage(resource.mimeType, resource.blob);
+          if (image) {
+            delete state.finalAssistant;
+            closeChunk(ctx, state, events);
+            emitImage(state, events, image, admitImage);
+            continue;
+          }
+          const uri = text(resource.uri);
+          const filePath = uri ? fileUriToPath(uri) : void 0;
+          const target = filePath ?? uri;
+          const body2 = typeof resource.text === "string" ? resource.text : void 0;
+          if (body2 && target) chunkText = `[${target}](${target})
+
+${body2}`;
+          else if (body2) chunkText = body2;
+          else if (target) chunkText = `[${target}](${target})`;
+          else continue;
+        } else if (kind === "agent_message_chunk" && content.type === "audio") {
+          chunkText = `[Audio (${text(content.mimeType) ?? "audio"})]`;
+        } else {
+          continue;
+        }
+        if (kind === "user_message_chunk" && submitted && state.evidenced.includes(submitted.sendId)) continue;
+        const messageId = text(update.messageId);
+        const explicit = messageId ? `${kind}:${messageId}` : void 0;
+        const base = explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : void 0;
+        if (!state.chunk || state.chunk.kind !== kind || base && state.chunk.id !== (state.offsetById[base]?.row ?? base)) {
+          delete state.finalAssistant;
+          closeChunk(ctx, state, events);
+          if (kind === "user_message_chunk" && state.loading && state.ordinal > 0) {
+            state.turn++;
+            state.ordinal = 0;
+            state.seenItems = [];
+            clearEntries(state, "offsetById");
+            delete state.evictedMessages;
+          }
+          state.ordinal++;
+          const key2 = explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : void 0;
+          const known = key2 ? state.offsetById[key2] : void 0;
+          const resumed = key2 !== void 0 && !known && evictedMayInclude(state.evictedMessages, key2);
+          const id = !key2 ? `${ctx.threadId}:turn:${state.turn}:item:${state.ordinal}` : known?.row ?? (resumed ? `${key2}:continued:${state.seq + 1}` : key2);
+          state.chunk = { kind, id, offset: known?.offset ?? 0, chars: known?.chars ?? 0, ...known?.echo ? { echo: known.echo } : {} };
+        }
+        const chunk = state.chunk;
+        if (kind === "agent_message_chunk" && !state.loading && !cursor.unattributed && object(ctx.providerSettings).limitMessage) {
+          const previous2 = state.finalAssistant ?? "";
+          state.finalAssistant = previous2.length + chunkText.length <= 8192 ? previous2 + chunkText : "\0";
+        }
+        if (kind === "user_message_chunk" && !state.loading) {
+          const claim = ctx.claimedSends.find((claim2) => claim2.threadId === ctx.threadId && !state.evidenced.includes(claim2.sendId) && claim2.input.attachments.length === 0 && (chunk.chars === 0 || claim2.sendId === chunk.echo) && claim2.input.text.slice(chunk.chars, chunk.chars + chunkText.length) === chunkText);
+          if (claim) chunk.echo = claim.sendId;
+          else delete chunk.echo;
+        }
+        chunk.chars += chunkText.length;
+        const type = kind === "user_message_chunk" ? "user" : kind === "agent_thought_chunk" ? "thinking" : "assistant";
+        const previous = state.items[chunk.id];
+        const row = { id: chunk.id, seq: previous?.seq ?? ++state.seq, type, content: "", ...type === "thinking" ? { collapsed: true } : {} };
+        events.push(chunk.offset ? { kind: "chatItemAppend", threadId: state.sessionId, itemId: row.id, content: chunkText, offset: chunk.offset } : { kind: "chatItem", threadId: state.sessionId, item: { ...row, content: chunkText } });
+        chunk.offset += utf8Length(chunkText);
+        putEntry(state, "items", row.id, row);
+        const key = explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : void 0;
+        if (key) rememberOffset(state, key, { offset: chunk.offset, chars: chunk.chars, ...chunk.echo ? { echo: chunk.echo } : {}, ...chunk.id !== key ? { row: chunk.id } : {} });
+        if (!cursor.unattributed && !state.loading && !state.started && kind === "agent_message_chunk") events.push({ kind: "turnState", threadId: ctx.threadId, turnId: ctx.activeTurnId ?? `${ctx.threadId}:turn:${state.turn}`, state: "working" });
+        continue;
+      }
+      if (kind === "tool_call" || kind === "tool_call_update") {
+        delete state.finalAssistant;
+        if (state.settled && !state.loading) continue;
+        closeChunk(ctx, state, events);
+        const rawId = text(update.toolCallId);
+        const id = validToolCallId(rawId);
+        if (!id) {
+          if (rawId) warnInvalidToolCallId(state, events);
+          continue;
+        }
+        const previous = state.items[id];
+        if (!state.seenItems.includes(id)) {
+          state.ordinal++;
+          state.seenItems.push(id);
+        }
+        const imageNotices = [];
+        const row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
+        if (row && (previous || kind === "tool_call")) {
+          emit(state, events, row, kind === "tool_call_update");
+          if (imageNotices.length) {
+            const noticeId = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
+            emit(state, events, { id: noticeId, seq: 0, type: "assistant", content: imageNotices.join("\n") });
+          }
+        }
+      } else if (kind === "plan") {
+        closeChunk(ctx, state, events);
+        const id = `${ctx.threadId}:plan`;
+        if (!state.seenItems.includes(id)) {
+          state.ordinal++;
+          state.seenItems.push(id);
+        }
+        emit(state, events, planRow(ctx.threadId, update, state.items[id], state.seq + 1));
+      } else if (["available_commands_update", "config_option_update", "session_info_update", "current_mode_update"].includes(kind)) {
+        rememberControl(state, kind, update);
+        if (kind === "available_commands_update" && Array.isArray(update.availableCommands))
+          events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: { commands: commands(update.availableCommands) } });
+        if (kind === "config_option_update" && Array.isArray(update.configOptions))
+          events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: sessionSettings(update) });
+        if (kind === "current_mode_update" && typeof update.currentModeId === "string")
+          events.push({ kind: "controlsConfirmed", threadId: ctx.threadId, settings: { mode: update.currentModeId } });
+        if (kind === "session_info_update") {
+          const title = sanitizeSessionTitle(update.title);
+          if (title && title !== state.lastTitle) {
+            state.lastTitle = title;
+            events.push({ kind: "sessionTitle", threadId: ctx.threadId, title });
+          }
+          const compaction = object(object(update._meta).compaction);
+          if (!Object.keys(compaction).length) continue;
+          const id = text(compaction.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
+          if (!state.compacted.includes(id)) {
+            state.compacted.push(id);
+            events.push({ kind: "contextCompacted", threadId: ctx.threadId, itemId: id });
+          }
+        }
+      } else if (kind === "usage_update" || kind === "turn_completed" || kind === "quota_update") {
+        const mapped = contextUsage(ctx.threadId, update);
+        if (mapped) events.push(mapped);
+        const tokens = usageFromPayload(update);
+        if (tokens && !state.loading && !cursor.unattributed) state.turnUsage = tokens;
+        const quotaPayload = update.quota !== void 0 ? update : object(update._meta).quota !== void 0 ? object(update._meta) : null;
+        if (quotaPayload) {
+          const parsedQuota = parseStatusLineQuota(quotaPayload, Date.now());
+          if (parsedQuota && parsedQuota.limits.length) {
+            const rateLimits = parsedQuota.limits.slice(0, 4).map((limit) => ({
+              window: limit.label.toLowerCase().replace(/\s+/g, "-"),
+              usedPercent: limit.used_percent,
+              ...limit.resets_at !== null && limit.resets_at >= 0 ? { resetsAt: limit.resets_at } : {}
+            })).filter((limit) => limit.window.length > 0 && limit.window.length <= 128);
+            if (rateLimits.length) events.push({ kind: "rateLimits", threadId: ctx.threadId, rateLimits });
+          }
+        }
+      } else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
+        const id = text(update.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
+        if (!state.compacted.includes(id)) {
+          state.compacted.push(id);
+          events.push({ kind: "contextCompacted", threadId: ctx.threadId, itemId: id });
+        }
+      } else if (kind === "agent_notice") {
+        if (typeof update.message === "string" && update.message.length)
+          events.push({ kind: "notice", threadId: ctx.threadId, message: update.message.slice(0, 4096) });
+      } else warn(state, events, kind);
+    } finally {
+      boundState(state);
+      bounded = true;
+    }
+  }
+  if (!bounded) boundState(state);
+  return { state: json(state), events };
+}
+function boundState(state) {
+  for (const key of ["evidenced", "compacted", "seenItems"]) state[key] = state[key].slice(-32);
+  let bytes = utf8Length(JSON.stringify({ ...state, items: {}, controls: {}, warnings: {}, offsetById: {} }));
+  for (const key of mapKeys) bytes += mapBytes(state, key) - 2;
+  for (const key of ["items", "controls", "warnings"]) {
+    for (const id of Object.keys(state[key])) {
+      if (bytes <= 47e3) break;
+      const value = state[key][id];
+      if (id === state.chunk?.id || key === "items" && object(value).toolStatus === "running") continue;
+      bytes += removeEntry(state, key, id);
+    }
+  }
+  for (const key of ["evidenced", "compacted", "seenItems"]) {
+    while (bytes > 47e3 && state[key].length) {
+      const count2 = state[key].length;
+      const removed = state[key].shift();
+      bytes -= utf8Length(JSON.stringify(removed)) + (count2 > 1 ? 1 : 0);
+    }
+  }
+}
+
+// plugins/provider-acp/src/runtimeReduceBudget.ts
+var omitted = (value) => value === void 0 || typeof value === "function" || typeof value === "symbol";
+var MAX_BYTES = 4 * 1024 * 1024 - 1024;
+var MAX_EVENTS = 1024;
+var MAX_STATE_BYTES = 256 * 1024;
+var CHUNK_UNITS = 32768;
+var SAFE_JSON_ASCII = /^[\x20-\x21\x23-\x5b\x5d-\x7f]*$/;
+var ASCII_ONLY2 = /^[\x00-\x7f]*$/;
+var marker = "\n[ACP row truncated: runtime reduction byte limit]";
+var utf8 = (code) => code <= 127 ? 1 : code <= 2047 ? 2 : code <= 65535 ? 3 : 4;
+var escaped = (code) => code < 32 ? code === 8 || code === 9 || code === 10 || code === 12 || code === 13 ? 2 : 6 : code === 34 || code === 92 ? 2 : code >= 55296 && code <= 57343 ? 6 : utf8(code);
+function chunkEnd(value, start, limit) {
+  let end = Math.min(start + limit, value.length);
+  if (end < value.length) {
+    const last = value.charCodeAt(end - 1), next = value.charCodeAt(end);
+    if (last >= 55296 && last <= 56319 && next >= 56320 && next <= 57343) end--;
+  }
+  return end;
+}
+function chunkBytes(value) {
+  if (SAFE_JSON_ASCII.test(value)) return { json: value.length + 2, raw: value.length };
+  if (ASCII_ONLY2.test(value)) return { json: JSON.stringify(value).length, raw: value.length };
+  return { json: utf8Length(JSON.stringify(value)), raw: utf8Length(value) };
+}
+function stringBytes(value) {
+  if (SAFE_JSON_ASCII.test(value)) return { json: value.length + 2, raw: value.length };
+  if (value.length <= CHUNK_UNITS) return chunkBytes(value);
+  let json2 = 2, raw = 0;
+  for (let pos = 0; pos < value.length; ) {
+    const end = chunkEnd(value, pos, CHUNK_UNITS);
+    const part = chunkBytes(value.slice(pos, end));
+    json2 += part.json - 2;
+    raw += part.raw;
+    pos = end;
+  }
+  return { json: json2, raw };
+}
+function size(value) {
+  if (omitted(value)) return 0;
+  if (typeof value === "string") return stringBytes(value).json;
+  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4;
+  if (value === null) return 4;
+  if (typeof value === "boolean") return value ? 4 : 5;
+  if (typeof value !== "object") return MAX_BYTES + 1;
+  if (Array.isArray(value)) return 2 + Math.max(0, value.length - 1) + value.reduce((sum, entry) => sum + (omitted(entry) ? 4 : size(entry)), 0);
+  const entries = Object.entries(value).filter(([, entry]) => !omitted(entry));
+  return 2 + Math.max(0, entries.length - 1) + entries.reduce((sum, [key, entry]) => sum + stringBytes(key).json + 1 + size(entry), 0);
+}
+function upperBound(value) {
+  if (omitted(value)) return 0;
+  if (typeof value === "string") return value.length * 6 + 2;
+  if (typeof value === "number") return 32;
+  if (value === null || typeof value === "boolean") return 5;
+  if (typeof value !== "object") return MAX_BYTES + 1;
+  let total = 2;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      total += (omitted(entry) ? 4 : upperBound(entry)) + 1;
+      if (total > MAX_BYTES) break;
+    }
+  } else {
+    for (const [key, entry] of Object.entries(value)) {
+      if (omitted(entry)) continue;
+      total += key.length * 6 + 4 + upperBound(entry);
+      if (total > MAX_BYTES) break;
+    }
+  }
+  return total;
+}
+function body(event) {
+  if (event.kind === "chatItemAppend") return { id: event.itemId, content: event.content };
+  if (event.kind === "chatItem" && ["user", "assistant", "thinking"].includes(event.item.type)) return event.item;
+}
+function replace(event, content) {
+  return event.kind === "chatItem" ? { ...event, item: { ...event.item, content } } : { ...event, content };
+}
+function prefix(value, budget, safeAscii = false) {
+  if (budget <= 0 || !value.length) return { value: "", cost: 0, raw: 0 };
+  if (safeAscii || SAFE_JSON_ASCII.test(value)) {
+    const take = Math.min(value.length, budget);
+    return { value: value.slice(0, take), cost: take, raw: take };
+  }
+  let pos = 0, cost = 0, raw = 0;
+  while (pos < value.length && budget > 0) {
+    const end = chunkEnd(value, pos, CHUNK_UNITS);
+    const slice = value.slice(pos, end);
+    const part = chunkBytes(slice);
+    const partCost = part.json - 2;
+    if (partCost <= budget) {
+      pos = end;
+      cost += partCost;
+      raw += part.raw;
+      budget -= partCost;
+      continue;
+    }
+    let index = 0;
+    while (index < slice.length) {
+      const code = slice.codePointAt(index), next = escaped(code);
+      if (next > budget) break;
+      budget -= next;
+      cost += next;
+      raw += utf8(code);
+      index += code > 65535 ? 2 : 1;
+    }
+    pos += index;
+    break;
+  }
+  return { value: value.slice(0, pos), cost, raw };
+}
+function shift(state, events, index, id, removed) {
+  forgetAccounting(state);
+  let delta = 0;
+  for (let next = index + 1; next < events.length; next++) {
+    const event = events[next];
+    if (event.kind === "chatItemAppend" && event.itemId === id) {
+      delta += String(event.offset - removed).length - String(event.offset).length;
+      events[next] = { ...event, offset: event.offset - removed };
+    }
+  }
+  const cursor = state;
+  if (cursor.chunk?.id === id) {
+    const before = size(cursor.chunk);
+    cursor.chunk = { ...cursor.chunk, offset: cursor.chunk.offset - removed };
+    delete cursor.chunk.echo;
+    delta += size(cursor.chunk) - before;
+  }
+  const key = Object.keys(cursor.offsetById ?? {}).find((key2) => (cursor.offsetById[key2].row ?? key2) === id);
+  const previous = key === void 0 ? void 0 : cursor.offsetById[key];
+  if (key !== void 0 && previous) {
+    cursor.offsetById[key] = { ...previous, offset: previous.offset - removed };
+    delete cursor.offsetById[key].echo;
+    delta += size(cursor.offsetById[key]) - size(previous);
+  }
+  return delta;
+}
+function fitTextReduction(state, source) {
+  if (source.length <= MAX_EVENTS && upperBound(source) + MAX_STATE_BYTES + 32 <= MAX_BYTES) return { state, events: source };
+  const events = [...source];
+  const bounded = { state, events };
+  if (events.length > MAX_EVENTS) {
+    let thread;
+    for (let index = events.length - 1; index >= 0 && events.length >= MAX_EVENTS; index--) {
+      const text2 = body(events[index]);
+      if (!text2) continue;
+      const event = events[index];
+      if ("threadId" in event) thread = event.threadId;
+      shift(state, events, index, text2.id, stringBytes(text2.content).raw);
+      events.splice(index, 1);
+    }
+    if (thread) events.push({ kind: "notice", threadId: thread, message: "ACP text omitted: runtime reduction event limit" });
+  }
+  let measured = size({ state, events: [] }) + Math.max(0, events.length - 1);
+  const candidates = events.flatMap((event, index) => {
+    const text2 = body(event);
+    if (!text2) {
+      measured += size(event);
+      return [];
+    }
+    const { json: cost, raw } = stringBytes(text2.content);
+    measured += size(replace(event, "")) - 2 + cost;
+    return [{ index, text: text2, cost, raw }];
+  });
+  let excess = measured - MAX_BYTES;
+  if (excess <= 0) return bounded;
+  const markerBytes = stringBytes(marker);
+  candidates.sort((a, b) => b.cost - a.cost || a.index - b.index);
+  for (const { index, text: text2, cost, raw } of candidates) {
+    if (excess <= 0) break;
+    if (cost <= markerBytes.json) continue;
+    const kept = prefix(
+      text2.content,
+      Math.max(0, cost - 2 - excess - (markerBytes.json - 2) - 64),
+      cost === text2.content.length + 2 && raw === text2.content.length
+    );
+    events[index] = replace(events[index], kept.value + marker);
+    excess -= cost - (kept.cost + markerBytes.json);
+    excess += shift(state, events, index, text2.id, raw - kept.raw - markerBytes.raw);
+  }
+  return bounded;
+}
+
+// plugins/provider-acp/src/runtimePrompts.ts
+var kinds = /* @__PURE__ */ new Set(["allow_once", "allow_always", "reject_once", "reject_always"]);
+var kindLabels = { allow_once: "Allow once", allow_always: "Always allow", reject_once: "Reject", reject_always: "Always reject" };
+var actions = { read: "read", search: "read", edit: "write", delete: "write", move: "write", execute: "command" };
+var object3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function fail(message) {
+  throw { code: "provider_refused", message };
+}
+function readable(value, limit = 384) {
+  if (typeof value !== "string") return "";
+  const text2 = value.slice(0, limit + 1).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+  if (value.length <= limit) return text2;
+  let end = Math.min(text2.length, limit - 1);
+  if (/[\uD800-\uDBFF]/.test(text2[end - 1])) end--;
+  return `${text2.slice(0, end)}\u2026`;
+}
+function lineCount(value) {
+  if (typeof value !== "string" || !value.length) return 0;
+  let count2 = value.endsWith("\n") ? 0 : 1;
+  for (let i = 0; i < value.length; i++) if (value[i] === "\n") count2++;
+  return count2;
+}
+function preview(value, prefix2 = "") {
+  const text2 = readable(value);
+  if (!text2) return [];
+  const lines2 = text2.split("\n", 4);
+  if (lines2[lines2.length - 1] === "") lines2.pop();
+  return lines2.slice(0, 3).map((line) => `${prefix2}${line}`).concat(lines2.length > 3 ? ["\u2026"] : []);
+}
+function displayPath(path) {
+  if (path.startsWith("\\\\?\\UNC\\")) return "\\\\" + path.slice(8);
+  return path.replace(/^(?:\\\\\?\\|\/\/\?\/)(?=[a-z]:[\\/])/i, "").replace(/[\x00-\x1f\x7f]/g, "\uFFFD");
+}
+function writeHeader(tool) {
+  if (tool.kind !== "edit" || !Array.isArray(tool.content)) return "";
+  const diffs = tool.content.map(object3).filter((entry) => entry.type === "diff");
+  const path = diffs[0]?.path;
+  if (diffs.length !== 1 || typeof path !== "string" || !path.length || path.length > 4096) return "";
+  return `Writes ${displayPath(path)} (+${lineCount(diffs[0].newText)}/-${lineCount(diffs[0].oldText)} lines)
+`;
+}
+function permissionQuestion(tool) {
+  const title = readable(tool.title, 256).trim() || "Tool permission requested";
+  const kind = readable(tool.kind, 64).trim();
+  const lines2 = [kind && kind !== "other" ? `${title}
+Kind: ${kind}` : title];
+  const paths = /* @__PURE__ */ new Set();
+  const addPath = (value) => {
+    const path = readable(value, 512);
+    if (path && !paths.has(path) && paths.size < 4) {
+      paths.add(path);
+      lines2.push(`Path: ${path}`);
+    }
+  };
+  if (Array.isArray(tool.locations)) for (const location of tool.locations.slice(0, 4)) addPath(object3(location).path);
+  const input = object3(tool.rawInput);
+  addPath(input.path);
+  const command = readable(input.command || input.commandLine || input.cmd, 768);
+  if (command) lines2.push(`Command: ${command}`);
+  if (Array.isArray(tool.content)) for (const entry of tool.content.slice(0, 4)) {
+    const content = object3(entry);
+    if (content.type === "diff") {
+      addPath(content.path);
+      lines2.push(`Diff: ${readable(content.path, 512) || "file"} (+${lineCount(content.newText)} added, -${lineCount(content.oldText)} removed lines)`);
+      lines2.push(...preview(content.oldText, "- "), ...preview(content.newText, "+ "));
+    } else if (content.type === "content") {
+      const block = object3(content.content);
+      if (block.type === "text") lines2.push(...preview(block.text));
+    }
+  }
+  lines2.push("Allow this tool call?");
+  const header = writeHeader(tool);
+  const budget = Math.max(0, 2048 - header.length);
+  return header + (budget ? readable(lines2.join("\n"), budget) : "");
+}
+function permissionDiffs(tool) {
+  if (!Array.isArray(tool.content)) return [];
+  const diffs = [];
+  for (const entry of tool.content.slice(0, 4)) {
+    const content = object3(entry);
+    if (content.type !== "diff") continue;
+    const mapped = diff(content);
+    if (mapped && !mapped.omitted) diffs.push(mapped.value);
+  }
+  return diffs;
+}
+function parseSafeHttpUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\x00-\x1f\x7f\s]/.test(trimmed)) return void 0;
+  const match = /^(https?):\/\/([^/?#]+)([/?#].*)?$/i.exec(trimmed);
+  if (!match) return void 0;
+  const scheme = match[1].toLowerCase();
+  const authority = match[2];
+  if (authority.includes("@")) return void 0;
+  const hostMatch = /^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?$/.exec(authority);
+  if (!hostMatch) return void 0;
+  const host2 = hostMatch[1].toLowerCase();
+  if (hostMatch[2]) {
+    const port = Number(hostMatch[2]);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return void 0;
+  }
+  const loopback = host2 === "localhost" || host2 === "127.0.0.1" || host2 === "[::1]";
+  if (scheme === "http" && !loopback) return void 0;
+  return { url: trimmed, host: authority };
+}
+function decodeElicitationFields(schemaRaw) {
+  const schema = object3(schemaRaw);
+  const props = object3(schema.properties);
+  const propKeys = Object.keys(props);
+  if (propKeys.length > 32) return void 0;
+  const requiredSet = new Set(
+    Array.isArray(schema.required) ? schema.required.filter((item) => typeof item === "string" && item.length > 0) : []
+  );
+  const fields2 = [];
+  for (const name of propKeys) {
+    if (!name || name.length > 128) continue;
+    const spec = object3(props[name]);
+    const type = spec.type;
+    if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean") return void 0;
+    const field = { name, type, ...requiredSet.has(name) ? { required: true } : {} };
+    if (typeof spec.title === "string" && spec.title.trim()) field.title = readable(spec.title, 128).trim();
+    if (typeof spec.description === "string" && spec.description.trim()) field.description = readable(spec.description, 256).trim();
+    if (type === "string") {
+      if (Array.isArray(spec.enum) && spec.enum.length > 0 && spec.enum.length <= 64 && spec.enum.every((item) => typeof item === "string")) {
+        field.enum = spec.enum;
+        if (Array.isArray(spec.enumNames) && spec.enumNames.length === spec.enum.length && spec.enumNames.every((item) => typeof item === "string"))
+          field.enumNames = spec.enumNames.map((item) => readable(item, 128));
+      }
+      if (typeof spec.format === "string" && ["email", "uri", "date", "date-time", "password"].includes(spec.format)) field.format = spec.format;
+      if (typeof spec.minLength === "number" && Number.isSafeInteger(spec.minLength) && spec.minLength >= 0) field.minLength = spec.minLength;
+      if (typeof spec.maxLength === "number" && Number.isSafeInteger(spec.maxLength) && spec.maxLength >= 0) field.maxLength = spec.maxLength;
+      if (typeof spec.default === "string") field.default = readable(spec.default, 512);
+    } else if (type === "number" || type === "integer") {
+      if (typeof spec.minimum === "number" && Number.isFinite(spec.minimum)) field.minimum = spec.minimum;
+      if (typeof spec.maximum === "number" && Number.isFinite(spec.maximum)) field.maximum = spec.maximum;
+      if (typeof spec.default === "number" && Number.isFinite(spec.default)) field.default = spec.default;
+    } else if (typeof spec.default === "boolean") {
+      field.default = spec.default;
+    }
+    fields2.push(field);
+  }
+  return { fields: fields2, required: fields2.filter((field) => field.required).map((field) => field.name) };
+}
+function elicitationPrompt(data) {
+  const mode = data.mode === "url" ? "url" : data.mode === void 0 || data.mode === "form" ? "form" : void 0;
+  if (!mode) return void 0;
+  const message = readable(data.message, 1024).trim();
+  if (mode === "url") {
+    const parsed = typeof data.url === "string" ? parseSafeHttpUrl(data.url) : void 0;
+    if (!parsed) return void 0;
+    const question2 = message || `Open ${parsed.host} to sign in`;
+    const elicitation2 = { mode: "url", message: question2, url: parsed.url, host: parsed.host };
+    return {
+      prompt: {
+        question: question2,
+        options: [{ label: "Open sign-in", value: "accept" }, { label: "Decline", value: "decline" }],
+        elicitation: elicitation2
+      },
+      elicitation: elicitation2
+    };
+  }
+  const decoded = decodeElicitationFields(data.requestedSchema);
+  if (!decoded) return void 0;
+  const question = message || "Input requested";
+  const elicitation = { mode: "form", message: question, fields: decoded.fields, required: decoded.required };
+  return {
+    prompt: {
+      question,
+      options: [],
+      elicitation
+    },
+    elicitation
+  };
+}
+function validateElicitationContent(fields2, raw) {
+  const output = {};
+  for (const field of fields2) {
+    const has = Object.prototype.hasOwnProperty.call(raw, field.name) && raw[field.name] !== void 0 && raw[field.name] !== null;
+    if (!has) {
+      if (field.required) fail(`Missing required field: ${field.title ?? field.name}`);
+      continue;
+    }
+    const val = raw[field.name];
+    if (field.type === "string") {
+      if (typeof val !== "string") fail(`Field ${field.name} must be text`);
+      if (field.required && !val.trim()) fail(`Field ${field.title ?? field.name} cannot be empty`);
+      if (field.minLength !== void 0 && val.length < field.minLength) fail(`Field ${field.name} is shorter than ${field.minLength}`);
+      if (field.maxLength !== void 0 && val.length > field.maxLength) fail(`Field ${field.name} exceeds ${field.maxLength} characters`);
+      if (field.enum && !field.enum.includes(val)) fail(`Field ${field.name} must match an allowed option`);
+      output[field.name] = val;
+    } else if (field.type === "number" || field.type === "integer") {
+      if (typeof val !== "number" || !Number.isFinite(val)) fail(`Field ${field.name} must be a number`);
+      if (field.type === "integer" && !Number.isSafeInteger(val)) fail(`Field ${field.name} must be a whole number`);
+      if (field.minimum !== void 0 && val < field.minimum) fail(`Field ${field.name} must be at least ${field.minimum}`);
+      if (field.maximum !== void 0 && val > field.maximum) fail(`Field ${field.name} must be at most ${field.maximum}`);
+      output[field.name] = val;
+    } else {
+      if (typeof val !== "boolean") fail(`Field ${field.name} must be true or false`);
+      output[field.name] = val;
+    }
+  }
+  return output;
+}
+function runtimePrompt(ctx, method, params) {
+  const data = object3(params);
+  if (!ctx.threadId || data.sessionId !== ctx.threadId) return void 0;
+  if (method === methods.elicitation) return elicitationPrompt(data);
+  if (method !== methods.requestPermission) return void 0;
+  const tool = object3(data.toolCall);
+  if (typeof tool.toolCallId !== "string" || !tool.toolCallId || !Array.isArray(data.options) || !data.options.length || data.options.length > 16) return void 0;
+  const seen = /* @__PURE__ */ new Set();
+  const options = data.options.map(object3);
+  if (options.some((option) => {
+    if (typeof option.optionId !== "string" || !option.optionId || option.optionId.length > 4096 || seen.has(option.optionId) || typeof option.name !== "string" || option.name.length > 4096 || typeof option.kind !== "string" || !kinds.has(option.kind)) return true;
+    seen.add(option.optionId);
+    return false;
+  })) return void 0;
+  const question = permissionQuestion(tool);
+  const fileDiffs = permissionDiffs(tool);
+  const prompt = {
+    question,
+    options: options.map((option) => ({ label: readable(option.name, 128).trim() || kindLabels[option.kind], value: String(option.optionId) })),
+    ...fileDiffs.length ? { file_diffs: fileDiffs } : {}
+  };
+  return {
+    prompt,
+    permission: { action: actions[String(tool.kind)] ?? "other", options: options.map((option) => ({ value: String(option.optionId), decision: option.kind })) },
+    ...fileDiffs.length ? { fileDiffs } : {}
+  };
+}
+function runtimeAnswer(ctx, method, params, _id, answer) {
+  const request2 = runtimePrompt(ctx, method, params);
+  if (!request2) fail(method === methods.elicitation ? "Elicitation request does not belong to this session" : "Permission request does not belong to this session");
+  if (method === methods.elicitation) {
+    if (answer.kind === "cancel") return { action: "cancel" };
+    const data = object3(params);
+    if (data.mode === "url") {
+      if (answer.kind !== "choice" || answer.values.length !== 1 || !["accept", "decline"].includes(answer.values[0]))
+        fail("URL elicitation requires accept or decline");
+      return { action: answer.values[0] };
+    }
+    if (answer.kind !== "text") fail("Form elicitation requires a structured response");
+    let parsed;
+    try {
+      parsed = object3(JSON.parse(answer.text));
+    } catch {
+      fail("Form elicitation response must be valid JSON");
+    }
+    const action = parsed.action;
+    if (action === "decline" || action === "cancel") return { action };
+    if (action !== "accept") fail("Form elicitation action must be accept, decline, or cancel");
+    const decoded = decodeElicitationFields(data.requestedSchema);
+    if (!decoded) fail("Elicitation schema is invalid");
+    return { action: "accept", content: validateElicitationContent(decoded.fields, object3(parsed.content)) };
+  }
+  const prompt = request2.prompt;
+  if (answer.kind === "cancel") return { outcome: { outcome: "cancelled" } };
+  if (answer.kind !== "choice" || answer.values.length !== 1 || !prompt.options.some((option) => option.value === answer.values[0]))
+    fail("Permission requires one declared optionId");
+  return { outcome: { outcome: "selected", optionId: answer.values[0] } };
+}
+
+// plugins/provider-acp/src/launchSelection.ts
+function launchSelection(requested, reported, attempted) {
+  for (const [category, value, title] of [["model", requested.model, "model"], ["thought_level", requested.effort, "reasoning effort"]]) {
+    if (!value) continue;
+    const option = reported?.configOptions?.find((option2) => option2.category === category);
+    const offered = option?.options.map((choice) => choice.value).join(", ") || "none";
+    const choices = Array.from(offered).slice(0, 2e3).join("");
+    if (!option || !option.options.some((choice) => choice.value === value))
+      return { kind: "refused", message: `Requested ${title} '${value}' is not offered; offered values: ${choices}` };
+    if (option.currentValue === value) continue;
+    if (attempted.includes(category))
+      return { kind: "refused", message: `Agent did not confirm requested ${title} '${value}'; offered values: ${choices}` };
+    return { kind: "set", category, id: option.id, value };
+  }
+  return { kind: "complete" };
+}
 
 // plugins/provider-acp/src/runtime.ts
 var epochs = /* @__PURE__ */ new Map();
@@ -2754,17 +2771,29 @@ function runtimePlan(ctx, op) {
       for (const attachment of op.input.attachments) {
         if (attachment.path) seenPaths.add(attachment.path);
         if (attachment.mimeType.startsWith("image/")) {
-          if (promptCaps.image !== true)
+          if (promptCaps.image === true && attachment.data) {
+            blocks.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType });
+          } else if (attachment.path || attachment.url) {
+            const uri = attachment.url || pathToFileUri(attachment.path);
+            const name = attachment.path ? attachmentFileName(attachment.path) : attachment.id;
+            blocks.push({ type: "resource_link", uri, name, mimeType: attachment.mimeType });
+          } else if (promptCaps.image !== true) {
             return refusePlan("This ACP agent did not declare image support. Remove image attachments before sending.");
-          if (!attachment.data)
+          } else {
             return refusePlan("Image attachment bytes are unavailable. The message was not sent.");
-          blocks.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType });
+          }
         } else if (attachment.mimeType.startsWith("audio/")) {
-          if (promptCaps.audio !== true)
+          if (promptCaps.audio === true && attachment.data) {
+            blocks.push({ type: "audio", data: attachment.data, mimeType: attachment.mimeType });
+          } else if (attachment.path || attachment.url) {
+            const uri = attachment.url || pathToFileUri(attachment.path);
+            const name = attachment.path ? attachmentFileName(attachment.path) : attachment.id;
+            blocks.push({ type: "resource_link", uri, name, mimeType: attachment.mimeType });
+          } else if (promptCaps.audio !== true) {
             return refusePlan("This ACP agent did not declare audio support. Remove audio attachments before sending.");
-          if (!attachment.data)
+          } else {
             return refusePlan("Audio attachment bytes are unavailable. The message was not sent.");
-          blocks.push({ type: "audio", data: attachment.data, mimeType: attachment.mimeType });
+          }
         } else if (attachment.data && promptCaps.embeddedContext === true) {
           const uri = attachment.url || (attachment.path ? pathToFileUri(attachment.path) : `urn:domios:attachment:${encodeURIComponent(attachment.id)}`);
           blocks.push({ type: "resource", resource: { uri, mimeType: attachment.mimeType, blob: attachment.data } });
