@@ -133,9 +133,31 @@ pub fn handle(mut client: SocketClient, json: bool, action: CanvasAction, args: 
             } else {
                 1
             };
+            let error = prepare_canvas_error(json, error);
             crate::cmd::print::fail_with(exit_code, &error);
         }
     }
+}
+
+fn prepare_canvas_error(json: bool, mut error: CliError) -> CliError {
+    if !json {
+        let ids = error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("item_ids"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .collect::<Vec<_>>();
+        if !ids.is_empty() {
+            error
+                .message
+                .push_str(&format!(" (items: {})", ids.join(", ")));
+        }
+    }
+    error
 }
 
 trait CliErrorExt {
