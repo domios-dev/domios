@@ -23,6 +23,24 @@ fn abs(rel: &str) -> PathBuf {
 }
 
 #[test]
+fn staged_root_cutover_refuses_an_intervening_app_admission() {
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let svc = &fixture.service;
+    let epoch = svc.with_app_root_write(|write| write.epoch()).unwrap();
+    svc.with_app_root_read(|| ()).unwrap();
+    let mut switched = false;
+    let result = super::with_valid_root_cutover(svc, &epoch, || {
+        switched = true;
+        Ok(())
+    });
+    assert!(matches!(
+        result,
+        Err(AppsRootMoveError::VerificationFailed(_))
+    ));
+    assert!(!switched);
+}
+
+#[test]
 fn parse_and_validate_target_path_accepts_absolute_tilde_and_default() {
     let home = abs("home/owner");
     let default_root = abs("home/owner/.domios");

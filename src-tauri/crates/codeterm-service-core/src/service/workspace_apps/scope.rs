@@ -38,6 +38,130 @@ pub(crate) fn validate_inventory_team(team_id: Option<&str>) -> Result<(), Strin
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct AppTeamIdentity {
+    id: String,
+    workspace_id: String,
+    created_at: u64,
+}
+
+pub(super) fn app_team_ids(
+    svc: &ServiceContext,
+    saved: Option<&SavedWorkspaceApp>,
+    extra_scope: &AppScope,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    let mux = svc.mux.read();
+    let mut ids = Vec::new();
+    let mut scopes = vec![extra_scope];
+    if let Some(saved) = saved {
+        scopes.push(&saved.scope);
+        scopes.extend(saved.installed_scopes.iter());
+        if let Some(id) = saved.bundled_by_team.as_ref() {
+            ids.push(id.clone());
+        }
+    }
+    for scope in scopes {
+        validate_inventory_scope(scope).map_err(WorkspaceAppError::Internal)?;
+        match scope {
+            AppScope::Team { team_id } => ids.push(team_id.clone()),
+            AppScope::Tab { tab_id } => {
+                let tab = mux.get_tab(tab_id).ok_or_else(|| {
+                    WorkspaceAppError::NotFound(format!("App scope tab '{tab_id}' not found"))
+                })?;
+                if let Some(team_id) = &tab.team_id {
+                    ids.push(team_id.clone());
+                }
+            }
+            AppScope::General => {}
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+pub(super) fn capture_app_team_identities(
+    svc: &ServiceContext,
+    team_ids: &[String],
+) -> Result<Vec<AppTeamIdentity>, WorkspaceAppError> {
+    let mux = svc.mux.read();
+    let mut ids = team_ids.to_vec();
+    ids.sort();
+    ids.dedup();
+    ids.into_iter()
+        .map(|id| {
+            if id.is_empty() || id.trim() != id {
+                return Err(WorkspaceAppError::BadRequest("Invalid Team id".into()));
+            }
+            let team = mux
+                .get_team(&id)
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("Team '{id}' not found")))?;
+            Ok(AppTeamIdentity {
+                id,
+                workspace_id: team.workspace_id.clone(),
+                created_at: team.created_at,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn with_app_lifecycle_commit<T>(
+    svc: &ServiceContext,
+    identities: &[AppTeamIdentity],
+    caller_tab_id: Option<&str>,
+    target_scope: Option<&AppScope>,
+    operation: impl FnOnce() -> Result<T, WorkspaceAppError>,
+) -> Result<T, WorkspaceAppError> {
+    let commit = || {
+        {
+            let mux = svc.mux.read();
+            for identity in identities {
+                let team = mux.get_team(&identity.id).ok_or_else(|| {
+                    WorkspaceAppError::NotFound(format!("Team '{}' not found", identity.id))
+                })?;
+                if team.workspace_id != identity.workspace_id
+                    || team.created_at != identity.created_at
+                {
+                    return Err(WorkspaceAppError::Forbidden("Team identity changed".into()));
+                }
+            }
+            if let Some(scope) = target_scope {
+                let resolved =
+                    validate_and_resolve_scope(&mux, caller_tab_id, scope.clone(), true)?;
+                if &resolved != scope {
+                    return Err(WorkspaceAppError::Forbidden("App scope changed".into()));
+                }
+                let team_id = match scope {
+                    AppScope::Team { team_id } => Some(team_id.as_str()),
+                    AppScope::Tab { tab_id } => {
+                        mux.get_tab(tab_id).and_then(|tab| tab.team_id.as_deref())
+                    }
+                    AppScope::General => None,
+                };
+                if team_id.is_some_and(|id| !identities.iter().any(|identity| identity.id == id)) {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "App Team admission changed".into(),
+                    ));
+                }
+            }
+        }
+        operation()
+    };
+    svc.with_app_root_read(|| {
+        if identities.is_empty() {
+            commit()
+        } else {
+            let ids: Vec<&str> = identities
+                .iter()
+                .map(|identity| identity.id.as_str())
+                .collect();
+            svc.with_team_lifecycle_admission(&ids, commit)
+                .map_err(WorkspaceAppError::Internal)?
+        }
+    })
+    .map_err(WorkspaceAppError::Internal)?
+}
+
 pub fn is_general_tab(mux: &MultiplexerState, tab_id: &str) -> bool {
     let Some(tab) = mux.get_tab(tab_id) else {
         return false;

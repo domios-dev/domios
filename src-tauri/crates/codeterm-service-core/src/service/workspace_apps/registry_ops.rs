@@ -46,6 +46,45 @@ pub(super) struct OpenSaveUpgradeParams {
     pub(super) backend_fallback_dir: Option<PathBuf>,
 }
 
+fn commit_saved_scope_change(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    slug: &str,
+    resolved_scope: &super::types::AppScope,
+    update: impl FnOnce(&mut SavedWorkspaceApp) -> Result<(), WorkspaceAppError>,
+) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+    let paths = AppsPaths::from_service(svc);
+    let (dir, original) = store::load_saved_app_with_dir(paths.root(), slug, None)?;
+    let team_ids = scope::app_team_ids(svc, Some(&original), resolved_scope)?;
+    let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+    scope::with_app_lifecycle_commit(
+        svc,
+        &identities,
+        caller_tab_id,
+        Some(resolved_scope),
+        || {
+            let current_paths = AppsPaths::from_service(svc);
+            if !super::paths::paths_equal(current_paths.root(), paths.root()) {
+                return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+            }
+            let (current_dir, mut saved) =
+                store::load_saved_app_with_dir(current_paths.root(), slug, None)?;
+            if !super::paths::paths_equal(&current_dir, &dir) || saved != original {
+                return Err(WorkspaceAppError::Forbidden("Saved app changed".into()));
+            }
+            if scope::app_team_ids(svc, Some(&saved), resolved_scope)? != team_ids {
+                return Err(WorkspaceAppError::Forbidden(
+                    "App Team admission changed".into(),
+                ));
+            }
+            update(&mut saved)?;
+            saved.updated_at = now_epoch_ms();
+            store::write_manifest(&current_dir, &saved)?;
+            Ok(saved)
+        },
+    )
+}
+
 impl WorkspaceAppsRegistry {
     fn serve_url_for_source(
         &self,
@@ -818,16 +857,16 @@ impl WorkspaceAppsRegistry {
         )? {
             return Ok(saved);
         }
-        let (dir, mut saved) =
-            store::load_saved_app_with_dir(AppsPaths::from_service(svc).root(), &req.slug, None)?;
-        if !saved.installed_scopes.contains(&saved.scope) {
-            saved.installed_scopes.push(saved.scope.clone());
-        }
-        if !saved.installed_scopes.contains(&resolved_scope) {
-            saved.installed_scopes.push(resolved_scope);
-        }
-        saved.updated_at = now_epoch_ms();
-        store::write_manifest(&dir, &saved)?;
+        let saved =
+            commit_saved_scope_change(svc, caller_tab_id, &req.slug, &resolved_scope, |saved| {
+                if !saved.installed_scopes.contains(&saved.scope) {
+                    saved.installed_scopes.push(saved.scope.clone());
+                }
+                if !saved.installed_scopes.contains(&resolved_scope) {
+                    saved.installed_scopes.push(resolved_scope.clone());
+                }
+                Ok(())
+            })?;
         emit_apps_changed(svc, &saved.workspace_id);
         Ok(saved)
     }
@@ -852,18 +891,18 @@ impl WorkspaceAppsRegistry {
             return Ok(saved);
         }
         core_apps::forbid_protected_mutation(svc, &req.slug, "uninstall")?;
-        let (dir, mut saved) =
-            store::load_saved_app_with_dir(AppsPaths::from_service(svc).root(), &req.slug, None)?;
-        if scope::is_bundled_scope(&saved, &resolved_scope) {
-            let team_ref = saved.bundled_by_team.clone().unwrap_or_default();
-            return Err(WorkspaceAppError::AppBundledWithTeam {
-                bundled_by_team: team_ref,
-                message: "Cannot uninstall an app from the team it is bundled with".into(),
-            });
-        }
-        saved.installed_scopes.retain(|s| s != &resolved_scope);
-        saved.updated_at = now_epoch_ms();
-        store::write_manifest(&dir, &saved)?;
+        let saved =
+            commit_saved_scope_change(svc, caller_tab_id, &req.slug, &resolved_scope, |saved| {
+                if scope::is_bundled_scope(saved, &resolved_scope) {
+                    let team_ref = saved.bundled_by_team.clone().unwrap_or_default();
+                    return Err(WorkspaceAppError::AppBundledWithTeam {
+                        bundled_by_team: team_ref,
+                        message: "Cannot uninstall an app from the team it is bundled with".into(),
+                    });
+                }
+                saved.installed_scopes.retain(|s| s != &resolved_scope);
+                Ok(())
+            })?;
         emit_apps_changed(svc, &saved.workspace_id);
         Ok(saved)
     }
