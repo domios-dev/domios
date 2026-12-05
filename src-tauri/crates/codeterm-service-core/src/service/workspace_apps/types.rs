@@ -207,6 +207,8 @@ pub struct SavedWorkspaceApp {
     pub bundled_by_plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled_by_plugin_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_version: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub core: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

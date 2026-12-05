@@ -125,6 +125,7 @@ pub struct PluginBundledAppDescriptor {
     pub audience: Option<CoreAppAudience>,
     pub revision: u64,
     pub content_revision: u64,
+    pub official_channel: bool,
 }
 
 fn is_windows_reserved_name(name: &str) -> bool {
@@ -555,6 +556,7 @@ pub(super) fn resolve_manifest_apps(
             audience: app.audience,
             revision: app.revision,
             content_revision,
+            official_channel: false,
         });
     }
     Ok(resolved)

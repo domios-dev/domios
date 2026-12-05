@@ -345,6 +345,7 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
             audience: None,
             revision: 1,
             content_revision: 1,
+            official_channel: false,
         };
         fixture
             .service
@@ -699,4 +700,85 @@ fn saved_fork_provenance_survives_open_and_restore() {
         .unwrap();
     assert_eq!(restored.forked_from.as_ref().unwrap().slug, "canvas");
     restored_storage.shutdown().wait(DEADLINE).unwrap();
+}
+#[test]
+fn channel_core_app_restores_to_core_when_plugin_is_absent() {
+    use crate::service::workspace_apps::core_apps;
+    use include_dir::{Dir, DirEntry, File};
+    static ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "board/domios-app.json",
+            br#"{"title":"Board","description":"Board","icon":"layout","revision":1}"#,
+        )),
+        DirEntry::File(File::new("board/index.html", b"board")),
+    ];
+    static ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("board", ENTRIES))]);
+    static HASHES: &[(&str, &str)] = &[("board", "hash")];
+    let _bundle = core_apps::install_for_test(HASHES, &ROOT);
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let storage_root = tmp.path().join("storage");
+    let app_dir = tmp.path().join("plugin");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(app_dir.join("index.html"), "updated").unwrap();
+    let (mux, _, _, _) = mux_with_tab_and_team(None);
+    let restored_mux = rebuild_mux_from_snapshot(&mux);
+    let (fixture, storage) = open_fixture_with_storage(mux, &data, &storage_root);
+    let desc = PluginBundledAppDescriptor {
+        plugin_id: "board-channel".into(),
+        plugin_display_name: "Board".into(),
+        plugin_version: "1.1.0".into(),
+        slug: "board".into(),
+        title: "Board".into(),
+        description: "Board".into(),
+        icon: "layout".into(),
+        dir: app_dir,
+        entry: "index.html".into(),
+        open_handles: vec![],
+        opens: vec![],
+        backend: None,
+        when: vec![],
+        cli: None,
+        skill: None,
+        embeds: vec![],
+        audience: None,
+        revision: 2,
+        content_revision: 10,
+        official_channel: true,
+    };
+    fixture
+        .service
+        .ext::<BundledAppRegistryHandle>()
+        .register("board-channel", Arc::new(vec![desc]));
+    let launched = fixture
+        .service
+        .workspace_apps()
+        .launch(
+            &fixture.service,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "board".into(),
+                url: None,
+            },
+            7686,
+        )
+        .unwrap();
+    storage.desk().flush().wait(DEADLINE).unwrap();
+    storage.shutdown().wait(DEADLINE).unwrap();
+    drop(storage);
+    drop(fixture);
+    let (restored, storage) = open_fixture_with_storage(restored_mux, &data, &storage_root);
+    let apps = restored.service.workspace_apps();
+    assert_eq!(apps.restore_from_storage(&restored.service), 1);
+    let active = apps
+        .list(&restored.service, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    assert_eq!(active[0].app_id, launched.app_id);
+    assert_eq!(active[0].scope, launched.scope);
+    assert!(matches!(active[0].source, WorkspaceAppSource::Core { .. }));
+    assert!(active[0].bundled_by_plugin.is_none());
+    storage.shutdown().wait(DEADLINE).unwrap();
 }

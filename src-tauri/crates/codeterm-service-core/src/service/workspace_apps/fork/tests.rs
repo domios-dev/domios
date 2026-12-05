@@ -354,6 +354,7 @@ fn plugin_fork_reports_upstream_updated_when_the_plugin_version_moves() {
                 audience: None,
                 revision: 1,
                 content_revision: 1,
+                official_channel: false,
             }]),
         );
     };
@@ -498,4 +499,105 @@ fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
         find_bundled_or_fork(svc, "board").unwrap().1.scope,
         existing.scope
     );
+}
+#[test]
+fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, _agent, _team) = fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let app = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "board".into(),
+                url: None,
+            },
+            0,
+        )
+        .unwrap();
+    let data = AppsPaths::from_service(svc).apps_data_root().join("board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("state.json"), "keep").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "channel").unwrap();
+    let mut desc = PluginBundledAppDescriptor {
+        plugin_id: "board-channel".into(),
+        plugin_display_name: "Board channel".into(),
+        plugin_version: "1.1.0".into(),
+        slug: "board".into(),
+        title: "Updated board".into(),
+        description: "Updated board".into(),
+        icon: "layout".into(),
+        dir: dir.path().to_path_buf(),
+        entry: "index.html".into(),
+        open_handles: vec![],
+        opens: vec![],
+        backend: None,
+        when: vec![],
+        cli: None,
+        skill: None,
+        embeds: vec![],
+        audience: None,
+        revision: 3,
+        content_revision: 10,
+        official_channel: false,
+    };
+    let plugins = svc.ext::<BundledAppRegistryHandle>();
+    plugins.register("board-channel", Arc::new(vec![desc.clone()]));
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    desc.official_channel = true;
+    desc.revision = 2;
+    plugins.register("board-channel", Arc::new(vec![desc.clone()]));
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    desc.revision = 3;
+    plugins.register("board-channel", Arc::new(vec![desc.clone()]));
+    registry.reconcile_plugin_bundled_apps(svc, "board-channel", false);
+    let selected = catalog_entry(svc, "board");
+    assert_eq!(selected.id, "core:board");
+    assert_eq!(selected.channel_version.as_deref(), Some("1.1.0"));
+    assert!(matches!(selected.source, WorkspaceAppSource::Dir { .. }));
+    let active = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let switched = active
+        .iter()
+        .find(|instance| instance.app_id == app.app_id)
+        .unwrap();
+    assert_eq!(switched.scope, app.scope);
+    assert_eq!(switched.bundled_by_plugin.as_deref(), Some("board-channel"));
+    plugins.unregister("board-channel");
+    registry.reconcile_plugin_bundled_apps(svc, "board-channel", true);
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    let active = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let restored = active
+        .iter()
+        .find(|instance| instance.app_id == app.app_id)
+        .unwrap();
+    assert_eq!(restored.scope, app.scope);
+    assert!(matches!(restored.source, WorkspaceAppSource::Core { .. }));
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
+    plugins.register("board-channel", Arc::new(vec![desc]));
+    let fork = owner_fork(svc, "board");
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Dir { .. }
+    ));
+    assert_eq!(catalog_entry(svc, "board").id, fork.saved_app.id);
 }

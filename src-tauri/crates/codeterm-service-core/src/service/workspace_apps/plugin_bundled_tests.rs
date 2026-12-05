@@ -64,6 +64,7 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
         audience: Some(super::types::CoreAppAudience::All),
         revision: 2,
         content_revision: 42,
+        official_channel: false,
     };
     fixture
         .service

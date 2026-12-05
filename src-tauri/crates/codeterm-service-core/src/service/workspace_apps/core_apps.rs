@@ -164,6 +164,8 @@ struct CoreAppManifest {
     backend: Option<CoreBackendManifest>,
     #[serde(default)]
     audience: CoreAppAudience,
+    #[serde(default)]
+    version: Option<String>,
     #[serde(default = "default_core_revision")]
     revision: u64,
     #[serde(default = "default_core_protocol_version")]
@@ -201,6 +203,7 @@ pub struct CoreAppDescriptor {
     pub skill: Option<String>,
     pub backend: Option<AppBackendSpec>,
     pub audience: CoreAppAudience,
+    pub version: Option<String>,
     pub revision: u64,
     pub protocol_version: u32,
     pub content_hash: String,
@@ -309,6 +312,10 @@ fn parse_descriptor(
         skill,
         backend,
         audience: parsed.audience,
+        version: match parsed.version {
+            Some(version) => Some(semver::Version::parse(&version).ok()?.to_string()),
+            None => None,
+        },
         revision: parsed.revision.max(1),
         protocol_version: parsed.protocol_version.max(1),
         content_hash: content_hash.to_string(),
@@ -452,6 +459,7 @@ fn descriptor_to_saved_app(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: true,
         audience: Some(desc.audience),
         title: desc.title.clone(),
@@ -536,13 +544,15 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
     shipped.extend(
         plugin_apps::list_plugin_catalog(svc)
             .into_iter()
+            .filter(|(app, _)| !is_core_slug(&app.slug))
             .map(|(app, upstream)| (app, Some(upstream))),
     );
-    shipped.extend(
-        list_core_catalog(svc)
-            .into_iter()
-            .map(|(app, upstream)| (app, Some(upstream))),
-    );
+    shipped.extend(list_core_catalog(svc).into_iter().map(|(app, upstream)| {
+        match plugin_apps::find_core_channel_update(svc, &app, upstream.revision) {
+            Some((_, channel, channel_upstream)) => (channel, Some(channel_upstream)),
+            None => (app, Some(upstream)),
+        }
+    }));
     shipped.extend(
         builtin_apps::list_builtin_saved_apps(svc)
             .into_iter()

@@ -537,6 +537,7 @@ export interface StoreAppWireExtra {
   bundled_by_team_name?: string | null;
   bundled_by_plugin?: string | null;
   bundled_by_plugin_name?: string | null;
+  channel_version?: string | null;
   core?: boolean;
   audience?: CoreAppAudience | null;
   agent_type?: string | null;

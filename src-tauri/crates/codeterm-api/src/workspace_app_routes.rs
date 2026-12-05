@@ -12,10 +12,10 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, AppSourceRequest, AskWorkspaceAppRequest, BindWorkspaceAppRequest,
-        DockWorkspaceAppRequest, DropError, ForkWorkspaceAppRequest, InspectAppQuery,
-        InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest,
-        OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
+        app_server, AskWorkspaceAppRequest, BindWorkspaceAppRequest, DockWorkspaceAppRequest,
+        DropError, ForkWorkspaceAppRequest, InspectAppQuery, InstallWorkspaceAppRequest,
+        LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
+        PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
         SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
         UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateInspectFrameRequest,
         UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
@@ -26,6 +26,7 @@ use codeterm_service_core::{
 mod browser_runtime;
 mod domapp;
 pub(crate) mod root;
+mod source;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -109,7 +110,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/launch", post(launch_app))
         .route("/api/apps/open-link", post(open_app_link))
         .route("/api/apps/fork", post(fork_app))
-        .route("/api/apps/source", post(app_source))
+        .route("/api/apps/source", post(source::app_source))
         .route("/api/apps/export", post(domapp::export_app))
         .route(
             "/api/apps/saved/{slug}/export",
@@ -505,28 +506,6 @@ async fn get_saved_app_embeds(
             .read_app_embeds(&svc, tab_id.as_deref(), &slug)
     })
     .await
-}
-
-async fn app_source(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    Extension(origin): Extension<AuthenticatedOrigin>,
-    headers: HeaderMap,
-    Json(req): Json<AppSourceRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    if !matches!(&caller, CallerIdentity::Local | CallerIdentity::Tab(_))
-        || !root::is_owner_or_local_general_tab(&state.svc, origin, tab_id.as_deref())
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(
-                json!({"error":"local_only", "message":"Only the local owner or General agent may change app sources."}),
-            ),
-        ));
-    }
-    let svc = state.svc.clone();
-    run_blocking(move || svc.workspace_apps().source(&svc, None, req)).await
 }
 
 async fn fork_app(

@@ -219,6 +219,7 @@ pub fn build_surface_catalog(
             bundled_by_team: None,
             bundled_by_plugin: Some(input.plugin_id.clone()),
             bundled_by_plugin_name: Some(input.plugin_display_name.clone()),
+            channel_version: None,
             core: false,
             audience: None,
             title: input.decl.title.clone(),

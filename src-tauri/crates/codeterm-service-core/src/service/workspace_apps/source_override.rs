@@ -84,6 +84,23 @@ fn authorize(
     Ok(())
 }
 
+fn source_status(
+    app: &SavedWorkspaceApp,
+    overrides: &BTreeMap<String, WorkspaceAppSource>,
+) -> Value {
+    let source = overrides.get(&app.slug).unwrap_or(&app.source);
+    let origin = if overrides.contains_key(&app.slug) {
+        "development"
+    } else if app.core && app.bundled_by_plugin.is_some() {
+        "channel"
+    } else if app.core {
+        "built-in"
+    } else {
+        "released"
+    };
+    json!({ "slug": app.slug, "origin": origin, "source": source })
+}
+
 impl WorkspaceAppsRegistry {
     pub fn source(
         &self,
@@ -109,9 +126,19 @@ impl WorkspaceAppsRegistry {
             .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{}' not found.", req.slug)))?;
         let mut overrides = load(paths.root())?;
         if req.dir.is_none() && !req.released {
-            return Ok(
-                json!({ "slug": req.slug, "source": overrides.get(&app.slug).unwrap_or(&app.source) }),
-            );
+            let mut result = source_status(&app, &overrides);
+            if result["origin"] == "channel" {
+                if let Some(desc) = super::plugin_apps::list_plugin_descriptors(svc)
+                    .into_iter()
+                    .find(|desc| {
+                        desc.slug == app.slug
+                            && Some(desc.plugin_id.as_str()) == app.bundled_by_plugin.as_deref()
+                    })
+                {
+                    result["version"] = json!(desc.plugin_version);
+                }
+            }
+            return Ok(result);
         }
         if let Some(raw) = req.dir.as_deref() {
             let entry = match &app.source {
@@ -152,7 +179,7 @@ impl WorkspaceAppsRegistry {
             .map(|e| e.instance.app_id.clone())
             .collect::<Vec<_>>();
         self.fan_out_upgrade_instances(svc, &app, &dir, &ids, None)?;
-        Ok(json!({ "slug": req.slug, "source": app.source }))
+        Ok(source_status(&app, &overrides))
     }
 }
 #[cfg(test)]

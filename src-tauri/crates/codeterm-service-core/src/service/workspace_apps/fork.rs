@@ -37,6 +37,15 @@ pub(super) struct BundledApp {
 
 pub(super) fn find_bundled(svc: &ServiceContext, slug: &str) -> Option<BundledApp> {
     if let Some((saved, upstream)) = core_apps::find_core_catalog_entry(svc, slug) {
+        if let Some((dir, channel, channel_upstream)) =
+            plugin_apps::find_core_channel_update(svc, &saved, upstream.revision)
+        {
+            return Some(BundledApp {
+                saved: channel,
+                upstream: channel_upstream,
+                plugin_dir: Some(dir),
+            });
+        }
         return Some(BundledApp {
             saved,
             upstream,
@@ -345,6 +354,7 @@ pub(super) fn create_shadow_fork(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: false,
         audience: None,
         title: source.title.clone(),

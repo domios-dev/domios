@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::backend::start_backend_for_app;
+use super::backend::{start_admitted_backend_for_app, start_backend_for_app};
 use super::builtin_apps;
 use super::core_apps;
 use super::paths::AppsPaths;
@@ -93,11 +93,18 @@ impl WorkspaceAppsRegistry {
             let base_dir = match &saved_app.source {
                 WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
                 WorkspaceAppSource::Backend => Some(saved_dir.to_path_buf()),
+                WorkspaceAppSource::Core { slug, .. } if saved_app.backend.is_some() => Some(
+                    core_apps::materialize_core_runtime(slug, apps_paths.root())?,
+                ),
                 WorkspaceAppSource::Url { .. }
                 | WorkspaceAppSource::Builtin { .. }
                 | WorkspaceAppSource::Core { .. }
                 | WorkspaceAppSource::Surface { .. } => None,
             };
+
+            let node_requirement =
+                super::node_runtime::for_backend(&saved_app.source, saved_app.backend.as_ref())
+                    .map_err(WorkspaceAppError::BackendStartFailed)?;
 
             let (old_backend, old_ephemeral, fallback_base) = {
                 let mut guard = self.inner.lock();
@@ -119,6 +126,8 @@ impl WorkspaceAppsRegistry {
                 entry.instance.core = saved_app.core;
                 entry.instance.audience = saved_app.audience;
                 entry.instance.bundled_by_team = saved_app.bundled_by_team.clone();
+                entry.instance.bundled_by_plugin = saved_app.bundled_by_plugin.clone();
+                entry.instance.bundled_by_plugin_name = saved_app.bundled_by_plugin_name.clone();
                 entry.instance.source = saved_app.source.clone();
                 entry.instance.backend = saved_app.backend.clone();
                 entry.instance.serve_url = new_serve_url;
@@ -142,9 +151,16 @@ impl WorkspaceAppsRegistry {
                 store::cleanup_ephemeral_dir(apps_paths.root(), &old_dir);
             }
 
-            if let Some(spec) = saved_app.backend.as_ref() {
-                match start_backend_for_app(
+            if let Some(requirement) = node_requirement {
+                if let Some(entry) = self.inner.lock().active.get_mut(id) {
+                    entry.instance.backend_runtime =
+                        Some(super::node_runtime::runtime_info(requirement));
+                    entry.backend_base_dir = base_dir.clone();
+                }
+            } else if let Some(spec) = saved_app.backend.as_ref() {
+                match start_admitted_backend_for_app(
                     spec,
+                    &saved_app.source,
                     id,
                     Some(&saved_app.slug),
                     base_dir.as_deref(),
@@ -353,6 +369,7 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: final_bundled.clone(),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            channel_version: None,
             core: false,
             audience: None,
             title: title.clone(),
@@ -717,6 +734,7 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: final_bundled,
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            channel_version: None,
             core: false,
             audience: None,
             title,

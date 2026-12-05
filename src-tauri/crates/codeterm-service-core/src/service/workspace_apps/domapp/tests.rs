@@ -234,6 +234,7 @@ fn round_trip_export_and_import_preserves_files_byte_equal_with_provenance_and_s
             bundled_by_team: None,
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            channel_version: None,
             core: false,
             audience: None,
             title: "Demo Tool".into(),
@@ -757,6 +758,7 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
             audience: None,
             revision: 1,
             content_revision: 1,
+            official_channel: false,
         }]),
     );
 

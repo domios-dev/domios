@@ -416,7 +416,7 @@ jobs:
       - name: Check core app bundle budgets for relevant changes
         shell: bash
         run: |
-          if ! git diff --quiet HEAD^ HEAD -- apps/ scripts/check-core-app-budgets.mjs scripts/core-app-budgets.json tests/core-app-budgets.test.mjs src-tauri/build/core_app_bundles.rs; then
+          if ! git diff --quiet HEAD^ HEAD -- apps/ apps-src/ core-apps.json scripts/build-core-apps.mjs scripts/check-core-app-budgets.mjs scripts/core-app-budgets.json tests/core-app-budgets.test.mjs src-tauri/build/core_app_bundles.rs; then
             node scripts/check-core-app-budgets.mjs
           fi
 
