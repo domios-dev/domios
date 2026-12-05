@@ -73,8 +73,6 @@ export function useBrowserInstall(needs: NeedsBrowser | null | undefined, peerId
   const [view, setView] = useState<RuntimeInstallView>({ kind: "needed" });
   const operation = useRef<string | null>(null);
   const seen = useRef(new Map<string, BrowserRuntimeInstallEvent>());
-  const last = useRef<NeedsBrowser | null>(null);
-  if (needs) last.current = needs;
 
   const apply = (event: BrowserRuntimeInstallEvent) => {
     if (event.phase === "completed") { operation.current = null; setView({ kind: "starting" }); }
@@ -110,8 +108,13 @@ export function useBrowserInstall(needs: NeedsBrowser | null | undefined, peerId
     return () => { live = false; };
   }, [asking, peerId]);
 
-  // The surface stopped asking: the page is coming up, the card leaves.
-  useEffect(() => { if (!needs) setView((current) => current.kind === "starting" || current.kind === "needed" ? { kind: "needed" } : current); }, [needs]);
+  // The surface stopped asking (the page came up after an install, a recheck or another choice): whatever the card
+  // showed, even a failure, is over. Reset so a later missing browser starts fresh.
+  useEffect(() => {
+    if (needs) return;
+    operation.current = null;
+    setView({ kind: "needed" });
+  }, [needs]);
 
   const install = () => {
     if (operation.current) return;
@@ -129,6 +132,7 @@ export function useBrowserInstall(needs: NeedsBrowser | null | undefined, peerId
   const useAutomatic = () => { void chooseBrowser("auto", null, peerId).catch(() => undefined); };
   const cancel = () => { void cancelBrowserInstall(peerId).catch(() => undefined); };
 
-  if (!needs && view.kind !== "installing" && view.kind !== "failed") return { view: null, needs: null, install, recheck, useAutomatic, cancel };
-  return { view, needs: needs ?? last.current, install, recheck, useAutomatic, cancel };
+  // The card follows the live surface state only: no needsBrowser, no card.
+  if (!needs) return { view: null, needs: null, install, recheck, useAutomatic, cancel };
+  return { view, needs, install, recheck, useAutomatic, cancel };
 }
