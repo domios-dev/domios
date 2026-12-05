@@ -465,6 +465,9 @@ fn core_runtime_materialization_keeps_dependencies_and_reuses_version() {
         b"dependency"
     );
     assert!(target.join("domios-app.json").is_file());
+    assert!(target.join("index.html").is_file());
+    assert!(target.join("assets/board.js").is_file());
+    assert!(!target.join("canvas").exists());
     fs::write(target.join("sentinel"), b"kept").unwrap();
     assert_eq!(
         materialize_core_runtime("canvas", root.path()).unwrap(),

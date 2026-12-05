@@ -673,6 +673,32 @@ pub(super) fn core_launch_source(
     Ok((WorkspaceAppSource::Core { slug, entry }, serve_url, base))
 }
 
+fn extract_core_runtime(dir: &Dir<'static>, destination: &Path) -> Result<(), WorkspaceAppError> {
+    fs::create_dir_all(destination).map_err(|error| {
+        WorkspaceAppError::Internal(format!("create core runtime directory: {error}"))
+    })?;
+    for sub in dir.dirs() {
+        let name = sub.path().file_name().ok_or_else(|| {
+            WorkspaceAppError::Internal("invalid core runtime directory name".into())
+        })?;
+        extract_core_runtime(sub, &destination.join(name))?;
+    }
+    for file in dir.files() {
+        let name = file
+            .path()
+            .file_name()
+            .ok_or_else(|| WorkspaceAppError::Internal("invalid core runtime file name".into()))?;
+        let path = destination.join(name);
+        fs::write(&path, file.contents()).map_err(|error| {
+            WorkspaceAppError::Internal(format!(
+                "extract core runtime file {}: {error}",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, WorkspaceAppError> {
     let descriptor = find_descriptor_by_slug(slug)
         .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
@@ -688,7 +714,7 @@ pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, 
     let app = find_child_dir(bundle.files, slug)
         .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
     let parent = data_dir.join("runtime").join("core-apps").join(slug);
-    let target = parent.join(hash);
+    let target = parent.join(format!("{hash}-v2"));
     if target.is_dir() {
         return Ok(target);
     }
@@ -700,8 +726,7 @@ pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, 
         .map_err(|e| {
             WorkspaceAppError::Internal(format!("create core runtime staging directory: {e}"))
         })?;
-    app.extract(staging.path())
-        .map_err(|e| WorkspaceAppError::Internal(format!("extract core runtime: {e}")))?;
+    extract_core_runtime(app, staging.path())?;
     match fs::rename(staging.path(), &target) {
         Ok(()) => Ok(target),
         Err(_) if target.is_dir() => Ok(target),
