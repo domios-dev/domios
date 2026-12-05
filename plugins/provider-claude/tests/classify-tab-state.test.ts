@@ -86,7 +86,7 @@ function assertSingleInputSurface(r: any, kind: string, name: string) {
 
 const plugin = loadClaude();
 
-for (const [file, count] of [["theme.txt", 7], ["theme-separated.txt", 7], ["login.txt", 3], ["security.txt", 1], ["bypass.txt", 2]] as const) {
+for (const [file, count] of [["theme.txt", 7], ["theme-separated.txt", 7], ["login.txt", 3], ["login-separated-wrapped.txt", 3], ["security.txt", 1], ["bypass.txt", 2], ["bypass-separated.txt", 2]] as const) {
   const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", file), "utf8");
   const prompt = plugin.parsePrompt(screen);
   eq(prompt?.options?.length, count, `${file} exposes the captured choices`);
@@ -95,6 +95,26 @@ for (const [file, count] of [["theme.txt", 7], ["theme-separated.txt", 7], ["log
   }
   assert(["clarifying_question", "waiting_on_auth"].includes(classify(plugin, screen)?.state), `${file} surfaces input`);
   eq(plugin.parsePrompt(`${screen}\n❯ ready composer`), null, `${file} history is not an active prompt`);
+}
+
+{
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", "login-separated-wrapped.txt"), "utf8");
+  eq(plugin.parsePrompt(screen)?.options, [
+    ["Claude account with subscription · Individual, Team, or Enterprise", "1"],
+    ["Anthropic Console account · API usage billing", "2"],
+    ["3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI", "3"],
+  ], "login continuations belong to choices rather than extra rows");
+  const focused = screen.replace("❯ 1.", "  1.").replace("  3.", "› 3.");
+  eq(plugin.buildPromptResponse(0, focused), ["G1tB", "G1tB", "DQ=="], "login navigates from the third choice across blank and wrapped rows");
+  for (const [invalid, label] of [
+    [screen.replace("  2.", "❯ 2."), "ambiguous login focus"],
+    [screen.replace("  2.", "  4."), "out-of-order login numbering"],
+  ]) {
+    eq(plugin.parsePrompt(invalid), null, `${label} remains unknown`);
+    eq(plugin.buildPromptResponse(0, invalid), [], `${label} cannot use generic answer keys`);
+  }
+  eq(classify(plugin, screen)?.state, "waiting_on_auth", "separated login is an auth surface");
+  assertSingleInputSurface(classify(plugin, screen), "auth_prompt", "separated login never chooses a method automatically");
 }
 
 {
