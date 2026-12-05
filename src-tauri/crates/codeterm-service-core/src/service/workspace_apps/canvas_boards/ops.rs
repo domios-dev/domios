@@ -111,6 +111,8 @@ pub enum CanvasBoardOp {
         meta: Option<Option<String>>,
         #[serde(default, deserialize_with = "deserialize_double_option")]
         region: Option<Option<String>>,
+        #[serde(default, deserialize_with = "deserialize_double_option")]
+        baseline: Option<Option<f64>>,
     },
     MoveItem {
         id: String,
@@ -124,6 +126,8 @@ pub enum CanvasBoardOp {
         h: Option<Option<f64>>,
         #[serde(default, deserialize_with = "deserialize_double_option")]
         region: Option<Option<String>>,
+        #[serde(default, deserialize_with = "deserialize_double_option")]
+        baseline: Option<Option<f64>>,
     },
     RemoveItem {
         id: String,
@@ -321,6 +325,47 @@ fn default_item_size(kind: &str) -> (f64, f64) {
     }
 }
 
+fn set_baseline(obj: &mut Map<String, Value>, baseline: &Option<Option<f64>>) {
+    match baseline {
+        Some(Some(value)) => {
+            obj.insert("baseline".into(), json!(value));
+        }
+        Some(None) => {
+            obj.remove("baseline");
+        }
+        None => {}
+    }
+}
+
+fn validate_baselines(doc: &CanvasBoardDocument) -> Result<(), CanvasBoardError> {
+    for item in &doc.items {
+        let Some(value) = item.get("baseline") else {
+            continue;
+        };
+        let valid_kind = matches!(
+            item.get("kind").and_then(Value::as_str),
+            Some("note" | "html")
+        );
+        let valid = value
+            .as_f64()
+            .zip(item.get("h").and_then(Value::as_f64))
+            .is_some_and(|(baseline, height)| {
+                baseline.is_finite()
+                    && height.is_finite()
+                    && baseline >= 0.0
+                    && baseline <= height
+                    && (baseline * 1024.0).fract() == 0.0
+            });
+        if !valid_kind || !valid {
+            return Err(CanvasBoardError::BadRequest(
+                "Baseline must be a 1/1024 px-exact note or html offset within the item height"
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn apply_single_op(
     doc: &mut CanvasBoardDocument,
     caller: &CanvasCaller,
@@ -422,6 +467,7 @@ fn apply_single_op(
             label,
             meta,
             region,
+            baseline,
         } => {
             let idx = doc
                 .items
@@ -501,6 +547,7 @@ fn apply_single_op(
                     }
                 }
             }
+            set_baseline(obj, baseline);
             if let Some(opt_region) = region {
                 match opt_region {
                     Some(rid) => {
@@ -520,6 +567,7 @@ fn apply_single_op(
             w,
             h,
             region,
+            baseline,
         } => {
             let idx = doc
                 .items
@@ -554,6 +602,7 @@ fn apply_single_op(
                     }
                 }
             }
+            set_baseline(obj, baseline);
             if let Some(opt_region) = region {
                 match opt_region {
                     Some(rid) => {
@@ -682,8 +731,12 @@ pub fn apply_ops_to_document(
     let mut next = current.clone();
     for op in ops {
         apply_single_op(&mut next, caller, op)?;
+        validate_baselines(&next)?;
     }
-    next.revision = current.revision.saturating_add(1);
+    next.revision = current
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| CanvasBoardError::BadRequest("Board revision exhausted".into()))?;
     Ok(next)
 }
 
@@ -783,6 +836,9 @@ pub fn claim_region_on_document(
         created
     };
 
-    next.revision = current.revision.saturating_add(1);
+    next.revision = current
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| CanvasBoardError::BadRequest("Board revision exhausted".into()))?;
     Ok((next, region))
 }

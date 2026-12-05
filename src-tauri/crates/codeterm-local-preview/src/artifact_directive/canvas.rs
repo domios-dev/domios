@@ -217,9 +217,21 @@ fn item_paths(value: &Value, index: usize, ids: &mut HashSet<String>) -> Option<
         return Some(vec![before.to_string(), after.to_string()]);
     }
     let content = content_field(kind)?;
+    if let Some(baseline) = record.get("baseline") {
+        let valid = matches!(kind, "note" | "html")
+            && baseline
+                .as_f64()
+                .zip(record.get("h").and_then(Value::as_f64))
+                .is_some_and(|(b, h)| {
+                    b.is_finite() && b >= 0.0 && b <= h && (b * 1024.0).fract() == 0.0
+                });
+        if !valid {
+            return None;
+        }
+    }
     if !record
         .keys()
-        .all(|key| FRAME_FIELDS.contains(&key.as_str()) || key == content)
+        .all(|key| FRAME_FIELDS.contains(&key.as_str()) || key == content || key == "baseline")
     {
         return None;
     }

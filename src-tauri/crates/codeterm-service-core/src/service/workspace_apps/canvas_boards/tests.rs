@@ -329,6 +329,7 @@ fn enforces_authenticated_attribution_cross_agent_403_owner_override_and_auto_pl
                     label: None,
                     meta: None,
                     region: None,
+                    baseline: None,
                 }],
             },
         )
@@ -387,6 +388,7 @@ fn enforces_authenticated_attribution_cross_agent_403_owner_override_and_auto_pl
                     label: None,
                     meta: None,
                     region: None,
+                    baseline: None,
                 }],
             },
         )
@@ -632,6 +634,7 @@ fn update_item_accepts_src_for_src_backed_items_and_refuses_note() {
                     label: None,
                     meta: None,
                     region: None,
+                    baseline: None,
                 }],
             },
         )
@@ -658,6 +661,7 @@ fn update_item_accepts_src_for_src_backed_items_and_refuses_note() {
                     label: None,
                     meta: None,
                     region: None,
+                    baseline: None,
                 }],
             },
         )
@@ -791,5 +795,39 @@ async fn an_instance_cannot_reach_another_scopes_board_whatever_its_query_says()
         )
         .await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[test]
+fn baseline_persists_and_resize_requires_valid_replacement() {
+    let mut board = CanvasBoardDocument::empty(None);
+    board.items.push(json!({"id":"n", "kind":"note", "markdown":"text", "x":0, "y":0, "w":100, "h":100, "baseline":75}));
+    let original = board.clone();
+    let move_op: CanvasBoardOp =
+        serde_json::from_value(json!({"op":"move_item", "id":"n", "x":20})).unwrap();
+    let moved = apply_ops_to_document(&board, &CanvasCaller::Owner, &[move_op]).unwrap();
+    assert_eq!(moved.items[0]["baseline"], json!(75));
+    let resize: CanvasBoardOp =
+        serde_json::from_value(json!({"op":"move_item", "id":"n", "h":50})).unwrap();
+    assert!(apply_ops_to_document(&board, &CanvasCaller::Owner, &[resize]).is_err());
+    assert_eq!(board, original);
+    let resize_and_clear: CanvasBoardOp =
+        serde_json::from_value(json!({"op":"move_item", "id":"n", "h":50, "baseline":null}))
+            .unwrap();
+    let next = apply_ops_to_document(&board, &CanvasCaller::Owner, &[resize_and_clear]).unwrap();
+    assert_eq!(next.revision, 1);
+    assert!(next.items[0].get("baseline").is_none());
+    let resize_and_replace: CanvasBoardOp =
+        serde_json::from_value(json!({"op":"move_item", "id":"n", "h":50, "baseline":25.5}))
+            .unwrap();
+    let next = apply_ops_to_document(&board, &CanvasCaller::Owner, &[resize_and_replace]).unwrap();
+    assert_eq!(next.items[0]["baseline"], json!(25.5));
+    let raw = storage::serialize_board_v2(&original).unwrap();
+    assert_eq!(storage::parse_board_v2(&raw).unwrap(), original);
+    for value in [json!(-1), json!(100.5), json!(0.0001)] {
+        let op: CanvasBoardOp =
+            serde_json::from_value(json!({"op":"update_item", "id":"n", "baseline":value}))
+                .unwrap();
+        assert!(apply_ops_to_document(&board, &CanvasCaller::Owner, &[op]).is_err());
     }
 }

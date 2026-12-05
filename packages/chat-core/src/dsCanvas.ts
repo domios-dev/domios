@@ -45,6 +45,7 @@ interface DsCanvasItemFrame {
   title?: string;
   region?: string;
   author?: DsCanvasAuthor;
+  baseline?: number;
 }
 export type DsCanvasItem =
   | DsCanvasItemFrame & { kind: DsCanvasFileKind; src: string }
@@ -164,7 +165,7 @@ function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem
   if (!isKind(value.kind)) fail(`${label} needs a kind: ${DS_CANVAS_ITEM_KINDS.join(", ")}.`);
   const kind = value.kind;
   const content = CONTENT_FIELD[kind];
-  const allowed = content === "compare" ? [...FRAME_FIELDS, ...(EXTRA_FIELDS.compare ?? [])] : [...FRAME_FIELDS, content, ...(EXTRA_FIELDS[kind] ?? [])];
+  const allowed = content === "compare" ? [...FRAME_FIELDS, ...(EXTRA_FIELDS.compare ?? [])] : [...FRAME_FIELDS, content, ...(EXTRA_FIELDS[kind] ?? []), ...(["note", "html"].includes(kind) ? ["baseline"] : [])];
   const extra = unknownField(value, allowed);
   if (extra !== undefined) fail(`${label} has an unknown field "${extra}".`);
   if (value.id !== undefined && (typeof value.id !== "string" || !IDENTIFIER_PATTERN.test(value.id))) fail(`${label} has an id that is not 1 to 64 letters, digits, "_" or "-".`);
@@ -175,8 +176,10 @@ function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem
   for (const field of ["w", "h"] as const) if (value[field] !== undefined && !extent(value[field])) fail(`${label} has an invalid ${field}; sizes are positive numbers.`);
   if (value.title !== undefined && typeof value.title !== "string") fail(`${label} has a title that is not text.`);
   if (value.region !== undefined && (typeof value.region !== "string" || !IDENTIFIER_PATTERN.test(value.region))) fail(`${label} has an invalid region id.`);
+  if (value.baseline !== undefined && (typeof value.baseline !== "number" || !Number.isFinite(value.baseline) || typeof value.h !== "number" || value.baseline < 0 || value.baseline > value.h || !Number.isInteger(value.baseline * 1024))) fail(`${label} has an invalid baseline.`);
   const author = readAuthor(value.author, label);
   const frame: DsCanvasItemFrame = { id };
+  if (typeof value.baseline === "number") frame.baseline = value.baseline;
   for (const field of ["x", "y", "w", "h"] as const) if (value[field] !== undefined) frame[field] = value[field] as number;
   if (value.title !== undefined) frame.title = value.title as string;
   if (typeof value.region === "string") frame.region = value.region;
