@@ -77,7 +77,8 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
             <div className="min-w-0">
               {section.items.map(item => {
                 const row = update.rows.find(row => row.id === item.id)!;
-                const canApply = !item.channelError && update.items.some(current => current.id === item.id)
+                const provider = update.providerRows.find(current => current.id === item.id);
+                const canApply = !item.channelError && (provider ? provider.canApply : update.items.some(current => current.id === item.id))
                   && (row.state === "available" || (row.state === "failed" && !update.error && !update.awaitingRetry));
                 const restart = updateRestartDescription(row, update.appStaged);
                 return <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-[var(--ct-border)] py-2 last:border-0">

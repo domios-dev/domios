@@ -4,7 +4,7 @@ import type { UpdateAvailabilityItem } from "./updateAvailability";
 export const UPDATE_INTENT_KEY = "codeterm.update-all.intent";
 export const CORE_PLUGIN_CHANNEL = "codeterm-core";
 
-export type UpdateGroup = "App" | "Interface" | "Plugins";
+export type UpdateGroup = "App" | "Interface" | "Plugins" | "Providers";
 
 export interface UpdateItem {
   id: string;
@@ -34,7 +34,7 @@ export function updateSourceLabel(key: string): string {
 }
 
 export function groupUpdates(items: readonly UpdateItem[]) {
-  return (["App", "Interface", "Plugins"] as const)
+  return (["App", "Interface", "Plugins", "Providers"] as const)
     .map(group => ({ group, items: items.filter(item => item.group === group) }))
     .filter(section => section.items.length > 0);
 }
@@ -157,7 +157,7 @@ export function updateableItems(
   items: readonly UpdateAvailabilityItem[],
   channelErrors: Readonly<Record<string, string>>,
 ): UpdateAvailabilityItem[] {
-  return items.filter(item => item.kind === "plugin" ? !item.channel || !channelErrors[item.channel]
+  return items.filter(item => item.kind === "provider" ? false : item.kind === "plugin" ? !item.channel || !channelErrors[item.channel]
     : !channelErrors[item.id] || (item.kind === "app" && item.reason === "cached_manifest"));
 }
 
@@ -165,7 +165,7 @@ export function panelItems(
   items: readonly UpdateAvailabilityItem[],
   channelErrors: Readonly<Record<string, string>> = {},
 ): UpdateItem[] {
-  return items.filter(item => hasUpdateBadge(item) || (item.kind !== "plugin" && Boolean(channelErrors[item.id])))
+  return items.filter(item => item.kind !== "provider" && (hasUpdateBadge(item) || (item.kind !== "plugin" && Boolean(channelErrors[item.id]))))
     .map(item => {
       const channelError = item.kind === "plugin" && item.channel ? channelErrors[item.channel]
         : item.kind !== "plugin" && item.reason !== "cached_manifest" ? channelErrors[item.id] : undefined;

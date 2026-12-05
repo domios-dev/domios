@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
   },
 }));
 vi.mock("../../lib/updateAvailability", () => ({ checkUpdateAvailability: fake.check }));
+vi.mock("../../hooks/useProviderUpdateRows", () => ({ useProviderUpdateRows: () => ({ rows: [], failed: false, refresh: async () => [] }) }));
 vi.mock("../../hooks/useUpdate", () => ({ useUpdate: () => ({
   ...fake.native, blocking: fake.native.phase === "applying" || fake.native.phase === "success",
   status: fake.native.phase === "success" ? "restarting" : fake.native.phase,

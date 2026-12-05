@@ -2,7 +2,7 @@ import { invoke } from "./bridge";
 
 export interface UpdateAvailabilityItem {
   id: string;
-  kind: "plugin" | "app" | "frontend";
+  kind: "plugin" | "app" | "frontend" | "provider";
   installed: string | null;
   latest: string | null;
   compatible: boolean;
@@ -30,7 +30,7 @@ function isAvailabilityItem(value: unknown): value is UpdateAvailabilityItem {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   const nullableString = (field: unknown) => field === null || typeof field === "string";
-  return typeof item.id === "string" && typeof item.kind === "string" && ["plugin", "app", "frontend"].includes(item.kind)
+  return typeof item.id === "string" && typeof item.kind === "string" && ["plugin", "app", "frontend", "provider"].includes(item.kind)
     && nullableString(item.installed) && nullableString(item.latest) && nullableString(item.channel)
     && typeof item.compatible === "boolean" && typeof item.reason === "string"
     && typeof item.state === "string" && ["up_to_date", "update_available", "ready_to_apply", "incompatible", "core_silent"].includes(item.state);

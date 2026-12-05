@@ -22,6 +22,8 @@ fn provider_readiness_aggregates_declared_launch_profiles() {
             .map(|(index, installed)| ProviderLaunchProfileStatus {
                 id: format!("profile-{index}"),
                 installed,
+                package_version: None,
+                latest_package_version: None,
             })
             .collect();
         let status = status_from_profiles(profiles);
