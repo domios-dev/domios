@@ -7,7 +7,7 @@ use super::builtin_apps;
 use super::paths::AppsPaths;
 use super::registry::{
     check_control, controlled_by_another_tab, emit_app_message, emit_app_state, emit_app_updated,
-    emit_apps_changed, refresh_controller_title, WorkspaceAppsRegistry,
+    emit_apps_changed, refresh_controller_title, ActiveEntry, WorkspaceAppsRegistry,
 };
 use super::scope;
 use super::surface_apps;
@@ -28,21 +28,35 @@ impl WorkspaceAppsRegistry {
         current: &ActiveAppInstance,
         update: impl FnOnce(&mut ActiveAppInstance),
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
-        let team_ids = scope::active_app_team_ids(
-            svc,
-            current,
-            &current.scope,
-            current.controller_tab_id.as_deref(),
-        )?;
-        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
-        scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
+        let admission = scope::capture_active_app_admission(svc, current)?;
+        self.commit_active_entry(svc, caller_tab_id, app_id, current, &admission, |entry| {
+            update(&mut entry.instance)
+        })
+    }
+
+    fn commit_active_entry(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        app_id: &str,
+        current: &ActiveAppInstance,
+        admission: &scope::ActiveAppAdmission,
+        update: impl FnOnce(&mut ActiveEntry),
+    ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        scope::with_app_lifecycle_commit(svc, &admission.identities, None, None, || {
+            if !super::paths::paths_equal(AppsPaths::from_service(svc).root(), &admission.apps_root)
+            {
+                return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+            }
             let mux = svc.mux.read();
             if scope::active_app_team_ids_locked(
                 &mux,
                 current,
                 &current.scope,
                 current.controller_tab_id.as_deref(),
-            )? != team_ids
+            )?
+            .as_slice()
+                != admission.team_ids.as_slice()
             {
                 return Err(WorkspaceAppError::Forbidden(
                     "App Team admission changed".into(),
@@ -66,7 +80,7 @@ impl WorkspaceAppsRegistry {
             if &entry.instance != current {
                 return Err(WorkspaceAppError::Forbidden("App changed".into()));
             }
-            update(&mut entry.instance);
+            update(entry);
             let updated = entry.instance.clone();
             drop(guard);
             drop(mux);
@@ -335,45 +349,68 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
-        let _guard = self.reload_lock.lock();
+        let _reservation = self.reserve_launch(&format!("reload:{app_id}"));
         self.reload_locked(svc, caller_tab_id, app_id)
     }
 
     pub(super) fn reload_waiting_node(&self, svc: &ServiceContext, app_id: &str) {
-        let _guard = self.reload_lock.lock();
-        let updated = {
-            let mut guard = self.inner.lock();
-            guard.active.get_mut(app_id).and_then(|entry| {
-                let runtime = entry.instance.backend_runtime.as_mut()?;
-                if runtime.status != AppBackendStatus::NeedsRuntime {
-                    return None;
-                }
+        let _reservation = self.reserve_launch(&format!("reload:{app_id}"));
+        let current = self
+            .inner
+            .lock()
+            .active
+            .get(app_id)
+            .map(|entry| entry.instance.clone());
+        let Some(current) = current.filter(|instance| {
+            instance
+                .backend_runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.status == AppBackendStatus::NeedsRuntime)
+        }) else {
+            return;
+        };
+        let Ok(updated) = self.commit_active_update(svc, None, app_id, &current, |instance| {
+            if let Some(runtime) = instance.backend_runtime.as_mut() {
                 runtime.status = AppBackendStatus::Starting;
                 runtime.requirement = None;
-                Some(entry.instance.clone())
-            })
+            }
+        }) else {
+            return;
         };
-        let Some(updated) = updated else {
+        let Ok(waiting_admission) = scope::capture_active_app_admission(svc, &updated) else {
             return;
         };
         emit_app_updated(svc, &updated);
         emit_apps_changed(svc, &updated.workspace_id);
         if let Err(error) = self.reload_locked(svc, None, app_id) {
-            let failed = {
-                let mut guard = self.inner.lock();
-                guard.active.get_mut(app_id).and_then(|entry| {
-                    let runtime = entry.instance.backend_runtime.as_mut()?;
-                    if runtime.status != AppBackendStatus::Starting {
-                        return None;
-                    }
-                    runtime.status = AppBackendStatus::Failed;
-                    runtime.error = Some(error.to_string());
-                    Some(entry.instance.clone())
-                })
-            };
-            if let Some(failed) = failed {
-                emit_app_updated(svc, &failed);
-                emit_apps_changed(svc, &failed.workspace_id);
+            let current = self
+                .inner
+                .lock()
+                .active
+                .get(app_id)
+                .map(|entry| entry.instance.clone());
+            if let Some(current) = current.filter(|instance| {
+                instance
+                    .backend_runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.status == AppBackendStatus::Starting)
+            }) {
+                if let Ok(failed) = self.commit_active_entry(
+                    svc,
+                    None,
+                    app_id,
+                    &current,
+                    &waiting_admission,
+                    |entry| {
+                        if let Some(runtime) = entry.instance.backend_runtime.as_mut() {
+                            runtime.status = AppBackendStatus::Failed;
+                            runtime.error = Some(error.to_string());
+                        }
+                    },
+                ) {
+                    emit_app_updated(svc, &failed);
+                    emit_apps_changed(svc, &failed.workspace_id);
+                }
             }
         }
     }
@@ -394,6 +431,7 @@ impl WorkspaceAppsRegistry {
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
         check_control(svc, caller_tab_id, &current)?;
+        let admission = scope::capture_active_app_admission(svc, &current)?;
 
         if current.backend.as_ref().is_some_and(|spec| {
             super::node_runtime::is_node_core_backend(&current.source, &spec.command)
@@ -401,15 +439,19 @@ impl WorkspaceAppsRegistry {
             if let Some(requirement) =
                 super::node_runtime::admission().map_err(WorkspaceAppError::BackendStartFailed)?
             {
-                let mut guard = self.inner.lock();
-                let entry = guard.active.get_mut(app_id).ok_or_else(|| {
-                    WorkspaceAppError::NotFound(format!("App '{app_id}' not found"))
-                })?;
-                let old_backend = entry.backend.take();
-                entry.instance.backend_runtime =
-                    Some(super::node_runtime::runtime_info(requirement));
-                let updated = entry.instance.clone();
-                drop(guard);
+                let mut old_backend = None;
+                let updated = self.commit_active_entry(
+                    svc,
+                    caller_tab_id,
+                    app_id,
+                    &current,
+                    &admission,
+                    |entry| {
+                        old_backend = entry.backend.take();
+                        entry.instance.backend_runtime =
+                            Some(super::node_runtime::runtime_info(requirement));
+                    },
+                )?;
                 if let Some(backend) = old_backend {
                     backend.stop();
                 }
@@ -419,19 +461,16 @@ impl WorkspaceAppsRegistry {
             }
         }
 
-        let (old_backend, base_dir) = {
-            let mut guard = self.inner.lock();
-            let entry = guard
-                .active
-                .get_mut(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            let old_backend = entry.backend.take();
-            let base_dir = match &entry.instance.source {
-                WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
-                _ => entry.backend_base_dir.clone(),
-            };
-            (old_backend, base_dir)
-        };
+        let mut old_backend = None;
+        let mut base_dir = None;
+        let detached =
+            self.commit_active_entry(svc, caller_tab_id, app_id, &current, &admission, |entry| {
+                old_backend = entry.backend.take();
+                base_dir = match &entry.instance.source {
+                    WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
+                    _ => entry.backend_base_dir.clone(),
+                };
+            })?;
 
         if let Some(old) = old_backend {
             old.stop();
@@ -445,21 +484,26 @@ impl WorkspaceAppsRegistry {
                 current.slug.as_deref(),
                 base_dir.as_deref(),
                 None,
-                AppsPaths::from_service(svc).root(),
+                &admission.apps_root,
             ) {
                 Ok((backend, resolved_base)) => Some((backend, resolved_base)),
                 Err(err) => {
-                    let mut guard = self.inner.lock();
-                    if let Some(entry) = guard.active.get_mut(app_id) {
-                        entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
-                            status: AppBackendStatus::Failed,
-                            requirement: None,
-                            port: None,
-                            exit_code: None,
-                            error: Some(err.to_string()),
-                        });
-                    }
-                    drop(guard);
+                    self.commit_active_entry(
+                        svc,
+                        caller_tab_id,
+                        app_id,
+                        &detached,
+                        &admission,
+                        |entry| {
+                            entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
+                                status: AppBackendStatus::Failed,
+                                requirement: None,
+                                port: None,
+                                exit_code: None,
+                                error: Some(err.to_string()),
+                            });
+                        },
+                    )?;
                     emit_apps_changed(svc, &current.workspace_id);
                     return Err(err);
                 }
@@ -469,31 +513,29 @@ impl WorkspaceAppsRegistry {
         };
 
         let backend_for_watch = restarted.as_ref().map(|(backend, _)| Arc::clone(backend));
-        let mut updated = {
-            let mut guard = self.inner.lock();
-            let Some(entry) = guard.active.get_mut(app_id) else {
-                drop(guard);
-                if let Some((backend, _)) = restarted {
+        let result =
+            self.commit_active_entry(svc, caller_tab_id, app_id, &detached, &admission, |entry| {
+                if let Some((backend, resolved_base)) = restarted {
+                    entry.instance.backend_runtime = Some(backend.runtime_info());
+                    entry.backend = Some(backend);
+                    entry.backend_base_dir = Some(resolved_base);
+                }
+                entry.instance.revision = entry.instance.revision.saturating_add(1);
+            });
+        let mut updated = match result {
+            Ok(updated) => updated,
+            Err(error) => {
+                if let Some(backend) = &backend_for_watch {
                     backend.stop();
                 }
-                return Err(WorkspaceAppError::NotFound(format!(
-                    "App '{app_id}' not found"
-                )));
-            };
-            if let Some((backend, resolved_base)) = restarted {
-                entry.instance.backend_runtime = Some(backend.runtime_info());
-                entry.backend = Some(backend);
-                entry.backend_base_dir = Some(resolved_base);
+                return Err(error);
             }
-            entry.instance.revision = entry.instance.revision.saturating_add(1);
-            entry.instance.clone()
         };
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, app_id, &backend);
         }
         refresh_controller_title(svc, &mut updated);
         emit_app_updated(svc, &updated);
-        self.persist_app(svc, app_id);
         emit_apps_changed(svc, &updated.workspace_id);
         Ok(updated)
     }

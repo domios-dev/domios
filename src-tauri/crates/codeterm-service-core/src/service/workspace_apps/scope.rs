@@ -45,6 +45,27 @@ pub(super) struct AppTeamIdentity {
     created_at: u64,
 }
 
+pub(super) struct ActiveAppAdmission {
+    pub team_ids: Vec<String>,
+    pub identities: Vec<AppTeamIdentity>,
+    pub apps_root: std::path::PathBuf,
+}
+
+pub(super) fn capture_active_app_admission(
+    svc: &ServiceContext,
+    app: &ActiveAppInstance,
+) -> Result<ActiveAppAdmission, WorkspaceAppError> {
+    let team_ids = active_app_team_ids(svc, app, &app.scope, app.controller_tab_id.as_deref())?;
+    let identities = capture_app_team_identities(svc, &team_ids)?;
+    Ok(ActiveAppAdmission {
+        team_ids,
+        identities,
+        apps_root: super::paths::AppsPaths::from_service(svc)
+            .root()
+            .to_path_buf(),
+    })
+}
+
 pub(super) fn extend_app_team_identities(
     svc: &ServiceContext,
     captured: &[AppTeamIdentity],

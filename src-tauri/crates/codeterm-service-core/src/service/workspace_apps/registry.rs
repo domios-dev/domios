@@ -51,7 +51,6 @@ pub struct WorkspaceAppsRegistry {
     pub(super) launch_lock: Mutex<()>,
     launch_reservations: Mutex<HashSet<String>>,
     launch_ready: Condvar,
-    pub(super) reload_lock: Mutex<()>,
     ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,

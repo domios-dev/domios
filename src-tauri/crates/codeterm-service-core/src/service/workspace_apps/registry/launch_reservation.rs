@@ -1,6 +1,6 @@
 use super::WorkspaceAppsRegistry;
 
-pub(super) struct LaunchReservation<'a> {
+pub(in super::super) struct LaunchReservation<'a> {
     registry: &'a WorkspaceAppsRegistry,
     slug: String,
 }
@@ -13,7 +13,7 @@ impl Drop for LaunchReservation<'_> {
 }
 
 impl WorkspaceAppsRegistry {
-    pub(super) fn reserve_launch(&self, slug: &str) -> LaunchReservation<'_> {
+    pub(in super::super) fn reserve_launch(&self, slug: &str) -> LaunchReservation<'_> {
         let mut active = self.launch_reservations.lock();
         while active.contains(slug) {
             self.launch_ready.wait(&mut active);
