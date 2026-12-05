@@ -10,6 +10,7 @@ fn first_run_prompt_and_response_native_js_parity() {
     let fixtures = workspace_plugins_root().join("provider-claude/tests/fixtures/first-run");
     for (file, count) in [
         ("theme.txt", 7),
+        ("theme-separated.txt", 7),
         ("login.txt", 3),
         ("security.txt", 1),
         ("bypass.txt", 2),
@@ -47,6 +48,38 @@ fn first_run_prompt_and_response_native_js_parity() {
             assert_eq!(expected.len(), index + 1);
         }
     }
+}
+
+#[test]
+fn first_run_theme_separator_focus_and_short_menu_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let screen = std::fs::read_to_string(
+        workspace_plugins_root()
+            .join("provider-claude/tests/fixtures/first-run/theme-separated.txt"),
+    )
+    .unwrap();
+    let focused = screen
+        .replace('\r', "")
+        .replace("❯ ✓ Auto", "    Auto")
+        .replace("    Light mode\n", "❯ ✓ Light mode\n");
+    assert_eq!(
+        native.build_prompt_response(0, &focused),
+        vec![b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"\r".to_vec()]
+    );
+    assert_eq!(
+        native.build_prompt_response(0, &focused),
+        js.build_prompt_response(0, &focused)
+    );
+    let short = screen
+        .lines()
+        .filter(|row| !row.contains("colorblind-friendly") && !row.contains("ANSI colors only"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(native.parse_prompt(&short).unwrap().options.len(), 3);
+    assert_eq!(native.parse_prompt(&short), js.parse_prompt(&short));
 }
 
 #[test]
