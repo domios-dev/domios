@@ -23,6 +23,7 @@ pub async fn connect(
     interactive: bool,
 ) -> SurfaceEvents {
     let lease = if let (Some(viewer), Some(viewport)) = (viewer, viewport) {
+        let _admission = runtime.admission.lock().await;
         let _guard = runtime.action_gate.lock().await;
         let mut model = runtime.viewport.lock().await;
         let page = runtime.host.page();
@@ -30,12 +31,9 @@ pub async fn connect(
             viewer_target.as_deref(),
             page.as_ref().map(|page| page.target_id()),
         );
+        model.start(runtime.host.viewport());
         let generation = model.join(viewer.clone(), viewport, recursive);
-        if interactive {
-            if let Some(generation) = generation {
-                runtime.claim_control(&viewer, generation);
-            }
-        }
+        let _ = interactive;
         log::debug!(
             "[browser-viewport] join viewer={viewer} viewport={viewport:?} recursive={recursive} lease={generation:?} owner={:?}",
             model.owner()
@@ -126,19 +124,22 @@ struct ViewerLease {
 
 impl Drop for ViewerLease {
     fn drop(&mut self) {
-        self.runtime
-            .release_control_if_generation(&self.viewer, self.generation);
         let runtime = self.runtime.clone();
         let viewer = self.viewer.clone();
         let generation = self.generation;
         tokio::spawn(async move {
-            let _guard = runtime.action_gate.lock().await;
-            let mut model = runtime.viewport.lock().await;
-            if model.leave(&viewer, generation) {
-                log::debug!(
-                    "[browser-viewport] leave viewer={viewer} lease={generation} owner={:?}",
-                    model.owner()
-                );
+            let _admission = runtime.admission.lock().await;
+            let released = runtime.control.lock().disconnect(&viewer, generation);
+            {
+                let mut model = runtime.viewport.lock().await;
+                model.leave(&viewer, generation);
+            }
+            if released {
+                if let Err(error) = runtime.restore_agent_viewport().await {
+                    runtime
+                        .shared
+                        .notice(SurfaceNotice::error(format!("resize failed: {error}")));
+                }
             }
         });
     }

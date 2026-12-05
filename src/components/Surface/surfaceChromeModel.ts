@@ -208,7 +208,7 @@ export function resolveToolbar(spec: SurfaceChromeSpec, context: ToolbarContext)
   if (spec.pointAndAsk) chrome.push({ id: CHROME_ITEM.pick, kind: "toggle", label: "Pick element", icon: "crosshair", pressed: context.picking, disabled: false });
   if (spec.snip) chrome.push({ id: CHROME_ITEM.snip, kind: "toggle", label: "Snip and ask", icon: "camera", pressed: context.snipping ?? false, disabled: context.busy?.has(CHROME_ITEM.snip) ?? false });
   const takeControl: ResolvedToolbarItem[] = spec.takeControl
-    ? [{ id: CHROME_ITEM.takeControl, kind: "toggle", label: "Take control", pressed: context.interactive, disabled: false }]
+    ? (context.interactive ? [{ id: CHROME_ITEM.takeControl, kind: "toggle", label: "You're in control · Give back", pressed: true, disabled: false }] : [])
     : [];
   return [...navigation, ...chrome, ...selects, ...takeControl];
 }
@@ -257,8 +257,8 @@ export function addressSubmission(raw: string): string | null {
 export function canvasHint(interactive: boolean, picking: boolean, snipping = false): string {
   if (snipping) return SNIP_HINT;
   if (picking) return "Click an element to ask about it. Escape cancels.";
-  if (interactive) return "Interacting alongside the agent. Shift+Escape stops.";
-  return "Watch only. Press Take control to interact.";
+  if (interactive) return "You are in control. Shift+Escape gives control back.";
+  return "Click, type, or scroll to take control.";
 }
 
 export function blockedNotice(owner: string): string {

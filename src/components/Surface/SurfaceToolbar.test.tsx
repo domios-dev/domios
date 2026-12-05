@@ -55,7 +55,7 @@ suite.test("buttons and toggles fire their handler once", async () => {
   const { toolbar, calls, unmount } = await renderToolbar(items);
   await act(async () => getByRole(toolbar, "button", "Back").click());
   await act(async () => getByRole(toolbar, "button", "Open in browser").click());
-  await act(async () => getByRole(toolbar, "button", "Take control").click());
+  await act(async () => getByRole(toolbar, "button", "You're in control · Give back").click());
   await act(async () => {
     getByRole(toolbar, "button", "Snip and ask").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
   });
