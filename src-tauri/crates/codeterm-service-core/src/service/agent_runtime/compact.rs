@@ -23,7 +23,7 @@ pub enum Action {
 }
 
 pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
-    svc.require_system_notice_send_allowed(tab, None, "compact")?;
+    svc.require_managed_send_allowed(tab, None)?;
     uuid::Uuid::parse_str(&request.operation_id).map_err(|_| "Compaction requires an operation UUID")?;
     let backing = {
         let mux = svc.mux.read();

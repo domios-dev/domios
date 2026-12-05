@@ -514,10 +514,6 @@ function steeringResponse(ctx:RuntimeContext, op:Extract<Operation,{kind:"submit
   const sessionId=ctx.threadId;
   const turnId=object(raw).turnId;
   if (reply.kind === "error") {
-    if (op.kind === "control" && op.action === "compact") {
-      const state=negotiated(ctx);
-      if (state) state.nativeCompaction=false;
-    }
     if (reply.error.code === -32000) return refused("authentication_required",reply.error.message);
     return {kind:"refused",reason:{code:"provider_refused",message:reply.error.message},beforeAcceptance:[-32601,-32602].includes(reply.error.code)};
   }
@@ -537,6 +533,14 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
       || op.kind === "forkThread" && method === methods.fork
       || op.kind === "resumeThread" && (method === methods.load || method === methods.resume);
     const state=negotiated(ctx);
+    if (op.kind === "control" && op.action === "compact") {
+      if (state) {
+        state.nativeCompaction=false;
+        state.instructions=state.sessionInstructions;
+        if (reply.error.code === -32000) {state.authenticated=false;state.required=true;}
+      }
+      return {kind:"refused",reason:{code:reply.error.code === -32000 ? "authentication_required" : "provider_refused",message:reply.error.message},beforeAcceptance:false};
+    }
     if (state && op.kind === "submitTurn" && method === methods.prompt) {
       const turn=object(raw).prompt;
       state.queued=state.queued?.filter(queued=>queued.prompt !== turn || queued.sendId !== op.sendId);
@@ -756,14 +760,16 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     const sequence=window?.frameSequences?.[index];
     const attributable=!window || witness?.written === true && witness.afterSequence !== undefined
       && sequence !== undefined && sequence > witness.afterSequence;
-    const updateKind=sessionUpdate(object(frame.params).update).sessionUpdate;
+    const update=sessionUpdate(object(frame.params).update), updateKind=update.sessionUpdate;
+    const liveCompaction=!state.cursor.loading && (["compaction_update","compaction_summary_chunk"].includes(String(updateKind))
+      || updateKind === "session_info_update" && Object.keys(object(object(update._meta)["opencode/compaction"])).length > 0);
     if ((ctx.restoredRowOrdinal ?? 0) > 0 && (state.cursor.loading || !attributable)
-      && !(state.nativeCompaction && ["compaction_update","compaction_summary_chunk"].includes(String(updateKind)))
+      && !liveCompaction
       && ["user_message_chunk","agent_message_chunk","agent_thought_chunk","tool_call","tool_call_update","plan",
         "compaction_update","compaction_summary_chunk"].includes(String(updateKind))) continue;
     const cursor=attributable ? state.cursor : {...state.cursor,prompt:Number(object(projection).prompt) || 0,
       loading:state.cursor.loading || object(projection).loading === true,unattributed:true};
-    if (state.nativeCompaction && ["compaction_update","compaction_summary_chunk","session_info_update"].includes(String(updateKind))) cursor.loading=false;
+    if (liveCompaction) cursor.loading=false;
     if (!attributable && projection === null)
       projection={...object(reduceStream(ctx,null,[],cursor).state),turn:0};
     const frameContext=!window ? ctx : {...ctx,claimedSends:ctx.claimedSends.filter(claim=>

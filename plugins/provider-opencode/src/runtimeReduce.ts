@@ -16,7 +16,7 @@ interface State {
   evidenced:string[];completed:string[];usage:string[];errors:string[];
   compacting?:boolean;
   compactionId?:string;
-  compactionCompleted?:boolean;
+  compactionCompletionPending?:boolean;
 }
 function stateFor(ctx:RuntimeContext, raw:JsonValue):State {
   const previous=object(raw);
@@ -55,6 +55,14 @@ function completeTurn(state:State, turn:string):void {
   state.completed.push(turn);state.completed=state.completed.slice(-256);
   delete state.turn;
 }
+function finishCompaction(state:State, events:AgentEvent[]):void {
+  const id=state.compactionId;
+  if (!state.compactionCompletionPending || !id || state.parts[id]) return;
+  state.compactionCompletionPending=false;
+  const seq=++state.seq;
+  state.parts[id]={seq,bytes:0};bounded(state.parts,512);
+  events.push({kind:"chatItem",threadId:state.thread,item:{id,seq,type:"system",content:"",timelineMarker:{kind:"context_compaction"}}});
+}
 function evidence(ctx:RuntimeContext, state:State, part:Record<string,unknown>, sequence:number|undefined, events:AgentEvent[]):void {
   const messageId=text(part.messageID), planned=binding(ctx).sends.find(send=>send.messageId === messageId);
   if (!planned || state.evidenced.includes(planned.sendId)) return;
@@ -86,9 +94,9 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     if (ownSession(event) !== ctx.threadId) continue;
     const params=object(event.properties), type=event.type;
     if (type === "session.compacted") {
-      if (state.compactionCompleted) continue;
-      state.compactionCompleted=true;
-      events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:state.compactionId ?? `${ctx.threadId}:compaction:${state.seq+1}`,seq:++state.seq,type:"system",content:"",timelineMarker:{kind:"context_compaction"}}});
+      if (state.compactionCompletionPending || state.compactionId && state.parts[state.compactionId]) continue;
+      state.compactionCompletionPending=true;
+      finishCompaction(state,events);
       state.compacting=false;
       events.push({kind:"turnState",threadId:ctx.threadId,state:"idle"});
       continue;
@@ -105,7 +113,10 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       state.messages[id]={id,role:info.role,...(info.summary === true ? {summary:true} : {}),...(info.time ? {time:info.time} : {}),...(text(info.parentID) ? {parentID:info.parentID} : {})};
       bounded(state.messages,128);
       if (info.role === "assistant") {
-        if (info.summary === true) {state.compactionId=`${id}:compaction`;state.compactionCompleted=false;}
+        if (info.summary === true && !state.parts[`${id}:compaction`]) {
+          state.compactionId=`${id}:compaction`;
+          finishCompaction(state,events);
+        }
         const tokens=object(info.tokens), cache=object(tokens.cache), completed=count(object(info.time).completed), usage=completed === undefined ? null : parseUsageRecord(info,Math.floor(completed/1000));
         if (completed !== undefined && !state.usage.includes(id) && usage?.kind === "response") {
           state.usage.push(id);state.usage=state.usage.slice(-256);
@@ -125,7 +136,7 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     if (type === "message.part.updated") {
       const part=object(params.part), id=text(part.id), info=state.messages[String(part.messageID)];
       if (part.type === "compaction" && id && !state.parts[id]) {
-        state.parts[id]={seq:++state.seq,bytes:0};state.compacting=true;state.compactionCompleted=false;delete state.compactionId;
+        state.parts[id]={seq:++state.seq,bytes:0};state.compacting=true;state.compactionCompletionPending=false;delete state.compactionId;
         events.push({kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"});
         continue;
       }

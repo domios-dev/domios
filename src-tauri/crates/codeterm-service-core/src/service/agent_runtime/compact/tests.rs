@@ -32,6 +32,37 @@ async fn compact_calls_native_control_once_and_stale_bindings_never_write() {
     session.state.lock().session_capabilities = Some(serde_json::from_value(json!({"compact":true})).unwrap());
     let operation = request(&tab);
     let mut peer = BufReader::new(peer);
+    for concierge in [false, true] {
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.role_profile = (!concierge).then(|| "curator".into());
+            target.neighbor_authority = concierge.then(|| crate::multiplexer::types::NeighborAuthority {
+                uid: "friend".into(), friendship_id: "friendship".into(), root_tab_id: None,
+            });
+        }
+        let error = operate(&fixture.service, &tab, operation.clone())
+            .now_or_never()
+            .expect("read-only admission must finish before native work")
+            .unwrap_err();
+        assert!(error.starts_with(if concierge { "concierge_read_only:" } else { "curator_read_only:" }));
+        {
+            let mut mux = fixture.service.mux.write();
+            mux.get_tab_mut(&tab).unwrap().backing = TabBacking::Pty;
+        }
+        let pty_request = Request { epoch: None, ..operation.clone() };
+        assert_eq!(operate(&fixture.service, &tab, pty_request)
+            .now_or_never().expect("read-only admission must finish before PTY work").unwrap_err(), error);
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.backing = TabBacking::ChatBackend { plugin_id: session.provider.clone(), session_id: operation.thread_id.clone() };
+            target.role_profile = None;
+            target.neighbor_authority = None;
+        }
+    }
+    let mut unexpected = String::new();
+    assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
     for stale in [
         Request { thread_id: "foreign-thread".into(), ..operation.clone() },
         Request { binding_nonce: "foreign-nonce".into(), ..operation.clone() },
