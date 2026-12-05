@@ -21,6 +21,8 @@ interface StreamState {
   turn:number; ordinal:number; seq:number; chunk?:TextCursor & {kind:string; id:string}; turnUsage?:TokenUsage;
   items:Record<string,ChatMsg>; offsetById:Record<string,TextCursor>; warnings:Record<string,number>; controls:Record<string,JsonValue>;
   evidenced:string[]; compacted:string[]; seenItems:string[]; evictedMessages?:string; lastTitle?:string; loading:boolean; settled:boolean; started:boolean;
+  compacting?:string;
+  compactionStatuses?:Record<string,string>;
 }
 const MAX_SESSION_TITLE_CHARS=64;
 export function sanitizeSessionTitle(value:unknown):string | undefined {
@@ -149,7 +151,7 @@ function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamS
       turn:cursor.prompt || 1,ordinal:0,seq:0,items:Object.create(null),offsetById:Object.create(null),warnings:Object.create(null),controls:Object.create(null),evidenced:[],compacted:[],seenItems:[],loading:cursor.loading,settled:false,started:false};
   const state=previous as unknown as StreamState;
   const copy:StreamState={...state,items:Object.assign(Object.create(null),state.items),offsetById:Object.assign(Object.create(null),state.offsetById),warnings:Object.assign(Object.create(null),state.warnings),controls:{...state.controls},
-    evidenced:[...state.evidenced],compacted:[...state.compacted],seenItems:[...state.seenItems],...(state.chunk ? {chunk:{...state.chunk}} : {}),...(state.turnUsage ? {turnUsage:{...state.turnUsage}} : {})};
+    evidenced:[...state.evidenced],compacted:[...state.compacted],seenItems:[...state.seenItems],...(state.compactionStatuses ? {compactionStatuses:Object.assign(Object.create(null),state.compactionStatuses)} : {}),...(state.chunk ? {chunk:{...state.chunk}} : {}),...(state.turnUsage ? {turnUsage:{...state.turnUsage}} : {})};
   copyAccounting(state,copy);
   if (copy.replay !== cursor.replay) {
     copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
@@ -342,6 +344,30 @@ function submittedRow(state:StreamState, events:AgentEvent[], submitted:{sendId:
   }
 }
 const MODE_MARKER=/^\[MODE_UPDATE\] ([A-Za-z][\w-]*)$/;
+function compactionUpdate(state:StreamState, events:AgentEvent[], update:Record<string,JsonValue>):void {
+  const id=validToolCallId(update.compactionId ?? update.messageId ?? update.id);
+  const status=update.status;
+  if (!id || !["in_progress","started","completed","failed","cancelled"].includes(String(status))) return;
+  const previous=state.compactionStatuses?.[id];
+  if (state.compacted.includes(id) || previous && !["in_progress","started"].includes(previous)) return;
+  if (status === "in_progress" || status === "started") {
+    if (state.compacting === id) return;
+    state.compacting=id;
+    if (!state.loading) events.push({kind:"turnState",threadId:state.sessionId,state:"working",detail:"compacting"});
+    return;
+  }
+  const active=state.compacting === id;
+  if (active) delete state.compacting;
+  const statuses=state.compactionStatuses ??= Object.create(null) as Record<string,string>;
+  statuses[id]=String(status);
+  for (const key of Object.keys(statuses).slice(0,-32)) delete statuses[key];
+  if (status === "completed") {
+    state.compacted.push(id);
+    events.push({kind:"contextCompacted",threadId:state.sessionId,itemId:id});
+    if (active && !state.loading) events.push({kind:"turnState",threadId:state.sessionId,state:"idle"});
+  } else if (!state.loading) events.push({kind:"turnState",threadId:state.sessionId,state:"idle",detail:status === "cancelled" ? "interrupted" : "failed"});
+}
+
 /** Gemini CLI reports an approval-mode change as one whole unidentified message chunk instead of current_mode_update. */
 export function sessionUpdate(raw:JsonValue|undefined):Record<string,JsonValue> {
   const update=object(raw);
@@ -508,10 +534,9 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
             state.lastTitle=title;
             events.push({kind:"sessionTitle",threadId:ctx.threadId,title});
           }
-          const compaction=object(object(update._meta).compaction);
+          const compaction=object(object(update._meta)["opencode/compaction"]);
           if (!Object.keys(compaction).length) continue;
-          const id=text(compaction.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
-          if (!state.compacted.includes(id)) {state.compacted.push(id);events.push({kind:"contextCompacted",threadId:ctx.threadId,itemId:id});}
+          compactionUpdate(state,events,compaction);
         }
       } else if (kind === "usage_update" || kind === "turn_completed" || kind === "quota_update") {
         const mapped=contextUsage(ctx.threadId,update);
@@ -532,9 +557,10 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
             if (rateLimits.length) events.push({kind:"rateLimits",threadId:ctx.threadId,rateLimits});
           }
         }
-      } else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
-        const id=text(update.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
-        if (!state.compacted.includes(id)) { state.compacted.push(id);events.push({kind:"contextCompacted",threadId:ctx.threadId,itemId:id}); }
+      } else if (kind === "compaction_update") {
+        compactionUpdate(state,events,update);
+      } else if (kind === "compaction_summary_chunk") {
+        continue;
       } else if (kind === "agent_notice") {
         if (typeof update.message === "string" && update.message.length)
           events.push({kind:"notice",threadId:ctx.threadId,message:update.message.slice(0,4096)});

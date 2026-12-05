@@ -67,6 +67,18 @@ pub(super) fn validate_settings(settings: &RuntimeSettings) -> Result<(), Runtim
     }
     Ok(())
 }
+pub(super) fn validate_session_capabilities(
+    capabilities: &RuntimeSessionCapabilities,
+) -> Result<(), RuntimeFailure> {
+    if capabilities.compact_command.as_ref().is_some_and(|command| {
+        !text(command)
+            || command.len() > 128
+            || command.chars().any(|character| character.is_whitespace() || character == '/')
+    }) {
+        return Err(invalid());
+    }
+    Ok(())
+}
 pub(super) fn validate_authentication(auth: &RuntimeAuthentication) -> Result<(), RuntimeFailure> {
     if auth.methods.len() > 32
         || !unique(auth.methods.iter().map(|v| v.id.as_str()))

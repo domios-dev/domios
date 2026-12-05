@@ -10,9 +10,25 @@ pub(crate) struct CompactionState {
     completed: HashSet<String>,
     failed: bool,
     restoring: usize,
+    requests: HashSet<String>,
+    request_epoch: Option<u64>,
 }
 
 impl CompactionState {
+    pub(crate) fn claim_request(&mut self, epoch: u64, id: &str) -> Result<(), String> {
+        if self.request_epoch != Some(epoch) {
+            self.request_epoch = Some(epoch);
+            self.requests.clear();
+        }
+        if self.requests.contains(id) {
+            return Err("Compaction already requested; do not replay uncertain acknowledgements".into());
+        }
+        if self.requests.len() >= 128 {
+            return Err("Compaction request capacity reached for this runtime epoch".into());
+        }
+        self.requests.insert(id.into());
+        Ok(())
+    }
     pub(crate) fn observed(&self, epoch: u64) -> bool {
         self.epoch == Some(epoch) && !self.completed.is_empty()
     }
@@ -65,6 +81,15 @@ pub(super) fn schedule(
     item: &str,
 ) -> Option<crate::async_runtime::JoinHandle<()>> {
     let expected = session.context.lock().clone();
+    let restoration = RuntimeOperation::Control {
+        thread_id: expected.thread_id.clone(), action: "restoreContext".into(), value: Value::Null,
+    };
+    let supports_restoration = session.adapter.lock().as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|capability| super::super::model::permits(&capability, &restoration, "thread/inject_items"));
+    if !supports_restoration {
+        return None;
+    }
     if expected.epoch != epoch
         || expected.thread_id.as_deref() != Some(thread)
         || !session.compaction.lock().claim(epoch, item)

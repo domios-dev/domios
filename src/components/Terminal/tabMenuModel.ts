@@ -1,4 +1,5 @@
 import { remoteMachineName } from "../../lib/remoteChatState";
+import { compactTarget, type CompactTarget } from "../../lib/runtimeDeclaredControls";
 import { tabActivity } from "../../lib/tabActivity";
 import { lockedView, type LockedView } from "../billing/freeLimitModel";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
@@ -82,7 +83,7 @@ export type TabMenuAction =
   | { type: "replaceOrchestrator"; view: OrchestratorRecoveryMenuView; providerId: string }
   | { type: "reconnect" }
   | { type: "restart" }
-  | { type: "compact"; command: string }
+  | { type: "compact"; target: CompactTarget }
   | { type: "stop" }
   | { type: "fork" }
   | { type: "copySessionId"; sessionId: string }
@@ -324,18 +325,17 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       action: { type: "reconnect" },
     });
   }
-  // The harness's own context compaction, sent as its command, for agents whose harness has one.
-  const compactCommand = input.descriptor?.compact_command?.trim();
-  if (compactCommand && input.tab.agent_type && session.canRestart) {
+  const target = compactTarget(input.tab, input.descriptor);
+  if (input.tab.agent_type && session.canRestart) {
     items.push({
       kind: "item",
       id: "compact",
       testId: "tab-menu-compact",
       label: TAB_SESSION_LABELS.compact,
       icon: "compact",
-      title: "Compact this conversation's context to free room",
-      disabled: busy,
-      action: { type: "compact", command: compactCommand },
+      title: target ? "Compact this conversation's context to free room" : "Context compaction is unavailable for this session",
+      disabled: busy || input.tab.agent_state?.phase === "compacting" || !target,
+      action: target ? { type: "compact", target } : null,
     });
   }
   if (tabActivity(input.tab, input.status).canStop) {

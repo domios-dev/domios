@@ -261,6 +261,36 @@ for (const name of names) {
 assert.deepEqual(fixtureFailures,[],"every shared fixture must obey runtime JSON and authority rules");
 const fixture:Fixture = JSON.parse(fs.readFileSync(new URL("initialize-new-prompt.json",root),"utf8"));
 const ctx = {...fixture.context,tabId:"authority-tab"};
+{
+  const runtime=loadHooks();
+  const unbound={...fixture.context,tabId:"native-compact-command",threadId:undefined};
+  const initialize:Operation={kind:"initialize"};
+  const initializePlan=runtime.runtimePlan(unbound,initialize);
+  const initialized=runtime.runtimeResponse(unbound,initialize,initializePlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{},authMethods:[]}});
+  const capabilities=JSON.parse(fs.readFileSync(new URL("../../../src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/fixtures/runtime-session-capabilities.json",import.meta.url),"utf8"));
+  assert.ok(initialized.kind === "complete" && initialized.result.kind === "initialized");
+  if(initialized.kind === "complete" && initialized.result.kind === "initialized") assert.deepEqual(plain(initialized.result.sessionCapabilities),capabilities.advertised);
+  const open:Operation={kind:"openThread",instructions:"opaque bootstrap must not prefix commands",settings:{}};
+  const opening=runtime.runtimePlan(unbound,open);
+  runtime.runtimeResponse(unbound,open,opening.state,{kind:"success",value:{sessionId:"compact-own"}});
+  const own={...unbound,threadId:"compact-own"};
+  const compact:Operation={kind:"control",threadId:own.threadId,action:"compact",value:null};
+  assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
+  const commands=(names:string[]):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:own.threadId,update:{sessionUpdate:"available_commands_update",availableCommands:names.map(name=>({name,description:"opaque"}))}}});
+  runtime.runtimeReduce(own,null,[commands(["compact"])]);
+  const plan=runtime.runtimePlan(own,compact);
+  assert.deepEqual(plain(plan.action),{kind:"request",call:{method:"session/prompt",params:{sessionId:own.threadId,prompt:[{type:"text",text:"/compact"}]}}});
+  const acknowledged=runtime.runtimeResponse(own,compact,plan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  assert.deepEqual(plain(acknowledged),{kind:"complete",result:{kind:"done"},events:[]});
+  runtime.runtimeReduce(own,null,[commands([])]);
+  assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
+  assert.throws(()=>runtime.runtimePlan(own,{...compact,threadId:"foreign"}));
+  assert.equal(runtime.runtimePlan({...own,bindingNonce:"rebound"},compact).action.kind,"refused");
+  const next:Operation={kind:"submitTurn",threadId:own.threadId,sendId:"after-compact",input:{text:"opaque next input",attachments:[]},settings:{}};
+  const nextPlan=runtime.runtimePlan(own,next);
+  assert.ok(nextPlan.action.kind === "request");
+  if(nextPlan.action.kind === "request") assert.deepEqual((nextPlan.action.call.params as {prompt:JsonValue[]}).prompt,[{type:"text",text:"opaque bootstrap must not prefix commands"},{type:"text",text:"opaque next input"}]);
+}
 const init:Operation = {kind:"initialize"};
 const initPlan = hooks.runtimePlan(ctx,init);
 hooks.runtimeResponse(ctx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]}});

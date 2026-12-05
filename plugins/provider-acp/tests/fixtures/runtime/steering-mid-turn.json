@@ -339,7 +339,10 @@
           "kind": "complete",
           "result": {
             "kind": "initialized",
-            "midTurnInput": true
+            "midTurnInput": true,
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {

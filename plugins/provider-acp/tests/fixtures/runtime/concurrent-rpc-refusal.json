@@ -667,7 +667,8 @@
             "binaryVersion": "0.0.1",
             "sessionCapabilities": {
               "list": true,
-              "close": true
+              "close": true,
+              "compactCommand": "compact"
             }
           },
           "events": [

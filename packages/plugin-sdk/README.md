@@ -324,6 +324,19 @@ export default plugin;
 `localRecordingTrigger.button` supplies the selected interface/collection, report schema, approved singleton button usages, press usage and duplicate window. Native adapters validate that declared shape instead of branching on manufacturer identity. A missing native mapping remains unavailable.
 
 
+## Context compaction
+
+An initialized runtime may declare `sessionCapabilities.compact: true` for its
+native `control` action `compact`. Alternatively, `compactCommand` names the
+exact command that must also occur in that bound session's advertised commands.
+The provider validates that advertisement again before invoking the protocol
+command; it must not prepend bootstrap instructions or substitute a summary prompt.
+Core routes neither option through ordinary Chat sends. Unsupported sessions refuse.
+An operation acknowledgement means requested; native stream events establish
+compacting, completion or failure. Completed records retain their native identities
+when projected from history. Host context reinjection runs only where its native
+operation is declared; providers otherwise retain their own session instructions.
+
 ## Turn-scoped runtime requests
 
 A stdio provider can declare `agentRuntime.turnScopedRequests: ["submitTurn"]`

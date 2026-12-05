@@ -213,7 +213,7 @@ pub enum AgentAction {
         #[arg(long = "tab", value_name = "TAB")]
         tab: Option<String>,
     },
-    /// Compact agent context (sends /compact to Claude)
+    /// Request the bound provider's native context compaction; unsupported sessions refuse
     Compact {
         /// Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
         #[arg(long = "tab", value_name = "TAB")]

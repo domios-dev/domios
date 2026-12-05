@@ -13,6 +13,7 @@ pub mod children;
 pub mod cli_exception;
 mod client_bridge;
 mod completions;
+pub mod compact;
 pub mod controls;
 pub mod declared_controls;
 pub mod engine;

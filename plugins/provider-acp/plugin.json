@@ -186,6 +186,7 @@
           "session/cancel"
         ],
         "control": [
+          "session/prompt",
           "initialize",
           "authenticate",
           "session/set_mode",

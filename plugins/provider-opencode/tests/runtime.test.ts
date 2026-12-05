@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { historyRows } from "../src/runtimeProjection";
 import fs from "node:fs";
 import type {JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
 import {runtimePlan, runtimeResponse, runtimeReduce} from "../src/runtime";
@@ -233,5 +234,25 @@ check("resume and history refuse foreign ownership while preserving page cursor"
   assert.deepEqual(olderPlan.action,{kind:"request",call:{method:"session.messages",params:{path:{sessionID:ctx.threadId},query:{limit:"40",before:cursor}}}});
   assert.equal(response(ctx,older,olderPlan.state,body,{"x-next-cursor":cursor}).kind,"refused");
   assert.throws(()=>response(ctx,op,plan.state,JSON.parse(JSON.stringify(body).replaceAll("ses_owned","ses_foreign"))));
+});
+check("native v1 compaction uses summarize once and only stream events mark completion",()=>{
+  const ctx=loaded("native-compaction-v1");
+  const op:Operation={kind:"control",threadId:ctx.threadId,action:"compact",value:null};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"session.summarize",params:{path:{sessionID:ctx.threadId},body:{providerID:"paid",modelID:"model",auto:false}}});
+  const accepted=response(ctx,op,plan.state,true);
+  assert.equal(accepted.kind,"complete");
+  if(accepted.kind === "complete") assert.deepEqual(accepted.events,[]);
+  assert.throws(()=>runtimePlan(ctx,{...op,threadId:"foreign"}));
+  const frame:RuntimeFrame={kind:"notification",method:"session.compacted",params:{type:"session.compacted",properties:{sessionID:ctx.threadId!}}};
+  const summary:RuntimeFrame={kind:"notification",method:"http/event",params:{type:"message.updated",properties:{info:{id:"native-summary",sessionID:ctx.threadId!,role:"assistant",summary:true}}}};
+  const completed=runtimeReduce(ctx,null,[summary,frame,frame]);
+  assert.ok(completed.events.some(event=>event.kind === "chatItem" && event.item.timelineMarker?.kind === "context_compaction"));
+  const restored=historyRows(ctx.threadId!,[{info:{id:"native-summary",sessionID:ctx.threadId,role:"assistant",summary:true},parts:[]}]);
+  assert.equal(restored[0].id,"native-summary:compaction");
+  assert.equal(completed.events.filter(event=>event.kind === "chatItem").length,1);
+  const live=completed.events.find(event=>event.kind === "chatItem");
+  if(live?.kind === "chatItem") assert.equal(live.item.id,restored[0].id);
+  assert.equal(runtimeReduce(ctx,null,[{...frame,params:{type:"session.compacted",properties:{sessionID:"foreign"}}}]).events.length,0);
 });
 console.log(`${count} OpenCode runtime cases passed`);

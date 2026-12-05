@@ -32,11 +32,11 @@ const baseCtx: RuntimeContext = {
       update: {
         sessionUpdate: "session_info_update",
         title,
-        ...(compaction ? { _meta: { compaction } } : {}),
+        ...(compaction ? { _meta: { "opencode/compaction": compaction } } : {}),
       },
     },
   });
-  const first = reduceStream(ctx, null, [titleFrame("  Fix\tauth\u0007 flow  ", { id: "cmp-1" })], { prompt: 1, replay: 0, loading: false });
+  const first = reduceStream(ctx, null, [titleFrame("  Fix\tauth\u0007 flow  ", { messageId: "cmp-1", status: "completed" })], { prompt: 1, replay: 0, loading: false });
   assert.deepEqual(
     first.events.filter(event => event.kind === "sessionTitle" || event.kind === "contextCompacted"),
     [
@@ -51,6 +51,30 @@ const baseCtx: RuntimeContext = {
     updated.events.filter(event => event.kind === "sessionTitle"),
     [{ kind: "sessionTitle", threadId: "session-title", title: "Auth flow verified" }],
   );
+}
+
+{
+  const ctx={...baseCtx,threadId:"native-lifecycle"};
+  const cursor={prompt:1,replay:0,loading:false};
+  const update=(fields:Record<string,JsonValue>):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:ctx.threadId,update:fields}});
+  const start=update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"in_progress"});
+  const chunk=update({sessionUpdate:"compaction_summary_chunk",compactionId:"native-id",content:{type:"text",text:"opaque native summary"}});
+  const started=reduceStream(ctx,null,[start,start,chunk,chunk],cursor);
+  assert.equal(started.events.filter(event=>event.kind === "contextCompacted").length,0);
+  assert.equal(started.events.filter(event=>event.kind === "turnState" && event.detail === "compacting").length,1);
+  const unknown=reduceStream(ctx,started.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"unknown"})],cursor);
+  assert.equal(unknown.events.some(event=>event.kind === "contextCompacted"),false);
+  const completed=reduceStream(ctx,unknown.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"}),chunk,update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"})],cursor);
+  assert.deepEqual(completed.events.filter(event=>event.kind === "contextCompacted"),[{kind:"contextCompacted",threadId:ctx.threadId,itemId:"native-id"}]);
+  const replay=reduceStream(ctx,null,[update({sessionUpdate:"session_info_update",_meta:{"opencode/compaction":{messageId:"native-id",status:"completed"}}})],{...cursor,loading:true});
+  assert.deepEqual(replay.events.filter(event=>event.kind === "contextCompacted"),completed.events.filter(event=>event.kind === "contextCompacted"));
+  for(const status of ["failed","cancelled"] as const) {
+    const failed=reduceStream(ctx,started.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status}),update({sessionUpdate:"compaction_update",compactionId:"native-id",status})],cursor);
+    assert.equal(failed.events.some(event=>event.kind === "contextCompacted"),false);
+    assert.equal(failed.events.filter(event=>event.kind === "turnState" && event.detail === (status === "cancelled" ? "interrupted" : "failed")).length,1);
+    const late=reduceStream(ctx,failed.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"})],cursor);
+    assert.equal(late.events.some(event=>event.kind === "contextCompacted"),false);
+  }
 }
 
 // 2. configOptions: boolean toggles, grouped selects, and descriptions.

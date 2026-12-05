@@ -14,6 +14,9 @@ interface State {
   epoch:number;nonce:string;thread:string;seq:number;turn?:string;
   messages:Record<string,Record<string,unknown>>;parts:Record<string,Part>;echoes:Record<string,Echo>;
   evidenced:string[];completed:string[];usage:string[];errors:string[];
+  compacting?:boolean;
+  compactionId?:string;
+  compactionCompleted?:boolean;
 }
 function stateFor(ctx:RuntimeContext, raw:JsonValue):State {
   const previous=object(raw);
@@ -82,6 +85,14 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     const frame=frames[index], event=object(frame.params);
     if (ownSession(event) !== ctx.threadId) continue;
     const params=object(event.properties), type=event.type;
+    if (type === "session.compacted") {
+      if (state.compactionCompleted) continue;
+      state.compactionCompleted=true;
+      events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:state.compactionId ?? `${ctx.threadId}:compaction:${state.seq+1}`,seq:++state.seq,type:"system",content:"",timelineMarker:{kind:"context_compaction"}}});
+      state.compacting=false;
+      events.push({kind:"turnState",threadId:ctx.threadId,state:"idle"});
+      continue;
+    }
     if (frame.kind === "request") {
       const prompt=requestPrompt(ctx,frame);
       const turn=state.turn ?? ctx.activeTurnId;
@@ -91,9 +102,10 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     if (type === "message.updated") {
       const info=object(params.info), id=text(info.id);
       if (!id || (info.role !== "user" && info.role !== "assistant")) continue;
-      state.messages[id]={id,role:info.role,...(info.time ? {time:info.time} : {}),...(text(info.parentID) ? {parentID:info.parentID} : {})};
+      state.messages[id]={id,role:info.role,...(info.summary === true ? {summary:true} : {}),...(info.time ? {time:info.time} : {}),...(text(info.parentID) ? {parentID:info.parentID} : {})};
       bounded(state.messages,128);
       if (info.role === "assistant") {
+        if (info.summary === true) {state.compactionId=`${id}:compaction`;state.compactionCompleted=false;}
         const tokens=object(info.tokens), cache=object(tokens.cache), completed=count(object(info.time).completed), usage=completed === undefined ? null : parseUsageRecord(info,Math.floor(completed/1000));
         if (completed !== undefined && !state.usage.includes(id) && usage?.kind === "response") {
           state.usage.push(id);state.usage=state.usage.slice(-256);
@@ -112,7 +124,13 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     }
     if (type === "message.part.updated") {
       const part=object(params.part), id=text(part.id), info=state.messages[String(part.messageID)];
+      if (part.type === "compaction" && id && !state.parts[id]) {
+        state.parts[id]={seq:++state.seq,bytes:0};state.compacting=true;state.compactionCompleted=false;delete state.compactionId;
+        events.push({kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"});
+        continue;
+      }
       if (!id || !info) continue;
+      if (info.summary === true) continue;
       if (info.role === "user") {
         evidence(ctx,state,part,ctx.streamWindow?.frameSequences?.[index],events);
         if (!binding(ctx).sends.some(send=>send.messageId === part.messageID) && part.type === "text" && typeof part.text === "string" && part.synthetic !== true)
@@ -138,6 +156,7 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       continue;
     }
     if (type === "session.status" || type === "session.idle") {
+      if (state.compacting) continue;
       const status=type === "session.idle" ? "idle" : object(params.status).type;
       const turn=currentTurn(ctx,state,index);
       if (status === "busy" || status === "retry") {

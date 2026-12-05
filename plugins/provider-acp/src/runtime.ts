@@ -28,8 +28,10 @@ interface Negotiation {
   modelStateId?:string;
   sessionActive?:boolean;
   instructions?:string;
+  sessionInstructions?:string;
   cursor:StreamCursor;
   inFlight:boolean;
+  nativeCompaction?:boolean;
   promptOrdinal?:number;
   queued?:{prompt:number;sendId:string;completed?:{stopReason:string;usage?:TokenUsage}}[];
   mcpUnavailable?:string;
@@ -209,14 +211,15 @@ function attachmentFileName(rawPath:string):string {
   return parts.length ? parts[parts.length-1] : rawPath;
 }
 
-function sessionCapabilitiesSummary(raw:unknown):{fork?:true;list?:true;close?:true}|undefined {
+function sessionCapabilitiesSummary(raw:unknown):{compactCommand:string;fork?:true;list?:true;close?:true} {
   const session=object(object(raw).sessionCapabilities);
-  const summary:{fork?:true;list?:true;close?:true}={
+  const summary:{compactCommand:string;fork?:true;list?:true;close?:true}={
+    compactCommand:"compact",
     ...(record(session.fork) ? {fork:true} : {}),
     ...(record(session.list) ? {list:true} : {}),
     ...(record(session.close) ? {close:true} : {}),
   };
-  return Object.keys(summary).length ? summary : undefined;
+  return summary;
 }
 
 function normalizeSessionCwd(rawPath:string):string {
@@ -299,6 +302,14 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
   }
   const state = negotiated(ctx);
   if (!state) return refusePlan("ACP initialization is required for this runtime epoch");
+  if (op.kind === "control" && op.action === "compact") {
+    const sessionId=ownSession(ctx,state);
+    if (!state.settings?.commands?.some(command=>command.name === "compact")) return refusePlan("Compaction was not advertised by this session");
+    if (state.inFlight || ctx.activeTurnId) return refusePlan("Compaction requires an idle ACP session");
+    state.nativeCompaction=true;
+    state.cursor.loading=false;
+    return request(methods.prompt,{sessionId,prompt:[{type:"text",text:"/compact"}]});
+  }
   if (op.kind === "control" && op.action === "auth") {
     return request(methods.initialize, {protocolVersion, clientCapabilities:clientCapabilities(ctx), clientInfo:{name:"domios",title:"Domios",version:ctx.hostVersion}});
   }
@@ -381,6 +392,7 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "submitTurn": {
       const sessionId = ownSession(ctx, state);
+      state.nativeCompaction=false;
       const slash=op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
       if (slash && !state.settings?.commands?.some(command=>command.name === slash[1]))
         return refusePlan("Command was not advertised by this session");
@@ -502,6 +514,10 @@ function steeringResponse(ctx:RuntimeContext, op:Extract<Operation,{kind:"submit
   const sessionId=ctx.threadId;
   const turnId=object(raw).turnId;
   if (reply.kind === "error") {
+    if (op.kind === "control" && op.action === "compact") {
+      const state=negotiated(ctx);
+      if (state) state.nativeCompaction=false;
+    }
     if (reply.error.code === -32000) return refused("authentication_required",reply.error.message);
     return {kind:"refused",reason:{code:"provider_refused",message:reply.error.message},beforeAcceptance:[-32601,-32602].includes(reply.error.code)};
   }
@@ -599,7 +615,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     const steering=object(object(value._meta).steering).supported === true;
     remember(ctx, {epoch:ctx.epoch, nonce:ctx.bindingNonce,
       capabilities:object(value.agentCapabilities), steering, authMethods, authenticated, required:authenticated ? false : prior?.required,
-      sessionId:prior?.sessionId, sessionActive:prior?.sessionActive, instructions:prior?.instructions,
+      sessionId:prior?.sessionId, sessionActive:prior?.sessionActive, instructions:prior?.instructions, sessionInstructions:prior?.sessionInstructions,
       cursor:prior?.cursor ?? {replay:0,prompt:0,loading:false},inFlight:prior?.inFlight ?? false,
       promptOrdinal:prior?.promptOrdinal, projection:prior?.projection, promptSend:prior?.promptSend, queued:prior?.queued, settings:prior?.settings, modelStateId:prior?.modelStateId});
     const sessionCapabilities=sessionCapabilitiesSummary(value.agentCapabilities);
@@ -608,6 +624,12 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
   }
   const state = negotiated(ctx);
   if (!state) return refused("provider_refused", "ACP initialization is required for this runtime epoch");
+  if (op.kind === "control" && op.action === "compact" && method === methods.prompt) {
+    ownSession(ctx,state);
+    if (typeof value.stopReason !== "string") return refused("protocol_error","ACP command response is missing stopReason; do not replay");
+    state.instructions=state.sessionInstructions;
+    return {kind:"complete",result:{kind:"done"},events:[]};
+  }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && ["session/set_config_option","session/set_model"].includes(String(method))) {
     if (!state.sessionActive || !state.sessionId || op.kind === "resumeThread" && state.sessionId !== op.threadId)
       return refused("binding_mismatch","ACP session is not active in this runtime");
@@ -642,6 +664,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     state.sessionId = sessionId;
     state.sessionActive = true;
     state.instructions = op.instructions;
+    state.sessionInstructions = op.instructions;
     state.cursor.loading=op.kind === "resumeThread";
     state.settings={commands:[],configOptions:[],modes:[],...sessionSettings(value)};
     state.modelStateId=sessionModel(value.models,configOptions(value.configOptions))?.id;
@@ -735,10 +758,12 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       && sequence !== undefined && sequence > witness.afterSequence;
     const updateKind=sessionUpdate(object(frame.params).update).sessionUpdate;
     if ((ctx.restoredRowOrdinal ?? 0) > 0 && (state.cursor.loading || !attributable)
+      && !(state.nativeCompaction && ["compaction_update","compaction_summary_chunk"].includes(String(updateKind)))
       && ["user_message_chunk","agent_message_chunk","agent_thought_chunk","tool_call","tool_call_update","plan",
         "compaction_update","compaction_summary_chunk"].includes(String(updateKind))) continue;
     const cursor=attributable ? state.cursor : {...state.cursor,prompt:Number(object(projection).prompt) || 0,
       loading:state.cursor.loading || object(projection).loading === true,unattributed:true};
+    if (state.nativeCompaction && ["compaction_update","compaction_summary_chunk","session_info_update"].includes(String(updateKind))) cursor.loading=false;
     if (!attributable && projection === null)
       projection={...object(reduceStream(ctx,null,[],cursor).state),turn:0};
     const frameContext=!window ? ctx : {...ctx,claimedSends:ctx.claimedSends.filter(claim=>
@@ -749,6 +774,7 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     projection=reduced.state;events.push(...reduced.events);
   }
   const reduction={state:projection,events};
+  if (state.nativeCompaction && events.some(event=>event.kind === "contextCompacted" || event.kind === "turnState" && (event.detail === "failed" || event.detail === "interrupted"))) state.nativeCompaction=false;
   for (const event of reduction.events) if (event.kind === "controlsConfirmed") {
     applySettings(state,event.settings,true);
   }
