@@ -108,11 +108,12 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
           <summary className="cursor-pointer hover:text-[var(--ct-fg)]">Check details</summary>
           {update.checkDetails.map(({ source, line }) => <div key={source} className="mt-1 break-words">{line}</div>)}
         </details>}
+        {update.providerRows.some(row => row.state === "available") && <p className="m-0 text-[11px] text-[var(--ct-muted-fg)]">Provider CLI updates are handled individually; pinned packages cannot be updated here.</p>}
         <UpdateBlockingTabs tabs={update.blockingTabs} />
         {children}
         <div className="flex items-center justify-between gap-2 border-t border-[var(--ct-border)] pt-3">
           <Button variant="ghost" size="compact" className="-ml-3 gap-1.5" disabled={update.checking || (update.busy && !update.error)} onClick={() => void update.retry()}><RotateCw size={13} aria-hidden="true" />Check again</Button>
-          <Button variant="primary" size="compact" className="gap-1.5" aria-label="Update all" disabled={update.busy || update.checking || update.awaitingRetry || !update.rows.some(item => !item.channelError && item.state !== "completed" && update.items.some(offer => offer.id === item.id))} loading={update.busy} onClick={() => void update.updateAll()}>{update.busy ? "Updating components" : "Update all"}</Button>
+          <Button variant="primary" size="compact" className="gap-1.5" aria-label={update.providerRows.length ? "Update app, interface and plugins" : "Update all"} disabled={update.busy || update.checking || update.awaitingRetry || !update.rows.some(item => !item.channelError && item.state !== "completed" && update.items.some(offer => offer.id === item.id))} loading={update.busy} onClick={() => void update.updateAll()}>{update.busy ? "Updating components" : update.providerRows.length ? "Update app, interface and plugins" : "Update all"}</Button>
         </div>
       </div>
   );

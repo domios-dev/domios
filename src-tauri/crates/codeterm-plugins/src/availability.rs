@@ -85,7 +85,6 @@ pub enum UpdateKind {
     Plugin,
     App,
     Frontend,
-    Provider,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]

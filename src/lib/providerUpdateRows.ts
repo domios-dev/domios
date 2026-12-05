@@ -29,6 +29,12 @@ function compare(current: string, latest: string): number | null {
   return 0;
 }
 
+export function unavailableProviderUpdateRow(providerId: string, name: string): ProviderUpdateRow {
+  return { id: JSON.stringify(["provider", providerId, null]), group: "Providers", name: `${name} CLI`,
+    currentVersion: "Unknown", targetVersion: null, state: "last_known", alreadyCurrent: false,
+    kind: "provider", target: { provider: providerId, profile: null }, canApply: false, lastKnown: "Update availability unknown" };
+}
+
 export function providerUpdateRows(providerId: string, name: string, status: ProviderCliStatus): ProviderUpdateRow[] {
   const profiles = status.launch_profiles as ProfileStatus[] | undefined;
   if (profiles) return profiles.filter(profile => profile.installed !== false).map<ProviderUpdateRow>(profile => {
