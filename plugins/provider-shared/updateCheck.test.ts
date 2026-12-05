@@ -107,6 +107,7 @@ describe("provider update selection", () => {
     host.fetch.mockReturnValue({ status: 200, body: "invalid" });
     expect(check(host, "opencode", "https://opaque", compatibility)).toBeNull();
     expect(check(makeHost("claude", 0, { name: "opaque" }), "claude", "https://opaque")).toBeNull();
+    expect(check(makeHost("claude", 0, { version: "invalid" }), "claude", "https://opaque")).toBeNull();
   });
   it("yields before any probe runs and never uses the blocking host calls", () => {
     const host = makeHost();
