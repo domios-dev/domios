@@ -186,3 +186,148 @@ fn catalogue_inputs_use_only_declared_credential_home_for_both_transports() {
         }
     }
 }
+
+#[test]
+fn bundled_fallback_config_environment_isolates_explicit_home_with_native_js_parity() {
+    use super::super::JsChatBackend;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    let root = super::workspace_plugins_root();
+    let fallback_manifests: Vec<_> = std::fs::read_dir(root)
+        .expect("bundled plugins directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("plugin.json"))
+        .filter_map(|path| {
+            let manifest = PluginManifest::load(&path).ok()?;
+            manifest
+                .model_catalogue
+                .config_file_environments
+                .iter()
+                .any(|entry| entry.fallback_file.is_some())
+                .then_some((path, manifest))
+        })
+        .collect();
+    assert!(
+        !fallback_manifests.is_empty(),
+        "expected at least one bundled provider declaring fallbackFile"
+    );
+
+    let fixture_root = if cfg!(windows) {
+        PathBuf::from(r"C:\domios-catalogue-isolation-fixture")
+    } else {
+        PathBuf::from("/domios-catalogue-isolation-fixture")
+    };
+    let default_home = fixture_root.join("owner-home");
+    let selected_home = fixture_root.join("scratch-home");
+    let cwd = fixture_root.join("cwd");
+    let expand_home = |path: &str| {
+        if let Some(rest) = path.strip_prefix("~/") {
+            Some(default_home.join(rest))
+        } else if path == "~" {
+            Some(default_home.clone())
+        } else {
+            Some(PathBuf::from(path))
+        }
+    };
+
+    for (manifest_path, manifest) in fallback_manifests {
+        let js = load_one(&manifest_path).unwrap();
+        let native = RequiredLiveNativeStub {
+            id: manifest.id.clone(),
+            display_name: manifest.display_name.clone(),
+            model_catalogue: manifest.model_catalogue.clone(),
+        };
+        assert_eq!(
+            native.model_catalogue_capability(),
+            js.model_catalogue_capability()
+        );
+        let vm = Arc::new(
+            PluginVm::from_source_with(
+                &manifest.id,
+                "module.exports.default = {};".into(),
+                Some(std::fs::read_to_string(&manifest_path).unwrap()),
+            )
+            .unwrap(),
+        );
+        let chat = JsChatBackend::from_manifest(vm.clone(), &manifest);
+        assert_eq!(
+            chat.model_catalogue_capability(),
+            js.model_catalogue_capability()
+        );
+
+        let capability = js.model_catalogue_capability();
+        let credential = selected_home.join("auth.json");
+        for entry in capability
+            .config_file_environments
+            .iter()
+            .filter(|entry| entry.fallback_file.is_some())
+        {
+            let fallback_raw = entry.fallback_file.as_deref().unwrap();
+            let default_cache = expand_home(fallback_raw).unwrap();
+            let selected_cache = entry
+                .subdir
+                .split(['/', '\\'])
+                .filter(|part| !part.is_empty())
+                .fold(selected_home.clone(), |path, part| path.join(part));
+
+            let isolated = capability.fingerprint_files_with(
+                vec![credential.clone()],
+                |var| (var == entry.variable).then(|| selected_home.as_os_str().to_os_string()),
+                expand_home,
+                || Some(cwd.clone()),
+            );
+            assert!(isolated.contains(&credential));
+            assert!(isolated.contains(&selected_cache));
+            assert!(
+                !isolated.contains(&default_cache),
+                "explicit {} must exclude default cache {}",
+                entry.variable,
+                default_cache.display()
+            );
+
+            for value in [None, Some(selected_home.to_string_lossy().into_owned())] {
+                let inherited_default_cache = PluginManifest::expand_home(fallback_raw).unwrap();
+                let context = crate::provider_account::InvocationContext::new(
+                    manifest.id.clone(),
+                    "catalogue-fixture".into(),
+                    [(entry.variable.clone(), value.clone())].into(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .unwrap();
+                crate::provider_account::with_context(Some(context), || {
+                    let chat = JsChatBackend::from_manifest(vm.clone(), &manifest);
+                    for files in [
+                        native
+                            .model_catalogue_capability()
+                            .fingerprint_files(Vec::new()),
+                        js.model_credential_files(),
+                        chat.model_catalogue_input_files(),
+                    ] {
+                        assert!(!files.contains(&default_cache));
+                        assert!(!files.contains(&inherited_default_cache));
+                        assert_eq!(files.contains(&selected_cache), value.is_some());
+                    }
+                });
+            }
+
+            for unset in [None, Some(OsString::new())] {
+                let fallback_files = capability.fingerprint_files_with(
+                    vec![credential.clone()],
+                    |_| unset.clone(),
+                    expand_home,
+                    || Some(cwd.clone()),
+                );
+                assert!(fallback_files.contains(&credential));
+                assert!(
+                    fallback_files.contains(&default_cache),
+                    "absent/empty {} must retain default cache {}",
+                    entry.variable,
+                    default_cache.display()
+                );
+            }
+        }
+    }
+}
