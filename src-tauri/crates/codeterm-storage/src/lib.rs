@@ -29,10 +29,11 @@ pub use repositories::cron::{
 };
 pub use repositories::desk::{
     DeskAgentSessionIdentity, DeskLayoutNode, DeskLeafFields, DeskPrompt, DeskRepository,
-    DeskSnapshot, DeskState, DeskTab, DeskTeam, DeskTeamLifecycle, DeskWorkspace, DeskWorkspaceApp,
-    MAX_DESK_CATALOGUE, MAX_DESK_LAYOUT_DEPTH, MAX_DESK_LAYOUT_NODES, MAX_DESK_LEAF_BYTES,
-    MAX_DESK_PROMPT_BYTES, MAX_DESK_TABS, MAX_DESK_TEAMS, MAX_DESK_WORKSPACES,
-    MAX_DESK_WORKSPACE_APPS, MAX_DESK_WORKSPACE_APP_JSON_BYTES, MAX_DESK_WORKSPACE_APP_STATE_BYTES,
+    DeskSnapshot, DeskStartupReservation, DeskStartupReservationState, DeskState, DeskTab,
+    DeskTeam, DeskTeamLifecycle, DeskWorkspace, DeskWorkspaceApp, MAX_DESK_CATALOGUE,
+    MAX_DESK_LAYOUT_DEPTH, MAX_DESK_LAYOUT_NODES, MAX_DESK_LEAF_BYTES, MAX_DESK_PROMPT_BYTES,
+    MAX_DESK_TABS, MAX_DESK_TEAMS, MAX_DESK_WORKSPACES, MAX_DESK_WORKSPACE_APPS,
+    MAX_DESK_WORKSPACE_APP_JSON_BYTES, MAX_DESK_WORKSPACE_APP_STATE_BYTES,
 };
 pub use repositories::sentinel::{
     AmendmentRecord, BatchFence, BlueprintJournalEntry, BlueprintJournalWrite, BucketDefinition,

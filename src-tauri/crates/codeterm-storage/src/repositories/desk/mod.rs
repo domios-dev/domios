@@ -2,7 +2,9 @@
 
 mod mutations;
 mod queries;
+mod reap_fence;
 mod records;
+mod startup_reservation;
 
 pub(crate) use mutations::remove_team;
 
@@ -16,6 +18,7 @@ pub use records::{
     MAX_DESK_TABS, MAX_DESK_TEAMS, MAX_DESK_WORKSPACES, MAX_DESK_WORKSPACE_APPS,
     MAX_DESK_WORKSPACE_APP_JSON_BYTES, MAX_DESK_WORKSPACE_APP_STATE_BYTES,
 };
+pub use startup_reservation::{DeskStartupReservation, DeskStartupReservationState};
 
 use crate::error::StorageError;
 use crate::owner::Storage;
