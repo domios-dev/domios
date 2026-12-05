@@ -75,6 +75,11 @@ const baseCtx: RuntimeContext = {
     const late=reduceStream(ctx,failed.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"})],cursor);
     assert.equal(late.events.some(event=>event.kind === "contextCompacted"),false);
   }
+  let bounded:JsonValue=null;
+  for(let index=0;index<40;index++) {
+    bounded=reduceStream(ctx,bounded,[update({sessionUpdate:"compaction_update",compactionId:`${index}-${"x".repeat(4000)}`,status:"failed"})],cursor).state;
+    assert.ok(Buffer.byteLength(JSON.stringify(bounded))<47000,"native compaction status identities retain the existing stream-state budget");
+  }
 }
 
 // 2. configOptions: boolean toggles, grouped selects, and descriptions.

@@ -360,7 +360,12 @@ function compactionUpdate(state:StreamState, events:AgentEvent[], update:Record<
   if (active) delete state.compacting;
   const statuses=state.compactionStatuses ??= Object.create(null) as Record<string,string>;
   statuses[id]=String(status);
-  for (const key of Object.keys(statuses).slice(0,-32)) delete statuses[key];
+  let retainedBytes=2, retained=0;
+  for (const key of Object.keys(statuses).reverse()) {
+    const bytes=utf8Length(JSON.stringify(key))+utf8Length(JSON.stringify(statuses[key]))+2;
+    if (++retained > 32 || retainedBytes+bytes > 8192) delete statuses[key];
+    else retainedBytes+=bytes;
+  }
   if (status === "completed") {
     state.compacted.push(id);
     events.push({kind:"contextCompacted",threadId:state.sessionId,itemId:id});
