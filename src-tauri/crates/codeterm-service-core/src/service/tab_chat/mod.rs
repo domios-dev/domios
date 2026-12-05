@@ -247,6 +247,80 @@ pub fn stamp_record_incarnation(messages: &mut [ChatMsg], incarnation: &str) {
     }
 }
 
+pub fn stamp_session_incarnation(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+    rows: &mut [ChatMsg],
+) -> Result<(), String> {
+    if !rows.iter().any(|row| {
+        matches!(
+            row.source_record.as_ref(),
+            Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { .. })
+        )
+    }) {
+        return Ok(());
+    }
+    let identity = session_file_identity(svc, provider_id, cwd, session_id)?;
+    stamp_record_incarnation(rows, &identity);
+    Ok(())
+}
+
+pub fn session_file_identity(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+) -> Result<String, String> {
+    let path = svc
+        .agent_registry
+        .with_provider(provider_id, |provider| {
+            provider.session_file_path_checked(cwd, session_id)
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .ok_or("Session transcript identity is unavailable")?;
+    let source = registry::JsonlSource::default();
+    let identity = match source.observe(session_id, &path, None, 0) {
+        registry::SourceObservation::Present {
+            incarnation: Some(identity),
+            restart: false,
+        } => identity,
+        _ => return Err("Session transcript identity is unavailable".into()),
+    };
+    Ok(identity.id.to_string())
+}
+
+pub fn session_record_digest(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+    record: &codeterm_types::agent::delivery::SourceRecord,
+) -> Result<Option<String>, String> {
+    use sha2::{Digest, Sha256};
+    let codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. } = record else {
+        return Ok(None);
+    };
+    let path = svc
+        .agent_registry
+        .with_provider(provider_id, |provider| {
+            provider.session_file_path_checked(cwd, session_id)
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .ok_or("Session transcript is unavailable")?;
+    let chunk = codeterm_plugin::jsonl_window::read_records_from(&path, *record_start, 1)
+        .map_err(|error| error.to_string())?;
+    if chunk.new_offset <= *record_start {
+        return Err("Session transcript record is unavailable".into());
+    }
+    Ok(Some(format!("{:x}", Sha256::digest(&chunk.bytes))))
+}
+
 fn apply_capabilities(
     rich: &RichMessage,
     mut messages: Vec<ChatMsg>,
@@ -781,9 +855,24 @@ pub fn tab_chat_snapshot(
         };
         (tab.context_epoch_archives.clone(), current)
     };
+    let current_tab = { svc.mux.read().get_tab(tab_id).cloned() };
+    let current_messages = if let Some(tab) = current_tab {
+        if archives.iter().any(|archive| {
+            archive.visit.is_some()
+                && Some(&archive.session_id) == tab.agent_session_id.as_ref()
+                && Some(&archive.provider) == tab.agent_type.as_ref()
+        }) {
+            session_segments::current_visit_messages(svc, &archives, &tab, current_messages)?
+        } else {
+            current_messages
+        }
+    } else {
+        return Err("Tab not found".into());
+    };
     if let Some((provider, cwd, session_id, transport)) = current.as_ref() {
         archives.retain(|archive| {
-            archive.provider.as_str() != provider.as_str()
+            archive.visit.is_some()
+                || archive.provider.as_str() != provider.as_str()
                 || (*transport == crate::multiplexer::types::ContextEpochTransport::AgentProvider
                     && archive.cwd.as_str() != cwd.as_str())
                 || archive.session_id.as_str() != session_id.as_str()
@@ -796,6 +885,7 @@ pub fn tab_chat_snapshot(
         .unwrap_or_default();
     let mut messages = session_segments::project_with_archived_provider_sessions(
         svc,
+        tab_id,
         &archives,
         current_session_id,
         current_messages,
@@ -955,7 +1045,7 @@ pub fn session_chat_snapshot(
 
 /// Bounded messages of one session and the source offset they start at; `0`
 /// when the whole transcript is present.
-pub(crate) fn session_chat_window(
+pub fn session_chat_window(
     svc: &crate::service::ServiceContext,
     provider_id: &str,
     cwd: &str,
@@ -993,6 +1083,16 @@ pub(crate) fn session_chat_window(
         &path,
         &format!("session:{session_id}"),
     )
+}
+
+pub fn provider_visit_window(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+    before: Option<u64>,
+) -> Result<(Vec<ChatMsg>, u64, u64), String> {
+    runtime_stored::visit_window(svc, provider_id, cwd, session_id, before)
 }
 
 #[cfg(test)]

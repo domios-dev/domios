@@ -107,8 +107,23 @@ pub fn chat_start_core(
             .map(|tab| tab.context_epoch_archives.clone())
             .unwrap_or_default();
         if !archives.is_empty() {
+            let current_tab = { svc.mux.read().get_tab(&tab_id).cloned() };
+            if let Some(tab) = current_tab {
+                if archives.iter().any(|archive| {
+                    archive
+                        .visit
+                        .as_ref()
+                        .is_some_and(|visit| visit.tab_id == tab_id)
+                        && Some(&archive.provider) == tab.agent_type.as_ref()
+                        && Some(&archive.session_id) == tab.agent_session_id.as_ref()
+                }) {
+                    let current = result.messages.take().unwrap_or_default();
+                    result.messages = Some(codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?);
+                }
+            }
             let archived = super::context_epochs::materialize_archived_context_epochs(
                 svc,
+                &tab_id,
                 &archives,
                 result.source_session_id.as_deref().unwrap_or_default(),
             );

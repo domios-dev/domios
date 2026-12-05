@@ -12,6 +12,229 @@ pub struct HandoffRoute {
     pub target: TargetRoute,
 }
 
+#[derive(Clone, Copy)]
+pub struct ReturnContext<'a> {
+    pub tab_id: &'a str,
+    pub provider: &'a str,
+    pub cwd: &'a str,
+    pub account: Option<&'a str>,
+    pub namespace: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub transport: ContextEpochTransport,
+    pub requested_session: Option<&'a str>,
+}
+
+pub(super) struct ResolvedReturn {
+    pub account: Option<String>,
+    pub namespace: Option<String>,
+    pub transport: ContextEpochTransport,
+}
+
+impl ResolvedReturn {
+    pub fn context<'a>(
+        &'a self,
+        tab: &'a Tab,
+        provider: &'a str,
+        profile: Option<&'a str>,
+        requested_session: Option<&'a str>,
+    ) -> ReturnContext<'a> {
+        ReturnContext {
+            tab_id: &tab.id,
+            provider,
+            cwd: tab.cwd.as_deref().unwrap_or_default(),
+            account: self.account.as_deref().filter(|id| *id != "default"),
+            namespace: self.namespace.as_deref(),
+            profile,
+            transport: self.transport,
+            requested_session,
+        }
+    }
+}
+
+pub(super) fn resolve_return(
+    svc: &ServiceContext,
+    tab: &Tab,
+    target: &str,
+    profile: Option<&str>,
+) -> Result<ResolvedReturn, String> {
+    let source = tab
+        .agent_type
+        .as_deref()
+        .ok_or("provider_switch_no_agent: tab has no provider")?;
+    let route = svc.provider_switch_route(source, target, tab)?;
+    svc.validate_launch_profile(target, profile)
+        .map_err(|error| error.to_string())?;
+    let workspace = svc.mux.read().find_workspace_for_tab(&tab.id);
+    let account = crate::service::provider_accounts::starting_account(
+        svc,
+        target,
+        workspace.as_deref(),
+        None,
+    )?;
+    let namespace = account
+        .as_deref()
+        .filter(|id| *id != "default")
+        .map(|id| {
+            svc.configuration()
+                .agents
+                .get(target)
+                .and_then(|agent| agent.accounts.as_ref())
+                .and_then(|accounts| accounts.profiles.get(id))
+                .map(|profile| {
+                    profile
+                        .credential_namespace
+                        .clone()
+                        .unwrap_or_else(|| id.to_owned())
+                })
+                .ok_or("provider_switch_resume_unverified: account namespace unavailable")
+        })
+        .transpose()?;
+    let transport = match route.target {
+        TargetRoute::Pty => ContextEpochTransport::AgentProvider,
+        TargetRoute::Runtime => ContextEpochTransport::ChatBackend,
+    };
+    Ok(ResolvedReturn {
+        account,
+        namespace,
+        transport,
+    })
+}
+
+pub struct ReturnCandidate {
+    pub session_id: String,
+    pub model: Option<String>,
+    pub session_name: Option<String>,
+    pub last_used_ms: u64,
+}
+
+fn matches_return(
+    archive: &crate::multiplexer::types::ContextEpochArchive,
+    visit: &crate::multiplexer::types::ProviderSessionVisit,
+    context: &ReturnContext<'_>,
+) -> bool {
+    archive.provider == context.provider
+        && archive.cwd == context.cwd
+        && archive.transport == context.transport
+        && archive.boundary == crate::multiplexer::types::ContextEpochBoundary::ProviderHandoff
+        && visit.tab_id == context.tab_id
+        && visit.account_id.as_deref() == context.account
+        && visit.account_namespace.as_deref() == context.namespace
+        && visit.launch_profile.as_deref() == context.profile
+}
+
+fn complete_visit(
+    archive: &crate::multiplexer::types::ContextEpochArchive,
+    visit: &crate::multiplexer::types::ProviderSessionVisit,
+) -> bool {
+    let fingerprinted = |record: Option<&codeterm_types::agent::delivery::SourceRecord>,
+                         digest: Option<&String>| match record {
+        Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { incarnation, .. }) => {
+            !incarnation.is_empty() && digest.is_some_and(|value| !value.is_empty())
+        }
+        Some(codeterm_types::agent::delivery::SourceRecord::Structured { thread_id, item_id }) => {
+            thread_id == &archive.session_id && !item_id.is_empty()
+        }
+        None => true,
+    };
+    !visit.id.is_empty()
+        && visit
+            .source_identity
+            .as_ref()
+            .is_some_and(|value| !value.is_empty())
+        && match visit.end_at.as_ref() {
+            Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { incarnation, .. }) => {
+                visit.source_identity.as_deref() == Some(incarnation.as_str())
+            }
+            Some(codeterm_types::agent::delivery::SourceRecord::Structured {
+                thread_id, ..
+            }) => {
+                visit
+                    .source_identity
+                    .as_deref()
+                    .and_then(|identity| identity.strip_prefix("structured:"))
+                    == Some(thread_id.as_str())
+            }
+            None => true,
+        }
+        && (archive.transport != ContextEpochTransport::ChatBackend || visit.end_offset.is_some())
+        && fingerprinted(visit.start_after.as_ref(), visit.start_digest.as_ref())
+        && fingerprinted(visit.end_at.as_ref(), visit.end_digest.as_ref())
+}
+
+pub fn return_visit<'a>(
+    archives: &'a [crate::multiplexer::types::ContextEpochArchive],
+    context: &ReturnContext<'_>,
+) -> Result<Option<&'a crate::multiplexer::types::ContextEpochArchive>, String> {
+    let provider = context.provider;
+    let requested_session = context.requested_session;
+    let mut seen_provider = false;
+    let mut ids = std::collections::HashMap::new();
+    for visit in archives.iter().filter_map(|archive| archive.visit.as_ref()) {
+        *ids.entry(visit.id.as_str()).or_insert(0usize) += 1;
+    }
+    for archive in archives
+        .iter()
+        .rev()
+        .filter(|archive| archive.provider == provider)
+    {
+        seen_provider = true;
+        if requested_session.is_some_and(|session| session != archive.session_id.as_str()) {
+            continue;
+        }
+        let Some(visit) = &archive.visit else {
+            return Err(
+                "provider_switch_resume_unverified: prior session lacks visit provenance".into(),
+            );
+        };
+        if !matches_return(archive, visit, context) {
+            continue;
+        }
+        if !complete_visit(archive, visit) || ids.get(visit.id.as_str()) != Some(&1) {
+            return Err(
+                "provider_switch_resume_unverified: visit identity is missing or ambiguous".into(),
+            );
+        }
+        return Ok(Some(archive));
+    }
+    if seen_provider || requested_session.is_some() {
+        return Err("provider_switch_resume_unavailable: no prior session matches this tab and launch context".into());
+    }
+    Ok(None)
+}
+
+pub fn return_visits<'a>(
+    archives: &'a [crate::multiplexer::types::ContextEpochArchive],
+    context: &ReturnContext<'_>,
+) -> Result<Vec<&'a crate::multiplexer::types::ContextEpochArchive>, String> {
+    let default = return_visit(archives, context)?;
+    let mut ids = std::collections::HashMap::new();
+    for visit in archives.iter().filter_map(|archive| archive.visit.as_ref()) {
+        *ids.entry(visit.id.as_str()).or_insert(0usize) += 1;
+    }
+    let mut sessions = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for archive in archives.iter().rev() {
+        let Some(visit) = &archive.visit else {
+            continue;
+        };
+        if !matches_return(archive, visit, context) {
+            continue;
+        }
+        if !complete_visit(archive, visit) || ids.get(visit.id.as_str()) != Some(&1) {
+            return Err(
+                "provider_switch_resume_unverified: visit identity is missing or ambiguous".into(),
+            );
+        }
+        if sessions.insert(archive.session_id.as_str()) {
+            result.push(archive);
+        }
+    }
+    if default != result.first().copied() {
+        return Err("provider_switch_resume_unverified: candidate order changed".into());
+    }
+    Ok(result)
+}
+
 pub(super) fn route(
     source: (ProviderTransport, bool),
     target: (ProviderTransport, bool),

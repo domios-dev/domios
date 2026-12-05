@@ -64,4 +64,49 @@ pub struct ContextEpochArchive {
     pub transport: ContextEpochTransport,
     #[serde(default)]
     pub boundary: ContextEpochBoundary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub visit: Option<ProviderSessionVisit>,
+}
+
+/// Host-recorded authority and native message bounds for one provider visit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ProviderSessionVisit {
+    pub id: String,
+    pub tab_id: String,
+    pub account_id: Option<String>,
+    pub account_namespace: Option<String>,
+    pub launch_profile: Option<String>,
+    pub model: Option<String>,
+    pub session_name: Option<String>,
+    pub last_used_ms: u64,
+    pub start_after: Option<codeterm_types::agent::delivery::SourceRecord>,
+    pub end_at: Option<codeterm_types::agent::delivery::SourceRecord>,
+    pub end_offset: Option<u64>,
+    pub start_digest: Option<String>,
+    pub end_digest: Option<String>,
+    pub source_identity: Option<String>,
+}
+
+impl super::Tab {
+    pub fn archive_provider_visit(
+        &mut self,
+        provider: &str,
+        cwd: &str,
+        session_id: &str,
+        transport: ContextEpochTransport,
+        visit: ProviderSessionVisit,
+    ) {
+        if session_id.is_empty() {
+            return;
+        }
+        self.context_epoch_archives.push(ContextEpochArchive {
+            provider: provider.to_owned(),
+            cwd: cwd.to_owned(),
+            session_id: session_id.to_owned(),
+            transport,
+            boundary: ContextEpochBoundary::ProviderHandoff,
+            visit: Some(visit),
+        });
+    }
 }

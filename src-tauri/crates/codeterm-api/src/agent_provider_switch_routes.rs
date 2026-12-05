@@ -13,9 +13,22 @@ pub(crate) struct SwitchProviderBody {
     model: Option<String>,
     #[serde(default)]
     launch_profile: Option<String>,
+    #[serde(default)]
+    resume_session_id: Option<String>,
+    #[serde(default)]
+    expect_latest: bool,
+    #[serde(default)]
+    expected_source: Option<ExpectedSource>,
     reasoning_effort: Option<String>,
     #[serde(default)]
     force: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ExpectedSource {
+    provider: String,
+    session_id: Option<String>,
+    nonce: Option<String>,
 }
 
 impl From<SwitchProviderBody>
@@ -26,6 +39,13 @@ impl From<SwitchProviderBody>
             provider: body.provider,
             model: body.model,
             launch_profile: body.launch_profile,
+            resume_session_id: body.resume_session_id,
+            expect_latest: body.expect_latest,
+            expected_source: body.expected_source.map(|source| codeterm_agent_lifecycle::service::agent_restart::provider_switch::operations::ExpectedSource {
+                provider: source.provider,
+                session_id: source.session_id,
+                nonce: source.nonce,
+            }),
             reasoning_effort: body.reasoning_effort,
             force: body.force,
         }
@@ -35,6 +55,52 @@ impl From<SwitchProviderBody>
 #[derive(serde::Deserialize)]
 pub(crate) struct HistoryQuery {
     file: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SessionsQuery {
+    provider: String,
+    profile: Option<String>,
+}
+
+pub(crate) async fn switch_sessions(
+    State(state): State<AppState>,
+    _headers: crate::auth::ActorHeaders,
+    Path(tab): Path<String>,
+    Query(query): Query<SessionsQuery>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || {
+        state
+            .svc
+            .provider_switch_sessions(&tab, &query.provider, query.profile.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(sessions)) => Json(
+            sessions
+                .into_iter()
+                .map(|session| {
+                    serde_json::json!({
+                        "session_id": session.session_id,
+                        "model": session.model,
+                        "session_name": session.session_name,
+                        "last_used_ms": session.last_used_ms,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Ok(Err(error)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"error": error})),
+        )
+            .into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": error.to_string()})),
+        )
+            .into_response(),
+    }
 }
 
 pub(crate) async fn provider_history(
@@ -170,6 +236,9 @@ mod tests {
             "provider": "target-token",
             "model": "model-token",
             "launch_profile": "profile-token",
+            "resume_session_id": "session-token",
+            "expect_latest": true,
+            "expected_source": {"provider":"source-token","session_id":"old-token","nonce":"nonce-token"},
             "reasoning_effort": "effort-token",
             "force": true
         }))
@@ -179,6 +248,15 @@ mod tests {
         assert_eq!(request.provider, "target-token");
         assert_eq!(request.model.as_deref(), Some("model-token"));
         assert_eq!(request.launch_profile.as_deref(), Some("profile-token"));
+        assert_eq!(request.resume_session_id.as_deref(), Some("session-token"));
+        assert!(request.expect_latest);
+        assert_eq!(
+            request
+                .expected_source
+                .as_ref()
+                .and_then(|source| source.session_id.as_deref()),
+            Some("old-token")
+        );
         assert_eq!(request.reasoning_effort.as_deref(), Some("effort-token"));
         assert!(request.force);
 

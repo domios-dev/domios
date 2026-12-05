@@ -496,8 +496,10 @@ it("carries explicit Fast mode on and off through the model Apply request", asyn
 
 it("transports provider handoff selection and explicit stop without losing the tab", async () => {
   const {transport, calls} = fixture();
-  await transport.switch_agent_provider({tabId: "owned", providerId: "target", model: "model-token", reasoningEffort: "effort-token", force: true});
-  expect(calls).toMatchObject([{method: "POST", path: "/api/tabs/owned/agent/switch-provider", body: {provider: "target", model: "model-token", reasoning_effort: "effort-token", force: true}}]);
+  await transport.switch_agent_provider({tabId: "owned", providerId: "target", model: "model-token", launchProfile: "profile-token", reasoningEffort: "effort-token", resumeSessionId: "session-token", force: true});
+  expect(calls).toMatchObject([{method: "POST", path: "/api/tabs/owned/agent/switch-provider", body: {provider: "target", model: "model-token", launch_profile: "profile-token", reasoning_effort: "effort-token", resume_session_id: "session-token", force: true}}]);
+  await transport.provider_switch_sessions({tabId: "owned", providerId: "target", launchProfile: "profile-token"});
+  expect(calls[1]).toMatchObject({method: "GET", path: "/api/tabs/owned/agent/switch-provider/sessions?provider=target&profile=profile-token"});
 });
 
 it("hydrates hoisted runtime_assets on local and relayed /api/mux/state reads", async () => {

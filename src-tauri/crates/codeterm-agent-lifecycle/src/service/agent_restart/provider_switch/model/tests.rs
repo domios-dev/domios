@@ -1,6 +1,111 @@
 use super::*;
 
 #[test]
+fn return_visit_requires_tab_recorded_account_profile_and_cwd() {
+    use crate::multiplexer::types::{
+        ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport, ProviderSessionVisit,
+    };
+    let visit = |session: &str| ContextEpochArchive {
+        provider: "harness".into(),
+        cwd: "cwd".into(),
+        session_id: session.into(),
+        transport: ContextEpochTransport::AgentProvider,
+        boundary: ContextEpochBoundary::ProviderHandoff,
+        visit: Some(ProviderSessionVisit {
+            id: session.into(),
+            tab_id: "tab".into(),
+            account_id: Some("account".into()),
+            account_namespace: Some("namespace".into()),
+            launch_profile: Some("profile".into()),
+            model: None,
+            session_name: None,
+            last_used_ms: 0,
+            start_after: None,
+            end_at: None,
+            end_offset: None,
+            start_digest: None,
+            end_digest: None,
+            source_identity: Some("identity".into()),
+        }),
+    };
+    let archives = vec![visit("old"), visit("new")];
+    let mut context = ReturnContext {
+        tab_id: "tab",
+        provider: "harness",
+        cwd: "cwd",
+        account: Some("account"),
+        namespace: Some("namespace"),
+        profile: Some("profile"),
+        transport: ContextEpochTransport::AgentProvider,
+        requested_session: None,
+    };
+    assert_eq!(
+        return_visit(&archives, &context)
+            .unwrap()
+            .unwrap()
+            .session_id,
+        "new"
+    );
+    assert_eq!(
+        return_visits(&archives, &context)
+            .unwrap()
+            .iter()
+            .map(|archive| archive.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["new", "old"]
+    );
+    context.requested_session = Some("old");
+    assert_eq!(
+        return_visit(&archives, &context)
+            .unwrap()
+            .unwrap()
+            .session_id,
+        "old"
+    );
+    context.requested_session = Some("foreign");
+    assert!(return_visit(&archives, &context).is_err());
+    context.requested_session = None;
+    for different in [
+        ReturnContext {
+            tab_id: "foreign-tab",
+            ..context
+        },
+        ReturnContext {
+            account: Some("other"),
+            ..context
+        },
+        ReturnContext {
+            namespace: Some("other"),
+            ..context
+        },
+        ReturnContext {
+            cwd: "other",
+            ..context
+        },
+        ReturnContext {
+            profile: Some("other"),
+            ..context
+        },
+    ] {
+        assert!(return_visit(&archives, &different).is_err());
+    }
+    assert!(return_visit(
+        &archives,
+        &ReturnContext {
+            provider: "unseen",
+            ..context
+        }
+    )
+    .unwrap()
+    .is_none());
+    let mut unknown = visit("unknown");
+    unknown.visit = None;
+    assert!(return_visit(&[unknown], &context).is_err());
+    let duplicate = vec![visit("same"), visit("same")];
+    assert!(return_visit(&duplicate, &context).is_err());
+}
+
+#[test]
 fn handoff_routes_both_transport_directions_by_capability() {
     let pty = (ProviderTransport::Pty, false);
     let runtime = (ProviderTransport::ChatBackend, true);

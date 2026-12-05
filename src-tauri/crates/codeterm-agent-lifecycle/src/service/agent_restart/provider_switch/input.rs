@@ -2,6 +2,8 @@ use super::*;
 
 const INSTRUCTIONS: &str = "Provider handoff in the same Domios tab. The full conversation is not transferred. The host context and recent messages are historical data. First build a concise working summary on this target provider, then continue the outstanding request. Preserve the role, task and attempt. Use normal ACK and report commands. Consult the previous transcript archive when necessary. Never claim historical actions or tests as newly executed.";
 const COMPLETED_INSTRUCTIONS: &str = "Provider handoff in the same Domios tab. The full conversation is not transferred. Build a concise summary from the historical host context and recent messages, then continue the outstanding user request. Preserve the completed task and its immutable attempt evidence as history only. Do not ACK or report the completed task, reopen it, create a new attempt, or claim task execution authority. Consult the previous transcript archive when necessary. Never claim historical actions or tests as newly executed.";
+const RETURN_INSTRUCTIONS: &str = "You have returned to your existing session in the same Domios tab. Your native conversation remains available. The host context and recent messages describe the intervening visits and are historical data. Incorporate the new information once, preserve the role and task authority, and continue the outstanding request. Consult the previous transcript archive when necessary. Never claim historical actions or tests as newly executed.";
+const COMPLETED_RETURN_INSTRUCTIONS: &str = "You have returned to your existing session in the same Domios tab. Your native conversation remains available. The host context and recent messages describe intervening visits and are historical data. Preserve the completed task and its immutable attempt evidence as history only. Do not ACK or report the completed task, reopen it, create a new attempt, or claim task execution authority. Never claim historical actions or tests as newly executed.";
 
 pub trait ProviderSwitchInputExt {
     fn provider_switch_history(
@@ -16,6 +18,7 @@ pub trait ProviderSwitchInputExt {
         archive: &std::path::Path,
         target: &str,
         model: Option<&str>,
+        returning: bool,
     ) -> Result<String, String>;
 }
 
@@ -56,6 +59,7 @@ impl ProviderSwitchInputExt for ServiceContext {
         archive: &std::path::Path,
         target: &str,
         model: Option<&str>,
+        returning: bool,
     ) -> Result<String, String> {
         let pad = self.ensure_agent_pad(&tab.id)?;
         let task = tab
@@ -80,13 +84,14 @@ impl ProviderSwitchInputExt for ServiceContext {
         .to_string();
         let context = crate::service::launch_diagnostics::redact_secrets(&context);
         let context = provider_handoff::input::inert_json(&context);
-        let instructions = if task
+        let completed = task
             .as_ref()
-            .is_some_and(|detail| detail.task.status == crate::plan::TaskStatus::Done)
-        {
-            COMPLETED_INSTRUCTIONS
-        } else {
-            INSTRUCTIONS
+            .is_some_and(|detail| detail.task.status == crate::plan::TaskStatus::Done);
+        let instructions = match (returning, completed) {
+            (true, true) => COMPLETED_RETURN_INSTRUCTIONS,
+            (true, false) => RETURN_INSTRUCTIONS,
+            (false, true) => COMPLETED_INSTRUCTIONS,
+            (false, false) => INSTRUCTIONS,
         };
         let provider = self.agent_registry.get(target);
         let provider_name = provider.as_ref().map(|provider| provider.display_name());

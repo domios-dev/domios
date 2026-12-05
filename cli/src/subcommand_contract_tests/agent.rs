@@ -21,6 +21,8 @@ fn provider_switch_parses_target_selection_and_requires_a_provider() {
         "tab-token",
         "--profile",
         "profile-token",
+        "--session",
+        "session-token",
         "--model",
         "model-token",
         "--reasoning-effort",
@@ -29,7 +31,7 @@ fn provider_switch_parses_target_selection_and_requires_a_provider() {
     ])
     .unwrap();
     assert!(
-        matches!(parsed.action, AgentAction::SwitchProvider { provider, tab: Some(tab), launch_profile: Some(profile), model: Some(model), reasoning_effort: Some(effort), force: true } if provider == "target-token" && tab == "tab-token" && profile == "profile-token" && model == "model-token" && effort == "effort-token")
+        matches!(parsed.action, AgentAction::SwitchProvider { provider, tab: Some(tab), launch_profile: Some(profile), resume_session_id: Some(session), model: Some(model), reasoning_effort: Some(effort), force: true } if provider == "target-token" && tab == "tab-token" && profile == "profile-token" && session == "session-token" && model == "model-token" && effort == "effort-token")
     );
     let without_profile = AgentOnly::try_parse_from([
         "codeterm",
@@ -63,6 +65,8 @@ fn provider_switch_mesh_api_map_forwards_launch_profile() {
         "tab-token",
         "--profile",
         "profile-token",
+        "--session",
+        "session-token",
         "--model",
         "model-token",
         "--reasoning-effort",
@@ -76,6 +80,7 @@ fn provider_switch_mesh_api_map_forwards_launch_profile() {
     let body: serde_json::Value = serde_json::from_str(&body.unwrap()).unwrap();
     assert_eq!(body["provider"], "target-token");
     assert_eq!(body["launch_profile"], "profile-token");
+    assert_eq!(body["resume_session_id"], "session-token");
     assert_eq!(body["model"], "model-token");
     assert_eq!(body["reasoning_effort"], "effort-token");
     assert_eq!(body["force"], true);

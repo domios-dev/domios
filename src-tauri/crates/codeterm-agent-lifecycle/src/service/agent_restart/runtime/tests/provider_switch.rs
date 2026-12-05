@@ -35,6 +35,7 @@ fn completed_worker_switch_preserves_history_without_task_authority_and_delivers
             std::path::Path::new("archive-token"),
             "target",
             None,
+            false,
         )
         .unwrap();
     let live_frame = codeterm_wire::message_markers::parse_host_injected(&live_input).unwrap();
@@ -153,6 +154,7 @@ fn completed_worker_switch_preserves_history_without_task_authority_and_delivers
             std::path::Path::new("archive-token"),
             "target",
             None,
+            false,
         )
         .unwrap();
     let frame = codeterm_wire::message_markers::parse_host_injected(&input).unwrap();
