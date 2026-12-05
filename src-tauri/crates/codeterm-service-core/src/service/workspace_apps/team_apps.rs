@@ -12,6 +12,7 @@ use super::backend::ManagedBackend;
 use super::core_apps;
 use super::plugin_apps;
 use super::registry::{emit_apps_changed, new_app_id, now_epoch_ms, WorkspaceAppsRegistry};
+use super::scope;
 use super::store;
 use super::types::{
     AppScope, LaunchWorkspaceAppRequest, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
@@ -620,6 +621,17 @@ impl WorkspaceAppsRegistry {
         spec: &TeamBundledAppSpec,
         files: &[(String, Vec<u8>)],
     ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+        self.register_team_bundled_app_with_hook(svc, team_id, spec, files, || {})
+    }
+
+    pub(super) fn register_team_bundled_app_with_hook(
+        &self,
+        svc: &ServiceContext,
+        team_id: &str,
+        spec: &TeamBundledAppSpec,
+        files: &[(String, Vec<u8>)],
+        before_commit: impl FnOnce(),
+    ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
         validate_slug(&spec.slug)?;
         let title = normalize_title(Some(spec.title.clone()))?;
         let description = validate_required_description(Some(spec.description.clone()))?;
@@ -645,6 +657,12 @@ impl WorkspaceAppsRegistry {
         let apps_paths = super::paths::AppsPaths::from_service(svc);
         let data_dir = apps_paths.root();
         let (effective_slug, existing) = resolve_bundled_slug(svc, data_dir, team_id, &spec.slug)?;
+        let original = existing.clone();
+        let team_scope = AppScope::Team {
+            team_id: team_id.to_string(),
+        };
+        let team_ids = scope::app_team_ids(svc, existing.as_ref(), &team_scope)?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
 
         if files.len() > store::MAX_SAVE_FILES {
             return Err(WorkspaceAppError::BadRequest(format!(
@@ -714,9 +732,6 @@ impl WorkspaceAppsRegistry {
         }
 
         let workspace_id = resolve_team_workspace(svc, team_id);
-        let team_scope = AppScope::Team {
-            team_id: team_id.to_string(),
-        };
         let now = now_epoch_ms();
         let (saved_id, created_at, mut installed_scopes, revision) = match existing {
             Some(app) => (
@@ -767,26 +782,69 @@ impl WorkspaceAppsRegistry {
         };
         store::write_manifest(&staging_root, &saved_app)?;
 
+        before_commit();
         self.stop_backends_for_saved_dir(&effective_slug, &saved_dir, None);
 
-        let backup = if saved_dir.exists() {
-            let backup_path = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
-            fs::rename(&saved_dir, &backup_path).map_err(|error| {
-                WorkspaceAppError::Internal(format!("stage previous saved app: {error}"))
-            })?;
-            Some(backup_path)
-        } else {
-            None
-        };
-
-        if let Err(error) = fs::rename(&staging_dir, &saved_dir) {
-            if let Some(backup_path) = backup {
-                let _ = fs::rename(&backup_path, &saved_dir);
+        let committed = scope::with_app_lifecycle_commit(
+            svc,
+            &identities,
+            None,
+            Some(&team_scope),
+            || {
+                let current_paths = super::paths::AppsPaths::from_service(svc);
+                if !super::paths::paths_equal(current_paths.root(), data_dir) {
+                    return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+                }
+                let (current_slug, current) =
+                    resolve_bundled_slug(svc, current_paths.root(), team_id, &spec.slug)?;
+                if current_slug != effective_slug
+                    || current != original
+                    || scope::app_team_ids(svc, current.as_ref(), &team_scope)? != team_ids
+                    || resolve_team_workspace(svc, team_id) != workspace_id
+                {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "Bundled app target changed".into(),
+                    ));
+                }
+                let backup = match fs::symlink_metadata(&saved_dir) {
+                    Ok(_) => {
+                        let backup = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
+                        fs::rename(&saved_dir, &backup).map_err(|error| {
+                            WorkspaceAppError::Internal(format!(
+                                "stage previous saved app: {error}"
+                            ))
+                        })?;
+                        Some(backup)
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(error) => {
+                        return Err(WorkspaceAppError::Internal(format!(
+                            "inspect bundled app target: {error}"
+                        )))
+                    }
+                };
+                if let Err(error) = fs::rename(&staging_dir, &saved_dir) {
+                    if let Some(backup_path) = backup {
+                        if let Err(rollback) = fs::rename(&backup_path, &saved_dir) {
+                            return Err(WorkspaceAppError::Internal(format!(
+                            "commit bundled app directory: {error}; restore previous directory: {rollback}"
+                        )));
+                        }
+                    }
+                    return Err(WorkspaceAppError::Internal(format!(
+                        "commit bundled app directory: {error}"
+                    )));
+                }
+                Ok(backup)
+            },
+        );
+        let backup = match committed {
+            Ok(backup) => backup,
+            Err(error) => {
+                self.recover_stopped_backends_for_saved_dir(svc, &effective_slug, &saved_dir, None);
+                return Err(error);
             }
-            return Err(WorkspaceAppError::Internal(format!(
-                "commit bundled app directory: {error}"
-            )));
-        }
+        };
         staging_guard.disarm();
         if let Some(backup_path) = backup {
             let _ = fs::remove_dir_all(&backup_path);

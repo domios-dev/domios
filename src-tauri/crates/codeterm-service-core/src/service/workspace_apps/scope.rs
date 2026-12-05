@@ -38,11 +38,25 @@ pub(crate) fn validate_inventory_team(team_id: Option<&str>) -> Result<(), Strin
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AppTeamIdentity {
     id: String,
     workspace_id: String,
     created_at: u64,
+}
+
+pub(super) fn extend_app_team_identities(
+    svc: &ServiceContext,
+    captured: &[AppTeamIdentity],
+    team_ids: &[String],
+) -> Result<Vec<AppTeamIdentity>, WorkspaceAppError> {
+    let identities = capture_app_team_identities(svc, team_ids)?;
+    if captured.iter().any(|old| !identities.contains(old)) {
+        return Err(WorkspaceAppError::Forbidden(
+            "App Team identity changed".into(),
+        ));
+    }
+    Ok(identities)
 }
 
 pub(super) fn app_team_ids(
@@ -96,13 +110,39 @@ pub(super) fn target_team_ids(
     bundled_team: Option<&str>,
 ) -> Result<Vec<String>, WorkspaceAppError> {
     let mux = svc.mux.read();
+    target_team_ids_locked(&mux, scope, controller, bundled_team)
+}
+
+pub(super) fn target_team_ids_locked(
+    mux: &MultiplexerState,
+    scope: &AppScope,
+    controller: Option<&str>,
+    bundled_team: Option<&str>,
+) -> Result<Vec<String>, WorkspaceAppError> {
     let mut scopes = vec![scope.clone()];
     if let Some(tab_id) = controller {
         scopes.push(AppScope::Tab {
             tab_id: tab_id.to_string(),
         });
     }
-    collect_app_team_ids(&mux, scopes.iter().collect(), bundled_team)
+    collect_app_team_ids(mux, scopes.iter().collect(), bundled_team)
+}
+
+pub(super) fn active_and_saved_team_ids(
+    svc: &ServiceContext,
+    active: &ActiveAppInstance,
+    saved: &SavedWorkspaceApp,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    let mut ids = app_team_ids(svc, Some(saved), &active.scope)?;
+    ids.extend(active_app_team_ids(
+        svc,
+        active,
+        &active.scope,
+        active.controller_tab_id.as_deref(),
+    )?);
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 
 fn collect_app_team_ids(

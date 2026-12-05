@@ -27,7 +27,7 @@ pub struct AppAssociationEvidence {
     pub controller_tab_id: Option<String>,
 }
 
-pub(super) struct OpenInstancePublication<'a> {
+pub(in super::super) struct OpenInstancePublication<'a> {
     pub caller_tab_id: Option<&'a str>,
     pub requested_workspace_id: Option<&'a str>,
     pub identities: &'a [scope::AppTeamIdentity],
@@ -125,7 +125,7 @@ impl WorkspaceAppsRegistry {
         })
     }
 
-    pub(super) fn publish_open_instance(
+    pub(in super::super) fn publish_open_instance(
         &self,
         svc: &ServiceContext,
         publication: OpenInstancePublication<'_>,
@@ -311,6 +311,7 @@ impl WorkspaceAppsRegistry {
                 crate::service::workspace_apps::types::AppBackendSpec,
                 Option<PathBuf>,
                 Option<PathBuf>,
+                ActiveAppInstance,
             )>,
             Vec<(String, WorkspaceAppSource)>,
         ) = {
@@ -351,6 +352,7 @@ impl WorkspaceAppsRegistry {
                     spec.clone(),
                     app_dir,
                     entry.backend_base_dir.clone(),
+                    entry.instance.clone(),
                 ));
             }
             (candidates, watch_only)
@@ -362,7 +364,26 @@ impl WorkspaceAppsRegistry {
 
         let apps_paths = AppsPaths::from_service(svc);
         let mut touched_workspaces: Vec<String> = Vec::new();
-        for (id, inst_slug, spec, app_dir, fallback_base) in candidates {
+        for (id, inst_slug, spec, app_dir, fallback_base, snapshot) in candidates {
+            let team_ids = match scope::active_app_team_ids(
+                svc,
+                &snapshot,
+                &snapshot.scope,
+                snapshot.controller_tab_id.as_deref(),
+            ) {
+                Ok(ids) => ids,
+                Err(error) => {
+                    log::warn!("[workspace-apps] cannot recover backend for '{id}': {error}");
+                    continue;
+                }
+            };
+            let identities = match scope::capture_app_team_identities(svc, &team_ids) {
+                Ok(identities) => identities,
+                Err(error) => {
+                    log::warn!("[workspace-apps] cannot recover backend for '{id}': {error}");
+                    continue;
+                }
+            };
             match start_backend_for_app(
                 &spec,
                 &id,
@@ -373,21 +394,39 @@ impl WorkspaceAppsRegistry {
             ) {
                 Ok((new_backend, resolved_base)) => {
                     let runtime = new_backend.runtime_info();
-                    let updated = {
-                        let mut guard = self.inner.lock();
-                        if let Some(entry) = guard.active.get_mut(&id) {
+                    let updated =
+                        scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
+                            let mux = svc.mux.read();
+                            if scope::active_app_team_ids_locked(
+                                &mux,
+                                &snapshot,
+                                &snapshot.scope,
+                                snapshot.controller_tab_id.as_deref(),
+                            )? != team_ids
+                            {
+                                return Err(WorkspaceAppError::Forbidden(
+                                    "App Team admission changed".into(),
+                                ));
+                            }
+                            let mut guard = self.inner.lock();
+                            let entry = guard.active.get_mut(&id).ok_or_else(|| {
+                                WorkspaceAppError::NotFound(format!("App '{id}' not found"))
+                            })?;
+                            if entry.instance != snapshot || entry.backend.is_some() {
+                                return Err(WorkspaceAppError::Forbidden("App changed".into()));
+                            }
                             entry.backend = Some(Arc::clone(&new_backend));
                             entry.backend_base_dir = Some(resolved_base);
                             entry.instance.backend_runtime = Some(runtime);
-                            Some(entry.instance.clone())
-                        } else {
-                            None
-                        }
-                    };
-                    if let Some(mut inst) = updated {
+                            let updated = entry.instance.clone();
+                            drop(guard);
+                            drop(mux);
+                            self.persist_app(svc, &id);
+                            Ok(updated)
+                        });
+                    if let Ok(mut inst) = updated {
                         self.attach_backend_exit_listener(svc, &id, &new_backend);
                         self.sync_app_watch(svc, &id, &inst.source);
-                        self.persist_app(svc, &id);
                         refresh_controller_title(svc, &mut inst);
                         if !touched_workspaces.contains(&inst.workspace_id) {
                             touched_workspaces.push(inst.workspace_id.clone());
@@ -395,23 +434,26 @@ impl WorkspaceAppsRegistry {
                         emit_app_updated(svc, &inst);
                     } else {
                         new_backend.stop();
+                        log::warn!("[workspace-apps] backend recovery admission failed for '{id}'");
                     }
                 }
                 Err(err) => {
                     log::warn!(
                         "[workspace-apps] failed to restart backend for '{id}' after failed save: {err}"
                     );
-                    let mut guard = self.inner.lock();
-                    if let Some(entry) = guard.active.get_mut(&id) {
-                        entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
-                            status: AppBackendStatus::Failed,
-                            requirement: None,
-                            port: None,
-                            exit_code: None,
-                            error: Some(err.to_string()),
-                        });
-                        if !touched_workspaces.contains(&entry.instance.workspace_id) {
-                            touched_workspaces.push(entry.instance.workspace_id.clone());
+                    if let Ok(updated) =
+                        self.commit_active_update(svc, None, &id, &snapshot, |instance| {
+                            instance.backend_runtime = Some(AppBackendRuntimeInfo {
+                                status: AppBackendStatus::Failed,
+                                requirement: None,
+                                port: None,
+                                exit_code: None,
+                                error: Some(err.to_string()),
+                            });
+                        })
+                    {
+                        if !touched_workspaces.contains(&updated.workspace_id) {
+                            touched_workspaces.push(updated.workspace_id);
                         }
                     }
                 }

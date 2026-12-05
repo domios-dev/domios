@@ -53,6 +53,13 @@ fn root_snapshot_excludes_staged_forks() {
 }
 
 #[test]
+fn root_snapshot_rejects_an_unreadable_managed_root() {
+    let data = tempfile::tempdir().unwrap();
+    fs::write(data.path().join("apps"), "not a directory").unwrap();
+    assert!(super::fs_ops::collect_source_snapshot(data.path()).is_err());
+}
+
+#[test]
 fn parse_and_validate_target_path_accepts_absolute_tilde_and_default() {
     let home = abs("home/owner");
     let default_root = abs("home/owner/.domios");

@@ -7,7 +7,7 @@ use super::core_apps;
 use super::paths::AppsPaths;
 use super::registry::{
     check_control, emit_app_updated, emit_apps_changed, now_epoch_ms, refresh_controller_title,
-    scope_can_register, ActiveEntry, WorkspaceAppsRegistry,
+    OpenInstancePublication, WorkspaceAppsRegistry,
 };
 use super::scope;
 use super::store;
@@ -27,6 +27,10 @@ use crate::service::ServiceContext;
 
 pub(super) struct OpenSaveUpgradeParams {
     pub(super) is_agent_caller: bool,
+    pub(super) caller_tab_id: Option<String>,
+    pub(super) requested_workspace_id: Option<String>,
+    pub(super) initial_root: PathBuf,
+    pub(super) initial_identities: Vec<scope::AppTeamIdentity>,
     pub(super) target: scope::ResolvedTarget,
     pub(super) new_app_id: String,
     pub(super) slug: String,
@@ -46,44 +50,8 @@ pub(super) struct OpenSaveUpgradeParams {
     pub(super) backend_fallback_dir: Option<PathBuf>,
 }
 
-fn commit_saved_scope_change(
-    svc: &ServiceContext,
-    caller_tab_id: Option<&str>,
-    slug: &str,
-    resolved_scope: &super::types::AppScope,
-    update: impl FnOnce(&mut SavedWorkspaceApp) -> Result<(), WorkspaceAppError>,
-) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
-    let paths = AppsPaths::from_service(svc);
-    let (dir, original) = store::load_saved_app_with_dir(paths.root(), slug, None)?;
-    let team_ids = scope::app_team_ids(svc, Some(&original), resolved_scope)?;
-    let identities = scope::capture_app_team_identities(svc, &team_ids)?;
-    scope::with_app_lifecycle_commit(
-        svc,
-        &identities,
-        caller_tab_id,
-        Some(resolved_scope),
-        || {
-            let current_paths = AppsPaths::from_service(svc);
-            if !super::paths::paths_equal(current_paths.root(), paths.root()) {
-                return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
-            }
-            let (current_dir, mut saved) =
-                store::load_saved_app_with_dir(current_paths.root(), slug, None)?;
-            if !super::paths::paths_equal(&current_dir, &dir) || saved != original {
-                return Err(WorkspaceAppError::Forbidden("Saved app changed".into()));
-            }
-            if scope::app_team_ids(svc, Some(&saved), resolved_scope)? != team_ids {
-                return Err(WorkspaceAppError::Forbidden(
-                    "App Team admission changed".into(),
-                ));
-            }
-            update(&mut saved)?;
-            saved.updated_at = now_epoch_ms();
-            store::write_manifest(&current_dir, &saved)?;
-            Ok(saved)
-        },
-    )
-}
+mod authority;
+use authority::{commit_saved_scope_change, validate_upgrade_authority};
 
 impl WorkspaceAppsRegistry {
     fn serve_url_for_source(
@@ -128,6 +96,12 @@ impl WorkspaceAppsRegistry {
         let mut primary_error: Option<WorkspaceAppError> = None;
 
         for id in target_app_ids {
+            let snapshot = match self.inner.lock().active.get(id) {
+                Some(entry) => entry.instance.clone(),
+                None => continue,
+            };
+            let team_ids = scope::active_and_saved_team_ids(svc, &snapshot, saved_app)?;
+            let identities = scope::capture_app_team_identities(svc, &team_ids)?;
             let new_serve_url = self.serve_url_for_source(svc, id, &saved_app.source)?;
             let base_dir = match &saved_app.source {
                 WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
@@ -145,42 +119,70 @@ impl WorkspaceAppsRegistry {
                 super::node_runtime::for_backend(&saved_app.source, saved_app.backend.as_ref())
                     .map_err(WorkspaceAppError::BackendStartFailed)?;
 
-            let (old_backend, old_ephemeral, fallback_base) = {
-                let mut guard = self.inner.lock();
-                let Some(entry) = guard.active.get_mut(id) else {
-                    continue;
-                };
-                entry.instance.saved = true;
-                entry.instance.slug = Some(saved_app.slug.clone());
-                entry.instance.title = saved_app.title.clone();
-                entry.instance.description = saved_app.description.clone();
-                entry.instance.icon = saved_app.icon.clone();
-                entry.instance.open_handles = saved_app.open_handles.clone();
-                entry.instance.opens = saved_app.opens.clone();
-                entry.instance.embeds = saved_app.embeds.clone();
-                entry.instance.when = saved_app.when.clone();
-                entry.instance.cli = saved_app.cli.clone();
-                entry.instance.skill = saved_app.skill.clone();
-                entry.instance.forked_from = saved_app.forked_from.clone();
-                entry.instance.core = saved_app.core;
-                entry.instance.audience = saved_app.audience;
-                entry.instance.bundled_by_team = saved_app.bundled_by_team.clone();
-                entry.instance.bundled_by_plugin = saved_app.bundled_by_plugin.clone();
-                entry.instance.bundled_by_plugin_name = saved_app.bundled_by_plugin_name.clone();
-                entry.instance.source = saved_app.source.clone();
-                entry.instance.backend = saved_app.backend.clone();
-                entry.instance.serve_url = new_serve_url;
-                entry.instance.revision = entry.instance.revision.saturating_add(1);
-                entry.watch_generation = entry.watch_generation.saturating_add(1);
-                let prev_fallback = entry.backend_base_dir.clone();
-                if saved_app.backend.is_none() {
-                    entry.instance.backend_runtime = None;
-                    entry.backend_base_dir = base_dir.clone();
-                }
-                let old_backend = entry.backend.take();
-                let old_ephemeral = entry.ephemeral_dir.take();
-                (old_backend, old_ephemeral, prev_fallback)
-            };
+            let (old_backend, old_ephemeral, fallback_base, upgraded_snapshot) =
+                scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
+                    let current_paths = AppsPaths::from_service(svc);
+                    if !super::paths::paths_equal(current_paths.root(), apps_paths.root())
+                        || scope::active_and_saved_team_ids(svc, &snapshot, saved_app)? != team_ids
+                    {
+                        return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+                    }
+                    validate_upgrade_authority(svc, current_paths.root(), saved_app)?;
+                    let mux = svc.mux.read();
+                    let current_ids = scope::active_app_team_ids_locked(
+                        &mux,
+                        &snapshot,
+                        &snapshot.scope,
+                        snapshot.controller_tab_id.as_deref(),
+                    )?;
+                    if current_ids.iter().any(|id| !team_ids.contains(id)) {
+                        return Err(WorkspaceAppError::Forbidden(
+                            "App Team admission changed".into(),
+                        ));
+                    }
+                    let mut guard = self.inner.lock();
+                    let Some(entry) = guard.active.get_mut(id) else {
+                        return Err(WorkspaceAppError::NotFound(format!("App '{id}' not found")));
+                    };
+                    if entry.instance != snapshot {
+                        return Err(WorkspaceAppError::Forbidden("App changed".into()));
+                    }
+                    entry.instance.saved = true;
+                    entry.instance.slug = Some(saved_app.slug.clone());
+                    entry.instance.title = saved_app.title.clone();
+                    entry.instance.description = saved_app.description.clone();
+                    entry.instance.icon = saved_app.icon.clone();
+                    entry.instance.open_handles = saved_app.open_handles.clone();
+                    entry.instance.opens = saved_app.opens.clone();
+                    entry.instance.embeds = saved_app.embeds.clone();
+                    entry.instance.when = saved_app.when.clone();
+                    entry.instance.cli = saved_app.cli.clone();
+                    entry.instance.skill = saved_app.skill.clone();
+                    entry.instance.forked_from = saved_app.forked_from.clone();
+                    entry.instance.core = saved_app.core;
+                    entry.instance.audience = saved_app.audience;
+                    entry.instance.bundled_by_team = saved_app.bundled_by_team.clone();
+                    entry.instance.bundled_by_plugin = saved_app.bundled_by_plugin.clone();
+                    entry.instance.bundled_by_plugin_name =
+                        saved_app.bundled_by_plugin_name.clone();
+                    entry.instance.source = saved_app.source.clone();
+                    entry.instance.backend = saved_app.backend.clone();
+                    entry.instance.serve_url = new_serve_url;
+                    entry.instance.revision = entry.instance.revision.saturating_add(1);
+                    entry.watch_generation = entry.watch_generation.saturating_add(1);
+                    let prev_fallback = entry.backend_base_dir.clone();
+                    if saved_app.backend.is_none() {
+                        entry.instance.backend_runtime = None;
+                        entry.backend_base_dir = base_dir.clone();
+                    }
+                    let old_backend = entry.backend.take();
+                    let old_ephemeral = entry.ephemeral_dir.take();
+                    let upgraded = entry.instance.clone();
+                    drop(guard);
+                    drop(mux);
+                    self.persist_app(svc, id);
+                    Ok((old_backend, old_ephemeral, prev_fallback, upgraded))
+                })?;
 
             self.unregister_app_watch(id);
             if let Some(old) = old_backend {
@@ -191,11 +193,18 @@ impl WorkspaceAppsRegistry {
             }
 
             if let Some(requirement) = node_requirement {
-                if let Some(entry) = self.inner.lock().active.get_mut(id) {
-                    entry.instance.backend_runtime =
-                        Some(super::node_runtime::runtime_info(requirement));
-                    entry.backend_base_dir = base_dir.clone();
-                }
+                self.commit_upgrade_state(
+                    svc,
+                    id,
+                    &upgraded_snapshot,
+                    &team_ids,
+                    &identities,
+                    |entry| {
+                        entry.instance.backend_runtime =
+                            Some(super::node_runtime::runtime_info(requirement));
+                        entry.backend_base_dir = base_dir.clone();
+                    },
+                )?;
             } else if let Some(spec) = saved_app.backend.as_ref() {
                 match start_admitted_backend_for_app(
                     spec,
@@ -208,34 +217,42 @@ impl WorkspaceAppsRegistry {
                 ) {
                     Ok((new_backend, resolved_base)) => {
                         let runtime = new_backend.runtime_info();
-                        let attached = {
-                            let mut guard = self.inner.lock();
-                            if let Some(entry) = guard.active.get_mut(id) {
+                        let attached = self.commit_upgrade_state(
+                            svc,
+                            id,
+                            &upgraded_snapshot,
+                            &team_ids,
+                            &identities,
+                            |entry| {
                                 entry.backend = Some(Arc::clone(&new_backend));
                                 entry.backend_base_dir = Some(resolved_base);
                                 entry.instance.backend_runtime = Some(runtime);
-                                true
-                            } else {
-                                false
-                            }
-                        };
-                        if attached {
-                            self.attach_backend_exit_listener(svc, id, &new_backend);
-                        } else {
+                            },
+                        );
+                        if let Err(error) = attached {
                             new_backend.stop();
+                            return Err(error);
+                        } else {
+                            self.attach_backend_exit_listener(svc, id, &new_backend);
                         }
                     }
                     Err(err) => {
-                        let mut guard = self.inner.lock();
-                        if let Some(entry) = guard.active.get_mut(id) {
-                            entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
-                                status: AppBackendStatus::Failed,
-                                requirement: None,
-                                port: None,
-                                exit_code: None,
-                                error: Some(err.to_string()),
-                            });
-                        }
+                        self.commit_upgrade_state(
+                            svc,
+                            id,
+                            &upgraded_snapshot,
+                            &team_ids,
+                            &identities,
+                            |entry| {
+                                entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
+                                    status: AppBackendStatus::Failed,
+                                    requirement: None,
+                                    port: None,
+                                    exit_code: None,
+                                    error: Some(err.to_string()),
+                                });
+                            },
+                        )?;
                         if primary_app_id == Some(id.as_str()) {
                             primary_error = Some(err);
                         }
@@ -254,7 +271,6 @@ impl WorkspaceAppsRegistry {
                     touched_workspaces.push(inst.workspace_id.clone());
                 }
                 emit_app_updated(svc, &inst);
-                self.persist_app(svc, id);
                 updated_instances.push(inst);
             }
         }
@@ -276,6 +292,10 @@ impl WorkspaceAppsRegistry {
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         let OpenSaveUpgradeParams {
             is_agent_caller,
+            caller_tab_id,
+            requested_workspace_id,
+            initial_root,
+            initial_identities,
             target,
             new_app_id,
             slug,
@@ -296,6 +316,12 @@ impl WorkspaceAppsRegistry {
         } = params;
         let apps_paths = AppsPaths::from_service(svc);
         let data_dir = apps_paths.root();
+        if !super::paths::paths_equal(data_dir, &initial_root) {
+            if let Some(temp_dir) = &created_temp_ephemeral {
+                store::cleanup_ephemeral_dir(&initial_root, temp_dir);
+            }
+            return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+        }
         if let Err(err) = core_apps::forbid_protected_mutation(svc, &slug, "overwrite") {
             if let Some(temp_dir) = &created_temp_ephemeral {
                 store::cleanup_ephemeral_dir(data_dir, temp_dir);
@@ -314,7 +340,17 @@ impl WorkspaceAppsRegistry {
         }
         let now = now_epoch_ms();
         let existing =
-            store::load_saved_app_by_slug(data_dir, &slug, Some(&target.workspace_id)).ok();
+            match store::load_saved_app_by_slug(data_dir, &slug, Some(&target.workspace_id)) {
+                Ok(app) => Some(app),
+                Err(WorkspaceAppError::NotFound(_)) => None,
+                Err(error) => {
+                    if let Some(temp_dir) = &created_temp_ephemeral {
+                        store::cleanup_ephemeral_dir(data_dir, temp_dir);
+                    }
+                    return Err(error);
+                }
+            };
+        let original = existing.clone();
         if let Some(app) = existing.as_ref() {
             if !scope::scope_controls_saved_app(svc, &target.scope, app) {
                 if let Some(temp_dir) = &created_temp_ephemeral {
@@ -431,14 +467,97 @@ impl WorkspaceAppsRegistry {
         };
 
         let saved_dir = store::global_saved_app_dir(data_dir, &slug)?;
+        let captured =
+            scope::app_team_ids(svc, Some(&base_manifest), &target.scope).and_then(|ids| {
+                scope::extend_app_team_identities(svc, &initial_identities, &ids)
+                    .map(|identities| (ids, identities))
+            });
+        let (team_ids, identities) = match captured {
+            Ok(captured) => captured,
+            Err(error) => {
+                if let Some(temp_dir) = &created_temp_ephemeral {
+                    store::cleanup_ephemeral_dir(data_dir, temp_dir);
+                }
+                return Err(error);
+            }
+        };
+        let validation_manifest = base_manifest.clone();
+        let active_team_ids = match scope::target_team_ids(
+            svc,
+            &target.scope,
+            target.controller_tab_id.as_deref(),
+            validation_manifest.bundled_by_team.as_deref(),
+        ) {
+            Ok(ids) => ids,
+            Err(error) => {
+                if let Some(temp_dir) = &created_temp_ephemeral {
+                    store::cleanup_ephemeral_dir(data_dir, temp_dir);
+                }
+                return Err(error);
+            }
+        };
+        let admit = |commit: &mut dyn FnMut() -> Result<(), WorkspaceAppError>| {
+            scope::with_app_lifecycle_commit(
+                svc,
+                &identities,
+                caller_tab_id.as_deref(),
+                Some(&target.scope),
+                || {
+                    let current_paths = AppsPaths::from_service(svc);
+                    if !super::paths::paths_equal(current_paths.root(), &initial_root) {
+                        return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+                    }
+                    let current = match store::load_saved_app_by_slug(
+                        current_paths.root(),
+                        &slug,
+                        Some(&target.workspace_id),
+                    ) {
+                        Ok(app) => Some(app),
+                        Err(WorkspaceAppError::NotFound(_)) => None,
+                        Err(error) => return Err(error),
+                    };
+                    if current != original
+                        || scope::app_team_ids(svc, Some(&validation_manifest), &target.scope)?
+                            != team_ids
+                    {
+                        return Err(WorkspaceAppError::Forbidden("Saved app changed".into()));
+                    }
+                    {
+                        let mux = svc.mux.read();
+                        scope::revalidate_open_target(
+                            &mux,
+                            caller_tab_id.as_deref(),
+                            requested_workspace_id.as_deref(),
+                            &target.scope,
+                            &target.workspace_id,
+                            target.controller_tab_id.as_deref(),
+                        )?;
+                    }
+                    if current.as_ref().is_some_and(|app| {
+                        !scope::scope_controls_saved_app(svc, &target.scope, app)
+                    }) {
+                        return Err(WorkspaceAppError::Forbidden(
+                            "Saved app authority changed".into(),
+                        ));
+                    }
+                    scope::check_bundled_by_team_for_caller(
+                        svc,
+                        caller_tab_id.as_deref(),
+                        validation_manifest.bundled_by_team.as_deref(),
+                    )?;
+                    commit()
+                },
+            )
+        };
         let persist_result = match &source {
-            WorkspaceAppSource::Dir { path, entry } => store::save_dir_app_with_hooks(
+            WorkspaceAppSource::Dir { path, entry } => store::save_dir_app_with_admission(
                 data_dir,
                 Path::new(path),
                 entry,
                 base_manifest,
                 || self.stop_backends_for_saved_dir(&slug, &saved_dir, None),
                 || self.recover_stopped_backends_for_saved_dir(svc, &slug, &saved_dir, None),
+                admit,
             )
             .map(|(_, saved)| saved),
             WorkspaceAppSource::Url { .. }
@@ -447,7 +566,11 @@ impl WorkspaceAppsRegistry {
             | WorkspaceAppSource::Core { .. }
             | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, None);
-                store::save_url_app(data_dir, base_manifest)
+                let result = store::save_url_app_with_admission(data_dir, base_manifest, admit);
+                if result.is_err() {
+                    self.recover_stopped_backends_for_saved_dir(svc, &slug, &saved_dir, None);
+                }
+                result
             }
         };
         if let Some(temp_dir) = &created_temp_ephemeral {
@@ -552,38 +675,31 @@ impl WorkspaceAppsRegistry {
         };
 
         let backend_for_watch = managed_backend.clone();
-        {
-            let mux = svc.mux.read();
-            let mut guard = self.inner.lock();
-            if !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some()) {
-                drop(guard);
-                drop(mux);
-                if let Some(backend) = &managed_backend {
-                    backend.stop();
-                }
-                return Err(WorkspaceAppError::NotFound(
-                    "App scope tab is no longer active".into(),
-                ));
+        let published = self.publish_open_instance(
+            svc,
+            OpenInstancePublication {
+                caller_tab_id: caller_tab_id.as_deref(),
+                requested_workspace_id: requested_workspace_id.as_deref(),
+                identities: &identities,
+                team_ids: &active_team_ids,
+                instance: &instance,
+                apps_root: &initial_root,
+                ephemeral_dir: None,
+                managed_backend,
+                backend_base_dir,
+            },
+        );
+        if let Err(error) = published {
+            if let Some(backend) = &backend_for_watch {
+                backend.stop();
             }
-            guard.order.push(new_app_id.clone());
-            guard.active.insert(
-                new_app_id.clone(),
-                ActiveEntry {
-                    instance: instance.clone(),
-                    ephemeral_dir: None,
-                    backend: managed_backend,
-                    backend_base_dir,
-                    granted_library_roots: Vec::new(),
-                    watch_generation: 1,
-                },
-            );
+            return Err(error);
         }
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, &new_app_id, &backend);
         }
         self.sync_app_watch(svc, &new_app_id, &instance.source);
 
-        self.persist_app(svc, &new_app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -605,6 +721,14 @@ impl WorkspaceAppsRegistry {
                 .instance
                 .clone()
         };
+        let initial_team_ids = scope::active_app_team_ids(
+            svc,
+            &current,
+            &current.scope,
+            current.controller_tab_id.as_deref(),
+        )?;
+        let initial_identities = scope::capture_app_team_identities(svc, &initial_team_ids)?;
+        let initial_root = AppsPaths::from_service(svc).root().to_path_buf();
         let slug = if req.slug.trim().is_empty() {
             current.slug.clone().unwrap_or_default()
         } else {
@@ -663,9 +787,19 @@ impl WorkspaceAppsRegistry {
 
         let now = now_epoch_ms();
         let apps_paths = AppsPaths::from_service(svc);
-        let existing =
-            store::load_saved_app_by_slug(apps_paths.root(), &slug, Some(&current.workspace_id))
-                .ok();
+        if !super::paths::paths_equal(apps_paths.root(), &initial_root) {
+            return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+        }
+        let existing = match store::load_saved_app_by_slug(
+            apps_paths.root(),
+            &slug,
+            Some(&current.workspace_id),
+        ) {
+            Ok(app) => Some(app),
+            Err(WorkspaceAppError::NotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let original = existing.clone();
         if let Some(app) = existing.as_ref() {
             if !scope::caller_controls_saved_app(svc, caller_tab_id, app) {
                 return Err(WorkspaceAppError::Forbidden(format!(
@@ -797,9 +931,79 @@ impl WorkspaceAppsRegistry {
             updated_at: now,
         };
 
+        let validation_manifest = base_manifest.clone();
+        let mut team_ids = scope::app_team_ids(svc, Some(&validation_manifest), &current.scope)?;
+        team_ids.extend(initial_team_ids.iter().cloned());
+        team_ids.sort();
+        team_ids.dedup();
+        let identities = scope::extend_app_team_identities(svc, &initial_identities, &team_ids)?;
+        let admit = |commit: &mut dyn FnMut() -> Result<(), WorkspaceAppError>| {
+            scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
+                let current_paths = AppsPaths::from_service(svc);
+                if !super::paths::paths_equal(current_paths.root(), &initial_root) {
+                    return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+                }
+                let saved = match store::load_saved_app_by_slug(
+                    current_paths.root(),
+                    &slug,
+                    Some(&current.workspace_id),
+                ) {
+                    Ok(app) => Some(app),
+                    Err(WorkspaceAppError::NotFound(_)) => None,
+                    Err(error) => return Err(error),
+                };
+                if saved != original {
+                    return Err(WorkspaceAppError::Forbidden("Saved app changed".into()));
+                }
+                let mut now_ids =
+                    scope::app_team_ids(svc, Some(&validation_manifest), &current.scope)?;
+                now_ids.extend(scope::active_app_team_ids(
+                    svc,
+                    &current,
+                    &current.scope,
+                    current.controller_tab_id.as_deref(),
+                )?);
+                now_ids.sort();
+                now_ids.dedup();
+                if now_ids != team_ids {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "App Team admission changed".into(),
+                    ));
+                }
+                {
+                    let mux = svc.mux.read();
+                    if !scope::has_full_control_locked(&mux, caller_tab_id, &current) {
+                        return Err(WorkspaceAppError::Forbidden("App control changed".into()));
+                    }
+                    let guard = self.inner.lock();
+                    if guard
+                        .active
+                        .get(app_id)
+                        .is_none_or(|entry| entry.instance != current)
+                    {
+                        return Err(WorkspaceAppError::Forbidden("App changed".into()));
+                    }
+                }
+                if saved
+                    .as_ref()
+                    .is_some_and(|app| !scope::caller_controls_saved_app(svc, caller_tab_id, app))
+                {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "Saved app authority changed".into(),
+                    ));
+                }
+                scope::check_bundled_by_team_for_caller(
+                    svc,
+                    caller_tab_id,
+                    validation_manifest.bundled_by_team.as_deref(),
+                )?;
+                commit()
+            })
+        };
+
         let saved_app = match &current.source {
             WorkspaceAppSource::Dir { path, entry } => {
-                let (_, saved) = store::save_dir_app_with_hooks(
+                let (_, saved) = store::save_dir_app_with_admission(
                     apps_paths.root(),
                     Path::new(path),
                     entry,
@@ -813,6 +1017,7 @@ impl WorkspaceAppsRegistry {
                             Some(app_id),
                         )
                     },
+                    admit,
                 )?;
                 saved
             }
@@ -822,7 +1027,17 @@ impl WorkspaceAppsRegistry {
             | WorkspaceAppSource::Core { .. }
             | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id));
-                store::save_url_app(apps_paths.root(), base_manifest)?
+                let result =
+                    store::save_url_app_with_admission(apps_paths.root(), base_manifest, admit);
+                if result.is_err() {
+                    self.recover_stopped_backends_for_saved_dir(
+                        svc,
+                        &slug,
+                        &saved_dir,
+                        Some(app_id),
+                    );
+                }
+                result?
             }
         };
 

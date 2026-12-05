@@ -727,6 +727,10 @@ impl WorkspaceAppsRegistry {
                 svc,
                 super::registry_ops::OpenSaveUpgradeParams {
                     is_agent_caller: caller_tab_id.is_some(),
+                    caller_tab_id: caller_tab_id.map(str::to_owned),
+                    requested_workspace_id,
+                    initial_root: apps_root.to_path_buf(),
+                    initial_identities: identities,
                     target,
                     new_app_id: app_id,
                     slug,
@@ -1176,6 +1180,7 @@ mod lifecycle;
 pub(super) use lifecycle::scope_can_register;
 use lifecycle::scope_should_close;
 pub use lifecycle::AppAssociationEvidence;
+pub(super) use lifecycle::OpenInstancePublication;
 mod persist;
 mod watch;
 

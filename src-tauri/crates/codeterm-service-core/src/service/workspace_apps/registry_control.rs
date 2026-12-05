@@ -20,7 +20,7 @@ use super::validation::{validate_open_handles, validate_post_handle};
 use crate::service::ServiceContext;
 
 impl WorkspaceAppsRegistry {
-    fn commit_active_update(
+    pub(super) fn commit_active_update(
         &self,
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,

@@ -147,9 +147,8 @@ fn enqueue_delete(svc: &ServiceContext, storage: &Storage, app_id: &str) {
     });
 }
 
-fn drop_unrestorable_row(svc: &ServiceContext, storage: &Storage, app_id: &str, reason: &str) {
-    log::debug!("[workspace-apps] dropping unrestorable app '{app_id}': {reason}");
-    enqueue_delete(svc, storage, app_id);
+fn retain_unrestorable_row(_svc: &ServiceContext, _storage: &Storage, app_id: &str, reason: &str) {
+    log::warn!("[workspace-apps] retaining unrestorable app '{app_id}': {reason}");
 }
 
 fn single_sentence_error(raw: &str) -> String {
@@ -224,10 +223,7 @@ fn scope_is_restorable(
             Ok(())
         }
         AppScope::Team { team_id } => {
-            let team_live = mux.get_team(team_id).is_some()
-                || mux
-                    .all_tabs()
-                    .any(|tab| tab.team_id.as_deref() == Some(team_id.as_str()));
+            let team_live = mux.get_team(team_id).is_some();
             if !team_live {
                 return Err(format!("team '{team_id}' was not restored"));
             }
@@ -411,12 +407,14 @@ impl WorkspaceAppsRegistry {
             return 0;
         }
         let Some(storage) = storage_from_service(svc) else {
+            self.restored.store(false, Ordering::Release);
             return 0;
         };
         let rows = match storage.desk().list_workspace_apps().wait(RESTORE_DEADLINE) {
             Ok(read) => read.value,
             Err(err) => {
                 log::warn!("[workspace-apps] failed to read persisted apps on restore: {err}");
+                self.restored.store(false, Ordering::Release);
                 return 0;
             }
         };
@@ -436,8 +434,7 @@ impl WorkspaceAppsRegistry {
         let mut touched_workspaces: Vec<String> = Vec::new();
         let active_capture_owner = svc.live_capture_sessions().active_owner();
 
-        // Pre-select the single winning row per singleton built-in app so any
-        // leftover duplicate persisted rows are pruned cleanly on restore.
+        // Duplicate rows remain protected until their durable ownership can be reconciled.
         let mut singleton_winners: std::collections::HashMap<String, (bool, u64, String)> =
             std::collections::HashMap::new();
         {
@@ -483,7 +480,7 @@ impl WorkspaceAppsRegistry {
             let mut decoded = match decode_row(&row) {
                 Ok(decoded) => decoded,
                 Err(reason) => {
-                    drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
+                    retain_unrestorable_row(svc, &storage, &row.app_id, &reason);
                     continue;
                 }
             };
@@ -492,7 +489,7 @@ impl WorkspaceAppsRegistry {
                     .get(builtin_id)
                     .is_some_and(|(_, _, winner_id)| winner_id == &row.app_id);
                 if !is_winner {
-                    drop_unrestorable_row(
+                    retain_unrestorable_row(
                         svc,
                         &storage,
                         &row.app_id,
@@ -504,9 +501,29 @@ impl WorkspaceAppsRegistry {
             if let Err(reason) =
                 scope_is_restorable(svc, &decoded.scope, row.controller_tab_id.as_deref())
             {
-                drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
+                retain_unrestorable_row(svc, &storage, &row.app_id, &reason);
                 continue;
             }
+            let team_ids = match super::super::scope::target_team_ids(
+                svc,
+                &decoded.scope,
+                row.controller_tab_id.as_deref(),
+                row.bundled_by_team.as_deref(),
+            ) {
+                Ok(ids) => ids,
+                Err(error) => {
+                    retain_unrestorable_row(svc, &storage, &row.app_id, &error.to_string());
+                    continue;
+                }
+            };
+            let identities = match super::super::scope::capture_app_team_identities(svc, &team_ids)
+            {
+                Ok(identities) => identities,
+                Err(error) => {
+                    retain_unrestorable_row(svc, &storage, &row.app_id, &error.to_string());
+                    continue;
+                }
+            };
             if row.bundled_by_plugin.is_some() {
                 if let Some(slug) = row
                     .slug
@@ -529,7 +546,7 @@ impl WorkspaceAppsRegistry {
                 row.bundled_by_plugin.as_deref(),
                 row.slug.as_deref(),
             ) {
-                drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
+                retain_unrestorable_row(svc, &storage, &row.app_id, &reason);
                 continue;
             }
 
@@ -539,13 +556,13 @@ impl WorkspaceAppsRegistry {
                     let entry = match validate_entry(&entry) {
                         Ok(entry) => entry,
                         Err(err) => {
-                            drop_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
+                            retain_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
                             continue;
                         }
                     };
                     let dir_path = PathBuf::from(&path);
                     if !dir_path.is_dir() {
-                        drop_unrestorable_row(
+                        retain_unrestorable_row(
                             svc,
                             &storage,
                             &row.app_id,
@@ -576,7 +593,7 @@ impl WorkspaceAppsRegistry {
                 }
                 WorkspaceAppSource::Url { url, watch_path } => {
                     if decoded.backend_spec.is_some() {
-                        drop_unrestorable_row(
+                        retain_unrestorable_row(
                             svc,
                             &storage,
                             &row.app_id,
@@ -587,7 +604,7 @@ impl WorkspaceAppsRegistry {
                     let validated = match validate_local_url(&url, &forbidden) {
                         Ok(url) => url,
                         Err(err) => {
-                            drop_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
+                            retain_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
                             continue;
                         }
                     };
@@ -604,7 +621,7 @@ impl WorkspaceAppsRegistry {
                 }
                 WorkspaceAppSource::Backend => {
                     let Some(spec) = decoded.backend_spec.as_ref() else {
-                        drop_unrestorable_row(
+                        retain_unrestorable_row(
                             svc,
                             &storage,
                             &row.app_id,
@@ -632,7 +649,7 @@ impl WorkspaceAppsRegistry {
                         .is_some_and(|cwd| Path::new(cwd).is_absolute());
                     if !has_absolute_cwd {
                         let Some(dir) = base_dir.as_deref() else {
-                            drop_unrestorable_row(
+                            retain_unrestorable_row(
                                 svc,
                                 &storage,
                                 &row.app_id,
@@ -641,7 +658,7 @@ impl WorkspaceAppsRegistry {
                             continue;
                         };
                         if !dir.is_dir() {
-                            drop_unrestorable_row(
+                            retain_unrestorable_row(
                                 svc,
                                 &storage,
                                 &row.app_id,
@@ -651,7 +668,7 @@ impl WorkspaceAppsRegistry {
                         }
                     } else if let Some(abs_cwd) = spec.cwd.as_deref() {
                         if !Path::new(abs_cwd).is_dir() {
-                            drop_unrestorable_row(
+                            retain_unrestorable_row(
                                 svc,
                                 &storage,
                                 &row.app_id,
@@ -684,7 +701,7 @@ impl WorkspaceAppsRegistry {
                 }
                 WorkspaceAppSource::Builtin { id } => {
                     if !builtin_apps::builtin_exists(&id) {
-                        drop_unrestorable_row(
+                        retain_unrestorable_row(
                             svc,
                             &storage,
                             &row.app_id,
@@ -716,12 +733,12 @@ impl WorkspaceAppsRegistry {
                     let entry = match validate_entry(&entry) {
                         Ok(entry) => entry,
                         Err(err) => {
-                            drop_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
+                            retain_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
                             continue;
                         }
                     };
                     if !core_apps::core_app_exists(&slug) {
-                        drop_unrestorable_row(
+                        retain_unrestorable_row(
                             svc,
                             &storage,
                             &row.app_id,
@@ -766,7 +783,7 @@ impl WorkspaceAppsRegistry {
                     )
                 }
                 WorkspaceAppSource::Surface { .. } => {
-                    drop_unrestorable_row(
+                    retain_unrestorable_row(
                         svc,
                         &storage,
                         &row.app_id,
@@ -916,42 +933,85 @@ impl WorkspaceAppsRegistry {
 
             let backend_for_watch = managed_backend.as_ref().map(Arc::clone);
             let source_for_watch = instance.source.clone();
-            let inserted = {
-                let mux = svc.mux.read();
-                let mut guard = self.inner.lock();
-                if guard.active.contains_key(&instance.app_id)
-                    || !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some())
-                {
-                    false
-                } else {
-                    let ws_id = instance.workspace_id.clone();
-                    guard.order.push(instance.app_id.clone());
-                    guard.active.insert(
-                        instance.app_id.clone(),
-                        ActiveEntry {
-                            instance,
-                            ephemeral_dir,
-                            backend: managed_backend,
-                            backend_base_dir: resolved_base_dir,
-                            granted_library_roots: Vec::new(),
-                            watch_generation: 1,
-                        },
-                    );
-                    if !touched_workspaces.contains(&ws_id) {
-                        touched_workspaces.push(ws_id);
+            let expected_scope = instance.scope.clone();
+            let inserted = super::super::scope::with_app_lifecycle_commit(
+                svc,
+                &identities,
+                None,
+                Some(&expected_scope),
+                || {
+                    let current_paths = AppsPaths::from_service(svc);
+                    if !super::super::paths::paths_equal(current_paths.root(), apps_root) {
+                        return Err(super::super::types::WorkspaceAppError::Forbidden(
+                            "Apps root changed".into(),
+                        ));
                     }
-                    true
-                }
-            };
+                    let mux = svc.mux.read();
+                    if super::super::scope::target_team_ids_locked(
+                        &mux,
+                        &instance.scope,
+                        instance.controller_tab_id.as_deref(),
+                        instance.bundled_by_team.as_deref(),
+                    )? != team_ids
+                    {
+                        return Err(super::super::types::WorkspaceAppError::Forbidden(
+                            "App Team admission changed".into(),
+                        ));
+                    }
+                    let resolved = super::super::scope::validate_and_resolve_scope(
+                        &mux,
+                        None,
+                        instance.scope.clone(),
+                        false,
+                    )?;
+                    if resolved != instance.scope {
+                        return Err(super::super::types::WorkspaceAppError::Forbidden(
+                            "App scope changed".into(),
+                        ));
+                    }
+                    let mut guard = self.inner.lock();
+                    if guard.active.contains_key(&instance.app_id)
+                        || !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some())
+                    {
+                        Ok(false)
+                    } else {
+                        let ws_id = instance.workspace_id.clone();
+                        guard.order.push(instance.app_id.clone());
+                        guard.active.insert(
+                            instance.app_id.clone(),
+                            ActiveEntry {
+                                instance,
+                                ephemeral_dir,
+                                backend: managed_backend,
+                                backend_base_dir: resolved_base_dir,
+                                granted_library_roots: Vec::new(),
+                                watch_generation: 1,
+                            },
+                        );
+                        if !touched_workspaces.contains(&ws_id) {
+                            touched_workspaces.push(ws_id);
+                        }
+                        Ok(true)
+                    }
+                },
+            );
 
-            if inserted {
+            if matches!(&inserted, Ok(true)) {
                 if let Some(backend) = backend_for_watch {
                     self.attach_backend_exit_listener(svc, &row.app_id, &backend);
                 }
                 self.sync_app_watch(svc, &row.app_id, &source_for_watch);
                 restored_count += 1;
-            } else if let Some(backend) = backend_for_watch {
-                backend.stop();
+            } else {
+                if let Err(error) = inserted {
+                    log::warn!(
+                        "[workspace-apps] restore admission failed for '{}': {error}",
+                        row.app_id
+                    );
+                }
+                if let Some(backend) = backend_for_watch {
+                    backend.stop();
+                }
             }
         }
 
