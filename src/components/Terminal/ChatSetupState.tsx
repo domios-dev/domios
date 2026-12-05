@@ -102,10 +102,10 @@ export function ChatSetupState({
   const autoRestart = tab?.agent_runtime_state?.autoRestart;
   if (autoRestart) return <AutoRestartNotice restart={autoRestart} />;
   if (view.kind === "exited") {
-    const exited = restartRecovery("Restart", { title: "The agent exited", detail: "Restart to continue this session." }, recovery, fresh);
-    const readOnly = isReadOnlyTab(tab);
+    const unavailable = isReadOnlyTab(tab) || (tab?.backing?.kind === "chat_backend" && !tab.agent_runtime_state);
+    const exited = restartRecovery("Restart", { title: "The agent exited", detail: unavailable ? "Same-session recovery is unavailable for this chat backend." : "Restart to continue this session." }, recovery, fresh);
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
-      primary={readOnly ? undefined : exited.primary} secondary={readOnly ? undefined : exited.secondary} />;
+      primary={unavailable ? undefined : exited.primary} secondary={unavailable ? undefined : exited.secondary} />;
   }
   if (tab && visible && !terminalPrompt && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
     const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
@@ -191,7 +191,7 @@ export function ChatSetupState({
     const waiting = waitingMessages > 0 ? `${waitingMessages} ${waitingMessages === 1 ? "message is" : "messages are"} waiting for this tab to start.` : null;
     const notInstalled = parseProviderNotInstalled(view.reason);
     if (notInstalled) return <ProviderNotInstalledNotice key={tab?.id} tabId={tab?.id} info={notInstalled} rawReason={view.reason ?? ""} inline
-      onRetry={isReadOnlyTab(tab) ? undefined : () => recovery.restart()} />;
+      onRetry={isReadOnlyTab(tab) || (tab?.backing?.kind === "chat_backend" && !tab.agent_runtime_state) ? undefined : () => recovery.restart()} />;
     const description = chatLaunchFailureDescription(tab, view.reason) ?? describeError(view.reason, { operation: "starting this tab", cwd: tab?.cwd });
     const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: waiting ?? description.cause, details: view.reason }, recovery, fresh);
     const kind = isReadOnlyTab(tab) ? null : tabFailure({ bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend" }).recovery;

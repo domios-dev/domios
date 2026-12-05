@@ -39,6 +39,8 @@ const START_UNBOUND: TabFailure = { ...LAUNCH_FAILED, recovery: "start_new_sessi
 const SESSION_UNAVAILABLE: TabFailure = { kind: "session_unavailable", label: "Session unavailable", recovery: "start_new_session" };
 const RUNTIME_NEEDS_RECOVERY: TabFailure = { kind: "runtime_needs_recovery", label: "Runtime needs recovery", recovery: "restart" };
 const RUNTIME_STOPPED: TabFailure = { kind: "runtime_stopped", label: "Runtime stopped", recovery: "restart" };
+const LEGACY_CHAT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", recovery: null };
+const LEGACY_CHAT_LAUNCH: TabFailure = { kind: "launch_failed", label: "Launch failed", recovery: null };
 const AGENT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", recovery: "restart" };
 
 /** The one mapping from a failed tab's facts to its name and recovery; the failure code decides, never a reason's wording. */
@@ -46,6 +48,7 @@ export function tabFailure({ status, bootStage, runtime, launched, chatBacked }:
   if (status === "Dead") return ENDED;
   if (runtime?.state === "degraded" && (runtime.failureCode === "session_load_refused" || runtime.failureCode === "thread_not_found")) return SESSION_UNAVAILABLE;
   if (runtime?.state === "degraded" && runtime.failureCode === "runtime_start_unbound") return START_UNBOUND;
+  if (chatBacked && !runtime) return launched ? LEGACY_CHAT_ERROR : LEGACY_CHAT_LAUNCH;
   if (!launched) return chatBacked ? START_UNBOUND : LAUNCH_FAILED;
   // A failed relaunch of a bound session is still that session's runtime failing, not a launch that never happened.
   if (runtime?.state === "degraded") return RUNTIME_NEEDS_RECOVERY;

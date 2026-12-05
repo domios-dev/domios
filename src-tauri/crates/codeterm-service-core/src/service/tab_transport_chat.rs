@@ -576,6 +576,13 @@ impl ServiceContext {
         bound: &Arc<liveness::BoundSession>,
     ) -> Result<(), String> {
         self.chatbackend_provider(plugin_id)?;
+        let current = self.mux.read().get_tab(&bound.tab_id).is_some_and(|tab| {
+            tab.session_binding_nonce.as_deref() == Some(bound.binding_nonce.as_str())
+                && matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id: plugin, session_id: session } if plugin == plugin_id && session == session_id)
+        });
+        if !current {
+            return Err("tab_busy_refused: chat backend binding changed".into());
+        }
         let provider = &bound.provider;
         if let Err(error) = bound.preflight(session_id) {
             self.chatbackend_liveness_failure(plugin_id, session_id, bound, &error);
@@ -587,7 +594,6 @@ impl ServiceContext {
         if let Err(error) =
             dispatch_chatbackend_send(provider.as_ref(), plugin_id, session_id, input)
         {
-            self.chatbackend_liveness_failure(plugin_id, session_id, bound, &error);
             return Err(format!("submit_unconfirmed: {error}"));
         }
         Ok(())

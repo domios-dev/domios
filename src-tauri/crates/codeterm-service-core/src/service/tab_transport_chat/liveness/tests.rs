@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 struct FakeBackend {
     closed: AtomicBool,
     sends: AtomicUsize,
+    refuse_send: AtomicBool,
     done: Mutex<Option<bool>>,
 }
 
@@ -13,6 +14,7 @@ impl FakeBackend {
         Arc::new(Self {
             closed: AtomicBool::new(false),
             sends: AtomicUsize::new(0),
+            refuse_send: AtomicBool::new(false),
             done: Mutex::new(None),
         })
     }
@@ -30,6 +32,9 @@ impl ChatBackendProvider for FakeBackend {
             return Err(ChatBackendError::Call("channel closed".into()));
         }
         self.sends.fetch_add(1, Ordering::SeqCst);
+        if self.refuse_send.load(Ordering::SeqCst) {
+            return Err(ChatBackendError::Call("session is busy".into()));
+        }
         Ok(())
     }
     fn poll(&self, _: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
@@ -336,4 +341,84 @@ fn service_hot_reload_uses_bound_adapter_and_closed_after_accept_never_replays()
         .is_err());
     assert_eq!(backend.sends.load(Ordering::SeqCst), 1);
     assert_eq!(replacement.sends.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn refused_second_send_does_not_poison_active_session_or_replay() {
+    use crate::service::messenger::{AgentInput, HumanInput};
+    let (fixture, tab_id, backend) = service_fixture();
+    let send = |text| {
+        fixture.service.chatbackend_send(
+            "liveness-fixture",
+            "own-session",
+            &AgentInput::Human(HumanInput::composer(text)),
+        )
+    };
+    send("first").unwrap();
+    *backend.done.lock() = Some(false);
+    backend.refuse_send.store(true, Ordering::SeqCst);
+    assert!(send("second")
+        .unwrap_err()
+        .starts_with("submit_unconfirmed:"));
+    assert_eq!(backend.sends.load(Ordering::SeqCst), 2);
+    fixture
+        .service
+        .chatbackend_poll("liveness-fixture", "own-session", None)
+        .unwrap();
+    *backend.done.lock() = Some(true);
+    fixture
+        .service
+        .chatbackend_poll("liveness-fixture", "own-session", None)
+        .unwrap();
+    let mux = fixture.service.mux.read();
+    let tab = mux.get_tab(&tab_id).unwrap();
+    assert_ne!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
+    assert_eq!(backend.sends.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn stale_failure_cannot_poison_rebound_session() {
+    let (fixture, tab_id, _) = service_fixture();
+    let bound = fixture
+        .service
+        .chatbackend_bound_session("liveness-fixture", "own-session")
+        .unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .session_binding_nonce = Some("new-nonce".into());
+    fixture.service.chatbackend_liveness_failure(
+        "liveness-fixture",
+        "own-session",
+        &bound,
+        "closed",
+    );
+    assert!(bound.current().is_ok());
+    let error = fixture
+        .service
+        .chatbackend_send(
+            "liveness-fixture",
+            "own-session",
+            &crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer("stale"),
+            ),
+        )
+        .unwrap_err();
+    assert!(error.starts_with("tab_busy_refused:"));
+    assert_ne!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
 }

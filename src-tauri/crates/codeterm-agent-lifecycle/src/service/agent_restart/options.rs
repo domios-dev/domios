@@ -49,6 +49,17 @@ impl RestartOptionsExt for ServiceContext {
                 .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
             (resolved, tab.agent_type.clone(), tab.backing.clone())
         };
+        if matches!(
+            &backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { .. }
+        ) && !current_provider.as_deref().is_some_and(|provider| {
+            crate::service::agent_runtime::engine::requested(self, provider)
+        }) {
+            return Err(AgentRestartError::BadRequest(
+                "This chat backend does not declare same-session restart support".into(),
+            )
+            .into());
+        }
         if let Some(account) = account_restart.as_ref() {
             if fresh || handoff_history || target_provider.is_some() {
                 return Err(AgentRestartError::BadRequest(
