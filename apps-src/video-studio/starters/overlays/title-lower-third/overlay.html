@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Title & Lower Third</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      -webkit-font-smoothing: antialiased;
+    }
+    #safe-frame {
+      position: fixed;
+      display: flex;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #card {
+      display: inline-flex;
+      align-items: stretch;
+      max-width: 100%;
+      overflow: hidden;
+    }
+    #accent-bar {
+      flex: 0 0 auto;
+    }
+    #copy {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-width: 0;
+    }
+    #title-el {
+      font-weight: 800;
+      line-height: 1.15;
+      overflow-wrap: break-word;
+    }
+    #subtitle-el {
+      font-weight: 500;
+      line-height: 1.25;
+      opacity: 0.86;
+      overflow-wrap: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div id="safe-frame" data-overlay-root="true">
+    <div id="card" data-overlay-text="true">
+      <div id="accent-bar"></div>
+      <div id="copy">
+        <div id="title-el"></div>
+        <div id="subtitle-el"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const FONT_STACKS = {
+        'Inter': '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        'IBM Plex Sans': '"IBM Plex Sans", "Segoe UI", sans-serif',
+        'JetBrains Mono': '"JetBrains Mono", ui-monospace, Consolas, monospace',
+        'Georgia': 'Georgia, "Times New Roman", serif',
+        'system-ui': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      };
+
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function easeOutCubic(u) {
+        const inv = 1 - clamp(u, 0, 1);
+        return 1 - inv * inv * inv;
+      }
+
+      function applyAlignment(frameEl, position) {
+        const pos = typeof position === 'string' ? position : 'bottom-left';
+        const isTop = pos.startsWith('top');
+        const isCenter = pos === 'center';
+        const isLeft = pos.endsWith('left');
+        const isRight = pos.endsWith('right');
+        frameEl.style.alignItems = isTop ? 'flex-start' : isCenter ? 'center' : 'flex-end';
+        frameEl.style.justifyContent = isLeft ? 'flex-start' : isRight ? 'flex-end' : 'center';
+      }
+
+      window.render = function render(t, params, ctx) {
+        const p = params || {};
+        const c = ctx || {};
+        const width = Math.max(64, Number(c.width) || window.innerWidth || 1920);
+        const height = Math.max(64, Number(c.height) || window.innerHeight || 1080);
+        const safe = c.safeArea || {
+          top: Math.round(height * 0.05),
+          right: Math.round(width * 0.05),
+          bottom: Math.round(height * 0.1),
+          left: Math.round(width * 0.05),
+        };
+        const safeW = Math.max(32, width - safe.left - safe.right);
+        const safeH = Math.max(32, height - safe.top - safe.bottom);
+
+        const frame = document.getElementById('safe-frame');
+        const card = document.getElementById('card');
+        const bar = document.getElementById('accent-bar');
+        const copy = document.getElementById('copy');
+        const titleEl = document.getElementById('title-el');
+        const subtitleEl = document.getElementById('subtitle-el');
+
+        frame.style.left = safe.left + 'px';
+        frame.style.top = safe.top + 'px';
+        frame.style.width = safeW + 'px';
+        frame.style.height = safeH + 'px';
+        applyAlignment(frame, p.position);
+
+        const titleText = String(p.title ?? 'Scene Title');
+        const subtitleText = String(p.subtitle ?? '');
+        titleEl.textContent = titleText;
+        subtitleEl.textContent = subtitleText;
+        subtitleEl.style.display = subtitleText ? 'block' : 'none';
+
+        const scale = Math.min(width / 1920, height / 1080);
+        const baseSize = Number(p.fontSize ?? 42);
+        const titlePx = Math.max(11, Math.min(Math.round(baseSize * Math.max(0.28, scale)), Math.floor(safeH * 0.18)));
+        const subPx = Math.max(9, Math.round(titlePx * 0.56));
+        const barW = Math.max(3, Math.round(titlePx * 0.16));
+        const padX = Math.max(6, Math.round(titlePx * 0.42));
+        const padY = Math.max(4, Math.round(titlePx * 0.26));
+        const radius = Math.max(4, Math.round(titlePx * 0.2));
+
+        const fontKey = String(p.font || 'IBM Plex Sans');
+        card.style.fontFamily = FONT_STACKS[fontKey] || FONT_STACKS['system-ui'];
+        card.style.color = String(p.color || '#f8fafc');
+        card.style.borderRadius = radius + 'px';
+        card.style.maxWidth = Math.floor(safeW * 0.92) + 'px';
+
+        const bgAlpha = clamp(Number(p.bgOpacity ?? 0.84), 0, 1);
+        card.style.backgroundColor = p.bgBox === false ? 'transparent' : 'rgba(15, 23, 42, ' + bgAlpha.toFixed(3) + ')';
+
+        bar.style.width = barW + 'px';
+        bar.style.backgroundColor = String(p.accentColor || '#38bdf8');
+        copy.style.padding = padY + 'px ' + padX + 'px';
+        titleEl.style.fontSize = titlePx + 'px';
+        subtitleEl.style.fontSize = subPx + 'px';
+        subtitleEl.style.marginTop = Math.max(2, Math.round(titlePx * 0.1)) + 'px';
+
+        const localT = Math.max(0, Number(c.localTimeSec !== undefined ? c.localTimeSec : t) || 0);
+        const inDur = Math.max(0, Number(p.inDuration ?? 0.35));
+        const anim = String(p.animation || 'slide');
+        let opacity = 1;
+        let shiftX = 0;
+        if (anim === 'fade' && inDur > 0) {
+          opacity = easeOutCubic(localT / inDur);
+        } else if (anim === 'slide' && inDur > 0) {
+          const eased = easeOutCubic(localT / inDur);
+          opacity = eased;
+          shiftX = Math.round((1 - eased) * Math.min(24, Math.floor(safeW * 0.08)));
+        }
+        card.style.opacity = opacity.toFixed(3);
+        card.style.transform = shiftX === 0 ? 'none' : 'translateX(' + shiftX + 'px)';
+
+        if (p.position && typeof p.position === 'object') {
+          const rect = card.getBoundingClientRect();
+          const targetX = clamp(Number(p.position.x) * width - rect.width / 2, safe.left, width - safe.right - rect.width);
+          const targetY = clamp(Number(p.position.y) * height - rect.height / 2, safe.top, height - safe.bottom - rect.height);
+          card.style.position = 'fixed';
+          card.style.left = Math.round(targetX) + 'px';
+          card.style.top = Math.round(targetY) + 'px';
+        } else {
+          card.style.position = 'relative';
+          card.style.left = '';
+          card.style.top = '';
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+{
+  "schema": "video-studio.overlay/1",
+  "id": "karaoke-word-highlight",
+  "name": "Karaoke Word Highlight",
+  "kind": "caption",
+  "entry": "overlay.html",
+  "params": [
+    {
+      "key": "font",
+      "label": "Font family",
+      "type": "font",
+      "default": "Inter",
+      "allowedFonts": ["Inter", "IBM Plex Sans", "JetBrains Mono", "Georgia", "system-ui"],
+      "group": "Typography"
+    },
+    {
+      "key": "fontSize",
+      "label": "Font size",
+      "type": "number",
+      "default": 40,
+      "min": 18,
+      "max": 104,
+      "step": 1,
+      "unit": "px",
+      "group": "Typography"
+    },
+    {
+      "key": "color",
+      "label": "Base text color",
+      "type": "color",
+      "default": "#e2e8f0",
+      "group": "Style"
+    },
+    {
+      "key": "accentColor",
+      "label": "Active word accent",
+      "type": "color",
+      "default": "#facc15",
+      "group": "Style"
+    },
+    {
+      "key": "outline",
+      "label": "Outline width",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 8,
+      "step": 0.5,
+      "unit": "px",
+      "group": "Style"
+    },
+    {
+      "key": "shadow",
+      "label": "Drop shadow",
+      "type": "bool",
+      "default": true,
+      "group": "Style"
+    },
+    {
+      "key": "bgBox",
+      "label": "Background box",
+      "type": "bool",
+      "default": true,
+      "group": "Background"
+    },
+    {
+      "key": "bgOpacity",
+      "label": "Background opacity",
+      "type": "number",
+      "default": 0.78,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "group": "Background"
+    },
+    {
+      "key": "position",
+      "label": "Position",
+      "type": "position",
+      "default": "bottom-center",
+      "group": "Layout"
+    },
+    {
+      "key": "animation",
+      "label": "Word highlight mode",
+      "type": "enum",
+      "default": "highlight",
+      "options": [
+        { "value": "highlight", "label": "Color highlight" },
+        { "value": "pill", "label": "Accent pill" },
+        { "value": "scale", "label": "Color + lift" }
+      ],
+      "group": "Motion"
+    }
+  ]
+}
