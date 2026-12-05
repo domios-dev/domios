@@ -13,6 +13,7 @@ mod blueprint_v2;
 mod desk;
 mod sentinel;
 mod tab_todo;
+mod team_startup;
 mod upgrade;
 
 /// `PRAGMA application_id` of every Storage database ("CTST").
@@ -61,6 +62,7 @@ const MIGRATIONS: &[&str] = &[
     cron::OCCURRENCE_SCHEMA,
     desk::PROMPT_SCHEMA,
     desk::WORKSPACE_APPS_SCHEMA,
+    team_startup::SCHEMA,
 ];
 pub(crate) const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 

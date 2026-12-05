@@ -9,6 +9,8 @@ use std::time::Duration;
 mod neighbor_authority;
 #[path = "tests/ordered_rows.rs"]
 mod ordered_rows;
+#[path = "tests/startup_reservation.rs"]
+mod startup_reservation;
 
 #[test]
 fn restored_shell_fields_preserve_command_profile_and_stopped_state() {
