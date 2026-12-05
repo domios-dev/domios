@@ -556,6 +556,7 @@ impl SurfaceRuntime for BrowserRuntime {
     fn view_only_methods(&self) -> &[&str] {
         &[
             "profiles.create",
+            "profiles.rename",
             "profiles.delete",
             "viewer.info",
             "input",

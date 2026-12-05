@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
-import { UserRound } from "lucide-react";
-import { DropdownSelect } from "../shared/DropdownMenu";
-import type { ResolvedToolbarItem } from "./surfaceChromeModel";
+import { Check, ChevronDown, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { DropdownMenu, SELECT_TRIGGER, type DropdownMenuEntry } from "../shared/DropdownMenu";
+import { CLEAN_PROFILE, NEW_PROFILE_OPTION, type ResolvedToolbarItem } from "./surfaceChromeModel";
 import { surfaceIcon } from "./surfaceIcons";
 
 export interface SurfaceToolbarProps {
@@ -12,6 +12,7 @@ export interface SurfaceToolbarProps {
   onToggle(id: string): void;
   onSubmit(id: string, value: string): void;
   onSelect(id: string, value: string): void;
+  onProfileAction?(kind: "rename" | "delete", name: string): void;
 }
 
 const ICON_SIZE = 16;
@@ -58,7 +59,57 @@ function ToolbarInput({ item, onSubmit }: { item: Extract<ResolvedToolbarItem, {
   );
 }
 
-export function SurfaceToolbar({ label, items, visible = true, onButton, onToggle, onSubmit, onSelect }: SurfaceToolbarProps) {
+function ProfilePicker({ item, onSelect, onProfileAction }: {
+  item: Extract<ResolvedToolbarItem, { kind: "select" }>;
+  onSelect(value: string): void;
+  onProfileAction?: SurfaceToolbarProps["onProfileAction"];
+}) {
+  const label = item.options.find((option) => option.value === item.value)?.label ?? item.label;
+  const entries: DropdownMenuEntry[] = item.options.filter(({ value }) => value !== NEW_PROFILE_OPTION).map(({ label, value }) => {
+    const active = value === item.value;
+    return {
+      label,
+      selected: active,
+      icon: active ? <Check size={14} aria-hidden="true" /> : <UserRound size={14} aria-hidden="true" />,
+      onClick: () => onSelect(value),
+      ...(value !== CLEAN_PROFILE && onProfileAction ? {
+        submenuTrigger: "kebab" as const,
+        submenu: {
+          label,
+          description: active ? "Switch profiles to edit or delete this one." : undefined,
+          showDescription: active,
+          items: [
+            { label: "Rename", icon: <Pencil size={14} aria-hidden="true" />, disabled: active, onClick: () => onProfileAction("rename", value) },
+            { label: "Delete", icon: <Trash2 size={14} aria-hidden="true" />, disabled: active, danger: true, onClick: () => onProfileAction("delete", value) },
+          ],
+        },
+      } : {}),
+    };
+  });
+  if (item.options.some(({ value }) => value === NEW_PROFILE_OPTION)) {
+    entries.push({ separator: true, key: "profile-actions" }, {
+      label: "Add profile",
+      icon: <Plus size={14} aria-hidden="true" />,
+      onClick: () => onSelect(NEW_PROFILE_OPTION),
+    });
+  }
+  return <DropdownMenu
+    placement="bottom-end"
+    maxWidth={260}
+    maxHeight={360}
+    items={entries}
+    disabled={item.disabled}
+    menuLabel="Browser profiles"
+    trigger={<button type="button" className={`${SELECT_TRIGGER} ct-surface-profile`}
+      aria-label={`${item.label}: ${label}`} disabled={item.disabled}>
+      <UserRound size={14} aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+      <ChevronDown size={12} aria-hidden="true" />
+    </button>}
+  />;
+}
+
+export function SurfaceToolbar({ label, items, visible = true, onButton, onToggle, onSubmit, onSelect, onProfileAction }: SurfaceToolbarProps) {
   return (
     <div
       role="toolbar"
@@ -72,9 +123,7 @@ export function SurfaceToolbar({ label, items, visible = true, onButton, onToggl
             return <ToolbarInput key={item.id} item={item} onSubmit={(value) => onSubmit(item.id, value)} />;
           case "select":
             return <div key={item.id} className="ct-surface-profile-slot">
-              <DropdownSelect className="ct-surface-profile" aria-label={item.label}
-                leading={<UserRound size={14} aria-hidden="true" />} disabled={item.disabled} value={item.value}
-                options={item.options} onChange={(value) => onSelect(item.id, value)} />
+              <ProfilePicker item={item} onSelect={(value) => onSelect(item.id, value)} onProfileAction={onProfileAction} />
             </div>;
           case "toggle":
             return (

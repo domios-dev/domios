@@ -66,6 +66,13 @@ struct ProfileArgs {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameProfileArgs {
+    name: String,
+    next_name: String,
+}
+
+#[derive(Deserialize)]
 struct PointArgs {
     x: f64,
     y: f64,
@@ -238,10 +245,19 @@ impl BrowserRuntime {
             }
             "profiles.create" => {
                 let profile: ProfileArgs = parse(method, args)?;
-                let layout = self.layout.clone();
-                tokio::task::spawn_blocking(move || layout.create_named(&profile.name))
-                    .await
-                    .map_err(|error| error.to_string())??;
+                codeterm_browser::profile::create_named_profile(&self.layout, &profile.name)
+                    .await?;
+                self.refresh_profiles().await;
+                self.profile_view()
+            }
+            "profiles.rename" => {
+                let profile: RenameProfileArgs = parse(method, args)?;
+                codeterm_browser::profile::rename_named_profile(
+                    &self.layout,
+                    &profile.name,
+                    &profile.next_name,
+                )
+                .await?;
                 self.refresh_profiles().await;
                 self.profile_view()
             }

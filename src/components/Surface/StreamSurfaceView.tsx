@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Activity } from "lucide-react";
 import { TextPromptDialog } from "../shared/TextPromptDialog";
+import { CloseConfirmDialog } from "../shared/CloseConfirmDialog";
 import { writeAsyncViewerClipboardText } from "../../lib/clipboardWrite";
 import { surfaceControlStore } from "../../lib/surfaceControlStore";
 import { registerTabClipboard } from "../../lib/tabClipboardRegistry";
@@ -133,7 +134,8 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [sending, setSending] = useState(false);
   const [naming, setNaming] = useState<ToolbarItemSpec | null>(null);
-  const [deletingProfile, setDeletingProfile] = useState(false);
+  const [profileAction, setProfileAction] = useState<{ kind: "rename" | "delete"; name: string } | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const hover = useRef<LatestWins<PagePoint> | null>(null);
   const transportRef = useRef(transport);
   const inputQueue = useRef<ReturnType<typeof createInputQueue> | null>(null);
@@ -154,6 +156,9 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   const watching = Boolean(chrome.takeControl && !interactive);
   const otherViewer = state.viewportOwner && state.viewportOwner !== stream.viewer
     ? state.viewportOwner.split(" · ")[0] : null;
+  const validateNewProfileName = (name: string) => validateProfileName(name) ?? (
+    state.profiles?.some(profile => profile.toLowerCase() === name.toLowerCase()) ? "A profile with this name already exists." : null
+  );
 
   const takeControl = () => {
     if (takingControlRef.current) return;
@@ -218,8 +223,10 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     const spec = declared(id);
     if (!spec) return;
     const choice = selectChoice(spec, value);
-    if (choice.kind === "new-profile") setNaming(spec);
-    else if (choice.kind === "delete-profile") setDeletingProfile(true);
+    if (choice.kind === "new-profile") {
+      setProfileError(null);
+      setNaming(spec);
+    }
     else void runDeclared(spec, choice.value);
   };
 
@@ -374,6 +381,10 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           if (value) invokeDeclared(id, value);
         }}
         onSelect={onSelect}
+        onProfileAction={(kind, name) => {
+          setProfileError(null);
+          setProfileAction({ kind, name });
+        }}
       />
       {!watching && otherViewer && <p role="status">{otherViewer} has control</p>}
       {surfaceTabId && <SurfaceFlowLine surfaceTabId={surfaceTabId} />}
@@ -468,31 +479,52 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           label="Profile name"
           description="A named profile keeps logins and cookies across restarts."
           confirmLabel="Create"
-          validate={validateProfileName}
+          validate={validateNewProfileName}
+          submitting={busy.has("profile")}
+          submitError={profileError}
           onCancel={() => setNaming(null)}
           onSubmit={(name) => {
-            setNaming(null);
-            const spec = naming;
+            setProfileError(null);
             void runBusy("profile", "profiles.create", { name }).then(() => {
-              return runDeclared(spec, name);
-            }).catch(ignoreError);
+              setNaming(null);
+              return runDeclared(naming, name);
+            }).catch((error: unknown) => setProfileError(failureNotice("Create profile", error)));
           }}
         />
       )}
-      {deletingProfile && (
+      {profileAction?.kind === "rename" && (
         <TextPromptDialog
-          title="Delete profile"
+          title="Rename profile"
           label="Profile name"
-          description={`Delete saved logins and cookies permanently. Available profiles: ${(state.profiles ?? []).join(", ")}. Switch away from the profile and close other browsers using it first.`}
-          confirmLabel="Delete"
-          validate={(name) => !(state.profiles ?? []).includes(name) ? "Choose an existing profile name" : name === state.profile ? "Switch to another profile before deleting this one" : null}
-          onCancel={() => setDeletingProfile(false)}
+          initialValue={profileAction.name}
+          confirmLabel="Save"
+          validate={(name) => name === profileAction.name ? "Enter a new name." : validateNewProfileName(name)}
+          submitting={busy.has("profile")}
+          submitError={profileError}
+          onCancel={() => setProfileAction(null)}
           onSubmit={(name) => {
-            setDeletingProfile(false);
-            void runBusy("profile", "profiles.delete", { name }).catch(ignoreError);
+            setProfileError(null);
+            void runBusy("profile", "profiles.rename", { name: profileAction.name, nextName: name })
+              .then(() => setProfileAction(null))
+              .catch((error: unknown) => setProfileError(failureNotice("Rename profile", error)));
           }}
         />
       )}
+      {profileAction?.kind === "delete" && <CloseConfirmDialog
+        title={`Delete ${profileAction.name}?`}
+        consequence="This permanently deletes the saved logins and cookies in this profile."
+        confirmLabel="Delete"
+        confirmDisabled={busy.has("profile")}
+        error={profileError ?? undefined}
+        errorSummary="Could not delete the profile."
+        onCancel={() => setProfileAction(null)}
+        onConfirm={() => {
+          setProfileError(null);
+          void runBusy("profile", "profiles.delete", { name: profileAction.name })
+            .then(() => setProfileAction(null))
+            .catch((error: unknown) => setProfileError(failureNotice("Delete profile", error)));
+        }}
+      />}
     </section>
   );
 }

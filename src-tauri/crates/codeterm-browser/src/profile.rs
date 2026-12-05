@@ -121,9 +121,9 @@ pub mod lease_model;
 mod management;
 pub use management::{match_profile_name, validate_named_profile};
 mod pool;
-pub use pool::delete_named_profile;
 pub use pool::ProfileLease;
 pub(crate) use pool::SharedBrowser;
+pub use pool::{create_named_profile, delete_named_profile, rename_named_profile};
 
 pub fn foreign_profile_error(dir: &Path, detail: &str) -> String {
     if [

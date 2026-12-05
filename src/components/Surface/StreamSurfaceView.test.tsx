@@ -560,14 +560,14 @@ suite.test("point and ask works beside the agent: selects, sends the annotation 
   await unmount();
 });
 
-suite.test("+ New profile opens a dialog whose name switches the profile", async () => {
+suite.test("Add profile opens a dialog whose name switches the profile", async () => {
   const { fake, region, unmount } = await mount();
   fake.respond("profiles.use", (args) => ({ current: args.name, profiles: [args.name] }));
   fake.respond("profiles.create", () => ({ current: "clean", profiles: ["Work"] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState(state));
   await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
-  await act(async () => getByRole(document.body, "menuitemradio", "+ New profile…").click());
+  await act(async () => getByRole(document.body, "menuitem", "Add profile").click());
   assert.equal(fake.callsTo("profiles.use").length, 0, "choosing + New asks for a name first");
   const dialog = getByRole(document.body, "dialog", "New profile");
   await changeValue(getByRole(dialog, "textbox", "Profile name") as HTMLInputElement, "Work", "input");
@@ -586,16 +586,30 @@ suite.test("profile deletion requires an existing inactive profile and explicit 
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, profiles: ["Work"] }));
   await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
-  await act(async () => getByRole(document.body, "menuitemradio", "Delete profile…").click());
+  await act(async () => getByRole(document.body, "menuitem", "Actions for Work").click());
+  await act(async () => getByRole(document.body, "menuitem", "Delete").click());
   assert.equal(fake.callsTo("profiles.delete").length, 0);
-  const dialog = getByRole(document.body, "dialog", "Delete profile");
-  const input = getByRole(dialog, "textbox", "Profile name") as HTMLInputElement;
-  await changeValue(input, "Missing", "input");
-  assert.equal((getByRole(dialog, "button", "Delete") as HTMLButtonElement).disabled, true);
-  await changeValue(input, "Work", "input");
+  const dialog = getByRole(document.body, "dialog", "Delete Work?");
   await act(async () => getByRole(dialog, "button", "Delete").click());
   await flushAsync();
   assert.deepEqual(fake.callsTo("profiles.delete").map((call) => call.args), [{ name: "Work" }]);
+  await unmount();
+});
+
+suite.test("renaming from a profile's own menu does not switch profiles", async () => {
+  const { fake, region, unmount } = await mount();
+  await resizeStages(640, 480);
+  await act(async () => fake.emitState({ ...state, profiles: ["Work"] }));
+  await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitem", "Actions for Work").click());
+  await act(async () => getByRole(document.body, "menuitem", "Rename").click());
+  const dialog = getByRole(document.body, "dialog", "Rename profile");
+  const input = getByRole(dialog, "textbox", "Profile name") as HTMLInputElement;
+  assert.equal(input.value, "Work");
+  await changeValue(input, "Studio", "input");
+  await act(async () => getByRole(dialog, "button", "Save").click());
+  assert.deepEqual(fake.callsTo("profiles.rename").map((call) => call.args), [{ name: "Work", nextName: "Studio" }]);
+  assert.equal(fake.callsTo("profiles.use").length, 0);
   await unmount();
 });
 
@@ -606,7 +620,7 @@ suite.test("cancelling the new-profile dialog switches nothing; Clean sends the 
   await act(async () => fake.emitState({ ...state, profile: "Work", profiles: ["Work"] }));
   const profile = getByRole(region(), "button", "Browser profile: Work");
   await act(async () => profile.click());
-  await act(async () => getByRole(document.body, "menuitemradio", "+ New profile…").click());
+  await act(async () => getByRole(document.body, "menuitem", "Add profile").click());
   await act(async () => getByRole(getByRole(document.body, "dialog", "New profile"), "button", "Cancel").click());
   assert.equal(queryByRole(document.body, "dialog", "New profile"), null);
   await act(async () => profile.click());

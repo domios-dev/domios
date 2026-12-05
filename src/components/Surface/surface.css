@@ -175,7 +175,7 @@
 
 .ct-surface-page[data-watching] .ct-surface-stage {
   flex: none;
-  width: min(100%, max(1px, calc(66cqh * var(--ct-stream-ratio, 1.7778))));
+  width: min(100%, max(1px, calc(min(80cqh, 100cqh - 6.5rem) * var(--ct-stream-ratio, 1.7778))));
   aspect-ratio: var(--ct-stream-ratio, 1.7778);
   border-radius: var(--ct-radius-md);
   box-shadow: 0 0 0 1px var(--ct-border);
@@ -203,13 +203,11 @@
 
 .ct-surface-watch__activity {
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
   min-height: 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--ct-border-subtle) 60%, transparent);
-  border-radius: var(--ct-radius-md);
-  background: color-mix(in srgb, var(--ct-surface) 60%, transparent);
+  padding: 7px 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--ct-border-subtle) 60%, transparent);
   color: var(--ct-muted-fg);
 }
 
@@ -234,7 +232,7 @@
 .ct-surface-watch__activity > ol {
   margin: 4px 0 0;
   overflow: auto;
-  padding: 0;
+  padding: 0 0 0 19px;
   list-style: none;
 }
 
@@ -246,11 +244,8 @@
 }
 
 .ct-surface-watch__empty {
-  display: grid;
-  flex: 1;
-  place-items: center;
-  margin: 0;
-  text-align: center;
+  margin: 4px 0 0 19px;
+  opacity: 0.6;
 }
 
 @container surface (max-width: 480px) {
