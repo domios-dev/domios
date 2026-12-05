@@ -127,10 +127,15 @@ pub struct BrowserHost {
 pub enum BrowserStatus {
     Closed,
     Running,
+    NeedsBrowser,
     Error(String),
 }
 
 impl BrowserHost {
+    pub fn configured_binary(&self) -> Option<PathBuf> {
+        self.config.binary.clone()
+    }
+
     pub fn new(config: BrowserHostConfig) -> Self {
         let initial = config.initial_viewport;
         Self {
