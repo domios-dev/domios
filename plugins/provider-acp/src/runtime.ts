@@ -196,7 +196,7 @@ function refuseThread(op:Operation, state:Negotiation, code:RuntimeFailure["code
 }
 
 function clientCapabilities(ctx:RuntimeContext):JsonValue {
-  return {fs:{readTextFile:ctx.clientBridges?.fsRead === true,writeTextFile:ctx.clientBridges?.fsWrite === true},terminal:ctx.clientBridges?.terminal === true};
+  return {fs:{readTextFile:ctx.clientBridges?.fsRead === true,writeTextFile:ctx.clientBridges?.fsWrite === true},terminal:ctx.clientBridges?.terminal === true,session:{compaction:{}}};
 }
 
 function sessionRequest(ctx:RuntimeContext, capabilities:Record<string,JsonValue>, method:string, sessionId?:string, forceStdio=false):RuntimePlan {

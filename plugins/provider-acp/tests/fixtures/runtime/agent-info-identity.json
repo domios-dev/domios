@@ -59,7 +59,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -107,7 +110,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -150,7 +156,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -197,7 +206,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -244,7 +256,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -292,7 +307,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",

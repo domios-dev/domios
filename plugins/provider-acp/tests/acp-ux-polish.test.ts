@@ -17,6 +17,15 @@ const baseCtx: RuntimeContext = {
   threadParents: [],
 };
 
+{
+  const plan=runtimePlan(baseCtx,{kind:"initialize"});
+  assert.equal(plan.action.kind,"request");
+  if (plan.action.kind === "request") {
+    const params=plan.action.call.params as {clientCapabilities:{session?:unknown}};
+    assert.deepEqual(params.clientCapabilities.session,{compaction:{}});
+  }
+}
+
 // 1. session_info_update.title sanitization, deduplication, and compaction coexistence.
 {
   assert.equal(sanitizeSessionTitle("  Fix\u0007 login\nredirect\tbug  "), "Fix login redirect bug");
