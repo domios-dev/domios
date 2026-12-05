@@ -189,6 +189,39 @@ impl<R: Read> Read for Limited<'_, R> {
     }
 }
 
+fn pax_path(bytes: &[u8]) -> Result<Option<String>, String> {
+    let mut remaining = bytes;
+    let mut path = None;
+    while !remaining.is_empty() {
+        let space = remaining
+            .iter()
+            .position(|byte| *byte == b' ')
+            .ok_or("Invalid PAX record")?;
+        let len: usize = std::str::from_utf8(&remaining[..space])
+            .map_err(|_| "Invalid PAX record")?
+            .parse()
+            .map_err(|_| "Invalid PAX record")?;
+        if len <= space + 2 || len > remaining.len() || remaining[len - 1] != b'\n' {
+            return Err("Invalid PAX record".into());
+        }
+        let record = std::str::from_utf8(&remaining[space + 1..len - 1])
+            .map_err(|_| "Invalid PAX record")?;
+        let (key, value) = record.split_once('=').ok_or("Invalid PAX record")?;
+        if key == "path" {
+            if path.replace(value.to_owned()).is_some() {
+                return Err("Duplicate PAX path".into());
+            }
+        } else if !matches!(
+            key,
+            "mtime" | "atime" | "ctime" | "uid" | "gid" | "uname" | "gname" | "comment" | "charset"
+        ) {
+            return Err("Unsupported PAX entry metadata".into());
+        }
+        remaining = &remaining[len..];
+    }
+    Ok(path)
+}
+
 fn check_zip_count(source: &File) -> Result<(), String> {
     use std::io::{Seek, SeekFrom};
     let mut source = source.try_clone().map_err(|_| "Invalid ZIP archive")?;
@@ -302,6 +335,7 @@ pub(super) fn extract(
             read: 0,
             cancelled,
         });
+        let mut pending_path: Option<String> = None;
         for item in archive
             .entries()
             .map_err(|_| "Invalid tar archive")?
@@ -312,15 +346,46 @@ pub(super) fn extract(
             }
             let mut item = item.map_err(|_| "Invalid tar entry")?;
             let kind = item.header().entry_type();
+            if kind.is_pax_local_extensions()
+                || kind.is_pax_global_extensions()
+                || kind.is_gnu_longname()
+            {
+                entries.count += 1;
+                if entries.count > MAX_ENTRIES || item.size() > 64 * 1024 || pending_path.is_some()
+                {
+                    return Err("Oversized or repeated archive metadata".into());
+                }
+                let mut metadata = Vec::new();
+                item.read_to_end(&mut metadata)
+                    .map_err(|_| "Invalid archive metadata")?;
+                let metadata_path = if kind.is_gnu_longname() {
+                    let value = metadata.strip_suffix(&[0]).unwrap_or(&metadata);
+                    Some(
+                        std::str::from_utf8(value)
+                            .map_err(|_| "Invalid archive path")?
+                            .to_owned(),
+                    )
+                } else {
+                    pax_path(&metadata)?
+                };
+                if kind.is_pax_global_extensions() && metadata_path.is_some() {
+                    return Err("Unsupported global PAX path".into());
+                }
+                pending_path = metadata_path;
+                continue;
+            }
             if !kind.is_file() && !kind.is_dir() {
                 return Err("Unsupported archive entry type or link".into());
             }
-            let name = item
-                .path()
-                .map_err(|_| "Invalid tar path")?
-                .to_str()
-                .ok_or("Invalid tar path")?
-                .to_owned();
+            let name = if let Some(name) = pending_path.take() {
+                name
+            } else {
+                item.path()
+                    .map_err(|_| "Invalid tar path")?
+                    .to_str()
+                    .ok_or("Invalid tar path")?
+                    .to_owned()
+            };
             if name == "." || name == "./" {
                 continue;
             }
@@ -336,6 +401,9 @@ pub(super) fn extract(
                 &mut item,
                 cancelled,
             )?;
+        }
+        if pending_path.is_some() {
+            return Err("Orphan archive metadata".into());
         }
         let mut reader = archive.into_inner();
         std::io::copy(&mut reader, &mut std::io::sink())

@@ -203,7 +203,12 @@ and its documented ACP arguments.
   Verify the download before extracting its declared executable and adjacent files
   into a managed tree. ZIP, tar and gzip-compressed tar are supported; unsafe paths,
   links, unsupported entry types and resource-limit violations are refused. The
-  installed tree is checked before use.
+  installed tree is checked before use. For xz, bzip2 or zstd tar archives,
+  install the agent separately using its publisher's instructions and configure its
+  executable as a local profile. Inventory reports the receipt and managed path;
+  starting the profile verifies the complete tree. If publication was interrupted,
+  setup reports an unknown state until recovery. Retry the same registry install to
+  recover it; if recovery reports uncertainty, preserve the files for inspection.
 
 Unpinned package tags/ranges, missing binary checksums, unsafe executable paths,
 reserved environment names and unsupported distributions refuse installation.

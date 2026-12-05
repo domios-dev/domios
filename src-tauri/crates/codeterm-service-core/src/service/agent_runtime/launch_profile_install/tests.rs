@@ -29,6 +29,7 @@ fn secret_is_only_in_launch_environment_and_never_in_argv_receipt_or_config() {
     let config = json!({"launchProfile":"deepseek-harness"});
     let receipt = InstallReceipt {
         profile_id: "deepseek-harness".into(),
+        operation_id: None,
         declaration_sha256: fingerprint(&profile).unwrap(),
         package: "@deepseek-ai/dsh@0.2.1-rc.5".into(),
         version: "0.2.1-rc.5".into(),
@@ -203,6 +204,9 @@ fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
         .unwrap()
         .is_some());
     std::fs::write(tree.join("resource"), b"tampered resource").unwrap();
+    assert!(read_receipt_readonly(root.path(), "fixture", &profile)
+        .unwrap()
+        .is_some());
     assert!(read_receipt(root.path(), "fixture", &profile).is_err());
     std::fs::write(tree.join("resource"), b"fixture resource").unwrap();
     std::fs::write(&binary, b"tampered executable").unwrap();
@@ -299,6 +303,7 @@ fn a_receipt_written_by_an_earlier_build_starts_without_reinstall_and_is_rebound
     let command = installed_command(app.path());
     let earlier = InstallReceipt {
         profile_id: earlier_text("profileId"),
+        operation_id: None,
         declaration_sha256: earlier_text("receiptSha256"),
         package: earlier_text("package"),
         version: earlier_text("version"),
@@ -377,39 +382,4 @@ fn account_home_required_profile_secrets_never_use_global_keys() {
         .secret_env
         .insert("OTHER".into(), "owner:shared-key".into());
     assert!(scoped_secret_references("acp", &foreign, Some(&invocation)).is_err());
-}
-
-#[test]
-fn failed_registry_publication_restores_previous_receipt_and_removes_new_tree() {
-    let root = tempfile::tempdir().unwrap();
-    let profile: RuntimeLaunchProfile = serde_json::from_value(json!({
-        "binary":"bin/agent", "args":[], "ownerConfigured":true,
-        "install":{"distribution":"binary", "package":"fixture@1.2.3", "url":"https://example.test/a.zip", "sha256":"a".repeat(64), "executable":"bin/agent"}
-    })).unwrap();
-    let tree = root.path().join("fixture/install-new/tree");
-    std::fs::create_dir_all(tree.join("bin")).unwrap();
-    let tree = tree.canonicalize().unwrap();
-    let binary = tree.join("bin/agent");
-    std::fs::write(&binary, b"binary").unwrap();
-    let previous = b"previous receipt";
-    std::fs::write(root.path().join("fixture.json"), previous).unwrap();
-    let installed = receipt(
-        root.path(),
-        "fixture",
-        &profile,
-        "fixture@1.2.3".into(),
-        "1.2.3".into(),
-        Some(archive::tree_hash(&tree).unwrap()),
-        AgentRuntimeCommand {
-            binary: binary.to_string_lossy().into_owned(),
-            args: vec![],
-        },
-    )
-    .unwrap();
-    rollback_binary_receipt(root.path(), "fixture", &profile, &installed, Some(previous)).unwrap();
-    assert_eq!(
-        std::fs::read(root.path().join("fixture.json")).unwrap(),
-        previous
-    );
-    assert!(!tree.exists());
 }

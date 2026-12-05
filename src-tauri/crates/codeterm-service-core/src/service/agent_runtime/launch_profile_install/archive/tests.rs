@@ -109,3 +109,77 @@ fn cancelled_archive_refuses_before_writing() {
     assert!(extract(&path, &tree, "/fixture.tar", &AtomicBool::new(true)).is_err());
     assert!(!tree.join("file").exists());
 }
+
+#[test]
+fn pax_paths_are_applied_and_unsafe_overrides_are_rejected() {
+    let mut records = tar::Builder::new(Vec::new());
+    records
+        .append_pax_extensions([("path", &b"bin/resource"[..])])
+        .unwrap();
+    let mut header = tar::Header::new_gnu();
+    header.set_size(1);
+    header.set_mode(0o644);
+    header.set_cksum();
+    records
+        .append_data(&mut header, "placeholder", &b"x"[..])
+        .unwrap();
+    let data = records.into_inner().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("fixture.tar");
+    fs::write(&path, data).unwrap();
+    let tree = temp.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    extract(&path, &tree, "/fixture.tar", &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(tree.join("bin/resource")).unwrap(), b"x");
+    assert!(pax_path(b"18 path=../escape\n").is_ok_and(|value| relative(&value.unwrap()).is_err()));
+    assert!(pax_path(b"10 size=1\n").is_err());
+}
+
+#[test]
+fn gnu_long_name_is_checked_and_retained() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("fixture.tar");
+    let mut builder = tar::Builder::new(File::create(&path).unwrap());
+    let name = b"bin/long-resource\0";
+    let mut meta = tar::Header::new_gnu();
+    meta.set_entry_type(tar::EntryType::GNULongName);
+    meta.set_size(name.len() as u64);
+    meta.set_mode(0o644);
+    meta.set_cksum();
+    builder
+        .append_data(&mut meta, "././@LongLink", &name[..])
+        .unwrap();
+    let mut header = tar::Header::new_gnu();
+    header.set_size(1);
+    header.set_mode(0o644);
+    header.set_cksum();
+    builder
+        .append_data(&mut header, "placeholder", &b"x"[..])
+        .unwrap();
+    builder.finish().unwrap();
+    let tree = temp.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    extract(&path, &tree, "/fixture.tar", &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(tree.join("bin/long-resource")).unwrap(), b"x");
+}
+
+#[test]
+fn truncated_gzip_stream_is_rejected() {
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(1);
+    header.set_mode(0o644);
+    header.set_cksum();
+    tar.append_data(&mut header, "file", &b"x"[..]).unwrap();
+    let bytes = tar.into_inner().unwrap();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&bytes).unwrap();
+    let mut compressed = encoder.finish().unwrap();
+    compressed.truncate(compressed.len() - 8);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("bad.tar.gz");
+    fs::write(&path, compressed).unwrap();
+    let tree = temp.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    assert!(extract(&path, &tree, "/bad.tar.gz", &AtomicBool::new(false)).is_err());
+}

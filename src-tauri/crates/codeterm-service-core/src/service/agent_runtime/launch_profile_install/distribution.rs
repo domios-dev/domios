@@ -139,20 +139,63 @@ pub(super) fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_download_size(declared: Option<u64>, observed: Option<u64>) -> Result<(), String> {
-    if let Some(size) = observed.filter(|size| *size > MAX_BINARY_DOWNLOAD) {
+fn check_download_size(
+    declared: Option<u64>,
+    observed: Option<u64>,
+    limit: u64,
+) -> Result<(), String> {
+    if let Some(size) = observed.filter(|size| *size > limit) {
         let declared = declared.map_or_else(
             || "unknown content length".to_string(),
             |len| format!("declared {len} bytes"),
         );
-        return Err(format!("Binary download observed {size} bytes ({declared}) exceeds limit {MAX_BINARY_DOWNLOAD} bytes"));
-    }
-    if let Some(size) = declared.filter(|size| *size > MAX_BINARY_DOWNLOAD) {
         return Err(format!(
-            "Binary download declared {size} bytes exceeds limit {MAX_BINARY_DOWNLOAD} bytes"
+            "Binary download observed {size} bytes ({declared}) exceeds limit {limit} bytes"
+        ));
+    }
+    if let Some(size) = declared.filter(|size| *size > limit) {
+        return Err(format!(
+            "Binary download declared {size} bytes exceeds limit {limit} bytes"
         ));
     }
     Ok(())
+}
+
+async fn stream_download<S, E>(
+    stream: S,
+    declared: Option<u64>,
+    output: &mut std::fs::File,
+    limit: u64,
+) -> Result<String, String>
+where
+    S: futures_core::Stream<Item = Result<bytes::Bytes, E>>,
+{
+    use futures_util::StreamExt;
+    check_download_size(declared, None, limit)?;
+    let mut stream = Box::pin(stream);
+    let mut sha = Sha256::new();
+    let mut observed = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| "Binary download interrupted")?;
+        observed = observed
+            .checked_add(chunk.len() as u64)
+            .ok_or("Binary download size overflow")?;
+        check_download_size(declared, Some(observed), limit)?;
+        output
+            .write_all(&chunk)
+            .map_err(|_| "Binary archive could not be saved")?;
+        sha.update(&chunk);
+    }
+    if declared.is_some_and(|length| length != observed) {
+        return Err(format!(
+            "Binary download interrupted: declared {} bytes, observed {observed} bytes",
+            declared.unwrap_or_default()
+        ));
+    }
+    output
+        .flush()
+        .map_err(|_| "Binary archive could not be saved")?;
+    Ok(format!("{:x}", sha.finalize()))
 }
 
 fn reject_disguised_archive(path: &Path) -> Result<(), String> {
@@ -181,10 +224,59 @@ impl Drop for CancelOnDrop {
     }
 }
 
+static ACTIVE_STAGES: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(super) fn stage_active(operation: &str) -> bool {
+    ACTIVE_STAGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(operation)
+}
+
+pub(super) struct Stage {
+    path: std::path::PathBuf,
+    operation: String,
+    retained: bool,
+}
+impl Stage {
+    pub(super) fn new(root: &Path, operation: &str) -> Result<Self, String> {
+        let path = root.join(format!("install-{operation}"));
+        std::fs::create_dir(&path).map_err(|_| "Install staging unavailable")?;
+        ACTIVE_STAGES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(operation.into());
+        Ok(Self {
+            path,
+            operation: operation.into(),
+            retained: false,
+        })
+    }
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+    pub(super) fn keep(mut self) {
+        self.retained = true;
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if !self.retained {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+        ACTIVE_STAGES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.operation);
+    }
+}
+
 pub(super) async fn binary(
     profile_dir: &Path,
     spec: &RuntimeProfileInstall,
-) -> Result<(AgentRuntimeCommand, String, tempfile::TempDir), String> {
+    operation: &str,
+) -> Result<(AgentRuntimeCommand, String, Stage), String> {
     let url = spec
         .url
         .as_deref()
@@ -214,7 +306,7 @@ pub(super) async fn binary(
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|_| "Binary downloader unavailable")?;
-    let mut response = client
+    let response = client
         .get(url)
         .send()
         .await
@@ -222,7 +314,7 @@ pub(super) async fn binary(
         .error_for_status()
         .map_err(|_| "Binary download failed")?;
     let length = response.content_length();
-    check_download_size(length, None)?;
+    check_download_size(length, None, MAX_BINARY_DOWNLOAD)?;
     std::fs::create_dir_all(profile_dir).map_err(|_| "Install directory unavailable")?;
     let parent = profile_dir
         .parent()
@@ -242,36 +334,24 @@ pub(super) async fn binary(
     if profile_dir.parent() != Some(parent.as_path()) {
         return Err("Install directory escapes profile root".into());
     }
-    let stage = tempfile::Builder::new()
-        .prefix("install-")
-        .tempdir_in(&profile_dir)
-        .map_err(|_| "Install staging unavailable")?;
+    let stage = Stage::new(&profile_dir, operation)?;
     let download = stage.path().join("download.archive");
     let mut output =
         std::fs::File::create(&download).map_err(|_| "Binary archive could not be saved")?;
-    let mut sha = Sha256::new();
-    let mut observed = 0u64;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Binary download failed")?
-    {
-        observed = observed
-            .checked_add(chunk.len() as u64)
-            .ok_or("Binary download size overflow")?;
-        check_download_size(length, Some(observed))?;
-        output
-            .write_all(&chunk)
-            .map_err(|_| "Binary archive could not be saved")?;
-        sha.update(&chunk);
-    }
-    output
-        .flush()
-        .map_err(|_| "Binary archive could not be saved")?;
+    let observed_sha = stream_download(
+        response.bytes_stream(),
+        length,
+        &mut output,
+        MAX_BINARY_DOWNLOAD,
+    )
+    .await?;
     drop(output);
-    if !expected.eq_ignore_ascii_case(&format!("{:x}", sha.finalize())) {
+    if !expected.eq_ignore_ascii_case(&observed_sha) {
         return Err("Binary distribution checksum mismatch".into());
     }
+    let observed = std::fs::metadata(&download)
+        .map_err(|_| "Binary archive unavailable")?
+        .len();
     let url_path = url::Url::parse(url)
         .map_err(|_| "Invalid binary URL")?
         .path()
@@ -330,7 +410,7 @@ pub(super) async fn binary(
     });
     let result = tokio::time::timeout(Duration::from_secs(30), task)
         .await
-        .map_err(|_| "Archive reader deadline exceeded")?
+        .map_err(|_| "Archive reader deadline exceeded; staging cleanup is pending")?
         .map_err(|_| "Archive reader failed")?;
     drop(guard);
     result
