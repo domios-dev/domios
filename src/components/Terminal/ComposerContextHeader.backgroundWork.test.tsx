@@ -211,13 +211,21 @@ it("omits a short-lived terminal chip and reveals one that remains in the roster
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(749); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([{ ...process, processId: "persistent" }]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(chip()).not.toBeNull();
+    await act(async () => view.setProcesses([]));
+    expect(chip()).toBeNull();
+    await act(async () => view.setProcesses([{ ...process, processId: "replacement" }]));
+    expect(chip()).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
+    expect(chip()).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(chip()).not.toBeNull();
   } finally {
     await act(async () => view.root.unmount());
