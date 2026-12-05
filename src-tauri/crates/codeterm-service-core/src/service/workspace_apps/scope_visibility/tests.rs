@@ -27,6 +27,12 @@ fn lifecycle_override_inventory_rejects_corruption_and_missing_root() {
     };
     add_scope_for_slug(data.path(), "canvas", team_scope.clone()).unwrap();
     assert!(inventory_overrides(data.path()).unwrap()["canvas"].contains(&team_scope));
+    std::fs::write(
+        root.join(SCOPE_VISIBILITY_FILE),
+        r#"{"version":1,"scopes":{"canvas":[{"kind":"team","team_id":""}]}}"#,
+    )
+    .unwrap();
+    assert!(inventory_overrides(data.path()).is_err());
     std::fs::write(root.join(SCOPE_VISIBILITY_FILE), "not json").unwrap();
     assert!(inventory_overrides(data.path()).is_err());
     std::fs::write(

@@ -326,9 +326,14 @@ fn inventory_apps_root(path: &Path, apps: &mut Vec<SavedWorkspaceApp>) -> Result
             if !metadata.file_type().is_file() {
                 return Err(format!("not a regular manifest: {}", manifest.display()));
             }
-            apps.push(read_manifest(&manifest).map_err(|error| {
-                format!("inspect app manifest {}: {error}", manifest.display())
-            })?);
+            let app = read_manifest(&manifest)
+                .map_err(|error| format!("inspect app manifest {}: {error}", manifest.display()))?;
+            for scope in std::iter::once(&app.scope).chain(app.installed_scopes.iter()) {
+                super::scope::validate_inventory_scope(scope)?;
+            }
+            super::scope::validate_inventory_team(app.bundled_by_team.as_deref())
+                .map_err(|error| format!("{}: {error}", manifest.display()))?;
+            apps.push(app);
         }
     }
     Ok(())

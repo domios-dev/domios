@@ -56,6 +56,70 @@ fn rebuild_mux_from_snapshot(mux: &MultiplexerState) -> MultiplexerState {
 }
 
 #[test]
+fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
+    let unavailable = ServiceFixture::new(MultiplexerState::empty());
+    assert!(unavailable
+        .service
+        .workspace_apps()
+        .inventory_persisted_app_scopes(&unavailable.service)
+        .is_err());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (mux, ws_id, _, team_id) = mux_with_tab_and_team(None);
+    let (fixture, storage) = open_fixture_with_storage(
+        mux,
+        &tmp.path().join("data"),
+        &tmp.path().join("storage-root"),
+    );
+    let scope = AppScope::Team {
+        team_id: team_id.clone(),
+    };
+    let mut row = DeskWorkspaceApp {
+        app_id: "app_inventory".into(),
+        slug: None,
+        workspace_id: ws_id,
+        scope_json: serde_json::to_string(&scope).unwrap(),
+        bundled_by_team: Some(team_id.clone()),
+        bundled_by_plugin: None,
+        bundled_by_plugin_name: None,
+        title: "App".into(),
+        description: "App".into(),
+        icon: "box".into(),
+        open_handles_json: "[]".into(),
+        saved: false,
+        source_json: serde_json::to_string(&WorkspaceAppSource::Backend).unwrap(),
+        backend_spec_json: None,
+        backend_base_dir: None,
+        controller_tab_id: None,
+        controller_tab_title: None,
+        revision: 1,
+        state_json: None,
+        created_at: 1,
+    };
+    storage
+        .desk()
+        .upsert_workspace_app(row.clone())
+        .wait(DEADLINE)
+        .unwrap();
+    let apps = fixture.service.workspace_apps();
+    assert_eq!(
+        apps.inventory_persisted_app_scopes(&fixture.service)
+            .unwrap(),
+        vec![(scope, Some(team_id))]
+    );
+    row.scope_json = "invalid".into();
+    storage
+        .desk()
+        .upsert_workspace_app(row)
+        .wait(DEADLINE)
+        .unwrap();
+    assert!(apps
+        .inventory_persisted_app_scopes(&fixture.service)
+        .is_err());
+    storage.shutdown().wait(DEADLINE).unwrap();
+}
+
+#[test]
 fn persist_and_restore_preserves_app_id_scope_controller_revision_state_and_is_idempotent() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("data");

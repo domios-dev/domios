@@ -17,6 +17,27 @@ pub struct ResolvedTarget {
     pub workspace_cwd: Option<String>,
 }
 
+pub(crate) fn validate_inventory_scope(scope: &AppScope) -> Result<(), String> {
+    let id = match scope {
+        AppScope::Team { team_id } => team_id,
+        AppScope::Tab { tab_id } => tab_id,
+        AppScope::General => return Ok(()),
+    };
+    if id.is_empty() || id.trim() != id {
+        return Err("app scope has an invalid identity".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_inventory_team(team_id: Option<&str>) -> Result<(), String> {
+    match team_id {
+        Some(id) if id.is_empty() || id.trim() != id => {
+            Err("app has an invalid bundled Team identity".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn is_general_tab(mux: &MultiplexerState, tab_id: &str) -> bool {
     let Some(tab) = mux.get_tab(tab_id) else {
         return false;
@@ -35,21 +56,6 @@ pub fn resolve_general_workspace_id(mux: &MultiplexerState) -> String {
         .find(|ws| ws.protected)
         .map(|ws| ws.id.clone())
         .unwrap_or_default()
-}
-
-fn team_exists_for_caller(
-    mux: &MultiplexerState,
-    team_id: &str,
-    caller_tab_id: Option<&str>,
-) -> bool {
-    if team_id.trim().is_empty() {
-        return false;
-    }
-    if mux.get_team(team_id).is_some() {
-        return true;
-    }
-    caller_tab_id
-        .is_some_and(|tid| mux.get_tab(tid).and_then(|tab| tab.team_id.as_deref()) == Some(team_id))
 }
 
 fn resolve_team_workspace_id(
@@ -127,7 +133,7 @@ pub fn validate_and_resolve_scope(
             } else {
                 trimmed.to_string()
             };
-            if !team_exists_for_caller(mux, &resolved_team, caller_tab_id) {
+            if mux.get_team(&resolved_team).is_none() {
                 return Err(WorkspaceAppError::NotFound(format!(
                     "Team '{resolved_team}' not found"
                 )));
@@ -548,12 +554,14 @@ pub fn caller_controls_saved_app(
     };
     let mux = svc.mux.read();
     if let Some(owner_team) = existing.bundled_by_team.as_deref() {
-        return mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(owner_team);
+        return mux.get_team(owner_team).is_some()
+            && mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(owner_team);
     }
     match &existing.scope {
         AppScope::Tab { tab_id } => tab_id == caller,
         AppScope::Team { team_id } => {
-            mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
+            mux.get_team(team_id).is_some()
+                && mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
         }
         AppScope::General => is_general_tab(&mux, caller),
     }
@@ -564,15 +572,18 @@ pub fn check_bundled_by_team_for_caller(
     caller_tab_id: Option<&str>,
     bundled_by_team: Option<&str>,
 ) -> Result<(), WorkspaceAppError> {
-    let (Some(caller), Some(team_id)) = (caller_tab_id, bundled_by_team) else {
+    let Some(team_id) = bundled_by_team else {
         return Ok(());
     };
-    let caller_team = svc
-        .mux
-        .read()
-        .get_tab(caller)
-        .and_then(|t| t.team_id.clone());
-    if caller_team.as_deref() != Some(team_id) {
+    let mux = svc.mux.read();
+    if mux.get_team(team_id).is_none() {
+        return Err(WorkspaceAppError::NotFound(format!(
+            "Team '{team_id}' not found"
+        )));
+    }
+    if caller_tab_id.is_some_and(|caller| {
+        mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) != Some(team_id)
+    }) {
         return Err(WorkspaceAppError::Forbidden(
             "Agent tabs may only set bundled_by_team to their own team".into(),
         ));

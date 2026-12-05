@@ -205,6 +205,51 @@ fn plugin_bundle_is_restorable(
 }
 
 impl WorkspaceAppsRegistry {
+    /// Requires callers to fence app commits and hold root and Team admission through the decision.
+    pub fn inventory_active_app_scopes(&self) -> Result<Vec<(AppScope, Option<String>)>, String> {
+        self.inner
+            .lock()
+            .active
+            .values()
+            .map(|entry| {
+                super::super::scope::validate_inventory_scope(&entry.instance.scope)?;
+                super::super::scope::validate_inventory_team(
+                    entry.instance.bundled_by_team.as_deref(),
+                )
+                .map_err(|error| format!("active app '{}': {error}", entry.instance.app_id))?;
+                Ok((
+                    entry.instance.scope.clone(),
+                    entry.instance.bundled_by_team.clone(),
+                ))
+            })
+            .collect()
+    }
+
+    /// Requires off-runtime callers to fence commits and hold root and Team admission through the decision.
+    pub fn inventory_persisted_app_scopes(
+        &self,
+        svc: &ServiceContext,
+    ) -> Result<Vec<(AppScope, Option<String>)>, String> {
+        let storage = storage_from_service(svc)
+            .ok_or_else(|| "workspace app storage is unavailable".to_string())?;
+        let rows = storage
+            .desk()
+            .list_workspace_apps()
+            .wait(RESTORE_DEADLINE)
+            .map_err(|error| format!("read persisted workspace apps: {error}"))?
+            .value;
+        rows.into_iter()
+            .map(|row| {
+                let decoded = decode_row(&row)
+                    .map_err(|error| format!("decode persisted app '{}': {error}", row.app_id))?;
+                super::super::scope::validate_inventory_scope(&decoded.scope)?;
+                super::super::scope::validate_inventory_team(row.bundled_by_team.as_deref())
+                    .map_err(|error| format!("persisted app '{}': {error}", row.app_id))?;
+                Ok((decoded.scope, row.bundled_by_team))
+            })
+            .collect()
+    }
+
     pub(crate) fn persist_app(&self, svc: &ServiceContext, app_id: &str) {
         let Some(storage) = storage_from_service(svc) else {
             return;

@@ -223,6 +223,11 @@ pub fn inventory_overrides(data_dir: &Path) -> Result<BTreeMap<String, Vec<AppSc
             doc.version
         ));
     }
+    for scopes in doc.scopes.values() {
+        for scope in scopes {
+            super::scope::validate_inventory_scope(scope)?;
+        }
+    }
     Ok(doc.scopes)
 }
 

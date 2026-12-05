@@ -64,6 +64,11 @@ fn lifecycle_inventory_preserves_duplicate_slugs_and_rejects_unknown_state() {
     assert_eq!(apps.len(), 2);
     assert!(apps.iter().any(|app| app.scope == team_app.scope));
 
+    team_app.scope = AppScope::Team {
+        team_id: String::new(),
+    };
+    write_manifest(&legacy, &team_app).unwrap();
+    assert!(inventory_saved_apps(data.path()).is_err());
     fs::write(legacy.join(MANIFEST_FILE), "invalid").unwrap();
     assert!(inventory_saved_apps(data.path()).is_err());
     fs::remove_dir_all(data.path().join("workspaces")).unwrap();

@@ -89,6 +89,33 @@ fn setup_scoped() -> ScopedFixture {
 }
 
 #[test]
+fn stale_tab_team_does_not_authorize_team_app_scope() {
+    let s = setup_scoped();
+    let mut mux = s.fixture.service.mux.write();
+    mux.get_tab_mut(&s.tab_a1).unwrap().team_id = Some("team_removed".into());
+    let result = super::scope::validate_and_resolve_scope(
+        &mux,
+        Some(&s.tab_a1),
+        AppScope::Team {
+            team_id: String::new(),
+        },
+        true,
+    );
+    assert!(matches!(result, Err(WorkspaceAppError::NotFound(_))));
+    drop(mux);
+    for caller in [Some(s.tab_a1.as_str()), None] {
+        assert!(matches!(
+            super::scope::check_bundled_by_team_for_caller(
+                &s.fixture.service,
+                caller,
+                Some("team_removed"),
+            ),
+            Err(WorkspaceAppError::NotFound(_))
+        ));
+    }
+}
+
+#[test]
 fn required_icon_and_description_validation_enforces_protocol_rules() {
     assert_eq!(
         validate_required_icon(Some(" GamePad ".into())).unwrap(),
