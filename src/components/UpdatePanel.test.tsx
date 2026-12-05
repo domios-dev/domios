@@ -3,8 +3,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { UpdateAvailabilitySnapshot } from "../lib/updateAvailability";
 
-const fake = vi.hoisted(() => ({ check: vi.fn(), plugin: vi.fn(), app: { installing: false, error: null as string | null, currentVersion: "1.0.0", phase: "idle", nativeStatusObserved: false, applyUpdate: vi.fn(), captureFailureBoundary: () => ({ frontendRevision: 0, nativeRevision: null }) }, changed: null as ((event: { payload: UpdateAvailabilitySnapshot }) => void) | null }));
+const fake = vi.hoisted(() => ({ providerRows: [] as import("../lib/providerUpdateRows").ProviderUpdateRow[], check: vi.fn(), plugin: vi.fn(), app: { installing: false, error: null as string | null, currentVersion: "1.0.0", phase: "idle", nativeStatusObserved: false, applyUpdate: vi.fn(), captureFailureBoundary: () => ({ frontendRevision: 0, nativeRevision: null }) }, changed: null as ((event: { payload: UpdateAvailabilitySnapshot }) => void) | null }));
 vi.mock("../lib/updateAvailability", () => ({ checkUpdateAvailability: fake.check }));
+vi.mock("../hooks/useProviderUpdateRows", () => ({ useProviderUpdateRows: () => ({ rows: fake.providerRows, failed: false, refresh: async () => fake.providerRows }) }));
 vi.mock("../hooks/useUpdate", () => ({ useUpdate: () => ({ ...fake.app }) }));
 vi.mock("../lib/pluginSnapshotStore", () => ({ runPluginSnapshotAction: fake.plugin, ensurePluginSnapshot: async () => ({}), usePluginSnapshotStore: () => ({ snapshot: { plugins: [], marketplace: [] } }) }));
 vi.mock("../lib/frontendUpdate/browser", () => ({ acceptFrontendUpdate: vi.fn(), setFrontendUpdateHeld: vi.fn(), frontendUpdateOffer: () => null, subscribeFrontendUpdateOffer: () => () => {} }));
@@ -15,7 +16,7 @@ import { UpdatePanel } from "./UpdatePanel";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const available: UpdateAvailabilitySnapshot = { errors: {}, items: ["git", "grok"].map(id => ({ id, kind: "plugin", installed: "1.0.0", latest: "2.0.0", compatible: true, state: "update_available", reason: "newer", channel: "official" })) };
-afterEach(() => { localStorage.clear(); vi.resetAllMocks(); Object.assign(fake.app, { installing: false, error: null, currentVersion: "1.0.0", phase: "idle", nativeStatusObserved: false }); });
+afterEach(() => { localStorage.clear(); fake.providerRows = []; vi.resetAllMocks(); Object.assign(fake.app, { installing: false, error: null, currentVersion: "1.0.0", phase: "idle", nativeStatusObserved: false }); });
 
 for (const outcome of ["success", "failure", "external"] as const) {
   it(`locks actions and retains component outcomes after ${outcome}`, async () => {
@@ -384,5 +385,19 @@ it("displays the typed install handoff failure reason and relaunch recovery", as
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("native host attachment");
     expect(alert?.textContent).toContain("Relaunch the Domios desktop app");
+  } finally { await dispose(); }
+});
+
+
+it("scopes the bulk action when provider updates are listed", async () => {
+  fake.providerRows = [{ id: "profile-row", kind: "provider", target: { provider: "acp", profile: "grok-build" },
+    group: "Providers", name: "ACP / grok-build pinned package", currentVersion: "1.0.0", targetVersion: "2.0.0",
+    state: "available", alreadyCurrent: false, canApply: false }];
+  const { host, dispose } = await renderPanel(available);
+  try {
+    expect(host.querySelector('button[aria-label="Update app, interface and plugins"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Update all"]')).toBeNull();
+    expect(host.textContent).toContain("Provider CLI updates are handled individually; pinned packages cannot be updated here.");
+    expect(host.querySelector('button[aria-label="Update ACP / grok-build pinned package"]')).toBeNull();
   } finally { await dispose(); }
 });

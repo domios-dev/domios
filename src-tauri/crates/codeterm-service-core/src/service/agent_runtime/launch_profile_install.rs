@@ -80,6 +80,23 @@ pub fn read_receipt(
     id: &str,
     profile: &RuntimeLaunchProfile,
 ) -> Result<Option<InstallReceipt>, String> {
+    read_receipt_mode(root, id, profile, true)
+}
+
+pub(crate) fn read_receipt_readonly(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+) -> Result<Option<InstallReceipt>, String> {
+    read_receipt_mode(root, id, profile, false)
+}
+
+fn read_receipt_mode(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    allow_rebind: bool,
+) -> Result<Option<InstallReceipt>, String> {
     let path = receipt_path(root, id)?;
     let file = match std::fs::File::open(&path) {
         Ok(file) => file,
@@ -138,7 +155,7 @@ pub fn read_receipt(
             return Err("Installed binary checksum mismatch".into());
         }
     }
-    if bound == Binding::LegacyDeclaration {
+    if bound == Binding::LegacyDeclaration && allow_rebind {
         return Ok(Some(rebind(&path, &bytes, receipt, profile)?));
     }
     Ok(Some(receipt))
@@ -237,7 +254,26 @@ pub fn detect(
     profile: &RuntimeLaunchProfile,
     dirs: &[PathBuf],
 ) -> InstallState {
-    match read_receipt(root, id, profile) {
+    detect_with_receipt(root, id, profile, dirs, read_receipt)
+}
+
+pub(crate) fn detect_readonly(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    dirs: &[PathBuf],
+) -> InstallState {
+    detect_with_receipt(root, id, profile, dirs, read_receipt_readonly)
+}
+
+fn detect_with_receipt(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    dirs: &[PathBuf],
+    read: impl FnOnce(&Path, &str, &RuntimeLaunchProfile) -> Result<Option<InstallReceipt>, String>,
+) -> InstallState {
+    match read(root, id, profile) {
         Ok(Some(_)) => InstallState::Installed,
         Err(_) => InstallState::Unknown,
         Ok(None) if profile.install.is_some() || profile.owner_configured => {
@@ -354,7 +390,7 @@ pub async fn install(
         command,
     )
 }
-pub(super) fn exact_package(spec: &str) -> Result<(&str, &str), String> {
+pub(crate) fn exact_package(spec: &str) -> Result<(&str, &str), String> {
     let (package, version) = spec
         .rsplit_once('@')
         .ok_or("An exact package version is required")?;

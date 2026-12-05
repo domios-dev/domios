@@ -9,6 +9,8 @@ use axum::{
 pub(crate) struct StatusQuery {
     #[serde(default)]
     refresh: bool,
+    #[serde(default)]
+    updates: bool,
 }
 
 pub(crate) async fn status(
@@ -19,12 +21,14 @@ pub(crate) async fn status(
 ) -> Result<Json<codeterm_plugin::provider_cli::ProviderCliStatus>, (StatusCode, String)> {
     let registry = state.svc.provider_registry.clone();
     tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::provider_cli::provider_cli_status_with_refresh(
-            &registry,
-            &provider,
-            codeterm_service_core::agent::provider::current_platform_tag(),
-            query.refresh,
-        )
+        let platform = codeterm_service_core::agent::provider::current_platform_tag();
+        if query.updates {
+            registry.check_cli_updates(&provider, platform)
+        } else {
+            codeterm_service_core::service::provider_cli::provider_cli_status_with_refresh(
+                &registry, &provider, platform, query.refresh,
+            )
+        }
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
