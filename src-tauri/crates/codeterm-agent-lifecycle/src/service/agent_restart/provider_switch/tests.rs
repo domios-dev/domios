@@ -34,9 +34,7 @@ fn stale_expected_source_refuses_before_changing_the_tab() {
             force: false,
         },
     );
-    assert!(result
-        .unwrap_err()
-        .starts_with("provider_switch_superseded:"));
+    assert!(matches!(result, Err(error) if error.starts_with("provider_switch_superseded:")));
     assert_eq!(
         fixture
             .service

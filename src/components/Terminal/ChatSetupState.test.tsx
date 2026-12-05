@@ -161,7 +161,7 @@ async function main() {
   });
   for (const [name, overrides, label, args] of [
     ["PTY launch restarts", {}, "Restart the agent", { tabId: "p-1" }],
-    ["chat launch with no session starts a new one", { backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "" } }, "Start new session", { tabId: "p-1", fresh: true }],
+    ["managed chat launch with no session starts a new one", { agent_type: "managed-fixture", backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "" } }, "Start new session", { tabId: "p-1", fresh: true }],
   ] as const) {
     await test(`a never-ready ${name}, beside Close tab`, async () => {
       const requests: Array<{ command: string; args: unknown }> = [];
@@ -171,12 +171,18 @@ async function main() {
       });
       try {
         const p = { ...tab("spawn_failed", "opaque launch detail"), ...overrides } as Tab;
+        if (p.agent_type) {
+          await act(async () => setAgentDescriptors([{ id: p.agent_type, transport: "chat_backend", agent_runtime: {} } as unknown as ProviderDescriptor]));
+        }
         const host = await render(<ChatSetupState tab={p} view={chatSetupView(p)} providerName="fixture" />);
         const action = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
         assert(action, "the never-ready launch offers its recovery");
         await act(async () => action.click());
         assert(JSON.stringify(requests) === JSON.stringify([{ command: "restart_agent_tab", args }]), "recovery targets this tab once");
-      } finally { __setInvokeForTest(null); }
+      } finally {
+        __setInvokeForTest(null);
+        await act(async () => setAgentDescriptors([]));
+      }
     });
   }
   await test("view resolves ready to none and launching to starting", () => {
