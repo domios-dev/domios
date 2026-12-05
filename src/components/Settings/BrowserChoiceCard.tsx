@@ -6,6 +6,7 @@ import {
   chooseBrowser,
   onBrowserInstall,
   readBrowserRuntime,
+  recheckBrowserRuntime,
   startBrowserInstall,
   type BrowserChoice,
   type BrowserInstallPhase,
@@ -76,6 +77,18 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
       .finally(() => setBusy(false));
   };
 
+  // The daemon installs only for the choice that needs it: the Domios browser selected, or Automatic / System with
+  // no browser found (System then switches to the Domios browser). With a detected Edge or Chrome nothing is
+  // missing, so there is no install offer.
+  const canInstall = Boolean(state && !state.bundled.installed && state.bundled.install_supported
+    && (state.choice === "bundled" || ((state.choice === "auto" || state.choice === "system") && state.status === "needs_browser")));
+  const [checking, setChecking] = useState(false);
+  const recheck = () => {
+    setChecking(true); setError(null);
+    void recheckBrowserRuntime(peerId).then((next) => { if (isRuntimeState(next)) setState(next); })
+      .catch((failure) => setError(failure instanceof Error ? failure.message : String(failure)))
+      .finally(() => setChecking(false));
+  };
   const system = state?.detected.find((entry) => entry.kind !== "chrome_for_testing" && entry.kind !== "custom") ?? null;
   const options: Array<{ choice: BrowserChoice; title: string; hint: string; disabled?: boolean }> = state ? [
     { choice: "auto", title: "Automatic", hint: system ? `Uses ${browserLabel(system)}` : state.bundled.installed ? "Uses the Domios browser" : "Installs the Domios browser when needed" },
@@ -103,7 +116,7 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
               <span className="truncate text-[11.5px] text-[var(--ct-muted-fg)]" title={option.hint}>{option.hint}</span>
             </span>
           </button>
-          {option.choice === "bundled" && !state.bundled.installed && state.bundled.install_supported && (installing
+          {option.choice === "bundled" && canInstall && (installing
             ? <span className="flex shrink-0 items-center gap-2">
                 <BusyState inline label="Installing…" className="text-[12px] text-[var(--ct-muted-fg)]" />
                 <Button variant="ghost" size="compact" onClick={() => { void cancelBrowserInstall(peerId).catch(() => undefined); }}>Cancel</Button>
@@ -118,6 +131,9 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
           </form>}
         </div>;
       })}
+      <div className="flex justify-end pt-1">
+        <Button variant="ghost" size="compact" data-testid="browser-runtime-recheck" loading={checking} disabled={busy || installing} onClick={recheck}>Check again</Button>
+      </div>
     </div>}
   </SettingsCard>;
 }

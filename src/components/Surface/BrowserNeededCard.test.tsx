@@ -61,3 +61,35 @@ it("shows its own failure in plain words, and a vanished custom path can go back
   expect(rail.choices).toEqual(["auto"]);
   await act(async () => root.unmount());
 });
+
+it("drops a failed card once the page comes up after a recheck or another choice, and starts fresh next time", async () => {
+  let gate!: ReturnType<typeof useBrowserInstall>;
+  function Probe({ needs }: { needs: NeedsBrowser | null }) { gate = useBrowserInstall(needs); return null; }
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<Probe needs={missing} />));
+  await act(async () => gate.install());
+  await act(async () => rail.finish?.({ operation_id: "op-3" }));
+  await act(async () => rail.handler?.({ operation_id: "op-3", phase: "failed", error: "Download failed" }));
+  expect(gate.view?.kind).toBe("failed");
+
+  // The owner installs Chrome by hand (or picks Automatic) and checks again: the surface stops asking.
+  await act(async () => gate.recheck());
+  await act(async () => root.render(<Probe needs={null} />));
+  expect(gate.view).toBeNull();
+
+  // A later missing browser shows the plain offer again, not the old failure.
+  await act(async () => root.render(<Probe needs={missing} />));
+  expect(gate.view).toEqual({ kind: "needed" });
+  await act(async () => root.unmount());
+});
+
+it("shows nothing for a surface that never asked", async () => {
+  let gate!: ReturnType<typeof useBrowserInstall>;
+  function Probe() { gate = useBrowserInstall(null); return null; }
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<Probe />));
+  expect(gate.view).toBeNull();
+  await act(async () => root.unmount());
+});
