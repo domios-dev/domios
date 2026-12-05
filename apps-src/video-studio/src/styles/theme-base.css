@@ -1,0 +1,689 @@
+/* ============================================================================
+ * Video Studio — Single Token Layer (--ct-* -> --vs-*)
+ * ============================================================================
+ * Host pushes live `--ct-*` custom properties onto `:root` via `onTheme`.
+ * We NEVER redefine `--ct-*` so pushed host values are never shadowed.
+ * Standalone fallbacks live strictly inside `var(--ct-*, #hex)` on `--vs-*`.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Base tokens with dark standalone fallbacks */
+  --vs-bg: var(--ct-bg, #0b0f17);
+  --vs-surface: var(--ct-surface, #111827);
+  --vs-surface-elevated: var(--ct-bg-elev, #161f30);
+  --vs-surface-hover: var(--ct-bg-hover, color-mix(in srgb, var(--vs-fg) 6%, var(--vs-bg)));
+  --vs-surface-active: var(--ct-bg-active, color-mix(in srgb, var(--vs-fg) 10%, var(--vs-bg)));
+  --vs-surface-selected: var(--ct-bg-selected, color-mix(in srgb, var(--vs-accent) 16%, var(--vs-bg)));
+  --vs-sidebar-bg: var(--ct-sidebar-bg, var(--vs-bg));
+  --vs-titlebar-bg: var(--ct-titlebar-bg, #111827);
+
+  --vs-border: var(--ct-border, #233044);
+  --vs-border-subtle: var(--ct-border-subtle, var(--vs-border));
+  --vs-border-default: var(--ct-border-default, var(--vs-border));
+  --vs-input-border: var(--ct-input-border, var(--vs-border));
+
+  --vs-fg: var(--ct-fg, #e6edf7);
+  --vs-muted: var(--ct-muted, #64748b);
+  --vs-muted-fg: var(--ct-muted-fg, #94a3b8);
+
+  --vs-accent: var(--ct-accent, #3b82f6);
+  --vs-accent-fg: var(--ct-on-accent, #ffffff);
+  --vs-on-accent: var(--vs-accent-fg);
+
+  --vs-ok: var(--ct-ok, #22c55e);
+  --vs-warn: var(--ct-warn, #f59e0b);
+  --vs-err: var(--ct-err, #ef4444);
+
+  --vs-red: var(--ct-red, #f43f5e);
+  --vs-green: var(--ct-green, #22c55e);
+  --vs-yellow: var(--ct-yellow, #eab308);
+  --vs-blue: var(--ct-blue, #3b82f6);
+
+  --vs-font-ui: var(--ct-font-ui, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  --vs-font-mono: var(--ct-font-mono, "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace);
+
+  --vs-ease-decel: var(--ct-ease-decel, cubic-bezier(0.2, 0, 0, 1));
+  --vs-ease-liquid-breathe: var(--ct-ease-liquid-breathe, cubic-bezier(0.45, 0.05, 0.55, 0.95));
+  --vs-duration-fast: var(--ct-duration-fast, 120ms);
+  --vs-duration-normal: var(--ct-duration-normal, 200ms);
+
+  /* Semantic & Studio Derivations (strictly color-mix() / var(--vs-*)) */
+  --vs-success: var(--vs-ok);
+  --vs-warning: var(--vs-warn);
+  --vs-danger: var(--vs-err);
+  --vs-playhead: var(--ct-accent, var(--vs-accent));
+  --vs-snap-guide: var(--vs-yellow);
+
+  --vs-accent-soft: color-mix(in srgb, var(--vs-accent) 16%, transparent);
+  --vs-accent-border: color-mix(in srgb, var(--vs-accent) 45%, var(--vs-border));
+  --vs-border-strong: color-mix(in srgb, var(--vs-fg) 22%, var(--vs-border));
+  --vs-surface-well: color-mix(in srgb, var(--vs-fg) 4%, var(--vs-bg));
+  --vs-input-bg: var(--vs-bg);
+
+  /* Preview Chrome vs Content */
+  --vs-stage-backdrop: color-mix(in srgb, var(--vs-fg) 4%, var(--vs-bg));
+  --vs-stage-checker-a: var(--vs-surface-elevated);
+  --vs-stage-checker-b: var(--vs-surface-hover);
+
+  /* Timeline Surfaces */
+  --vs-timeline-bg: var(--vs-bg);
+  --vs-timeline-lane-a: var(--vs-bg);
+  --vs-timeline-lane-b: color-mix(in srgb, var(--vs-fg) 2.5%, var(--vs-bg));
+  --vs-timeline-ruler-bg: var(--vs-titlebar-bg);
+  --vs-timeline-grid: color-mix(in srgb, var(--vs-fg) 10%, transparent);
+
+  /* Fixed Track Palette (invariant across Dark & Emerald; only selection/blend brackets use --vs-accent) */
+  --vs-track-scene3d: #a855f7;   /* violet */
+  --vs-track-scene3d-fill: color-mix(in srgb, var(--vs-track-scene3d) 24%, var(--vs-bg));
+  --vs-track-scene3d-selected-fill: color-mix(in srgb, var(--vs-track-scene3d) 36%, var(--vs-bg));
+  --vs-track-video: #3b82f6;     /* blue */
+  --vs-track-video-fill: color-mix(in srgb, var(--vs-track-video) 22%, var(--vs-bg));
+  --vs-track-video-selected-fill: color-mix(in srgb, var(--vs-track-video) 34%, var(--vs-bg));
+  --vs-track-overlay: #06b6d4;   /* teal / cyan */
+  --vs-track-overlay-fill: color-mix(in srgb, var(--vs-track-overlay) 22%, var(--vs-bg));
+  --vs-track-overlay-selected-fill: color-mix(in srgb, var(--vs-track-overlay) 34%, var(--vs-bg));
+  --vs-track-caption: #f59e0b;   /* amber */
+  --vs-track-caption-fill: color-mix(in srgb, var(--vs-track-caption) 22%, var(--vs-bg));
+  --vs-track-caption-selected-fill: color-mix(in srgb, var(--vs-track-caption) 34%, var(--vs-bg));
+  --vs-track-audio: #22c55e;     /* green */
+  --vs-track-audio-fill: color-mix(in srgb, var(--vs-track-audio) 22%, var(--vs-bg));
+  --vs-track-audio-selected-fill: color-mix(in srgb, var(--vs-track-audio) 34%, var(--vs-bg));
+  --vs-clip-fg: var(--vs-fg);
+  --vs-clip-sub: var(--vs-muted-fg);
+
+  /* Scrims & Shadows */
+  --vs-media-scrim: color-mix(in srgb, #000 62%, transparent);
+  --vs-sheet-scrim: color-mix(in srgb, var(--vs-bg) 60%, transparent);
+  --vs-scrim: var(--vs-sheet-scrim);
+  --vs-shadow: 0 0 0 1px var(--vs-border-subtle);
+}
+
+:root[data-theme="light"],
+:root[data-ct-theme="light"] {
+  color-scheme: light;
+
+  /* Light standalone fallbacks (never redefining --ct-*) */
+  --vs-bg: var(--ct-bg, #f4f6fa);
+  --vs-surface: var(--ct-surface, #ffffff);
+  --vs-surface-elevated: var(--ct-bg-elev, #ffffff);
+  --vs-titlebar-bg: var(--ct-titlebar-bg, #ffffff);
+
+  --vs-border: var(--ct-border, #cbd5e1);
+  --vs-fg: var(--ct-fg, #0f172a);
+  --vs-muted: var(--ct-muted, #64748b);
+  --vs-muted-fg: var(--ct-muted-fg, #475569);
+
+  --vs-accent: var(--ct-accent, #2563eb);
+  --vs-accent-fg: var(--ct-on-accent, #ffffff);
+
+  --vs-ok: var(--ct-ok, #15803d);
+  --vs-warn: var(--ct-warn, #b45309);
+  --vs-err: var(--ct-err, #dc2626);
+
+  --vs-red: var(--ct-red, #dc2626);
+  --vs-green: var(--ct-green, #16a34a);
+  --vs-yellow: var(--ct-yellow, #ca8a04);
+  --vs-blue: var(--ct-blue, #2563eb);
+
+  /* Fixed Track Palette (Light) */
+  --vs-track-scene3d: #7c3aed;
+  --vs-track-video: #2563eb;
+  --vs-track-overlay: #0891b2;
+  --vs-track-caption: #d97706;
+  --vs-track-audio: #16a34a;
+}
+
+/* Base Reset */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--vs-bg);
+  color: var(--vs-fg);
+  font-family: var(--vs-font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Accessible Keyboard Focus Ring */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--vs-accent);
+  outline-offset: 2px;
+}
+
+/* Timeline keyboard focus inset ring */
+.vs-timeline-focusable:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--vs-accent);
+}
+
+/* Studio Surfaces */
+.vs-panel {
+  background: var(--vs-bg);
+  color: var(--vs-fg);
+  border-color: var(--vs-border-subtle);
+}
+
+.vs-panel-header {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vs-fg);
+  border-bottom: 1px solid var(--vs-border-subtle);
+  flex-shrink: 0;
+}
+
+.vs-titlebar {
+  height: 40px;
+  background: var(--vs-titlebar-bg);
+  color: var(--vs-fg);
+  border-bottom: 1px solid var(--vs-border-subtle);
+  flex-shrink: 0;
+}
+
+.vs-muted {
+  color: var(--vs-muted-fg);
+}
+
+.vs-mono {
+  font-family: var(--vs-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+/* Unified Button System */
+.vs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--vs-border);
+  background: var(--vs-bg);
+  color: var(--vs-fg);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--vs-duration-fast) var(--vs-ease-decel),
+    border-color var(--vs-duration-fast) var(--vs-ease-decel),
+    color var(--vs-duration-fast) var(--vs-ease-decel);
+  user-select: none;
+}
+
+.vs-btn:hover:not(:disabled) {
+  background: var(--vs-surface-hover);
+}
+
+.vs-btn:active:not(:disabled) {
+  background: var(--vs-surface-active);
+}
+
+.vs-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.vs-btn-lg {
+  height: 32px;
+  padding: 0 14px;
+}
+
+.vs-btn-icon {
+  padding: 0;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+}
+
+.vs-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--vs-fg);
+}
+
+.vs-btn-ghost:hover:not(:disabled) {
+  background: var(--vs-surface-hover);
+  border-color: transparent;
+}
+
+.vs-btn-primary {
+  background: var(--vs-accent);
+  border-color: var(--vs-accent);
+  color: var(--vs-accent-fg);
+  font-weight: 600;
+}
+
+.vs-btn-primary svg {
+  color: var(--vs-accent-fg);
+}
+
+.vs-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vs-accent), var(--vs-fg) 8%);
+  border-color: color-mix(in srgb, var(--vs-accent), var(--vs-fg) 8%);
+  color: var(--vs-accent-fg);
+}
+
+.vs-btn-primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--vs-accent), var(--vs-bg) 10%);
+  border-color: color-mix(in srgb, var(--vs-accent), var(--vs-bg) 10%);
+  color: var(--vs-accent-fg);
+}
+
+.vs-btn-active {
+  background: var(--vs-surface-selected);
+  border-color: var(--vs-border);
+  color: var(--vs-fg);
+}
+
+.vs-btn-danger {
+  color: var(--vs-muted-fg);
+}
+
+.vs-btn-danger:hover:not(:disabled),
+.vs-btn-danger:focus-visible {
+  background: color-mix(in srgb, var(--vs-danger) 12%, transparent);
+  border-color: var(--vs-danger);
+  color: var(--vs-danger);
+}
+
+.vs-btn-danger:active:not(:disabled) {
+  background: color-mix(in srgb, var(--vs-danger) 18%, transparent);
+  border-color: var(--vs-danger);
+  color: var(--vs-danger);
+}
+
+.vs-btn-danger-menu,
+.vs-destructive-confirm {
+  color: var(--vs-danger);
+}
+
+.vs-btn-danger-menu:hover:not(:disabled),
+.vs-btn-danger-menu:focus-visible,
+.vs-destructive-confirm:hover:not(:disabled),
+.vs-destructive-confirm:focus-visible {
+  background: color-mix(in srgb, var(--vs-danger) 12%, transparent);
+  border-color: var(--vs-danger);
+  color: var(--vs-danger);
+}
+
+/* Segmented Control (selected uses --ct-bg-selected + --ct-fg, never primary) */
+.vs-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--vs-border-subtle);
+  background: var(--vs-bg);
+}
+
+.vs-segmented-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--vs-muted-fg);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--vs-duration-fast) var(--vs-ease-decel),
+    color var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-segmented-btn:hover {
+  color: var(--vs-fg);
+  background: var(--vs-surface-hover);
+}
+
+.vs-segmented-btn[aria-pressed="true"],
+.vs-segmented-btn.is-selected {
+  background: var(--vs-surface-selected);
+  color: var(--vs-fg);
+}
+
+/* Inputs, Selects, Textareas */
+.vs-input,
+.vs-select,
+.vs-textarea {
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--vs-input-border);
+  background: var(--vs-input-bg);
+  color: var(--vs-fg);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  transition: border-color var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-input,
+.vs-select {
+  height: 28px;
+  padding: 0 8px;
+}
+
+.vs-input.pl-7 {
+  padding-left: 28px;
+}
+
+.vs-input.pl-8 {
+  padding-left: 32px;
+}
+
+:root,
+input[type="range"],
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--vs-accent);
+}
+
+.vs-textarea {
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.vs-input:focus,
+.vs-select:focus,
+.vs-textarea:focus {
+  border-color: var(--vs-accent);
+}
+
+.vs-input::placeholder,
+.vs-textarea::placeholder {
+  color: var(--vs-muted-fg);
+}
+
+/* Field labels (sentence case, 12px muted above field) */
+.vs-field-label {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vs-muted-fg);
+  font-weight: 400;
+}
+
+/* Status Dot + Word */
+.vs-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vs-muted-fg);
+  white-space: nowrap;
+}
+
+.vs-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--vs-muted);
+}
+
+.vs-status-dot-ok {
+  background: var(--vs-ok);
+}
+
+.vs-status-dot-warn {
+  background: var(--vs-warn);
+}
+
+.vs-status-dot-err {
+  background: var(--vs-err);
+}
+
+.vs-status-dot-accent {
+  background: var(--vs-accent);
+}
+
+.vs-status-dot-muted {
+  background: var(--vs-muted);
+}
+
+.vs-status-dot-breathing,
+.ct-run-breathe {
+  animation: vs-breathe 1.6s var(--vs-ease-liquid-breathe) infinite;
+}
+
+@keyframes vs-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.38;
+    transform: scale(0.82);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vs-status-dot-breathing,
+  .ct-run-breathe {
+    animation: none !important;
+  }
+}
+
+/* 1px Indeterminate Loading Hairline under Toolbar */
+.vs-loading-hairline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.vs-loading-hairline::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 1px;
+  width: 36%;
+  background: color-mix(in srgb, var(--vs-accent) 60%, transparent);
+  animation: vs-hairline-slide 1.3s var(--vs-ease-decel) infinite;
+}
+
+@keyframes vs-hairline-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+
+/* Resizable Panel Separators: 1px line with invisible 6px hit target */
+.vs-separator-h {
+  position: relative;
+  width: 1px;
+  background: var(--vs-border-subtle);
+  cursor: col-resize;
+  flex-shrink: 0;
+  z-index: 10;
+  transition: background var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-separator-h::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -2px;
+  cursor: col-resize;
+}
+
+.vs-separator-v {
+  position: relative;
+  height: 1px;
+  background: var(--vs-border-subtle);
+  cursor: row-resize;
+  flex-shrink: 0;
+  z-index: 10;
+  transition: background var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-separator-v::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  bottom: -2px;
+  cursor: row-resize;
+}
+
+.vs-separator-h:hover,
+.vs-separator-v:hover,
+.vs-separator-h[data-separator="active"],
+.vs-separator-v[data-separator="active"],
+.vs-separator-h[data-separator="hover"],
+.vs-separator-v[data-separator="hover"] {
+  background: color-mix(in srgb, var(--vs-accent) 60%, transparent);
+}
+
+/* Stage Checkerboard (shown only behind transparent canvas content) */
+.vs-stage-checker {
+  background-color: var(--vs-stage-checker-a);
+  background-image:
+    linear-gradient(45deg, var(--vs-stage-checker-b) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--vs-stage-checker-b) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--vs-stage-checker-b) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--vs-stage-checker-b) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+/* Media Thumbnail Duration Scrim (single allowed fixed overlay on imagery) */
+.vs-media-duration-chip {
+  background: var(--vs-media-scrim);
+  color: white;
+}
+
+/* Right-side Sheet */
+.vs-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--vs-sheet-scrim);
+}
+
+.vs-sheet-backdrop-left {
+  justify-content: flex-start;
+}
+
+.vs-sheet {
+  width: 420px;
+  max-width: 100vw;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--vs-bg);
+  color: var(--vs-fg);
+  border-left: 1px solid var(--vs-border-subtle);
+}
+
+.vs-sheet-left {
+  width: 280px;
+  max-width: 85vw;
+  border-left: none;
+  border-right: 1px solid var(--vs-border-subtle);
+}
+
+/* Inline Error Block */
+.vs-error-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--vs-border-subtle);
+  background: var(--vs-surface-elevated);
+  color: var(--vs-fg);
+  font-size: 13px;
+}
+
+.vs-error-details summary {
+  font-size: 12px;
+  color: var(--vs-muted-fg);
+  cursor: pointer;
+}
+
+.vs-error-details pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--vs-bg);
+  border: 1px solid var(--vs-border-subtle);
+  font-family: var(--vs-font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--vs-muted-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Disclosure Headers (Inspector) */
+.vs-disclosure-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0;
+  border: none;
+  background: transparent;
+  color: var(--vs-fg);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
