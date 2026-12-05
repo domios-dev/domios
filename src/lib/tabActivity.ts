@@ -6,6 +6,7 @@ import { providerErrorReason } from "./providerSignals";
 import { shellStateLabel } from "./shellCommandState";
 import { tabFailure, tabLaunched, tabSessionBound, type TabFailure } from "./tabFailure";
 import { liveRuntimePrompt } from "./promptAnswers";
+import { getAgentDescriptor } from "./agentDescriptorCache";
 
 export function runtimeBackgroundProcesses(
   tab: TabActivityInput | null | undefined,
@@ -204,8 +205,10 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   else if (utility && shell) kind = shell.activity === "running" ? "working" : "idle";
   else if (sessionBound && authoritativeStatus === "Working") kind = "working";
   else kind = "idle";
+  const descriptor = getAgentDescriptor(tab?.agent_type);
   const failure = kind === "failed" ? tabFailure({ status, bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state,
-    launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend" }) : undefined;
+    launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend",
+    runtimeDeclared: descriptor ? Boolean(descriptor.agent_runtime) : undefined }) : undefined;
   const background = liveBackgroundCounts(tab, sessionBound);
   const quiet = kind === "idle" && live?.state === "quiet";
   const state = quiet ? "quiet" : kind === "working" ? "working" : kind === "waiting-on-user" ? "question" : "idle";

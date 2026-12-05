@@ -1046,3 +1046,43 @@ fn provider_switch_profile_runtime_validates_resolves_and_persists_launch_profil
         Some("high")
     );
 }
+
+#[test]
+fn legacy_chat_restart_admission_refuses_without_pty_or_session_mutation() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "legacy-fixture".into(),
+        session_id: "own-session".into(),
+    };
+    tab.agent_type = Some("legacy-fixture".into());
+    tab.agent_session_id = Some("own-session".into());
+    tab.session_binding_nonce = Some("own-nonce".into());
+    tab.pty_id = None;
+    let fixture = ServiceFixture::new(mux);
+    for fresh in [false, true] {
+        let result = fixture.service.agent_restart_observed_with_options(
+            &tab_id,
+            RestartOptions {
+                return_on_admission: true,
+                retry_refused_start: true,
+                fresh,
+                force: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            matches!(result, Err(RestartAttemptError::Request(AgentRestartError::BadRequest(ref message)))
+            if message.contains("does not declare same-session restart support"))
+        );
+    }
+    let mux = fixture.service.mux.read();
+    let tab = mux.get_tab(&tab_id).unwrap();
+    assert!(
+        matches!(&tab.backing, TabBacking::ChatBackend { plugin_id, session_id }
+        if plugin_id == "legacy-fixture" && session_id == "own-session")
+    );
+    assert_eq!(tab.agent_session_id.as_deref(), Some("own-session"));
+    assert_eq!(tab.session_binding_nonce.as_deref(), Some("own-nonce"));
+    assert!(tab.pty_id.is_none());
+}

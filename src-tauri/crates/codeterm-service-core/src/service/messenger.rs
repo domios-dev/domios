@@ -820,7 +820,13 @@ impl Messenger {
                 )),
             )
         }) {
-            if inserted {
+            if inserted
+                && !crate::service::delivery_error::DeliveryError::from_opaque(
+                    to_tab,
+                    error.clone(),
+                )
+                .bytes_written()
+            {
                 crate::service::tab_chat::chatbackend_history::ChatBackendHistory::shared(
                     plugin_id, session_id,
                 )
