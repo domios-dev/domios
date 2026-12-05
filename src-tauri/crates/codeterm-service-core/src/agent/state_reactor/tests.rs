@@ -35,6 +35,44 @@ fn non_prompt_line_composers_never_consult_display_hook() {
 }
 
 #[test]
+fn completed_foreground_with_background_roster_keeps_detector_idle() {
+    use crate::agent::classify_input::{ClassifyInputBuilder, ClassifyParts, StatusBarRows};
+    use crate::agent::offline_state_classifier::{
+        classify_state, StatusElapsedProgress, TabVerdict, TimelineState,
+    };
+    use crate::agent::{provider::AgentProvider, signal_extractor::Motion};
+    let provider = codeterm_plugin::agent_claude::ClaudeProvider;
+    let text = include_str!(
+        "../../../../../../plugins/provider-claude/tests/fixtures/tab-state/completed-background-shell.txt"
+    );
+    let rows: Vec<String> = text.lines().map(str::to_string).collect();
+    let input = ClassifyInputBuilder::for_rows(StatusBarRows::fixture(provider.status_bar_rows()))
+        .build(ClassifyParts {
+            picker_question: None,
+            screen_lines: &rows,
+            tail: text,
+            byte_idle_ms: 0,
+            semantic_idle_ms: 0,
+            motion: Motion::Still,
+            cursor_hidden: false,
+            composer_ready: true,
+            status_elapsed: StatusElapsedProgress::NONE,
+        });
+    let verdict = classify_state(
+        &input,
+        TabVerdict {
+            state: TimelineState::Working,
+            subtype: None,
+        },
+    );
+    let display =
+        display_verdict_for_composer(provider.composer_cursor_position(), verdict, || {
+            panic!("the provider display hook does not own bottom-region completion")
+        });
+    assert_eq!(display.state, TimelineState::Idle);
+}
+
+#[test]
 fn plugin_working_verdict_updates_display_without_action() {
     use crate::agent::offline_state_classifier::{TabVerdict, TimelineState};
     let idle = TabVerdict {
