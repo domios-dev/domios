@@ -337,6 +337,9 @@
 .ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx__head)) {
   background-color: transparent;
   box-shadow: none;
+  /* Without a header there is nothing above the card: no reserved band between the transcript and the input.
+     The bar is anchored to the bottom, so a header arriving grows it upward and the card itself does not move. */
+  padding-top: 0;
 }
 .ct-chat-bottom-bar .ct-composer-card {
   box-shadow: none;
