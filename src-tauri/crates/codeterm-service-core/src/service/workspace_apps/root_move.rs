@@ -502,6 +502,7 @@ impl WorkspaceAppsRegistry {
                     if let Some(entry) = guard.active.get_mut(id) {
                         entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
                             status: AppBackendStatus::Failed,
+                            requirement: None,
                             port: None,
                             exit_code: None,
                             error: Some(err.to_string()),

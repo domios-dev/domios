@@ -221,11 +221,14 @@ pub enum AppBackendStatus {
     Running,
     Exited,
     Failed,
+    NeedsRuntime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBackendRuntimeInfo {
     pub status: AppBackendStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<super::node_runtime::NodeRuntimeRequirement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

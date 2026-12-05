@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::backend::start_backend_for_app;
 use super::builtin_apps;
 use super::paths::AppsPaths;
 use super::registry::{
@@ -270,6 +269,55 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        let _guard = self.reload_lock.lock();
+        self.reload_locked(svc, caller_tab_id, app_id)
+    }
+
+    pub(super) fn reload_waiting_node(&self, svc: &ServiceContext, app_id: &str) {
+        let _guard = self.reload_lock.lock();
+        let updated = {
+            let mut guard = self.inner.lock();
+            guard.active.get_mut(app_id).and_then(|entry| {
+                let runtime = entry.instance.backend_runtime.as_mut()?;
+                if runtime.status != AppBackendStatus::NeedsRuntime {
+                    return None;
+                }
+                runtime.status = AppBackendStatus::Starting;
+                runtime.requirement = None;
+                Some(entry.instance.clone())
+            })
+        };
+        let Some(updated) = updated else {
+            return;
+        };
+        emit_app_updated(svc, &updated);
+        emit_apps_changed(svc, &updated.workspace_id);
+        if let Err(error) = self.reload_locked(svc, None, app_id) {
+            let failed = {
+                let mut guard = self.inner.lock();
+                guard.active.get_mut(app_id).and_then(|entry| {
+                    let runtime = entry.instance.backend_runtime.as_mut()?;
+                    if runtime.status != AppBackendStatus::Starting {
+                        return None;
+                    }
+                    runtime.status = AppBackendStatus::Failed;
+                    runtime.error = Some(error.to_string());
+                    Some(entry.instance.clone())
+                })
+            };
+            if let Some(failed) = failed {
+                emit_app_updated(svc, &failed);
+                emit_apps_changed(svc, &failed.workspace_id);
+            }
+        }
+    }
+
+    fn reload_locked(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        app_id: &str,
+    ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
@@ -280,6 +328,30 @@ impl WorkspaceAppsRegistry {
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
         check_control(svc, caller_tab_id, &current)?;
+
+        if current.backend.as_ref().is_some_and(|spec| {
+            super::node_runtime::is_node_core_backend(&current.source, &spec.command)
+        }) {
+            if let Some(requirement) =
+                super::node_runtime::admission().map_err(WorkspaceAppError::BackendStartFailed)?
+            {
+                let mut guard = self.inner.lock();
+                let entry = guard.active.get_mut(app_id).ok_or_else(|| {
+                    WorkspaceAppError::NotFound(format!("App '{app_id}' not found"))
+                })?;
+                let old_backend = entry.backend.take();
+                entry.instance.backend_runtime =
+                    Some(super::node_runtime::runtime_info(requirement));
+                let updated = entry.instance.clone();
+                drop(guard);
+                if let Some(backend) = old_backend {
+                    backend.stop();
+                }
+                emit_app_updated(svc, &updated);
+                emit_apps_changed(svc, &updated.workspace_id);
+                return Ok(updated);
+            }
+        }
 
         let (old_backend, base_dir) = {
             let mut guard = self.inner.lock();
@@ -300,8 +372,9 @@ impl WorkspaceAppsRegistry {
         }
 
         let restarted = if let Some(spec) = current.backend.as_ref() {
-            match start_backend_for_app(
+            match super::backend::start_admitted_backend_for_app(
                 spec,
+                &current.source,
                 app_id,
                 current.slug.as_deref(),
                 base_dir.as_deref(),
@@ -314,6 +387,7 @@ impl WorkspaceAppsRegistry {
                     if let Some(entry) = guard.active.get_mut(app_id) {
                         entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
                             status: AppBackendStatus::Failed,
+                            requirement: None,
                             port: None,
                             exit_code: None,
                             error: Some(err.to_string()),
