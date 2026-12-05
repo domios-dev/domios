@@ -3,7 +3,7 @@ import { attachmentPathName, formatAttachmentMarker, parseAttachmentMarkers } fr
 
 export function composerTokenMarkers(text: string) {
   const tabs = referenceMarkers(text)
-    .filter(marker => marker.kind === "tab")
+    .filter(marker => marker.kind === "tab" || marker.kind === "task")
     .map(marker => ({ ...marker, id: marker.peer ? `mesh:${marker.peer}/${marker.id}` : marker.id, title: undefined as string | undefined }));
   const files = [...text.matchAll(/<domios\s+[^<>]*\btype="attachment"[^<>]*\/>/g)].flatMap(match => {
     const file = parseAttachmentMarkers(match[0]).attachments[0];
@@ -22,21 +22,22 @@ export interface MentionToken {
   marker: string;
   title: string;
   id: string;
+  kind?: string;
 }
 export interface MentionDraft { canonical: string; text: string; tokens: MentionToken[] }
 export interface TextRange { start: number; end: number }
 type TokenLabel = Pick<MentionToken, "sourceStart" | "id" | "title">;
 interface MentionEdit { start: number; before: string; after: string; beforeLength: number; afterLength: number; beforeTokens: TokenLabel[]; afterTokens: TokenLabel[] }
 
-export function projectMentionDraft(canonical: string, title: (id: string, sourceStart: number) => string): MentionDraft {
+export function projectMentionDraft(canonical: string, title: (id: string, sourceStart: number, kind: string) => string): MentionDraft {
   let text = "", cursor = 0;
   const tokens: MentionToken[] = [];
   for (const marker of composerTokenMarkers(canonical)) {
     text += canonical.slice(cursor, marker.start);
-    const label = (marker.title ?? title(marker.id, marker.start)).replace(/[\r\n\t]/g, " ") || "Tab";
+    const label = (marker.title ?? title(marker.id, marker.start, marker.kind)).replace(/[\r\n\t]/g, " ") || marker.id;
     const start = text.length;
     text += `@${label}`;
-    tokens.push({ start, end: text.length, sourceStart: marker.start, sourceEnd: marker.end, marker: marker.text, title: label, id: marker.id });
+    tokens.push({ start, end: text.length, sourceStart: marker.start, sourceEnd: marker.end, marker: marker.text, title: label, id: marker.id, kind: marker.kind });
     cursor = marker.end;
   }
   return { canonical, text: text + canonical.slice(cursor), tokens };
@@ -81,6 +82,17 @@ export function canonicalMentionSlice(draft: MentionDraft, start: number, end: n
   return draft.canonical.slice(sourceOffset(draft, start), sourceOffset(draft, end));
 }
 
+export function reprojectMentionSelection(before: MentionDraft, after: MentionDraft, position: number): number {
+  const source = sourceOffset(before, position);
+  let offset = source;
+  for (const token of after.tokens) {
+    if (source <= token.sourceStart) break;
+    if (source < token.sourceEnd) return token.start;
+    offset -= token.marker.length - (token.end - token.start);
+  }
+  return offset;
+}
+
 export function replaceMentionRange(draft: MentionDraft, start: number, end: number, canonical: string): string {
   return draft.canonical.slice(0, sourceOffset(draft, start)) + canonical + draft.canonical.slice(sourceOffset(draft, end));
 }
@@ -110,7 +122,7 @@ export class MentionTokenModel {
   current: MentionDraft;
   pending: MentionDraft | null = null;
 
-  constructor(canonical: string, private resolve: (id: string) => string) {
+  constructor(canonical: string, private resolve: (id: string, kind: string) => string) {
     this.current = this.project(canonical);
   }
 
@@ -119,17 +131,25 @@ export class MentionTokenModel {
     const range = changedRange(previous?.canonical ?? "", canonical);
     const explicitLabels = new Map(labels.map(label => [label.sourceStart, label]));
     const priorLabels = new Map(previous?.tokens.map(token => [token.sourceStart, token]));
-    return projectMentionDraft(canonical, (id, sourceStart) => {
+    return projectMentionDraft(canonical, (id, sourceStart, kind) => {
       const explicit = explicitLabels.get(sourceStart);
       if (explicit?.id === id) return explicit.title;
       const oldStart = sourceStart < range.start ? sourceStart : sourceStart >= range.nextEnd ? sourceStart + range.end - range.nextEnd : -1;
       const prior = priorLabels.get(oldStart);
-      return prior?.id === id ? prior.title : this.resolve(id);
+      return prior?.id === id ? prior.title : this.resolve(id, kind);
     });
   }
 
   sync(canonical: string): MentionDraft {
     if (canonical !== this.current.canonical) this.record(this.project(canonical));
+    return this.current;
+  }
+
+  refreshTaskLabels(resolve: (id: string) => string): MentionDraft {
+    const before = this.current;
+    const titles = new Map(before.tokens.map(token => [token.sourceStart, token.title]));
+    const next = projectMentionDraft(before.canonical, (id, start, kind) => kind === "task" ? resolve(id) : titles.get(start) ?? id);
+    if (before.text !== next.text) this.current = next;
     return this.current;
   }
 

@@ -4,15 +4,48 @@ import { referenceMarkers } from "../../../packages/chat-ui/src/codeterm/referen
 import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
 import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { replaceTextareaRange } from "./useComposerCapsules";
-import { canonicalMentionSlice, composerTokenMarkers, mentionArrowTarget, mentionDeletionRange, MentionTokenModel, normalizePastedMentions, snapMentionSelection } from "./composerMentionTokens";
+import { canonicalMentionSlice, composerTokenMarkers, mentionArrowTarget, mentionDeletionRange, MentionTokenModel, normalizePastedMentions, projectMentionDraft, reprojectMentionSelection, snapMentionSelection, type TextRange } from "./composerMentionTokens";
+import { useComposerTaskLabels } from "./useComposerTaskLabels";
 
-export function useComposerMentionTokens(canonical: string, setCanonical: (text: string) => void, textarea: RefObject<HTMLTextAreaElement | null>) {
+export function useComposerMentionTokens(canonical: string, setCanonical: (text: string) => void, textarea: RefObject<HTMLTextAreaElement | null>, tabId = "") {
   const mux = useMuxStateStore();
+  const taskLabels = useComposerTaskLabels(canonical, tabId);
+  const labels = useRef(taskLabels);
+  labels.current = taskLabels;
   const model = useRef<MentionTokenModel | null>(null);
-  if (!model.current) model.current = new MentionTokenModel(canonical, id => mux.getState().tabs[id]?.title ?? "Tab");
-  const draft = model.current.sync(canonical);
+  if (!model.current) model.current = new MentionTokenModel(canonical, (id, kind) => kind === "task" ? labels.current.get(id) ?? id : mux.getState().tabs[id]?.title ?? "Tab");
+  const before = model.current.sync(canonical);
+  const selection = textarea.current && before.canonical === canonical ? {
+    start: textarea.current.selectionStart, end: textarea.current.selectionEnd, direction: textarea.current.selectionDirection,
+  } : null;
+  const draft = model.current.refreshTaskLabels(id => taskLabels.get(id) ?? id);
+  const pendingSelection = useRef<TextRange | null>(null);
+  useLayoutEffect(() => {
+    if (pendingSelection.current) {
+      textarea.current?.setSelectionRange(
+        reprojectMentionSelection(before, draft, pendingSelection.current.start), reprojectMentionSelection(before, draft, pendingSelection.current.end),
+      );
+      pendingSelection.current = null;
+      return;
+    }
+    if (selection && before !== draft) textarea.current?.setSelectionRange(
+      reprojectMentionSelection(before, draft, selection.start), reprojectMentionSelection(before, draft, selection.end), selection.direction,
+    );
+  });
   const [announcement, announce] = useState("");
-  const change = (text: string, inputType = "") => setCanonical(model.current!.change(text, inputType).canonical);
+  const change = (text: string, inputType = "") => {
+    const next = model.current!.change(text, inputType);
+    const el = textarea.current;
+    if (el && text !== next.text) {
+      const input = { canonical: text, text, tokens: [] };
+      const projected = projectMentionDraft(text, (id, _start, kind) => kind === "task" ? labels.current.get(id) ?? id : mux.getState().tabs[id]?.title ?? "Tab");
+      pendingSelection.current = {
+        start: reprojectMentionSelection(input, projected, el.selectionStart),
+        end: reprojectMentionSelection(input, projected, el.selectionEnd),
+      };
+    }
+    setCanonical(next.canonical);
+  };
   const snapSelection = (el: HTMLTextAreaElement) => {
     const range = snapMentionSelection(model.current!.current.tokens, el.selectionStart, el.selectionEnd);
     if (range.start !== el.selectionStart || range.end !== el.selectionEnd) el.setSelectionRange(range.start, range.end, el.selectionDirection ?? "none");
@@ -102,8 +135,9 @@ export function useComposerMentionTokens(canonical: string, setCanonical: (text:
     event.preventDefault();
     const el = event.currentTarget;
     const range = snapMentionSelection(model.current!.current.tokens, el.selectionStart, el.selectionEnd);
-    const leading = range.start > 0 && !/\s/.test(el.value[range.start - 1]) ? " " : "";
-    replace(el, range.start, range.end, `${leading}${markers.some(marker => marker.kind === "file") ? text : fromPortable(text)} `);
+    const taskPaste = markers.some(marker => marker.kind === "task");
+    const leading = !taskPaste && range.start > 0 && !/\s/.test(el.value[range.start - 1]) ? " " : "";
+    replace(el, range.start, range.end, `${leading}${markers.some(marker => marker.kind === "file") ? text : fromPortable(text)}${taskPaste ? "" : " "}`);
     return true;
   };
   const handleCopy = (event: ClipboardEvent<HTMLTextAreaElement>, cut: boolean, toPortable: (text: string) => string = text => text): boolean => {

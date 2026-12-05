@@ -273,7 +273,7 @@ function ChatComposerImpl({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dictationDraft = useDictationDraft(persisted, persist, textareaRef, tabId, compositionGate);
   const { text: input, edit: setInput } = dictationDraft;
-  const mentionTokens = useComposerMentionTokens(input, setInput, textareaRef);
+  const mentionTokens = useComposerMentionTokens(input, setInput, textareaRef, tabId);
   const displayInput = mentionTokens.draft.text;
   useDictationSelection(dictationDraft, mentionTokens.draft);
   const dictationIdentity = useMuxSelector(useLatestCallback(state => {
@@ -1062,7 +1062,7 @@ function ChatComposerImpl({
             onAccept={acceptPromptSuggestion}
           />
         )}
-        <ComposerMentionHighlight draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
+        <ComposerMentionHighlight tabId={tabId} draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
       </ComposerCapsuleField>
     </ComposerActions>
   );
