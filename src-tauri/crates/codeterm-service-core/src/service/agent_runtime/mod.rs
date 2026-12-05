@@ -111,9 +111,20 @@ pub async fn retry(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| match error {
-            crate::service::agent_lifecycle::RestartAttemptError::Request(reason) => {
-                reason.to_string()
-            }
+            crate::service::agent_lifecycle::RestartAttemptError::Request(reason) => match reason {
+                crate::service::agent_lifecycle::AgentRestartError::NotFound(message)
+                | crate::service::agent_lifecycle::AgentRestartError::BadRequest(message)
+                | crate::service::agent_lifecycle::AgentRestartError::Internal(message) => message,
+                crate::service::agent_lifecycle::AgentRestartError::RateLimited { retry_after_secs } => {
+                    format!("Restart rate limited; try again in {retry_after_secs} seconds")
+                }
+                crate::service::agent_lifecycle::AgentRestartError::BackgroundWork { .. } => {
+                    "Restart refused while background work is running".into()
+                }
+                crate::service::agent_lifecycle::AgentRestartError::RuntimeProviderHandoffUnsupported => {
+                    "Restart with the same provider; runtime provider handoff is unavailable".into()
+                }
+            },
             crate::service::agent_lifecycle::RestartAttemptError::Failed { reason, .. } => reason,
         })?;
         engine::for_tab(tab).ok_or_else(|| "Runtime binding unavailable".to_string())?
