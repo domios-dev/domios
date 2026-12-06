@@ -837,6 +837,23 @@ pub async fn plugin_action(
             "Recording permissions require the local owner".into(),
         ));
     }
+    if action.kind == "install"
+        && matches!(
+            caller,
+            Some(axum::Extension(crate::auth::CallerIdentity::Tab(_)))
+        )
+    {
+        if let Some(reason) =
+            codeterm_service_core::service::workspace_apps::channel_apps::plugin_install_requires_owner_consent(
+                &state.svc.agent_pad_data_dir,
+                action.plugin_id.as_deref(),
+                action.from_dir.as_deref(),
+                action.channel.as_deref(),
+            )
+        {
+            return Err((StatusCode::FORBIDDEN, reason));
+        }
+    }
     // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
     let svc = state.svc.clone();
     let result =

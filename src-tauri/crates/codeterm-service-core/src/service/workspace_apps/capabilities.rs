@@ -3,13 +3,16 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::channel_apps;
 use super::core_apps;
 use super::registry::WorkspaceAppsRegistry;
 use super::surface_apps;
 use super::types::{
-    AppScope, CapabilityAppEntry, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
+    AppChannelCatalogState, AppChannelCatalogStatus, AppScope, AvailableChannelApp,
+    CapabilityAppEntry, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
 };
 use super::validation::{is_path_within, validate_slug};
+use crate::multiplexer::types::AgentRole;
 use crate::service::ServiceContext;
 
 pub const MAX_CAPABILITY_APPS: usize = 64;
@@ -113,8 +116,12 @@ pub fn project_capability_apps(
             slug: app.slug.clone(),
             title: app.title.clone(),
             description: app.description.clone(),
+            installed: true,
             core: is_core,
             audience: app.audience,
+            channel: None,
+            plugin_id: app.bundled_by_plugin.clone(),
+            has_backend: app.backend.is_some(),
             when: app.when.clone(),
             opens: app.opens.clone(),
             embeds: app.embeds.iter().map(|embed| embed.id.clone()).collect(),
@@ -125,6 +132,7 @@ pub fn project_capability_apps(
             editable,
             fork_hint,
             forked_from: app.forked_from.clone(),
+            install: None,
             launch,
         });
     }
@@ -133,38 +141,113 @@ pub fn project_capability_apps(
     entries
 }
 
+pub fn project_available_capability_apps(
+    available: &[AvailableChannelApp],
+    caller_is_worker: bool,
+) -> Vec<CapabilityAppEntry> {
+    let mut entries: Vec<CapabilityAppEntry> =
+        channel_apps::filter_for_capabilities_audience(available, caller_is_worker)
+            .into_iter()
+            .map(|app| CapabilityAppEntry {
+                slug: app.slug.clone(),
+                title: app.title.clone(),
+                description: app.description.clone(),
+                installed: false,
+                core: false,
+                audience: app.audience,
+                channel: Some(app.channel.clone()),
+                plugin_id: Some(app.plugin_id.clone()),
+                has_backend: app.has_backend,
+                when: app.when.clone(),
+                opens: app.opens.clone(),
+                embeds: Vec::new(),
+                installed_scopes: Vec::new(),
+                running: Vec::new(),
+                cli: None,
+                skill: None,
+                editable: false,
+                fork_hint: None,
+                forked_from: None,
+                install: Some(app.install.clone()),
+                launch: String::new(),
+            })
+            .collect();
+    entries.sort_by(|a, b| a.slug.cmp(&b.slug));
+    entries
+}
+
+fn is_worker_tab(svc: &ServiceContext, caller_tab_id: Option<&str>) -> bool {
+    let Some(tab_id) = caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let mux = svc.mux.read();
+    let resolved = mux
+        .resolve_tab_id(tab_id)
+        .unwrap_or_else(|| tab_id.to_string());
+    mux.get_tab(&resolved)
+        .is_some_and(|tab| tab.role == Some(AgentRole::Worker))
+}
+
 impl WorkspaceAppsRegistry {
     pub fn capabilities_projection(
         &self,
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
     ) -> Vec<CapabilityAppEntry> {
-        let visibility = match caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) {
-            None => CallerScopeVisibility::Owner,
+        let (visibility, caller_is_worker) = match caller_tab_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            None => (CallerScopeVisibility::Owner, false),
             Some(tab_id) => {
-                let team_id = svc
-                    .mux
-                    .read()
-                    .get_tab(tab_id)
-                    .and_then(|tab| tab.team_id.clone());
-                CallerScopeVisibility::Agent {
-                    tab_id: tab_id.to_string(),
-                    team_id,
-                }
+                let mux = svc.mux.read();
+                let resolved = mux
+                    .resolve_tab_id(tab_id)
+                    .unwrap_or_else(|| tab_id.to_string());
+                let tab = mux.get_tab(&resolved);
+                let team_id = tab.and_then(|t| t.team_id.clone());
+                let worker = tab.is_some_and(|t| t.role == Some(AgentRole::Worker));
+                (
+                    CallerScopeVisibility::Agent {
+                        tab_id: resolved,
+                        team_id,
+                    },
+                    worker,
+                )
             }
         };
 
-        self.capabilities_projection_for_visibility(svc, &visibility)
+        self.capabilities_projection_for_visibility(svc, &visibility, true, caller_is_worker)
+    }
+
+    pub fn capabilities_app_channel_status(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+    ) -> Option<AppChannelCatalogStatus> {
+        if is_worker_tab(svc, caller_tab_id) {
+            return None;
+        }
+        let combined_saved = core_apps::collect_all_saved_apps(svc);
+        let listing = channel_apps::list_official_channel_apps(svc, &combined_saved);
+        (listing.status.state != AppChannelCatalogState::Ready).then_some(listing.status)
     }
 
     pub fn mesh_capabilities_projection(&self, svc: &ServiceContext) -> Vec<CapabilityAppEntry> {
-        self.capabilities_projection_for_visibility(svc, &CallerScopeVisibility::General)
+        self.capabilities_projection_for_visibility(
+            svc,
+            &CallerScopeVisibility::General,
+            false,
+            false,
+        )
     }
 
     fn capabilities_projection_for_visibility(
         &self,
         svc: &ServiceContext,
         visibility: &CallerScopeVisibility,
+        include_channel_available: bool,
+        caller_is_worker: bool,
     ) -> Vec<CapabilityAppEntry> {
         let mut active_refs: Vec<ActiveAppRef> = {
             let guard = self.inner.lock();
@@ -194,7 +277,15 @@ impl WorkspaceAppsRegistry {
 
         let combined_saved = core_apps::collect_all_saved_apps(svc);
 
-        project_capability_apps(&combined_saved, &active_refs, visibility)
+        let mut entries = project_capability_apps(&combined_saved, &active_refs, visibility);
+        if include_channel_available {
+            let listing = channel_apps::list_official_channel_apps(svc, &combined_saved);
+            let available_entries =
+                project_available_capability_apps(&listing.available, caller_is_worker);
+            let remaining = MAX_CAPABILITY_APPS.saturating_sub(entries.len());
+            entries.extend(available_entries.into_iter().take(remaining));
+        }
+        entries
     }
 
     pub fn read_app_docs(

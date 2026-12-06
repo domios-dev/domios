@@ -1007,3 +1007,16 @@
   flex-direction: column;
   gap: 24px;
 }
+
+.store-channel-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  background: color-mix(in srgb, var(--ct-fg) 3%, transparent);
+  color: var(--ct-muted-fg);
+  font-size: 12.5px;
+  line-height: 1.4;
+}

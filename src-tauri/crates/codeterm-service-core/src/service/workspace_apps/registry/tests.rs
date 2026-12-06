@@ -213,7 +213,8 @@ fn close_team_apps_closes_instances_prunes_scopes_and_releases_bundled_apps() {
             None,
             InstallWorkspaceAppRequest {
                 slug: "shared-bundled".into(),
-                scope: AppScope::General,
+                scope: Some(AppScope::General),
+                accept_consent: false,
             },
         )
         .expect("install into general");

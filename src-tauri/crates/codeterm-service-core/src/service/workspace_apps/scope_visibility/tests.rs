@@ -348,9 +348,10 @@ fn owner_can_remove_and_readd_core_app_while_hiding_from_scope_list_capabilities
             None,
             InstallWorkspaceAppRequest {
                 slug: "canvas".to_string(),
-                scope: AppScope::Team {
+                scope: Some(AppScope::Team {
                     team_id: team_id.clone(),
-                },
+                }),
+                accept_consent: false,
             },
         )
         .expect("add canvas to team");
@@ -376,7 +377,8 @@ fn owner_can_remove_and_readd_core_app_while_hiding_from_scope_list_capabilities
             None,
             InstallWorkspaceAppRequest {
                 slug: "canvas".to_string(),
-                scope: AppScope::General,
+                scope: Some(AppScope::General),
+                accept_consent: false,
             },
         )
         .expect("re-add canvas to general");
@@ -473,7 +475,8 @@ fn owner_can_remove_and_readd_browser_surface_app_in_general() {
             None,
             InstallWorkspaceAppRequest {
                 slug: "browser".to_string(),
-                scope: AppScope::General,
+                scope: Some(AppScope::General),
+                accept_consent: false,
             },
         )
         .expect("re-add browser to general");

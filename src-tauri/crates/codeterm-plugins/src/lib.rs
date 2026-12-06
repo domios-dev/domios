@@ -45,7 +45,11 @@ mod retirement;
 mod staging;
 mod state;
 mod types;
-pub use types::{ChannelDiffRow, ChannelKind, ChannelListRow, InstallSource, InstalledPluginRow};
+pub use types::{
+    CachedChannelSnapshot, ChannelAppEntry, ChannelDiffRow, ChannelKind, ChannelListRow,
+    ChannelManifest, ChannelPlugin, InstallSource, InstalledPluginRow,
+    OFFICIAL_PLUGIN_CHANNEL_NAME,
+};
 pub mod snapshot_contracts;
 mod update;
 mod user_config;
@@ -354,6 +358,32 @@ pub fn install_unpacked_package(
 ) -> Result<serde_json::Value, String> {
     let _guard = enter_ctx(ctx);
     install::install_unpacked_package(staged_dir, id, file_hash)
+}
+
+/// Reads the local cached `channel.json` and audit refresh state for `channel_name`
+/// without performing any network or git operations.
+pub fn read_cached_channel_snapshot(data_root: &Path, channel_name: &str) -> CachedChannelSnapshot {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: None,
+    });
+    channel::read_cached_channel_snapshot_in_ctx(channel_name)
+}
+
+/// Resolves a channel plugin's validated relative path string (rejecting path traversal).
+pub fn resolve_channel_plugin_rel_path(plugin: &ChannelPlugin) -> Result<String, String> {
+    channel::plugin_path(plugin)
+}
+
+/// Installs a plugin strictly from the verified local channel cache without re-fetching,
+/// preserving install provenance, compatibility checks, audit logging, and lifecycle hooks.
+pub fn install_from_channel_cache(
+    ctx: PluginCtx,
+    channel_name: &str,
+    plugin_id: &str,
+) -> Result<serde_json::Value, String> {
+    let _guard = enter_ctx(ctx);
+    install::install_from_channel_cache(channel_name, plugin_id)
 }
 
 #[cfg(test)]

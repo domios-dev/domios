@@ -42,6 +42,108 @@ function writeJson(file, value) {
   fs.writeFileSync(file, original.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text);
 }
 
+function normalizeStringList(value, label) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new Error(`${label} must be an array of strings`);
+  }
+  return value.map((item) => item.trim());
+}
+
+function listsEqual(left, right) {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+function validateChannelApps(pluginId, entryApps, manifestApps) {
+  if (entryApps !== undefined && !Array.isArray(entryApps)) {
+    throw new Error(`Channel app metadata for ${pluginId} must be an array`);
+  }
+  const channelApps = Array.isArray(entryApps) ? entryApps : [];
+  const declaredApps = Array.isArray(manifestApps) ? manifestApps : [];
+  if (channelApps.length === 0 && declaredApps.length === 0) return;
+
+  const bySlug = new Map();
+  for (const app of channelApps) {
+    if (!app || typeof app !== "object" || typeof app.slug !== "string" || !app.slug.trim()) {
+      throw new Error(`Channel app metadata disagrees with plugin manifest for ${pluginId}: every channel app entry requires a slug`);
+    }
+    if (bySlug.has(app.slug)) {
+      throw new Error(`Channel app metadata disagrees with plugin manifest for ${pluginId}: duplicate channel app slug '${app.slug}'`);
+    }
+    bySlug.set(app.slug, app);
+  }
+
+  if (channelApps.length !== declaredApps.length) {
+    throw new Error(
+      `Channel app metadata disagrees with plugin manifest for ${pluginId}: channel lists ${channelApps.length} app(s), manifest declares ${declaredApps.length}`,
+    );
+  }
+
+  for (const manifestApp of declaredApps) {
+    const channelApp = bySlug.get(manifestApp.slug);
+    if (!channelApp) {
+      throw new Error(
+        `Channel app metadata disagrees with plugin manifest for ${pluginId}: missing channel app entry for '${manifestApp.slug}'`,
+      );
+    }
+    const manifestTitle = typeof manifestApp.title === "string" ? manifestApp.title.trim() : "";
+    const channelTitle = typeof channelApp.title === "string" ? channelApp.title.trim() : "";
+    if (!channelTitle || channelTitle !== manifestTitle) {
+      throw new Error(
+        `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): title mismatch`,
+      );
+    }
+    const manifestDesc = typeof manifestApp.description === "string" ? manifestApp.description.trim() : "";
+    const channelDesc = typeof channelApp.description === "string" ? channelApp.description.trim() : "";
+    if (!channelDesc || channelDesc !== manifestDesc) {
+      throw new Error(
+        `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): description mismatch`,
+      );
+    }
+    const manifestWhen = normalizeStringList(manifestApp.when, `${pluginId} (${manifestApp.slug}) manifest when`);
+    const channelWhen = normalizeStringList(channelApp.when, `${pluginId} (${manifestApp.slug}) channel when`);
+    if (!listsEqual(channelWhen, manifestWhen)) {
+      throw new Error(
+        `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): when mismatch`,
+      );
+    }
+    if (channelApp.icon !== undefined) {
+      const manifestIcon = typeof manifestApp.icon === "string" ? manifestApp.icon.trim().toLowerCase() : "";
+      const channelIcon = typeof channelApp.icon === "string" ? channelApp.icon.trim().toLowerCase() : "";
+      if (!channelIcon || channelIcon !== manifestIcon) {
+        throw new Error(
+          `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): icon mismatch`,
+        );
+      }
+    }
+    if (channelApp.opens !== undefined) {
+      const manifestOpens = normalizeStringList(manifestApp.opens, `${pluginId} (${manifestApp.slug}) manifest opens`)
+        .map((item) => item.toLowerCase());
+      const channelOpens = normalizeStringList(channelApp.opens, `${pluginId} (${manifestApp.slug}) channel opens`)
+        .map((item) => item.toLowerCase());
+      if (!listsEqual(channelOpens, manifestOpens)) {
+        throw new Error(
+          `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): opens mismatch`,
+        );
+      }
+    }
+    const manifestAudience = manifestApp.audience ?? "managers";
+    const channelAudience = channelApp.audience ?? "managers";
+    if (!["managers", "all"].includes(channelAudience) || channelAudience !== manifestAudience) {
+      throw new Error(
+        `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): audience mismatch`,
+      );
+    }
+    if (channelApp.hasBackend !== undefined) {
+      if (typeof channelApp.hasBackend !== "boolean" || channelApp.hasBackend !== Boolean(manifestApp.backend)) {
+        throw new Error(
+          `Channel app metadata disagrees with plugin manifest for ${pluginId} (${manifestApp.slug}): hasBackend mismatch`,
+        );
+      }
+    }
+  }
+}
+
 export function channelPlugins(root, directory = path.join(root, "plugins")) {
   const channel = readJson(path.join(directory, "channel.json"));
   const seen = new Set();
@@ -60,6 +162,7 @@ export function channelPlugins(root, directory = path.join(root, "plugins")) {
         entry.minCodeterm !== manifest.minCodeterm || packageJson.version !== manifest.version) {
       throw new Error(`Plugin metadata disagrees for ${entry.id}: manifest, package and channel must match`);
     }
+    validateChannelApps(entry.id, entry.apps, manifest.apps);
     return { ...entry, directory: pluginDirectory, manifest, packageJson };
   });
 }

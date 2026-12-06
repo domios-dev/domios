@@ -14,9 +14,9 @@ use super::store;
 use super::surface_apps;
 use super::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppEmbedSpec, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest, SaveWorkspaceAppResponse,
-    SavedWorkspaceApp, UninstallWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource,
-    WORKSPACE_APP_PROTOCOL_VERSION,
+    AppEmbedSpec, AppScope, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, UninstallWorkspaceAppRequest, WorkspaceAppError,
+    WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
     normalize_bundled_by_team, normalize_title, validate_backend_spec, validate_cli_spec,
@@ -1083,13 +1083,44 @@ impl WorkspaceAppsRegistry {
         req: InstallWorkspaceAppRequest,
     ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        let resolved_scope = {
-            let mux = svc.mux.read();
-            scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
+        let explicit_scope = match req.scope {
+            Some(requested) => {
+                let mux = svc.mux.read();
+                Some(scope::validate_and_resolve_scope(
+                    &mux,
+                    caller_tab_id,
+                    requested,
+                    true,
+                )?)
+            }
+            None => None,
         };
         if let Some((saved, _)) = builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
             return Ok(saved);
         }
+        let is_existing_catalog = super::fork::find_bundled_or_fork(svc, &req.slug).is_some()
+            || super::surface_apps::find_surface_app_by_slug(svc, &req.slug).is_some();
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let is_existing_local =
+            store::load_saved_app_by_slug(apps_paths.root(), &req.slug, None).is_ok();
+        if !is_existing_catalog && !is_existing_local {
+            if let Some(saved) = super::channel_apps::try_install_official_channel_app(
+                svc,
+                caller_tab_id,
+                &req.slug,
+                explicit_scope.clone(),
+                req.accept_consent,
+            )? {
+                return Ok(saved);
+            }
+        }
+        let resolved_scope = match explicit_scope {
+            Some(resolved) => resolved,
+            None => {
+                let mux = svc.mux.read();
+                scope::validate_and_resolve_scope(&mux, caller_tab_id, AppScope::General, true)?
+            }
+        };
         if let Some(saved) = super::scope_visibility::try_install_catalog_app(
             svc,
             caller_tab_id,

@@ -78,6 +78,80 @@ pub(super) fn install_unpacked_package(
     }))
 }
 
+pub(super) fn install_from_channel_cache(
+    channel_name: &str,
+    plugin_id: &str,
+) -> Result<serde_json::Value, String> {
+    validate_channel_name(channel_name)?;
+    let parsed_id = PluginId::parse(plugin_id.to_string())?;
+    let channel_dir = channels_root().join(channel_name);
+    let manifest = read_channel_manifest(&channel_dir)?;
+    let plugin = manifest
+        .plugins
+        .into_iter()
+        .find(|entry| entry.id == plugin_id)
+        .ok_or_else(|| {
+            format!("plugin '{plugin_id}' not found in cached channel '{channel_name}'")
+        })?;
+    let rel_path = plugin_path(&plugin)?;
+    let official_system_source = channel_name == SYSTEM_CHANNEL_NAME
+        && read_channel_registry()?
+            .channels
+            .get(SYSTEM_CHANNEL_NAME)
+            .is_some_and(|entry| entry.url == system_channel_url());
+    if is_reserved_system_id(plugin_id) && !official_system_source {
+        return Err(format!(
+            "plugin id '{plugin_id}' is reserved for the official system channel"
+        ));
+    }
+    let source_dir = channel_dir.join(&rel_path);
+    if let Err(reason) = compat_check(manifest_min_codeterm(&source_dir).as_deref()) {
+        return Err(format!("plugin '{plugin_id}' {reason}"));
+    }
+    let version = plugin
+        .version
+        .or_else(|| manifest_version(&source_dir).ok().flatten());
+    let record = InstallRecord {
+        id: plugin_id.to_string(),
+        version: version.clone(),
+        source: if official_system_source {
+            InstallSource::SystemChannel {
+                channel: channel_name.to_string(),
+                path: rel_path,
+            }
+        } else {
+            InstallSource::Channel {
+                channel: channel_name.to_string(),
+                path: rel_path,
+            }
+        },
+        installed_at: now_rfc3339(),
+        last_change: Some(last_change_for_install(
+            version,
+            Some(channel_name.to_string()),
+        )),
+    };
+    let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
+    let result = install_from_dir(&source_dir, plugin_id, Some(&record));
+    audit_plugin_result(
+        "install",
+        Some(plugin_id),
+        Some(channel_name),
+        before,
+        record.version.clone(),
+        &result,
+    );
+    result?;
+    let reload_required = manifest_requires_reload(&plugin_dir(&parsed_id));
+    Ok(serde_json::json!({
+        "ok": true,
+        "id": plugin_id,
+        "channel": channel_name,
+        "path": plugin_dir(&parsed_id).display().to_string(),
+        "reload_required": reload_required,
+    }))
+}
+
 pub(super) fn install_command(
     id: Option<String>,
     from_dir: Option<String>,

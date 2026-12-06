@@ -6,7 +6,7 @@ Build Workspace Apps so agents do the heavy editing and the owner watches, steer
 
 A request for an app, tracker, timer or dashboard means a Domios App, not a loose HTML file in a temp folder. This section is enough for a simple app; the rest is for larger ones.
 
-1. **Look first:** `domios app search <words>` (English). If one fits, `domios app open <slug>` and stop.
+1. **Look first:** `domios app search <words>` (English). If an installed app fits, `domios app open <slug>` and stop; if an official channel app matches as not installed, install it in one step with `domios app install <slug>` (backend apps require the owner to approve with `domios app install <slug> --yes` or in **Store › Apps**).
 2. **Create:** `domios app open --title "Water" --icon zap --description "Daily water intake tracker"` returns `app_id` and an empty managed `dir`.
 3. **Write `dir/index.html`** (plain HTML/CSS/JS, theme with `--ct-*` CSS variables, `localStorage` for small data). Saving the file reloads the app. Check it with `domios app inspect <app_id>`.
 4. **"Next to the chat":** `domios app dock <app_id> --zone right`.
@@ -91,9 +91,9 @@ Declare discovery metadata in `domios-app.json` (or via `domios app open` / `dom
 - `open_handles`: named handles other tabs in the same workspace may post to.
 - `opens`: up to 16 object kinds this app can open via deep links (`window.domios.openApp` / `domios app open-link`, e.g. `["board"]`, `["audio-project"]`), surfaced in `domios capabilities`.
 - `embeds`: up to 16 named interactive or live-status chat embed views (`{ id, title, route, params?, height?, live?, throttle_ms?, open_object? }`) discoverable via `domios app embeds <slug>` and rendered in chat with `<ds-app>` (see the WORKSPACE-APPS guide).
-- `audience` (preinstalled core apps only): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also injected into Worker launch prompts).
+- `audience` (core and official channel apps): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also visible to Workers).
 
-Agents discover visible saved, bundled, and core apps through `domios capabilities` (one compact line per app showing `editable` / `bundled` / `core`, `when`, `opens`, scopes, running instances, `cli`, `skill`, and launch command).
+Agents discover visible saved, bundled, core, and uninstalled official channel apps through `domios capabilities` (one compact line per app showing installed status, `when`, `opens`, scopes, running instances, `cli`, `skill`, and launch or install command; Worker capabilities omit `"managers"`-only channel apps) and `domios app search <words>`.
 
 ```json
 {
@@ -202,7 +202,7 @@ Treat external engines, generators, importers, and delivery targets as **adapter
 
 - **Live reload and hot-upgrade:** Edits in a `--dir` app reload static assets automatically without restarting the managed backend (`domios app reload <ID>` restarts the backend and bumps `revision`). Re-saving or running `domios app open --dir <DIR> --save --slug <SLUG>` hot-upgrades the same slug in place and live-reloads every running instance across tabs, docks, floating windows, and detached windows.
 - **Checkout development:** On DEV, the local owner or local General may point an existing core, plugin or saved app to its checkout payload with `domios app source <slug> --dir <directory>`. Inspect the active source with `domios app source <slug>`, then restore the shipped source with `domios app source <slug> --released`. File changes reload the running app; use `domios app reload <APP_ID>` to restart its backend. The source switch preserves identity, scopes and app data.
-- **Plugin-delivered apps:** With host 1.24.0 or later, include app `when`, `cli`, `skill`, `embeds`, `audience` and positive `revision` in the plugin's `apps[]` entry. Use a confined app directory and place `SKILL.md` there. Run the app's CLI from its payload; the host does not add it to PATH. Store backend data in `DOMIOS_APP_DATA_DIR`, outside the read-only plugin directory. For an official channel update to a core app, use the app's shared semantic version as the plugin version and advance it for each distinct release; only a newer version shadows the core copy.
+- **Plugin-delivered apps:** With host 1.24.0 or later, include app `when`, `cli`, `skill`, `embeds`, `audience` and positive `revision` in the plugin's `apps[]` entry, and mirror each app's `slug`, `title`, `description`, `when`, `icon`, `audience`, and `hasBackend` in the channel's `channel.json` entry so uninstalled apps show in `domios app search`, `domios capabilities`, and **Store › Apps** without fetching plugins. Use a confined app directory and place `SKILL.md` there. Run the app's CLI from its payload; the host does not add it to PATH. Store backend data in `DOMIOS_APP_DATA_DIR`, outside the read-only plugin directory. For an official channel update to a core app, use the app's shared semantic version as the plugin version and advance it for each distinct release; only a newer version shadows the core copy. Official apps with a backend still require explicit owner consent at install time.
 - **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Only the owner may fork a core or plugin-bundled app (an agent's `domios app fork <SLUG>` asks the owner to approve): the fork is an editable local copy that shadows the bundled slug everywhere, records `forked_from` with the upstream revision, shows "Upstream updated" when the bundled app moves on, and is removed with Unfork, falling back to the bundled app. Team-bundled apps cannot be forked. Plugin-bundled apps declared in a plugin's `plugin.json` travel inside portable `.dompl` plugin packages and remain read-only until the plugin is removed.
 - **Keep packages small and self-contained:** Both `.domapp` app packages and `.dompl` plugin packages share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`). Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See the WORKSPACE-APPS guide for automatic stripping, secret scanning, and owner consent.
 
@@ -235,4 +235,4 @@ Agents inspect running apps through `domios app inspect <app>` (the WORKSPACE-AP
 </ul>
 ```
 
-<!-- revision: 12 -->
+<!-- revision: 13 -->

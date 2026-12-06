@@ -116,38 +116,104 @@ fn score(app: &Value, query: &[String]) -> usize {
 
 fn search(catalog: &Value, query: &str) -> Value {
     let terms = words(query);
-    let mut ranked: Vec<(usize, &Value)> = catalog
+    let mut ranked: Vec<(usize, bool, &Value)> = Vec::new();
+    for app in catalog
         .get("saved")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|app| (score(app, &terms), app))
-        .filter(|(score, _)| *score > 0)
-        .collect();
+    {
+        let pts = score(app, &terms);
+        if pts > 0 {
+            ranked.push((pts, true, app));
+        }
+    }
+    for app in catalog
+        .get("available")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let pts = score(app, &terms);
+        if pts > 0 {
+            ranked.push((pts, false, app));
+        }
+    }
     ranked.sort_by(|a, b| {
         b.0.cmp(&a.0)
-            .then_with(|| str_field(a.1, "slug").cmp(&str_field(b.1, "slug")))
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| str_field(a.2, "slug").cmp(&str_field(b.2, "slug")))
     });
+    let mut has_uninstalled = false;
     let matches: Vec<Value> = ranked
         .into_iter()
         .take(MAX_MATCHES)
-        .map(|(_, app)| {
+        .map(|(_, installed, app)| {
             let slug = str_field(app, "slug").unwrap_or("-");
-            json!({
-                "slug": slug,
-                "title": str_field(app, "title").unwrap_or(slug),
-                "description": str_field(app, "description").unwrap_or(""),
-                "open": format!("domios app open {slug}"),
-                "user_location": STORE_PATH,
-            })
+            let title = str_field(app, "title").unwrap_or(slug);
+            let description = str_field(app, "description").unwrap_or("");
+            if installed {
+                json!({
+                    "slug": slug,
+                    "title": title,
+                    "description": description,
+                    "installed": true,
+                    "open": format!("domios app open {slug}"),
+                    "user_location": STORE_PATH,
+                })
+            } else {
+                has_uninstalled = true;
+                let has_backend = app
+                    .get("has_backend")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let default_install = if has_backend {
+                    format!("domios app install {slug} --yes")
+                } else {
+                    format!("domios app install {slug}")
+                };
+                let install = str_field(app, "install").unwrap_or(&default_install);
+                let compatible = app
+                    .get("compatible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let mut entry = json!({
+                    "slug": slug,
+                    "title": title,
+                    "description": description,
+                    "installed": false,
+                    "channel": str_field(app, "channel").unwrap_or("codeterm-plugins"),
+                    "plugin_id": str_field(app, "plugin_id").unwrap_or(slug),
+                    "has_backend": has_backend,
+                    "compatible": compatible,
+                    "install": install,
+                    "user_location": STORE_PATH,
+                });
+                if let Some(reason) = str_field(app, "blocked_reason") {
+                    entry["blocked_reason"] = json!(reason);
+                }
+                entry
+            }
         })
         .collect();
+    let channel_status = catalog
+        .get("channel_status")
+        .filter(|status| status.is_object() && str_field(status, "state") != Some("ready"))
+        .cloned();
     let hint = if matches.is_empty() {
         BUILD_HINT.to_string()
+    } else if has_uninstalled {
+        format!(
+            "Offer an existing or official app before building. Uninstalled official apps install in one step from the CLI or {STORE_PATH}."
+        )
     } else {
         format!("Offer an existing app before building. The user finds saved apps in {STORE_PATH}.")
     };
-    json!({ "query": query, "matches": matches, "hint": hint })
+    let mut result = json!({ "query": query, "matches": matches, "hint": hint });
+    if let Some(status) = channel_status {
+        result["channel_status"] = status;
+    }
+    result
 }
 
 pub(super) fn search_lines(value: &Value) -> Vec<String> {
@@ -157,15 +223,45 @@ pub(super) fn search_lines(value: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .map(|app| {
-            format!(
-                "{}  {} — {}  [open: `{}`]",
-                str_field(app, "slug").unwrap_or("-"),
-                str_field(app, "title").unwrap_or("-"),
-                str_field(app, "description").unwrap_or(""),
-                str_field(app, "open").unwrap_or("-"),
-            )
+            let slug = str_field(app, "slug").unwrap_or("-");
+            let title = str_field(app, "title").unwrap_or("-");
+            let description = str_field(app, "description").unwrap_or("");
+            if app.get("installed").and_then(Value::as_bool) == Some(false) {
+                let compatible = app
+                    .get("compatible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                if !compatible {
+                    let reason = str_field(app, "blocked_reason").unwrap_or("incompatible");
+                    format!("{slug}  {title} — {description}  [not installed; {reason}]")
+                } else {
+                    let has_backend = app
+                        .get("has_backend")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let consent = if has_backend {
+                        ", backend requires owner consent"
+                    } else {
+                        ""
+                    };
+                    let install = str_field(app, "install").unwrap_or("-");
+                    format!(
+                        "{slug}  {title} — {description}  [not installed{consent}; install: `{install}`]"
+                    )
+                }
+            } else {
+                format!(
+                    "{slug}  {title} — {description}  [open: `{}`]",
+                    str_field(app, "open").unwrap_or("-"),
+                )
+            }
         })
         .collect();
+    if let Some(status) = value.get("channel_status").filter(|v| v.is_object()) {
+        if let Some(message) = str_field(status, "message") {
+            lines.push(format!("channel: {message}"));
+        }
+    }
     lines.extend(str_field(value, "hint").map(str::to_string));
     lines
 }

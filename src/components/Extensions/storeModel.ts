@@ -1,5 +1,13 @@
 import type { Tab, Team, Workspace } from "../../lib/types";
-import type { ActiveAppInstance, AppScope, CoreAppAudience, SavedWorkspaceApp, WorkspaceAppSource } from "../../lib/workspaceApps";
+import type {
+  ActiveAppInstance,
+  AppChannelCatalogStatus,
+  AppScope,
+  AvailableChannelApp,
+  CoreAppAudience,
+  SavedWorkspaceApp,
+  WorkspaceAppSource,
+} from "../../lib/workspaceApps";
 import type { TemplateSummary } from "../../lib/teamTemplates/startModel";
 import type { CatalogEntry } from "./pluginCatalog";
 import { capabilityKeys } from "./pluginCatalog";
@@ -549,6 +557,8 @@ export type StoreSavedApp = Omit<SavedWorkspaceApp, "scope"> & StoreAppWireExtra
 export interface StoreAppsListResponse {
   active: StoreActiveApp[];
   saved: StoreSavedApp[];
+  available?: AvailableChannelApp[];
+  channel_status?: AppChannelCatalogStatus | null;
 }
 
 export interface StoreAppInstance {
