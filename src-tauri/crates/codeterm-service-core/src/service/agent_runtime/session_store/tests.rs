@@ -237,11 +237,13 @@ fn launch_in_env_a_restores_against_store_a_when_daemon_moves_to_env_b() {
     }
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     let svc = &fixture.service;
-    let _ = svc.set_ext(TestStoreEnv(fake_env.clone()));
-    let launch = ResolvedLaunch::unprofiled("fixture-runtime", capability_with(opencode_like_entries()));
+    assert!(svc.set_ext(TestStoreEnv(fake_env.clone())).is_ok());
+    let launch =
+        ResolvedLaunch::unprofiled("fixture-runtime", capability_with(opencode_like_entries()));
 
     // Step 1: Launch in env A -> records both data (store A) and config (config A).
-    let prepared_a = prepare_launch(svc, &tab_id, "fixture-runtime", "nonce-1", &launch, None).unwrap();
+    let prepared_a =
+        prepare_launch(svc, &tab_id, "fixture-runtime", "nonce-1", &launch, None).unwrap();
     let mut env_a = HashMap::new();
     prepared_a.apply_to_env(&mut env_a);
     assert_eq!(
@@ -262,21 +264,38 @@ fn launch_in_env_a_restores_against_store_a_when_daemon_moves_to_env_b() {
         refresh_bound_tab(tab);
         mux.to_session_snapshot()
     };
-    let mut restored_mux = crate::multiplexer::state::MultiplexerState::from_session_snapshot(&snapshot);
-    restored_mux.get_tab_mut(&tab_id).unwrap().session_binding_nonce = Some("nonce-2".into());
+    let mut restored_mux =
+        crate::multiplexer::state::MultiplexerState::from_session_snapshot(&snapshot);
+    restored_mux
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .session_binding_nonce = Some("nonce-2".into());
     let restored_fixture = crate::service::test_fixture::ServiceFixture::new(restored_mux);
     let restored_svc = &restored_fixture.service;
     fake_env.set("XDG_DATA_HOME", Some(&store_b.to_string_lossy()));
     fake_env.set("XDG_CONFIG_HOME", Some(&config_b.to_string_lossy()));
     fake_env.set("OPENCODE_DB", Some("/foreign/ambient.db"));
-    let _ = restored_svc.set_ext(TestStoreEnv(fake_env.clone()));
+    assert!(restored_svc.set_ext(TestStoreEnv(fake_env.clone())).is_ok());
 
     // Step 2: Restore under env B -> still injects store A + config A and strips ambient OPENCODE_DB!
-    let prepared_restore =
-        prepare_launch(restored_svc, &tab_id, "fixture-runtime", "nonce-2", &launch, None).unwrap();
+    let prepared_restore = prepare_launch(
+        restored_svc,
+        &tab_id,
+        "fixture-runtime",
+        "nonce-2",
+        &launch,
+        None,
+    )
+    .unwrap();
     let mut env_restore = HashMap::from([
-        ("XDG_DATA_HOME".into(), store_b.to_string_lossy().into_owned()),
-        ("XDG_CONFIG_HOME".into(), config_b.to_string_lossy().into_owned()),
+        (
+            "XDG_DATA_HOME".into(),
+            store_b.to_string_lossy().into_owned(),
+        ),
+        (
+            "XDG_CONFIG_HOME".into(),
+            config_b.to_string_lossy().into_owned(),
+        ),
         ("OPENCODE_DB".into(), "/foreign/ambient.db".into()),
     ]);
     prepared_restore.apply_to_env(&mut env_restore);
@@ -289,13 +308,22 @@ fn launch_in_env_a_restores_against_store_a_when_daemon_moves_to_env_b() {
         Some(config_a.to_string_lossy().as_ref())
     );
     assert!(!env_restore.contains_key("OPENCODE_DB"));
-    assert!(prepared_restore.removals().contains(&"OPENCODE_DB".to_string()));
+    assert!(prepared_restore
+        .removals()
+        .contains(&"OPENCODE_DB".to_string()));
 
     // Step 3: Remove BOTH store A and config A -> restore fails closed naming BOTH data & config mismatches!
     std::fs::remove_dir_all(&store_a).unwrap();
     std::fs::remove_dir_all(&config_a).unwrap();
-    let err = prepare_launch(restored_svc, &tab_id, "fixture-runtime", "nonce-2", &launch, None)
-        .expect_err("missing recorded store must refuse launch");
+    let err = prepare_launch(
+        restored_svc,
+        &tab_id,
+        "fixture-runtime",
+        "nonce-2",
+        &launch,
+        None,
+    )
+    .expect_err("missing recorded store must refuse launch");
     match err {
         RuntimeFailure::SessionStoreUnavailable {
             variable,
@@ -307,7 +335,11 @@ fn launch_in_env_a_restores_against_store_a_when_daemon_moves_to_env_b() {
             assert_eq!(variable, "XDG_DATA_HOME");
             assert!(expected.contains("store-a"), "expected={expected}");
             assert!(actual.contains("store-b"), "actual={actual}");
-            assert_eq!(mismatches.len(), 2, "must report both data and config root mismatches");
+            assert_eq!(
+                mismatches.len(),
+                2,
+                "must report both data and config root mismatches"
+            );
             assert_eq!(mismatches[0].role, RuntimeStoreRootRole::Data);
             assert_eq!(mismatches[1].role, RuntimeStoreRootRole::Config);
             assert_eq!(mismatches[1].variable, "XDG_CONFIG_HOME");
@@ -334,8 +366,14 @@ fn deterministic_instance_roots_isolate_dev_and_prod_and_ignore_ambient_shell_en
         true,
         dev_root.clone(),
         BTreeMap::from([
-            ("XDG_DATA_HOME".into(), ambient_data.to_string_lossy().into_owned()),
-            ("XDG_CONFIG_HOME".into(), ambient_cfg.to_string_lossy().into_owned()),
+            (
+                "XDG_DATA_HOME".into(),
+                ambient_data.to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_CONFIG_HOME".into(),
+                ambient_cfg.to_string_lossy().into_owned(),
+            ),
             ("OPENCODE_DB".into(), "/ambient/opencode.db".into()),
             ("OPENCODE_CONFIG_DIR".into(), "/ambient/config".into()),
         ]),
@@ -358,7 +396,9 @@ fn deterministic_instance_roots_isolate_dev_and_prod_and_ignore_ambient_shell_en
     assert!(env["XDG_CONFIG_HOME"].contains("provider-stores"));
     assert!(env["XDG_CONFIG_HOME"].ends_with("config"));
     assert!(dev_prepared.removals().contains(&"OPENCODE_DB".to_string()));
-    assert!(dev_prepared.removals().contains(&"OPENCODE_CONFIG_DIR".to_string()));
+    assert!(dev_prepared
+        .removals()
+        .contains(&"OPENCODE_CONFIG_DIR".to_string()));
 
     // PROD instance also ignores ambient shell env and pins deterministic ~/.local/share and ~/.config.
     let prod_env = FakeEnv::with_instance(
@@ -366,8 +406,14 @@ fn deterministic_instance_roots_isolate_dev_and_prod_and_ignore_ambient_shell_en
         false,
         home.join(".domios"),
         BTreeMap::from([
-            ("XDG_DATA_HOME".into(), ambient_data.to_string_lossy().into_owned()),
-            ("XDG_CONFIG_HOME".into(), ambient_cfg.to_string_lossy().into_owned()),
+            (
+                "XDG_DATA_HOME".into(),
+                ambient_data.to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_CONFIG_HOME".into(),
+                ambient_cfg.to_string_lossy().into_owned(),
+            ),
         ]),
     );
     let prod_binding = capture_binding_with_policy(
@@ -390,9 +436,25 @@ fn deterministic_instance_roots_isolate_dev_and_prod_and_ignore_ambient_shell_en
         .iter()
         .find(|e| e.variable == "XDG_CONFIG_HOME")
         .unwrap();
-    assert_ne!(prod_data.value, dev_binding.entries.iter().find(|e| e.variable == "XDG_DATA_HOME").unwrap().value);
-    assert!(prod_data.resolved_path.as_deref().unwrap().contains(".local"));
-    assert!(prod_cfg.resolved_path.as_deref().unwrap().contains(".config"));
+    assert_ne!(
+        prod_data.value,
+        dev_binding
+            .entries
+            .iter()
+            .find(|e| e.variable == "XDG_DATA_HOME")
+            .unwrap()
+            .value
+    );
+    assert!(prod_data
+        .resolved_path
+        .as_deref()
+        .unwrap()
+        .contains(".local"));
+    assert!(prod_cfg
+        .resolved_path
+        .as_deref()
+        .unwrap()
+        .contains(".config"));
 
     // Explicit recorded Domios setting (store_overrides) overrides the deterministic default.
     let explicit_cfg = temp.path().join("recorded-domios-cfg");
@@ -401,13 +463,7 @@ fn deterministic_instance_roots_isolate_dev_and_prod_and_ignore_ambient_shell_en
         explicit_cfg.to_string_lossy().into_owned(),
     )]);
     let overridden = capture_binding_with_policy(
-        "opencode",
-        None,
-        &declared,
-        &dev_env,
-        &overrides,
-        None,
-        false,
+        "opencode", None, &declared, &dev_env, &overrides, None, false,
     )
     .expect("overridden binding");
     let cfg_entry = overridden
@@ -443,9 +499,18 @@ fn launch_with_default_store_strips_new_ambient_override_on_restore() {
     }
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     let svc = &fixture.service;
-    let _ = svc.set_ext(TestStoreEnv(fake_env.clone()));
-    let launch = ResolvedLaunch::unprofiled("fixture-runtime", capability_with(opencode_like_entries()));
-    let _ = prepare_launch(svc, &tab_id, "fixture-runtime", "nonce-default", &launch, None).unwrap();
+    assert!(svc.set_ext(TestStoreEnv(fake_env.clone())).is_ok());
+    let launch =
+        ResolvedLaunch::unprofiled("fixture-runtime", capability_with(opencode_like_entries()));
+    let _ = prepare_launch(
+        svc,
+        &tab_id,
+        "fixture-runtime",
+        "nonce-default",
+        &launch,
+        None,
+    )
+    .unwrap();
     {
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
@@ -456,8 +521,15 @@ fn launch_with_default_store_strips_new_ambient_override_on_restore() {
 
     // Daemon restarts with ambient XDG_DATA_HOME pointing elsewhere.
     fake_env.set("XDG_DATA_HOME", Some(&foreign_store.to_string_lossy()));
-    let prepared =
-        prepare_launch(svc, &tab_id, "fixture-runtime", "nonce-default", &launch, None).unwrap();
+    let prepared = prepare_launch(
+        svc,
+        &tab_id,
+        "fixture-runtime",
+        "nonce-default",
+        &launch,
+        None,
+    )
+    .unwrap();
     assert!(prepared.removals().contains(&"XDG_DATA_HOME".to_string()));
     let mut env = HashMap::from([(
         "XDG_DATA_HOME".into(),
@@ -484,14 +556,26 @@ fn shared_mechanism_covers_acp_optional_store_vars_without_false_failures() {
         )]),
     ));
     let declared = acp_like_entries();
-    let binding = capture_binding("acp", Some("claude-acp"), &declared, fake_env.as_ref(), None)
-        .expect("binding captured");
+    let binding = capture_binding(
+        "acp",
+        Some("claude-acp"),
+        &declared,
+        fake_env.as_ref(),
+        None,
+    )
+    .expect("binding captured");
 
     // Moving ambient CLAUDE_CONFIG_DIR to claude_b still validates and restores claude_a,
     // while unset XDG_DATA_HOME does not cause a false failure.
     fake_env.set("CLAUDE_CONFIG_DIR", Some(&claude_b.to_string_lossy()));
-    validate_recorded_binding(&binding, &declared, fake_env.as_ref(), &BTreeMap::new(), None)
-        .unwrap();
+    validate_recorded_binding(
+        &binding,
+        &declared,
+        fake_env.as_ref(),
+        &BTreeMap::new(),
+        None,
+    )
+    .unwrap();
     let prepared = build_prepared(&binding, None);
     let mut env = HashMap::new();
     prepared.apply_to_env(&mut env);
@@ -503,8 +587,14 @@ fn shared_mechanism_covers_acp_optional_store_vars_without_false_failures() {
 
     // Removing claude_a fails closed with expected vs actual.
     std::fs::remove_dir_all(&claude_a).unwrap();
-    let err = validate_recorded_binding(&binding, &declared, fake_env.as_ref(), &BTreeMap::new(), None)
-        .unwrap_err();
+    let err = validate_recorded_binding(
+        &binding,
+        &declared,
+        fake_env.as_ref(),
+        &BTreeMap::new(),
+        None,
+    )
+    .unwrap_err();
     assert!(matches!(
         err,
         RuntimeFailure::SessionStoreUnavailable { ref variable, .. } if variable == "CLAUDE_CONFIG_DIR"
@@ -601,7 +691,10 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
         store_json["restoreState"]["missingModel"],
         "qa-blackstar/qwen4-35b-a3b"
     );
-    assert_eq!(store_json["restoreState"]["mismatches"][0]["role"], "config");
+    assert_eq!(
+        store_json["restoreState"]["mismatches"][0]["role"],
+        "config"
+    );
     assert_eq!(store_json["storeMismatch"]["role"], "config");
 
     assert!(state.degrade(next_epoch, &RuntimeFailure::ConversationMissing));
@@ -650,13 +743,17 @@ fn legacy_existing_session_defers_store_persistence_and_dev_dirs_until_finalize_
     }
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     let svc = &fixture.service;
-    let _ = svc.set_ext(TestStoreEnv(dev_env));
-    let launch = ResolvedLaunch::unprofiled("opencode", capability_with(instance_managed_entries()));
+    assert!(svc.set_ext(TestStoreEnv(dev_env)).is_ok());
+    let launch =
+        ResolvedLaunch::unprofiled("opencode", capability_with(instance_managed_entries()));
 
     let mut prepared =
         prepare_launch(svc, &tab_id, "opencode", "nonce-legacy", &launch, None).unwrap();
     let pending = prepared.take_pending_binding();
-    assert!(pending.is_some(), "legacy existing session must defer binding");
+    assert!(
+        pending.is_some(),
+        "legacy existing session must defer binding"
+    );
     assert!(
         svc.mux
             .read()
@@ -673,7 +770,11 @@ fn legacy_existing_session_defers_store_persistence_and_dev_dirs_until_finalize_
     );
 
     // Once resume succeeds and dirs exist, finalize_bound_tab persists & marks existed_at_bind.
-    let dev_data = dev_root.join("provider-stores").join("opencode").join("data").join("opencode");
+    let dev_data = dev_root
+        .join("provider-stores")
+        .join("opencode")
+        .join("data")
+        .join("opencode");
     std::fs::create_dir_all(&dev_data).unwrap();
     finalize_bound_tab(svc, &tab_id, "nonce-legacy", pending);
     let saved = svc

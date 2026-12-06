@@ -529,6 +529,7 @@ impl ServiceFixture {
         extensions.insert_service_slots();
         extensions.insert_late::<FixtureLimitGate>();
         extensions.insert_late::<crate::service::agent_runtime::engine::ExpectedLaunchCommit>();
+        extensions.insert_late::<crate::service::agent_runtime::session_store::TestStoreEnv>();
         #[cfg(test)]
         extensions.insert_late::<crate::service::agent_runtime::engine::TestProcessFactory>();
         extensions.insert_late::<crate::service::messenger::switch_handoff::HandoffShutdown>();
