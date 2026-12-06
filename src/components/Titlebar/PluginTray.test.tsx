@@ -66,7 +66,15 @@ let plugins: PluginTrayEntry[] = [];
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
+async function openPluginFromTray(pluginId: string) {
+  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-toggle"]')!;
+  await act(async () => toggle.click());
+  const tile = host.querySelector<HTMLButtonElement>(`[data-testid="plugin-tray-tile-${pluginId}"]`)!;
+  await act(async () => tile.click());
+}
+
 beforeEach(async () => {
+  localStorage.removeItem("domios.pluginTray.pinned");
   plugins = [
     makeEntry(),
     makeEntry({
@@ -110,15 +118,27 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  localStorage.removeItem("domios.pluginTray.pinned");
 });
 
-it("renders only visible tray plugins and opens a popover with metrics, items, and actions", async () => {
-  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-demo-runtime"]');
-  expect(trigger).not.toBeNull();
-  expect(trigger?.textContent).toContain("14G");
-  expect(host.querySelector('[data-testid="plugin-tray-hidden-plugin"]')).toBeNull();
+it("starts collapsed behind the chevron toggle, opens the icon tray flyout, and drills into a plugin detail popover", async () => {
+  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-toggle"]');
+  expect(toggle).not.toBeNull();
+  expect(toggle?.getAttribute("aria-label")).toBe("Plugin tray (1)");
+  expect(host.querySelector('[data-testid="plugin-tray-toggle-dot"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-demo-runtime"]')).toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-flyout"]')).toBeNull();
 
-  await act(async () => trigger!.click());
+  await act(async () => toggle!.click());
+  const flyout = host.querySelector('[data-testid="plugin-tray-flyout"]');
+  expect(flyout).not.toBeNull();
+  const tile = flyout?.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-tile-demo-runtime"]');
+  expect(tile).not.toBeNull();
+  expect(tile?.textContent).toContain("14G");
+  expect(flyout?.querySelector('[data-testid="plugin-tray-tile-hidden-plugin"]')).toBeNull();
+
+  await act(async () => tile!.click());
+  expect(host.querySelector('[data-testid="plugin-tray-flyout"]')).toBeNull();
   const popover = host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]');
   expect(popover).not.toBeNull();
   expect(popover?.textContent).toContain("Local Models");
@@ -128,11 +148,45 @@ it("renders only visible tray plugins and opens a popover with metrics, items, a
   expect(popover?.textContent).toContain("Qwen3 32B");
   expect(popover?.textContent).toContain("Unload");
   expect(popover?.textContent).toContain("Stop all");
+
+  const backBtn = popover?.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-back"]');
+  expect(backBtn).not.toBeNull();
+  await act(async () => backBtn!.click());
+  expect(host.querySelector('[data-testid="plugin-tray-flyout"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]')).toBeNull();
+});
+
+it("pins and unpins plugins to the titlebar, persists to localStorage, and hides chevron when all visible plugins are pinned", async () => {
+  await openPluginFromTray("demo-runtime");
+  const pinBtn = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-pin-demo-runtime"]')!;
+  expect(pinBtn.getAttribute("aria-pressed")).toBe("false");
+
+  await act(async () => pinBtn.click());
+  expect(JSON.parse(localStorage.getItem("domios.pluginTray.pinned") ?? "[]")).toEqual(["demo-runtime"]);
+  const pinnedTrigger = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-demo-runtime"]');
+  expect(pinnedTrigger).not.toBeNull();
+  expect(pinnedTrigger?.textContent).toContain("14G");
+  expect(host.querySelector('[data-testid="plugin-tray-pin-demo-runtime"]')?.getAttribute("aria-pressed")).toBe("true");
+
+  // Clicking the pinned trigger closes the open popover; with all visible plugins pinned, the chevron hides cleanly.
+  await act(async () => pinnedTrigger!.click());
+  expect(host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]')).toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-toggle"]')).toBeNull();
+
+  // Clicking the pinned trigger opens its detail popover directly (no back button since it wasn't opened from tray).
+  await act(async () => pinnedTrigger!.click());
+  expect(host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-back"]')).toBeNull();
+
+  // Unpinning returns the plugin to the collapsed chevron tray.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-pin-demo-runtime"]')!.click());
+  expect(JSON.parse(localStorage.getItem("domios.pluginTray.pinned") ?? "[]")).toEqual([]);
+  expect(host.querySelector('[data-testid="plugin-tray-demo-runtime"]')).toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-toggle"]')).not.toBeNull();
 });
 
 it("dispatches item and footer actions and renders the refreshed snapshot", async () => {
-  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-demo-runtime"]')!;
-  await act(async () => trigger.click());
+  await openPluginFromTray("demo-runtime");
 
   const unloadBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
     (btn) => btn.textContent === "Unload",
@@ -144,13 +198,11 @@ it("dispatches item and footer actions and renders the refreshed snapshot", asyn
     actionId: "unload",
     itemId: "m1",
   });
-  expect(trigger.textContent).toContain("0G");
   expect(host.textContent).toContain("Unloaded m1");
 });
 
 it("supports footer actions, manual refresh, and live contribution updates", async () => {
-  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-demo-runtime"]')!;
-  await act(async () => trigger.click());
+  await openPluginFromTray("demo-runtime");
 
   const stopAll = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
     (btn) => btn.textContent === "Stop all",
@@ -178,12 +230,11 @@ it("supports footer actions, manual refresh, and live contribution updates", asy
   await act(async () => {
     backend.listener?.({ payload: { kind: "titlebar_tray" } });
   });
-  expect(trigger.textContent).toContain("2");
+  expect(host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]')?.textContent).toContain("Updated");
 });
 
 it("shows an accessible inline alert when a tray action fails", async () => {
-  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-demo-runtime"]')!;
-  await act(async () => trigger.click());
+  await openPluginFromTray("demo-runtime");
 
   backend.invoke.mockImplementation(async (command: string) => {
     if (command === "plugin_tray_action") {
@@ -198,6 +249,5 @@ it("shows an accessible inline alert when a tray action fails", async () => {
   await act(async () => unloadBtn.click());
 
   const alert = host.querySelector('[role="alert"]');
-  expect(alert).not.toBeNull();
   expect(alert?.textContent).toContain("grant denied");
 });
