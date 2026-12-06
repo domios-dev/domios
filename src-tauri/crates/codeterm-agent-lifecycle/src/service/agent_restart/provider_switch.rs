@@ -10,11 +10,14 @@ pub mod general;
 pub mod input;
 pub mod model;
 pub mod operations;
+use input::{finalize_retired_source_handoff, prepare_handoff, SwitchHandoffMode};
 use model::{HandoffRoute, TargetRoute};
 pub use operations::{
     AcceptedProviderSwitch, ProviderSwitchOperations, ProviderSwitchRequest, ProviderSwitchStatus,
 };
 
+#[cfg(test)]
+mod roundtrip_tests;
 #[cfg(test)]
 mod tests;
 
@@ -42,12 +45,6 @@ impl Drop for SwitchBindingCleanup<'_> {
             }
         }
     }
-}
-
-fn prepare_handoff(handoff: &str) -> Result<crate::service::messenger::AgentInput, String> {
-    crate::service::messenger::Messenger::restore_framed_delivery(handoff)
-        .map(crate::service::messenger::AgentInput::Framed)
-        .map_err(|error| format!("provider_switch_handoff_invalid: {error}"))
 }
 
 pub trait ProviderSwitchExt {
@@ -109,19 +106,23 @@ impl ProviderSwitchExt for ServiceContext {
                 .ok_or("provider_switch_not_found: tab not found")?
         };
         let selection = model::resolve_return(self, &tab, target, profile)?;
-        let context = selection.context(&tab, target, profile, None);
-        let candidates = model::return_visits(&tab.context_epoch_archives, &context)?
-            .into_iter()
-            .filter_map(|archive| {
-                let visit = archive.visit.as_ref()?;
-                Some(model::ReturnCandidate {
-                    session_id: archive.session_id.clone(),
-                    model: visit.model.clone(),
-                    session_name: visit.session_name.clone(),
-                    last_used_ms: visit.last_used_ms,
+        let candidates = if model::has_resumable_visit_history(self, target, selection.transport) {
+            let context = selection.context(&tab, target, profile, None);
+            model::return_visits(&tab.context_epoch_archives, &context)?
+                .into_iter()
+                .filter_map(|archive| {
+                    let visit = archive.visit.as_ref()?;
+                    Some(model::ReturnCandidate {
+                        session_id: archive.session_id.clone(),
+                        model: visit.model.clone(),
+                        session_name: visit.session_name.clone(),
+                        last_used_ms: visit.last_used_ms,
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
         if !self.mux.read().get_tab(&tab.id).is_some_and(|current| {
             operations::source_matches(&tab, current)
                 && tab.context_epoch_archives == current.context_epoch_archives
@@ -241,16 +242,22 @@ impl ProviderSwitchExt for ServiceContext {
         let selection = model::resolve_return(self, &tab, target, launch_profile.as_deref())?;
         let target_account = selection.account.clone();
         let target_namespace = selection.namespace.clone();
-        let return_target = model::return_visit(
-            &tab.context_epoch_archives,
-            &selection.context(
-                &tab,
-                target,
-                launch_profile.as_deref(),
-                requested_session.as_deref(),
-            ),
-        )?
-        .cloned();
+        let resumable_target =
+            model::has_resumable_visit_history(self, target, selection.transport);
+        let return_target = if resumable_target || requested_session.is_some() || expect_latest {
+            model::return_visit(
+                &tab.context_epoch_archives,
+                &selection.context(
+                    &tab,
+                    target,
+                    launch_profile.as_deref(),
+                    requested_session.as_deref(),
+                ),
+            )?
+            .cloned()
+        } else {
+            None
+        };
         if expect_latest {
             if requested_session.is_none() {
                 return Err(
@@ -324,6 +331,12 @@ impl ProviderSwitchExt for ServiceContext {
             crate::service::tab_chat::session_segments::validate_resume_visit(
                 self, &tab.id, visit,
             )?;
+            crate::service::tab_chat::session_segments::incremental_handoff(
+                self,
+                &tab.id,
+                &tab.context_epoch_archives,
+                visit,
+            )?;
         }
         let admitted_source =
             crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(&tab);
@@ -357,8 +370,10 @@ impl ProviderSwitchExt for ServiceContext {
             &serde_json::to_string(&messages).map_err(|error| error.to_string())?,
         );
         let archive = pad.write_inbox_body(archive.as_bytes())?;
-        let fresh_handoff = if return_target.is_none() {
-            Some(prepare_handoff(&self.provider_switch_input(
+        let handoff_mode = if let Some(visit) = return_target.as_ref() {
+            SwitchHandoffMode::Return(visit)
+        } else {
+            SwitchHandoffMode::Fresh(prepare_handoff(&self.provider_switch_input(
                 &tab,
                 &messages,
                 &archive,
@@ -367,8 +382,6 @@ impl ProviderSwitchExt for ServiceContext {
                 false,
                 None,
             )?)?)
-        } else {
-            None
         };
         let full_access = permission.is_some();
         let mut params = SpawnAgentParams {
@@ -497,41 +510,22 @@ impl ProviderSwitchExt for ServiceContext {
                 self.tear_down_switch_pty(&snap, &source_authority)?;
             }
         }
-        if !self
-            .mux
-            .read()
-            .get_tab(&tab.id)
-            .is_some_and(|current| source_authority.matches_retired(current))
-        {
-            binding_cleanup.preserve = true;
-            return Err("provider_switch_superseded: source context changed during retirement; handoff was not sent".into());
-        }
-        self.archive_provider_switch_source(&tab.id, &tab)?;
-        let handoff = if let Some(return_target) = &return_target {
-            let archives = self
-                .mux
-                .read()
-                .get_tab(&tab.id)
-                .ok_or("provider_switch_superseded: tab closed after archive")?
-                .context_epoch_archives
-                .clone();
-            let incremental = crate::service::tab_chat::session_segments::incremental_handoff(
-                self,
-                &tab.id,
-                &archives,
-                return_target,
-            )?;
-            prepare_handoff(&self.provider_switch_input(
-                &tab,
-                &incremental.messages,
-                &archive,
-                target,
-                model.as_deref(),
-                true,
-                Some(&incremental.reference),
-            )?)?
-        } else {
-            fresh_handoff.ok_or("provider_switch_handoff_invalid: missing handoff")?
+        let handoff = match finalize_retired_source_handoff(
+            self,
+            &tab,
+            &source_authority,
+            target,
+            model.as_deref(),
+            &archive,
+            handoff_mode,
+        ) {
+            Ok(handoff) => handoff,
+            Err(reason) => {
+                if reason.starts_with("provider_switch_superseded:") {
+                    binding_cleanup.preserve = true;
+                }
+                return Err(reason);
+            }
         };
         let launch_snapshot = {
             let mut mux = self.mux.write();
@@ -705,15 +699,7 @@ impl ProviderSwitchExt for ServiceContext {
         let (Some(provider), Some(session_id)) = (provider, session_id) else {
             return Ok(());
         };
-        let resumable_history = transport != ContextEpochTransport::ChatBackend
-            || self
-                .agent_registry
-                .with_provider(&provider, |adapter| {
-                    adapter
-                        .agent_runtime()
-                        .is_some_and(|runtime| runtime.stored_history)
-                })
-                .unwrap_or(false);
+        let resumable_history = model::has_resumable_visit_history(self, &provider, transport);
         if !source.launch_session_authenticated()
             || !resumable_history
             || source.cwd.as_deref().is_none_or(str::is_empty)

@@ -116,7 +116,7 @@ fn same_binding(current: &RuntimeContext, expected: &RuntimeContext) -> bool {
         && current.cwd == expected.cwd
 }
 
-fn enabled(capability: &AgentRuntimeCapability) -> bool {
+pub(crate) fn enabled(capability: &AgentRuntimeCapability) -> bool {
     !capability.stored_history
         && !capability
             .request_methods
@@ -180,10 +180,7 @@ pub(super) fn kept_rows(
 
 /// Domios-held read-only fallback mirror for provider-held runtimes (`readHistory`
 /// or `storedHistory`). Returns `Ok(None)` when no non-empty mirror exists.
-pub(crate) fn fallback_rows(
-    provider: &str,
-    thread: &str,
-) -> std::io::Result<Option<Vec<ChatMsg>>> {
+pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
     match chatbackend_history::read_tail(&chatbackend_history::runtime_fallback_path(
         provider, thread,
     )) {

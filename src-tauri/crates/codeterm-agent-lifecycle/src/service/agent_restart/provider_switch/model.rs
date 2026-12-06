@@ -330,5 +330,72 @@ pub(super) fn reset_for_target(
     }
 }
 
+pub(super) fn has_resumable_visit_history(
+    svc: &ServiceContext,
+    provider: &str,
+    transport: ContextEpochTransport,
+) -> bool {
+    transport != ContextEpochTransport::ChatBackend
+        || svc
+            .agent_registry
+            .with_provider(provider, |adapter| {
+                adapter
+                    .agent_runtime()
+                    .is_some_and(|runtime| runtime.stored_history)
+            })
+            .unwrap_or(false)
+}
+
+pub(super) fn restore_retired_source(current: &mut Tab, expected: &Tab, reason: &str) {
+    current.agent_type = expected.agent_type.clone();
+    current.agent_type_locked = expected.agent_type_locked;
+    current.agent_set_at = expected.agent_set_at;
+    current.agent_booting = false;
+    current.agent_session_id = expected.agent_session_id.clone();
+    current.agent_session_name = expected.agent_session_name.clone();
+    current.session_binding_nonce = expected.session_binding_nonce.clone();
+    current.reported_session_binding_nonce = None;
+    current.prior_session_binding_nonces = expected.prior_session_binding_nonces.clone();
+    current.agent_requested_model = expected.agent_requested_model.clone();
+    current.agent_provider_resolved_model = expected.agent_provider_resolved_model.clone();
+    current.agent_session_model = expected.agent_session_model.clone();
+    current.agent_session_model_identity = expected.agent_session_model_identity.clone();
+    current.reasoning_effort_identity = expected.reasoning_effort_identity.clone();
+    current.backing = expected.backing.clone();
+    current.agent_runtime_config = expected.agent_runtime_config.clone();
+    current.context_epoch_archives = expected.context_epoch_archives.clone();
+    current.restorable_launch.failed_provider = expected.agent_type.clone();
+    crate::service::boot_stage::apply_boot_stage(
+        current,
+        codeterm_types::pty::BootStage::SpawnFailed,
+        Some(reason),
+    );
+}
+
+pub(super) fn rollback_failed_source_retirement(
+    svc: &ServiceContext,
+    source_authority: &crate::service::messenger::switch_handoff::SwitchSourceAuthority,
+    reason: &str,
+) -> bool {
+    let expected = source_authority.snapshot();
+    let rolled_back = {
+        let mut mux = svc.mux.write();
+        let Some(current) = mux.get_tab_mut(&expected.id) else {
+            return false;
+        };
+        if !source_authority.matches_retired(current) {
+            return false;
+        }
+        restore_retired_source(current, expected, reason);
+        true
+    };
+    if rolled_back {
+        crate::service::boot_wait::notify_boot_changed();
+        svc.schedule_session_persist_debounced();
+        svc.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+    }
+    rolled_back
+}
+
 #[cfg(test)]
 mod tests;

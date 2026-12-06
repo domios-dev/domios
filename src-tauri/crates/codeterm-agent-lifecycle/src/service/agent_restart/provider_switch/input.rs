@@ -135,3 +135,84 @@ impl ProviderSwitchInputExt for ServiceContext {
         provider_handoff::input::system_message(&payload, provider_name, model_name.as_deref())
     }
 }
+
+pub(super) enum SwitchHandoffMode<'a> {
+    Return(&'a crate::multiplexer::types::ContextEpochArchive),
+    Fresh(crate::service::messenger::AgentInput),
+}
+
+pub(super) fn prepare_handoff(
+    handoff: &str,
+) -> Result<crate::service::messenger::AgentInput, String> {
+    crate::service::messenger::Messenger::restore_framed_delivery(handoff)
+        .map(crate::service::messenger::AgentInput::Framed)
+        .map_err(|error| format!("provider_switch_handoff_invalid: {error}"))
+}
+
+fn prepare_retired_source_handoff(
+    svc: &ServiceContext,
+    tab: &Tab,
+    source_authority: &crate::service::messenger::switch_handoff::SwitchSourceAuthority,
+    target: &str,
+    model: Option<&str>,
+    archive: &std::path::Path,
+    mode: SwitchHandoffMode<'_>,
+) -> Result<crate::service::messenger::AgentInput, String> {
+    if !svc
+        .mux
+        .read()
+        .get_tab(&tab.id)
+        .is_some_and(|current| source_authority.matches_retired(current))
+    {
+        return Err(
+            "provider_switch_superseded: source context changed during retirement; handoff was not sent"
+                .into(),
+        );
+    }
+    svc.archive_provider_switch_source(&tab.id, tab)?;
+    match mode {
+        SwitchHandoffMode::Return(return_target) => {
+            let archives = svc
+                .mux
+                .read()
+                .get_tab(&tab.id)
+                .ok_or("provider_switch_superseded: tab closed after archive")?
+                .context_epoch_archives
+                .clone();
+            let incremental = crate::service::tab_chat::session_segments::incremental_handoff(
+                svc,
+                &tab.id,
+                &archives,
+                return_target,
+            )?;
+            prepare_handoff(&svc.provider_switch_input(
+                tab,
+                &incremental.messages,
+                archive,
+                target,
+                model,
+                true,
+                Some(&incremental.reference),
+            )?)
+        }
+        SwitchHandoffMode::Fresh(handoff) => Ok(handoff),
+    }
+}
+
+pub(super) fn finalize_retired_source_handoff(
+    svc: &ServiceContext,
+    tab: &Tab,
+    source_authority: &crate::service::messenger::switch_handoff::SwitchSourceAuthority,
+    target: &str,
+    model: Option<&str>,
+    archive: &std::path::Path,
+    mode: SwitchHandoffMode<'_>,
+) -> Result<crate::service::messenger::AgentInput, String> {
+    prepare_retired_source_handoff(svc, tab, source_authority, target, model, archive, mode)
+        .map_err(|reason| {
+            if !reason.starts_with("provider_switch_superseded:") {
+                model::rollback_failed_source_retirement(svc, source_authority, &reason);
+            }
+            reason
+        })
+}

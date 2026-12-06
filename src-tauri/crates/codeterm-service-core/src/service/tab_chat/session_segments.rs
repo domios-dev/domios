@@ -75,6 +75,19 @@ pub struct IncrementalHandoff {
     pub reference: serde_json::Value,
 }
 
+fn is_host_retained_handoff(svc: &ServiceContext, archive: &ContextEpochArchive) -> bool {
+    archive.visit.is_none()
+        && archive.transport == ContextEpochTransport::ChatBackend
+        && archive.boundary == ContextEpochBoundary::ProviderHandoff
+        && svc
+            .agent_registry
+            .with_provider(&archive.provider, |provider| provider.agent_runtime())
+            .flatten()
+            .is_some_and(|capability| {
+                crate::service::agent_runtime::transcript::enabled(&capability)
+            })
+}
+
 pub fn incremental_handoff(
     svc: &ServiceContext,
     tab_id: &str,
@@ -85,14 +98,25 @@ pub fn incremental_handoff(
         .iter()
         .rposition(|archive| archive == target)
         .ok_or("provider_switch_resume_unverified: visit no longer belongs to this tab")?;
+    if target
+        .visit
+        .as_ref()
+        .is_none_or(|visit| visit.tab_id != tab_id)
+    {
+        return Err(
+            "provider_switch_history_unverified: target visit is not owned by this tab".into(),
+        );
+    }
     let mut result = Vec::new();
     let mut references = std::collections::VecDeque::new();
     let mut intervening = 0usize;
     for (archive_index, archive) in archives.iter().enumerate().skip(index + 1) {
-        if archive
-            .visit
-            .as_ref()
-            .is_none_or(|visit| visit.tab_id != tab_id)
+        let host_retained = is_host_retained_handoff(svc, archive);
+        if !host_retained
+            && archive
+                .visit
+                .as_ref()
+                .is_none_or(|visit| visit.tab_id != tab_id)
         {
             return Err(
                 "provider_switch_history_unverified: intervening visit is not owned by this tab"
@@ -125,26 +149,30 @@ pub fn incremental_handoff(
                 "provider_switch_history_unavailable: incremental visit cannot be read".into(),
             );
         }
-        let visit = archive
-            .visit
-            .as_ref()
-            .expect("visit ownership checked above");
-        let invocation = crate::service::provider_accounts::recorded_invocation(
-            svc,
-            &archive.provider,
-            visit.account_id.as_deref(),
-            visit.account_namespace.as_deref(),
-        )?;
-        let end = codeterm_plugin::provider_account::with_context(invocation, || {
-            super::history_gap::visit_end_offset(svc, archive)
-        })?;
+        let (session_id, end) = if let Some(visit) = archive.visit.as_ref() {
+            let invocation = crate::service::provider_accounts::recorded_invocation(
+                svc,
+                &archive.provider,
+                visit.account_id.as_deref(),
+                visit.account_namespace.as_deref(),
+            )?;
+            let end = codeterm_plugin::provider_account::with_context(invocation, || {
+                super::history_gap::visit_end_offset(svc, archive)
+            })?;
+            (
+                super::history_gap::visit_key(&visit.id, &archive.session_id),
+                end,
+            )
+        } else {
+            (archive.session_id.clone(), None)
+        };
         if references.len() == 16 {
             references.pop_front();
         }
         references.push_back(serde_json::json!({
             "archive_index": archive_index,
             "provider": archive.provider,
-            "session_id": super::history_gap::visit_key(&visit.id, &archive.session_id),
+            "session_id": session_id,
             "source": match archive.transport {
                 ContextEpochTransport::AgentProvider => "provider_session",
                 ContextEpochTransport::ChatBackend => "chat_backend",

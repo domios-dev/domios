@@ -192,15 +192,16 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
             provider.id(),
         )
     });
-    let Some(stored) = codeterm_plugin::provider_account::with_store_environment(store_env, || {
-        read_stored_window(
-            provider.as_ref(),
-            tab.cwd.as_deref().unwrap_or_default(),
-            session,
-            before,
-            crate::service::agent_runtime::engine::has_live_bound_session(&tab),
-        )
-    })?
+    let Some(stored) =
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            read_stored_window(
+                provider.as_ref(),
+                tab.cwd.as_deref().unwrap_or_default(),
+                session,
+                before,
+                crate::service::agent_runtime::engine::has_live_bound_session(&tab),
+            )
+        })?
     else {
         return Ok(None);
     };
@@ -324,6 +325,9 @@ pub(super) fn archived_messages(
         .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
         {
             return Ok(Some(messages));
+        }
+        if crate::service::agent_runtime::transcript::enabled(&capability) {
+            return Ok(Some(Vec::new()));
         }
     }
     Ok(
