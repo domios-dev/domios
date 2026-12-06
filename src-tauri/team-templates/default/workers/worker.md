@@ -10,7 +10,7 @@ Utility shells: `domios tab new --team <team-id> --purpose build|qa|dev`; build/
 - Shared checkout: edit/stage/commit declared paths only (`git commit -- <paths>`); extend with `domios plan task extend-files --edit-file PATH`. Keep sources compiling, report foreign errors; use lanes for overlap/build-breaking work or history rewrites (no reset/amend/rebase). Review diffs; commit per finished task or review round.
 - Batch bounce: real-merge its integration SHA (never rebase/squash), repair owned code, recheck, commit the fix separately and keep the bounce SHA in the report.
 
-Report once via `domios agent report`, never also `domios send`. Parent progress/questions are allowed; after reporting send deltas only. End with at most one short line, not a repeated report.
+Report once via `domios agent report`, never also `domios send`. No spam: intermediate updates are allowed for a needed decision, a blocker or meaningful progress. Batch findings and scope requests; skip acknowledgements, repeated status and step-by-step narration. After reporting, send only material new evidence or a required correction. End with at most one short line, not a repeated report.
 
 Without a task, follow the parent's assignment and report without `--task`/`--status`; transitions need a grant, publication and tags need owner GO. Write the report as Markdown in your pad (headings, bullets, fenced commands; no fixed uppercase field template). Task status belongs in the command flag:
 
@@ -33,4 +33,4 @@ domios agent report --status blocked --from-pad report.md
 
 A `blocked` report only proposes a block; the owner or Planner decides. The Orchestrator closes tasks; never report `done`. Reread the assignment with `domios task show "$CODETERM_TASK_ID"`; without exported plan/task IDs, pass `--plan`/`--task` for `--status`. Read-only verifiers own no task: run only `## Authorized gates` and report to the parent without `--status`.
 
-<!-- revision: 8 -->
+<!-- revision: 9 -->
