@@ -72,13 +72,18 @@ describe("the shared context projection model", () => {
     expect(overflow.chipText).toBe("0 left");
     expect(overflow.state).toBe("danger");
 
-    // Unknown window keeps occupancy honest without fabricating a remaining value
-    const occupancyOnly = contextUsage({ used_tokens: 12_400, window_tokens: 0 }, sessionReading)!;
-    expect(occupancyOnly.kind).toBe("occupancy_only");
-    expect(occupancyOnly.remaining).toBeNull();
-    expect(occupancyOnly.chipText).toBe("12.4K used");
-    expect(occupancyOnly.detailNote).toBe("Limit unknown");
-    expect(occupancyOnly.session.tokens).toBe(171_340);
+    // Unknown window keeps occupancy honest without fabricating a remaining value, even if a stale threshold is present
+    for (const raw of [
+      { used_tokens: 12_400, window_tokens: 0 },
+      { used_tokens: 12_400, window_tokens: 0, compaction_threshold_tokens: 180_000 },
+    ]) {
+      const occupancyOnly = contextUsage(raw, sessionReading)!;
+      expect(occupancyOnly.kind).toBe("occupancy_only");
+      expect(occupancyOnly.remaining).toBeNull();
+      expect(occupancyOnly.chipText).toBe("12.4K used");
+      expect(occupancyOnly.detailNote).toBe("Limit unknown");
+      expect(occupancyOnly.session.tokens).toBe(171_340);
+    }
 
     // Cumulative session tokens alone never fabricate a remaining value or display cumulative total as context
     const unknownContext = contextUsage(undefined, sessionReading)!;

@@ -110,6 +110,37 @@ fn context_event_wire_shape_and_owned_thread_validation() {
         json!({"kind":"context","threadId":"own","used_tokens":-1,"window_tokens":2})
     )
     .is_err());
+
+    let valid_usage: AgentRuntimeEvent = serde_json::from_value(json!({
+        "kind":"usage","threadId":"own",
+        "usage":{"input_tokens":100,"output_tokens":10,"used_tokens":100,"window_tokens":200000,"compaction_threshold_tokens":180000,"cost_micros":45000}
+    }))
+    .unwrap();
+    assert!(validate_runtime_reduction(
+        &context,
+        &RuntimeReduction {
+            state: json!(null),
+            events: vec![valid_usage]
+        }
+    )
+    .is_ok());
+    for raw in [
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"used_tokens":9007199254740992_u64}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"window_tokens":9007199254740992_u64}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":0}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":9007199254740992_u64}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"cost_micros":9007199254740992_u64}}),
+    ] {
+        let event: AgentRuntimeEvent = serde_json::from_value(raw).unwrap();
+        assert!(validate_runtime_reduction(
+            &context,
+            &RuntimeReduction {
+                state: json!(null),
+                events: vec![event]
+            }
+        )
+        .is_err());
+    }
 }
 
 #[test]

@@ -1,30 +1,43 @@
 use super::*;
 
-pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> {
-    if let AgentRuntimeEvent::Context {
-        used_tokens,
-        window_tokens,
-        compaction_threshold_tokens,
-        cost_micros,
-        ..
-    } = event
+const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+
+fn validate_context_counters(
+    used_tokens: Option<u64>,
+    window_tokens: Option<u64>,
+    compaction_threshold_tokens: Option<u64>,
+    cost_micros: Option<u64>,
+) -> Result<(), RuntimeFailure> {
+    if used_tokens.is_some_and(|value| value > MAX_SAFE_INT)
+        || window_tokens.is_some_and(|value| value > MAX_SAFE_INT)
+        || compaction_threshold_tokens.is_some_and(|value| value == 0 || value > MAX_SAFE_INT)
+        || cost_micros.is_some_and(|value| value > MAX_SAFE_INT)
     {
-        if *used_tokens > 9_007_199_254_740_991
-            || *window_tokens > 9_007_199_254_740_991
-            || compaction_threshold_tokens
-                .is_some_and(|value| value == 0 || value > 9_007_199_254_740_991)
-            || cost_micros.is_some_and(|value| value > 9_007_199_254_740_991)
-        {
-            return Err(invalid("invalid context counters"));
-        }
-    }
-    if let AgentRuntimeEvent::Usage { usage, .. } = event {
-        if usage
-            .compaction_threshold_tokens
-            .is_some_and(|value| value == 0 || value > 9_007_199_254_740_991)
-        {
-            return Err(invalid("invalid context counters"));
-        }
+        return Err(invalid("invalid context counters"));
     }
     Ok(())
+}
+
+pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> {
+    match event {
+        AgentRuntimeEvent::Context {
+            used_tokens,
+            window_tokens,
+            compaction_threshold_tokens,
+            cost_micros,
+            ..
+        } => validate_context_counters(
+            Some(*used_tokens),
+            Some(*window_tokens),
+            *compaction_threshold_tokens,
+            *cost_micros,
+        ),
+        AgentRuntimeEvent::Usage { usage, .. } => validate_context_counters(
+            usage.used_tokens,
+            usage.window_tokens,
+            usage.compaction_threshold_tokens,
+            usage.cost_micros,
+        ),
+        _ => Ok(()),
+    }
 }

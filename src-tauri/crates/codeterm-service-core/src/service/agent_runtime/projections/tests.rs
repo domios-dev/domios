@@ -660,3 +660,60 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
     assert_eq!(reset.cache_write_tokens, None);
     assert_eq!(reset.cost_micros, None);
 }
+
+#[test]
+fn compaction_threshold_carries_only_for_omitted_or_identical_positive_window() {
+    let base = TokenUsage {
+        response_id: Some("turn-1".into()),
+        cost_micros: None,
+        input_tokens: 100,
+        output_tokens: 10,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        used_tokens: Some(100),
+        window_tokens: Some(200_000),
+        compaction_threshold_tokens: Some(180_000),
+    };
+    let same_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: Some(200_000),
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    let omitted_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: None,
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    let unknown_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: Some(0),
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    let different_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: Some(128_000),
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    for combine in [max_token_usage, sum_token_usage] {
+        assert_eq!(
+            combine(&base, &same_window).compaction_threshold_tokens,
+            Some(180_000)
+        );
+        assert_eq!(
+            combine(&base, &omitted_window).compaction_threshold_tokens,
+            Some(180_000)
+        );
+        assert_eq!(
+            combine(&base, &unknown_window).compaction_threshold_tokens,
+            None
+        );
+        assert_eq!(
+            combine(&base, &different_window).compaction_threshold_tokens,
+            None
+        );
+    }
+}

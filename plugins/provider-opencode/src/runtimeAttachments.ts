@@ -38,12 +38,25 @@ export function selectedImageSupport(ctx:RuntimeContext, body:unknown, protocol:
   state.imageSupport={model:ctx.settings.model};
   const limits:Record<string,ModelLimit>=Object.create(null);
   if (protocol === "v2") {
+    const models=list(object(body).data);
     let count=0;
-    for (const raw of list(object(body).data)) {
+    if (selected) {
+      for (const raw of models) {
+        const model=object(raw);
+        if (model.providerID !== selected.providerID || model.id !== selected.modelID) continue;
+        const parsed=parseModelLimit(model.limit);
+        if (parsed) {limits[`${selected.providerID}/${selected.modelID}`]=parsed;count=1;}
+        break;
+      }
+    }
+    for (const raw of models) {
       if (count >= MAX_MODEL_LIMITS) break;
       const model=object(raw), providerID=text(model.providerID), id=text(model.id);
+      if (!providerID || !id) continue;
+      const key=`${providerID}/${id}`;
+      if (limits[key]) continue;
       const parsed=parseModelLimit(model.limit);
-      if (providerID && id && parsed) {limits[`${providerID}/${id}`]=parsed;count++;}
+      if (parsed) {limits[key]=parsed;count++;}
     }
   } else if (selected) {
     for (const provider of list(object(body).all).map(object).filter(entry=>entry.id === selected.providerID)) {

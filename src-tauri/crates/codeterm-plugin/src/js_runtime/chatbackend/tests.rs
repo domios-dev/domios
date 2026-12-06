@@ -579,6 +579,49 @@ fn session_info_missing_export_is_empty() {
 }
 
 #[test]
+fn session_info_context_round_trips_and_filters_invalid_context() {
+    let vm = vm_with(
+        r#"module.exports.default = {
+             sessionInfo(sid) {
+               if (sid === "valid") {
+                 return {
+                   model: "qwen-35b",
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 114688, cost_usd: null, source: "rotterdom" }
+                 };
+               }
+               if (sid === "bad-threshold") {
+                 return {
+                   model: "qwen-35b",
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 0, cost_usd: null, source: "rotterdom" }
+                 };
+               }
+               return {
+                 model: "qwen-35b",
+                 context: { used_tokens: 10000001, window_tokens: 131072, cost_usd: null, source: "rotterdom" }
+               };
+             }
+           }"#,
+    );
+    let b = JsChatBackend::new(vm, "rotterdom");
+    let valid = b.session_info("valid").unwrap();
+    assert_eq!(valid.model.as_deref(), Some("qwen-35b"));
+    let ctx = valid.context.expect("valid context must round-trip");
+    assert_eq!(ctx.used_tokens, 12_000);
+    assert_eq!(ctx.window_tokens, 131_072);
+    assert_eq!(ctx.compaction_threshold_tokens, Some(114_688));
+    assert_eq!(ctx.source, "rotterdom");
+
+    for invalid_sid in ["bad-threshold", "bad-used"] {
+        let info = b.session_info(invalid_sid).unwrap();
+        assert_eq!(info.model.as_deref(), Some("qwen-35b"));
+        assert!(
+            info.context.is_none(),
+            "invalid context for {invalid_sid} must be filtered out"
+        );
+    }
+}
+
+#[test]
 fn set_model_missing_export_errors() {
     // A backend that cannot switch surfaces an error (command reports "unsupported").
     let vm = vm_with(r#"module.exports.default = { poll() { return []; } }"#);

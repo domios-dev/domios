@@ -873,5 +873,22 @@ check("context occupancy and compaction threshold come from model limits, drop o
   assert.equal(uu.usage.used_tokens,5_000);
   assert.equal(uu.usage.window_tokens,0);
   assert.equal(uu.usage.compaction_threshold_tokens,undefined);
+
+  // Selected model beyond the 512-entry cache cap must still retain its limit
+  const overflowCtx={...copy(fixture.context),tabId:"v2-context-limits-overflow",settings:{model:"local/selected-late"}};
+  let overflowPlan=runtimePlan(overflowCtx,initOp);
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.health));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.providers));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.integrations));
+  const manyModels=Array.from({length:520},(_,i)=>({id:`filler-${i}`,providerID:"local",capabilities:{input:["text"]},limit:{context:64_000,output:8_000}}));
+  manyModels.push({id:"selected-late",providerID:"local",capabilities:{input:["text"]},limit:{context:200_000,output:32_000}});
+  assert.equal(response(overflowCtx,initOp,overflowPlan,{data:manyModels}).kind,"complete");
+  assert.equal(Object.keys(binding(overflowCtx).modelLimits ?? {}).length,512);
+  const lateStep=runtimeReduce(overflowCtx,null,[step("late1","mlate",{input:2_000,output:100,reasoning:0,cache:{read:8_000,write:0}})]);
+  const lateUsage=lateStep.events.find(e=>e.kind === "usage");
+  assert.ok(lateUsage?.kind === "usage");
+  assert.equal(lateUsage.usage.used_tokens,10_000);
+  assert.equal(lateUsage.usage.window_tokens,200_000);
+  assert.equal(lateUsage.usage.compaction_threshold_tokens,180_000);
 });
 console.log(`${count} OpenCode v2 runtime cases passed`);

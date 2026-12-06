@@ -139,8 +139,8 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
 
   if (used != null) {
     const window = rawWindow != null && rawWindow > 0 ? rawWindow : null;
-    const compactionThreshold = rawThreshold != null
-      ? (window != null ? Math.min(rawThreshold, window) : rawThreshold)
+    const compactionThreshold = window != null && rawThreshold != null
+      ? Math.min(rawThreshold, window)
       : null;
     const limit = compactionThreshold ?? window;
     if (limit != null && limit > 0) {
@@ -150,7 +150,7 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       const remainingPercent = Math.max(0, Math.min(100, (remaining / limit) * 100));
       const chipText = `${formatCompactTokens(remaining)} left`;
       const label = limitKind === "compaction" ? "Until compaction" : "Context window";
-      const effectiveWindow = window ?? limit;
+      const effectiveWindow = window!;
       const detailNote = limitKind === "compaction" && effectiveWindow > limit
         ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used (${formatCompactTokens(effectiveWindow)} window)`
         : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used`;
