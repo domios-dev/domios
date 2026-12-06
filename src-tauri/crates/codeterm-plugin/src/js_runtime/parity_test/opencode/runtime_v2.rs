@@ -9,192 +9,6 @@ fn fixture() -> Value {
     .unwrap()
 }
 
-fn native_input_frame(fixture: &Value, event: &str, seq: u64, data: Value) -> RuntimeFrame {
-    let mut frame = fixture["frames"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|frame| frame["params"]["type"] == event)
-        .unwrap()
-        .clone();
-    frame["params"]["id"] = json!(format!("native-{seq}-{event}"));
-    frame["params"]["durable"] = json!({"aggregateID":"ses_owned","seq":seq,"version":1});
-    frame["params"]["data"] = data;
-    serde_json::from_value(frame).unwrap()
-}
-
-#[tokio::test]
-async fn opencode_v2_native_input_promotion_and_successor_identity_match_quickjs() {
-    for successor in [false, true] {
-        let fixture = fixture();
-        let provider = super::opencode();
-        let mut context: RuntimeContext =
-            serde_json::from_value(fixture["context"].clone()).unwrap();
-        initialize(&provider, &context, &fixture).await;
-        let resume = RuntimeOperation::ResumeThread {
-            thread_id: "ses_owned".into(),
-            instructions: "opaque".into(),
-            settings: context.settings.clone(),
-        };
-        let mut plan = provider.runtime_plan(&context, &resume).await.unwrap();
-        for body in [fixture["session"].clone(), Value::Null, Value::Null] {
-            if let RuntimeStep::Continue { plan: next, .. } =
-                response(&provider, &context, &resume, &plan.state, body).await
-            {
-                plan = next;
-            }
-        }
-        context.active_turn_id = Some("running".into());
-        let started = native_input_frame(
-            &fixture,
-            "session.execution.started",
-            2,
-            json!({"sessionID":"ses_owned"}),
-        );
-        let mut state = provider
-            .runtime_reduce(&context, &Value::Null, &[started])
-            .await
-            .unwrap()
-            .state;
-        context.claimed_sends.clear();
-        let mut enqueued = Vec::new();
-        let mut delivered = Vec::new();
-        let mut witnesses = Vec::new();
-        for index in 0..2u64 {
-            let send = format!("steer-{index}");
-            let input = TurnInput {
-                text: format!("opaque-{index}"),
-                attachments: Vec::new(),
-            };
-            context.claimed_sends.push(ClaimedSend {
-                send_id: send.clone(),
-                thread_id: "ses_owned".into(),
-                input: input.clone(),
-            });
-            let op = RuntimeOperation::SubmitTurn {
-                thread_id: "ses_owned".into(),
-                active_turn_id: Some("running".into()),
-                send_id: send.clone(),
-                input: input.clone(),
-                settings: context.settings.clone(),
-            };
-            let plan = provider.runtime_plan(&context, &op).await.unwrap();
-            let RuntimeAction::Request { call } = &plan.action else {
-                panic!("native inbox request required");
-            };
-            assert_eq!(call.params["body"]["delivery"], "steer");
-            assert_eq!(
-                call.target.as_ref().unwrap().turn_id.as_deref(),
-                Some("running")
-            );
-            let id = call.params["body"]["id"].as_str().unwrap();
-            let receipt = response(&provider, &context, &op, &plan.state, json!({"data":{"id":id,"sessionID":"ses_owned","type":"user","delivery":"steer","payload":{"text":input.text}}})).await;
-            assert!(matches!(
-                receipt,
-                RuntimeStep::Complete { events: None, .. }
-            ));
-            enqueued.push(native_input_frame(&fixture, "session.inbox.enqueued", 4+index, json!({"sessionID":"ses_owned","inboxID":id,"item":{"type":"user","delivery":"steer","payload":{"text":input.text}}})));
-            delivered.push(native_input_frame(
-                &fixture,
-                "session.inbox.delivered",
-                10 + index,
-                json!({"sessionID":"ses_owned","inboxID":id}),
-            ));
-            witnesses.push(RuntimeTurnRequestWitness {
-                send_id: send,
-                turn_id: "running".into(),
-                after_sequence: Some(100),
-                written: !successor,
-                handed_off: successor,
-            });
-        }
-        context.stream_window = Some(RuntimeStreamWindow {
-            frame_sequences: vec![201, 202],
-            turn_requests: witnesses,
-        });
-        enqueued.insert(
-            0,
-            native_input_frame(
-                &fixture,
-                "session.instructions.updated",
-                3,
-                json!({"sessionID":"ses_owned"}),
-            ),
-        );
-        context.stream_window.as_mut().unwrap().frame_sequences = vec![200, 201, 202];
-        let admitted = provider
-            .runtime_reduce(&context, &state, &enqueued)
-            .await
-            .unwrap();
-        assert!(admitted
-            .events
-            .iter()
-            .all(|event| !matches!(event, AgentRuntimeEvent::SendEvidence { .. })));
-        state = admitted.state;
-        let actual = if successor {
-            let transitions = vec![
-                native_input_frame(
-                    &fixture,
-                    "session.execution.succeeded",
-                    6,
-                    json!({"sessionID":"ses_owned"}),
-                ),
-                native_input_frame(
-                    &fixture,
-                    "session.execution.started",
-                    7,
-                    json!({"sessionID":"ses_owned"}),
-                ),
-            ];
-            let next = provider
-                .runtime_reduce(&context, &state, &transitions)
-                .await
-                .unwrap();
-            validate_runtime_reduction(&context, &next).unwrap();
-            state = next.state;
-            "ses_owned:execution:native-7-session.execution.started"
-        } else {
-            "running"
-        };
-        let mut coverage: Vec<_> = (if successor { 8 } else { 6 }..10)
-            .map(|seq| {
-                native_input_frame(
-                    &fixture,
-                    "session.instructions.updated",
-                    seq,
-                    json!({"sessionID":"ses_owned"}),
-                )
-            })
-            .collect();
-        coverage.extend(delivered.clone());
-        context.stream_window.as_mut().unwrap().frame_sequences = (0..coverage.len())
-            .map(|index| 210 + index as u64)
-            .collect();
-        let promoted = provider
-            .runtime_reduce(&context, &state, &coverage)
-            .await
-            .unwrap();
-        validate_runtime_reduction(&context, &promoted).unwrap();
-        let evidence: Vec<_> = promoted
-            .events
-            .iter()
-            .filter_map(|event| match event {
-                AgentRuntimeEvent::SendEvidence {
-                    send_id, turn_id, ..
-                } => Some((send_id.as_str(), turn_id.as_str())),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(evidence, vec![("steer-0", actual), ("steer-1", actual)]);
-        assert!(provider
-            .runtime_reduce(&context, &promoted.state, &delivered)
-            .await
-            .unwrap()
-            .events
-            .is_empty());
-    }
-}
-
 async fn response(
     provider: &dyn AgentProvider,
     context: &RuntimeContext,
@@ -223,7 +37,7 @@ async fn response(
 async fn initialize(provider: &dyn AgentProvider, context: &RuntimeContext, fixture: &Value) {
     let operation = RuntimeOperation::Initialize;
     let mut plan = provider.runtime_plan(context, &operation).await.unwrap();
-    for field in ["health", "providers", "integrations", "models"] {
+    for field in ["health", "providers", "integrations"] {
         let step = response(
             provider,
             context,
@@ -235,12 +49,9 @@ async fn initialize(provider: &dyn AgentProvider, context: &RuntimeContext, fixt
         match step {
             RuntimeStep::Continue { plan: next, .. } => plan = next,
             RuntimeStep::Complete {
-                result: RuntimeResult::Initialized { mid_turn_input, .. },
+                result: RuntimeResult::Initialized { .. },
                 ..
-            } => {
-                assert_eq!(field, "models");
-                assert!(mid_turn_input);
-            }
+            } => assert_eq!(field, "integrations"),
             _ => panic!("initialization must verify the selected protocol and catalogue"),
         }
     }
@@ -286,18 +97,9 @@ async fn history_and_active(
 
 #[tokio::test]
 async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
-    let mut fixture = fixture();
-    fixture["models"] =
-        json!({"data":[{"id":"fixture","providerID":"fixture","capabilities":{"input":["text"]}}]});
+    let fixture = fixture();
     let provider = super::opencode();
     let mut context: RuntimeContext = serde_json::from_value(fixture["context"].clone()).unwrap();
-    let legacy: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../plugins/provider-opencode/tests/fixtures/runtime-contract.json"
-    )))
-    .unwrap();
-    context.claimed_sends[0].input.attachments =
-        serde_json::from_value(json!([legacy["imageAttachment"]])).unwrap();
     initialize(&provider, &context, &fixture).await;
     let resume = RuntimeOperation::ResumeThread {
         thread_id: "ses_owned".into(),
@@ -330,7 +132,6 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
         panic!("request required")
     };
     assert_eq!(call.method, "v2.session.prompt");
-    assert_eq!(call.params["body"]["files"], json!([]));
     let message = call.params["body"]["id"].as_str().unwrap();
     let frames: Vec<RuntimeFrame> =
         serde_json::from_str(&fixture["frames"].to_string().replace("@message", message)).unwrap();
@@ -351,18 +152,6 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
     validate_runtime_reduction(&context, &reduction).unwrap();
     let events = serde_json::to_value(&reduction.events).unwrap();
     let events = events.as_array().unwrap();
-    let users: Vec<_> = events
-        .iter()
-        .filter(|event| event["kind"] == "chatItem" && event["item"]["type"] == "user")
-        .collect();
-    assert_eq!(users.len(), 1);
-    assert_eq!(
-        users[0]["item"]["attachments"][0]["id"],
-        legacy["imageAttachment"]["id"]
-    );
-    assert!(events.iter().any(|event| event["item"]["id"]
-        .as_str()
-        .is_some_and(|id| id.ends_with(":attachments"))));
     for (kind, count) in [("sendEvidence", 1), ("usage", 2), ("prompt", 2)] {
         assert_eq!(
             events.iter().filter(|event| event["kind"] == kind).count(),

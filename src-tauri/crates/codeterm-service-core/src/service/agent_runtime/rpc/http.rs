@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use tokio::task::JoinSet;
 
 mod requests;
-mod response_projection;
 mod sse;
 
 const RESPONSE_BODY_LIMIT: usize = 16 * 1024 * 1024;
@@ -488,7 +487,7 @@ fn response_fields(
                 && fields.iter().all(|(name, members)| {
                     valid_name(name)
                         && members.len() <= 16
-                        && members.iter().all(|member| response_projection::valid_member(member))
+                        && members.iter().all(|member| valid_name(member))
                 })
         })
         .ok_or_else(|| RuntimeFailure::PrewriteRefused("HTTP response fields invalid".into()))?;
@@ -532,7 +531,7 @@ fn prepare_response(
                 if let Some(items) = value.as_array_mut() {
                     for item in items {
                         if let Some(item) = item.as_object_mut() {
-                            *item = response_projection::project(item, members);
+                            item.retain(|key, _| members.contains(key));
                         }
                     }
                 }

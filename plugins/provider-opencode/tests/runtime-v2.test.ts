@@ -30,9 +30,7 @@ function initialized(tab:string, model="fixture/fixture") {
   let plan=runtimePlan(ctx,op);
   plan=continued(response(ctx,op,plan,fixture.health));assert.equal(call(plan).method,"v2.provider.list");
   plan=continued(response(ctx,op,plan,fixture.providers));assert.equal(call(plan).method,"v2.integration.list");
-  plan=continued(response(ctx,op,plan,fixture.integrations));assert.equal(call(plan).method,"v2.model.list");
-  const step=response(ctx,op,plan,{data:[]});assert.equal(step.kind,"complete");
-  if (step.kind === "complete" && step.result.kind === "initialized") assert.equal(step.result.midTurnInput,true);
+  const step=response(ctx,op,plan,fixture.integrations);assert.equal(step.kind,"complete");
   return ctx;
 }
 function loaded(tab:string) {
@@ -83,7 +81,7 @@ check("events before and during restarted initialization preserve the v2 mapper"
     const ctx={...copy(fixture.context),tabId:"v2-restarted-events",epoch,bindingNonce:`restart-${epoch}`,settings:{model:"opencode/selected"}};
     const initialize:Operation={kind:"initialize"};
     let plan=runtimePlan(ctx,initialize), raw:JsonValue=null;
-    for (const body of [fixture.health,fixture.providers,fixture.integrations,{data:[]}]) {
+    for (const body of [fixture.health,fixture.providers,fixture.integrations]) {
       const reduction=runtimeReduce(ctx,raw,fixture.frames.slice(0,1));
       if (body === fixture.health) assert.deepEqual(reduction,{state:null,events:[]});
       raw=reduction.state;
@@ -171,7 +169,6 @@ check("settles an owned quota error once with a balance notice and API error row
   const quota=copy(started), params=quota.params as Record<string,JsonValue>;
   params.id="quota-error";
   params.type="session.error";
-  params.durable={aggregateID:ctx.threadId!,seq:3,version:1};
   const error={type:"provider.quota",status:402,body:{error:{type:"insufficient_balance_error",message:"Insufficient Balance"}}};
   const working=runtimeReduce(ctx,null,[started]);
   params.data={sessionID:"foreign-session",error};
@@ -186,7 +183,6 @@ check("settles an owned quota error once with a balance notice and API error row
   ]);
   params.id="execution-failed-after-quota";
   params.type="session.execution.failed";
-  params.durable={aggregateID:ctx.threadId!,seq:4,version:1};
   assert.deepEqual(runtimeReduce(ctx,failed.state,[quota]).events,[]);
 });
 check("classifies expired OpenCode Console key on free Zen models in live events and reloaded history without affecting third-party providers",()=>{
@@ -204,7 +200,6 @@ check("classifies expired OpenCode Console key on free Zen models in live events
   };
   params.id="expired-key-event";
   params.type="session.execution.failed";
-  params.durable={aggregateID:ctx.threadId!,seq:3,version:1};
   params.data={sessionID:ctx.threadId!,error};
   const working=runtimeReduce(ctx,null,[started]);
   const failed=runtimeReduce(ctx,working.state,[failure]);
@@ -441,10 +436,10 @@ check("fresh default session accepts a second send after default effort confirma
   assert.deepEqual(secondCall.params,{path:{sessionID:ctx.threadId},body:{id:secondBody.id,text:second.input.text,files:[]}});
   for(const effort of [undefined,"","default",null]) assert.deepEqual(v2Model(copy({model:ctx.settings.model,effort}) as RuntimeSettings),{providerID:"deepseek",id:"deepseek-flash"});
   for(const settings of [{model:ctx.settings.model,effort:"high"},{model:"another/model",effort:"default"}]) {
-    assert.equal(runtimePlan(ctx,{...second,sendId:"changed-settings",settings}).action.kind,"refused");
+    assert.throws(()=>runtimePlan(ctx,{...second,sendId:"changed-settings",settings}),{code:"unsupported",message:"OpenCode model changes require restarting the same session"});
   }
   binding(ctx).settings={model:ctx.settings.model,effort:"high"};
-  assert.equal(runtimePlan(ctx,{...second,sendId:"clear-effort"}).action.kind,"refused");
+  assert.throws(()=>runtimePlan(ctx,{...second,sendId:"clear-effort"}),{code:"unsupported"});
 });
 check("durable receipts acknowledge input while late stream events prove delivery",()=>{
   const {ctx,op,plan,receipt,frames}=prepared("v2-receipt"), step=response(ctx,op,plan,receipt);
@@ -454,138 +449,6 @@ check("durable receipts acknowledge input while late stream events prove deliver
   assert.throws(()=>runtimePlan(ctx,op));
   const bad=prepared("v2-receipt-foreign");
   assert.equal(response(bad.ctx,bad.op,bad.plan,JSON.parse(JSON.stringify(bad.receipt).replaceAll("ses_owned","ses_foreign"))).kind,"refused");
-});
-function nativeFrame(ctx:RuntimeContext,type:string,seq:number,data:Record<string,JsonValue>={}):RuntimeFrame {
-  const source=copy(fixture.frames.find(frame=>(frame.params as Record<string,JsonValue>).type === type)
-    ?? fixture.frames.find(frame=>(frame.params as Record<string,JsonValue>).type === "session.execution.succeeded")!);
-  const params=source.params as Record<string,JsonValue>;
-  params.id=`native-${seq}-${type}`;params.type=type;
-  params.durable={aggregateID:ctx.threadId!,seq,version:1};
-  params.data={...(params.data as object),sessionID:ctx.threadId!,...data};
-  return source;
-}
-function nativeSteers(tab:string) {
-  const {ctx,id}=prepared(tab);
-  ctx.activeTurnId=id;
-  let state=runtimeReduce(ctx,null,[nativeFrame(ctx,"session.execution.started",2),nativeFrame(ctx,"session.instructions.updated",3),nativeFrame(ctx,"session.instructions.updated",4)]).state;
-  const steers=["first","second"].map((suffix,index)=>{
-    const op:Extract<Operation,{kind:"submitTurn"}>={kind:"submitTurn",threadId:ctx.threadId!,sendId:`steer-${suffix}`,activeTurnId:id,input:{text:`opaque ${suffix}`,attachments:[]},settings:ctx.settings};
-    ctx.claimedSends.push({sendId:op.sendId,threadId:op.threadId,input:op.input});
-    const plan=runtimePlan(ctx,op), body=(call(plan).params as {body:{id:string;delivery:string}}).body;
-    assert.equal(body.delivery,"steer");
-    assert.deepEqual(call(plan).target,{threadId:ctx.threadId,turnId:id});
-    ctx.streamWindow!.turnRequests!.push({sendId:op.sendId,turnId:id,afterSequence:100,written:true});
-    const enqueued=nativeFrame(ctx,"session.inbox.enqueued",5+index,{inboxID:body.id,item:{type:"user",delivery:"steer",payload:{text:op.input.text}}});
-    const delivered=nativeFrame(ctx,"session.inbox.delivered",8+index,{inboxID:body.id});
-    return {op,plan,id:body.id,enqueued,delivered};
-  });
-  const reduce=(frames:RuntimeFrame[])=>{
-    ctx.streamWindow!.frameSequences=frames.map((_,index)=>201+index);
-    const reduced=runtimeReduce(ctx,state,frames);state=reduced.state;return reduced.events;
-  };
-  return {ctx,id,steers,reduce};
-}
-check("native steers join a running execution once at promotion, in order, without a second prompt turn",()=>{
-  const {ctx,id,steers,reduce}=nativeSteers("v2-native-boundary");
-  for (const steer of steers) {
-    const receipt={data:{id:steer.id,sessionID:ctx.threadId,type:"user",delivery:"steer",payload:{text:steer.op.input.text}}};
-    const accepted=response(ctx,steer.op,steer.plan,receipt);
-    assert.equal(accepted.kind,"complete");
-    if (accepted.kind !== "complete") throw new Error("complete required");
-    assert.equal(accepted.events?.length,undefined);
-  }
-  assert.equal(reduce([nativeFrame(ctx,"session.instructions.updated",7),...steers.map(steer=>steer.enqueued)]).filter(event=>event.kind === "sendEvidence").length,0);
-  assert.equal(reduce([steers[1].delivered]).length,0,"a late earlier promotion retains arrival order");
-  const events=reduce([steers[0].delivered]);
-  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>[event.sendId,event.turnId]),steers.map(steer=>[steer.op.sendId,id]));
-  assert.deepEqual(events.filter(event=>event.kind === "chatItem").map(event=>event.item.content),["opaque first","opaque second"]);
-  assert.equal(events.some(event=>event.kind === "turnState" && event.state === "idle"),false);
-  assert.equal(reduce(steers.flatMap(steer=>[steer.enqueued,steer.delivered])).length,0);
-});
-check("native promotion after succession belongs to the new execution and stale terminal events cannot stop it",()=>{
-  const {ctx,id,steers,reduce}=nativeSteers("v2-native-successor");
-  const ended=nativeFrame(ctx,"session.execution.succeeded",7);
-  assert.deepEqual(reduce([ended]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[id,"idle"]]);
-  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
-  assert.deepEqual(reduce([started]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"working"]]);
-  const delivered=steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}));
-  assert.equal(reduce(delivered).filter(event=>event.kind === "sendEvidence").length,0,"promotion alone has no payload identity");
-  const events=reduce([nativeFrame(ctx,"session.instructions.updated",9),...steers.map(steer=>steer.enqueued)]);
-  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
-  const stale=nativeFrame(ctx,"session.execution.failed",6);
-  assert.deepEqual(reduce([stale]).filter(event=>event.kind === "turnState"),[]);
-  const ambiguous=nativeFrame(ctx,"session.execution.failed",11);
-  delete (ambiguous.params as Record<string,JsonValue>).durable;
-  assert.deepEqual(reduce([ambiguous]).filter(event=>event.kind === "turnState"),[]);
-  assert.deepEqual(reduce([nativeFrame(ctx,"session.execution.succeeded",12)]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"idle"]]);
-});
-check("native steers keep uncertain and foreign input unconfirmed and accept exact promotion without an HTTP receipt",()=>{
-  for (const mode of ["foreign","unwritten","prewrite","lost-response","rebind","ambiguous-execution","late-promotion","wrong-delivery","compacting-execution","evicted-terminal"]) {
-    const {ctx,steers,reduce}=nativeSteers(`v2-native-${mode}`);
-    if (mode === "unwritten") for (const witness of ctx.streamWindow!.turnRequests!) witness.written=false;
-    if (mode === "prewrite") for (const witness of ctx.streamWindow!.turnRequests!) witness.afterSequence=999;
-    if (mode === "lost-response") for (const witness of ctx.streamWindow!.turnRequests!) {witness.written=false;witness.handedOff=true;}
-    const frames=[nativeFrame(ctx,"session.instructions.updated",7),...steers.flatMap(steer=>[steer.enqueued,steer.delivered])];
-    if (mode === "compacting-execution") {
-      const compact=nativeFrame(ctx,"session.compaction.started",4);
-      delete (compact.params as Record<string,JsonValue>).durable;
-      reduce([compact]);
-      frames[0]=nativeFrame(ctx,"session.execution.started",7);
-    }
-    if (mode === "evicted-terminal") {
-      reduce([nativeFrame(ctx,"session.execution.succeeded",7),...Array.from({length:33},(_,index)=>nativeFrame(ctx,"session.execution.succeeded",10+index))]);
-      frames.shift();
-    }
-    if (mode === "foreign") for (const frame of frames) (frame.params as {data:Record<string,JsonValue>}).data.sessionID="foreign";
-    if (mode === "rebind") ctx.epoch++;
-    if (mode === "wrong-delivery") for (const steer of steers) ((steer.enqueued.params as Record<string,JsonValue>).data as {item:Record<string,JsonValue>}).item.delivery="queue";
-    if (mode === "ambiguous-execution") reduce([nativeFrame(ctx,"session.execution.succeeded",7)]);
-    if (mode === "late-promotion") reduce([nativeFrame(ctx,"session.execution.succeeded",10)]);
-    assert.equal(reduce(frames).filter(event=>event.kind === "sendEvidence").length,["lost-response","late-promotion"].includes(mode) ? 2 : 0,mode);
-  }
-});
-check("a successor start preceding the old terminal on the transport cannot attribute promotion to the old run",()=>{
-  const {ctx,steers,reduce}=nativeSteers("v2-native-early-successor");
-  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
-  assert.deepEqual(reduce([started]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"working"]]);
-  assert.deepEqual(reduce([nativeFrame(ctx,"session.execution.succeeded",7)]).filter(event=>event.kind === "turnState"),[]);
-  const events=reduce([nativeFrame(ctx,"session.instructions.updated",9),...steers.map(steer=>steer.enqueued),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))]);
-  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
-});
-check("late lower native successor sequences cannot retrospectively change an accepted delivery",()=>{
-  const {ctx,steers,reduce}=nativeSteers("v2-native-late-start");
-  const early=[...steers.map(steer=>steer.enqueued),nativeFrame(ctx,"session.instructions.updated",7),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))];
-  assert.equal(reduce(early).filter(event=>event.kind === "sendEvidence").length,0,"missing ingress sequences retain uncertainty");
-  reduce([nativeFrame(ctx,"session.execution.succeeded",12)]);
-  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
-  const events=reduce([started,nativeFrame(ctx,"session.instructions.updated",9)]);
-  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
-  assert.deepEqual(events.filter(event=>event.kind === "turnState"),[],"late start must not reopen foreground");
-});
-check("retired uncertain claims cannot indefinitely block later exact promotions",()=>{
-  for (const retired of [false,true]) {
-    const {ctx,steers,reduce}=nativeSteers(`v2-native-retired-${retired}`);
-    const frames=[nativeFrame(ctx,"session.instructions.updated",5),steers[1].enqueued,nativeFrame(ctx,"session.instructions.updated",7),nativeFrame(ctx,"session.instructions.updated",8),steers[1].delivered];
-    assert.equal(reduce(frames).filter(event=>event.kind === "sendEvidence").length,0,"eligible earlier claim retains ordering");
-    if (retired) {
-      ctx.claimedSends=ctx.claimedSends.filter(claim=>claim.sendId !== steers[0].op.sendId);
-      ctx.streamWindow!.turnRequests=ctx.streamWindow!.turnRequests!.filter(witness=>witness.sendId !== steers[0].op.sendId);
-    }
-    const events=retired ? reduce([]) : reduce([nativeFrame(ctx,"session.execution.succeeded",10)]);
-    assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.sendId),[steers[1].op.sendId]);
-  }
-});
-check("uncertain steers do not choose the foreground identity of a later primary prompt",()=>{
-  const {ctx,reduce}=nativeSteers("v2-native-next-primary");
-  reduce([nativeFrame(ctx,"session.execution.succeeded",7)]);
-  delete ctx.activeTurnId;
-  const op:Extract<Operation,{kind:"submitTurn"}>={kind:"submitTurn",threadId:ctx.threadId!,sendId:"next-primary",input:{text:"opaque next",attachments:[]},settings:ctx.settings};
-  ctx.claimedSends.push({sendId:op.sendId,threadId:op.threadId,input:op.input});
-  const plan=runtimePlan(ctx,op), id=(call(plan).params as {body:{id:string}}).body.id;
-  ctx.streamWindow!.turnRequests=ctx.streamWindow!.turnRequests!.filter(witness=>witness.sendId.startsWith("steer-"));
-  ctx.streamWindow!.turnRequests.push({sendId:op.sendId,turnId:id,afterSequence:100,written:true});
-  const events=reduce([nativeFrame(ctx,"session.execution.started",8),nativeFrame(ctx,"session.execution.succeeded",12)]);
-  assert.deepEqual(events.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[id,"working"],[id,"idle"]]);
 });
 check("foreign, prewrite, stale launch and unwritten streams cannot prove delivery",()=>{
   for (const kind of ["foreign","prewrite","unwritten","wrong-directory"]) {
@@ -662,8 +525,7 @@ check("five routed turns keep their stream identities and chronological order in
   const initialize:Operation={kind:"initialize"};
   let plan=runtimePlan(restarted,initialize);
   for (const body of [fixture.health,fixture.providers]) plan=continued(response(restarted,initialize,plan,body));
-  plan=continued(response(restarted,initialize,plan,fixture.integrations));
-  assert.equal(response(restarted,initialize,plan,{data:[]}).kind,"complete");
+  assert.equal(response(restarted,initialize,plan,fixture.integrations).kind,"complete");
   const resume:Operation={kind:"resumeThread",threadId,instructions:"opaque restart",settings:ctx.settings};
   plan=runtimePlan(restarted,resume);
   for (const body of [fixture.session,null]) plan=continued(response(restarted,resume,plan,body));
@@ -686,7 +548,7 @@ check("opaque history cursors and idle interrupt acknowledgements stay honest",(
   const stop:Operation={kind:"interrupt",threadId:ctx.threadId!,activeTurnId:"turn"};
   assert.deepEqual((response(ctx,stop,runtimePlan(ctx,stop),fixture.interrupt) as Extract<RuntimeStep,{kind:"complete"}>).events,
     [{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"interrupted"}]);
-  assert.equal(runtimePlan(ctx,{kind:"submitTurn",threadId:ctx.threadId!,sendId:"different-model",input:ctx.claimedSends[0].input,settings:{model:"another/model"}}).action.kind,"refused");
+  assert.throws(()=>runtimePlan(ctx,{kind:"submitTurn",threadId:ctx.threadId!,sendId:"different-model",input:ctx.claimedSends[0].input,settings:{model:"another/model"}}));
 });
 check("an aborted shell settles after an epoch change, even if execution ends off stream",()=>{
   const capture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/opencode-v2-abort.json",import.meta.url),"utf8"));

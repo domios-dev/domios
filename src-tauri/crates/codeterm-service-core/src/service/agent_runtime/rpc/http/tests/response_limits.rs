@@ -1,32 +1,5 @@
 use super::*;
 
-#[test]
-fn catalogue_projection_retains_only_the_exact_model_capability() {
-    let catalogue = json!({"all":[{"id":"owned","models":{
-        "vendor/model~one":{"capabilities":{"input":{"image":false,"text":true}},"description":"x".repeat(MAX_RUNTIME_VALUE_BYTES)},
-        "other":{"capabilities":{"input":{"image":true}}}
-    }}]});
-    let params = json!({"responseFields":{"all":["id","/models/vendor~1model~0one/capabilities/input/image"]}});
-    let fields = response_fields(&reqwest::Method::GET, &params)
-        .unwrap()
-        .unwrap();
-    let reply = prepare_response(
-        &serde_json::to_vec(&catalogue).unwrap(),
-        Default::default(),
-        Some(&fields),
-        "private",
-    )
-    .unwrap();
-    let RpcReply::Success { value } = reply else {
-        panic!("bounded model projection required")
-    };
-    assert_eq!(value["body"], json!({"all":[{"id":"owned","models":{"vendor/model~one":{"capabilities":{"input":{"image":false}}}}}]}));
-    for member in ["/models/bad~2escape", "/a/b/c/d/e/f/g/h/i", ""] {
-        assert!(response_fields(&reqwest::Method::GET, &json!({"responseFields":{"all":[member]}})).is_err());
-    }
-    assert!(response_fields(&reqwest::Method::POST, &params).is_err());
-}
-
 async fn serve_replies(listener: &tokio::net::TcpListener) {
     let catalogue = json!({
         "all":[{

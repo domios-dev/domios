@@ -584,17 +584,11 @@ impl ServiceContext {
             return Err("tab_busy_refused: chat backend binding changed".into());
         }
         let provider = &bound.provider;
-        match bound.preflight(session_id) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err("tab_busy_refused: chat_backend_turn_active: agent is running; message was not sent".into());
-            }
-            Err(error) => {
-                self.chatbackend_liveness_failure(plugin_id, session_id, bound, &error);
-                return Err(format!(
-                    "tab_busy_refused: chat_backend_unavailable: {error}"
-                ));
-            }
+        if let Err(error) = bound.preflight(session_id) {
+            self.chatbackend_liveness_failure(plugin_id, session_id, bound, &error);
+            return Err(format!(
+                "tab_busy_refused: chat_backend_unavailable: {error}"
+            ));
         }
         self.arm_chatbackend_turn_deadline(bound);
         if let Err(error) =

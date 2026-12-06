@@ -1,7 +1,7 @@
 import type {RuntimeAuthentication, RuntimeContext, RuntimeSettings, RuntimeLoginState} from "@codeterm/plugin-sdk";
 import {fail} from "./runtimeProtocol";
 
-export interface PromptClaim {sendId:string;messageId:string;turnId:string;attachmentIndexes:number[];joinedTurnId?:string}
+export interface PromptClaim {sendId:string;messageId:string;turnId:string}
 interface Binding {
   protocol?:"v1"|"v2";
   providers?:{id:string;integration:string}[];
@@ -9,7 +9,6 @@ interface Binding {
   epoch:number; nonce:string; sessionId?:string; instructions:string; settings:RuntimeSettings;
   counter:number; sends:PromptClaim[];
   methods:RuntimeAuthentication["methods"];
-  imageSupport?:{model?:string;image?:boolean};
 }
 const bindings = new Map<string,Binding>();
 export function binding(ctx:RuntimeContext):Binding {

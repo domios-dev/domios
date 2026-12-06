@@ -32,7 +32,7 @@ const steering=(tabId:string,instructions="")=>{
   assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized",sessionCapabilities:{compactCommand:"compact"}},"no advertisement declares no mid-turn input");
   runtimePlan(own,submit("first"));
   const plan=runtimePlan(running(own),submit("second",TURN));
-  assert.equal(plan.action.kind,"refused","an active-turn submit cannot fall back to a concurrent prompt without steering");
+  assert.equal(plan.action.kind === "request" && plan.action.call.method,"session/prompt","an agent that did not advertise steering is never steered");
   console.log("✓ steering stays off unless the agent advertised it");
 }
 
@@ -75,18 +75,8 @@ const steering=(tabId:string,instructions="")=>{
   assert.equal(idle.action.kind === "request" && idle.action.call.method,"session/prompt","with no prompt in flight there is nothing to steer");
   const {own:quiet}=opened("host-turn-without-prompt",{steering:{supported:true}});
   const plan=runtimePlan(running(quiet),submit("first",TURN));
-  assert.equal(plan.action.kind,"refused","a stale host turn cannot start a concurrent prompt");
+  assert.equal(plan.action.kind === "request" && plan.action.call.method,"session/prompt","a turn with no prompt of ours cannot be steered");
   console.log("✓ steering requires this runtime's own prompt in flight");
-}
-
-{
-  const {own,context}=steering("finished-before-planning");
-  runtimeResponse(context,submit("first"),{method:"session/prompt",prompt:1},{kind:"success",value:{stopReason:"end_turn"}});
-  assert.equal(runtimePlan(context,submit("late",TURN)).action.kind,"refused","a settled prompt never becomes a new prompt through a stale steer");
-  assert.equal(runtimePlan(own,submit("next")).action.kind,"request","a fresh idle submit remains available");
-  const active=steering("foreign-running-prompt");
-  assert.equal(runtimePlan(active.context,submit("foreign",`${SESSION}:turn:2`)).action.kind,"refused","steering cannot target a different prompt ordinal");
-  console.log("✓ completion and foreign-turn races refuse before writing a prompt");
 }
 
 {

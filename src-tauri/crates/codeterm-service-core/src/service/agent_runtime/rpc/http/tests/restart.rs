@@ -107,14 +107,8 @@ async fn http_restart_events_preserve_selected_mapper_and_admit_same_session_mod
                     fixture["health"].clone(),
                     fixture["providers"].clone(),
                     fixture["integrations"].clone(),
-                    fixture["models"].clone(),
                 ],
-                vec![
-                    "health",
-                    "v2.provider.list",
-                    "v2.integration.list",
-                    "v2.model.list",
-                ],
+                vec!["health", "v2.provider.list", "v2.integration.list"],
             ),
             (
                 RuntimeOperation::ResumeThread {
@@ -207,7 +201,7 @@ async fn recorded_stream_reconciles_and_targeted_abort_reaches_idle() {
     let thread = context.thread_id.clone().unwrap();
     let initialize = RuntimeOperation::Initialize;
     let mut plan = provider.runtime_plan(&context, &initialize).await.unwrap();
-    for field in ["health", "providers", "integrations", "models"] {
+    for field in ["health", "providers", "integrations"] {
         let reply = RpcReply::Success {
             value: json!({"body":fixture[field],"headers":{}}),
         };
@@ -222,7 +216,7 @@ async fn recorded_stream_reconciles_and_targeted_abort_reaches_idle() {
                 result: RuntimeResult::Initialized { .. },
                 ..
             } => {
-                assert_eq!(field, "models");
+                assert_eq!(field, "integrations");
             }
             other => panic!("unexpected initialization: {other:?}"),
         }
