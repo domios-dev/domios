@@ -167,7 +167,6 @@ pub fn return_visit<'a>(
 ) -> Result<Option<&'a crate::multiplexer::types::ContextEpochArchive>, String> {
     let provider = context.provider;
     let requested_session = context.requested_session;
-    let mut seen_provider = false;
     let mut ids = std::collections::HashMap::new();
     for visit in archives.iter().filter_map(|archive| archive.visit.as_ref()) {
         *ids.entry(visit.id.as_str()).or_insert(0usize) += 1;
@@ -177,26 +176,33 @@ pub fn return_visit<'a>(
         .rev()
         .filter(|archive| archive.provider == provider)
     {
-        seen_provider = true;
         if requested_session.is_some_and(|session| session != archive.session_id.as_str()) {
             continue;
         }
         let Some(visit) = &archive.visit else {
-            return Err(
-                "provider_switch_resume_unverified: prior session lacks visit provenance".into(),
-            );
+            if requested_session.is_some() {
+                return Err(
+                    "provider_switch_resume_unverified: prior session lacks visit provenance"
+                        .into(),
+                );
+            }
+            continue;
         };
         if !matches_return(archive, visit, context) {
             continue;
         }
         if !complete_visit(archive, visit) || ids.get(visit.id.as_str()) != Some(&1) {
-            return Err(
-                "provider_switch_resume_unverified: visit identity is missing or ambiguous".into(),
-            );
+            if requested_session.is_some() {
+                return Err(
+                    "provider_switch_resume_unverified: visit identity is missing or ambiguous"
+                        .into(),
+                );
+            }
+            continue;
         }
         return Ok(Some(archive));
     }
-    if seen_provider || requested_session.is_some() {
+    if requested_session.is_some() {
         return Err("provider_switch_resume_unavailable: no prior session matches this tab and launch context".into());
     }
     Ok(None)
@@ -221,9 +227,7 @@ pub fn return_visits<'a>(
             continue;
         }
         if !complete_visit(archive, visit) || ids.get(visit.id.as_str()) != Some(&1) {
-            return Err(
-                "provider_switch_resume_unverified: visit identity is missing or ambiguous".into(),
-            );
+            continue;
         }
         if sessions.insert(archive.session_id.as_str()) {
             result.push(archive);

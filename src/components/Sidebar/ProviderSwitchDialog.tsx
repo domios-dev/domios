@@ -106,7 +106,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
     </label>}
     {sessionsLoading && <p role="status">Checking prior sessions…</p>}
     {!profileSupported && <p role="alert">Select this profile on the owning machine to switch this tab.</p>}
-    {sessionsError && <p role="alert">Could not check prior sessions: {sessionsError}</p>}
+    {sessionsError && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Could not check prior sessions; switching will start a fresh session.</p>}
     {failure && <SwitchFailure error={failure} id={errorId} providerName={provider?.display_name ?? submittedTarget?.provider.display_name} operation={error || statusView?.kind === "failed" ? "switching providers" : "starting the installer"} />}
     {statusView?.kind === "busy" && <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-[var(--ct-muted-fg)]">
       <span aria-hidden="true"><BusySpinner icon={LoaderCircle} size={16} /></span>
@@ -120,10 +120,10 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
     <div className="flex justify-end gap-2">
       <Button size="sm" onClick={closeDialog}>{closeLabel}</Button>
       {phase === "choosing" && !ready && <>
-        <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || Boolean(sessionsError) || retryAfterSeconds !== null}>Wait for idle</Button>
-        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || Boolean(sessionsError) || (activity.launching && ptyPrompt.phase !== "startup_timeout") || retryAfterSeconds !== null}>Stop and switch</Button>
+        <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null}>Wait for idle</Button>
+        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || (activity.launching && ptyPrompt.phase !== "startup_timeout") || retryAfterSeconds !== null}>Stop and switch</Button>
       </>}
-      {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || Boolean(sessionsError) || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : sameHarness ? "Switch model" : sessions.length ? "Resume session" : "Switch"}</Button>}
+      {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : sameHarness ? "Switch model" : sessions.length ? "Resume session" : "Switch"}</Button>}
     </div>
   </FormDialog>;
 }
