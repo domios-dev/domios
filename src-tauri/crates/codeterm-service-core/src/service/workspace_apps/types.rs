@@ -1,3 +1,7 @@
+pub use codeterm_types::workspace_app::{
+    AppCliSpec, AppEmbedHeightSpec, AppEmbedSpec, CoreAppAudience,
+};
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -9,41 +13,6 @@ pub const DEFAULT_OPEN_LINK_HANDLE: &str = "open";
 pub const DEFAULT_BACKEND_MOUNT: &str = "/api";
 pub const DEFAULT_BACKEND_STARTUP_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_BACKEND_STARTUP_TIMEOUT_MS: u64 = 30_000;
-pub const MIN_EMBED_HEIGHT_PX: u32 = 80;
-pub const MAX_EMBED_HEIGHT_PX: u32 = 640;
-pub const DEFAULT_EMBED_HEIGHT_PX: u32 = 260;
-pub const MIN_EMBED_THROTTLE_MS: u64 = 500;
-pub const MAX_EMBED_THROTTLE_MS: u64 = 5_000;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AppEmbedHeightSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<u32>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AppEmbedSpec {
-    pub id: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    pub route: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub params: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height: Option<AppEmbedHeightSpec>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub live: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub throttle_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub open_object: Option<String>,
-}
-
 fn default_entry() -> String {
     "index.html".to_string()
 }
@@ -98,13 +67,6 @@ fn default_manifest_revision() -> u64 {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AppCliSpec {
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub help: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppForkProvenance {
     pub slug: String,
     pub revision: u64,
@@ -120,14 +82,6 @@ pub struct AppForkProvenance {
 pub struct AppImportProvenance {
     pub file_hash: String,
     pub exported_by: String,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CoreAppAudience {
-    #[default]
-    Managers,
-    All,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +207,8 @@ pub struct SavedWorkspaceApp {
     pub bundled_by_plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled_by_plugin_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_version: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub core: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

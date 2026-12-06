@@ -278,6 +278,7 @@ pub mod team_catalog;
 pub mod team_channels;
 pub mod team_core;
 pub mod team_exchange;
+pub mod team_lifecycle_admission;
 pub mod team_manager_spawn;
 pub mod team_membership;
 pub mod team_roles;

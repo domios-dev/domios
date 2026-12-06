@@ -429,6 +429,17 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
                 body: Some(body),
             })
         }
+        AppAction::Source {
+            slug,
+            dir,
+            released,
+        } => Ok(AppRequest {
+            method: "POST",
+            path: "/api/apps/source".to_string(),
+            body: Some(
+                json!({ "slug": slug, "dir": dir.as_deref().map(|raw| resolve_dir_path(raw, cwd)), "released": released }),
+            ),
+        }),
         AppAction::Fork { slug, launch } => Ok(AppRequest {
             method: "POST",
             path: "/api/apps/fork".to_string(),

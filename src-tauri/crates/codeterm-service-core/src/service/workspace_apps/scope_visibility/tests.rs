@@ -15,6 +15,39 @@ use crate::service::workspace_apps::types::{
     UninstallWorkspaceAppRequest, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
+#[test]
+fn lifecycle_override_inventory_rejects_corruption_and_missing_root() {
+    let data = tempfile::tempdir().unwrap();
+    assert!(inventory_overrides(data.path()).is_err());
+    let root = store::global_saved_apps_root(data.path());
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(inventory_overrides(data.path()).unwrap().is_empty());
+    let team_scope = AppScope::Team {
+        team_id: "team_a".into(),
+    };
+    add_scope_for_slug(data.path(), "canvas", team_scope.clone()).unwrap();
+    assert!(inventory_overrides(data.path()).unwrap()["canvas"].contains(&team_scope));
+    std::fs::write(
+        root.join(SCOPE_VISIBILITY_FILE),
+        r#"{"version":1,"scopes":{"canvas":[{"kind":"team","team_id":""}]}}"#,
+    )
+    .unwrap();
+    assert!(inventory_overrides(data.path()).is_err());
+    std::fs::write(root.join(SCOPE_VISIBILITY_FILE), "not json").unwrap();
+    assert!(inventory_overrides(data.path()).is_err());
+    assert!(add_scope_for_slug(data.path(), "canvas", AppScope::General).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.join(SCOPE_VISIBILITY_FILE)).unwrap(),
+        "not json"
+    );
+    std::fs::write(
+        root.join(SCOPE_VISIBILITY_FILE),
+        r#"{"version":99,"scopes":{}}"#,
+    )
+    .unwrap();
+    assert!(inventory_overrides(data.path()).is_err());
+}
+
 static CANVAS_TEST_ENTRIES: &[DirEntry<'static>] = &[
     DirEntry::File(File::new(
         "canvas/domios-app.json",
@@ -86,6 +119,7 @@ fn sample_core_saved(installed_scopes: Vec<AppScope>) -> SavedWorkspaceApp {
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: true,
         audience: None,
         title: "Canvas".to_string(),

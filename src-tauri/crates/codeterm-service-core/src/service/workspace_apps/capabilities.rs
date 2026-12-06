@@ -368,7 +368,7 @@ fn read_skill_doc_for_app(
     svc: &ServiceContext,
     app: &SavedWorkspaceApp,
 ) -> Result<Option<String>, WorkspaceAppError> {
-    if app.core || matches!(app.source, WorkspaceAppSource::Core { .. }) {
+    if matches!(app.source, WorkspaceAppSource::Core { .. }) {
         return Ok(core_apps::skill_markdown(&app.slug).map(str::to_owned));
     }
     if let WorkspaceAppSource::Dir { path, .. } = &app.source {

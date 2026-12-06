@@ -24,6 +24,8 @@ pub mod root_move;
 pub mod runtime_install;
 pub mod scope;
 pub mod scope_visibility;
+mod source_override;
+pub use source_override::{AppSourceActor, AppSourceRequest};
 pub mod store;
 pub mod surface_apps;
 pub(crate) mod team_apps;

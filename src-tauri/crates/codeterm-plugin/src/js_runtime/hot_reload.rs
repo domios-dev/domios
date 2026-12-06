@@ -262,8 +262,12 @@ impl CapabilityRegistries {
             self.surfaces.register(id.clone(), Arc::new(renderable));
         }
         if !manifest.resolved_apps.is_empty() {
-            self.bundled_apps
-                .register(id.clone(), Arc::new(manifest.resolved_apps.clone()));
+            let mut apps = manifest.resolved_apps.clone();
+            for app in &mut apps {
+                app.official_channel =
+                    input_trust == crate::plugin_input::PluginInputTrust::Official;
+            }
+            self.bundled_apps.register(id.clone(), Arc::new(apps));
         }
         self.plugin_input.register(
             id.clone(),
@@ -677,6 +681,11 @@ impl HotReloadRegistry {
             None => log::warn!("[plugin-watcher] {} {stage}: {error}", path.display()),
         }
         let kept_previous = registered.is_some();
+        if let Some(id) = registered.as_deref() {
+            if self.caps.suspend_invalid_channel_apps(id) {
+                self.notify_bundled_apps_changed(id, false);
+            }
+        }
         let id = registered.unwrap_or_else(|| error_id_for(path));
         let at_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -828,11 +837,15 @@ impl HotReloadRegistry {
                 ));
             }
         }
-        let state = self.state.lock();
-        for id in ids {
-            if !state.contains_key(id) {
-                return Err(format!("Plugin {id} was installed on disk but failed live registration; inspect plugin diagnostics"));
+        let missing = {
+            let state = self.state.lock();
+            ids.iter().find(|id| !state.contains_key(*id)).cloned()
+        };
+        if let Some(id) = missing {
+            if self.caps.suspend_invalid_channel_apps(&id) {
+                self.notify_bundled_apps_changed(&id, false);
             }
+            return Err(format!("Plugin {id} was installed on disk but failed live registration; inspect plugin diagnostics"));
         }
         Ok(())
     }

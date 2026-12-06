@@ -1,3 +1,4 @@
+use super::reap_fence;
 use super::records::{
     DeskLayoutNode, DeskSnapshot, DeskTeam, DeskTeamLifecycle, DeskWorkspace, DeskWorkspaceApp,
     MAX_DESK_WORKSPACE_APPS,
@@ -133,6 +134,7 @@ pub(super) fn import(cx: &mut WriteCx<'_>, snapshot: DeskSnapshot) -> Result<(),
 }
 
 fn import_empty(cx: &mut WriteCx<'_>, snapshot: DeskSnapshot) -> Result<(), StorageError> {
+    reap_fence::reject_fenced_references(cx.conn, &snapshot)?;
     let existing: Option<i64> = cx
         .conn
         .query_row(
@@ -184,6 +186,7 @@ pub(super) fn additive_restore(
     cx: &mut WriteCx<'_>,
     snapshot: DeskSnapshot,
 ) -> Result<(), StorageError> {
+    reap_fence::reject_fenced_references(cx.conn, &snapshot)?;
     let initialized: bool = cx
         .conn
         .query_row(

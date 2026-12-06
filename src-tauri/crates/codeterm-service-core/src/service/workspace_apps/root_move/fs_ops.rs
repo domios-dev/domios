@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use super::{kept, AppsRootMoveError};
 use crate::service::workspace_apps::paths::{
-    clean_display_path, is_strictly_inside, paths_equal, AppsPaths, RUNTIME_DIR_NAME,
-    SAVED_APPS_DIR_NAME,
+    clean_display_path, is_strictly_inside, paths_equal, AppsPaths, APPS_DATA_DIR_NAME,
+    RUNTIME_DIR_NAME, SAVED_APPS_DIR_NAME, WORKSPACES_DIR_NAME,
 };
 use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::types::{SavedWorkspaceApp, WorkspaceAppSource};
@@ -173,6 +173,7 @@ fn is_transient_staging_dir(rel_root: &str, name: &str) -> bool {
         && (name.starts_with(".tmp-save-")
             || name.starts_with(".tmp-old-")
             || name.starts_with(".tmp-domapp-")
+            || name.starts_with(".tmp-fork-")
             || name.starts_with(".tmp-team-app-"))
 }
 
@@ -210,18 +211,23 @@ fn collect_tree_entries(
         let meta = fs::symlink_metadata(&src_path)
             .map_err(|e| AppsRootMoveError::Io(format!("inspect '{}': {e}", src_path.display())))?;
         if meta.file_type().is_symlink() {
-            let Ok(resolved) = src_path.canonicalize() else {
-                continue;
-            };
+            let resolved = src_path.canonicalize().map_err(|error| {
+                AppsRootMoveError::Io(format!("resolve '{}': {error}", src_path.display()))
+            })?;
             if !resolved.starts_with(canonical_root) {
-                continue;
+                return Err(AppsRootMoveError::VerificationFailed(format!(
+                    "Linked app path escapes source root: '{}'",
+                    src_path.display()
+                )));
             }
-            let Ok(target_meta) = fs::metadata(&resolved) else {
-                continue;
-            };
-            // Skip directory symlinks to prevent traversal loops during move.
+            let target_meta = fs::metadata(&resolved).map_err(|error| {
+                AppsRootMoveError::Io(format!("inspect '{}': {error}", resolved.display()))
+            })?;
             if !target_meta.is_file() {
-                continue;
+                return Err(AppsRootMoveError::VerificationFailed(format!(
+                    "Linked app path is not a regular file: '{}'",
+                    src_path.display()
+                )));
             }
             *total_bytes = total_bytes.saturating_add(target_meta.len());
             files.push(PlannedCopyFile {
@@ -244,6 +250,11 @@ fn collect_tree_entries(
         } else if meta.is_file() {
             *total_bytes = total_bytes.saturating_add(meta.len());
             files.push(PlannedCopyFile { rel_path, src_path });
+        } else {
+            return Err(AppsRootMoveError::VerificationFailed(format!(
+                "Unsupported app path: '{}'",
+                src_path.display()
+            )));
         }
     }
     Ok(())
@@ -258,12 +269,44 @@ pub(super) fn collect_source_snapshot(
     let mut any_managed_exists = false;
     let paths = AppsPaths::at(old_root);
 
-    for (label, subdir) in paths.managed_subdirs() {
-        if !subdir.is_dir() {
-            continue;
+    let workspace_dirs = paths
+        .try_existing_workspace_apps_dirs()
+        .map_err(|error| AppsRootMoveError::Io(error.to_string()))?;
+    let mut managed = vec![
+        (SAVED_APPS_DIR_NAME.to_string(), paths.saved_apps_dir()),
+        (APPS_DATA_DIR_NAME.to_string(), paths.apps_data_root()),
+        (
+            format!("{RUNTIME_DIR_NAME}/{SAVED_APPS_DIR_NAME}"),
+            paths.ephemeral_apps_root(),
+        ),
+    ];
+    managed.extend(workspace_dirs.into_iter().map(|(id, dir)| {
+        (
+            format!("{WORKSPACES_DIR_NAME}/{id}/{SAVED_APPS_DIR_NAME}"),
+            dir,
+        )
+    }));
+    for (label, subdir) in managed {
+        match fs::symlink_metadata(&subdir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(AppsRootMoveError::Io(format!(
+                    "inspect '{}': {error}",
+                    subdir.display()
+                )))
+            }
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(AppsRootMoveError::VerificationFailed(format!(
+                    "App root is not a directory: '{}'",
+                    subdir.display()
+                )))
+            }
         }
         any_managed_exists = true;
-        let canonical_root = subdir.canonicalize().unwrap_or_else(|_| subdir.clone());
+        let canonical_root = subdir.canonicalize().map_err(|error| {
+            AppsRootMoveError::Io(format!("resolve '{}': {error}", subdir.display()))
+        })?;
         collect_tree_entries(
             &canonical_root,
             &label,

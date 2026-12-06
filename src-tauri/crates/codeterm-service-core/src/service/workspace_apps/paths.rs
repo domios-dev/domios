@@ -157,6 +157,91 @@ impl AppsPaths {
         dirs
     }
 
+    pub fn try_existing_workspace_apps_dirs(
+        &self,
+    ) -> Result<Vec<(String, PathBuf)>, WorkspaceAppError> {
+        let parent = std::fs::symlink_metadata(&self.root)
+            .map_err(|error| WorkspaceAppError::Internal(format!("inspect app root: {error}")))?;
+        if !parent.file_type().is_dir() {
+            return Err(WorkspaceAppError::Internal(
+                "App root is not a directory".into(),
+            ));
+        }
+        let root = self.workspaces_root();
+        let entries = match std::fs::read_dir(&root) {
+            Ok(entries) => {
+                let metadata = std::fs::symlink_metadata(&root).map_err(|error| {
+                    WorkspaceAppError::Internal(format!("inspect workspace apps: {error}"))
+                })?;
+                if !metadata.file_type().is_dir() {
+                    return Err(WorkspaceAppError::Internal(
+                        "Workspace root is not a directory".into(),
+                    ));
+                }
+                entries
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::symlink_metadata(&root) {
+                    Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(Vec::new());
+                    }
+                    _ => {
+                        return Err(WorkspaceAppError::Internal(format!(
+                            "inspect workspace apps: {error}"
+                        )))
+                    }
+                }
+            }
+            Err(error) => {
+                return Err(WorkspaceAppError::Internal(format!(
+                    "inspect workspace apps: {error}"
+                )))
+            }
+        };
+        let mut dirs = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                WorkspaceAppError::Internal(format!("read workspace entry: {error}"))
+            })?;
+            let kind = entry.file_type().map_err(|error| {
+                WorkspaceAppError::Internal(format!("inspect workspace entry: {error}"))
+            })?;
+            if kind.is_symlink() {
+                return Err(WorkspaceAppError::Internal(
+                    "Linked workspace entry is not authoritative".into(),
+                ));
+            }
+            if !kind.is_dir() {
+                if kind.is_file() {
+                    continue;
+                }
+                return Err(WorkspaceAppError::Internal(
+                    "Unsupported workspace entry".into(),
+                ));
+            }
+            let id = entry.file_name().into_string().map_err(|_| {
+                WorkspaceAppError::Internal("Workspace identity is not UTF-8".into())
+            })?;
+            let dir = entry.path().join(SAVED_APPS_DIR_NAME);
+            match std::fs::symlink_metadata(&dir) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(WorkspaceAppError::Internal(format!(
+                        "inspect workspace apps: {error}"
+                    )))
+                }
+                Ok(metadata) if metadata.file_type().is_dir() => dirs.push((id, dir)),
+                Ok(_) => {
+                    return Err(WorkspaceAppError::Internal(
+                        "Workspace apps root is not a directory".into(),
+                    ))
+                }
+            }
+        }
+        dirs.sort();
+        Ok(dirs)
+    }
+
     /// Every folder an apps-folder move owns, labelled by its root-relative path.
     pub fn managed_subdirs(&self) -> Vec<(String, PathBuf)> {
         let mut dirs = vec![

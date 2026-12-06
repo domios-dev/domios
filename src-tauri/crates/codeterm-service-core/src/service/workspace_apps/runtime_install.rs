@@ -82,7 +82,7 @@ impl WorkspaceAppsRegistry {
             .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
         check_control(svc, caller, &current)?;
         if !current.backend.as_ref().is_some_and(|spec| {
-            super::node_runtime::is_node_core_backend(&current.source, &spec.command)
+            super::node_runtime::is_node_core_backend(&current.source, current.core, &spec.command)
         }) {
             return Err(WorkspaceAppError::BadRequest(
                 "App does not require the Node.js runtime".into(),
