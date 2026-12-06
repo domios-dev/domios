@@ -6,15 +6,6 @@ export function approvalHotkey(prompt: PendingPrompt, code: string): string | un
   return prompt.options[Number(code.slice(5)) - 1]?.value;
 }
 
-export function contextMeter(value: unknown): { used: number; window: number; percent: number } | null {
-  if (!value || typeof value !== "object") return null;
-  const data = value as Record<string, unknown>;
-  const used = data.used_tokens;
-  const window = data.window_tokens;
-  if (typeof used !== "number" || typeof window !== "number" || !Number.isFinite(used) || !Number.isFinite(window) || !Number.isInteger(used) || !Number.isInteger(window) || used < 0 || window <= 0) return null;
-  return { used, window, percent: Math.min(100, used / window * 100) };
-}
-
 export function rememberPrompt(history: readonly string[], text: string): string[] {
   if (!text.trim() || history[history.length - 1] === text) return [...history];
   return [...history, text].slice(-50);

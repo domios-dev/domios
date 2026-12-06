@@ -72,6 +72,7 @@ pub enum RuntimeEvent {
         thread_id: String,
         used_tokens: u64,
         window_tokens: u64,
+        compaction_threshold_tokens: Option<u64>,
         cost_micros: Option<u64>,
     },
     UsageUpdated {
@@ -542,11 +543,13 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             thread_id,
             used_tokens,
             window_tokens,
+            compaction_threshold_tokens,
             cost_micros,
         } => RuntimeEvent::ContextUpdated {
             thread_id: thread_id.clone(),
             used_tokens: *used_tokens,
             window_tokens: *window_tokens,
+            compaction_threshold_tokens: *compaction_threshold_tokens,
             cost_micros: *cost_micros,
         },
         AgentRuntimeEvent::Usage { thread_id, usage } => RuntimeEvent::UsageUpdated {

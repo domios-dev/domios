@@ -15,6 +15,13 @@ pub(crate) fn merge(
             .or_else(|| previous.map(|context| context.window_tokens))
             .unwrap_or(0);
     }
+    if incoming.compaction_threshold_tokens.is_none() {
+        incoming.compaction_threshold_tokens = previous
+            .filter(|context| {
+                context.window_tokens > 0 && context.window_tokens == incoming.window_tokens
+            })
+            .and_then(|context| context.compaction_threshold_tokens);
+    }
     if incoming.cost_usd.is_none() {
         incoming.cost_usd = previous.and_then(|context| context.cost_usd);
     }
@@ -121,6 +128,34 @@ pub(crate) fn apply_runtime(
         || tab.cwd.as_deref().unwrap_or_default() != context.cwd
         || !matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
             if plugin_id == provider && session_id == thread)
+        || tab.context.as_ref() == Some(&incoming)
+    {
+        return false;
+    }
+    tab.context = Some(incoming);
+    drop(mux);
+    svc.emit_state_changed(MuxEmitCause::ContextFeed);
+    true
+}
+
+pub(crate) fn apply_chatbackend(
+    svc: &crate::service::ServiceContext,
+    plugin: &str,
+    session: &str,
+    tab_id: &str,
+    nonce: &str,
+    incoming: TurnContext,
+) -> bool {
+    if session.is_empty() || nonce.is_empty() || !incoming.valid() {
+        return false;
+    }
+    let mut mux = svc.mux.write();
+    let Some(tab) = mux.get_tab_mut(tab_id) else {
+        return false;
+    };
+    if tab.session_binding_nonce.as_deref() != Some(nonce)
+        || !matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
+            if plugin_id == plugin && session_id == session)
         || tab.context.as_ref() == Some(&incoming)
     {
         return false;

@@ -110,6 +110,17 @@ fn chatbackend_usage_poll_retry_reload_and_analytics_keep_exact_response_attribu
     let recorded = ledger.list_all().unwrap();
     assert_eq!(backend.calls.load(Ordering::Relaxed), 2);
     assert_eq!(recorded.len(), 1);
+    let synced_context = svc
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .context
+        .clone()
+        .expect("completion cursor transition must sync context even on empty-message done polls");
+    assert_eq!(synced_context.used_tokens, 20);
+    assert_eq!(synced_context.window_tokens, 0);
+    assert_eq!(synced_context.source, "chatbackend-usage");
     assert_eq!(recorded[0].model.as_deref(), Some("actual-model"));
     assert_eq!(recorded[0].tab_id, tab);
     let query = serde_json::json!({"range":{"from":"2026-05-20","to":"2026-06-05","tz":"UTC"},

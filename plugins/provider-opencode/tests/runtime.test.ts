@@ -179,7 +179,7 @@ check("legacy startup requests a compact provider list and keeps selected provid
   assert.ok(Buffer.byteLength(JSON.stringify(auth.state)) < 1024);
   const capabilities=continuation(response(ctx,op,auth.state,{}));
   assert.equal(call(capabilities).method,"provider.list");
-  assert.deepEqual(call(capabilities).params,{responseFields:{all:["id","/models/beam-free/capabilities/input/image"]}});
+  assert.deepEqual(call(capabilities).params,{responseFields:{all:["id","/models/beam-free/capabilities/input/image","/models/beam-free/limit"]}});
   const initialized=response(ctx,op,capabilities.state,{});
   assert.equal(initialized.kind,"complete");
   if (initialized.kind === "complete") {

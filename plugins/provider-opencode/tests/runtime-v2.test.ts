@@ -4,7 +4,7 @@ import type {JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, Ru
 import {runtimePlan,runtimeResponse,runtimeReduce} from "../src/runtime";
 import {v2History} from "../src/runtimeV2Projection";
 import {v2AuthEvents, v2LoginEvents} from "../src/runtimeV2Auth";
-import {binding, runtimeUsageAccounting} from "../src/runtimeState";
+import {binding, effectiveContextLimit, runtimeUsageAccounting} from "../src/runtimeState";
 import {v2Model} from "../src/runtimeV2";
 
 const fixture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/runtime-http-sse.json",import.meta.url),"utf8")) as {
@@ -674,7 +674,8 @@ check("five routed turns keep their stream identities and chronological order in
   const step=historyResponse(restarted,read,plan,{data:history.reverse()});
   assert.equal(step.result.threadId,threadId);
   assert.equal(step.result.order,"desc");
-  assert.deepEqual(step.events,[{kind:"turnState",threadId,state:"idle"}]);
+  assert.deepEqual(step.events?.filter(event=>event.kind === "turnState"),[{kind:"turnState",threadId,state:"idle"}]);
+  assert.ok(step.events?.some(event=>event.kind === "context"));
   assert.equal(visible.length,10);
   assert.deepEqual(step.result.items.map(({id,type,content})=>({id,type,content})),visible);
 });
@@ -805,5 +806,89 @@ check("accounting follows the authenticated exact session protocol",()=>{
   assert.equal(runtimeUsageAccounting(ctx),"unreported");
   binding(ctx).protocol="v1";
   assert.equal(runtimeUsageAccounting(ctx),"transcript");
+});
+check("context occupancy and compaction threshold come from model limits, drop on compaction, and keep unknown limits unknown",()=>{
+  assert.deepEqual(effectiveContextLimit(undefined),{window:0});
+  assert.deepEqual(effectiveContextLimit({context:200_000,output:32_000}),{window:200_000,compactionThreshold:180_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,output:16_000}),{window:100_000,compactionThreshold:84_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,output:4_000}),{window:100_000,compactionThreshold:96_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,input:85_000,output:16_000}),{window:100_000,compactionThreshold:85_000});
+
+  const ctx={...copy(fixture.context),tabId:"v2-context-limits",settings:{model:"local/qwen"}};
+  const initOp:Operation={kind:"initialize"};
+  let plan=runtimePlan(ctx,initOp);
+  plan=continued(response(ctx,initOp,plan,fixture.health));
+  plan=continued(response(ctx,initOp,plan,fixture.providers));
+  plan=continued(response(ctx,initOp,plan,fixture.integrations));
+  assert.deepEqual(call(plan).params,{query:{"location[directory]":ctx.cwd},responseFields:{data:["id","providerID","/capabilities/input","limit"]}});
+  assert.equal(response(ctx,initOp,plan,{data:[
+    {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:131_072,output:16_384}},
+    {id:"nolimit",providerID:"local",capabilities:{input:["text"]}},
+  ]}).kind,"complete");
+
+  const step=(id:string,msg:string,tokens:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"http/event",
+    params:{id,type:"session.step.ended",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:msg,tokens,cost:0}},
+  });
+  const s1=runtimeReduce(ctx,null,[
+    {kind:"notification",method:"http/event",params:{id:"e0",type:"session.step.started",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:"m1",model:{providerID:"local",id:"qwen"}}}},
+    step("e1","m1",{input:5_000,output:400,reasoning:0,cache:{read:40_000,write:500}}),
+  ]);
+  const u1=s1.events.find(e=>e.kind === "usage");
+  assert.ok(u1?.kind === "usage");
+  assert.equal(u1.usage.used_tokens,45_500);
+  assert.equal(u1.usage.window_tokens,131_072);
+  assert.equal(u1.usage.compaction_threshold_tokens,114_688);
+
+  const compacted=runtimeReduce(ctx,s1.state,[
+    {kind:"notification",method:"http/event",params:{id:"e2",type:"session.compaction.started",created:2,data:{sessionID:ctx.threadId!,reason:"manual"}}},
+    {kind:"notification",method:"http/event",params:{id:"e3",type:"session.compaction.ended",created:3,data:{sessionID:ctx.threadId!,reason:"manual",model:{providerID:"local",id:"qwen"},tokens:{input:5_000,output:600,reasoning:0,cache:{read:40_000,write:0}}}}},
+  ]);
+  assert.deepEqual(compacted.events.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:600,window_tokens:131_072,compaction_threshold_tokens:114_688,
+  });
+
+  const s2=runtimeReduce(ctx,compacted.state,[step("e4","m2",{input:2_200,output:180,reasoning:0,cache:{read:1_000,write:0}})]);
+  const u2=s2.events.find(e=>e.kind === "usage");
+  assert.ok(u2?.kind === "usage");
+  assert.equal(u2.usage.used_tokens,3_200);
+  assert.equal(u2.usage.compaction_threshold_tokens,114_688);
+
+  const historyPage=historyResponse(ctx,{kind:"readHistory",threadId:ctx.threadId!,order:"desc"},runtimePlan(ctx,{kind:"readHistory",threadId:ctx.threadId!,order:"desc"}),{
+    data:[
+      {id:"m_after",type:"assistant",model:{providerID:"local",id:"qwen"},tokens:{input:1_200,output:50,reasoning:0,cache:{read:2_000,write:0}},content:[]},
+      {id:"cmp_1",type:"compaction",status:"completed",tokens:{input:40_000,output:600,reasoning:0,cache:{read:5_000,write:0}}},
+    ],
+  });
+  assert.deepEqual(historyPage.events?.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:3_200,window_tokens:131_072,compaction_threshold_tokens:114_688,
+  });
+
+  const unknownStep=runtimeReduce(ctx,null,[
+    {kind:"notification",method:"http/event",params:{id:"u0",type:"session.step.started",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:"mu",model:{providerID:"local",id:"nolimit"}}}},
+    step("u1","mu",{input:1_000,output:50,reasoning:0,cache:{read:4_000,write:0}}),
+  ]);
+  const uu=unknownStep.events.find(e=>e.kind === "usage");
+  assert.ok(uu?.kind === "usage");
+  assert.equal(uu.usage.used_tokens,5_000);
+  assert.equal(uu.usage.window_tokens,0);
+  assert.equal(uu.usage.compaction_threshold_tokens,undefined);
+
+  // Selected model beyond the 512-entry cache cap must still retain its limit
+  const overflowCtx={...copy(fixture.context),tabId:"v2-context-limits-overflow",settings:{model:"local/selected-late"}};
+  let overflowPlan=runtimePlan(overflowCtx,initOp);
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.health));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.providers));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.integrations));
+  const manyModels=Array.from({length:520},(_,i)=>({id:`filler-${i}`,providerID:"local",capabilities:{input:["text"]},limit:{context:64_000,output:8_000}}));
+  manyModels.push({id:"selected-late",providerID:"local",capabilities:{input:["text"]},limit:{context:200_000,output:32_000}});
+  assert.equal(response(overflowCtx,initOp,overflowPlan,{data:manyModels}).kind,"complete");
+  assert.equal(Object.keys(binding(overflowCtx).modelLimits ?? {}).length,512);
+  const lateStep=runtimeReduce(overflowCtx,null,[step("late1","mlate",{input:2_000,output:100,reasoning:0,cache:{read:8_000,write:0}})]);
+  const lateUsage=lateStep.events.find(e=>e.kind === "usage");
+  assert.ok(lateUsage?.kind === "usage");
+  assert.equal(lateUsage.usage.used_tokens,10_000);
+  assert.equal(lateUsage.usage.window_tokens,200_000);
+  assert.equal(lateUsage.usage.compaction_threshold_tokens,180_000);
 });
 console.log(`${count} OpenCode v2 runtime cases passed`);

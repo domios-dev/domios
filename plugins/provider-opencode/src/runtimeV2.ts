@@ -1,6 +1,6 @@
 import type {AgentEvent, Operation, OperationResult, RpcReply, RuntimeContext, RuntimePlan, RuntimeSettings, RuntimeStep} from "@codeterm/plugin-sdk";
 import {attachmentUrl, done, fail, httpRefused, list, messageIdentity, modelParts, next, object, own, refused, request, text} from "./runtimeProtocol";
-import {binding, claimed, loaded} from "./runtimeState";
+import {binding, claimed, loaded, modelContextLimit} from "./runtimeState";
 import {v2AuthEvents, v2LoginPlan, v2LoginResponse, v2Providers} from "./runtimeV2Auth";
 import {v2Answer} from "./runtimeV2Requests";
 import {v2History} from "./runtimeV2Projection";
@@ -51,10 +51,35 @@ export function v2Plan(ctx:RuntimeContext, op:Operation):RuntimePlan {
   }
 }
 function directory(value:string):string {return value.replace(/\\/g,"/").replace(/\/$/,"");}
+function historyContextEvent(ctx:RuntimeContext, threadId:string, messages:readonly unknown[], order:"asc"|"desc"):AgentEvent|undefined {
+  const ordered=order === "desc" ? messages : [...messages].reverse();
+  for (const raw of ordered) {
+    const message=object(raw), tokens=object(message.tokens), cache=object(tokens.cache);
+    const model=object(message.model);
+    const qualified=text(model.providerID) && text(model.id) ? `${model.providerID}/${model.id}` : undefined;
+    if (message.type === "compaction" && message.status === "completed") {
+      const output=tokens.output;
+      if (typeof output === "number" && Number.isSafeInteger(output) && output >= 0) {
+        const limit=modelContextLimit(ctx,qualified);
+        return {kind:"context",threadId,used_tokens:output,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {})};
+      }
+      return undefined;
+    }
+    if (message.type === "assistant") {
+      const input=tokens.input, read=cache.read ?? 0, write=cache.write ?? 0;
+      if ([input,read,write].every(value=>typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
+        const limit=modelContextLimit(ctx,qualified);
+        return {kind:"context",threadId,used_tokens:Number(input)+Number(read)+Number(write),window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {})};
+      }
+    }
+  }
+  return undefined;
+}
 function finishHistory(op:Extract<Operation,{kind:"readHistory"}>, state:Record<string,unknown>, events:AgentEvent[]=[]):RuntimeStep {
   const cursor=text(state.cursor);
+  const contextEvent=state.contextEvent as AgentEvent|undefined;
   return {kind:"complete",result:{kind:"historyPage",threadId:op.threadId,items:[],openItems:[],order:op.order ?? "desc",
-    ...(cursor ? {nextCursor:cursor} : {})},events};
+    ...(cursor ? {nextCursor:cursor} : {})},events:[...(contextEvent ? [contextEvent] : []),...events]};
 }
 export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string,unknown>, reply:RpcReply):RuntimeStep {
   if (reply.kind === "error") {
@@ -125,8 +150,9 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
         const latest=object(order === "desc" ? value.data[0] : value.data[value.data.length-1]);
         const detail=latest.type === "assistant" && latest.finish === "error"
           ? (object(latest.error).type === "aborted" ? "interrupted" : "failed") : undefined;
+        const contextEvent=historyContextEvent(ctx,op.threadId,value.data,order);
         return {kind:"continue",history,beforeAcceptance:false,
-          plan:request("v2.session.active",{},{stage:"historyActive",...(detail ? {detail} : {}),...(cursor ? {cursor} : {})})};
+          plan:request("v2.session.active",{},{stage:"historyActive",...(detail ? {detail} : {}),...(cursor ? {cursor} : {}),...(contextEvent ? {contextEvent} : {})})};
       }
       return {kind:"complete",result:{...history,...(cursor ? {nextCursor:cursor} : {})}};
     }

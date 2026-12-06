@@ -158,6 +158,7 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
                 cache_write_tokens: None,
                 used_tokens: None,
                 window_tokens: None,
+                compaction_threshold_tokens: None,
                 cost_micros: None,
             },
         };
@@ -212,6 +213,7 @@ fn non_mux_runtime_events_do_not_request_runtime_signal_emit() {
                 cache_write_tokens: None,
                 used_tokens: None,
                 window_tokens: None,
+                compaction_threshold_tokens: None,
                 cost_micros: None,
             },
         }],

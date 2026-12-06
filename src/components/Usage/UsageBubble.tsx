@@ -5,7 +5,7 @@ import {DEV_BUILD} from "../../lib/devBuild";
 import {providerSupportsResetCredits, resetCreditsForTab, resolveResetCreditsTarget, type ResetResponse} from "./resetCreditsModel";
 import {ResetCreditsSection} from "./ResetCreditsSection";
 import {useAgentDescriptor} from "../../lib/useAgentDescriptor";
-import { accountRuntimeUsage, accountUsageSnapshot, ownRuntimeUsage, latestUsageSnapshot, runtimeTokenLabel, runtimeTokenBreakdown, runtimeAccountCreditsLabel } from "./runtimeUsage";
+import { accountRuntimeUsage, accountUsageSnapshot, ownRuntimeUsage, latestUsageSnapshot, runtimeAccountCreditsLabel } from "./runtimeUsage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUsageSnapshot } from "../../hooks/useUsageSnapshot";
 import { useProviderModelUsageState } from "../../hooks/useProviderModelUsage";
@@ -22,8 +22,7 @@ import { unreportedBillingLabel, usageMetricsAriaLabel, visibleUsageMetrics, usa
 import { UsageMetricGlyph } from "./UsageMetricGlyph";
 import { formatAge } from "../../lib/timeLabels";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { contextUsage, contextUsageLabel, hasQuota } from "./contextUsage";
-import { ContextUsageSection, RuntimeTokenSection } from "./ContextUsageDetail";
+import { contextMetricForGlyph, contextUsage, contextUsageLabel, hasQuota, hasReportedContext } from "./contextUsage";
 import { usageLimits } from "./usageDetailsModel";
 import { ContextUsageBubble } from "./ContextUsageBubble";
 import { QuotaReadingPill, QuotaResetPill, UnavailableLimitsBubble, useQuotaResetTick } from "./ProfileLimitsBubble";
@@ -113,7 +112,6 @@ export function UsageBubble({
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  const tokenSession = runtime && !hasQuota(active) && (runtime.billing_mode === "api" || runtime.token_usage != null) ? runtime : null;
   const accountDescriptor = useAgentDescriptor(provider);
   const resetTarget = resolveResetCreditsTarget({
     tabId,
@@ -146,8 +144,9 @@ export function UsageBubble({
   const profileQuota = trackingEnabled && !balance && !hasQuota(active) ? quotaReading(profileSnapshot) : null;
   const profileReset = trackingEnabled && !balance && !hasQuota(active) ? activeQuotaReset(profileSnapshot, resetNow) : null;
   useQuotaResetTick(profileQuota ? null : profileReset?.resetsAt ?? null, resetNow);
-  // A harness that reports its context fill but no quota (an ACP agent): the fill is the bubble value.
+  // Shared context projection across every harness: remaining until compaction/window, or honest unknown state.
   const contextReading = contextUsage(context, trackingEnabled ? runtime : null);
+  const pillContext = hasReportedContext(contextReading) ? contextReading : null;
 
   if (profileQuota) {
     return <QuotaReadingPill reading={profileQuota} failure={null} capturedAt={profileSnapshot?.captured_at} modelId={profileQuotaModelId}
@@ -183,16 +182,15 @@ export function UsageBubble({
   const isSpend = spendLabel != null && active.session_pct == null && active.weekly_pct == null;
   const sessionState = classify(active.session_pct);
   const weeklyState = classify(active.weekly_pct);
-  const contextState = classify(contextReading?.percent ?? null);
+  const contextState = pillContext?.state ?? "neutral";
   const metrics = visibleUsageMetrics(active);
   const limits = usageLimits(active.usage_details);
   const billingLabel = unreportedBillingLabel(active);
-  const usageNotReported = !balance && !tokenSession && !isSpend && metrics.length === 0 && !billingLabel && !active.limits_reported;
+  const usageNotReported = !balance && !isSpend && metrics.length === 0 && !billingLabel && !active.limits_reported;
   const states = [sessionState, weeklyState, contextState];
   const worst = states.includes("danger") ? "danger" : states.includes("warn") ? "warn" : "neutral";
   const quotaLabel = balance ? `${balance.title}, ${balance.amount} left`
-    : tokenSession ? `usage ${runtimeTokenLabel(tokenSession)}`
-      : billingLabel ?? (usageNotReported ? "usage not reported" : isSpend ? `usage ${spendLabel}` : usageMetricsAriaLabel(metrics));
+    : billingLabel ?? (usageNotReported ? "usage not reported" : isSpend ? `usage ${spendLabel}` : usageMetricsAriaLabel(metrics));
 
   const resetSection = tabId && (accountReading || active.resets)
     ? <ResetCreditsSection resets={active.resets} model={resetModel} readOnlyReason={resetTarget.readOnlyReason} />
@@ -228,10 +226,9 @@ export function UsageBubble({
         ref={btnRef}
         type="button"
         className={bubbleClass}
-        aria-label={contextReading ? `${contextUsageLabel(contextReading)}, ${quotaLabel}` : quotaLabel}
+        aria-label={pillContext ? `${contextUsageLabel(pillContext)}, ${quotaLabel}` : quotaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={tokenSession ? runtimeTokenBreakdown(tokenSession) : undefined}
         onClick={(e) => {
           e.stopPropagation();
           if (!open && accountReading && resetTarget.tabId) {
@@ -242,11 +239,11 @@ export function UsageBubble({
           setOpen((v) => !v);
         }}
       >
-        {contextReading && <>
-          <UsageMetricGlyph metric={{ key: "context", pct: contextReading.percent }} state={contextState} separated={false} tooltip={!open} />
-          {(!metrics.length || balance || tokenSession || isSpend) && <span className="sep" />}
+        {pillContext && <>
+          <UsageMetricGlyph metric={contextMetricForGlyph(pillContext)} state={contextState} separated={false} tooltip={!open} />
+          {(!metrics.length || balance || isSpend) && <span className="sep" />}
         </>}
-        {balance ? <span>{balance.amount}</span> : tokenSession ? <span>{runtimeTokenLabel(tokenSession)}</span> : isSpend ? (
+        {balance ? <span>{balance.amount}</span> : isSpend ? (
           <span className="glyph neutral">
             <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M6 1.6v8.8M8 3.2H4.9a1.4 1.4 0 0 0 0 2.8h2.2a1.4 1.4 0 0 1 0 2.8H3.8" />
@@ -257,7 +254,7 @@ export function UsageBubble({
           metrics.map((metric, index) => (
             <UsageMetricGlyph key={metric.key}
               metric={{ key: metric.key, pct: metric.pct, label: limits.find(limit => limit.kind === (metric.key === "session" ? "session" : "weekly_all"))?.label }}
-              state={metric.key === "session" ? sessionState : weeklyState} separated={Boolean(contextReading) || index > 0} tooltip={!open} />
+              state={metric.key === "session" ? sessionState : weeklyState} separated={Boolean(pillContext) || index > 0} tooltip={!open} />
           ))
         ) : (
           <span>{usagePillText(active)}</span>
@@ -267,15 +264,7 @@ export function UsageBubble({
       </button>
 
       <AnchoredPopover open={open} anchor={btnRef} placement="bottom-end" className="ct-usage" onClose={closeDetail}>
-      {tokenSession && (
-        <div className="ct-usage-popover" role="dialog" aria-label="usage details">
-          <div className="head"><span className="title">{providerLabel ?? provider} usage</span></div>
-          {contextReading ? <ContextUsageSection usage={contextReading} now={now} /> : <RuntimeTokenSection reading={tokenSession} />}
-          <div className="ct-usage-foot"><button type="button" className="link" onClick={closeDetail}>Close</button></div>
-        </div>
-      )}
-
-      {!tokenSession && isSpend && (
+      {isSpend && (
         <UsageSpendDetail
           snapshot={active}
           context={contextReading}
@@ -287,14 +276,14 @@ export function UsageBubble({
         />
       )}
 
-      {!tokenSession && !isSpend && usageNotReported && (
+      {!isSpend && usageNotReported && (
         <div className="ct-usage-popover" role="dialog" aria-label="usage details">
           <div className="head"><span className="title">{providerLabel ?? provider} usage</span></div>
           <div role="status" className="ct-usage-detail">Usage not reported</div>
         </div>
       )}
 
-      {!tokenSession && !isSpend && !usageNotReported && (
+      {!isSpend && !usageNotReported && (
         <UsageDetail
           snapshot={active}
           context={contextReading}

@@ -597,3 +597,138 @@ async fn opencode_v2_restore_recovers_an_interrupted_tool_without_the_previous_r
         }]
     ));
 }
+
+#[tokio::test]
+async fn opencode_v2_context_limits_and_post_compaction_drop_match_quickjs() {
+    let mut fixture = fixture();
+    fixture["models"] = json!({
+        "data": [{
+            "id": "fixture",
+            "providerID": "fixture",
+            "capabilities": { "input": ["text"] },
+            "limit": { "context": 131072, "output": 16384 }
+        }]
+    });
+    let provider = super::opencode();
+    let context: RuntimeContext = serde_json::from_value(fixture["context"].clone()).unwrap();
+    initialize(&provider, &context, &fixture).await;
+
+    let step_frames: Vec<RuntimeFrame> = serde_json::from_value(json!([
+        {
+            "kind": "notification",
+            "method": "http/event",
+            "params": {
+                "id": "evt-step-start-1",
+                "type": "session.step.started",
+                "created": 1,
+                "data": {
+                    "sessionID": "ses_owned",
+                    "assistantMessageID": "msg_1",
+                    "model": { "providerID": "fixture", "id": "fixture" }
+                }
+            }
+        },
+        {
+            "kind": "notification",
+            "method": "http/event",
+            "params": {
+                "id": "evt-step-end-1",
+                "type": "session.step.ended",
+                "created": 2,
+                "data": {
+                    "sessionID": "ses_owned",
+                    "assistantMessageID": "msg_1",
+                    "tokens": { "input": 5000, "output": 400, "reasoning": 0, "cache": { "read": 40000, "write": 500 } },
+                    "cost": 0
+                }
+            }
+        }
+    ]))
+    .unwrap();
+    let step1 = provider
+        .runtime_reduce(&context, &Value::Null, &step_frames)
+        .await
+        .unwrap();
+    validate_runtime_reduction(&context, &step1).unwrap();
+    assert!(step1.events.iter().any(|event| matches!(
+        event,
+        AgentRuntimeEvent::Usage { usage, .. }
+            if usage.used_tokens == Some(45_500)
+                && usage.window_tokens == Some(131_072)
+                && usage.compaction_threshold_tokens == Some(114_688)
+    )));
+
+    let compact_frames: Vec<RuntimeFrame> = serde_json::from_value(json!([
+        {
+            "kind": "notification",
+            "method": "http/event",
+            "params": {
+                "id": "evt-compact-start",
+                "type": "session.compaction.started",
+                "created": 3,
+                "data": { "sessionID": "ses_owned", "reason": "manual" }
+            }
+        },
+        {
+            "kind": "notification",
+            "method": "http/event",
+            "params": {
+                "id": "evt-compact-end",
+                "type": "session.compaction.ended",
+                "created": 4,
+                "data": {
+                    "sessionID": "ses_owned",
+                    "reason": "manual",
+                    "model": { "providerID": "fixture", "id": "fixture" },
+                    "tokens": { "input": 5000, "output": 600, "reasoning": 0, "cache": { "read": 40000, "write": 0 } }
+                }
+            }
+        }
+    ]))
+    .unwrap();
+    let compacted = provider
+        .runtime_reduce(&context, &step1.state, &compact_frames)
+        .await
+        .unwrap();
+    validate_runtime_reduction(&context, &compacted).unwrap();
+    assert!(compacted.events.iter().any(|event| matches!(
+        event,
+        AgentRuntimeEvent::Context {
+            used_tokens: 600,
+            window_tokens: 131_072,
+            compaction_threshold_tokens: Some(114_688),
+            ..
+        }
+    )));
+
+    let post_frames: Vec<RuntimeFrame> = serde_json::from_value(json!([
+        {
+            "kind": "notification",
+            "method": "http/event",
+            "params": {
+                "id": "evt-step-end-2",
+                "type": "session.step.ended",
+                "created": 5,
+                "data": {
+                    "sessionID": "ses_owned",
+                    "assistantMessageID": "msg_2",
+                    "tokens": { "input": 2200, "output": 180, "reasoning": 0, "cache": { "read": 1000, "write": 0 } },
+                    "cost": 0
+                }
+            }
+        }
+    ]))
+    .unwrap();
+    let step2 = provider
+        .runtime_reduce(&context, &compacted.state, &post_frames)
+        .await
+        .unwrap();
+    validate_runtime_reduction(&context, &step2).unwrap();
+    assert!(step2.events.iter().any(|event| matches!(
+        event,
+        AgentRuntimeEvent::Usage { usage, .. }
+            if usage.used_tokens == Some(3_200)
+                && usage.window_tokens == Some(131_072)
+                && usage.compaction_threshold_tokens == Some(114_688)
+    )));
+}

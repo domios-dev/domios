@@ -32,9 +32,6 @@ impl ServiceContext {
         bound: &BoundSession,
         delta: &StructuredChat,
     ) {
-        if !self.kpi.is_enabled() || !bound.provider.supports_completed_usage() {
-            return;
-        }
         let current = || {
             let mux = self.mux.read();
             mux.get_tab(&bound.tab_id).is_some_and(|tab| {
@@ -54,37 +51,67 @@ impl ServiceContext {
         let Some(generation) = bound.usage_cursor.lock().begin(&cursor) else {
             return;
         };
-        let rows = match bound.provider.completed_usage(session) {
-            Ok(rows) => rows,
-            Err(error) => {
-                log::debug!("[kpi] completed usage unavailable: {error}");
+        let mut last_input: Option<u64> = None;
+        if bound.provider.supports_completed_usage() {
+            let rows = match bound.provider.completed_usage(session) {
+                Ok(rows) => rows,
+                Err(error) => {
+                    log::debug!("[kpi] completed usage unavailable: {error}");
+                    return;
+                }
+            };
+            if !current()
+                || bound.current().is_err()
+                || rows.len() > 1024
+                || rows.iter().any(|row| {
+                    row.response_id.is_empty() || row.tokens.uncached_input > row.tokens.input
+                })
+            {
                 return;
             }
-        };
-        if !current()
-            || bound.current().is_err()
-            || rows.len() > 1024
-            || rows.iter().any(|row| {
-                row.response_id.is_empty() || row.tokens.uncached_input > row.tokens.input
-            })
-        {
-            return;
+            last_input = rows.last().map(|row| row.tokens.input);
+            if self.kpi.is_enabled() {
+                let attribution = match self.kpi_attribution(&bound.tab_id) {
+                    Ok(attribution) if attribution.provider == plugin => attribution,
+                    _ => return,
+                };
+                for row in rows {
+                    let identity = serde_json::json!([plugin, session, row.response_id]);
+                    let mut attribution = attribution.clone();
+                    attribution.model = row.model.filter(|model| !model.is_empty());
+                    self.kpi.record_session_runtime_usage(
+                        attribution.token_event_at(
+                            row.tokens,
+                            row.timestamp,
+                            format!("usage:runtime:{identity}"),
+                        ),
+                        session,
+                    );
+                }
+            }
         }
-        let attribution = match self.kpi_attribution(&bound.tab_id) {
-            Ok(attribution) if attribution.provider == plugin => attribution,
-            _ => return,
-        };
-        for row in rows {
-            let identity = serde_json::json!([plugin, session, row.response_id]);
-            let mut attribution = attribution.clone();
-            attribution.model = row.model.filter(|model| !model.is_empty());
-            self.kpi.record_session_runtime_usage(
-                attribution.token_event_at(
-                    row.tokens,
-                    row.timestamp,
-                    format!("usage:runtime:{identity}"),
-                ),
+        let context = bound
+            .provider
+            .session_info(session)
+            .ok()
+            .and_then(|info| info.context)
+            .or_else(|| {
+                last_input.map(|used_tokens| codeterm_types::agent::context::TurnContext {
+                    used_tokens,
+                    window_tokens: 0,
+                    compaction_threshold_tokens: None,
+                    cost_usd: None,
+                    source: "chatbackend-usage".into(),
+                })
+            });
+        if let Some(context) = context {
+            crate::service::context_feed::apply_chatbackend(
+                self,
+                plugin,
                 session,
+                &bound.tab_id,
+                &bound.binding_nonce,
+                context,
             );
         }
         bound.usage_cursor.lock().finish(generation, cursor);
