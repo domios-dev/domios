@@ -75,9 +75,7 @@ fn rejected_general_choices_leave_configuration_and_source_session_untouched() {
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(PlainChatProvider(MockProvider::new(
-            "plain-chat",
-        ))));
+        .register_provider(Box::new(PlainChatProvider(MockProvider::new("plain-chat"))));
     let config = fixture.service.ext::<crate::config::ConfigState>();
     let service = std::sync::Arc::new(fixture.service.clone());
     let before = serde_json::to_value(fixture.service.configuration()).unwrap();
@@ -90,13 +88,11 @@ fn rejected_general_choices_leave_configuration_and_source_session_untouched() {
     .unwrap_err()
     .starts_with("launch_profile_required:"));
 
-    assert!(crate::service::general_agent::complete_first_run_core(
-        &service,
-        config,
-        "plain-chat"
-    )
-    .unwrap_err()
-    .starts_with("general_agent_provider_ineligible:"));
+    assert!(
+        crate::service::general_agent::complete_first_run_core(&service, config, "plain-chat")
+            .unwrap_err()
+            .starts_with("general_agent_provider_ineligible:")
+    );
 
     for (provider, profile, expected_prefix) in [
         ("opaque-adapter", None, "launch_profile_required:"),

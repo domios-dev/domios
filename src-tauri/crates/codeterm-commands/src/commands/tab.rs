@@ -173,22 +173,23 @@ fn chat_start_inner(
                 }
             }
         }
-        let attached = match codeterm_service_core::service::agent_runtime::transport::attach_transcript(
-            svc, &tab_id,
-        ) {
-            Ok(attached) => attached,
-            Err(runtime_error) => {
-                let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
-                    tab.agent_runtime_state
-                        .as_ref()
-                        .is_some_and(|state| state["failureCode"] == "session_store_unavailable")
-                });
-                if store_unavailable {
-                    return Err(runtime_error);
+        let attached =
+            match codeterm_service_core::service::agent_runtime::transport::attach_transcript(
+                svc, &tab_id,
+            ) {
+                Ok(attached) => attached,
+                Err(runtime_error) => {
+                    let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
+                        tab.agent_runtime_state.as_ref().is_some_and(|state| {
+                            state["failureCode"] == "session_store_unavailable"
+                        })
+                    });
+                    if store_unavailable {
+                        return Err(runtime_error);
+                    }
+                    return Err(stored_failure.unwrap_or(runtime_error));
                 }
-                return Err(stored_failure.unwrap_or(runtime_error));
-            }
-        };
+            };
         let total = attached.messages.len();
         let start = total.saturating_sub(200);
         log::debug!(

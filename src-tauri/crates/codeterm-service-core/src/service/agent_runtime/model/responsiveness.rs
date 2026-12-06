@@ -332,8 +332,7 @@ impl Trace {
         } else {
             if (self.selection.turn.is_empty() || self.selection.item.is_empty())
                 && (method != "item/started"
-                    || params.pointer("/item/type").and_then(Value::as_str)
-                        == Some("userMessage"))
+                    || params.pointer("/item/type").and_then(Value::as_str) == Some("userMessage"))
             {
                 return None;
             }

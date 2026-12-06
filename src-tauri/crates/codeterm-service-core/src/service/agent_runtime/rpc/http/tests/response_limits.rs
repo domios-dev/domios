@@ -20,9 +20,16 @@ fn catalogue_projection_retains_only_the_exact_model_capability() {
     let RpcReply::Success { value } = reply else {
         panic!("bounded model projection required")
     };
-    assert_eq!(value["body"], json!({"all":[{"id":"owned","models":{"vendor/model~one":{"capabilities":{"input":{"image":false}}}}}]}));
+    assert_eq!(
+        value["body"],
+        json!({"all":[{"id":"owned","models":{"vendor/model~one":{"capabilities":{"input":{"image":false}}}}}]})
+    );
     for member in ["/models/bad~2escape", "/a/b/c/d/e/f/g/h/i", ""] {
-        assert!(response_fields(&reqwest::Method::GET, &json!({"responseFields":{"all":[member]}})).is_err());
+        assert!(response_fields(
+            &reqwest::Method::GET,
+            &json!({"responseFields":{"all":[member]}})
+        )
+        .is_err());
     }
     assert!(response_fields(&reqwest::Method::POST, &params).is_err());
 }

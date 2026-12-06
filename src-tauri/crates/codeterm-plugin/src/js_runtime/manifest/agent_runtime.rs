@@ -304,13 +304,16 @@ impl AgentRuntimeCapability {
                 if !crate::agent_runtime::install_validation::validate(profile) {
                     return Err(RuntimeManifestError::InvalidProfile);
                 }
-                if !valid_store_environment(
-                    &profile.store_environment,
-                    |name| {
-                        profile.secret_env.keys().any(|k| k.eq_ignore_ascii_case(name))
-                            || profile.auth_env.keys().any(|k| k.eq_ignore_ascii_case(name))
-                    },
-                ) {
+                if !valid_store_environment(&profile.store_environment, |name| {
+                    profile
+                        .secret_env
+                        .keys()
+                        .any(|k| k.eq_ignore_ascii_case(name))
+                        || profile
+                            .auth_env
+                            .keys()
+                            .any(|k| k.eq_ignore_ascii_case(name))
+                }) {
                     return Err(RuntimeManifestError::InvalidStoreEnvironment);
                 }
                 if let Some(detection) = &profile.detection {

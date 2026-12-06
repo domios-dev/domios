@@ -120,22 +120,23 @@ fn persisted(
         .agent_runtime_state
         .as_ref()
         .is_some_and(|state| state["state"] == "degraded");
-    let rows = match engine::persisted_transcript(provider, thread, &capability).map_err(|error| {
-        StoredHistoryFailure::Unavailable.error(format!("Stored runtime transcript: {error}"))
-    })? {
-        Some(rows) => rows,
-        None if degraded => {
-            match crate::service::agent_runtime::transcript::fallback_rows(provider, thread)
-                .map_err(|error| {
-                    StoredHistoryFailure::Unavailable
-                        .error(format!("Fallback runtime transcript: {error}"))
-                })? {
-                Some(rows) => rows,
-                None => return Ok(None),
+    let rows =
+        match engine::persisted_transcript(provider, thread, &capability).map_err(|error| {
+            StoredHistoryFailure::Unavailable.error(format!("Stored runtime transcript: {error}"))
+        })? {
+            Some(rows) => rows,
+            None if degraded => {
+                match crate::service::agent_runtime::transcript::fallback_rows(provider, thread)
+                    .map_err(|error| {
+                        StoredHistoryFailure::Unavailable
+                            .error(format!("Fallback runtime transcript: {error}"))
+                    })? {
+                    Some(rows) => rows,
+                    None => return Ok(None),
+                }
             }
-        }
-        None => return Ok(None),
-    };
+            None => return Ok(None),
+        };
     if !owns(&tab, provider, &context) {
         return Err(StoredHistoryFailure::BindingChanged
             .error("Stored runtime transcript binding is not current"));

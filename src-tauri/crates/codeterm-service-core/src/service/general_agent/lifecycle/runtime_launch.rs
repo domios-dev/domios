@@ -80,10 +80,9 @@ pub(super) fn start_main(
         }
     }
     if !same_target {
-        if let (Some(prev_provider), Some(prev_session)) = (
-            tab.agent_type.as_deref(),
-            tab.agent_session_id.as_deref(),
-        ) {
+        if let (Some(prev_provider), Some(prev_session)) =
+            (tab.agent_type.as_deref(), tab.agent_session_id.as_deref())
+        {
             if !prev_session.is_empty() {
                 state::persist_session_id_for_profile(
                     prev_provider,
@@ -133,7 +132,12 @@ pub(super) fn start_main(
             None
         }
     };
-    if same_target && tab.restored_from_snapshot && session_id.is_none() && !force_fresh && resume_enabled {
+    if same_target
+        && tab.restored_from_snapshot
+        && session_id.is_none()
+        && !force_fresh
+        && resume_enabled
+    {
         fail_general_agent_start(
             svc,
             mux,
@@ -354,7 +358,11 @@ fn launch(
         .get_tab(&tab_id)
         .and_then(|tab| tab.agent_session_id.clone())
         .ok_or("General runtime did not bind its thread")?;
-    ownership.persist_session_id(provider, selection.launch_profile.as_deref(), &bound_session);
+    ownership.persist_session_id(
+        provider,
+        selection.launch_profile.as_deref(),
+        &bound_session,
+    );
     svc.emit_state_changed(MuxEmitCause::GeneralAgent);
     Ok(())
 }

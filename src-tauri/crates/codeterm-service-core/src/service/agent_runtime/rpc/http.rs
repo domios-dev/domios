@@ -488,7 +488,9 @@ fn response_fields(
                 && fields.iter().all(|(name, members)| {
                     valid_name(name)
                         && members.len() <= 16
-                        && members.iter().all(|member| response_projection::valid_member(member))
+                        && members
+                            .iter()
+                            .all(|member| response_projection::valid_member(member))
                 })
         })
         .ok_or_else(|| RuntimeFailure::PrewriteRefused("HTTP response fields invalid".into()))?;

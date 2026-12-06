@@ -587,8 +587,9 @@ fn with_host_env(mut opts: ExecOpts, host_env: &HashMap<String, String>) -> Exec
     opts.env.extend(host_env.clone());
     if let Some(store_env) = crate::provider_account::current_store_environment() {
         for (key, value) in store_env.iter() {
-            opts.env
-                .retain(|existing, _| !(existing == key || (cfg!(windows) && existing.eq_ignore_ascii_case(key))));
+            opts.env.retain(|existing, _| {
+                !(existing == key || (cfg!(windows) && existing.eq_ignore_ascii_case(key)))
+            });
             if let Some(value) = value {
                 opts.env.insert(key.clone(), value.clone());
             }

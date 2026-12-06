@@ -692,10 +692,8 @@ impl ServiceContext {
             .unwrap_or(&HttpModelProviderClient);
         let overlay =
             super::agent_runtime::session_store::default_overlay_for_provider(self, owner.id());
-        let mut result = super::agent_runtime::session_store::with_provider_store_env(
-            self,
-            owner.id(),
-            || {
+        let mut result =
+            super::agent_runtime::session_store::with_provider_store_env(self, owner.id(), || {
                 execute_with_client(
                     &self.secrets,
                     owner.id(),
@@ -704,8 +702,7 @@ impl ServiceContext {
                     client,
                     caller.map(|caller| (self, caller, session.unwrap_or_default())),
                 )
-            },
-        )?;
+            })?;
         if preset_list {
             result["provider"] = json!(owner.id());
         }

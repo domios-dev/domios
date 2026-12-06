@@ -156,11 +156,7 @@ async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal
         Some("/compact")
     );
     assert!(matches_command(&fixture.service, &tab, " /COMPACT "));
-    assert!(!matches_command(
-        &fixture.service,
-        &tab,
-        "explain /compact"
-    ));
+    assert!(!matches_command(&fixture.service, &tab, "explain /compact"));
 
     let thread_id = session.context.lock().thread_id.clone().unwrap();
     let mut peer = BufReader::new(peer);
@@ -212,7 +208,13 @@ async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal
         receive_managed
     );
     assert_eq!(managed_result.unwrap()["status"], "requested");
-    fixture.service.mux.write().get_tab_mut(&tab).unwrap().managed = None;
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .managed = None;
 
     let process = session.process.lock().clone().unwrap();
     let refusal = crate::service::agent_runtime::transport::submit_loaded(
@@ -239,7 +241,13 @@ async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal
     assert!(!matches_command(&fixture.service, &tab, "/compact"));
 
     // PTY backing for a runtime-capable provider must NOT be intercepted by runtime compact routing.
-    fixture.service.mux.write().get_tab_mut(&tab).unwrap().backing = TabBacking::Pty;
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .backing = TabBacking::Pty;
     assert_eq!(declared_command(&fixture.service, &tab), None);
     assert!(!matches_command(&fixture.service, &tab, "/compress"));
     assert!(!matches_command(&fixture.service, &tab, "/compact"));

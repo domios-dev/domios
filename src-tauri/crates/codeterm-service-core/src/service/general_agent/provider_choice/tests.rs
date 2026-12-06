@@ -19,7 +19,9 @@ fn general_eligibility_uses_capabilities_instead_of_provider_identity() {
     let adapter = MockProvider::new("opaque-adapter").with_agent_runtime(runtime.clone());
     registry.register_provider(Box::new(adapter));
 
-    assert!(validate_general_agent_provider(&registry, "opaque-adapter", Some("installed")).is_ok());
+    assert!(
+        validate_general_agent_provider(&registry, "opaque-adapter", Some("installed")).is_ok()
+    );
     assert!(
         validate_general_agent_provider(&registry, "opaque-adapter", None)
             .unwrap_err()

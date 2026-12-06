@@ -206,17 +206,16 @@ pub(super) async fn ensure(
                     let diag_tab = tab.to_owned();
                     let diag_provider = session.provider.clone();
                     let diag_model = model.clone();
-                    if let Ok(Some(mismatch)) = codeterm_plugin::js_runtime::spawn_blocking(
-                        move || {
+                    if let Ok(Some(mismatch)) =
+                        codeterm_plugin::js_runtime::spawn_blocking(move || {
                             super::super::session_store::diagnose_model_unavailable_mismatch(
                                 &diag_svc,
                                 &diag_tab,
                                 &diag_provider,
                                 &diag_model,
                             )
-                        },
-                    )
-                    .await
+                        })
+                        .await
                     {
                         return Err(mismatch);
                     }

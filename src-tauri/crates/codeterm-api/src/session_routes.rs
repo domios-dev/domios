@@ -289,8 +289,8 @@ async fn find_session_off_runtime(
             registry.find_session(&session_key)
         })
     })
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?;
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?;
     if found.is_some() {
         return Ok(found);
     }

@@ -72,8 +72,7 @@ pub fn declared_command(svc: &ServiceContext, tab: &str) -> Option<String> {
 pub fn matches_command(svc: &ServiceContext, tab: &str, text: &str) -> bool {
     let trimmed = text.trim();
     !trimmed.is_empty()
-        && declared_command(svc, tab)
-            .is_some_and(|command| trimmed.eq_ignore_ascii_case(&command))
+        && declared_command(svc, tab).is_some_and(|command| trimmed.eq_ignore_ascii_case(&command))
 }
 
 /// Execute native runtime compaction against the tab's currently authenticated session binding.

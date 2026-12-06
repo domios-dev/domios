@@ -497,11 +497,12 @@ impl ServiceContext {
             }
         }
         let (session_id, cwd) = verified_session_query(evidence)?;
-        if let Some(provider) =
-            super::agent_runtime::session_list::verify_live_session_provider(
-                self, tab_id, &session_id,
-            )
-            .await
+        if let Some(provider) = super::agent_runtime::session_list::verify_live_session_provider(
+            self,
+            tab_id,
+            &session_id,
+        )
+        .await
         {
             return Ok((session_id, provider));
         }

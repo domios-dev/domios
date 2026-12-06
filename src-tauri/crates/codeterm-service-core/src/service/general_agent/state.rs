@@ -131,7 +131,12 @@ pub(super) fn persist_session_id_for_profile(
     launch_profile: Option<&str>,
     session_id: &str,
 ) {
-    persist_session_id_for_profile_to(&session_state_path(), provider_name, launch_profile, session_id);
+    persist_session_id_for_profile_to(
+        &session_state_path(),
+        provider_name,
+        launch_profile,
+        session_id,
+    );
 }
 
 pub(super) fn persist_session_id_to(path: &Path, provider_name: &str, session_id: &str) {

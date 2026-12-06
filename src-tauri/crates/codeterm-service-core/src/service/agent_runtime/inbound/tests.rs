@@ -343,7 +343,10 @@ fn a_new_turn_in_the_same_launch_cannot_keep_an_old_tool_claim_alive() {
         .unwrap();
     assert_eq!(state(svc, &record), ChatSendState::Unknown);
     assert!(queued(svc, &tab).is_empty());
-    assert_eq!(session.context.lock().active_turn_id.as_deref(), Some("next"));
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("next")
+    );
     let mut peer = BufReader::new(peer);
     assert_nothing_written(&mut peer);
 }

@@ -70,9 +70,7 @@ pub enum RuntimeRestoreState {
         missing_model: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
-    Gone {
-        reason: String,
-    },
+    Gone { reason: String },
     #[serde(rename_all = "camelCase")]
     BudgetExhausted {
         attempts: u32,

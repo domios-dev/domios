@@ -757,17 +757,31 @@ pub async fn ensure_locked(
                         })?;
                     resume::prepare_startup_credential(&owner, &context);
                     let mut store = super::session_store::prepare_launch(
-                        &owner, &target, &provider_id, &nonce, &launch, spawn_invocation.as_deref(),
+                        &owner,
+                        &target,
+                        &provider_id,
+                        &nonce,
+                        &launch,
+                        spawn_invocation.as_deref(),
                     )?;
-                    let mut env = super::environment::compose(&owner, &target, &provider_id, &nonce)
-                        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+                    let mut env =
+                        super::environment::compose(&owner, &target, &provider_id, &nonce)
+                            .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
                     env.extend(
                         store
                             .scope_sync(|| owner.model_provider_launch_env(&provider_id))
-                            .map_err(|error| RuntimeFailure::SpawnFailed { reason: error.to_string() })?,
+                            .map_err(|error| RuntimeFailure::SpawnFailed {
+                                reason: error.to_string(),
+                            })?,
                     );
-                    super::environment::prepare_spawn(&owner, &target, &launch, &mut env, restricted_cli)
-                        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+                    super::environment::prepare_spawn(
+                        &owner,
+                        &target,
+                        &launch,
+                        &mut env,
+                        restricted_cli,
+                    )
+                    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
                     store.apply_to_env(&mut env);
                     if !super::authority::verifies(&owner, &target, &provider_id, &nonce)
                         || !launch.verifies(&owner, &target)
@@ -794,12 +808,27 @@ pub async fn ensure_locked(
                         spawn_invocation.as_deref(),
                     );
                     let pending_store = store.take_pending_binding();
-                    super::process::spawn_with_env_removals(&launch, &cwd, env, store.removals(), &target).map(
-                        |process| (Arc::new(process), host_mcp, launch.capability.client_bridges.clone(), stamp, pending_store),
+                    super::process::spawn_with_env_removals(
+                        &launch,
+                        &cwd,
+                        env,
+                        store.removals(),
+                        &target,
                     )
+                    .map(|process| {
+                        (
+                            Arc::new(process),
+                            host_mcp,
+                            launch.capability.client_bridges.clone(),
+                            stamp,
+                            pending_store,
+                        )
+                    })
                 })
                 .await
-                .map_err(|error| RuntimeFailure::SpawnFailed { reason: error.to_string() })??;
+                .map_err(|error| RuntimeFailure::SpawnFailed {
+                    reason: error.to_string(),
+                })??;
             if !session
                 .process
                 .install(process.clone(), |process| process.stop())

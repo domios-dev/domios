@@ -83,13 +83,14 @@ impl ServiceContext {
         .or_else(|| {
             super::agent_runtime::session_store::default_overlay_for_provider(self, provider)
         });
-        let exists = codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
-            self.agent_registry
-                .with_provider(provider, |provider| {
-                    provider.session_exists(cwd, session) == Some(true)
-                })
-                .unwrap_or(false)
-        });
+        let exists =
+            codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
+                self.agent_registry
+                    .with_provider(provider, |provider| {
+                        provider.session_exists(cwd, session) == Some(true)
+                    })
+                    .unwrap_or(false)
+            });
         if !exists {
             return Err("source session transcript is unavailable".into());
         }

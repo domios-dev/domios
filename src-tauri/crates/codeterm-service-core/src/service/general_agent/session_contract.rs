@@ -68,10 +68,7 @@ pub(super) fn preserved_launch_selection(
     }
     let tab_profile = non_empty_choice(tab.tab_launch_profile);
     let configured_profile = non_empty_choice(configured.launch_profile.as_deref());
-    if configured_profile.is_some()
-        && tab_profile.is_some()
-        && configured_profile != tab_profile
-    {
+    if configured_profile.is_some() && tab_profile.is_some() && configured_profile != tab_profile {
         return configured;
     }
     if configured_profile.is_none() && tab_profile.is_some() {

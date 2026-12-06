@@ -125,7 +125,12 @@ fn general_runtime_target_matching_tracks_both_provider_and_launch_profile() {
         "runtime",
         None
     ));
-    assert!(is_same_runtime_target(Some("runtime"), None, "runtime", None));
+    assert!(is_same_runtime_target(
+        Some("runtime"),
+        None,
+        "runtime",
+        None
+    ));
     assert!(!is_same_runtime_target(
         Some("runtime"),
         Some("alpha"),

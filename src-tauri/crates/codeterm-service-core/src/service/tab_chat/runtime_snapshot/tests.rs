@@ -866,8 +866,9 @@ fn degraded_provider_held_runtime_serves_domios_fallback_mirror_rows() {
     assert_eq!(rows[0].content, "opaque turn-1");
     assert_eq!(rows[1].content, "opaque turn-2");
 
-    let attached = crate::service::agent_runtime::transport::attach_transcript(&fixture.service, &tab_id)
-        .expect("attach_transcript must return fallback mirror when runtime cannot resume");
+    let attached =
+        crate::service::agent_runtime::transport::attach_transcript(&fixture.service, &tab_id)
+            .expect("attach_transcript must return fallback mirror when runtime cannot resume");
     assert_eq!(attached.messages.len(), 2);
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
 }
