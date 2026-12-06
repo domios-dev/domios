@@ -108,10 +108,6 @@ async fn opencode_v2_native_input_promotion_and_successor_identity_match_quickjs
                 handed_off: successor,
             });
         }
-        context.stream_window = Some(RuntimeStreamWindow {
-            frame_sequences: vec![201, 202],
-            turn_requests: witnesses,
-        });
         enqueued.insert(
             0,
             native_input_frame(
@@ -121,7 +117,10 @@ async fn opencode_v2_native_input_promotion_and_successor_identity_match_quickjs
                 json!({"sessionID":"ses_owned"}),
             ),
         );
-        context.stream_window.as_mut().unwrap().frame_sequences = vec![200, 201, 202];
+        context.stream_window = Some(RuntimeStreamWindow {
+            frame_sequences: (200..200 + enqueued.len() as u64).collect(),
+            turn_requests: witnesses,
+        });
         let admitted = provider
             .runtime_reduce(&context, &state, &enqueued)
             .await
@@ -146,6 +145,8 @@ async fn opencode_v2_native_input_promotion_and_successor_identity_match_quickjs
                     json!({"sessionID":"ses_owned"}),
                 ),
             ];
+            context.stream_window.as_mut().unwrap().frame_sequences =
+                (203..203 + transitions.len() as u64).collect();
             let next = provider
                 .runtime_reduce(&context, &state, &transitions)
                 .await
@@ -186,6 +187,9 @@ async fn opencode_v2_native_input_promotion_and_successor_identity_match_quickjs
             })
             .collect();
         assert_eq!(evidence, vec![("steer-0", actual), ("steer-1", actual)]);
+        let replay_start = 210 + coverage.len() as u64;
+        context.stream_window.as_mut().unwrap().frame_sequences =
+            (replay_start..replay_start + delivered.len() as u64).collect();
         assert!(provider
             .runtime_reduce(&context, &promoted.state, &delivered)
             .await
