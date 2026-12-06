@@ -246,6 +246,7 @@ pub(crate) fn join_cli_words(value: Option<Vec<String>>) -> Option<String> {
 
 mod report_refusal;
 mod restart_render;
+mod sleep;
 use report_refusal::handle_report_refusal;
 use restart_render::{render_restart_success, restart_response_outcome};
 
@@ -897,6 +898,9 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
         AgentAction::Compact { tab } => {
             let tab_id = resolve_tab(client, tab);
             super::agent_runtime::handle_compact(&local_http, &base, json, &tab_id);
+        }
+        AgentAction::Sleep { tab } => {
+            sleep::handle(client, tab, json);
         }
         AgentAction::Restart {
             tab,

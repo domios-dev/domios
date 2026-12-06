@@ -5,6 +5,7 @@ interface TeamDisclosureState {
   managersExpanded?: boolean;
   agentsExpanded?: boolean;
   workersExpanded?: boolean;
+  sleepingWorkersExpanded?: boolean;
   terminalsExpanded?: boolean;
   cronsExpanded?: boolean;
 }
@@ -25,6 +26,7 @@ export function loadTeamDisclosureState(teamId: string): Required<TeamDisclosure
     managersExpanded: state?.managersExpanded !== false,
     agentsExpanded: state?.agentsExpanded !== false,
     workersExpanded: state?.workersExpanded !== false,
+    sleepingWorkersExpanded: state?.sleepingWorkersExpanded === true,
     terminalsExpanded: state?.terminalsExpanded === true,
     cronsExpanded: state?.cronsExpanded === true,
   };

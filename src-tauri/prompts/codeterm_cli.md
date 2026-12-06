@@ -32,7 +32,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Stale/wrong agent binding | `tab rebind`, `tab repair --from-evidence`, `tab adopt-agent` | `API-REPAIR` |
 | Utility shells, servers, WSL | `tab new --purpose dev\|qa\|build`, `tab restart\|timeout`, `--shell wsl:<distro>` | `TAB-LIFECYCLE` |
 | Workspace Apps & surfaces | `app search\|--help` (`--backend-cmd`), `surface list\|open\|close` (no `send`) | `APP-AUTHORING`, `WORKSPACE-APPS`, `SURFACES` |
-| Agents: spawn, switch, login, report | `agent spawn\|restart\|switch-provider\|login\|report\|providers\|models\|acp` | `API-SPAWN`, `PROVIDER-SWITCH` |
+| Agents: spawn, switch, sleep, login, report | `agent spawn\|restart\|sleep\|switch-provider\|login\|report\|providers\|models\|acp` | `API-SPAWN`, `PROVIDER-SWITCH` |
 | Usage, credits, child history | `agent usage read\|reset`, `agent child-history`, `agent turns` | `API-CLI` |
 | Becoming an Orchestrator | `agent set-orchestrator`, `agent spawn --role orchestrator` | `AGENT-CONTROL` |
 | Plans, specs, tasks, Curator | `plan --help`, `spec --help`, `task --help`, `plan control-loop show\|run` | `PLAN-EDITING`, `ORCHESTRATION-TASKS` |

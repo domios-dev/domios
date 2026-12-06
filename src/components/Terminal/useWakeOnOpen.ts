@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { invoke } from "../../lib/bridge";
 import { shouldWakeOnOpen } from "../../lib/wakeOnOpen";
 import { restoreStageView, type WakeRequestView } from "../../lib/restoreStageView";
@@ -39,9 +39,31 @@ function requestWake(id: string, retry = false) {
 export function useWakeOnOpen(tab: Tab | undefined, isVisible: boolean) {
   const id = tab?.id;
   const state = useSyncExternalStore(subscribe, () => id ? requests.get(id) ?? idle : idle, () => idle);
+  const visibilityRef = useRef<{ id: string | undefined; awakeWhileVisible: boolean; sleptWhileVisible: boolean }>({
+    id,
+    awakeWhileVisible: false,
+    sleptWhileVisible: false,
+  });
   useEffect(() => {
     if (!id) return;
-    if (shouldWakeOnOpen(tab, isVisible, state.requested)) requestWake(id);
+    const prev = visibilityRef.current;
+    if (prev.id !== id) {
+      prev.id = id;
+      prev.awakeWhileVisible = false;
+      prev.sleptWhileVisible = false;
+    }
+    if (!isVisible) {
+      prev.awakeWhileVisible = false;
+      prev.sleptWhileVisible = false;
+    } else if (!tab?.frozen) {
+      prev.awakeWhileVisible = true;
+      prev.sleptWhileVisible = false;
+    } else if (prev.awakeWhileVisible) {
+      // Putting the currently visible tab to sleep must not immediately wake it back up.
+      prev.sleptWhileVisible = true;
+      prev.awakeWhileVisible = false;
+    }
+    if (!prev.sleptWhileVisible && shouldWakeOnOpen(tab, isVisible, state.requested)) requestWake(id);
     const backendAttached = tab?.backing?.kind !== "pty" || tab.pty_id != null;
     if (backendAttached && !tab?.frozen && state.requested && !state.pending && restoreStageView(tab ?? {}, state).phase === "ready") {
       update(id, idle);

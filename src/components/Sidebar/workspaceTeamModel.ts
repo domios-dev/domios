@@ -51,6 +51,19 @@ export function partitionTeamMembers(members: readonly TeamTabMember[]) {
   return { managers, terminals, workers, agents, surfacesByOwner };
 }
 
+export function partitionSleepingWorkers(workers: readonly TeamTabMember[]): {
+  awakeWorkers: TeamTabMember[];
+  sleepingWorkers: TeamTabMember[];
+} {
+  const awakeWorkers: TeamTabMember[] = [];
+  const sleepingWorkers: TeamTabMember[] = [];
+  for (const member of workers) {
+    if (member.tab.frozen === true) sleepingWorkers.push(member);
+    else awakeWorkers.push(member);
+  }
+  return { awakeWorkers, sleepingWorkers };
+}
+
 /// Every role a Team with a spawn-capable manager can place.
 const TEAM_MEMBER_ROLES = ["orchestrator", "planner", "cartographer", "worker"] as const;
 /// With no spawner inside, only an anchoring role can be placed: it takes no

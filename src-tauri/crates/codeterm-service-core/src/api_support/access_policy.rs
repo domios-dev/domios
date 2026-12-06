@@ -312,6 +312,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         &Method::POST,
                         "chat-view"
                         | "focus"
+                        | "sleep"
                         | "stop"
                         | "restart"
                         | "rename"

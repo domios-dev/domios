@@ -996,6 +996,14 @@ pub(super) fn agent_to_api(action: &AgentAction) -> (String, String, Option<Stri
         crate::AgentAction::Restart { .. } => unsupported(
             "agent restart --mesh requires a non-empty explicit --tab <ID> from the target peer",
         ),
+        crate::AgentAction::Sleep { tab: Some(tab) } if !tab.trim().is_empty() => (
+            "POST".into(),
+            format!("/api/tabs/{}/sleep", urlencoding::encode(tab)),
+            None,
+        ),
+        crate::AgentAction::Sleep { .. } => unsupported(
+            "agent sleep --mesh requires a non-empty explicit --tab <ID> from the target peer",
+        ),
         crate::AgentAction::Usage { .. } => unsupported_agent_action("usage"),
         crate::AgentAction::ChildHistory(_) => unsupported_agent_action("child-history"),
         crate::AgentAction::SetOrchestrator { .. } => unsupported_agent_action("set-orchestrator"),

@@ -133,6 +133,7 @@ describe("tab menu model", () => {
       "make-planner",
       "provider",
       "restart",
+      "sleep",
       "compact",
       "auto-confirm",
       "plugins",
@@ -349,6 +350,62 @@ it("advertised compaction follows the exact session command and PTY declarations
   const advertised = { ...native, agent_runtime_state: { ...native.agent_runtime_state!, controls: { commands: [{ name: "compact", description: "" }] } } };
   expect(compactTarget(advertised, CURRENT)).toEqual({ threadId: "own", bindingNonce: "nonce", epoch: 7 });
   expect(compactTarget(tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" }), { ...CURRENT, compact_command: "/declared" })).toEqual({ threadId: "own", bindingNonce: "nonce" });
+});
+
+it("offers Sleep for eligible awake idle agent tabs and invokes sleep_tab", async () => {
+  const idleAgent = tab({
+    agent_type: "fixture-provider",
+    agent_session_id: "sess-1",
+    session_binding_nonce: "nonce-1",
+    reported_session_binding_nonce: "nonce-1",
+    boot_stage: "agent_ready",
+    frozen: false,
+    protected: false,
+  });
+  const entries = buildTabMenu(input("sidebar", { tab: idleAgent, status: "Idle" }));
+  const sleep = entries.find((entry) => entry.kind === "item" && entry.id === "sleep");
+  if (sleep?.kind !== "item" || sleep.action?.type !== "sleep") {
+    throw new Error("Expected Sleep menu item");
+  }
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true } as T;
+  });
+  try {
+    await performTabMenuAction(idleAgent.id, sleep.action);
+  } finally {
+    __setInvokeForTest(null);
+  }
+  expect(calls).toEqual([{ command: "sleep_tab", args: { tabId: idleAgent.id } }]);
+});
+
+it("omits Sleep for working, waiting, frozen, protected, general, utility, booting, and surface tabs", () => {
+  const base = {
+    agent_type: "fixture-provider",
+    agent_session_id: "sess-1",
+    session_binding_nonce: "nonce-1",
+    reported_session_binding_nonce: "nonce-1",
+    boot_stage: "agent_ready" as const,
+    frozen: false,
+    protected: false,
+  };
+  const cases: Array<[string, Partial<Tab>, "Idle" | "Working" | "Waiting"]> = [
+    ["working", base, "Working"],
+    ["waiting", base, "Waiting"],
+    ["frozen", { ...base, frozen: true }, "Idle"],
+    ["protected", { ...base, protected: true }, "Idle"],
+    ["general", { ...base, role: "Manager", role_profile: "general_agent" }, "Idle"],
+    ["utility shell", { agent_type: null, backing: { kind: "pty" } }, "Idle"],
+    ["surface", { backing: { kind: "surface", plugin_id: "browser", surface_id: "view", instance_id: "i1" } }, "Idle"],
+    ["booting", { ...base, agent_booting: true, boot_stage: "agent_launching" }, "Idle"],
+  ];
+  for (const [label, overrides, status] of cases) {
+    const entries = buildTabMenu(input("sidebar", { tab: tab(overrides), status }));
+    if (entries.some((entry) => entry.id === "sleep")) {
+      throw new Error(`sleep should be hidden for ${label}`);
+    }
+  }
 });
 
 finish();

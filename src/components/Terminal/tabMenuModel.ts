@@ -83,6 +83,7 @@ export type TabMenuAction =
   | { type: "replaceOrchestrator"; view: OrchestratorRecoveryMenuView; providerId: string }
   | { type: "reconnect" }
   | { type: "restart" }
+  | { type: "sleep" }
   | { type: "compact"; target: CompactTarget }
   | { type: "stop" }
   | { type: "fork" }
@@ -112,6 +113,7 @@ export type TabMenuGlyph =
   | "provider"
   | "reconnect"
   | "restart"
+  | "sleep"
   | "compact"
   | "stop"
   | "autoConfirm"
@@ -295,6 +297,16 @@ function recoverySubmenu({ tab, descriptors, orchestrators }: TabMenuInput): Tab
   };
 }
 
+export function canSleepTab(tab: Tab, status: TabStatus | null): boolean {
+  if (tab.protected || tab.role_profile === "general_agent" || tab.frozen) return false;
+  if (tab.close_restore?.stopped || isReadOnlyTab(tab)) return false;
+  if (tab.tab_type !== "Terminal" || tab.backing?.kind === "surface") return false;
+  const isAgent = tab.agent_type != null || tab.backing?.kind === "chat_backend";
+  if (!isAgent) return false;
+  const activity = tabActivity(tab, status);
+  return activity.kind === "idle" && activity.backgroundTasks === 0;
+}
+
 function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMenuItemEntry[] {
   const reconnecting = input.busy?.reconnecting === true;
   const restarting = input.busy?.restarting === true;
@@ -323,6 +335,18 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       disabled: busy,
       ...(shortcut ? { shortcut } : {}),
       action: { type: "reconnect" },
+    });
+  }
+  if (canSleepTab(input.tab, input.status)) {
+    items.push({
+      kind: "item",
+      id: "sleep",
+      testId: "tab-menu-sleep",
+      label: TAB_SESSION_LABELS.sleep,
+      icon: "sleep",
+      title: "Put this idle agent to sleep to free memory; open it or send to it to wake",
+      disabled: busy,
+      action: { type: "sleep" },
     });
   }
   const target = compactTarget(input.tab, input.descriptor);

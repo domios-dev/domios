@@ -239,6 +239,7 @@ it("lists owned background processes and stops one through the same bound thread
 
 const simple = [
   ["wake_tab", "POST", "/api/tabs/tab/wake"],
+  ["sleep_tab", "POST", "/api/tabs/tab/sleep"],
   ["agent_runtime_answer_question", "POST", "/api/tabs/tab/agent/runtime/questions/question/answer"],
   ["agent_runtime_goal", "POST", "/api/tabs/tab/agent/runtime/goal"],
   ["agent_runtime_thread_history", "POST", "/api/tabs/tab/agent/runtime/thread-history"],
