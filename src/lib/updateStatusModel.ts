@@ -45,8 +45,6 @@ export function updateCheckDetails(snapshot: UpdateAvailabilitySnapshot): CheckD
   }))];
 }
 
-export const COULD_NOT_CHECK = "Couldn't check right now.";
-
 export function classifyUpdateStatus(snapshot: UpdateAvailabilitySnapshot) {
   const information = new Map<string, string>();
   for (const item of snapshot.items) {

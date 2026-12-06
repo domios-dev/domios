@@ -1,6 +1,7 @@
 import { CheckCircle2, CircleAlert, Clock3, Download, Globe, Puzzle, RotateCw, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import { useUpdatePanel } from "../hooks/useUpdatePanel";
+import { useTouchOptimizedUi } from "../hooks/useTouchOptimizedUi";
 import { groupUpdates, type UpdateGroup } from "../lib/updatePanelModel";
 import { updateRestartDescription } from "../lib/updateStatusModel";
 import { SettingsCard } from "./Settings/shared";
@@ -40,6 +41,7 @@ export function UpdatePanel({ children, waves = true }: { children?: ReactNode; 
 
 function UpdatePanelContents({ children }: { children?: ReactNode }) {
   const update = useUpdatePanel();
+  const touchMode = useTouchOptimizedUi();
   const hasUpdatable = update.rows.some(item =>
     !item.channelError
     && item.state !== "completed"
@@ -66,7 +68,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                   const rowFailureTooltip = row.state === "failed"
                     ? row.failureReason ?? formatErrorTooltip(update.error, update.errorRecovery, update.errorDetails)
                     : null;
-                  return <div key={item.id} className="grid h-9 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-[var(--ct-border)] last:border-0">
+                  return <div key={item.id} className="grid h-9 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
                     <span aria-hidden="true" className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--ct-muted)]">
                       <RowIcon group={item.group} />
                     </span>
@@ -80,15 +82,15 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                     </div>
                     <div className="flex shrink-0 items-center justify-end gap-1.5">
                       {restart && (
-                        <FloatingTooltip content={restart} placement="left-center">
-                          <span role="status" aria-label={restart} title={restart} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-accent)]">
+                        <FloatingTooltip content={restart} placement="left-center" touchMode={touchMode}>
+                          <span role="status" aria-label={restart} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-accent)]">
                             <RotateCw size={13} aria-hidden="true" />
                           </span>
                         </FloatingTooltip>
                       )}
                       {rowFailureTooltip && (
-                        <FloatingTooltip content={rowFailureTooltip} placement="left-center">
-                          <span role="alert" aria-label={`${item.name} update failed: ${rowFailureTooltip}`} title={rowFailureTooltip} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-red)]">
+                        <FloatingTooltip content={rowFailureTooltip} placement="left-center" touchMode={touchMode}>
+                          <span role="alert" aria-label={`${item.name} update failed: ${rowFailureTooltip}`} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-red)]">
                             <CircleAlert size={14} aria-hidden="true" />
                           </span>
                         </FloatingTooltip>
@@ -103,7 +105,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                           <Clock3 size={14} aria-hidden="true" />
                         </span>
                       )}
-                      {row.state === "completed" && (
+                      {row.state === "completed" && !restart && (
                         <span role="status" aria-label={`${item.name} update completed`} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-green)]">
                           <CheckCircle2 size={14} aria-hidden="true" />
                         </span>
@@ -137,19 +139,19 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
               title="Check again"
               disabled={update.checking || (update.busy && !update.error)}
               onClick={() => void update.retry()}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-surface-hover)] hover:text-[var(--ct-fg)] disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--ct-surface-hover)] hover:text-[var(--ct-fg)] disabled:pointer-events-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${update.checking ? "text-[var(--ct-accent)]" : "text-[var(--ct-muted-fg)] disabled:opacity-40"}`}
             >
               <BusySpinner icon={RotateCw} size={14} spinning={update.checking} />
             </button>
             {panelErrorTooltip && (
-              <FloatingTooltip content={panelErrorTooltip} placement="top-start">
-                <span role="alert" aria-label={`Update failed: ${panelErrorTooltip}`} title={panelErrorTooltip} className="inline-flex h-7 w-7 items-center justify-center text-[var(--ct-red)]">
+              <FloatingTooltip content={panelErrorTooltip} placement="top-start" touchMode={touchMode}>
+                <span role="alert" aria-label={`Update failed: ${panelErrorTooltip}`} className="inline-flex h-7 w-7 items-center justify-center text-[var(--ct-red)]">
                   <CircleAlert size={15} aria-hidden="true" />
                 </span>
               </FloatingTooltip>
             )}
           </div>
-          <Button variant="primary" size="compact" className="gap-1.5" aria-label="Update all" disabled={update.busy || update.checking || update.awaitingRetry || !hasUpdatable} onClick={() => void update.updateAll()}>
+          <Button variant={hasUpdatable ? "primary" : "ghost"} size="compact" className="gap-1.5" aria-label="Update all" disabled={update.busy || update.checking || update.awaitingRetry || !hasUpdatable} onClick={() => void update.updateAll()}>
             <BusySpinner icon={update.busy ? RotateCw : Download} size={13} spinning={update.busy} />
             <span>Update all</span>
           </Button>

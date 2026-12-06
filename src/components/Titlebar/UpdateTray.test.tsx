@@ -237,7 +237,7 @@ it.each([false, true])("shows the native refusal after applying when the Updates
     });
     await render();
     expect(host.querySelector('[data-testid="update-screen"]')).toBeNull();
-    expect(dialog()?.querySelector('[role="alert"]')?.getAttribute("title")).toContain("Update blocked by busy tabs");
+    expect(dialog()?.querySelector('[role="alert"]')?.getAttribute("aria-label")).toContain("Update blocked by busy tabs");
     const blocker = dialog()?.querySelector('[aria-label="Tabs blocking the update"]');
     expect(blocker?.textContent).toContain("Build");
     expect(blocker?.textContent).toContain("Project");
@@ -419,7 +419,8 @@ it("keeps a failed explicit check quiet and shows a failed update through the er
     const alert = dialog.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(dialog.querySelector("details")).toBeNull();
-    expect(alert?.getAttribute("title")).toContain(String(failure));
+    expect(alert?.getAttribute("aria-label")).toContain(String(failure));
+    expect(alert?.getAttribute("title")).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -443,7 +444,8 @@ for (const kind of ["app", "plugin"] as const) {
       const alert = dialog.querySelector('[role="alert"]');
       expect(alert).not.toBeNull();
       expect(dialog.querySelector("details")).toBeNull();
-      expect(alert?.getAttribute("title")).toContain(String(failure));
+      expect(alert?.getAttribute("aria-label")).toContain(String(failure));
+      expect(alert?.getAttribute("title")).toBeNull();
     } finally { await act(async () => root.unmount()); host.remove(); }
   });
 }

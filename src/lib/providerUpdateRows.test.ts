@@ -13,55 +13,61 @@ describe("provider update rows", () => {
         { id: "missing", installed: false },
       ],
     }));
-    expect(rows.map(row => [row.target.provider, row.target.profile, row.currentVersion, row.targetVersion, row.state, row.canApply, row.lastKnown])).toEqual([
-      ["acp", "grok-build", "1.0.93", "1.0.94", "last_known", false, undefined],
-      ["acp", "antigravity", "Unknown", null, "last_known", false, undefined],
+    expect(rows.map(row => [row.target.provider, row.target.profile, row.currentVersion, row.targetVersion, row.state, row.canApply])).toEqual([
+      ["acp", "grok-build", "1.0.93", "1.0.94", "last_known", false],
+      ["acp", "antigravity", "Unknown", null, "last_known", false],
     ]);
     expect(rows[0].id).not.toBe(rows[1].id);
   });
 
-  it("enables actionable CLI offers with an updater and keeps quiet rows free of commentary", () => {
+  it("enables actionable CLI offers only when updater and compatibility support it", () => {
     const base = { installed: true, required: true, detected_version: "1.0.70", updater: "grok update" };
     const [offer] = providerUpdateRows("grok", "Grok", status({
       ...base, latest_version: "1.0.105", update_check_answered: true, update_action_supported: true,
     }));
-    expect([offer.target.provider, offer.target.profile, offer.currentVersion, offer.targetVersion, offer.state, offer.canApply, offer.lastKnown])
-      .toEqual(["grok", null, "1.0.70", "1.0.105", "available", true, undefined]);
+    expect([offer.target.provider, offer.target.profile, offer.currentVersion, offer.targetVersion, offer.state, offer.canApply])
+      .toEqual(["grok", null, "1.0.70", "1.0.105", "available", true]);
+
+    const [blocked] = providerUpdateRows("grok", "Grok", status({
+      ...base, latest_version: "1.0.105", update_check_answered: true, update_action_supported: false,
+    }));
+    expect([blocked.targetVersion, blocked.state, blocked.canApply]).toEqual(["1.0.105", "last_known", false]);
 
     const [noUpdater] = providerUpdateRows("grok", "Grok", status({
       ...base, updater: null, latest_version: "1.0.105", update_check_answered: true, update_action_supported: false,
     }));
-    expect([noUpdater.targetVersion, noUpdater.state, noUpdater.canApply, noUpdater.lastKnown])
-      .toEqual(["1.0.105", "last_known", false, undefined]);
+    expect([noUpdater.targetVersion, noUpdater.state, noUpdater.canApply]).toEqual(["1.0.105", "last_known", false]);
 
     const [unanswered] = providerUpdateRows("aider", "Aider", status({
       installed: true, required: true, detected_version: "0.86.2", latest_version: null, update_check_answered: false, updater: "aider-update",
     }));
-    expect([unanswered.currentVersion, unanswered.targetVersion, unanswered.state, unanswered.canApply, unanswered.lastKnown])
-      .toEqual(["0.86.2", null, "last_known", false, undefined]);
+    expect([unanswered.currentVersion, unanswered.targetVersion, unanswered.state, unanswered.canApply])
+      .toEqual(["0.86.2", null, "last_known", false]);
 
     const unavailable = unavailableProviderUpdateRow("broken", "Broken");
-    expect([unavailable.currentVersion, unavailable.targetVersion, unavailable.canApply, unavailable.lastKnown])
-      .toEqual(["Unknown", null, false, undefined]);
+    expect([unavailable.currentVersion, unavailable.targetVersion, unavailable.canApply]).toEqual(["Unknown", null, false]);
   });
 
-  it("surfaces real running, completed, and failed update_job states", () => {
+  it("surfaces active and current failed jobs while ignoring stale daemon jobs after manual or finished updates", () => {
     const base = { installed: true, required: true, detected_version: "1.0.70", updater: "grok update", update_check_answered: true, update_action_supported: true };
 
     const [running] = providerUpdateRows("grok", "Grok", status({
       ...base, latest_version: "1.0.105", update_job: { tab_id: "t1", state: "running", summary: "Updating CLI…" },
     }));
-    expect([running.state, running.canApply, running.lastKnown]).toEqual(["active", false, undefined]);
+    expect([running.state, running.canApply]).toEqual(["active", false]);
 
     const [failed] = providerUpdateRows("grok", "Grok", status({
       ...base, latest_version: "1.0.105", update_job: { tab_id: "t1", state: "failed", summary: "grok CLI update: exit code 1" },
     }));
     expect([failed.state, failed.canApply, failed.failureReason]).toEqual(["failed", true, "grok CLI update: exit code 1"]);
 
-    const [succeeded] = providerUpdateRows("grok", "Grok", status({
+    expect(providerUpdateRows("grok", "Grok", status({
+      ...base, detected_version: "1.0.105", latest_version: null, update_job: { tab_id: "t1", state: "failed", summary: "old failure" },
+    }))).toEqual([]);
+
+    expect(providerUpdateRows("grok", "Grok", status({
       ...base, detected_version: "1.0.105", latest_version: null, update_job: { tab_id: "t1", state: "succeeded", summary: "grok CLI updated to 1.0.105" },
-    }));
-    expect([succeeded.state, succeeded.currentVersion, succeeded.targetVersion, succeeded.canApply]).toEqual(["completed", "1.0.105", null, false]);
+    }))).toEqual([]);
   });
 
   it("retains completed provider runs with their new version after discovery clears the offer", () => {

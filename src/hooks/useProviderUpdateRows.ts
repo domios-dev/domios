@@ -17,6 +17,7 @@ type ProviderRowSeed = Pick<ProviderUpdateRow, "id" | "name" | "currentVersion" 
 export function useProviderUpdateRows() {
   const [discovered, setDiscovered] = useState<ProviderUpdateRow[]>([]);
   const [runs, setRuns] = useState<Record<string, ProviderRunState>>({});
+  const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const discoveredRef = useRef<ProviderUpdateRow[]>([]);
   discoveredRef.current = discovered;
@@ -110,10 +111,12 @@ export function useProviderUpdateRows() {
             failure = null;
             setDiscovered(next);
             setFailed(sourceFailed);
+            setReady(true);
           } catch {
             if (generation.current === request && mounted.current) {
               setFailed(true);
-              setDiscovered(previous => previous.map(row => ({ ...row, state: "last_known", canApply: false, lastKnown: undefined })));
+              setDiscovered(previous => previous.map(row => ({ ...row, state: "last_known", canApply: false })));
+              setReady(true);
             }
             failure = new Error("Provider update discovery unavailable");
           }
@@ -168,35 +171,45 @@ export function useProviderUpdateRows() {
     subscribe<ProviderCliCompletionEvent | undefined>("provider-cli-completed", payload => {
       const providerId = payload?.provider;
       if (providerId && (payload.operation === undefined || payload.operation === "update")) {
-        setRuns(previous => {
-          const existing = discoveredRef.current.find(row => row.target.provider === providerId && row.target.profile === null);
-          const prior = previous[providerId];
-          const id = existing?.id ?? prior?.id ?? providerRowId(providerId);
-          const name = existing?.name ?? prior?.name ?? `${payload.status?.display_name ?? providerId} CLI`;
-          const fromVersion = payload.old_version ?? prior?.fromVersion ?? existing?.currentVersion;
-          const targetVersion = existing?.targetVersion ?? (prior && "targetVersion" in prior ? prior.targetVersion ?? null : null);
-          const entry: ProviderRunState = payload.success === false
-            ? {
-                id,
-                provider: providerId,
-                name,
-                state: "failed",
-                fromVersion,
-                targetVersion,
-                failureReason: payload.summary?.trim() || "Update failed",
-              }
-            : {
-                id,
-                provider: providerId,
-                name,
-                state: "completed",
-                fromVersion,
-                newVersion: payload.new_version ?? payload.status?.detected_version ?? null,
-              };
-          const next = { ...previous, [providerId]: entry };
-          runsRef.current = next;
-          return next;
-        });
+        if (payload.success === true || payload.success === false) {
+          setRuns(previous => {
+            const existing = discoveredRef.current.find(row => row.target.provider === providerId && row.target.profile === null);
+            const prior = previous[providerId];
+            const id = existing?.id ?? prior?.id ?? providerRowId(providerId);
+            const name = existing?.name ?? prior?.name ?? `${payload.status?.display_name ?? providerId} CLI`;
+            const fromVersion = payload.old_version ?? prior?.fromVersion ?? existing?.currentVersion;
+            const targetVersion = existing?.targetVersion ?? (prior && "targetVersion" in prior ? prior.targetVersion ?? null : null);
+            const entry: ProviderRunState = payload.success === true
+              ? {
+                  id,
+                  provider: providerId,
+                  name,
+                  state: "completed",
+                  fromVersion,
+                  newVersion: payload.new_version ?? payload.status?.detected_version ?? null,
+                }
+              : {
+                  id,
+                  provider: providerId,
+                  name,
+                  state: "failed",
+                  fromVersion,
+                  targetVersion,
+                  failureReason: payload.summary?.trim() || "Update failed",
+                };
+            const next = { ...previous, [providerId]: entry };
+            runsRef.current = next;
+            return next;
+          });
+        } else {
+          setRuns(previous => {
+            if (previous[providerId]?.state !== "active") return previous;
+            const next = { ...previous };
+            delete next[providerId];
+            runsRef.current = next;
+            return next;
+          });
+        }
       }
       void refresh().catch(() => {});
     });
@@ -212,6 +225,7 @@ export function useProviderUpdateRows() {
       runsRef.current = {};
       setDiscovered([]);
       setRuns({});
+      setReady(false);
       setFailed(true);
     };
     const rebind = () => { void refresh().catch(() => {}); };
@@ -229,5 +243,5 @@ export function useProviderUpdateRows() {
   }, [refresh]);
 
   const rows = applyProviderRunStates(discovered, runs);
-  return { rows, refresh, failed, markStarted, markFailed, clearOutcomes };
+  return { rows, ready, refresh, failed, markStarted, markFailed, clearOutcomes };
 }

@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useUpdateAvailability } from "./useUpdateAvailability";
-import { appIntentFinished, appIntentSatisfied, appendUpdateFailure, targetInstalled, restoredAppIntentInterrupted, updateRunRows, availabilityIntent, hasUpdateBadge, nextUpdateStep, panelItems, readUpdateIntent, updateableItems, type UpdateIntent, type UpdateItem, UPDATE_INTENT_KEY } from "../lib/updatePanelModel";
+import { appIntentFinished, appIntentSatisfied, targetInstalled, restoredAppIntentInterrupted, updateRunRows, availabilityIntent, hasUpdateBadge, nextUpdateStep, panelItems, readUpdateIntent, updateableItems, type UpdateIntent, type UpdateItem, UPDATE_INTENT_KEY } from "../lib/updatePanelModel";
 import { acceptFrontendUpdate, setFrontendUpdateHeld, frontendUpdateOffer, subscribeFrontendUpdateOffer } from "../lib/frontendUpdate/browser";
 import { runPluginSnapshotAction } from "../lib/pluginSnapshotStore";
 import { appliedFrontendRelease, subscribeAppliedFrontendRelease } from "../lib/frontendUpdate/releaseNotes";
 import { useUpdate } from "./useUpdate";
-import { COULD_NOT_CHECK, blockingUpdateTabs, classifyUpdateFailure, classifyUpdateStatus, unavailableSourceKeys, updateCheckDetails, type UpdateFailure } from "../lib/updateStatusModel";
+import { blockingUpdateTabs, classifyUpdateFailure, classifyUpdateStatus, updateCheckDetails, type UpdateFailure } from "../lib/updateStatusModel";
 import { useProviderUpdateRows } from "./useProviderUpdateRows";
 import { launchProviderUpdate } from "../lib/providerUpdate";
 import { DEV_BUILD } from "../lib/devBuild";
@@ -35,15 +35,16 @@ function useUpdatePanelController() {
   const frontendRelease = useSyncExternalStore(subscribeAppliedFrontendRelease, appliedFrontendRelease, () => null);
   const { snapshot, setSnapshot, ready, refresh } = useUpdateAvailability();
   const [intent, setIntent] = useState(savedIntent);
+  const intentRef = useRef(intent);
+  intentRef.current = intent;
   const restoredIntent = useRef(intent);
   const [error, setError] = useState<UpdateFailure | null>(null);
-  const [history, setHistory] = useState<UpdateFailure[]>([]);
   const [starting, setStarting] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [checkResult, setCheckResult] = useState<string | null>(null);
   const [runItems, setRunItems] = useState<UpdateItem[]>([]);
   const [outcomes, setOutcomes] = useState<Record<string, "completed" | "failed">>({});
   const [launchedProviderId, setLaunchedProviderId] = useState<string | null>(null);
+  const launchingProviderRef = useRef<string | null>(null);
   const running = useRef(false);
   const offer = useSyncExternalStore(subscribeFrontendUpdateOffer, frontendUpdateOffer, () => null);
   const status = classifyUpdateStatus(snapshot);
@@ -53,19 +54,14 @@ function useUpdatePanelController() {
   const providerRowsRef = useRef(providerUpdates.rows);
   providerRowsRef.current = providerUpdates.rows;
   const updateable = panelItems(updateableItems(snapshot.items, status.errors));
-  const checkDetails = updateCheckDetails(snapshot);
-  const sourcesFailed = unavailableSourceKeys(status.errors).length > 0 || providerUpdates.failed;
-  const checkDetailsKey = JSON.stringify(checkDetails);
+  const checkDetailsKey = JSON.stringify(updateCheckDetails(snapshot));
   useEffect(() => {
     if (DEV_BUILD && checkDetailsKey !== "[]") console.debug("[updates] check details", JSON.parse(checkDetailsKey));
   }, [checkDetailsKey]);
 
-  useEffect(() => {
-    if (app.installing || app.phase === "success") setHistory(previous => previous.length ? [] : previous);
-  }, [app.installing, app.phase]);
-
   const save = useCallback((next: UpdateIntent | null) => {
     restoredIntent.current = null;
+    intentRef.current = next;
     persistIntent(next);
     setFrontendUpdateHeld(next !== null);
     setIntent(next);
@@ -83,7 +79,9 @@ function useUpdatePanelController() {
       details: "A saved app update target remains uninstalled, but the native updater reports idle.",
       channelUnavailable: false,
     } : null;
-  const nextStep = ready && intent && !error
+  const providersReady = providerUpdates.ready ?? true;
+  const intentReady = ready && (!(intent?.providerIds?.length) || providersReady);
+  const nextStep = intentReady && intent && !error
     ? nextUpdateStep(intent, hostVersion, [...updateable, ...providerUpdates.rows]) : null;
   const stepKind = nextStep?.kind === "interface" && !offer ? "waitForApp" : nextStep?.kind;
   const pluginId = nextStep?.kind === "plugin" ? nextStep.id : null;
@@ -99,23 +97,24 @@ function useUpdatePanelController() {
 
   useEffect(() => {
     const currentIntent = readUpdateIntent(intentKey);
-    if (!currentIntent || !stepKind || stepKind === "waitForApp" || running.current) return;
+    if (!currentIntent || !stepKind || stepKind === "waitForApp") return;
     if (stepKind === "provider" && providerRowId) {
-      if (launchedProviderId === providerRowId) return;
+      if (launchedProviderId === providerRowId || launchingProviderRef.current === providerRowId) return;
       const providerRow = providerRowsRef.current.find(row => row.id === providerRowId);
       if (!providerRow || providerRow.target.profile !== null) {
-        save(advanceProviderIntent(currentIntent, providerRowId));
+        save(advanceProviderIntent(intentRef.current ?? currentIntent, providerRowId));
         return;
       }
       if (providerRow.state === "active") {
+        launchingProviderRef.current = providerRowId;
         setLaunchedProviderId(providerRowId);
         return;
       }
       if (!providerRow.canApply || providerRow.targetVersion === null) {
-        save(advanceProviderIntent(currentIntent, providerRowId));
+        save(advanceProviderIntent(intentRef.current ?? currentIntent, providerRowId));
         return;
       }
-      running.current = true;
+      launchingProviderRef.current = providerRowId;
       providerUpdates.markStarted?.(providerRow);
       setLaunchedProviderId(providerRowId);
       void (async () => {
@@ -125,14 +124,15 @@ function useUpdatePanelController() {
         } catch (failure) {
           const reason = failure instanceof Error ? failure.message : String(failure);
           providerUpdates.markFailed?.(providerRow, reason);
-          setLaunchedProviderId(null);
-          save(advanceProviderIntent(currentIntent, providerRowId));
-        } finally {
-          running.current = false;
+          if (launchingProviderRef.current === providerRowId) launchingProviderRef.current = null;
+          setLaunchedProviderId(current => current === providerRowId ? null : current);
+          const latest = intentRef.current;
+          if (latest) save(advanceProviderIntent(latest, providerRowId));
         }
       })();
       return;
     }
+    if (running.current) return;
     if (stepKind === "complete" && currentIntent.stage === "app") { save(null); return; }
     running.current = true;
     const activeRow = availableRows.current.find(item => item.id === pluginId);
@@ -177,6 +177,7 @@ function useUpdatePanelController() {
     if (!intent || stepKind !== "provider" || !providerRowId || launchedProviderId !== providerRowId) return;
     const current = providerUpdates.rows.find(row => row.id === providerRowId);
     if (!current || current.state === "completed" || current.state === "failed") {
+      if (launchingProviderRef.current === providerRowId) launchingProviderRef.current = null;
       setLaunchedProviderId(null);
       save(advanceProviderIntent(intent, providerRowId));
     }
@@ -196,7 +197,6 @@ function useUpdatePanelController() {
     running.current = true;
     setStarting(true);
     setError(null);
-    setHistory([]);
     setRunItems(items.filter(item => !item.channelError));
     setOutcomes({});
     try {
@@ -240,7 +240,6 @@ function useUpdatePanelController() {
     running.current = true;
     setStarting(true);
     setError(null);
-    setHistory([]);
     try {
       setRunItems(panelItems([item]));
       setOutcomes({});
@@ -261,27 +260,18 @@ function useUpdatePanelController() {
     if (checking || ((starting || intent || app.installing || anyProviderActive) && !error && !app.error && !restoredFailure)) return;
     const retirementBoundary = app.captureFailureBoundary();
     setChecking(true);
-    setCheckResult(null);
-    const previousFailure = error ?? (app.error ? classifyUpdateFailure(app.error) : null) ?? restoredFailure;
-    if (previousFailure) setHistory(previous => appendUpdateFailure(previous, previousFailure));
+    launchingProviderRef.current = null;
     setLaunchedProviderId(null);
     providerUpdates.clearOutcomes?.();
     save(null);
     setError(null);
     try {
-      const [fresh, providerRows] = await Promise.all([refresh(true), providerUpdates.refresh()]);
-      const freshErrors = classifyUpdateStatus(fresh).errors;
-      const available = panelItems(updateableItems(fresh.items, freshErrors));
-      if (available.length) setHistory([]);
+      await Promise.all([refresh(true), providerUpdates.refresh()]);
       if (app.error) await app.refresh(true, { retirementBoundary });
       setRunItems([]);
       setOutcomes({});
-      const offers = available.length + providerRows.filter(row => row.state === "available" && row.canApply).length;
-      setCheckResult(offers ? `Check complete: ${offers} update(s) available.`
-        : unavailableSourceKeys(freshErrors).length ? COULD_NOT_CHECK : "Check complete: everything is up to date.");
     } catch (failure) {
       if (DEV_BUILD) console.debug("Update check failed", failure);
-      setCheckResult(COULD_NOT_CHECK);
     }
     finally { setChecking(false); }
   };
@@ -307,7 +297,7 @@ function useUpdatePanelController() {
     snapshot, items, rows, providerRows, activeId, appStaged: app.phase === "success", awaitingRetry: Boolean(intent && failure),
     appProgress: app.status === "downloading" && app.downloadTotalBytes && app.downloadTotalBytes > 0
       ? Math.min(100, Math.max(0, app.downloadedBytes / app.downloadTotalBytes * 100)) : null,
-    frontendRelease, history, checking, checkResult, information: status.information, checkDetails, sourcesFailed,
+    frontendRelease, checking,
     busy: starting || (!failure && intent !== null) || app.installing || anyProviderActive,
     error: failure, errorRecovery, errorDetails, blockingTabs: blockingUpdateTabs(errorDetails),
     updateAll, applyItem, retry, refresh,

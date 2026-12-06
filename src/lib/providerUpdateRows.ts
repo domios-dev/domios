@@ -113,29 +113,17 @@ export function providerUpdateRows(providerId: string, name: string, status: Pro
       canApply: false,
     }];
   }
-  if (job?.state === "failed") {
+  if (job?.state === "failed" && hasNewerTarget) {
     return [{
       id, group: "Providers", name: rowName,
-      currentVersion: current ?? "Unknown",
+      currentVersion: current!,
       targetVersion,
       state: "failed",
       alreadyCurrent: false,
       kind: "provider",
       target,
-      canApply: Boolean(targetVersion && hasUpdater),
+      canApply: hasUpdater,
       failureReason: job.summary?.trim() || "Update failed",
-    }];
-  }
-  if (job?.state === "succeeded" && !hasNewerTarget) {
-    return [{
-      id, group: "Providers", name: rowName,
-      currentVersion: current ?? "Unknown",
-      targetVersion: null,
-      state: "completed",
-      alreadyCurrent: true,
-      kind: "provider",
-      target,
-      canApply: false,
     }];
   }
   if (hasNewerTarget) {

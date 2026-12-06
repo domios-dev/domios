@@ -30,16 +30,16 @@ pub(crate) fn operation_command(
     if !status.required {
         return Err("This provider requires no CLI".into());
     }
+    if matches!(operation, CliOperation::Update) {
+        if let Some(reason) = &status.update_refusal {
+            return Err(reason.clone());
+        }
+    }
     let command = match operation {
         CliOperation::Install => &status.installer,
         CliOperation::Update => &status.updater,
     };
     let command = command.clone().ok_or_else(|| {
-        if matches!(operation, CliOperation::Update) {
-            if let Some(reason) = &status.update_refusal {
-                return reason.clone();
-            }
-        }
         format!(
             "Provider has no CLI {} command for {platform}",
             operation.label()
@@ -180,25 +180,28 @@ pub fn launch_with_dispatch(
     }
     let mut command = operation_command(&status, operation, platform)?;
     let mut target = None;
-    if matches!(operation, CliOperation::Update)
-        && (explicit_update || command.contains("{version}"))
-    {
+    if is_update {
         let updater_provider = svc
             .agent_registry
             .provider_arc(provider)
             .ok_or_else(|| "CLI update provider is unavailable".to_string())?;
-        let available = super::provider_update::newer_target(updater_provider.check_for_update())
-            .ok_or_else(|| "No supported CLI update target is available".to_string())?;
-        command = if command.contains("{version}") {
-            super::provider_update::compatible_command_for_target(
+        let compatibility = updater_provider.cli_compatibility();
+        let available = super::provider_update::newer_target(updater_provider.check_for_update());
+        if let Some(available) = available {
+            command = super::provider_update::compatible_command_for_target(
                 &command,
                 &available.latest_version,
-                updater_provider.cli_compatibility().as_ref(),
-            )?
-        } else {
-            command
-        };
-        target = Some(available);
+                compatibility.as_ref(),
+            )?;
+            target = Some(available);
+        } else if compatibility.as_ref().is_some_and(|manifest| {
+            manifest.validate().is_err()
+                || (!manifest.breaking.is_empty() && !command.contains("{version}"))
+        }) {
+            return Err("CLI update command is withheld by provider compatibility rules".into());
+        } else if explicit_update || command.contains("{version}") {
+            return Err("No supported CLI update target is available".into());
+        }
     }
     command = update::prepare_command(command, platform)?;
     let prerequisites = match operation {
@@ -320,7 +323,10 @@ pub fn launch_with_dispatch(
                 if success { format!("{} CLI updated to {}", provider, new_version.as_deref().unwrap_or_default()) }
                 else { format!("{}; installed version could not be verified as the requested target", completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())) }
             } else if is_update && success {
-                if let Some(version) = new_version.as_deref() {
+                if let Some(version) = new_version
+                    .as_deref()
+                    .filter(|version| old_version.as_deref() != Some(*version))
+                {
                     format!("{provider} CLI updated to {version}")
                 } else {
                     completion_summary(&provider, operation, completion, status.as_ref())
@@ -331,9 +337,15 @@ pub fn launch_with_dispatch(
                 completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())
             };
             if is_update {
-                update::record(&provider, codeterm_plugin::provider_cli::ProviderCliUpdateJob {
-                    tab_id: monitor_tab.clone(), state: if success { "succeeded" } else { "failed" }.into(), summary: summary.clone(),
-                });
+                let terminal_job = codeterm_plugin::provider_cli::ProviderCliUpdateJob {
+                    tab_id: monitor_tab.clone(),
+                    state: if success { "succeeded" } else { "failed" }.into(),
+                    summary: summary.clone(),
+                };
+                update::record(&provider, terminal_job.clone());
+                if let Some(s) = status.as_mut() {
+                    s.update_job = Some(terminal_job);
+                }
                 if explicit_update {
                     super::provider_update::publish_available(&service, &provider, if success { None } else { target });
                 }

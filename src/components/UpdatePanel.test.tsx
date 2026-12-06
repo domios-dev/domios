@@ -5,6 +5,7 @@ import type { UpdateAvailabilitySnapshot } from "../lib/updateAvailability";
 
 const fake = vi.hoisted(() => ({
   providerRows: [] as import("../lib/providerUpdateRows").ProviderUpdateRow[],
+  providersReady: true,
   launchProvider: vi.fn(),
   check: vi.fn(),
   plugin: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock("../hooks/useProviderUpdateRows", async () => {
         fake.providerRows = fake.providerRows.filter(item => item.state !== "completed");
         bump(n => n + 1);
       }, []);
-      return { rows: fake.providerRows, failed: false, refresh: async () => fake.providerRows, markStarted, markFailed, clearOutcomes };
+      return { rows: fake.providerRows, ready: fake.providersReady, failed: false, refresh: async () => fake.providerRows, markStarted, markFailed, clearOutcomes };
     },
   };
 });
@@ -46,7 +47,7 @@ import { UpdatePanel } from "./UpdatePanel";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const available: UpdateAvailabilitySnapshot = { errors: {}, items: ["git", "grok"].map(id => ({ id, kind: "plugin", installed: "1.0.0", latest: "2.0.0", compatible: true, state: "update_available", reason: "newer", channel: "official" })) };
-afterEach(() => { localStorage.clear(); fake.providerRows = []; vi.resetAllMocks(); Object.assign(fake.app, { installing: false, error: null, currentVersion: "1.0.0", phase: "idle", nativeStatusObserved: false }); });
+afterEach(() => { localStorage.clear(); fake.providerRows = []; fake.providersReady = true; vi.resetAllMocks(); Object.assign(fake.app, { installing: false, error: null, currentVersion: "1.0.0", phase: "idle", nativeStatusObserved: false }); });
 
 for (const outcome of ["success", "failure", "external"] as const) {
   it(`locks actions and retains component outcomes after ${outcome}`, async () => {
@@ -81,7 +82,8 @@ for (const outcome of ["success", "failure", "external"] as const) {
       if (outcome === "failure") {
         const alert = host.querySelector('[role="alert"]');
         expect(alert?.getAttribute("aria-label")).toContain("git update failed");
-        expect(alert?.getAttribute("title")).toContain("opaque refusal");
+        expect(alert?.getAttribute("aria-label")).toContain("opaque refusal");
+        expect(alert?.getAttribute("title")).toBeNull();
       } else {
         for (const id of ["git", "grok"]) expect(host.querySelector(`[aria-label="${id} update completed"]`)).not.toBeNull();
         expect(host.querySelector('[aria-label$="update active"]')).toBeNull();
@@ -105,7 +107,8 @@ it("reports failed diagnostics via tooltip icon and clears removed installs afte
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Update git"]')!.click());
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.getAttribute("aria-label")).toContain("git");
-    expect(alert?.getAttribute("title")).toContain("opaque final rename refusal");
+    expect(alert?.getAttribute("aria-label")).toContain("opaque final rename refusal");
+    expect(alert?.getAttribute("title")).toBeNull();
     expect(host.querySelector("details")).toBeNull();
     fake.check.mockResolvedValue({ items: [], errors: {} });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Check again"]')!.click());
@@ -171,7 +174,8 @@ it.each(["Update Domios", "Update all"])("keeps a blocked tab open and shows the
     expect(blockers.querySelector("button")).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
     expect(fake.app.applyUpdate).toHaveBeenCalledExactlyOnceWith({ failureSurface: "inline" });
-    expect(host.querySelector('[role="alert"]')?.getAttribute("title")).toContain("HTTP 429");
+    expect(host.querySelector('[role="alert"]')?.getAttribute("aria-label")).toContain("HTTP 429");
+    expect(host.querySelector('[role="alert"]')?.getAttribute("title")).toBeNull();
     expect(host.querySelector('[aria-label="Tabs blocking the update"]')).toBeNull();
     expect(host.textContent).not.toContain("Build in Project");
   } finally { await dispose(); }
@@ -288,7 +292,6 @@ it.each(["1.18.2", "1.18.3"])("silently clears a restored app target satisfied b
     await act(async () => root.render(<UpdatePanelProvider><Probe /></UpdatePanelProvider>));
     expect(localStorage.getItem("codeterm.update-all.intent")).toBeNull();
     expect(panel.error).toBeFalsy();
-    expect(panel.history).toEqual([]);
     expect(panel.busy).toBe(false);
     expect(panel.awaitingRetry).toBe(false);
     expect(panel.activeId).toBeNull();
@@ -351,54 +354,26 @@ it.each([
     expect(panel.awaitingRetry).toBe(true);
     fake.check.mockResolvedValue({ items: [], errors: {} });
     await act(async () => panel.retry());
-    expect(panel.history).toHaveLength(1);
     expect(panel.error).toBeFalsy();
     fake.check.mockResolvedValue(offer);
     if (retirement === "check") {
       await act(async () => panel.retry());
-      expect(panel.history).toEqual([]);
     } else {
       await act(async () => fake.changed!({ payload: offer }));
-      expect(panel.history).toHaveLength(1);
     }
     await act(async () => action === "all" ? panel.updateAll() : panel.applyItem("app"));
     expect(fake.app.applyUpdate).toHaveBeenCalledExactlyOnceWith({ failureSurface: "inline" });
     expect(panel.busy).toBe(true);
     expect(panel.activeId).toBe("app");
-    expect(panel.history).toEqual([]);
     expect(panel.error).toBeFalsy();
     Object.assign(fake.app, { installing: false, phase: "success", currentVersion: "2.0.0" });
     const installed: UpdateAvailabilitySnapshot = { errors: {}, items: offer.items.map(item => ({ ...item, installed: "2.0.0", state: "up_to_date" })) };
     fake.check.mockResolvedValue(installed);
     await act(async () => fake.changed!({ payload: installed }));
     expect(panel.busy).toBe(false);
-    expect(panel.history).toEqual([]);
     expect(panel.error).toBeFalsy();
     expect(panel.awaitingRetry).toBe(false);
     expect(panel.rows.find(row => row.id === "app")?.state).toBe("completed");
-  } finally { await act(async () => root.unmount()); }
-});
-
-it.each(["applying", "success"])("retires archived failures when the native updater reports %s", async phase => {
-  localStorage.setItem("codeterm.update-all.intent", JSON.stringify({ stage: "app", appTarget: "2.0.0", pluginIds: [], interfaceRequested: false }));
-  Object.assign(fake.app, { nativeStatusObserved: true });
-  fake.check.mockResolvedValue({ items: [], errors: {} });
-  let panel!: ReturnType<typeof useUpdatePanel>;
-  function Probe() { panel = useUpdatePanel(); return null; }
-  const host = document.createElement("div");
-  const root = createRoot(host);
-  const render = () => root.render(<UpdatePanelProvider><Probe /></UpdatePanelProvider>);
-  try {
-    await act(async () => render());
-    expect(panel.error).toBeTruthy();
-    await act(async () => panel.retry());
-    expect(panel.history).toHaveLength(1);
-    Object.assign(fake.app, { phase, installing: phase === "applying" });
-    await act(async () => render());
-    expect(panel.history).toEqual([]);
-    Object.assign(fake.app, { phase: "idle", installing: false });
-    await act(async () => render());
-    expect(panel.history).toEqual([]);
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -414,8 +389,9 @@ it("exposes the typed install handoff failure reason and relaunch recovery on th
   const { host, dispose } = await renderPanel({ errors: {}, items: [offer] });
   try {
     const alert = host.querySelector('[role="alert"]');
-    expect(alert?.getAttribute("title")).toContain("native host attachment");
-    expect(alert?.getAttribute("title")).toContain("Relaunch the Domios desktop app");
+    expect(alert?.getAttribute("aria-label")).toContain("native host attachment");
+    expect(alert?.getAttribute("aria-label")).toContain("Relaunch the Domios desktop app");
+    expect(alert?.getAttribute("title")).toBeNull();
   } finally { await dispose(); }
 });
 
@@ -499,7 +475,8 @@ it("shows the failure reason in the error icon tooltip and lets the owner retry 
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Update Grok CLI"]')!.click());
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.getAttribute("aria-label")).toContain("Grok CLI update failed");
-    expect(alert?.getAttribute("title")).toContain("npm is required to update grok");
+    expect(alert?.getAttribute("aria-label")).toContain("npm is required to update grok");
+    expect(alert?.getAttribute("title")).toBeNull();
     expect(host.textContent).not.toContain("npm is required to update grok");
     const retryRow = host.querySelector<HTMLButtonElement>('button[aria-label="Update Grok CLI"]')!;
     expect(retryRow.disabled).toBe(false);
@@ -551,4 +528,57 @@ it("updates plugins and provider CLIs together through Update all and keeps Upda
     expect(quiet.host.querySelector<HTMLButtonElement>('button[aria-label="Update all"]')?.disabled).toBe(true);
     expect(quiet.host.querySelector('button[aria-label^="Update "]:not([aria-label="Update all"])')).toBeNull();
   } finally { await quiet.dispose(); }
+});
+
+it("retains restored providerIds until provider discovery is ready, then runs them", async () => {
+  const grokId = JSON.stringify(["provider", "grok", null]);
+  const saved = JSON.stringify({ stage: "app", appTarget: "2.0.0", pluginIds: [], providerIds: [grokId], interfaceRequested: false });
+  localStorage.setItem("codeterm.update-all.intent", saved);
+  Object.assign(fake.app, { currentVersion: "2.0.0", nativeStatusObserved: true });
+  fake.providersReady = false;
+  fake.providerRows = [];
+  fake.launchProvider.mockResolvedValue({ tab_id: "cli-3", launch_state: "command_dispatched" });
+  const { host, dispose } = await renderPanel({ errors: {}, items: [{ id: "app", kind: "app", installed: "2.0.0", latest: "2.0.0", compatible: true, state: "up_to_date", reason: "same_version", channel: null }] });
+  try {
+    expect(localStorage.getItem("codeterm.update-all.intent")).toBe(saved);
+    expect(fake.launchProvider).not.toHaveBeenCalled();
+
+    fake.providersReady = true;
+    fake.providerRows = [{
+      id: grokId, kind: "provider", target: { provider: "grok", profile: null }, group: "Providers",
+      name: "Grok CLI", currentVersion: "1.0.70", targetVersion: "1.0.105", state: "available", alreadyCurrent: false, canApply: true,
+    }];
+    await act(async () => fake.notifyProviderRows?.());
+    expect(fake.launchProvider).toHaveBeenCalledExactlyOnceWith("grok");
+    expect(host.querySelector('[aria-label="Grok CLI update active"]')).not.toBeNull();
+  } finally { await dispose(); }
+});
+
+it("advances Update all to the next provider even if completion arrives before launchProviderUpdate resolves", async () => {
+  const grokId = JSON.stringify(["provider", "grok", null]);
+  const opencodeId = JSON.stringify(["provider", "opencode", null]);
+  fake.providerRows = [
+    { id: grokId, kind: "provider", target: { provider: "grok", profile: null }, group: "Providers", name: "Grok CLI", currentVersion: "1.0.70", targetVersion: "1.0.105", state: "available", alreadyCurrent: false, canApply: true },
+    { id: opencodeId, kind: "provider", target: { provider: "opencode", profile: null }, group: "Providers", name: "OpenCode CLI", currentVersion: "2.3.0", targetVersion: "2.4.0", state: "available", alreadyCurrent: false, canApply: true },
+  ];
+  let resolveFirst!: (value: { tab_id: string; launch_state: string }) => void;
+  fake.launchProvider
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+    .mockResolvedValueOnce({ tab_id: "cli-5", launch_state: "command_dispatched" });
+  const { host, dispose } = await renderPanel({ errors: {}, items: [] });
+  try {
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Update all"]')!.click());
+    expect(fake.launchProvider).toHaveBeenCalledExactlyOnceWith("grok");
+
+    fake.providerRows = fake.providerRows.map(row => row.id === grokId ? { ...row, state: "completed", alreadyCurrent: true, canApply: false } : row);
+    await act(async () => fake.notifyProviderRows?.());
+    expect(fake.launchProvider).toHaveBeenCalledTimes(2);
+    expect(fake.launchProvider).toHaveBeenLastCalledWith("opencode");
+
+    await act(async () => { resolveFirst({ tab_id: "cli-4", launch_state: "command_dispatched" }); });
+    fake.providerRows = fake.providerRows.map(row => row.id === opencodeId ? { ...row, state: "completed", alreadyCurrent: true, canApply: false } : row);
+    await act(async () => fake.notifyProviderRows?.());
+    expect(host.querySelector('[aria-label="OpenCode CLI update completed"]')).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Check again"]')?.disabled).toBe(false);
+  } finally { await dispose(); }
 });
