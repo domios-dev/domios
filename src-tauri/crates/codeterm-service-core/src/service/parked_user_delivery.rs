@@ -418,6 +418,11 @@ impl super::ServiceContext {
                 binding_nonce,
             );
         }
+        if self.tab_chat_backing(&authority.tab_id).is_some() {
+            return authority.session_id.as_deref() == Some(session_id)
+                && authority.binding_nonce == binding_nonce
+                && self.chatbackend_inbound_authority_is_current(authority);
+        }
         self.user_authority_pty_generation_is_current(authority)
             && self
                 .mux
@@ -766,6 +771,11 @@ impl super::ServiceContext {
                 let boundary =
                     OwnerWakeBoundary::after_drain(generation, dispatch_generation, &outcome);
                 let refusal_generation = boundary.refusal_generation();
+                #[cfg(any(test, feature = "test-support"))]
+                owner.drained_dispatch_generation.fetch_max(
+                    refusal_generation.unwrap_or(dispatch_generation),
+                    Ordering::Release,
+                );
                 let changed = || {
                     boundary.changed(
                         owner.wake_generation.load(Ordering::Acquire),

@@ -342,6 +342,9 @@ pub fn await_owner_idle(fixture: &ServiceFixture, tab_id: &str) {
         .pending_delivery_payloads
         .user_sends
         .tab(tab_id);
+    let requested_dispatch = owner.dispatch_generation.load(Ordering::Acquire);
+    let caught_up =
+        || owner.drained_dispatch_generation.load(Ordering::Acquire) >= requested_dispatch;
     let (idle_tx, idle_rx) = mpsc::sync_channel(1);
     let callback_tx = idle_tx.clone();
     let _boundary = OwnerIdleBoundary::install(
@@ -352,7 +355,7 @@ pub fn await_owner_idle(fixture: &ServiceFixture, tab_id: &str) {
     );
     if !owner.running.load(Ordering::Acquire)
         && (owner.revoked.load(Ordering::Acquire)
-            || owner.waiting_for_dispatch.load(Ordering::Acquire))
+            || owner.waiting_for_dispatch.load(Ordering::Acquire) && caught_up())
     {
         fixture
             .service
@@ -367,7 +370,9 @@ pub fn await_owner_idle(fixture: &ServiceFixture, tab_id: &str) {
         idle_rx
             .recv_timeout(TEST_DEADLINE)
             .expect("user owner reaches its idle boundary");
-        if !owner.running.load(Ordering::Acquire) {
+        if !owner.running.load(Ordering::Acquire)
+            && (owner.revoked.load(Ordering::Acquire) || caught_up())
+        {
             fixture
                 .service
                 .ready_user_send_tasks
