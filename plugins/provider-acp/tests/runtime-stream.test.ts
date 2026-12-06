@@ -471,7 +471,10 @@ for (const priorTurn of [false,true]) {
   let projected:JsonValue=null;
   if (priorTurn) projected=runtimeReduce({...own,claimedSends:[{sendId:"one",threadId:own.threadId,input:first.input}]},null,[frame("agent_message_chunk","prior")]).state;
   const current=priorTurn ? {...first,sendId:"two",input:{text:"two",attachments:[]}} : first;
-  if (priorTurn) runtimePlan({...own,activeTurnId:"session-fixture:turn:1",activeTurns:[{threadId:own.threadId,turnId:"session-fixture:turn:1"}]},{...current,activeTurnId:"session-fixture:turn:1"});
+  if (priorTurn) {
+    const active={...own,activeTurnId:"session-fixture:turn:1",activeTurns:[{threadId:own.threadId,turnId:"session-fixture:turn:1"}]};
+    assert.equal(runtimePlan(active,{...current,activeTurnId:active.activeTurnId}).action.kind,"refused");
+  }
   const turn=priorTurn ? 2 : 1;
   const scoped={...own,claimedSends:[{sendId:current.sendId,threadId:own.threadId,input:current.input}],streamWindow:{
     frameSequences:[10],turnRequests:[{sendId:current.sendId,turnId:`session-fixture:turn:${turn}`,afterSequence:10,written:true}],
@@ -500,8 +503,9 @@ for (const priorTurn of [false,true]) {
     assert.equal(continuation.content," tail");
     assert.equal(continuation.offset,5);
     assert.equal(continuation.itemId,"session-fixture:turn:1:item:2","a concurrent previous-turn chunk stays in its original row");
+    runtimeResponse(own,first,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+    assert.equal(runtimePlan(own,current).action.kind,"request");
   }
-  if (priorTurn) runtimeResponse(own,first,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
   const next=runtimeReduce({...scoped,streamWindow:{...scoped.streamWindow,frameSequences:[11]}},previous.state,[frame("agent_message_chunk","new first chunk")]);
   assert.equal(next.events.filter(event=>event.kind === "sendEvidence").length,1,"the first postwrite chunk confirms without being dropped");
   assert.equal(next.events.find(event=>event.kind === "sendEvidence")?.turnId,`session-fixture:turn:${turn}`);
@@ -570,22 +574,25 @@ for (const scenario of ["tool-identities","overlapping-prompts","overlapping-ear
         const first=runtimeReduce(bound,null,[updateFrame({sessionUpdate:"tool_call",toolCallId:"self-send",title:"Send",status:"in_progress"})]);
         const active={...bound,activeTurnId:"session-fixture:turn:1",activeTurns:[{threadId:bound.threadId,turnId:"session-fixture:turn:1"}]};
         const next={...submit,activeTurnId:active.activeTurnId,sendId:"queued",input:{text:"queued",attachments:[]}};
-        const secondPlan=runtimePlan(active,next);
+        const refused=runtimePlan(active,next);
+        assert.equal(refused.action.kind,"refused","non-steering mid-turn input stays at the host");
         if (scenario === "overlapping-early-reply") {
-          const early=runtimeResponse(active,next,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
-          assert.ok(early.kind === "complete");
-          assert.equal(early.events?.length,0);
+          const early=runtimeResponse(active,next,refused.state,{kind:"success",value:{stopReason:"end_turn"}});
+          assert.equal(early.kind,"refused","a refused request cannot acquire a reply");
         }
         const settled=runtimeResponse(active,submit,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
         assert.ok(settled.kind === "complete");
-        assert.deepEqual(settled.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[["session-fixture:turn:1","idle"],["session-fixture:turn:2","working"],...(scenario === "overlapping-early-reply" ? [["session-fixture:turn:2","idle"]] : [])]);
+        assert.deepEqual(settled.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[["session-fixture:turn:1","idle"]]);
         assert.ok(settled.events?.some(event=>(event.kind === "chatItem" || event.kind === "chatItemPatch") && event.item.toolStatus === "interrupted"));
+        const sequential={...submit,sendId:"queued",input:{text:"queued",attachments:[]}};
+        const secondPlan=runtimePlan(bound,sequential);
+        assert.equal(secondPlan.action.kind,"request");
         const secondActive={...active,activeTurnId:"session-fixture:turn:2",activeTurns:[{threadId:bound.threadId,turnId:"session-fixture:turn:2"}]};
         runtimeReduce(secondActive,first.state,[frame("agent_message_chunk","second")]);
-        const end=runtimeResponse(secondActive,next,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+        const end=runtimeResponse(secondActive,sequential,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
         assert.ok(end.kind === "complete");
-        assert.deepEqual(end.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),scenario === "overlapping-early-reply" ? [] : [["session-fixture:turn:2","idle"]]);
-        const twice=runtimeResponse(secondActive,next,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+        assert.deepEqual(end.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[["session-fixture:turn:2","idle"]]);
+        const twice=runtimeResponse(secondActive,sequential,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
         assert.ok(twice.kind === "complete");
         assert.equal(twice.events?.length,0);
       }
