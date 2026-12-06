@@ -471,7 +471,7 @@ fn runtime_context_requires_declared_usage_and_exact_current_binding() {
     let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();
     declare_usage(&fixture.service, &session.provider, false);
-    context(&fixture.service, &session, 5, 100, None);
+    context(&fixture.service, &session, 5, 100, None, None);
     assert!(fixture
         .service
         .mux
@@ -481,7 +481,7 @@ fn runtime_context_requires_declared_usage_and_exact_current_binding() {
         .context
         .is_none());
     declare_usage(&fixture.service, &session.provider, true);
-    context(&fixture.service, &session, 5, 100, None);
+    context(&fixture.service, &session, 5, 100, None, None);
     let original = fixture.service.mux.read().get_tab(&tab).unwrap().clone();
     assert_eq!(original.context.as_ref().unwrap().used_tokens, 5);
     for changed in [
@@ -514,16 +514,16 @@ fn runtime_context_requires_declared_usage_and_exact_current_binding() {
         },
     ] {
         *fixture.service.mux.write().get_tab_mut(&tab).unwrap() = changed;
-        context(&fixture.service, &session, 50, 100, Some(1_000_000));
+        context(&fixture.service, &session, 50, 100, None, Some(1_000_000));
         assert_eq!(
             fixture.service.mux.read().get_tab(&tab).unwrap().context,
             original.context
         );
     }
     *fixture.service.mux.write().get_tab_mut(&tab).unwrap() = original.clone();
-    context(&fixture.service, &session, 10_000_001, 100, None);
-    context(&fixture.service, &session, 5, 10_000_001, None);
-    context(&fixture.service, &session, 5, 100, Some(u64::MAX));
+    context(&fixture.service, &session, 10_000_001, 100, None, None);
+    context(&fixture.service, &session, 5, 10_000_001, None, None);
+    context(&fixture.service, &session, 5, 100, None, Some(u64::MAX));
     assert_eq!(
         fixture.service.mux.read().get_tab(&tab).unwrap().context,
         original.context

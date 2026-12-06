@@ -167,7 +167,7 @@ fn runtime_bundle_copy_excludes_development_files_and_preserves_hash() {
     copy_runtime_bundle(source.path(), embedded.path()).unwrap();
     copy_runtime_bundle(embedded.path(), installed.path()).unwrap();
     let mut entries = Vec::new();
-    collect_entries(installed.path(), installed.path(), &mut entries).unwrap();
+    collect_entries(installed.path(), installed.path(), &mut entries, None).unwrap();
     let mut names: Vec<_> = entries.iter().map(|(name, _)| name.as_str()).collect();
     names.sort();
     assert_eq!(
