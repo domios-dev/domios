@@ -3,7 +3,7 @@ use super::{
     model::{RuntimeFailure, RuntimeStoreMismatch, RuntimeStoreRootRole},
 };
 use crate::{
-    multiplexer::types::{SessionStoreBinding, SessionStoreEntry, SessionStoreRootRole, Tab},
+    multiplexer::types::{SessionStoreBinding, SessionStoreEntry, SessionStoreRootRole},
     service::ServiceContext,
 };
 use codeterm_plugin::{
@@ -98,6 +98,7 @@ pub(super) struct PreparedStore {
     overrides: BTreeMap<String, String>,
     removals: Vec<String>,
     overlay: Option<Arc<BTreeMap<String, Option<String>>>>,
+    pending_binding: Option<SessionStoreBinding>,
 }
 
 impl PreparedStore {
@@ -113,6 +114,10 @@ impl PreparedStore {
 
     pub(super) fn removals(&self) -> &[String] {
         &self.removals
+    }
+
+    pub(super) fn take_pending_binding(&mut self) -> Option<SessionStoreBinding> {
+        self.pending_binding.take()
     }
 
     pub(super) fn scope_sync<R>(&self, work: impl FnOnce() -> R) -> R {
@@ -154,38 +159,110 @@ pub(super) fn prepare_launch(
     };
     let port = port_for(svc);
     let overrides = store_overrides_for(svc, provider);
-    let binding = if let Some(recorded) = recorded.filter(|_| is_existing_session) {
+    if let Some(recorded) = recorded.filter(|_| is_existing_session) {
         validate_recorded_binding(&recorded, &declared, port.as_ref(), &overrides, invocation)?;
-        recorded
-    } else {
-        let captured = capture_binding_with_policy(
-            provider,
-            launch.profile(),
-            &declared,
-            port.as_ref(),
-            &overrides,
-            invocation,
-            true,
-        );
-        if let Some(captured_binding) = captured.as_ref() {
-            let mut mux = svc.mux.write();
-            let tab = mux.get_tab_mut(tab_id).ok_or(RuntimeFailure::Superseded)?;
-            if tab.agent_type.as_deref() != Some(provider)
-                || tab.session_binding_nonce.as_deref() != Some(nonce)
-            {
-                return Err(RuntimeFailure::Superseded);
-            }
-            tab.restorable_launch.session_store = Some(captured_binding.clone());
-        }
-        match captured {
-            Some(binding) => binding,
-            None => return Ok(PreparedStore::default()),
-        }
+        return Ok(build_prepared(&recorded, invocation));
+    }
+    // Legacy existing sessions without a recorded store must not create empty dev dirs
+    // or persist a store binding until resume actually succeeds (avoids trapping the tab).
+    let defer_persist = is_existing_session;
+    let captured = capture_binding_with_policy(
+        provider,
+        launch.profile(),
+        &declared,
+        port.as_ref(),
+        &overrides,
+        invocation,
+        !defer_persist,
+    );
+    let Some(binding) = captured else {
+        return Ok(PreparedStore::default());
     };
-    Ok(build_prepared(&binding, invocation))
+    let mut prepared = build_prepared(&binding, invocation);
+    if defer_persist {
+        prepared.pending_binding = Some(binding);
+    } else {
+        let mut mux = svc.mux.write();
+        let tab = mux.get_tab_mut(tab_id).ok_or(RuntimeFailure::Superseded)?;
+        if tab.agent_type.as_deref() != Some(provider)
+            || tab.session_binding_nonce.as_deref() != Some(nonce)
+        {
+            return Err(RuntimeFailure::Superseded);
+        }
+        tab.restorable_launch.session_store = Some(binding);
+    }
+    Ok(prepared)
 }
 
-pub(super) fn refresh_bound_tab(tab: &mut Tab) {
+/// Commits any deferred legacy store binding and refreshes `existed_at_bind` outside
+/// `svc.mux` locks so filesystem probes never block the multiplexer lock.
+pub(super) fn finalize_bound_tab(
+    svc: &ServiceContext,
+    tab_id: &str,
+    nonce: &str,
+    pending_binding: Option<SessionStoreBinding>,
+) {
+    let probes: Vec<(usize, String, bool)> = {
+        let mut mux = svc.mux.write();
+        let Some(tab) = mux.get_tab_mut(tab_id) else {
+            return;
+        };
+        if tab.session_binding_nonce.as_deref() != Some(nonce) {
+            return;
+        }
+        if tab.restorable_launch.session_store.is_none() {
+            if let Some(binding) = pending_binding {
+                tab.restorable_launch.session_store = Some(binding);
+            }
+        }
+        let Some(binding) = tab.restorable_launch.session_store.as_ref() else {
+            return;
+        };
+        binding
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, entry)| {
+                entry
+                    .resolved_path
+                    .as_ref()
+                    .filter(|_| !entry.existed_at_bind)
+                    .map(|path| (idx, path.clone(), entry.is_file))
+            })
+            .collect()
+    };
+    if probes.is_empty() {
+        return;
+    }
+    let accessible: Vec<usize> = probes
+        .into_iter()
+        .filter_map(|(idx, path, is_file)| {
+            path_accessible(Path::new(&path), is_file)
+                .unwrap_or(false)
+                .then_some(idx)
+        })
+        .collect();
+    if accessible.is_empty() {
+        return;
+    }
+    let mut mux = svc.mux.write();
+    let Some(tab) = mux.get_tab_mut(tab_id) else {
+        return;
+    };
+    if tab.session_binding_nonce.as_deref() != Some(nonce) {
+        return;
+    }
+    if let Some(binding) = tab.restorable_launch.session_store.as_mut() {
+        for idx in accessible {
+            if let Some(entry) = binding.entries.get_mut(idx) {
+                entry.existed_at_bind = true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn refresh_bound_tab(tab: &mut crate::multiplexer::types::Tab) {
     let Some(binding) = tab.restorable_launch.session_store.as_mut() else {
         return;
     };
@@ -280,6 +357,85 @@ pub fn default_overlay_for_provider(
         false,
     )?;
     overlay_for_binding(Some(&binding))
+}
+
+pub fn default_overlay_for_adapter(
+    adapter: &dyn crate::agent::provider::AgentProvider,
+    config: &crate::config::schema::AppConfig,
+) -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    let declared = adapter
+        .agent_runtime()
+        .map(|cap| cap.effective_store_environment(None))
+        .unwrap_or_default();
+    if declared.is_empty() {
+        return None;
+    }
+    let overrides = config
+        .agents
+        .get(adapter.id())
+        .map(|cfg| cfg.store_overrides.clone())
+        .unwrap_or_default();
+    if !is_instance_managed(&declared) && overrides.is_empty() {
+        return None;
+    }
+    let binding = capture_binding_with_policy(
+        adapter.id(),
+        None,
+        &declared,
+        &SystemStoreEnv,
+        &overrides,
+        None,
+        false,
+    )?;
+    overlay_for_binding(Some(&binding))
+}
+
+pub async fn default_overlay_for_adapter_async(
+    adapter: Arc<dyn crate::agent::provider::AgentProvider>,
+) -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    codeterm_plugin::js_runtime::spawn_blocking(move || {
+        let config = crate::config::load_config();
+        default_overlay_for_adapter(adapter.as_ref(), &config)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Merged deterministic default store overlay across all registered instance-managed or
+/// explicitly configured providers (used for fallback SQLite lookups when no tab store exists).
+pub fn default_overlay_for_registry(
+    svc: &ServiceContext,
+) -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    let mut merged = BTreeMap::new();
+    for provider_id in svc.agent_registry.provider_ids() {
+        if let Some(overlay) = default_overlay_for_provider(svc, &provider_id) {
+            for (key, value) in overlay.iter() {
+                merged.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    (!merged.is_empty()).then(|| Arc::new(merged))
+}
+
+/// Resolves the tab's recorded session store overlay, falling back to the provider's (or
+/// registry's) deterministic instance default overlay when the tab has no recorded store yet.
+pub fn overlay_for_tab_or_default(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    if let Some(overlay) = overlay_for_tab_any_provider(svc, tab_id) {
+        return Some(overlay);
+    }
+    let provider = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .and_then(|tab| tab.agent_type.clone());
+    if let Some(provider) = provider {
+        return default_overlay_for_provider(svc, &provider);
+    }
+    default_overlay_for_registry(svc)
 }
 
 /// Runs `work` under the provider's deterministic instance store environment unless a
@@ -649,6 +805,7 @@ fn build_prepared(
         overrides,
         removals,
         overlay: (!overlay.is_empty()).then(|| Arc::new(overlay)),
+        pending_binding: None,
     }
 }
 

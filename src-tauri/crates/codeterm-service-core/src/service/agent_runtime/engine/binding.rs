@@ -115,7 +115,6 @@ pub(super) fn bind(
             None,
         );
     })?;
-    super::super::session_store::refresh_bound_tab(tab);
     svc.settle_unused_runtime_thread_credential(tab, Some(thread));
     Ok(())
 }

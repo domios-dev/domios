@@ -79,7 +79,10 @@ impl ServiceContext {
         }
         let store_overlay = super::agent_runtime::session_store::overlay_for_binding(
             source.restorable_launch.session_store.as_ref(),
-        );
+        )
+        .or_else(|| {
+            super::agent_runtime::session_store::default_overlay_for_provider(self, provider)
+        });
         let exists = codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
             self.agent_registry
                 .with_provider(provider, |provider| {

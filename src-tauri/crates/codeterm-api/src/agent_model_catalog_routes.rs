@@ -35,9 +35,17 @@ pub async fn refresh_agent_provider_models(
             .model_catalogue_capability()
             .live_discovery_required;
         codeterm_service_core::agent::model_catalog::invalidate(&body.provider_id);
-        let refreshed = codeterm_service_core::agent::model_catalog::refresh_models(provider, true)
-            .await
-            .is_some();
+        let overlay =
+            codeterm_service_core::service::agent_runtime::session_store::default_overlay_for_provider(
+                &state.svc,
+                &body.provider_id,
+            );
+        let refreshed = codeterm_plugin::provider_account::scope_store_environment(
+            overlay,
+            codeterm_service_core::agent::model_catalog::refresh_models(provider, true),
+        )
+        .await
+        .is_some();
         let reason = (!refreshed)
             .then(|| {
                 codeterm_service_core::agent::model_catalog::last_refresh_failure(&body.provider_id)

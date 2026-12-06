@@ -138,5 +138,17 @@ test("OpenCode migrated SQLite store with both session and session_v2 resolves s
   const ids = (plugin.enumerateSessions() as Array<{ sessionId: string }>).map((item) => item.sessionId);
   assert.ok(ids.includes("ses_v2_only"));
   assert.ok(ids.includes("ses_fixture_owned"));
+
+  const v2Chat = plain(plugin.readStructuredChat("/fixture", "ses_v2_only", null));
+  assert.deepEqual(
+    v2Chat.messages.map((m: { type: string; content: string }) => [m.type, m.content]),
+    [
+      ["user", "opaque-user-turn"],
+      ["assistant", "opaque-assistant-turn"],
+    ],
+  );
+  const v1Chat = plain(plugin.readStructuredChat("/fixture", "ses_fixture_owned", null));
+  assert.ok(v1Chat.messages.some((m: { type: string; content: string }) => m.type === "user" && m.content === "opaque-user-turn"));
+  assert.ok(v1Chat.messages.some((m: { type: string; content: string }) => m.type === "assistant" && m.content === "opaque-assistant-turn"));
   db.close();
 });

@@ -208,7 +208,12 @@ impl FailedLaunchExt for ServiceContext {
                 let store_overlay =
                     crate::service::agent_runtime::session_store::overlay_for_binding(
                         tab.restorable_launch.session_store.as_ref(),
-                    );
+                    )
+                    .or_else(|| {
+                        crate::service::agent_runtime::session_store::default_overlay_for_provider(
+                            self, provider,
+                        )
+                    });
                 let owner = codeterm_plugin::provider_account::with_store_environment(
                     store_overlay,
                     || {

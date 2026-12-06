@@ -561,6 +561,8 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
     let mut state = RuntimeState::unloaded(Some("ses_owned".into()));
     let epoch = state.begin();
     assert!(state.set_recovering(epoch, 1, 2, "runtime_start"));
+    let next_epoch = state.begin();
+    assert!(next_epoch > epoch);
     let recovering = serde_json::to_value(state.snapshot()).unwrap();
     assert_eq!(recovering["state"], "loading");
     assert_eq!(recovering["restoreState"]["kind"], "recovering");
@@ -575,8 +577,8 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
         actual: "/default/config/opencode".into(),
         reason: "recorded config directory is missing".into(),
     };
-    state.degrade(
-        epoch,
+    assert!(state.degrade(
+        next_epoch,
         &RuntimeFailure::SessionStoreUnavailable {
             variable: mismatch.variable.clone(),
             role: mismatch.role,
@@ -586,7 +588,7 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
             mismatches: vec![mismatch],
             missing_model: Some("qa-blackstar/qwen4-35b-a3b".into()),
         },
-    );
+    ));
     let store_json = serde_json::to_value(state.snapshot()).unwrap();
     assert_eq!(store_json["restoreState"]["kind"], "store_mismatch");
     assert_eq!(
@@ -596,18 +598,18 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
     assert_eq!(store_json["restoreState"]["mismatches"][0]["role"], "config");
     assert_eq!(store_json["storeMismatch"]["role"], "config");
 
-    state.degrade(epoch, &RuntimeFailure::ConversationMissing);
+    assert!(state.degrade(next_epoch, &RuntimeFailure::ConversationMissing));
     let gone_json = serde_json::to_value(state.snapshot()).unwrap();
     assert_eq!(gone_json["restoreState"]["kind"], "gone");
 
-    state.degrade_budget_exhausted(epoch, 2, 2, &RuntimeFailure::Deadline);
+    assert!(state.degrade_budget_exhausted(next_epoch, 2, 2, &RuntimeFailure::Deadline));
     let exhausted_json = serde_json::to_value(state.snapshot()).unwrap();
     assert_eq!(exhausted_json["restoreState"]["kind"], "budget_exhausted");
     assert_eq!(exhausted_json["restoreState"]["attempts"], 2);
     assert_eq!(exhausted_json["restoreState"]["limit"], 2);
     assert_eq!(exhausted_json["failureCode"], "deadline");
 
-    assert!(state.load(epoch, "ses_owned"));
+    assert!(state.load(next_epoch, "ses_owned"));
     let ready_json = serde_json::to_value(state.snapshot()).unwrap();
     assert_eq!(ready_json["state"], "loaded");
     assert!(ready_json.get("restoreState").is_none());
@@ -617,4 +619,70 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
         RuntimeRestoreState::Gone { reason: "x".into() },
         RuntimeRestoreState::Gone { .. }
     ));
+}
+
+#[test]
+fn legacy_existing_session_defers_store_persistence_and_dev_dirs_until_finalize_bound_tab() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let dev_root = temp.path().join("domios-dev");
+    let dev_env = Arc::new(FakeEnv::with_instance(
+        home,
+        true,
+        dev_root.clone(),
+        BTreeMap::new(),
+    ));
+    let (mut mux, root_tab) = crate::multiplexer::state::MultiplexerState::new();
+    let ws = mux.find_workspace_for_tab(&root_tab).unwrap();
+    let tab_id = mux.create_tab(&ws).unwrap();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some("opencode".into());
+        tab.agent_session_id = Some("ses_legacy_v2".into());
+        tab.restored_from_snapshot = true;
+        tab.session_binding_nonce = Some("nonce-legacy".into());
+    }
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let _ = svc.set_ext(TestStoreEnv(dev_env));
+    let launch = ResolvedLaunch::unprofiled("opencode", capability_with(instance_managed_entries()));
+
+    let mut prepared =
+        prepare_launch(svc, &tab_id, "opencode", "nonce-legacy", &launch, None).unwrap();
+    let pending = prepared.take_pending_binding();
+    assert!(pending.is_some(), "legacy existing session must defer binding");
+    assert!(
+        svc.mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .restorable_launch
+            .session_store
+            .is_none(),
+        "must not persist session_store before resume succeeds"
+    );
+    assert!(
+        !dev_root.join("provider-stores").exists(),
+        "must not create empty DEV store dir for an unverified legacy session"
+    );
+
+    // Once resume succeeds and dirs exist, finalize_bound_tab persists & marks existed_at_bind.
+    let dev_data = dev_root.join("provider-stores").join("opencode").join("data").join("opencode");
+    std::fs::create_dir_all(&dev_data).unwrap();
+    finalize_bound_tab(svc, &tab_id, "nonce-legacy", pending);
+    let saved = svc
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .restorable_launch
+        .session_store
+        .clone()
+        .expect("binding committed after resume");
+    let data_entry = saved
+        .entries
+        .iter()
+        .find(|e| e.variable == "XDG_DATA_HOME")
+        .unwrap();
+    assert!(data_entry.existed_at_bind);
 }

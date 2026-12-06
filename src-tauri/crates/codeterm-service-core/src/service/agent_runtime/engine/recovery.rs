@@ -51,6 +51,7 @@ pub(in crate::service::agent_runtime) struct Control {
     active: AtomicBool,
     terminal: Mutex<Option<RuntimeFailure>>,
     exhausted: Mutex<Option<(u32, u32)>>,
+    recovering: Mutex<Option<model::RuntimeRestoreState>>,
 }
 
 impl Control {
@@ -70,10 +71,15 @@ impl Control {
     pub(in crate::service::agent_runtime) fn reset(&self) {
         self.terminal.lock().take();
         self.exhausted.lock().take();
+        self.recovering.lock().take();
     }
 
     pub(super) fn exhausted_counts(&self) -> Option<(u32, u32)> {
         *self.exhausted.lock()
+    }
+
+    pub(super) fn recovering_state(&self) -> Option<model::RuntimeRestoreState> {
+        self.recovering.lock().clone()
     }
 
     pub(in crate::service::agent_runtime) fn observe(&self) -> watch::Receiver<bool> {
@@ -81,7 +87,14 @@ impl Control {
     }
 }
 
+pub(super) fn overlay_snapshot(session: &Session, snapshot: &mut model::RuntimeSnapshot) {
+    if snapshot.state == "loading" && snapshot.restore_state.is_none() {
+        snapshot.restore_state = session.recovery.recovering_state();
+    }
+}
+
 pub(super) fn apply_degraded(session: &Session, epoch: u64, reason: &RuntimeFailure) {
+    session.recovery.recovering.lock().take();
     if let Some((attempts, limit)) = session.recovery.exhausted_counts() {
         session
             .state
@@ -97,6 +110,7 @@ struct Active<'a>(&'a Control);
 impl Drop for Active<'_> {
     fn drop(&mut self) {
         self.0.active.store(false, Ordering::Release);
+        self.0.recovering.lock().take();
     }
 }
 
@@ -188,13 +202,21 @@ pub(super) async fn ensure(
         if let Some(reason) = failure.take() {
             if let RuntimeFailure::ModelUnavailable { ref model, .. } = reason {
                 if resume.is_some() {
-                    if let Some(mismatch) =
-                        super::super::session_store::diagnose_model_unavailable_mismatch(
-                            svc,
-                            tab,
-                            &session.provider,
-                            model,
-                        )
+                    let diag_svc = svc.clone();
+                    let diag_tab = tab.to_owned();
+                    let diag_provider = session.provider.clone();
+                    let diag_model = model.clone();
+                    if let Ok(Some(mismatch)) = codeterm_plugin::js_runtime::spawn_blocking(
+                        move || {
+                            super::super::session_store::diagnose_model_unavailable_mismatch(
+                                &diag_svc,
+                                &diag_tab,
+                                &diag_provider,
+                                &diag_model,
+                            )
+                        },
+                    )
+                    .await
                     {
                         return Err(mismatch);
                     }
@@ -204,6 +226,7 @@ pub(super) async fn ensure(
                 .as_ref()
                 .is_some_and(|resume| resume.eligible(svc, tab, session));
             let Some(next_deadline) = budget.claim(Instant::now(), &reason, eligible) else {
+                session.recovery.recovering.lock().take();
                 if transient(&reason) && budget.attempts != 0 {
                     *session.recovery.terminal.lock() = Some(reason.clone());
                     *session.recovery.exhausted.lock() =
@@ -212,6 +235,12 @@ pub(super) async fn ensure(
                 return Err(reason);
             };
             session.recovery.active.store(true, Ordering::Release);
+            let recovering_state = model::RuntimeRestoreState::Recovering {
+                attempt: u32::from(budget.attempts),
+                limit: u32::from(ATTEMPT_LIMIT),
+                trigger: Some(trigger.to_owned()),
+            };
+            *session.recovery.recovering.lock() = Some(recovering_state);
             let epoch = session.state.lock().epoch;
             if session.state.lock().set_recovering(
                 epoch,

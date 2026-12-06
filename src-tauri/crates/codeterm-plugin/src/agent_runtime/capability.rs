@@ -42,6 +42,7 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional)]
     pub store_environment: Vec<RuntimeStoreEnvironmentEntry>,
     /// The agent process starts in a host-owned directory under the profile's data;
     /// its sessions still open in the tab's working directory.
@@ -244,6 +245,7 @@ pub struct AgentRuntimeCapability {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inherited_environment_exclusions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional)]
     pub store_environment: Vec<RuntimeStoreEnvironmentEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

@@ -185,7 +185,13 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
             .session_store
             .as_ref()
             .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
-    );
+    )
+    .or_else(|| {
+        crate::service::agent_runtime::session_store::default_overlay_for_provider(
+            svc,
+            provider.id(),
+        )
+    });
     let Some(stored) = codeterm_plugin::provider_account::with_store_environment(store_env, || {
         read_stored_window(
             provider.as_ref(),

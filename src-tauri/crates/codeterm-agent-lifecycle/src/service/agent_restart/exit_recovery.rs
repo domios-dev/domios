@@ -277,7 +277,7 @@ impl ExitRecoveryExt for ServiceContext {
         let mut restart_claim = self.claim_restart(tab_id, admission)?;
         let records = self.lifecycle_journal.load().records;
         let store_overlay =
-            crate::service::agent_runtime::session_store::overlay_for_tab_any_provider(self, tab_id);
+            crate::service::agent_runtime::session_store::overlay_for_tab_or_default(self, tab_id);
         let recovery = select_journal_recovery_session(&records, tab_id, None, &shell.lineage)
             .and_then(|session_id| {
                 codeterm_plugin::provider_account::with_store_environment(

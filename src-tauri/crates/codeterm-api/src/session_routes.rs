@@ -280,7 +280,15 @@ async fn find_session_off_runtime(
     }
     let registry = state.svc.agent_registry.clone();
     let session_key = session_id.to_string();
-    let found = tokio::task::spawn_blocking(move || registry.find_session(&session_key))
+    let store_overlay =
+        codeterm_service_core::service::agent_runtime::session_store::default_overlay_for_registry(
+            &state.svc,
+        );
+    let found = tokio::task::spawn_blocking(move || {
+        codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
+            registry.find_session(&session_key)
+        })
+    })
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?;
     if found.is_some() {

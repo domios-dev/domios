@@ -100,7 +100,7 @@ pub(super) async fn apply_remembered(
     };
     let Some(model) = model else { return Ok(()) };
     if implicit {
-        if let Some(alternate) = next_listed(session, &model).await {
+        if let Some(alternate) = next_listed(svc, session, &model).await {
             engine::validate_binding(svc, session)?;
             replace_model(&mut session.context.lock().settings, alternate);
             return Ok(());
@@ -208,7 +208,7 @@ pub(super) async fn choose(
     {
         return None;
     }
-    let candidate = next_listed(session, model).await?;
+    let candidate = next_listed(svc, session, model).await?;
     FALLBACK
         .try_with(|permit| (!permit.used.swap(true, Ordering::AcqRel)).then_some(candidate))
         .ok()
@@ -216,30 +216,36 @@ pub(super) async fn choose(
 }
 
 async fn next_listed(
+    svc: &ServiceContext,
     session: &engine::Session,
     refused: &str,
 ) -> Option<crate::agent::provider::ModelInfo> {
     let adapter = session.adapter.lock().clone()?;
     let invocation = session.invocation.lock().clone();
-    codeterm_plugin::provider_account::scope(invocation, async {
-        let provider = adapter.id().to_owned();
-        if !model_catalog::has_live_snapshot(&provider) {
-            model_catalog::refresh_models(adapter, false).await?;
-        }
-        let refused = refused.to_owned();
-        codeterm_plugin::js_runtime::spawn_blocking(move || {
-            model_catalog::resolve_live_models(&provider)?
-                .into_iter()
-                .find(|model| {
-                    model.available != Some(false)
-                        && model.id != refused
-                        && model_catalog::resolve_endpoint_model(&provider, &model.id).is_none()
-                })
-        })
-        .await
-        .ok()
-        .flatten()
-    })
+    let tab_id = session.context.lock().tab_id.clone();
+    let store_overlay = super::session_store::overlay_for_tab_or_default(svc, &tab_id);
+    codeterm_plugin::provider_account::scope_store_environment(
+        store_overlay,
+        codeterm_plugin::provider_account::scope(invocation, async {
+            let provider = adapter.id().to_owned();
+            if !model_catalog::has_live_snapshot(&provider) {
+                model_catalog::refresh_models(adapter, false).await?;
+            }
+            let refused = refused.to_owned();
+            codeterm_plugin::js_runtime::spawn_blocking(move || {
+                model_catalog::resolve_live_models(&provider)?
+                    .into_iter()
+                    .find(|model| {
+                        model.available != Some(false)
+                            && model.id != refused
+                            && model_catalog::resolve_endpoint_model(&provider, &model.id).is_none()
+                    })
+            })
+            .await
+            .ok()
+            .flatten()
+        }),
+    )
     .await
 }
 

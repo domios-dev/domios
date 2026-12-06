@@ -494,11 +494,14 @@ const plugin = {
     } catch {
       v1Rows = null;
     }
-    if (v1Rows !== null) {
+    if (v1Rows && v1Rows.length > 0) {
       return structuredChatFromRows(v1Rows, sessionId, sinceMs, seenAtSinceMs);
     }
     const v2Result = yield* readV2StructuredChatInDb(db, sessionId, sinceMs, seenAtSinceMs);
-    return v2Result ?? structuredChatFromRows([], sessionId, sinceMs, seenAtSinceMs);
+    if (v2Result && (v1Rows === null || v2Result.messages.length > 0 || v2Result.observations.length > 0)) {
+      return v2Result;
+    }
+    return structuredChatFromRows(v1Rows ?? [], sessionId, sinceMs, seenAtSinceMs);
   },
 } satisfies IoExports<PluginModule>;
 

@@ -237,7 +237,7 @@ pub(crate) async fn validate_and_commit_rebind(
         let owned_session_id = session_id.to_string();
         let cwd = evidence.cwd.clone().unwrap_or_default();
         let store_overlay =
-            codeterm_service_core::service::agent_runtime::session_store::overlay_for_tab_any_provider(
+            codeterm_service_core::service::agent_runtime::session_store::overlay_for_tab_or_default(
                 &svc, tab_id,
             );
         tokio::task::spawn_blocking(move || {
