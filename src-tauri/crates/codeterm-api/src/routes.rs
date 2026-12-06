@@ -821,7 +821,7 @@ pub(super) fn create_router_with_preview_admission(
         .route("/api/plugins/tray", get(plugin_tray_routes::list))
         .route(
             "/api/plugins/{id}/tray/action",
-            post(plugin_tray_routes::action),
+            plugin_host_action_routes::owner_post(plugin_tray_routes::action),
         )
         .route("/api/surfaces", get(surface_routes::list))
         .route("/api/surfaces/open", post(surface_routes::open))

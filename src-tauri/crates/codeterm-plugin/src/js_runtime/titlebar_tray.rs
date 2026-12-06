@@ -134,15 +134,15 @@ impl TitlebarTrayProvider for JsTitlebarTrayProvider {
         if let Some(error) = extract_action_error(&raw) {
             return Err(TrayError::Execution(error));
         }
+        let is_bare_ack = raw.is_null()
+            || raw.as_object().is_some_and(|obj| {
+                obj.len() == 1 && obj.get("ok").and_then(Value::as_bool) == Some(true)
+            });
+        if !is_bare_ack && raw.is_object() {
+            return sanitize_snapshot(raw);
+        }
         if has_method(&self.vm, "trayStatus") {
             return self.status().await;
-        }
-        if raw.is_object()
-            && !raw.as_object().is_some_and(|obj| {
-                obj.len() == 1 && obj.get("ok").and_then(Value::as_bool) == Some(true)
-            })
-        {
-            return sanitize_snapshot(raw);
         }
         Ok(TrayStatusSnapshot::default_for_meta(&self.meta))
     }

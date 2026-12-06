@@ -701,7 +701,7 @@ export type TitlebarTrayCapability =
       refreshMs?: number;
     };
 
-export type TrayTone = "idle" | "active" | "warning" | "error";
+export type TrayTone = "idle" | "active" | "warning" | "error" | Tone;
 
 export interface TrayMetric {
   label: string;

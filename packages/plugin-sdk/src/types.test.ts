@@ -479,8 +479,8 @@ import type {
 const trayBoolCap: TitlebarTrayCapability = true;
 const trayObjCap: TitlebarTrayCapability = { icon: "cpu", label: "Models", refreshMs: 5000 };
 const trayMetric: TrayMetric = { label: "VRAM", value: "14.2 / 24 GB" };
-const trayAction: TrayAction = { id: "unload", label: "Unload", tone: "warning" };
-const trayItem: TrayItem = { id: "m1", title: "Qwen3", detail: "14.2 GB", tone: "active", actions: [trayAction] };
+const trayAction: TrayAction = { id: "unload", label: "Unload", tone: "warn" };
+const trayItem: TrayItem = { id: "m1", title: "Qwen3", detail: "14.2 GB", tone: "ok", actions: [trayAction] };
 const traySnapshot: TrayStatusSnapshot = {
   visible: true,
   badge: "14G",
@@ -490,7 +490,12 @@ const traySnapshot: TrayStatusSnapshot = {
   subtitle: "1 loaded",
   metrics: [trayMetric],
   items: [trayItem],
-  actions: [{ id: "stop_all", label: "Stop all", tone: "error" }],
+  actions: [
+    { id: "stop_all", label: "Stop all", tone: "danger" },
+    { id: "reset", label: "Reset", tone: "muted" },
+    { id: "focus", label: "Focus", tone: "accent" },
+    { id: "info", label: "Info", tone: "default" },
+  ],
 };
 const trayPluginModule: PluginModule = {
   trayStatus: () => traySnapshot,

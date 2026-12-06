@@ -11,13 +11,32 @@ import {
   type PluginTrayTone,
 } from "./usePluginTray";
 
-const TONE_DOT_COLOR: Record<Exclude<PluginTrayTone, "idle">, string> = {
+type CanonicalTrayTone = "idle" | "active" | "warning" | "error";
+
+function normalizeTone(tone?: PluginTrayTone): CanonicalTrayTone {
+  switch (tone) {
+    case "active":
+    case "ok":
+    case "accent":
+      return "active";
+    case "warning":
+    case "warn":
+      return "warning";
+    case "error":
+    case "danger":
+      return "error";
+    default:
+      return "idle";
+  }
+}
+
+const TONE_DOT_COLOR: Record<Exclude<CanonicalTrayTone, "idle">, string> = {
   active: "var(--ct-ok)",
   warning: "var(--ct-warn)",
   error: "var(--ct-err)",
 };
 
-const TONE_TRIGGER_COLOR: Record<PluginTrayTone, string> = {
+const TONE_TRIGGER_COLOR: Record<CanonicalTrayTone, string> = {
   idle: "text-[var(--ct-muted-fg)]",
   active: "text-[var(--ct-fg)]",
   warning: "text-[var(--ct-warn)]",
@@ -25,7 +44,7 @@ const TONE_TRIGGER_COLOR: Record<PluginTrayTone, string> = {
 };
 
 function actionButtonClass(tone?: PluginTrayTone): string {
-  switch (tone) {
+  switch (normalizeTone(tone)) {
     case "active":
       return "border-[color-mix(in_srgb,var(--ct-accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--ct-accent)_14%,transparent)] text-[var(--ct-accent)] hover:bg-[color-mix(in_srgb,var(--ct-accent)_22%,transparent)]";
     case "warning":
@@ -46,12 +65,13 @@ function entryTitle(entry: PluginTrayEntry): string {
 }
 
 function ToneDot({ tone }: { tone?: PluginTrayTone }) {
-  if (!tone || tone === "idle") return null;
+  const normalized = normalizeTone(tone);
+  if (normalized === "idle") return null;
   return (
     <span
       aria-hidden="true"
       className="h-1.5 w-1.5 shrink-0 rounded-full"
-      style={{ backgroundColor: TONE_DOT_COLOR[tone] }}
+      style={{ backgroundColor: TONE_DOT_COLOR[normalized] }}
     />
   );
 }
@@ -102,7 +122,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
   return (
     <>
       {visibleEntries.map((entry) => {
-        const tone = entry.snapshot.tone ?? "idle";
+        const tone = normalizeTone(entry.snapshot.tone);
         const badge = entry.snapshot.badge?.trim() || null;
         const label = entryLabel(entry);
         const isOpen = openPluginId === entry.pluginId;

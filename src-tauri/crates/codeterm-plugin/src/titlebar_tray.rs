@@ -67,10 +67,10 @@ pub enum TrayTone {
 impl TrayTone {
     fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "idle" => Some(Self::Idle),
-            "active" => Some(Self::Active),
-            "warning" => Some(Self::Warning),
-            "error" => Some(Self::Error),
+            "idle" | "muted" | "default" => Some(Self::Idle),
+            "active" | "ok" | "accent" => Some(Self::Active),
+            "warning" | "warn" => Some(Self::Warning),
+            "error" | "danger" => Some(Self::Error),
             _ => None,
         }
     }
@@ -105,7 +105,6 @@ pub struct TrayItem {
     #[ts(optional)]
     pub tone: Option<TrayTone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional)]
     pub actions: Vec<TrayAction>,
 }
 
@@ -133,13 +132,10 @@ pub struct TrayStatusSnapshot {
     #[ts(optional)]
     pub subtitle: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional)]
     pub metrics: Vec<TrayMetric>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional)]
     pub items: Vec<TrayItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional)]
     pub actions: Vec<TrayAction>,
 }
 

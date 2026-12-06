@@ -170,3 +170,41 @@ async fn optional_exports_behave_cleanly() {
         Err(TrayError::ActionUnsupported)
     ));
 }
+
+#[tokio::test]
+async fn tray_action_returning_snapshot_skips_redundant_tray_status_call() {
+    let provider = provider_with(
+        "direct-snapshot-tray",
+        r#"
+        let statusCalls = 0;
+        module.exports.default = {
+            trayStatus() {
+                statusCalls += 1;
+                return { visible: true, badge: "s:" + statusCalls, tone: "idle" };
+            },
+            trayAction(actionId) {
+                return {
+                    visible: true,
+                    badge: actionId + ":" + statusCalls,
+                    tone: "ok",
+                    title: "Direct"
+                };
+            }
+        };
+        "#,
+    );
+
+    let initial = provider.status().await.expect("initial status");
+    assert_eq!(initial.badge.as_deref(), Some("s:1"));
+
+    let updated = provider
+        .action("reload", None)
+        .await
+        .expect("direct snapshot");
+    assert_eq!(updated.badge.as_deref(), Some("reload:1"));
+    assert_eq!(updated.tone, TrayTone::Active);
+    assert_eq!(updated.title.as_deref(), Some("Direct"));
+
+    let next = provider.status().await.expect("next status");
+    assert_eq!(next.badge.as_deref(), Some("s:2"));
+}

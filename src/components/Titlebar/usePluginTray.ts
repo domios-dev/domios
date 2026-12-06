@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
 
-export type PluginTrayTone = "idle" | "active" | "warning" | "error";
+export type PluginTrayTone =
+  | "idle"
+  | "active"
+  | "warning"
+  | "error"
+  | "default"
+  | "muted"
+  | "ok"
+  | "warn"
+  | "danger"
+  | "accent";
 
 export interface PluginTrayMetric {
   label: string;

@@ -101,4 +101,62 @@ mod tests {
             assert_eq!(body["error"]["code"], expected_code);
         }
     }
+
+    #[tokio::test]
+    async fn tray_action_route_refuses_non_local_owner() {
+        use axum::{body::Body, http::Request, Extension, Router};
+        use codeterm_service_core::{
+            multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
+        };
+        use tower::ServiceExt;
+
+        let fixture = ServiceFixture::new(MultiplexerState::empty());
+        let state = crate::test_support::app_state(&fixture);
+        let router = Router::new()
+            .route(
+                "/api/plugins/{id}/tray/action",
+                crate::plugin_host_action_routes::owner_post(action),
+            )
+            .with_state(state);
+
+        for caller in [
+            None,
+            Some(crate::auth::CallerIdentity::Tab(
+                codeterm_service_core::service::tab_credentials::TabCaller {
+                    tab_id: "agent".into(),
+                    binding_nonce: "nonce".into(),
+                },
+            )),
+            Some(crate::auth::CallerIdentity::ServicePush {
+                service_id: "other".into(),
+            }),
+        ] {
+            let mut app = router.clone();
+            if let Some(caller) = caller {
+                app = app.layer(Extension(caller));
+            }
+            let response = app
+                .oneshot(
+                    Request::post("/api/plugins/demo/tray/action")
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"actionId":"stop"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+
+        let app = router.layer(Extension(crate::auth::CallerIdentity::Local));
+        let response = app
+            .oneshot(
+                Request::post("/api/plugins/demo/tray/action")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"actionId":"stop"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 }

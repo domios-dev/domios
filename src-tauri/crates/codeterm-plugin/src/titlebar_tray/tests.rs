@@ -119,6 +119,51 @@ fn sanitize_enforces_array_and_string_bounds() {
 }
 
 #[test]
+fn sanitize_normalizes_shared_sdk_tone_aliases() {
+    for (raw_tone, expected) in [
+        ("default", TrayTone::Idle),
+        ("muted", TrayTone::Idle),
+        ("idle", TrayTone::Idle),
+        ("ok", TrayTone::Active),
+        ("accent", TrayTone::Active),
+        ("active", TrayTone::Active),
+        ("warn", TrayTone::Warning),
+        ("warning", TrayTone::Warning),
+        ("danger", TrayTone::Error),
+        ("error", TrayTone::Error),
+    ] {
+        let snapshot = sanitize_snapshot(json!({
+            "tone": raw_tone,
+            "items": [{
+                "id": "i1",
+                "title": "Item",
+                "tone": raw_tone,
+                "actions": [{ "id": "a1", "label": "Run", "tone": raw_tone }]
+            }],
+            "actions": [{ "id": "f1", "label": "Footer", "tone": raw_tone }]
+        }))
+        .expect("tone alias must parse");
+
+        assert_eq!(snapshot.tone, expected, "root tone for {raw_tone}");
+        assert_eq!(
+            snapshot.items[0].tone,
+            Some(expected),
+            "item tone for {raw_tone}"
+        );
+        assert_eq!(
+            snapshot.items[0].actions[0].tone,
+            Some(expected),
+            "item action tone for {raw_tone}"
+        );
+        assert_eq!(
+            snapshot.actions[0].tone,
+            Some(expected),
+            "footer action tone for {raw_tone}"
+        );
+    }
+}
+
+#[test]
 fn sanitize_rejects_malformed_payloads() {
     for bad in [
         json!(42),
