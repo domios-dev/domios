@@ -110,3 +110,24 @@ fn attempt_binding_restore_same_session_lineage_refuses_foreign_resume_targets_a
         prove_same_session_restoration(&foreign_target, "", "nonce-current", "session-a").is_err()
     );
 }
+
+#[test]
+fn authenticated_resume_receipt_hashes_only_the_matched_lineage_suffix() {
+    let (mut mux, id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.agent_session_id = Some("session-a".into());
+    tab.session_binding_nonce = Some("nonce-current".into());
+    tab.reported_session_binding_nonce = Some("nonce-current".into());
+    let suffix = vec![
+        entry(Some("session-a"), None, "nonce-old"),
+        entry(None, Some("session-a"), "nonce-current"),
+    ];
+    let expected = digest(&serde_json::to_vec(&suffix).unwrap());
+    for prefix in ["unrelated-a", "unrelated-b"] {
+        tab.prior_session_binding_nonces = vec![entry(Some("foreign-session"), None, prefix)];
+        tab.prior_session_binding_nonces.extend(suffix.clone());
+        let proof = prove_authenticated_restoration(tab, "nonce-old", "nonce-current", "session-a")
+            .unwrap();
+        assert_eq!(proof.digest, expected);
+    }
+}

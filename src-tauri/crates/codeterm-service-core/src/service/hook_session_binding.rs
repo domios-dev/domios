@@ -239,6 +239,13 @@ pub async fn finish_session_binding(
             },
         );
     }
+    if let (true, Some(nonce)) = (claim.nonce_verified, report_nonce) {
+        if let Err(error) = crate::service::worker_identity::resumed_binding::restore_attested_resume_attempt(
+            svc, tab_id, provider_id, sid, nonce, &claim, epoch_ms(),
+        ) {
+            log::debug!("[resume-binding] tab={tab_id} task refresh skipped: {error}");
+        }
+    }
     }).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let relay_service = svc.clone();
     let relay_tab = tab_id.to_string();

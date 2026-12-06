@@ -141,7 +141,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_in_progress" || /\bprovider_switch_in_progress\b/.test(raw)) {
       return result("The tab is restarting or switching providers", "Wait for it to finish, then try again.", ["retry"]);
     }
-    if (/\bprovider_switch_(?:binding_refused|binding_missing|superseded)\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
+    if (kind === "provider_switch_binding_refused" || /\bprovider_switch_binding_refused\b/i.test(raw)) {
+      return result("The task binding could not be carried", "The current task attempt could not be verified for this switch. Check the details before switching again.", []);
+    }
+    if (kind === "provider_switch_binding_missing" || /\bprovider_switch_binding_missing\b/i.test(raw)) {
+      return result("The conversation binding is unavailable", "The switch requires a verified session binding. Check the details before switching again.", []);
+    }
+    if (/\bprovider_switch_superseded\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
       return result("The conversation changed before the switch", "Reopen this dialog and try again.", ["retry"]);
     }
     if (/\bprovider_switch_(?:busy|background_work)\b/.test(raw)) {

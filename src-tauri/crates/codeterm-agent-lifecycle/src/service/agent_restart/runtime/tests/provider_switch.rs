@@ -5,6 +5,7 @@ use helpers::{
     register_completed_switch_runtime,
 };
 
+mod binding;
 pub mod fixture;
 use fixture::{prepared_switch_worker_fixture, switch_worker_fixture};
 
@@ -881,8 +882,43 @@ fn completed_switch_revalidates_history_before_source_retirement() {
 
 #[test]
 fn task_worker_switch_from_pty_carries_attempt_and_delivers_one_handoff() {
+    task_worker_switch_carries_attempt(false);
+}
+
+#[test]
+fn in_review_worker_switch_restores_partial_metadata_and_preserves_attempt() {
+    task_worker_switch_carries_attempt(true);
+}
+
+fn task_worker_switch_carries_attempt(in_review: bool) {
     let (fixture, task, attempt) = switch_worker_fixture();
     let store = &fixture.service.plan_store;
+    if in_review {
+        let detail = store.inspect_task_for_test(&task).unwrap();
+        store
+            .edit_plan_fixture(&detail.plan_id, 5, |plan| {
+                let task = plan
+                    .tasks
+                    .iter_mut()
+                    .find(|entry| entry.id == task)
+                    .unwrap();
+                task.status = crate::plan::TaskStatus::InReview;
+                task.execution_attempts[0].reported_at = Some(5);
+                Ok(())
+            })
+            .unwrap();
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&fixture.tab)
+            .unwrap()
+            .task_binding
+            .as_mut()
+            .unwrap()
+            .attempt_id = None;
+    }
+    let before = store.inspect_task_for_test(&task).unwrap().task;
     assert!(fixture
         .service
         .switch_provider_in_place(
@@ -916,6 +952,17 @@ fn task_worker_switch_from_pty_carries_attempt_and_delivers_one_handoff() {
     let persisted = store.inspect_task_for_test(&task).unwrap().task;
     assert_eq!(persisted.execution_attempts.len(), 1);
     let carried = &persisted.execution_attempts[0];
+    assert_eq!(persisted.status, before.status);
+    assert_eq!(persisted.lane, before.lane);
+    assert_eq!(
+        persisted.interruption.owner_epoch,
+        before.interruption.owner_epoch
+    );
+    assert_eq!(
+        carried.reported_at,
+        before.execution_attempts[0].reported_at
+    );
+    assert_eq!(carried.report, before.execution_attempts[0].report);
     assert_eq!(carried.id, attempt);
     assert_eq!(carried.provider.as_deref(), Some(PROVIDER));
     assert_eq!(
