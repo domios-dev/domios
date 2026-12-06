@@ -37,7 +37,7 @@ async fn response(
 async fn initialize(provider: &dyn AgentProvider, context: &RuntimeContext, fixture: &Value) {
     let operation = RuntimeOperation::Initialize;
     let mut plan = provider.runtime_plan(context, &operation).await.unwrap();
-    for field in ["health", "providers", "integrations"] {
+    for field in ["health", "providers", "integrations", "models"] {
         let step = response(
             provider,
             context,
@@ -51,7 +51,7 @@ async fn initialize(provider: &dyn AgentProvider, context: &RuntimeContext, fixt
             RuntimeStep::Complete {
                 result: RuntimeResult::Initialized { .. },
                 ..
-            } => assert_eq!(field, "integrations"),
+            } => assert_eq!(field, "models"),
             _ => panic!("initialization must verify the selected protocol and catalogue"),
         }
     }
@@ -97,9 +97,18 @@ async fn history_and_active(
 
 #[tokio::test]
 async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
-    let fixture = fixture();
+    let mut fixture = fixture();
+    fixture["models"] =
+        json!({"data":[{"id":"fixture","providerID":"fixture","capabilities":{"input":["text"]}}]});
     let provider = super::opencode();
     let mut context: RuntimeContext = serde_json::from_value(fixture["context"].clone()).unwrap();
+    let legacy: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../plugins/provider-opencode/tests/fixtures/runtime-contract.json"
+    )))
+    .unwrap();
+    context.claimed_sends[0].input.attachments =
+        serde_json::from_value(json!([legacy["imageAttachment"]])).unwrap();
     initialize(&provider, &context, &fixture).await;
     let resume = RuntimeOperation::ResumeThread {
         thread_id: "ses_owned".into(),
@@ -132,6 +141,7 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
         panic!("request required")
     };
     assert_eq!(call.method, "v2.session.prompt");
+    assert_eq!(call.params["body"]["files"], json!([]));
     let message = call.params["body"]["id"].as_str().unwrap();
     let frames: Vec<RuntimeFrame> =
         serde_json::from_str(&fixture["frames"].to_string().replace("@message", message)).unwrap();
@@ -152,6 +162,18 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
     validate_runtime_reduction(&context, &reduction).unwrap();
     let events = serde_json::to_value(&reduction.events).unwrap();
     let events = events.as_array().unwrap();
+    let users: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "chatItem" && event["item"]["type"] == "user")
+        .collect();
+    assert_eq!(users.len(), 1);
+    assert_eq!(
+        users[0]["item"]["attachments"][0]["id"],
+        legacy["imageAttachment"]["id"]
+    );
+    assert!(events.iter().any(|event| event["item"]["id"]
+        .as_str()
+        .is_some_and(|id| id.ends_with(":attachments"))));
     for (kind, count) in [("sendEvidence", 1), ("usage", 2), ("prompt", 2)] {
         assert_eq!(
             events.iter().filter(|event| event["kind"] == kind).count(),

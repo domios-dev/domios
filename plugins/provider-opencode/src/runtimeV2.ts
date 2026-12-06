@@ -4,14 +4,15 @@ import {binding, claimed, loaded} from "./runtimeState";
 import {v2AuthEvents, v2LoginPlan, v2LoginResponse, v2Providers} from "./runtimeV2Auth";
 import {v2Answer} from "./runtimeV2Requests";
 import {v2History} from "./runtimeV2Projection";
+import {attachmentIndexes, capabilitiesPlan, imageOnlyRefusal, transmittedAttachments} from "./runtimeAttachments";
 
 export function v2Model(settings:RuntimeSettings):Record<string,string>|undefined {
   const model=modelParts(settings.model);
   const variant=settings.effort && settings.effort !== "default" ? settings.effort : undefined;
   return model ? {providerID:model.providerID,id:model.modelID,...(variant ? {variant} : {})} : undefined;
 }
-function prompt(op:Extract<Operation,{kind:"submitTurn"}>, id:string):RuntimePlan {
-  const plan=request("v2.session.prompt",{path:{sessionID:op.threadId},body:{id,text:op.input.text,files:op.input.attachments.map(attachment=>({uri:attachmentUrl(attachment)}))}},{stage:"prompt",id});
+function prompt(op:Extract<Operation,{kind:"submitTurn"}>, id:string, indexes:number[]):RuntimePlan {
+  const plan=request("v2.session.prompt",{path:{sessionID:op.threadId},body:{id,text:op.input.text,files:indexes.map(index=>({uri:attachmentUrl(op.input.attachments[index])}))}},{stage:"prompt",id});
   if (plan.action.kind === "request") plan.action.call.target={threadId:op.threadId,turnId:id};
   return plan;
 }
@@ -32,10 +33,13 @@ export function v2Plan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     case "submitTurn": {
       own(ctx,state.sessionId);
       if (op.activeTurnId) fail("provider_refused","OpenCode does not accept concurrent prompt turns");
-      if (JSON.stringify(v2Model(op.settings)) !== JSON.stringify(v2Model(state.settings))) fail("unsupported","OpenCode model changes require restarting the same session");
+      if (JSON.stringify(v2Model(op.settings)) !== JSON.stringify(v2Model(state.settings))) return {action:{kind:"refused",reason:"OpenCode model changes require restarting the same session"},state:null};
+      const indexes=attachmentIndexes(ctx,op.settings.model,op.input.attachments);
+      const refusal=imageOnlyRefusal(indexes,op.input.attachments,op.input.text);
+      if (refusal) return refusal;
       const id=messageIdentity(op.sendId,Date.now(),++state.counter);
-      claimed(ctx,{sendId:op.sendId,messageId:id,turnId:id});
-      return prompt(op,id);
+      claimed(ctx,{sendId:op.sendId,messageId:id,turnId:id,attachmentIndexes:indexes});
+      return prompt(op,id,indexes);
     }
     case "answer": return v2Answer(ctx,op);
     case "control":
@@ -68,7 +72,7 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
       }
       if (state.stage === "initializeProviders") {v2Providers(ctx,body);return next("v2.integration.list",{query:{"location[directory]":ctx.cwd}},{stage:"initializeIntegrations",version:state.version});}
       if (state.stage !== "initializeIntegrations") return refused("Unexpected OpenCode initialization response");
-      return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false,sessionCapabilities:{compact:true}},events:v2AuthEvents(ctx,body)};
+      return capabilitiesPlan(ctx,state.version,v2AuthEvents(ctx,body));
     case "openThread": case "resumeThread": {
       const setup=state.stage === "instructions" || state.stage === "model";
       const id=setup ? text(state.id) : text(data.id);
@@ -92,7 +96,8 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
       if (!planned) return refused("Prompt response has no exact runtime handoff");
       if (data.id !== planned.messageId || data.sessionID !== op.threadId || data.type !== "user" || object(data.payload).text !== op.input.text) return refused("OpenCode did not acknowledge the exact prompt inbox entry");
       const files=list(object(data.payload).files).map(object);
-      if (files.length !== op.input.attachments.length || files.some((file,index)=>file.uri !== attachmentUrl(op.input.attachments[index]))) return refused("OpenCode did not acknowledge the exact prompt files");
+      const attachments=transmittedAttachments(planned,op.input.attachments);
+      if (files.length !== attachments.length || files.some((file,index)=>file.uri !== attachmentUrl(attachments[index]))) return refused("OpenCode did not acknowledge the exact prompt files");
       return {kind:"complete",result:{kind:"turnAccepted",threadId:op.threadId,sendId:op.sendId,turnId:planned.turnId}};
     }
     case "readHistory": {

@@ -7,6 +7,7 @@ import {parseUsageRecord} from "./usageRecord";
 import {count} from "../../provider-shared/usageRecord";
 import {v2Reduce} from "./runtimeV2Reduce";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
+import {omissionNotice, transmittedAttachments} from "./runtimeAttachments";
 
 interface Part {seq:number;bytes:number}
 interface Echo {text:boolean;files:number[];itemId?:string}
@@ -70,18 +71,20 @@ function evidence(ctx:RuntimeContext, state:State, part:Record<string,unknown>, 
   const witness=ctx.streamWindow?.turnRequests?.find(request=>request.sendId === planned.sendId);
   if (!claim || !witness || !witness.written && witness.handedOff !== true || witness.afterSequence === undefined || sequence === undefined || sequence <= witness.afterSequence) return;
   const echo=state.echoes[planned.sendId] ?? {text:false,files:[]};
+  const attachments=transmittedAttachments(planned,claim.input.attachments);
   if (part.type === "text" && part.text === claim.input.text && part.synthetic !== true) {echo.text=true;echo.itemId=String(part.id);}
   if (part.type === "file") {
-    const index=claim.input.attachments.findIndex(attachment=>attachment.mimeType === part.mime && attachmentUrl(attachment) === part.url);
+    const index=attachments.findIndex((attachment,index)=>!echo.files.includes(index) && attachment.mimeType === part.mime && attachmentUrl(attachment) === part.url);
     if (index >= 0 && !echo.files.includes(index)) echo.files.push(index);
   }
   state.echoes[planned.sendId]=echo;
-  if (!echo.text || echo.files.length !== claim.input.attachments.length) return;
+  if (!echo.text || echo.files.length !== attachments.length) return;
   state.evidenced.push(planned.sendId);
   state.evidenced=state.evidenced.slice(-256);
   delete state.echoes[planned.sendId];
   events.push({kind:"chatItem",threadId:ctx.threadId!,item:{id:planned.messageId,seq:++state.seq,type:"user",content:claim.input.text,attachments:claim.input.attachments.map(attachment=>({id:attachment.id,mimeType:attachment.mimeType,url:attachmentUrl(attachment)}))}},
     {kind:"sendEvidence",threadId:ctx.threadId!,sendId:planned.sendId,turnId:witness.turnId,itemId:planned.messageId});
+  if (attachments.length !== claim.input.attachments.length) events.push(...omissionNotice(ctx,planned,claim.input.attachments,++state.seq));
 }
 export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly RuntimeFrame[]):RuntimeReduction {
   const protocol=binding(ctx).protocol;

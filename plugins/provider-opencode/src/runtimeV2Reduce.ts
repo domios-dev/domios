@@ -5,6 +5,7 @@ import {contentId, toolId, v2Content} from "./runtimeV2Projection";
 import {v2Prompt} from "./runtimeV2Requests";
 import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
+import {omissionNotice, transmittedAttachments} from "./runtimeAttachments";
 
 interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string}}
 interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;compacting?:boolean;compactionId?:string;parts:Record<string,Part>}
@@ -24,10 +25,12 @@ function echoed(ctx:RuntimeContext, state:State, data:Record<string,unknown>, se
   const claim=ctx.claimedSends.find(claim=>claim.sendId === planned.sendId && claim.threadId === ctx.threadId), proof=witness(ctx,sequence,planned.sendId);
   if (!claim || !proof || payload.text !== claim.input.text) return;
   const files=list(payload.files).map(object);
-  if (files.length !== claim.input.attachments.length || files.some((file,index)=>file.uri !== attachmentUrl(claim.input.attachments[index]))) return;
+  const attachments=transmittedAttachments(planned,claim.input.attachments);
+  if (files.length !== attachments.length || files.some((file,index)=>file.uri !== attachmentUrl(attachments[index]))) return;
   state.evidenced.push(planned.sendId);
   events.push({kind:"chatItem",threadId:ctx.threadId!,item:{id:planned.messageId,seq:++state.seq,type:"user",content:claim.input.text,...(created !== undefined ? {timestamp:new Date(created).toISOString()} : {}),attachments:claim.input.attachments.map(attachment=>({id:attachment.id,mimeType:attachment.mimeType,url:attachmentUrl(attachment)}))}},
     {kind:"sendEvidence",threadId:ctx.threadId!,sendId:planned.sendId,turnId:proof.turnId,itemId:planned.messageId});
+  if (attachments.length !== claim.input.attachments.length) events.push(...omissionNotice(ctx,planned,claim.input.attachments,++state.seq));
 }
 function toolRow(message:string, part:Record<string,unknown>, seq:number, finished:boolean, timestamp?:number):ChatMsg|undefined {
   const row=v2Content(message,part,0,seq,timestamp);

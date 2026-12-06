@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { historyRows } from "../src/runtimeProjection";
 import fs from "node:fs";
-import type {JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
+import type {ChatAttachment, JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
 import {runtimePlan, runtimeResponse, runtimeReduce} from "../src/runtime";
 import {authEvents, methods} from "../src/runtimeAuth";
 import {messageIdentity} from "../src/runtimeProtocol";
+import {binding} from "../src/runtimeState";
+import {applyDomiosProviders} from "../src/opencodeConfig";
 
 const fixture=JSON.parse(fs.readFileSync(new URL("./fixtures/runtime-contract.json",import.meta.url),"utf8")) as {
-  context:RuntimeContext;frames:RuntimeFrame[];expectedKinds:string[];expectedUsage:unknown;providers:unknown;auth:unknown;question:RuntimeFrame;permission:RuntimeFrame;
+  imageAttachment:{id:string;mimeType:string;data:string};context:RuntimeContext;frames:RuntimeFrame[];expectedKinds:string[];expectedUsage:unknown;providers:unknown;auth:unknown;question:RuntimeFrame;permission:RuntimeFrame;
 };
 const legacyErrors=JSON.parse(fs.readFileSync(new URL("./fixtures/legacy-turn-errors.json",import.meta.url),"utf8")) as Array<{
   version:string;event:{type:string;properties:{sessionID:string;error:{name:string;data:{message:string;isRetryable:boolean}}}};
@@ -22,7 +24,7 @@ function loaded(tab:string) {
   const ctx={...copy(fixture.context),tabId:tab};
   const initialize:Operation={kind:"initialize"};
   let handshake=runtimePlan(ctx,initialize);
-  for (const body of [{healthy:true,version:"fixture"},fixture.providers,fixture.auth]) {
+  for (const body of [{healthy:true,version:"fixture"},fixture.providers,fixture.auth,fixture.providers]) {
     const step=response(ctx,initialize,handshake.state,body);
     if (step.kind === "continue") handshake=step.plan;
     else assert.equal(step.kind,"complete");
@@ -175,7 +177,10 @@ check("legacy startup requests a compact provider list and keeps selected provid
   const auth=continuation(response(ctx,op,catalogue.state,projected));
   assert.equal(call(auth).method,"provider.auth");
   assert.ok(Buffer.byteLength(JSON.stringify(auth.state)) < 1024);
-  const initialized=response(ctx,op,auth.state,{});
+  const capabilities=continuation(response(ctx,op,auth.state,{}));
+  assert.equal(call(capabilities).method,"provider.list");
+  assert.deepEqual(call(capabilities).params,{responseFields:{all:["id","/models/beam-free/capabilities/input/image"]}});
+  const initialized=response(ctx,op,capabilities.state,{});
   assert.equal(initialized.kind,"complete");
   if (initialized.kind === "complete") {
     assert.equal(initialized.result.kind,"initialized");
@@ -273,4 +278,138 @@ check("native v1 compaction uses summarize once and only stream events mark comp
   assert.deepEqual(anotherSummary.events.filter(event=>event.kind === "chatItem").map(event=>event.item.id),["next-summary:compaction"]);
   assert.equal(runtimeReduce(ctx,null,[{...frame,params:{type:"session.compacted",properties:{sessionID:"foreign"}}}]).events.length,0);
 });
+const v2Fixture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/runtime-http-sse.json",import.meta.url),"utf8")) as {
+  health:JsonValue;providers:JsonValue;integrations:JsonValue;session:JsonValue;
+};
+const png=fixture.imageAttachment;
+const document={id:"original-document",mimeType:"text/plain",url:"file:///fixture/opaque.txt"};
+function attachmentContext(protocol:"v1"|"v2", tab:string, image:boolean|undefined, epoch=1, model="owned/vendor/model~one") {
+  const ctx={...copy(fixture.context),tabId:tab,epoch,bindingNonce:`nonce-${epoch}`,settings:{model}};
+  const initialize:Operation={kind:"initialize"};
+  let plan=runtimePlan(ctx,initialize);
+  const bodies=protocol === "v1" ? [{healthy:true,version:"fixture"},fixture.providers,fixture.auth]
+    : [v2Fixture.health,v2Fixture.providers,v2Fixture.integrations];
+  for (const body of bodies) plan=continuation(response(ctx,initialize,plan.state,body));
+  const selected=model.slice(model.indexOf("/")+1), provider=model.slice(0,model.indexOf("/"));
+  const capability=protocol === "v1"
+    ? {all:[{id:provider,models:{[selected]:{capabilities:{input:image === undefined ? {} : {image}}}}}]}
+    : {data:[{id:selected,providerID:provider,capabilities:image === undefined ? {} : {input:image ? ["text","image"] : ["text"]}}]};
+  assert.equal(response(ctx,initialize,plan.state,capability).kind,"complete");
+  const resume:Operation={kind:"resumeThread",threadId:ctx.threadId!,instructions:"opaque",settings:ctx.settings};
+  plan=runtimePlan(ctx,resume);
+  const resumed=protocol === "v1" ? [{id:ctx.threadId,directory:ctx.cwd}] : [v2Fixture.session,null,null];
+  for (const body of resumed) {
+    const step=response(ctx,resume,plan.state,body);
+    if (step.kind === "continue") plan=step.plan;
+    else assert.equal(step.kind,"complete");
+  }
+  return ctx;
+}
+function attachmentTurn(ctx:RuntimeContext, text:string, attachments:ChatAttachment[]= [png,document], sendId="send-owned") {
+  const input={text,attachments};
+  ctx.claimedSends=[{sendId,threadId:ctx.threadId!,input}];
+  const op:Extract<Operation,{kind:"submitTurn"}>={kind:"submitTurn",threadId:ctx.threadId!,sendId,input,settings:ctx.settings};
+  const plan=runtimePlan(ctx,op);
+  if (plan.action.kind !== "request") return {op,plan};
+  const body=(call(plan).params as {body:Record<string,JsonValue>}).body;
+  const id=String(body.messageID ?? body.id);
+  const projected=binding(ctx).sends.find(send=>send.sendId === sendId)!.attachmentIndexes.map(index=>attachments[index]);
+  const files=projected.map(attachment=>({uri:attachment.url ?? `data:${attachment.mimeType};base64,${attachment.data}`}));
+  const receipt={data:{id,sessionID:ctx.threadId,type:"user",payload:{text,files}}};
+  const frames:RuntimeFrame[]=binding(ctx).protocol === "v1" ? [
+    {kind:"notification",method:"http/event",params:{type:"message.updated",properties:{info:{id,sessionID:ctx.threadId!,role:"user"}}}},
+    {kind:"notification",method:"http/event",params:{type:"message.part.updated",properties:{part:{id:`${id}-text`,messageID:id,sessionID:ctx.threadId!,type:"text",text}}}},
+    ...projected.map((attachment,index)=>({kind:"notification" as const,method:"http/event",params:{type:"message.part.updated",properties:{part:{id:`${id}-${index}`,messageID:id,sessionID:ctx.threadId!,type:"file",mime:attachment.mimeType,url:files[index].uri}}}})),
+  ] : [{kind:"notification",method:"http/event",params:{id:`event-${id}`,type:"session.inbox.enqueued",data:{sessionID:ctx.threadId!,inboxID:id,item:{type:"user",payload:{text,files}}}}}];
+  ctx.streamWindow={frameSequences:frames.map((_,index)=>101+index),turnRequests:[{sendId,turnId:id,afterSequence:100,written:true}]};
+  return {op,plan,body,id,receipt,frames};
+}
+for (const protocol of ["v1","v2"] as const) {
+  check(`${protocol} filters only unsupported images and confirms the transmitted projection once`,()=>{
+    const ctx=attachmentContext(protocol,`images-${protocol}`,false);
+    const turn=attachmentTurn(ctx,"opaque original text");
+    assert.ok(turn.frames && turn.body && turn.id);
+    assert.equal(JSON.stringify(turn.body).includes(png.data),false);
+    assert.equal(JSON.stringify(turn.body).includes(document.url),true);
+    assert.equal(call(turn.plan).target?.threadId,ctx.threadId);
+    assert.equal(call(turn.plan).target?.turnId,turn.id);
+    assert.equal(response(ctx,turn.op,turn.plan.state,protocol === "v1" ? null : turn.receipt).kind,"complete");
+    const reduced=runtimeReduce(ctx,null,turn.frames);
+    assert.equal(reduced.events.filter(event=>event.kind === "sendEvidence").length,1);
+    const users=reduced.events.filter(event=>event.kind === "chatItem" && event.item.type === "user");
+    assert.equal(users.length,1);
+    assert.ok(users[0].kind === "chatItem");
+    assert.equal(users[0].item.id,turn.id);
+    assert.equal(users[0].item.content,"opaque original text");
+    assert.equal(users[0].item.attachments?.length,2);
+    assert.equal(reduced.events.filter(event=>event.kind === "chatItem" && event.item.type === "system").length,1);
+    assert.equal(reduced.events.some(event=>event.kind === "notice"),false);
+    assert.equal(runtimeReduce(ctx,reduced.state,turn.frames).events.length,0);
+    assert.throws(()=>runtimePlan(ctx,turn.op));
+    assert.equal(JSON.stringify(binding(ctx).sends).includes(png.data),false);
+    assert.equal(JSON.stringify(turn.plan.state).includes(png.data),false);
+    const foreign={...ctx,bindingNonce:"foreign-nonce"};
+    assert.equal(runtimeReduce(foreign,null,turn.frames).events.some(event=>event.kind === "sendEvidence"),false);
+  });
+  check(`${protocol} accepts plaintext in the same session after an omitted image`,()=>{
+    const ctx=attachmentContext(protocol,`continuation-${protocol}`,false);
+    const first=attachmentTurn(ctx,"opaque original text");assert.ok(first.frames);
+    const reduced=runtimeReduce(ctx,null,first.frames);
+    const next=attachmentTurn(ctx,"opaque later text",[],"send-followup");assert.ok(next.frames);
+    assert.equal(runtimeReduce(ctx,reduced.state,next.frames).events.filter(event=>event.kind === "sendEvidence").length,1);
+    assert.equal(binding(ctx).sessionId,ctx.threadId);
+    assert.equal(ctx.settings.model,"owned/vendor/model~one");
+  });
+  check(`${protocol} preserves supported and unknown images and refuses image-only before a claim`,()=>{
+    for (const image of [true,undefined]) {
+      const ctx=attachmentContext(protocol,`vision-${protocol}-${image}`,image);
+      assert.equal(binding(ctx).imageSupport?.image,image);
+      const turn=attachmentTurn(ctx,"opaque image text",[png]);assert.ok(turn.frames && turn.body);
+      assert.equal(JSON.stringify(turn.body).split(png.data).length-1,1);
+      const reduced=runtimeReduce(ctx,null,turn.frames);
+      assert.equal(reduced.events.filter(event=>event.kind === "sendEvidence").length,1);
+      assert.equal(reduced.events.filter(event=>event.kind === "chatItem" && event.item.type === "system").length,0);
+      const partial=turn.frames.slice(0,-1);
+      assert.equal(runtimeReduce(ctx,null,partial).events.some(event=>event.kind === "sendEvidence"),false);
+      if (protocol === "v2") {
+        const wrong=copy(turn.receipt!);wrong.data.payload.files=[];
+        assert.equal(response(ctx,turn.op,turn.plan.state,wrong).kind,"refused");
+      }
+    }
+    const ctx=attachmentContext(protocol,`image-only-${protocol}`,false);
+    const refused=attachmentTurn(ctx," ",[png]);
+    assert.equal(refused.plan.action.kind,"refused");
+    assert.equal(binding(ctx).sends.length,0);
+    assert.equal(attachmentTurn(ctx,"opaque recovery",[],"after-image-only").plan.action.kind,"request");
+  });
+  check(`${protocol} refreshes capability on selection changes and preserves configured vision support`,()=>{
+    const tab=`switch-${protocol}`;
+    attachmentContext(protocol,tab,false);
+    const switched=attachmentContext(protocol,tab,true,2,"other/vision");
+    assert.equal(binding(switched).imageSupport?.model,"other/vision");
+    assert.equal(JSON.stringify(attachmentTurn(switched,"opaque",[png]).body).includes(png.data),true);
+    const unknown=attachmentContext(protocol,tab,undefined,3,"other/unknown");
+    assert.equal(binding(unknown).imageSupport?.image,undefined);
+    assert.equal(JSON.stringify(attachmentTurn(unknown,"opaque",[png]).body).includes(png.data),true);
+    const provider={id:"other",kind:"openai-compatible" as const,baseUrl:"http://fixture.invalid",models:["vision"]};
+    const config={provider:{other:{"x-domios":true,npm:"@ai-sdk/openai-compatible",options:{baseURL:provider.baseUrl},models:{vision:{modalities:{input:["text","image"],output:["text"]}}}}}};
+    assert.equal(applyDomiosProviders(config,[provider]).changed,false);
+  });
+  check(`${protocol} never uses a stale selection or unavailable capability lookup as text-only evidence`,()=>{
+    const ctx=attachmentContext(protocol,`stale-${protocol}`,false);
+    const changed:Operation={kind:"submitTurn",threadId:ctx.threadId!,sendId:"changed-model",settings:{model:"changed/model"},input:{text:"opaque",attachments:[png]}};
+    assert.equal(runtimePlan(ctx,changed).action.kind,"refused");
+    assert.equal(binding(ctx).sends.length,0);
+    const original=binding(ctx).imageSupport!;
+    binding(ctx).imageSupport={...original,model:"foreign/model"};
+    assert.equal(JSON.stringify(attachmentTurn(ctx,"opaque",[png]).body).includes(png.data),true);
+    const initialize:Operation={kind:"initialize"};
+    let plan=runtimePlan(ctx,initialize);
+    for (const body of protocol === "v1" ? [{healthy:true,version:"fixture"},fixture.providers,fixture.auth]
+      : [v2Fixture.health,v2Fixture.providers,v2Fixture.integrations]) plan=continuation(response(ctx,initialize,plan.state,body));
+    assert.equal(runtimeResponse(ctx,initialize,plan.state,{kind:"error",error:{code:503,message:"Capability catalogue unavailable"}}).kind,"complete");
+    assert.equal(binding(ctx).imageSupport?.image,undefined);
+    assert.equal(binding(ctx).sends.length,1);
+  });
+}
 console.log(`${count} OpenCode runtime cases passed`);
