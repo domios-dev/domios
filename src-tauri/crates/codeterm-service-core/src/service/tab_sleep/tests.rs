@@ -12,33 +12,40 @@ use crate::service::lazy_restore::test_boundary::Boundary;
 use crate::service::test_fixture::ServiceFixture;
 
 fn idle_worker_fixture() -> (ServiceFixture, String) {
-    let (mut mux, id) = MultiplexerState::new();
-    let tab = mux.get_tab_mut(&id).unwrap();
-    tab.protected = false;
-    tab.agent_type = Some("fixture".into());
-    tab.agent_session_id = Some("own-session".into());
-    tab.session_binding_nonce = Some("own-nonce".into());
-    tab.reported_session_binding_nonce = Some("own-nonce".into());
-    tab.cwd = Some("/repo/lane".into());
-    tab.team_id = Some("team-1".into());
-    tab.role = Some(AgentRole::Worker);
-    tab.task_binding = Some(TaskBinding {
-        plan_id: Some("pl_1".into()),
-        task_id: Some("task_1".into()),
-        attempt_id: Some("att_1".into()),
-        spawn_handle: None,
-        bound_at: 100,
-    });
-    tab.pty_id = Some("pty-live-1".into());
-    tab.boot_stage = Some(BootStage::AgentReady);
-    tab.agent_booting = false;
-    tab.frozen = false;
-    (ServiceFixture::new(mux), id)
+    let (mux, id) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let cwd = fixture.temp.path().display().to_string();
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.protected = false;
+        tab.agent_type = Some("fixture".into());
+        tab.agent_session_id = Some("own-session".into());
+        tab.session_binding_nonce = Some("own-nonce".into());
+        tab.reported_session_binding_nonce = Some("own-nonce".into());
+        tab.cwd = Some(cwd);
+        tab.team_id = Some("team-1".into());
+        tab.role = Some(AgentRole::Worker);
+        tab.task_binding = Some(TaskBinding {
+            plan_id: Some("pl_1".into()),
+            task_id: Some("task_1".into()),
+            attempt_id: Some("att_1".into()),
+            spawn_handle: None,
+            bound_at: 100,
+        });
+        tab.pty_id = Some("pty-live-1".into());
+        tab.boot_stage = Some(BootStage::AgentReady);
+        tab.agent_booting = false;
+        tab.frozen = false;
+    }
+    (fixture, id)
 }
 
 #[test]
 fn sleep_tab_freezes_idle_pty_agent_preserves_identity_and_wakes_same_session() {
     let (fixture, id) = idle_worker_fixture();
+
+    let expected_cwd = fixture.temp.path().display().to_string();
 
     let outcome = fixture.service.sleep_tab(&id).unwrap();
     assert_eq!(outcome.tab_id, id);
@@ -57,7 +64,7 @@ fn sleep_tab_freezes_idle_pty_agent_preserves_identity_and_wakes_same_session() 
         assert_eq!(tab.boot_stage, Some(BootStage::PtyStarting));
         assert_eq!(tab.agent_session_id.as_deref(), Some("own-session"));
         assert_eq!(tab.session_binding_nonce.as_deref(), Some("own-nonce"));
-        assert_eq!(tab.cwd.as_deref(), Some("/repo/lane"));
+        assert_eq!(tab.cwd.as_deref(), Some(expected_cwd.as_str()));
         assert_eq!(tab.team_id.as_deref(), Some("team-1"));
         assert_eq!(tab.role, Some(AgentRole::Worker));
         assert_eq!(
