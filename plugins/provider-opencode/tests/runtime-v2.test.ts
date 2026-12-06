@@ -4,7 +4,7 @@ import type {JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, Ru
 import {runtimePlan,runtimeResponse,runtimeReduce} from "../src/runtime";
 import {v2History} from "../src/runtimeV2Projection";
 import {v2AuthEvents, v2LoginEvents} from "../src/runtimeV2Auth";
-import {binding} from "../src/runtimeState";
+import {binding, runtimeUsageAccounting} from "../src/runtimeState";
 import {v2Model} from "../src/runtimeV2";
 
 const fixture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/runtime-http-sse.json",import.meta.url),"utf8")) as {
@@ -794,5 +794,16 @@ check("native v2 compaction validates its receipt and projects only own-session 
   else assert.fail("Automatic native compaction marker missing");
   assert.equal(v2History([{id:"running",type:"compaction",status:"running"}]).length,0);
   assert.equal(v2History([{id:"failed",type:"compaction",status:"failed"}])[0].systemSubtype,"api_error");
+});
+check("accounting follows the authenticated exact session protocol",()=>{
+  const ctx=loaded("v2-accounting");
+  assert.equal(runtimeUsageAccounting(ctx),"runtime_turn");
+  assert.equal(runtimeUsageAccounting({...ctx,threadId:"foreign"}),"unreported");
+  assert.equal(runtimeUsageAccounting({...ctx,bindingNonce:"stale"}),"unreported");
+  assert.equal(runtimeUsageAccounting({...ctx,epoch:ctx.epoch+1}),"unreported");
+  delete binding(ctx).protocol;
+  assert.equal(runtimeUsageAccounting(ctx),"unreported");
+  binding(ctx).protocol="v1";
+  assert.equal(runtimeUsageAccounting(ctx),"transcript");
 });
 console.log(`${count} OpenCode v2 runtime cases passed`);

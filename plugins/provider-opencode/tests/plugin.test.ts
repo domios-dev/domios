@@ -997,7 +997,13 @@ console.log("\n--- usageSources (session-scoped sqlite log) ---\n");
 {
   const dbPath = "~/.local/share/opencode/opencode.db";
   const p = loadOpencodeWithHost(ocHost({
-    fs: { fileExists: (pth: string) => pth === dbPath },
+    fs: {
+      fileExists: (pth: string) => pth === dbPath,
+      sqliteQuery: (_db: string, sql: string, params: unknown[]) => {
+        assert(sql.includes("FROM session") && params[0] === "ses_owned", "usage lookup is exact-session scoped");
+        return [{id:"ses_owned"}];
+      },
+    },
   }));
   eq(
     p.usageSources("/work/proj", "ses_owned"),
@@ -1008,6 +1014,10 @@ console.log("\n--- usageSources (session-scoped sqlite log) ---\n");
 
   const absent = loadOpencodeWithHost(ocHost({ fs: { fileExists: () => false } }));
   eq(absent.usageSources("/work/proj", "ses_owned"), [], "a missing db declares no source");
+  const foreign = loadOpencodeWithHost(ocHost({ fs: { fileExists: () => true, sqliteQuery: () => [{id:"sibling"}] } }));
+  eq(foreign.usageSources("/work/proj", "ses_owned"), [], "a database without the exact session has no authority");
+  const unreadable = loadOpencodeWithHost(ocHost({ fs: { fileExists: () => true }, sqliteQueryAllJson: () => null }));
+  eq(unreadable.usageSources("/work/proj", "ses_owned"), [], "an unavailable lookup never supplies transcript authority");
 }
 
 console.log("\n--- canonical tool fields ---\n");
