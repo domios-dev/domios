@@ -37,7 +37,9 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
     className={inline ? "ct-delivery ct-delivery--inline" : "ct-delivery"} data-state={state} title={label}>
     {!inline && actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
       : <span className="ct-delivery__dot" aria-hidden="true" />}
-    {inline && <>
+    {/* Waiting states (sending, queued) are just the dot, with the reason in its tooltip; words and buttons only
+        when something needs the person (failed / uncertain). */}
+    {inline && actions.length > 0 && <>
       <span className="ct-delivery__label">{label}</span>
       {actions.map(action => <button key={action.label} type="button" className="ct-delivery__retry" onClick={action.run}>{action.label}</button>)}
     </>}

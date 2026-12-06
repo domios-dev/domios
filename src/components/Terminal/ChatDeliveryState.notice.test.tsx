@@ -51,10 +51,12 @@ test("failure and refusal reasons remain accessible without a bubble label", asy
     assert.equal(status?.textContent, "");
     assert.equal(status?.getAttribute("title"), status?.getAttribute("aria-label"));
   }
-  for (const state of ["sending", "written", "queued", "uncertain", "failed"] as const) {
+  // Waiting states are a dot with the reason in its accessible name/tooltip; no words in the transcript.
+  for (const state of ["sending", "written", "queued"] as const) {
     await act(async () => root.render(<ChatDeliveryState inline state={state} />));
     const status = host.querySelector('[role="status"]');
-    assert.equal(status?.textContent, status?.getAttribute("aria-label"));
+    assert.equal(status?.textContent, "");
+    assert.ok(status?.getAttribute("aria-label"));
   }
   await act(async () => root.unmount());
 });
@@ -107,7 +109,7 @@ test("a held CLI notice shows its queued state while collapsed and drops it once
   assert.equal(card.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"), "false");
   const status = card.querySelector<HTMLElement>('[role="status"]');
   assert.equal(status?.getAttribute("aria-label"), "Queued until the current turn ends");
-  assert.equal(status?.textContent, status?.getAttribute("aria-label"));
+  assert.equal(status?.textContent, "");
 
   await act(async () => root.render(<Notice state="delivered" />));
   assert.equal(host.querySelectorAll('[data-testid="chat-system-event"]').length, 1);
