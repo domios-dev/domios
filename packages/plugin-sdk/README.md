@@ -471,8 +471,11 @@ Persist the original IDs, their user-context append and the immutable receipt
 atomically before returning `consumed`, publishing user rows with those original
 IDs, or advancing the next model step. An empty native batch returns `released`
 and resumes; an empty idle batch does not advance a run. Repeated IDs with
-changed input are refused before acceptance. The host sends claimed text once;
-exceptions after a save attempt remain uncertain. A status read carries only
+changed input are refused before acceptance. The host sends claimed text once.
+`refused_before_acceptance` must repeat the exact boundary identity and may return
+either an empty `sendIds` array or the exact requested IDs in order. Other IDs do
+not establish a zero-write refusal.
+Exceptions after a save attempt remain uncertain. A status read carries only
 boundary identity and must not replay text. Only an exact persisted receipt can
 confirm consumption; admission, enqueue success and model prose cannot. Host
 claims and receipt metadata are bounded independently of live prompt admission.

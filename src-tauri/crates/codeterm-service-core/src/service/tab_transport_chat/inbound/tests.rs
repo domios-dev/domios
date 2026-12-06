@@ -14,6 +14,7 @@ enum Outcome {
     PendingReceipt,
     Unknown,
     FinishRace,
+    FinishRaceEmpty,
     ForeignReceipt,
     MetadataUnavailable,
 }
@@ -110,7 +111,13 @@ impl ChatBackendProvider for Backend {
                 InboundBoundaryState::Consumed
             },
         };
-        if matches!(state.outcome, Outcome::FinishRace) {
+        if matches!(
+            state.outcome,
+            Outcome::FinishRace | Outcome::FinishRaceEmpty
+        ) {
+            if matches!(state.outcome, Outcome::FinishRaceEmpty) {
+                receipt.send_ids.clear();
+            }
             state.boundary = Some(idle(
                 &identity.session_id,
                 &identity.binding_nonce,
@@ -361,36 +368,38 @@ fn a_no_tool_terminal_wakes_the_original_input_once_into_a_fresh_run() {
 
 #[test]
 fn a_definite_boundary_finish_race_retains_the_original_until_authoritative_idle() {
-    let (fixture, tab, session, backend) = fixture();
-    let pending = send(&fixture, &tab, "opaque-race");
-    native(&backend, &session, true);
-    backend.state.lock().outcome = Outcome::FinishRace;
-    poll(&fixture, &tab, &session);
-    assert_eq!(
-        fixture
-            .service
-            .chat_send_ledger
-            .status(&pending.send_id)
-            .unwrap()
-            .state,
-        ChatSendState::Pending
-    );
-    poll(&fixture, &tab, &session);
-    assert_eq!(
-        fixture
-            .service
-            .chat_send_ledger
-            .status(&pending.send_id)
-            .unwrap()
-            .state,
-        ChatSendState::Sent
-    );
-    assert_eq!(backend.state.lock().consumed.len(), 1);
-    assert_eq!(
-        backend.state.lock().consumed[0].claims[0].send_id,
-        pending.send_id
-    );
-    assert_eq!(backend.state.lock().consumed[0].run, 2);
+    for outcome in [Outcome::FinishRace, Outcome::FinishRaceEmpty] {
+        let (fixture, tab, session, backend) = fixture();
+        let pending = send(&fixture, &tab, "opaque-race");
+        native(&backend, &session, true);
+        backend.state.lock().outcome = outcome;
+        poll(&fixture, &tab, &session);
+        assert_eq!(
+            fixture
+                .service
+                .chat_send_ledger
+                .status(&pending.send_id)
+                .unwrap()
+                .state,
+            ChatSendState::Pending
+        );
+        poll(&fixture, &tab, &session);
+        assert_eq!(
+            fixture
+                .service
+                .chat_send_ledger
+                .status(&pending.send_id)
+                .unwrap()
+                .state,
+            ChatSendState::Sent
+        );
+        assert_eq!(backend.state.lock().consumed.len(), 1);
+        assert_eq!(
+            backend.state.lock().consumed[0].claims[0].send_id,
+            pending.send_id
+        );
+        assert_eq!(backend.state.lock().consumed[0].run, 2);
+    }
 }
 
 #[test]
@@ -553,4 +562,131 @@ fn boundary_metadata_failure_refuses_unwritten_input_without_ending_the_original
             .state,
         codeterm_types::pty::TimelineState::Working
     );
+}
+
+#[test]
+fn slash_neighbor_and_live_transcript_inputs_keep_their_ids_through_idle_consumption() {
+    use crate::service::messenger::{Delivery, MessageEnvelope, Messenger};
+    let (fixture, tab, session, backend) = fixture();
+    let slash = send(&fixture, &tab, "/opaque-command-text");
+    let mut ids = vec![slash.send_id];
+    for (token, neighbor) in [("neighbor:opaque", true), ("live-transcript:opaque", false)] {
+        let frame = Messenger::from(MessageEnvelope {
+            from_neighbor: neighbor.then(|| "a".repeat(64)),
+            ..Default::default()
+        })
+        .framed_delivery("opaque-routed-text");
+        let Delivery::Pending { delivery_id } =
+            crate::service::agent_runtime::transport::send_envelope(
+                &fixture.service,
+                &tab,
+                &frame,
+                token,
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("busy input must retain its original ID")
+        };
+        ids.push(delivery_id);
+    }
+    {
+        let mut state = backend.state.lock();
+        state.boundary = Some(idle(&session, "boundary-nonce", 2));
+        state.done = true;
+    }
+    poll(&fixture, &tab, &session);
+    assert_eq!(
+        backend.state.lock().consumed[0]
+            .claims
+            .iter()
+            .map(|claim| claim.send_id.clone())
+            .collect::<Vec<_>>(),
+        ids
+    );
+    for id in ids {
+        assert_eq!(
+            fixture.service.chat_send_ledger.status(&id).unwrap().state,
+            ChatSendState::Sent
+        );
+    }
+    poll(&fixture, &tab, &session);
+    assert_eq!(backend.state.lock().invocations, 1);
+}
+
+#[test]
+fn unsupported_input_is_refused_before_queue_admission() {
+    let (fixture, tab, _, backend) = fixture();
+    for text in [
+        "x".repeat(MAX_INBOUND_BYTES + 1),
+        r#"<domios type="attachment" kind="image" path="C:/opaque.png"/>"#.into(),
+    ] {
+        let error = fixture
+            .service
+            .start_human_chat_send(&tab, HumanInput::composer(text), None, None)
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "chat_backend_inbound_plain_text_required_before_admission"
+        );
+    }
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab)
+        .unwrap()
+        .is_empty());
+    assert_eq!(backend.state.lock().invocations, 0);
+}
+
+#[test]
+fn rebind_expires_old_never_written_input_before_busy_or_failed_metadata() {
+    for outcome in [Outcome::Consumed, Outcome::MetadataUnavailable] {
+        let (fixture, tab, session, backend) = fixture();
+        let pending = send(&fixture, &tab, "opaque-old-generation");
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.session_binding_nonce = Some("new-nonce".into());
+            target.reported_session_binding_nonce = Some("new-nonce".into());
+        }
+        fixture
+            .service
+            .ext::<Arc<super::super::TabReopenGuards>>()
+            .sessions
+            .lock()
+            .insert(
+                ("boundary-fixture".into(), session.clone()),
+                Arc::new(BoundSession::new(
+                    tab.clone(),
+                    backend.clone(),
+                    "new-nonce".into(),
+                )),
+            );
+        backend.state.lock().outcome = outcome;
+        let result = fixture.service.drain_chatbackend_inbound(&tab);
+        assert_eq!(
+            result.is_err(),
+            matches!(outcome, Outcome::MetadataUnavailable)
+        );
+        let status = fixture
+            .service
+            .chat_send_ledger
+            .status(&pending.send_id)
+            .unwrap();
+        assert_eq!(status.state, ChatSendState::Failed);
+        assert_eq!(
+            status.error.as_deref(),
+            Some("chat_backend_recipient_changed_before_write")
+        );
+        assert!(fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .queued(&tab)
+            .unwrap()
+            .is_empty());
+        assert_eq!(backend.state.lock().invocations, 0);
+    }
 }

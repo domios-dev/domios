@@ -964,6 +964,9 @@ impl ChatBackendProvider for SpawnableChatBackend {
     fn spawnable(&self) -> bool {
         true
     }
+    fn supports_session_config(&self) -> bool {
+        true
+    }
     fn open_session(&self, _: serde_json::Value) -> Result<String, ChatBackendError> {
         Ok("session".into())
     }
@@ -1004,9 +1007,13 @@ fn transport_capability_paths_receive_the_primer_for_plain_orchestrator() {
         agent: Some("test-chat".into()),
         ..params
     };
+    let mut expected = chat_params.clone();
+    let expected_host =
+        crate::service::orchestrator::compose_runtime_system_prompt(&mut expected).unwrap();
     match SpawnTabSpec::from_agent_params_with_chatbackends(&chatbackends, chat_params).command {
         TabCommand::ChatBackend { config, role, .. } => {
-            assert!(config.as_object().unwrap().is_empty());
+            assert_eq!(config["hostSystemPrompt"], expected_host);
+            assert!(config.get("systemPrompt").is_none());
             assert_eq!(role.as_deref(), Some("Orchestrator"));
         }
         other => panic!("expected chatBackend route, got {other:?}"),

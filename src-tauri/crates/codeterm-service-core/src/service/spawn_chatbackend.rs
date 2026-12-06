@@ -467,6 +467,9 @@ impl ServiceContext {
             &mut config,
             launch,
             local_runtime,
+            self.chatbackend_registry
+                .get(&plugin_id)
+                .is_some_and(|backend| backend.supports_session_config()),
         )
         .inspect_err(|_| {
             if provisional.is_none() {

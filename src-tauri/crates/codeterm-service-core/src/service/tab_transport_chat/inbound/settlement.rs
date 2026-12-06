@@ -18,11 +18,14 @@ pub(super) fn matches(receipt: &InboundBoundaryReceipt, pending: &PendingBoundar
 }
 
 pub(super) fn terminal(receipt: &InboundBoundaryReceipt, pending: &PendingBoundary) -> bool {
+    if receipt.state == InboundBoundaryState::RefusedBeforeAcceptance {
+        return receipt.identity == pending.identity
+            && (receipt.send_ids.is_empty() || matches(receipt, pending));
+    }
     matches(receipt, pending)
         && match receipt.state {
             InboundBoundaryState::Consumed => !pending.records.is_empty(),
             InboundBoundaryState::Released => pending.records.is_empty(),
-            InboundBoundaryState::RefusedBeforeAcceptance => true,
             _ => false,
         }
 }
@@ -141,14 +144,27 @@ pub(in crate::service::tab_transport_chat) fn expire_queued(
         if nonce.is_some_and(|nonce| nonce != record.authority.binding_nonce) {
             continue;
         }
-        svc.chat_send_ledger.restore_user_record(&record);
-        if store.discard_queued_from_ended_launch(&record)? {
-            if let Some(status) = svc
-                .chat_send_ledger
-                .expire_owned_before_write(&record.send_id, reason)
-            {
-                emit(svc, status);
-            }
+        expire_record(svc, &record, reason)?;
+    }
+    Ok(())
+}
+
+pub(super) fn expire_record(
+    svc: &ServiceContext,
+    record: &UserSendRecord,
+    reason: &str,
+) -> Result<(), String> {
+    svc.chat_send_ledger.restore_user_record(record);
+    if svc
+        .pending_delivery_payloads
+        .user_sends
+        .discard_queued_from_ended_launch(record)?
+    {
+        if let Some(status) = svc
+            .chat_send_ledger
+            .expire_owned_before_write(&record.send_id, reason)
+        {
+            emit(svc, status);
         }
     }
     Ok(())

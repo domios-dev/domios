@@ -68,6 +68,7 @@ pub(super) fn bind_launch_prompt_layers(
     config: &mut serde_json::Value,
     launch: Option<&crate::service::spawn::ChatBackendLaunchMetadata>,
     native: bool,
+    session_config: bool,
 ) -> Result<Option<String>, String> {
     let mut system = launch
         .filter(|_| native)
@@ -85,6 +86,18 @@ pub(super) fn bind_launch_prompt_layers(
         });
     if let Some(launch) = launch.filter(|launch| launch.params.manager_bootstrap.is_some()) {
         let mut params = launch.params.clone();
+        params.chatbackend_prompt_layers.get_or_insert_with(|| {
+            crate::service::orchestrator::ChatBackendPromptLayers {
+                host_system_prompt: config
+                    .get("hostSystemPrompt")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned),
+                custom_prompt: config
+                    .get("customPrompt")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned),
+            }
+        });
         crate::service::orchestrator::bind_manager_launch_identity(svc, tab, &mut params)?;
         if let Some(host) = params
             .chatbackend_prompt_layers
@@ -98,7 +111,10 @@ pub(super) fn bind_launch_prompt_layers(
         }
     }
     if !native {
-        *config = crate::service::tab_transport_chat::chatbackend_context_config(config.take());
+        *config = crate::service::tab_transport_chat::chatbackend_context_config(
+            config.take(),
+            session_config,
+        );
     }
     Ok(system)
 }

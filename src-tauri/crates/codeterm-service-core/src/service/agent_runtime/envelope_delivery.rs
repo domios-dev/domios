@@ -73,6 +73,11 @@ pub(super) fn send(
         return outcome(status);
     }
     let store = &svc.pending_delivery_payloads.user_sends;
+    svc.require_chatbackend_inbound_input(
+        tab,
+        &crate::service::messenger::AgentInput::Framed(frame.clone()),
+        false,
+    )?;
     let record = store.admit_runtime_envelope(&reservation, input, observer, frame.provenance())?;
     let status = svc.chat_send_ledger.admit_user(&record);
     let status = svc

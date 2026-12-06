@@ -2,7 +2,7 @@
 use super::{liveness::BoundSession, ServiceContext};
 use crate::service::agent_runtime::inbound as claims;
 use crate::service::chat_send_transaction::SendLiveBinding;
-use crate::service::parked_user_delivery::{UserDrain, UserWake};
+use crate::service::parked_user_delivery::UserDrain;
 use crate::service::pending_delivery_payloads::user_sends::UserSendRecord;
 use codeterm_plugin::chatbackend_provider::inbound::{
     ConsumeInboundBoundary, InboundBoundaryClaim, InboundBoundaryIdentity, InboundBoundaryKind,
@@ -17,6 +17,12 @@ mod authority;
 pub(super) mod settlement;
 
 const RETAINED_BOUNDARIES: usize = 8;
+
+fn plain_text(input: &crate::service::messenger::AgentInput) -> bool {
+    input.text().len() <= MAX_INBOUND_BYTES
+        && crate::service::agent_runtime::transport::runtime_input(input)
+            .is_ok_and(|input| input.attachments.is_empty())
+}
 
 pub(super) struct PendingBoundary {
     identity: InboundBoundaryIdentity,
@@ -144,6 +150,18 @@ fn witnessed(bound: &BoundSession, identity: &InboundBoundaryIdentity) -> bool {
 }
 
 impl ServiceContext {
+    pub(crate) fn require_chatbackend_inbound_input(
+        &self,
+        tab: &str,
+        input: &crate::service::messenger::AgentInput,
+        unsupported: bool,
+    ) -> Result<(), String> {
+        if self.chatbackend_inbound_supported(tab) && (unsupported || !plain_text(input)) {
+            return Err("chat_backend_inbound_plain_text_required_before_admission".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn observe_chatbackend_inbound(
         &self,
         plugin: &str,
@@ -215,6 +233,15 @@ impl ServiceContext {
             )?;
             return Ok(UserDrain::Idle);
         }
+        for record in store.queued(tab)? {
+            if !self.chatbackend_inbound_authority_is_current(&record.authority) {
+                settlement::expire_record(
+                    self,
+                    &record,
+                    "chat_backend_recipient_changed_before_write",
+                )?;
+            }
+        }
         let boundary = match bound.provider.inbound_boundary(&session) {
             Ok(boundary) => boundary,
             Err(_) => {
@@ -276,22 +303,17 @@ impl ServiceContext {
                 break;
             }
             let text = store.prepared(&record)?;
-            if !claims::foldable(&record, &text)
-                || text.len() > MAX_INBOUND_BYTES
+            let input =
+                crate::service::agent_runtime::user_delivery::restore_input(&record, &text)?;
+            if !plain_text(&input)
+                || record.capture_required
+                || record.typed_follow_up.is_some()
                 || store.body_path(&record)?.is_some()
             {
-                if boundary.identity.kind == InboundBoundaryKind::Idle {
-                    if store.discard_queued_from_ended_launch(&record)? {
-                        if let Some(status) = self.chat_send_ledger.expire_owned_before_write(
-                            &record.send_id,
-                            "chat_backend_inbound_plain_text_required",
-                        ) {
-                            settlement::emit(self, status);
-                        }
-                    }
-                    continue;
-                }
-                break;
+                return Err(
+                    "chat backend retained an unsupported input admitted outside its text contract"
+                        .into(),
+                );
             }
             if bytes + text.len() > MAX_INBOUND_BYTES {
                 break;

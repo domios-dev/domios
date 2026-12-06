@@ -37,10 +37,12 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
 }
 
 fn has_system_prompt(config: &serde_json::Value) -> bool {
-    config
-        .get("systemPrompt")
-        .and_then(|value| value.as_str())
-        .is_some_and(|prompt| !prompt.trim().is_empty())
+    ["systemPrompt", "customPrompt"].iter().any(|key| {
+        config
+            .get(*key)
+            .and_then(|value| value.as_str())
+            .is_some_and(|prompt| !prompt.trim().is_empty())
+    })
 }
 
 pub(crate) fn classify_chatbackend_instruction_delivery(
@@ -274,14 +276,18 @@ where
     })
 }
 
-pub(crate) fn chatbackend_context_config(mut config: serde_json::Value) -> serde_json::Value {
+pub(crate) fn chatbackend_context_config(
+    mut config: serde_json::Value,
+    session_config: bool,
+) -> serde_json::Value {
     if !config.is_object() {
         config = serde_json::json!({});
     }
-    if config
-        .get("hostSystemPrompt")
-        .and_then(|value| value.as_str())
-        .is_none()
+    if session_config
+        && config
+            .get("hostSystemPrompt")
+            .and_then(|value| value.as_str())
+            .is_none()
     {
         let host = super::orchestrator::compose_runtime_system_prompt(
             &mut super::SpawnAgentParams::default(),
@@ -298,8 +304,9 @@ fn build_chatbackend_open_session_ctx(
     workspace_id: Option<&str>,
     pad_dir: Option<&str>,
     config: serde_json::Value,
+    session_config: bool,
 ) -> serde_json::Value {
-    let config = chatbackend_context_config(config);
+    let config = chatbackend_context_config(config, session_config);
     let mut ctx = serde_json::Map::new();
     ctx.insert(
         "tabId".into(),
@@ -507,6 +514,7 @@ impl ServiceContext {
             workspace_id.as_deref(),
             Some(&pad_dir),
             config,
+            provider.supports_session_config(),
         );
         ctx["bindingNonce"] = nonce.clone().into();
         let session_id = open_chatbackend_session(provider.as_ref(), ctx)?;
@@ -804,12 +812,12 @@ impl ServiceContext {
             .remove(&(plugin_id.into(), session_id.into()));
         if let Some(bound) = bound {
             bound.cancel();
-            inbound::settlement::expire_queued(
+            let expiry = inbound::settlement::expire_queued(
                 self,
                 &bound.tab_id,
                 Some(&bound.binding_nonce),
                 "chat_backend_recipient_changed_before_write",
-            )?;
+            );
             let result = bound
                 .provider
                 .close_session(session_id)
@@ -817,7 +825,13 @@ impl ServiceContext {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                 plugin_id, session_id,
             );
-            result
+            match (expiry, result) {
+                (Err(expiry), Err(close)) => {
+                    Err(format!("{expiry}; session close failed: {close}"))
+                }
+                (Err(error), _) | (_, Err(error)) => Err(error),
+                _ => Ok(()),
+            }
         } else {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                 plugin_id, session_id,

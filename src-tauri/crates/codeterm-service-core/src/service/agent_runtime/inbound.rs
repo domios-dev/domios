@@ -53,7 +53,7 @@ fn is_framed(record: &UserSendRecord) -> bool {
 }
 
 /// Plain text only: a command, attachment, capture or foreign provenance keeps its own prompt.
-pub(in crate::service) fn foldable(record: &UserSendRecord, text: &str) -> bool {
+fn foldable(record: &UserSendRecord, text: &str) -> bool {
     !text.starts_with('/')
         && !record.capture_required
         && record.typed_follow_up.is_none()

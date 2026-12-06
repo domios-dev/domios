@@ -46,6 +46,13 @@ impl crate::service::ServiceContext {
                 .validate(self.captured_chat_identity(tab_id))
                 .map_err(|error| error.ledger_message())?;
         }
+        self.require_chatbackend_inbound_input(
+            tab_id,
+            &crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer(&text),
+            ),
+            capture.is_some(),
+        )?;
         if super::super::agent_runtime::requested_for_tab(self, tab_id) {
             if let Some(capture) = capture {
                 return super::super::agent_runtime::capture::admit(
@@ -257,6 +264,13 @@ impl crate::service::ServiceContext {
         if original.len() > MAX_PREPARED_BYTES {
             return Err("user original exceeds 4 MiB storage bound".into());
         }
+        self.require_chatbackend_inbound_input(
+            &reservation.authority.tab_id,
+            &crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer(&original),
+            ),
+            capture.is_some(),
+        )?;
         if capture.is_none() && reservation.client_token.is_some() {
             reservation.composer_pipeline = Some(run_stages);
         }
@@ -396,6 +410,13 @@ impl crate::service::ServiceContext {
         let final_transport = store.final_transport(&reservation, prepared, body.as_ref())?;
         let follow_up =
             self.user_send_follow_up(&reservation.authority.provider_id, &final_transport);
+        self.require_chatbackend_inbound_input(
+            &reservation.authority.tab_id,
+            &crate::service::messenger::AgentInput::Human(
+                crate::service::messenger::HumanInput::composer(&final_transport),
+            ),
+            body.is_some() || follow_up.is_some() || deferred_image_prep,
+        )?;
         let held_before_readiness = !self.user_authority_is_ready(&reservation.authority);
         let record = store.admit_with_follow_up_deferred(
             &reservation,

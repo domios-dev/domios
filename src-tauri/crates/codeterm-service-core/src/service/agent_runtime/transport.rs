@@ -216,7 +216,7 @@ fn turn_input(text: &str) -> TurnInput {
     }
 }
 
-pub(super) fn runtime_input(
+pub(in crate::service) fn runtime_input(
     classified: &crate::service::messenger::AgentInput,
 ) -> Result<TurnInput, RuntimeFailure> {
     use crate::service::messenger::{AgentInput, InputProvenance};

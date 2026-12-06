@@ -49,7 +49,7 @@ impl SpawnTabSpec {
 
     pub fn from_agent_params_with_chatbackends(
         chatbackends: &crate::chatbackend::ChatBackendRegistry,
-        params: SpawnAgentParams,
+        mut params: SpawnAgentParams,
     ) -> Self {
         let provider = params.agent.clone().unwrap_or_default();
         // Route to the ChatBackend tab path only for a USER-SPAWNABLE shell.
@@ -70,7 +70,20 @@ impl SpawnTabSpec {
             let role = params.role.clone();
             let role_profile = params.role_profile.clone();
             let can_spawn = params.can_spawn;
-            let layers = prompt_layers::for_params(&params);
+            let layers = if chatbackends
+                .get(&provider)
+                .is_some_and(|backend| backend.supports_session_config())
+            {
+                prompt_layers::for_params(&params)
+            } else {
+                params.chatbackend_prompt_layers.clone().unwrap_or(
+                    super::orchestrator::ChatBackendPromptLayers {
+                        host_system_prompt: None,
+                        custom_prompt: params.system_prompt.clone(),
+                    },
+                )
+            };
+            params.chatbackend_prompt_layers = Some(layers.clone());
             let mut config = chatbackend_spawn_config(
                 if selected_remote {
                     params.task.as_deref()
