@@ -561,14 +561,19 @@ fn restore_state_contract_serializes_recovering_store_mismatch_gone_and_budget_e
     let mut state = RuntimeState::unloaded(Some("ses_owned".into()));
     let epoch = state.begin();
     assert!(state.set_recovering(epoch, 1, 2, "runtime_start"));
-    let next_epoch = state.begin();
-    assert!(next_epoch > epoch);
     let recovering = serde_json::to_value(state.snapshot()).unwrap();
     assert_eq!(recovering["state"], "loading");
     assert_eq!(recovering["restoreState"]["kind"], "recovering");
     assert_eq!(recovering["restoreState"]["attempt"], 1);
     assert_eq!(recovering["restoreState"]["limit"], 2);
     assert_eq!(recovering["restoreState"]["trigger"], "runtime_start");
+    // A fresh begin() clears any prior restore_state (active recovery is overlaid by recovery::overlay_snapshot).
+    let next_epoch = state.begin();
+    assert!(next_epoch > epoch);
+    assert!(serde_json::to_value(state.snapshot())
+        .unwrap()
+        .get("restoreState")
+        .is_none());
 
     let mismatch = RuntimeStoreMismatch {
         variable: "XDG_CONFIG_HOME".into(),

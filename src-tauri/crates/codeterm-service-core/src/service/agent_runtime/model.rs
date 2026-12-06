@@ -608,9 +608,7 @@ impl RuntimeState {
         self.epoch = self.epoch.wrapping_add(1);
         self.failure_code = None;
         self.store_mismatch = None;
-        if !matches!(self.restore_state, Some(RuntimeRestoreState::Recovering { .. })) {
-            self.restore_state = None;
-        }
+        self.restore_state = None;
         self.phase = RuntimePhase::Loading;
         self.notice = None;
         self.access_failure = None;

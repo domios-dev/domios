@@ -327,8 +327,40 @@ pub(crate) fn overlay_for_tab(
     overlay_for_binding(Some(binding))
 }
 
+fn policy_overlay_for_entries(
+    provider: &str,
+    declared: &[RuntimeStoreEnvironmentEntry],
+    port: &dyn StoreEnvPort,
+    store_overrides: &BTreeMap<String, String>,
+) -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    if declared.is_empty() {
+        return None;
+    }
+    let instance_managed = is_instance_managed(declared);
+    if !instance_managed && store_overrides.is_empty() {
+        return None;
+    }
+    let home = port.home_dir();
+    let map = declared
+        .iter()
+        .map(|entry| {
+            let value = resolve_policy_value(
+                provider,
+                entry,
+                port,
+                store_overrides,
+                home.as_deref(),
+                instance_managed,
+            );
+            (entry.variable.clone(), value)
+        })
+        .collect::<BTreeMap<_, _>>();
+    (!map.is_empty()).then(|| Arc::new(map))
+}
+
 /// Deterministic per-instance store overlay for a provider (used by `domios model-provider`
 /// and model catalogue discovery so Domios-owned endpoints stay visible regardless of launch env).
+/// Pure policy computation — performs no filesystem metadata probes.
 pub fn default_overlay_for_provider(
     svc: &ServiceContext,
     provider: &str,
@@ -339,24 +371,9 @@ pub fn default_overlay_for_provider(
             .map(|cap| cap.effective_store_environment(None))
             .unwrap_or_default()
     })?;
-    if declared.is_empty() {
-        return None;
-    }
     let overrides = store_overrides_for(svc, provider);
-    if !is_instance_managed(&declared) && overrides.is_empty() {
-        return None;
-    }
     let port = port_for(svc);
-    let binding = capture_binding_with_policy(
-        provider,
-        None,
-        &declared,
-        port.as_ref(),
-        &overrides,
-        None,
-        false,
-    )?;
-    overlay_for_binding(Some(&binding))
+    policy_overlay_for_entries(provider, &declared, port.as_ref(), &overrides)
 }
 
 pub fn default_overlay_for_adapter(
@@ -367,27 +384,12 @@ pub fn default_overlay_for_adapter(
         .agent_runtime()
         .map(|cap| cap.effective_store_environment(None))
         .unwrap_or_default();
-    if declared.is_empty() {
-        return None;
-    }
     let overrides = config
         .agents
         .get(adapter.id())
         .map(|cfg| cfg.store_overrides.clone())
         .unwrap_or_default();
-    if !is_instance_managed(&declared) && overrides.is_empty() {
-        return None;
-    }
-    let binding = capture_binding_with_policy(
-        adapter.id(),
-        None,
-        &declared,
-        &SystemStoreEnv,
-        &overrides,
-        None,
-        false,
-    )?;
-    overlay_for_binding(Some(&binding))
+    policy_overlay_for_entries(adapter.id(), &declared, &SystemStoreEnv, &overrides)
 }
 
 pub async fn default_overlay_for_adapter_async(
