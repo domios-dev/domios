@@ -113,10 +113,34 @@ impl JsChatBackend {
             .map(PathBuf::from)
     }
 
+    fn host_pad_from_ctx(ctx: &serde_json::Value) -> Option<PathBuf> {
+        ctx.get("identity")
+            .and_then(|identity| identity.get("padDir"))
+            .or_else(|| ctx.get("padDir"))
+            .and_then(|value| value.as_str())
+            .filter(|pad| !pad.is_empty())
+            .map(PathBuf::from)
+    }
+
+    fn grant_session_pad(&self, pad: &std::path::Path) {
+        let _ = std::fs::create_dir_all(pad);
+        self.vm.grant_tab_workspace(pad);
+    }
+
     fn refresh_session_workspace(&self, session_id: &str) {
         let cwd = self.session_cwd.lock().get(session_id).cloned();
         if let Some(cwd) = cwd {
             self.vm.grant_tab_workspace(&cwd);
+        }
+        let pad = self
+            .session_exec_env
+            .lock()
+            .get(session_id)
+            .and_then(|env| env.get("CODETERM_PAD_DIR"))
+            .filter(|pad| !pad.is_empty())
+            .map(PathBuf::from);
+        if let Some(pad) = pad {
+            self.grant_session_pad(&pad);
         }
     }
 
@@ -360,6 +384,9 @@ impl ChatBackendProvider for JsChatBackend {
         if let Some(cwd) = host_cwd.as_deref() {
             self.vm.grant_tab_workspace(cwd);
         }
+        if let Some(pad) = Self::host_pad_from_ctx(&ctx) {
+            self.grant_session_pad(&pad);
+        }
         let exec_env = chatbackend_host_exec_env(&self.vm, &ctx).map_err(ChatBackendError::Call)?;
         let _guard = super::host_exec::host_env_scope(exec_env.clone());
         let out: OpenOut =
@@ -503,8 +530,16 @@ impl ChatBackendProvider for JsChatBackend {
     fn pump(&self, session_id: &str) -> Result<(), ChatBackendError> {
         self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
-        // Optional export, best-effort: errors are swallowed so a flaky pump can't kill the host poll loop.
-        let _ = call_json::<serde_json::Value>(&self.vm, "pump", &[json!(session_id)]);
+        // Optional export, best-effort: log failures instead of swallowing silently so poll loop stays alive.
+        if let Err(err) = call_json::<serde_json::Value>(&self.vm, "pump", &[json!(session_id)]) {
+            if !matches!(err, VmError::MissingFunction(_)) {
+                log::warn!(
+                    "[chatbackend] pump failed plugin={} session={}: {err}",
+                    self.id,
+                    session_id
+                );
+            }
+        }
         Ok(())
     }
 
