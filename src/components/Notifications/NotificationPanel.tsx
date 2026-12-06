@@ -82,10 +82,8 @@ export function NotificationPanel({
         maxHeight: "min(520px, calc(100dvh - var(--ct-safe-top, 0px) - var(--ct-safe-bottom, 0px) - 48px))",
       }}
     >
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 px-3 py-1.5">
-        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ct-fg)]">
-          <Bell size={13} /> Notifications
-        </span>
+      <div aria-label="Notifications" role="toolbar" className="flex min-h-9 shrink-0 items-center justify-end gap-x-2 px-2 py-1">
+        {/* The bell already says where this is: no title, just the panel's actions on the right. */}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {/* Header actions as quiet icons (names in their tooltips), the same size as Close. */}
           <button
