@@ -412,10 +412,9 @@
   .ct-chat-bottom-bar .ct-composer-toolbar__end { order: 0; }
   /* Small panes give the words up: the dots already say it is working. */
   .ct-chat-bottom-bar .ct-composer-toolbar-status .ct-agent-msg { display: none; }
-  /* A narrow pane keeps the essentials: attach, model, mic, send/stop. Schedule send stays one long-press (or right-click) on Send away;
-     the working dots give way while a turn runs so nothing overlaps. */
+  /* A narrow pane keeps the essentials: attach, model, mic, send/stop. Schedule send stays one long-press (or right-click) on Send away,
+     which leaves room for the working dots beside Stop. */
   .ct-chat-bottom-bar [data-testid="composer-schedule-button"] { display: none; }
-  .ct-chat-bottom-bar .ct-composer-card:has(.ct-composer-stop) .ct-composer-toolbar-status { display: none; }
   .ct-chat-bottom-bar .ct-composer-toolbar__start { min-width: 0; flex: 1 1 auto; overflow: hidden; }
   .ct-chat-bottom-bar .ct-composer-toolbar__end { flex: none; gap: 0.25rem; }
 }
