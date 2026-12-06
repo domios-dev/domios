@@ -18,6 +18,14 @@ public technical contract; they do not select a legacy data root.
 
 ## Host I/O jobs
 
+HTTP/SSE GET request parameters may use `responseFields` to keep named top-level
+response fields and selected object members of their array entries. Members may
+be bare keys or JSON Pointers into objects (at most eight segments and 4096 bytes).
+Pointers preserve their object structure and use `~0`/`~1` escaping. Existing
+transport and runtime byte limits still apply. This lets a provider select the
+exact model's capability without marshalling unrelated catalogue metadata into
+QuickJS; it grants no new origin, filesystem, SQLite or environment access.
+
 Every plugin must declare `hostIoJobs: true`; Domios 1.20.0 refuses false or
 omitted declarations before evaluating the bundle. `hostApi` remains 2. Plugins use
 `host.io(request, then)` for blocking host operations. The host releases the VM

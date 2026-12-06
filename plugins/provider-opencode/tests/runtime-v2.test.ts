@@ -30,7 +30,8 @@ function initialized(tab:string, model="fixture/fixture") {
   let plan=runtimePlan(ctx,op);
   plan=continued(response(ctx,op,plan,fixture.health));assert.equal(call(plan).method,"v2.provider.list");
   plan=continued(response(ctx,op,plan,fixture.providers));assert.equal(call(plan).method,"v2.integration.list");
-  const step=response(ctx,op,plan,fixture.integrations);assert.equal(step.kind,"complete");
+  plan=continued(response(ctx,op,plan,fixture.integrations));assert.equal(call(plan).method,"v2.model.list");
+  const step=response(ctx,op,plan,{data:[]});assert.equal(step.kind,"complete");
   return ctx;
 }
 function loaded(tab:string) {
@@ -81,7 +82,7 @@ check("events before and during restarted initialization preserve the v2 mapper"
     const ctx={...copy(fixture.context),tabId:"v2-restarted-events",epoch,bindingNonce:`restart-${epoch}`,settings:{model:"opencode/selected"}};
     const initialize:Operation={kind:"initialize"};
     let plan=runtimePlan(ctx,initialize), raw:JsonValue=null;
-    for (const body of [fixture.health,fixture.providers,fixture.integrations]) {
+    for (const body of [fixture.health,fixture.providers,fixture.integrations,{data:[]}]) {
       const reduction=runtimeReduce(ctx,raw,fixture.frames.slice(0,1));
       if (body === fixture.health) assert.deepEqual(reduction,{state:null,events:[]});
       raw=reduction.state;
@@ -436,10 +437,10 @@ check("fresh default session accepts a second send after default effort confirma
   assert.deepEqual(secondCall.params,{path:{sessionID:ctx.threadId},body:{id:secondBody.id,text:second.input.text,files:[]}});
   for(const effort of [undefined,"","default",null]) assert.deepEqual(v2Model(copy({model:ctx.settings.model,effort}) as RuntimeSettings),{providerID:"deepseek",id:"deepseek-flash"});
   for(const settings of [{model:ctx.settings.model,effort:"high"},{model:"another/model",effort:"default"}]) {
-    assert.throws(()=>runtimePlan(ctx,{...second,sendId:"changed-settings",settings}),{code:"unsupported",message:"OpenCode model changes require restarting the same session"});
+    assert.equal(runtimePlan(ctx,{...second,sendId:"changed-settings",settings}).action.kind,"refused");
   }
   binding(ctx).settings={model:ctx.settings.model,effort:"high"};
-  assert.throws(()=>runtimePlan(ctx,{...second,sendId:"clear-effort"}),{code:"unsupported"});
+  assert.equal(runtimePlan(ctx,{...second,sendId:"clear-effort"}).action.kind,"refused");
 });
 check("durable receipts acknowledge input while late stream events prove delivery",()=>{
   const {ctx,op,plan,receipt,frames}=prepared("v2-receipt"), step=response(ctx,op,plan,receipt);
@@ -525,7 +526,8 @@ check("five routed turns keep their stream identities and chronological order in
   const initialize:Operation={kind:"initialize"};
   let plan=runtimePlan(restarted,initialize);
   for (const body of [fixture.health,fixture.providers]) plan=continued(response(restarted,initialize,plan,body));
-  assert.equal(response(restarted,initialize,plan,fixture.integrations).kind,"complete");
+  plan=continued(response(restarted,initialize,plan,fixture.integrations));
+  assert.equal(response(restarted,initialize,plan,{data:[]}).kind,"complete");
   const resume:Operation={kind:"resumeThread",threadId,instructions:"opaque restart",settings:ctx.settings};
   plan=runtimePlan(restarted,resume);
   for (const body of [fixture.session,null]) plan=continued(response(restarted,resume,plan,body));
@@ -548,7 +550,7 @@ check("opaque history cursors and idle interrupt acknowledgements stay honest",(
   const stop:Operation={kind:"interrupt",threadId:ctx.threadId!,activeTurnId:"turn"};
   assert.deepEqual((response(ctx,stop,runtimePlan(ctx,stop),fixture.interrupt) as Extract<RuntimeStep,{kind:"complete"}>).events,
     [{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"interrupted"}]);
-  assert.throws(()=>runtimePlan(ctx,{kind:"submitTurn",threadId:ctx.threadId!,sendId:"different-model",input:ctx.claimedSends[0].input,settings:{model:"another/model"}}));
+  assert.equal(runtimePlan(ctx,{kind:"submitTurn",threadId:ctx.threadId!,sendId:"different-model",input:ctx.claimedSends[0].input,settings:{model:"another/model"}}).action.kind,"refused");
 });
 check("an aborted shell settles after an epoch change, even if execution ends off stream",()=>{
   const capture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/opencode-v2-abort.json",import.meta.url),"utf8"));

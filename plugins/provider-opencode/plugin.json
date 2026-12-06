@@ -279,6 +279,10 @@
               "v2.provider.list": {
                 "method": "GET",
                 "path": "/api/provider"
+              },
+              "v2.model.list": {
+                "method": "GET",
+                "path": "/api/model"
               }
             },
             "requestEvents": {
@@ -328,7 +332,8 @@
           "provider.list",
           "provider.auth",
           "v2.integration.list",
-          "v2.provider.list"
+          "v2.provider.list",
+          "v2.model.list"
         ],
         "openThread": [
           "session.create",
