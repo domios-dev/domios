@@ -692,7 +692,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                 </div>
               </div>
               {openEntry.snapshot.subtitle && (
-                <div title={openEntry.snapshot.subtitle} className="ct-plugin-tray__subtitle line-clamp-2 break-words text-[11.5px] leading-4 text-[var(--ct-muted-fg)]">
+                <div title={openEntry.snapshot.subtitle} className="ct-plugin-tray__subtitle break-words text-[11.5px] leading-4 text-[var(--ct-muted-fg)]">
                   {openEntry.snapshot.subtitle}
                 </div>
               )}
