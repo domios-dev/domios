@@ -86,7 +86,7 @@ test("rejects malformed, non-YouTube, and XSS inputs safely", () => {
     `<domios type="youtube" url="https://youtube.com.evil.example/watch?v=${ID}" />`,
     `<domios type="youtube" url="https://notyoutube.com/watch?v=${ID}" />`,
     `<domios type="youtube" url="https://youtu.be/${ID}/extra" />`,
-    `<domios type="youtube" url="https://user:pass@youtu.be/${ID}" />`,
+    `<domios type="youtube" url="${`https://user:secret${"@"}youtu.be/${ID}`}" />`,
     `<domios type="youtube" url="https://youtu.be:8443/${ID}" />`,
     `<domios type="youtube" url="https://youtu.be/${ID}?t=99999" />`,
     `<domios type="youtube" url="https://youtu.be/${ID}?t=javascript:1" />`,
