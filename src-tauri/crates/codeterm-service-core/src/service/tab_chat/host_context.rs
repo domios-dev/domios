@@ -75,13 +75,15 @@ fn deliver_host_turn(
 
 /// The role brief the session was opened with, from the mirror's `_meta` header.
 fn system_prompt_of(mirror: &Path) -> String {
-    chatbackend_history::read_meta(mirror)
-        .and_then(|meta| {
-            meta.get("systemPrompt")
-                .and_then(|value| value.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_default()
+    let Some(meta) = chatbackend_history::read_meta(mirror) else {
+        return String::new();
+    };
+    ["hostSystemPrompt", "customPrompt"]
+        .iter()
+        .filter_map(|key| meta.get(key).and_then(|value| value.as_str()))
+        .filter(|value| !value.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// `false` ⇒ the mirror exists but could not be read, which degrades loudly

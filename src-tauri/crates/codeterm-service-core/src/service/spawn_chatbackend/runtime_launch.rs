@@ -62,6 +62,47 @@ pub(super) fn runtime_initial_payload(
     ))
 }
 
+pub(super) fn bind_launch_prompt_layers(
+    svc: &ServiceContext,
+    tab: &str,
+    config: &mut serde_json::Value,
+    launch: Option<&crate::service::spawn::ChatBackendLaunchMetadata>,
+    native: bool,
+) -> Result<Option<String>, String> {
+    let mut system = launch
+        .filter(|_| native)
+        .and_then(|launch| launch.params.system_prompt.clone())
+        .or_else(|| {
+            native
+                .then(|| {
+                    config
+                        .get("customPrompt")
+                        .or_else(|| config.get("hostSystemPrompt"))
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                })
+                .flatten()
+        });
+    if let Some(launch) = launch.filter(|launch| launch.params.manager_bootstrap.is_some()) {
+        let mut params = launch.params.clone();
+        crate::service::orchestrator::bind_manager_launch_identity(svc, tab, &mut params)?;
+        if let Some(host) = params
+            .chatbackend_prompt_layers
+            .as_ref()
+            .and_then(|layers| layers.host_system_prompt.as_ref())
+        {
+            config["hostSystemPrompt"] = serde_json::json!(host);
+        }
+        if native {
+            system = params.system_prompt;
+        }
+    }
+    if !native {
+        *config = crate::service::tab_transport_chat::chatbackend_context_config(config.take());
+    }
+    Ok(system)
+}
+
 /// The provider runtime start of a staged chatBackend tab, which a dispatch may run off its RPC thread.
 pub(crate) struct ChatBackendRuntimeLaunch {
     pub(super) svc: ServiceContext,
@@ -71,6 +112,7 @@ pub(crate) struct ChatBackendRuntimeLaunch {
     pub(super) config: serde_json::Value,
     pub(super) history_meta: serde_json::Value,
     pub(super) regenerable_runtime_prompt: bool,
+    pub(super) native_system_prompt: Option<String>,
     pub(super) runtime_fork: Option<crate::service::spawn::RuntimeForkLaunch>,
     pub(super) emit_state_change: bool,
     pub(super) cron_owned: bool,
@@ -103,6 +145,7 @@ impl ChatBackendRuntimeLaunch {
                 cron_owner: self.cron_owner.as_ref(),
                 require_signed_in,
                 regenerable_runtime_prompt: self.regenerable_runtime_prompt,
+                native_system_prompt: self.native_system_prompt.as_deref(),
             },
         ) {
             if let Some(owner) = &self.cron_owner {

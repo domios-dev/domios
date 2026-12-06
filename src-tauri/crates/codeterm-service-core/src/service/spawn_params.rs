@@ -4,6 +4,7 @@ use super::ServiceContext;
 use crate::multiplexer::types::{WatcherPolicy, WatcherSpec};
 
 mod launch_profile;
+mod prompt_layers;
 pub use launch_profile::{LaunchProfileRefusal, SpawnTargetRefusal};
 
 pub fn starter_prompt_for_role(role: Option<&str>) -> crate::agent::provider::StarterPrompt {
@@ -69,11 +70,12 @@ impl SpawnTabSpec {
             let role = params.role.clone();
             let role_profile = params.role_profile.clone();
             let can_spawn = params.can_spawn;
+            let layers = prompt_layers::for_params(&params);
             let mut config = chatbackend_spawn_config(
                 if selected_remote {
                     params.task.as_deref()
                 } else {
-                    params.system_prompt.as_deref()
+                    layers.custom_prompt.as_deref()
                 },
                 params.preset.as_deref(),
                 params.model.as_deref(),
@@ -81,6 +83,11 @@ impl SpawnTabSpec {
                 params.charter.as_deref(),
                 params.tick_interval_secs,
             );
+            if !selected_remote {
+                if let Some(host) = layers.host_system_prompt {
+                    config["hostSystemPrompt"] = serde_json::json!(host);
+                }
+            }
             if let Some(profile) = &params.launch_profile {
                 config["launchProfile"] = serde_json::json!(profile);
             }
@@ -203,14 +210,18 @@ impl SpawnTabSpec {
         params.system_prompt = super::orchestrator::compose_runtime_system_prompt(&mut params);
         agent.task = params.task.clone();
         agent.task_preamble = None;
+        let layers = prompt_layers::for_params(&params);
         let mut config = chatbackend_spawn_config(
-            params.system_prompt.as_deref(),
+            layers.custom_prompt.as_deref(),
             params.preset.as_deref(),
             agent.model.as_deref(),
             agent.role_profile.as_deref(),
             None,
             None,
         );
+        if let Some(host) = layers.host_system_prompt {
+            config["hostSystemPrompt"] = serde_json::json!(host);
+        }
         if let Some(profile) = &params.launch_profile {
             config["launchProfile"] = serde_json::json!(profile);
         }
@@ -329,6 +340,7 @@ impl SpawnTabSpec {
             reasoning_effort: agent.reasoning_effort.clone(),
             system_prompt: None,
             regenerable_runtime_prompt: false,
+            chatbackend_prompt_layers: None,
             manager_bootstrap: None,
             preset: None,
             resume_session_id: agent.resume_session_id.clone(),
@@ -346,7 +358,7 @@ impl SpawnTabSpec {
 }
 
 pub fn chatbackend_spawn_config(
-    system_prompt: Option<&str>,
+    custom_prompt: Option<&str>,
     preset: Option<&str>,
     model: Option<&str>,
     role_profile: Option<&str>,
@@ -354,8 +366,8 @@ pub fn chatbackend_spawn_config(
     tick_interval_secs: Option<u64>,
 ) -> serde_json::Value {
     let mut config = serde_json::Map::new();
-    if let Some(value) = system_prompt.filter(|v| !v.trim().is_empty()) {
-        config.insert("systemPrompt".into(), serde_json::json!(value));
+    if let Some(value) = custom_prompt.filter(|v| !v.trim().is_empty()) {
+        config.insert("customPrompt".into(), serde_json::json!(value));
     }
     if let Some(value) = preset.filter(|v| !v.trim().is_empty()) {
         config.insert("preset".into(), serde_json::json!(value));

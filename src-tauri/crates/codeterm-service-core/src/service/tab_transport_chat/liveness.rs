@@ -9,6 +9,8 @@ pub(crate) struct BoundSession {
     pub(super) provider: Arc<dyn ChatBackendProvider>,
     pub(super) binding_nonce: String,
     pub(super) usage_cursor: Mutex<super::usage::UsageCursor>,
+    pub(super) inbound: super::inbound::InboundControl,
+    pub(super) poll_gate: Mutex<()>,
     state: Mutex<Health>,
 }
 
@@ -30,6 +32,8 @@ impl BoundSession {
             provider,
             binding_nonce,
             usage_cursor: Mutex::new(Default::default()),
+            inbound: Default::default(),
+            poll_gate: Mutex::new(()),
             state: Mutex::new(Health::default()),
         }
     }

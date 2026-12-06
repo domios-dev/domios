@@ -63,7 +63,7 @@ fn chat_backend_delivers_via_session_config() {
         "tab-1",
         Some("workspace-1"),
         None,
-        json!({ "systemPrompt": "Composed instruction" }),
+        json!({ "hostSystemPrompt": "Composed instruction", "customPrompt": "opaque-custom-c7" }),
     );
 
     assert_eq!(
@@ -73,6 +73,7 @@ fn chat_backend_delivers_via_session_config() {
     let contexts = opens.lock();
     assert_eq!(contexts.len(), 1, "openSession is the sole delivery seam");
     assert_eq!(contexts[0]["systemPrompt"], "Composed instruction");
+    assert_eq!(contexts[0]["customPrompt"], "opaque-custom-c7");
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn chat_backend_without_session_config_blocked() {
         "tab-1",
         None,
         None,
-        json!({ "systemPrompt": "Composed instruction" }),
+        json!({ "hostSystemPrompt": "Composed instruction" }),
     );
 
     let error = super::open_chatbackend_session(&backend, ctx).unwrap_err();
@@ -357,7 +358,7 @@ fn chatbackend_open_session_ctx_promotes_open_shell_fields() {
         Some("ws-1"),
         Some("/instance/runtime/agent-pads/tab-7"),
         json!({
-            "systemPrompt": "You are CodeTerm.",
+            "hostSystemPrompt": "You are CodeTerm.",
             "preset": "codeterm",
             "model": "qwen",
             "mode": "watcher",
@@ -389,8 +390,13 @@ fn chatbackend_open_session_ctx_omits_absent_open_shell_fields() {
 
     assert_eq!(ctx["tabId"], "tab-7");
     assert!(ctx.get("workspaceId").is_none());
-    assert_eq!(ctx["config"], json!({}));
-    assert!(ctx.get("systemPrompt").is_none());
+    let expected = crate::service::orchestrator::compose_runtime_system_prompt(
+        &mut crate::service::SpawnAgentParams::default(),
+    )
+    .unwrap();
+    assert_eq!(ctx["systemPrompt"], expected);
+    assert_eq!(ctx["config"]["hostSystemPrompt"], expected);
+    assert!(ctx.get("customPrompt").is_none());
     assert!(ctx.get("preset").is_none());
     assert!(ctx.get("model").is_none());
     assert!(ctx.get("mode").is_none());

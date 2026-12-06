@@ -14,6 +14,7 @@ use crate::chatbackend::ChatBackendProvider;
 use crate::multiplexer::commands::MuxState;
 mod activity;
 mod close;
+mod inbound;
 mod liveness;
 mod recovery;
 mod usage;
@@ -273,12 +274,32 @@ where
     })
 }
 
+pub(crate) fn chatbackend_context_config(mut config: serde_json::Value) -> serde_json::Value {
+    if !config.is_object() {
+        config = serde_json::json!({});
+    }
+    if config
+        .get("hostSystemPrompt")
+        .and_then(|value| value.as_str())
+        .is_none()
+    {
+        let host = super::orchestrator::compose_runtime_system_prompt(
+            &mut super::SpawnAgentParams::default(),
+        );
+        if let Some(host) = host {
+            config["hostSystemPrompt"] = host.into();
+        }
+    }
+    config
+}
+
 fn build_chatbackend_open_session_ctx(
     tab_id: &str,
     workspace_id: Option<&str>,
     pad_dir: Option<&str>,
     config: serde_json::Value,
 ) -> serde_json::Value {
+    let config = chatbackend_context_config(config);
     let mut ctx = serde_json::Map::new();
     ctx.insert(
         "tabId".into(),
@@ -296,7 +317,14 @@ fn build_chatbackend_open_session_ctx(
             serde_json::Value::String(pad_dir.to_string()),
         );
     }
-    for key in ["systemPrompt", "preset", "model", "mode"] {
+    let host = config
+        .get("hostSystemPrompt")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    if let Some(host) = host {
+        ctx.insert("systemPrompt".into(), host.into());
+    }
+    for key in ["customPrompt", "promptMode", "preset", "model", "mode"] {
         if let Some(value) = config.get(key).and_then(|v| v.as_str()) {
             ctx.insert(key.into(), serde_json::Value::String(value.to_string()));
         }
@@ -449,6 +477,7 @@ impl ServiceContext {
             None,
         );
         self.orchestration().bind_planner_session(tab_id)?;
+        self.wake_user_owner_on_state_change(tab_id);
         Ok(nonce)
     }
 
@@ -707,6 +736,7 @@ impl ServiceContext {
         cursor: Option<&str>,
     ) -> Result<StructuredChat, String> {
         let bound = self.chatbackend_bound_session(plugin_id, session_id)?;
+        let _poll = bound.poll_gate.lock();
         self.chatbackend_provider(plugin_id)?;
         let result = bound.current().and_then(|()| {
             bound
@@ -774,6 +804,12 @@ impl ServiceContext {
             .remove(&(plugin_id.into(), session_id.into()));
         if let Some(bound) = bound {
             bound.cancel();
+            inbound::settlement::expire_queued(
+                self,
+                &bound.tab_id,
+                Some(&bound.binding_nonce),
+                "chat_backend_recipient_changed_before_write",
+            )?;
             let result = bound
                 .provider
                 .close_session(session_id)

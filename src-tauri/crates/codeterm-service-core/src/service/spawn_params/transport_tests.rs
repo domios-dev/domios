@@ -212,7 +212,7 @@ fn chatbackend_metadata_retains_prepared_worker_params_without_exposing_env() {
     let crate::service::spawn::TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("chat backend")
     };
-    assert_eq!(config["systemPrompt"], "opaque-system");
+    assert_eq!(config["customPrompt"], "opaque-system");
     assert_eq!(config["effort"], "opaque-effort");
     let wire = serde_json::to_value(&spec).unwrap();
     assert!(wire.get("chatbackend_launch").is_none());
@@ -243,7 +243,19 @@ fn direct_runtime_routing_preserves_hidden_worker_env_and_task() {
         owner_linkage: None,
         runtime_fork: None,
     }));
+    let mut native_params = spec.chatbackend_launch.as_ref().unwrap().params.clone();
+    let original_native =
+        crate::service::orchestrator::compose_runtime_system_prompt(&mut native_params).unwrap();
     spec.route_agent_to_chatbackend().unwrap();
+    assert_eq!(
+        spec.chatbackend_launch
+            .as_ref()
+            .unwrap()
+            .params
+            .system_prompt
+            .as_deref(),
+        Some(original_native.as_str())
+    );
     assert_eq!(
         spec.visibility,
         crate::service::spawn::TabVisibility::Hidden
@@ -254,7 +266,13 @@ fn direct_runtime_routing_preserves_hidden_worker_env_and_task() {
     let crate::service::spawn::TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("chat backend")
     };
-    let prompt = config["systemPrompt"].as_str().unwrap();
+    let prompt = metadata.params.system_prompt.as_deref().unwrap();
+    assert_eq!(config["customPrompt"], "opaque-system");
+    assert!(!config["hostSystemPrompt"]
+        .as_str()
+        .unwrap()
+        .contains("opaque-system"));
+    assert!(config.get("systemPrompt").is_none());
     assert_eq!(prompt.matches("opaque-system").count(), 1);
     assert_eq!(prompt.matches("opaque-task").count(), 1);
     assert!(prompt.contains(crate::service::orchestrator::ROLE_AUTHORITY));

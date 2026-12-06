@@ -600,6 +600,7 @@ pub(crate) struct LaunchContext<'a> {
     pub(crate) cron_owner: Option<&'a crate::agent::run_watcher::runtime_runs::CronRunAuthority>,
     pub(crate) require_signed_in: bool,
     pub(crate) regenerable_runtime_prompt: bool,
+    pub(crate) native_system_prompt: Option<&'a str>,
 }
 
 pub fn is_sign_in_required_launch_error(error: &str) -> bool {
@@ -617,10 +618,20 @@ pub(crate) fn launch_with_context(
         cron_owner,
         require_signed_in,
         regenerable_runtime_prompt,
+        native_system_prompt,
     }: LaunchContext<'_>,
 ) -> Result<(), String> {
     use crate::multiplexer::types::RuntimePromptSource;
 
+    let mut config = config;
+    if let Some(prompt) = native_system_prompt {
+        config["systemPrompt"] = Value::String(prompt.into());
+    }
+    if let Some(config) = config.as_object_mut() {
+        for field in ["hostSystemPrompt", "customPrompt", "promptMode"] {
+            config.remove(field);
+        }
+    }
     let prompt_source = config["systemPrompt"]
         .as_str()
         .filter(|_| regenerable_runtime_prompt)

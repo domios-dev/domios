@@ -58,6 +58,7 @@ impl crate::service::ServiceContext {
         }
         if self.tab_chat_backing(tab_id).is_none()
             || super::super::agent_runtime::requested_for_tab(self, tab_id)
+            || capture.is_none() && self.chatbackend_inbound_supported(tab_id)
         {
             if capture.is_some() {
                 return Err("recording_recipient_changed".into());

@@ -511,7 +511,11 @@ fn manager_launch_config_uses_committed_team_after_placement() {
     );
     let (handle, launch) = fixture.service.stage_chatbackend_spawn(spec, true).unwrap();
     assert_eq!(handle.tab_id, owner);
-    let prompt = launch.config["systemPrompt"].as_str().unwrap();
+    let prompt = format!(
+        "{}\n\n{}",
+        launch.config["hostSystemPrompt"].as_str().unwrap(),
+        launch.config["customPrompt"].as_str().unwrap_or_default()
+    );
     assert!(prompt.contains(&team_id));
     assert!(!prompt.contains("opaque-stale-team"));
     assert!(!prompt.contains("opaque-stale-name"));

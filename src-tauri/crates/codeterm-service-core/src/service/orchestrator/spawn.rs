@@ -371,7 +371,15 @@ pub fn move_chatbackend_task_to_system_prompt(
     if !spawnable {
         return;
     }
+    let custom_prompt = params.system_prompt.clone();
+    let mut host_params = params.clone();
+    host_params.system_prompt = None;
+    let host_system_prompt = compose_runtime_system_prompt(&mut host_params);
     params.system_prompt = compose_chatbackend_system_prompt(params);
+    params.chatbackend_prompt_layers = Some(super::types::ChatBackendPromptLayers {
+        host_system_prompt,
+        custom_prompt,
+    });
 }
 
 impl ServiceContext {
