@@ -109,7 +109,7 @@ fn attest(f: &ServiceFixture, id: &str) -> (String, SessionStartClaim) {
 }
 
 async fn settle(f: &ServiceFixture, id: &str, nonce: &str, claim: SessionStartClaim) {
-    finish_session_binding(
+    let _ = finish_session_binding(
         &f.service,
         id,
         PROVIDER,
@@ -420,7 +420,7 @@ async fn non_resume_task_worker_hook_finishes_without_refreshing_the_attempt() {
             .task;
         restore_attested_resume_attempt(&f.service, &id, PROVIDER, SESSION, &nonce, &claim, 6)
             .unwrap();
-        finish_session_binding(
+        let _ = finish_session_binding(
             &f.service,
             &id,
             PROVIDER,

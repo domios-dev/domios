@@ -47,7 +47,7 @@ impl AppRootAdmission {
     fn advance(&self) -> Result<(u64, u64), String> {
         let previous = self
             .epoch
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 Some(value.saturating_add(1))
             })
             .map_err(|_| "app root epoch is unavailable".to_string())?;

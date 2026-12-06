@@ -850,6 +850,13 @@ impl ServiceFixture {
 
 impl Drop for ServiceFixture {
     fn drop(&mut self) {
+        let emitter_stopped = self
+            .service
+            .ext::<super::mux_emitter::MuxEmitter>()
+            .shutdown();
+        if !std::thread::panicking() {
+            emitter_stopped.expect("fixture mux emitter shutdown");
+        }
         let reapers = self.service.pty.lock().begin_shutdown().unwrap_or_default();
         for reaper in reapers {
             reaper.reap_in_background();
