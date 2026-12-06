@@ -139,7 +139,7 @@ pub(super) fn refresh_bound_tab(tab: &mut Tab) {
     }
 }
 
-pub(crate) fn overlay_for_binding(
+pub fn overlay_for_binding(
     binding: Option<&SessionStoreBinding>,
 ) -> Option<Arc<BTreeMap<String, Option<String>>>> {
     let binding = binding?;
@@ -152,6 +152,28 @@ pub(crate) fn overlay_for_binding(
         .map(|entry| (entry.variable.clone(), entry.value.clone()))
         .collect::<BTreeMap<_, _>>();
     Some(Arc::new(map))
+}
+
+pub fn binding_for_tab(svc: &ServiceContext, tab_id: &str) -> Option<SessionStoreBinding> {
+    let mux = svc.mux.read();
+    let tab = mux.get_tab(tab_id)?;
+    let binding = tab.restorable_launch.session_store.as_ref()?;
+    if tab
+        .agent_type
+        .as_deref()
+        .is_some_and(|provider| provider != binding.provider)
+    {
+        return None;
+    }
+    Some(binding.clone())
+}
+
+pub fn overlay_for_tab_any_provider(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    let binding = binding_for_tab(svc, tab_id)?;
+    overlay_for_binding(Some(&binding))
 }
 
 pub(crate) fn overlay_for_tab(

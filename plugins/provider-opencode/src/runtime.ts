@@ -59,6 +59,11 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "answer": return answerPlan(ctx,op);
     case "control": {
+      if (op.action === "getSession") {
+        const sessionID=text(object(op.value).sessionId);
+        if (!sessionID) fail("invalid_schema","OpenCode session lookup requires a sessionId");
+        return request("session.get",{path:{sessionID}},{stage:"getSession",sessionID});
+      }
       if (op.action === "compact") {
         const threadId=own(ctx,op.threadId);
         const model=modelParts(ctx.settings.model ?? state.settings.model);
@@ -95,6 +100,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
   }
   if (binding(ctx).protocol === "v2") return v2Response(ctx,op,state,reply);
   if (reply.kind === "error") {
+    if (op.kind === "control" && op.action === "getSession" && reply.error.code === 404) return {kind:"complete",result:{kind:"sessionsListed",sessions:[]}};
     if (op.kind === "control" && op.action === "login" && text(object(op.value).loginId)) return done([{kind:"authLogin",login:{status:"failed",loginId:String(object(op.value).loginId),error:`Sign-in request was refused (${reply.error.code})`}}]);
     if (op.kind === "resumeThread" && reply.error.code === 404) return {kind:"refused",reason:{code:"thread_not_found",message:"The exact OpenCode session was not found"},beforeAcceptance:false};
     return httpRefused(reply.error);
@@ -135,6 +141,12 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     }
     case "answer": return done();
     case "control": {
+      if (op.action === "getSession") {
+        const value=object(body), id=text(value.id), cwd=text(value.directory);
+        if (!id || id !== text(state.sessionID) || !cwd) return {kind:"complete",result:{kind:"sessionsListed",sessions:[]}};
+        const title=text(value.title), updated=object(value.time).updated;
+        return {kind:"complete",result:{kind:"sessionsListed",sessions:[{sessionId:id,cwd,...(title ? {title} : {}),...(typeof updated === "number" ? {updatedAt:String(updated)} : {})}]}};
+      }
       if (op.action === "compact") return body === true ? done() : refused("OpenCode did not acknowledge the compaction request; do not replay");
       if (op.action === "login") return loginResponse(ctx,op,state,body);
       if (op.action === "auth") {

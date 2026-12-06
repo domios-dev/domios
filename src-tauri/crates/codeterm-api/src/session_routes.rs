@@ -270,6 +270,14 @@ async fn find_session_off_runtime(
     state: &AppState,
     session_id: &str,
 ) -> Result<Option<codeterm_service_core::agent::provider::SessionMetadata>, (StatusCode, String)> {
+    if let Some(live) =
+        codeterm_service_core::service::agent_runtime::session_list::find_live_session(
+            &state.svc, session_id, None, None,
+        )
+        .await
+    {
+        return Ok(Some(live));
+    }
     let registry = state.svc.agent_registry.clone();
     let session_key = session_id.to_string();
     let found = tokio::task::spawn_blocking(move || registry.find_session(&session_key))

@@ -1807,59 +1807,27 @@ function opencodeBindingPluginSource() {
     ""
   ].join("\n");
 }
-function* scanMessagesForModel(db, sql, params) {
-  const rows = yield* host.io.fs.sqliteQuery(db, sql, params);
-  for (let i = 0; i < rows.length; i++) {
-    const raw = rows[i].data;
-    if (!raw) continue;
-    try {
-      const model = sessionModelIdentity(JSON.parse(raw));
-      if (model) return model;
-    } catch (_) {
-    }
-  }
-  return null;
-}
-function* scanMessagesForQualifiedModel(db, sessionId) {
-  try {
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT data FROM message WHERE session_id = ?1 AND octet_length(data) <= ?2 ORDER BY time_created DESC LIMIT 20", [sessionId, ASSISTANT_MESSAGE_MAX_BYTES]);
-    for (let i = 0; i < rows.length; i++) {
-      const raw = rows[i].data;
-      if (!raw) continue;
-      try {
-        const model = sessionModelIdentity(JSON.parse(raw));
-        if (model) return model;
-      } catch (_) {
-      }
-    }
-  } catch (_) {
-  }
-  return null;
-}
-function* scanSessionDirectory(db, sessionId) {
-  try {
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT id, directory FROM session WHERE id = ?1 LIMIT 1", [sessionId]);
-    const session2 = rows.find((row) => row.id === sessionId);
-    return typeof session2?.directory === "string" && session2.directory.trim() ? session2.directory : null;
-  } catch (_) {
-    return null;
-  }
-}
-function* scanSessionModel(db, sessionId) {
-  const rows = yield* host.io.fs.sqliteQuery(db, "SELECT id, model FROM session WHERE id = ?1 AND octet_length(model) <= ?2 LIMIT 1", [sessionId, MESSAGE_ROLE_MAX_BYTES]);
-  const session2 = rows.find((row) => row.id === sessionId);
-  const model = session2?.model ? safeJson(session2.model) : null;
-  return sessionModelIdentity({ role: "assistant", providerID: model?.providerID, modelID: model?.id });
-}
 function sessionModelIdentity(value) {
   if (!value || typeof value !== "object") return null;
   const message = value;
-  if (message.role !== "assistant" || typeof message.modelID !== "string") return null;
-  const provider = typeof message.providerID === "string" ? message.providerID.trim() : "";
-  const model = message.modelID.trim();
-  if (!model) return null;
-  if (isModelId(model)) return model;
-  return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  if (message.role === "assistant" && typeof message.modelID === "string") {
+    const provider = typeof message.providerID === "string" ? message.providerID.trim() : "";
+    const model = message.modelID.trim();
+    if (!model) return null;
+    if (isModelId(model)) return model;
+    return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  }
+  const nested = message.model && typeof message.model === "object" ? message.model : null;
+  const isAssistant = message.role === "assistant" || message.type === "assistant";
+  if (isAssistant && nested) {
+    const rawModel = typeof nested.id === "string" ? nested.id : typeof nested.modelID === "string" ? nested.modelID : "";
+    const model = rawModel.trim();
+    if (!model) return null;
+    if (isModelId(model)) return model;
+    const provider = typeof nested.providerID === "string" ? nested.providerID.trim() : "";
+    return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  }
+  return null;
 }
 
 // plugins/provider-opencode/src/opencodePresets.ts
@@ -1959,27 +1927,399 @@ var modelProviderExports = {
   modelProviderKeyEnvName: providerKeyEnvName
 };
 
-// plugins/provider-opencode/src/modelSwitch.ts
-var modelSwitch = {
-  *sessionModelTranscriptBoundary(_cwd, sessionId) {
-    const db = opencodeDbPath();
-    if (!db || !(yield* host.io.fs.fileExists(db))) return null;
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT id, time_created FROM message WHERE session_id = ?1 ORDER BY time_created DESC, id DESC LIMIT 1", [sessionId]);
-    const last = rows[0];
-    return { lastEntryUuid: last?.id ?? null, lastEntryTimestamp: String(last?.time_created ?? 0), lastEntryType: null, boundaryFound: true };
-  },
-  *detectSessionModelAfterBoundary(_cwd, sessionId, boundary) {
-    const db = opencodeDbPath();
-    const timestamp2 = Number(boundary.lastEntryTimestamp);
-    if (!boundary.boundaryFound || !Number.isFinite(timestamp2) || !db || !(yield* host.io.fs.fileExists(db))) return null;
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT data FROM message WHERE session_id = ?1 AND (time_created > ?2 OR (time_created = ?2 AND id > ?3)) AND octet_length(data) <= ?4 ORDER BY time_created ASC, id ASC LIMIT 128", [sessionId, timestamp2, boundary.lastEntryUuid ?? "", ASSISTANT_MESSAGE_MAX_BYTES]);
-    for (const row of rows) {
+// plugins/provider-opencode/src/runtimeV2Projection.ts
+function contentId(message, kind, ordinal) {
+  return `${message}:${kind}:${ordinal}`;
+}
+function toolId(message, id) {
+  return `${message}:tool:${id}`;
+}
+function toolContent(raw) {
+  return list(raw).map(object2).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => String(part.text)).join("\n");
+}
+function toolInput(raw) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw !== "string") return {};
+  try {
+    return object2(JSON.parse(raw));
+  } catch (_) {
+    return {};
+  }
+}
+function errorText(raw) {
+  if (typeof raw === "string") return raw;
+  const error = object2(raw), data = object2(error.data);
+  return text(error.message) || text(data.message) || text(error.type) || "Tool failed";
+}
+function v2Content(message, raw, ordinal, seq, ts) {
+  const part = object2(raw), type = part.type;
+  const timestamp2 = ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {};
+  if (type === "text" || type === "reasoning") return { id: contentId(message, type, ordinal), seq, type: type === "text" ? "assistant" : "thinking", content: String(part.text ?? ""), ...timestamp2 };
+  if (type !== "tool" || !text(part.id) || !text(part.name)) return void 0;
+  const name = String(part.name), id = String(part.id), state = object2(part.state), time = object2(part.time);
+  const input = toolInput(state.input), metadata = { ...object2(part.metadata), ...object2(state.metadata) };
+  const error = object2(state.error), aborted = state.status === "error" && error.type === "aborted";
+  const timedOut = !aborted && metadata.timeout === true;
+  const failed = !aborted && (state.status === "error" || timedOut);
+  const status = aborted ? "interrupted" : failed ? "failed" : state.status === "streaming" ? "running" : String(state.status);
+  const canonical = canonicalToolFields(name, input);
+  const partForDiffs = { type: "tool", tool: name, state: { ...state, input, metadata, status: String(state.status) } };
+  const diffs = toolFileDiffs(partForDiffs);
+  const result = state.error ? errorText(state.error) : toolContent(state.content);
+  const duration = typeof time.ran === "number" && Number.isSafeInteger(time.ran) && typeof time.completed === "number" && Number.isSafeInteger(time.completed) && time.completed >= time.ran ? time.completed - time.ran : void 0;
+  return {
+    id: toolId(message, id),
+    seq,
+    type: "tool_call",
+    content: "",
+    toolName: name,
+    toolId: id,
+    toolKind: canonical.kind,
+    toolSummary: canonical.summary,
+    toolDetail: canonical.detail,
+    toolEdits: canonical.edits,
+    fileDiffs: diffs,
+    toolInput: input,
+    toolStatus: status,
+    ...result ? { toolResult: result } : {},
+    ...aborted ? { toolInterrupted: true } : failed ? { toolError: true } : state.status === "completed" ? { toolError: false } : {},
+    ...duration !== void 0 ? { toolDurationMs: duration } : {},
+    ...typeof time.ran === "number" ? { toolStartedAtMs: time.ran } : {},
+    ...typeof time.completed === "number" ? { toolCompletedAtMs: time.completed } : {},
+    ...timestamp2
+  };
+}
+function v2History(raw, order = "desc") {
+  const entries = list(raw), rows = [];
+  const chronological = order === "desc" ? [...entries].reverse() : entries;
+  for (const entry of chronological) {
+    const message = object2(entry), id = text(message.id), created = object2(message.time).created;
+    if (!id) fail("invalid_schema", "OpenCode history message is missing its identity");
+    const ts = typeof created === "number" ? created : void 0;
+    if (message.type === "compaction") {
+      if (message.status === "completed") rows.push({ id, seq: rows.length + 1, type: "system", content: "", timelineMarker: { kind: "context_compaction" }, ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
+      else if (message.status === "failed") rows.push({ id, seq: rows.length + 1, type: "system", content: "Context compaction failed", systemSubtype: "api_error", ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
+      continue;
+    }
+    if (message.type === "user") {
+      rows.push({ id, seq: rows.length + 1, type: "user", content: String(message.text ?? ""), ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {}, attachments: list(message.files).map((raw2, index) => {
+        const file = object2(raw2);
+        return { id: `${id}:file:${index}`, mimeType: String(file.mime ?? "application/octet-stream"), url: String(file.uri) };
+      }) });
+    } else if (message.type === "assistant") {
+      const content = list(message.content);
+      if (content.length > 512) fail("size_limit", "OpenCode history content exceeds its bound");
+      const ordinals = { text: 0, reasoning: 0 };
+      for (const part of content.map(object2)) {
+        const kind = part.type;
+        const ordinal = kind === "text" || kind === "reasoning" ? ordinals[kind]++ : 0;
+        const row = v2Content(id, part, ordinal, rows.length + 1, ts);
+        if (row) rows.push(row);
+      }
+      const error = object2(message.error);
+      if (message.finish === "error" && Object.keys(error).length > 0 && error.type !== "aborted") {
+        const model = object2(message.model);
+        const provider = text(model.providerID), modelLeaf = text(model.id);
+        const modelId = modelLeaf?.includes("/") ? modelLeaf : provider && modelLeaf ? `${provider}/${modelLeaf}` : void 0;
+        const { content: errorMessage, remediation } = classifiedTurnError(error, modelId, "OpenCode execution failed");
+        rows.push({
+          id: `${id}:error`,
+          seq: rows.length + 1,
+          type: "system",
+          systemSubtype: "api_error",
+          toolFlowId: id,
+          content: errorMessage,
+          ...remediation ? { toolInput: { remediation } } : {},
+          ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {}
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+// plugins/provider-opencode/src/sessionStore.ts
+var SESSION_V2_COLUMNS = "id, directory, title, time_created, time_updated";
+function* queryNullable(db, sql, params) {
+  try {
+    return yield* host.io.fs.sqliteQueryNullable(db, sql, params);
+  } catch {
+    return null;
+  }
+}
+function* findSessionRowInDb(db, sessionId) {
+  const v2 = yield* queryNullable(
+    db,
+    `SELECT ${SESSION_V2_COLUMNS} FROM session_v2 WHERE id = ?1 LIMIT 1`,
+    [sessionId]
+  );
+  const v2Match = v2?.find((row) => row?.id === sessionId);
+  if (v2Match) return v2Match;
+  const v1 = yield* queryNullable(
+    db,
+    `SELECT ${SESSION_V2_COLUMNS} FROM session WHERE id = ?1 LIMIT 1`,
+    [sessionId]
+  );
+  return v1?.find((row) => row?.id === sessionId) ?? null;
+}
+function* sessionExistsInDb(db, sessionId) {
+  let sawValidTable = false;
+  const v2 = yield* queryNullable(
+    db,
+    "SELECT id FROM session_v2 WHERE id = ?1 LIMIT 1",
+    [sessionId]
+  );
+  if (Array.isArray(v2)) {
+    sawValidTable = true;
+    if (v2.some((row) => row?.id === sessionId)) return true;
+  }
+  const v1 = yield* queryNullable(
+    db,
+    "SELECT id FROM session WHERE id = ?1 LIMIT 1",
+    [sessionId]
+  );
+  if (Array.isArray(v1)) {
+    sawValidTable = true;
+    if (v1.some((row) => row?.id === sessionId)) return true;
+  }
+  return sawValidTable ? false : null;
+}
+function* enumerateSessionRowsInDb(db) {
+  const v2 = yield* queryNullable(
+    db,
+    `SELECT ${SESSION_V2_COLUMNS} FROM session_v2 ORDER BY time_updated DESC`,
+    []
+  );
+  const v1 = yield* queryNullable(
+    db,
+    `SELECT ${SESSION_V2_COLUMNS} FROM session ORDER BY time_updated DESC`,
+    []
+  );
+  const seen = /* @__PURE__ */ new Set();
+  const combined = [];
+  for (const list2 of [v2 ?? [], v1 ?? []]) {
+    for (const row of list2) {
+      if (typeof row?.id !== "string" || !row.id.startsWith("ses_")) continue;
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      combined.push(row);
+    }
+  }
+  combined.sort((a, b) => (Number(b.time_updated) || 0) - (Number(a.time_updated) || 0));
+  return combined;
+}
+function* detectRecentSessionIdInDb(db, targetDirectory, windowMs, excludeList) {
+  const directoryAliases = targetDirectory.endsWith("/") ? [targetDirectory, targetDirectory] : [targetDirectory, targetDirectory + "/"];
+  const directoryExpression = host.platform() === "windows" ? "lower(replace(directory, char(92), '/'))" : "directory";
+  const excludeSql = excludeList.length ? " AND id NOT IN (" + excludeList.map((_, index) => "?" + String(index + 4)).join(", ") + ")" : "";
+  const params = [windowMs, ...directoryAliases, ...excludeList];
+  for (const table of ["session_v2", "session"]) {
+    const rows = yield* queryNullable(
+      db,
+      `SELECT id, directory FROM ${table} WHERE time_created > (strftime('%s','now') * 1000 - ?1) AND ${directoryExpression} IN (?2, ?3)${excludeSql} ORDER BY time_created DESC LIMIT 20`,
+      params
+    );
+    if (!rows) continue;
+    for (let i = 0; i < rows.length; i++) {
+      const id = rows[i].id;
+      if (typeof id !== "string" || !id.startsWith("ses_")) continue;
+      if (normalizeSessionDirectory(rows[i].directory) !== targetDirectory) continue;
+      if (excludeList.indexOf(id) !== -1) continue;
+      return id;
+    }
+  }
+  return null;
+}
+function* sessionCreatedMsInDb(db, sessionId) {
+  for (const table of ["session_v2", "session"]) {
+    const rows = yield* queryNullable(
+      db,
+      `SELECT time_created FROM ${table} WHERE id = ?1 LIMIT 1`,
+      [sessionId]
+    );
+    if (rows && rows.length > 0 && typeof rows[0].time_created === "number") {
+      return rows[0].time_created;
+    }
+  }
+  return null;
+}
+function* scanSessionDirectoryInDb(db, sessionId) {
+  for (const table of ["session_v2", "session"]) {
+    try {
+      const rows = yield* queryNullable(
+        db,
+        `SELECT id, directory FROM ${table} WHERE id = ?1 LIMIT 1`,
+        [sessionId]
+      );
+      const session2 = rows?.find((row) => row.id === sessionId);
+      if (typeof session2?.directory === "string" && session2.directory.trim()) {
+        return session2.directory;
+      }
+    } catch (_) {
+    }
+  }
+  return null;
+}
+function* scanSessionModelInDb(db, sessionId) {
+  for (const table of ["session_v2", "session"]) {
+    const rows = yield* queryNullable(
+      db,
+      `SELECT id, model FROM ${table} WHERE id = ?1 AND octet_length(model) <= ?2 LIMIT 1`,
+      [sessionId, MESSAGE_ROLE_MAX_BYTES]
+    );
+    const session2 = rows?.find((row) => row.id === sessionId);
+    const model = session2?.model ? safeJson(session2.model) : null;
+    const identity2 = sessionModelIdentity({
+      role: "assistant",
+      providerID: model?.providerID,
+      modelID: model?.id
+    });
+    if (identity2) return identity2;
+  }
+  return null;
+}
+function modelFromMessageRows(rows, defaultType) {
+  if (!rows) return null;
+  for (let i = 0; i < rows.length; i++) {
+    const raw = rows[i].data;
+    if (!raw) continue;
+    const parsed = safeJson(raw);
+    if (!parsed || typeof parsed !== "object") continue;
+    const model = sessionModelIdentity(
+      defaultType ? { type: defaultType, ...parsed } : parsed
+    );
+    if (model) return model;
+  }
+  return null;
+}
+function* scanSessionMessageModelInDb(db, sessionId) {
+  const v2 = yield* queryNullable(
+    db,
+    "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant' AND octet_length(data) <= ?2 ORDER BY time_created DESC, seq DESC LIMIT 20",
+    [sessionId, ASSISTANT_MESSAGE_MAX_BYTES]
+  );
+  const v2Model2 = modelFromMessageRows(v2, "assistant");
+  if (v2Model2) return v2Model2;
+  const v1 = yield* queryNullable(
+    db,
+    "SELECT data FROM message WHERE session_id = ?1 AND octet_length(data) <= ?2 ORDER BY time_created DESC LIMIT 20",
+    [sessionId, ASSISTANT_MESSAGE_MAX_BYTES]
+  );
+  return modelFromMessageRows(v1);
+}
+function* modelSwitchBoundaryInDb(db, sessionId) {
+  const v2 = yield* queryNullable(
+    db,
+    "SELECT id, time_created FROM session_message WHERE session_id = ?1 ORDER BY time_created DESC, seq DESC, id DESC LIMIT 1",
+    [sessionId]
+  );
+  if (v2 && v2.length > 0) {
+    return {
+      lastEntryUuid: v2[0].id ?? null,
+      lastEntryTimestamp: String(v2[0].time_created ?? 0),
+      lastEntryType: null,
+      boundaryFound: true
+    };
+  }
+  const v1 = yield* queryNullable(
+    db,
+    "SELECT id, time_created FROM message WHERE session_id = ?1 ORDER BY time_created DESC, id DESC LIMIT 1",
+    [sessionId]
+  );
+  const last = v1?.[0];
+  return {
+    lastEntryUuid: last?.id ?? null,
+    lastEntryTimestamp: String(last?.time_created ?? 0),
+    lastEntryType: null,
+    boundaryFound: true
+  };
+}
+function* detectSessionModelAfterBoundaryInDb(db, sessionId, timestamp2, lastEntryUuid) {
+  const v2 = yield* queryNullable(
+    db,
+    "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant' AND (time_created > ?2 OR (time_created = ?2 AND id > ?3)) AND octet_length(data) <= ?4 ORDER BY time_created ASC, seq ASC, id ASC LIMIT 128",
+    [sessionId, timestamp2, lastEntryUuid, ASSISTANT_MESSAGE_MAX_BYTES]
+  );
+  if (v2) {
+    for (const row of v2) {
+      const parsed = safeJson(row.data);
+      const model = sessionModelIdentity({ type: "assistant", model: parsed?.model });
+      if (model) return model;
+    }
+  }
+  const v1 = yield* queryNullable(
+    db,
+    "SELECT data FROM message WHERE session_id = ?1 AND (time_created > ?2 OR (time_created = ?2 AND id > ?3)) AND octet_length(data) <= ?4 ORDER BY time_created ASC, id ASC LIMIT 128",
+    [sessionId, timestamp2, lastEntryUuid, ASSISTANT_MESSAGE_MAX_BYTES]
+  );
+  if (v1) {
+    for (const row of v1) {
       const message = safeJson(row.data);
       if (message?.role === "assistant" && message.providerID && message.modelID && message.parentID) {
         return `${message.providerID}/${message.modelID}`;
       }
     }
-    return null;
+  }
+  return null;
+}
+function* readV2StructuredChatInDb(db, sessionId, sinceMs, seenAtSinceMs) {
+  const rows = yield* queryNullable(
+    db,
+    "SELECT id, type, seq, time_created AS ts_created, time_updated AS ts_updated, data FROM session_message WHERE session_id = ?1 AND time_updated >= ?2 AND octet_length(data) <= ?3 ORDER BY ts_updated ASC, seq ASC, id ASC",
+    [sessionId, sinceMs, MESSAGE_ROLE_MAX_BYTES]
+  );
+  if (!rows) return null;
+  const messages = [];
+  const observations = [];
+  let lastTs = sinceMs;
+  let seenAtLastTs = seenAtSinceMs.slice();
+  for (let i = 0; i < rows.length; i++) {
+    const updated = Number(rows[i].ts_updated) || 0;
+    const created = Number(rows[i].ts_created) || updated;
+    const id = String(rows[i].id);
+    if (updated > lastTs) {
+      lastTs = updated;
+      seenAtLastTs = [];
+    }
+    if (seenAtLastTs.indexOf(id) !== -1) continue;
+    seenAtLastTs.push(id);
+    const parsed = safeJson(rows[i].data);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const record6 = parsed;
+    const type = typeof rows[i].type === "string" && rows[i].type ? rows[i].type : String(record6.type || "");
+    if (!type || type === "idle") continue;
+    const entry = {
+      ...record6,
+      id,
+      type,
+      time: record6.time && typeof record6.time === "object" ? record6.time : { created }
+    };
+    const observation = sessionObservations(entry);
+    if (observation) {
+      observations.push({ role: "assistant", provider_session_id: sessionId, provider_observations: observation });
+    }
+    try {
+      const projected = v2History([entry], "asc");
+      for (const msg of projected) messages.push(msg);
+    } catch (_) {
+    }
+  }
+  seenAtLastTs.sort();
+  return { messages, observations, cursor: JSON.stringify([lastTs, seenAtLastTs]) };
+}
+
+// plugins/provider-opencode/src/modelSwitch.ts
+var modelSwitch = {
+  *sessionModelTranscriptBoundary(_cwd, sessionId) {
+    const db = opencodeDbPath();
+    if (!db || !(yield* host.io.fs.fileExists(db))) return null;
+    return yield* modelSwitchBoundaryInDb(db, sessionId);
+  },
+  *detectSessionModelAfterBoundary(_cwd, sessionId, boundary) {
+    const db = opencodeDbPath();
+    const timestamp2 = Number(boundary.lastEntryTimestamp);
+    if (!boundary.boundaryFound || !Number.isFinite(timestamp2) || !db || !(yield* host.io.fs.fileExists(db))) return null;
+    return yield* detectSessionModelAfterBoundaryInDb(db, sessionId, timestamp2, boundary.lastEntryUuid ?? "");
   }
 };
 
@@ -2543,117 +2883,6 @@ function v2Answer(ctx, op) {
   return { action: { kind: "reply", requestId: op.requestId, result: { kind: "success", value: json({ answer }) } }, state: null };
 }
 
-// plugins/provider-opencode/src/runtimeV2Projection.ts
-function contentId(message, kind, ordinal) {
-  return `${message}:${kind}:${ordinal}`;
-}
-function toolId(message, id) {
-  return `${message}:tool:${id}`;
-}
-function toolContent(raw) {
-  return list(raw).map(object2).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => String(part.text)).join("\n");
-}
-function toolInput(raw) {
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
-  if (typeof raw !== "string") return {};
-  try {
-    return object2(JSON.parse(raw));
-  } catch (_) {
-    return {};
-  }
-}
-function errorText(raw) {
-  if (typeof raw === "string") return raw;
-  const error = object2(raw), data = object2(error.data);
-  return text(error.message) || text(data.message) || text(error.type) || "Tool failed";
-}
-function v2Content(message, raw, ordinal, seq, ts) {
-  const part = object2(raw), type = part.type;
-  const timestamp2 = ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {};
-  if (type === "text" || type === "reasoning") return { id: contentId(message, type, ordinal), seq, type: type === "text" ? "assistant" : "thinking", content: String(part.text ?? ""), ...timestamp2 };
-  if (type !== "tool" || !text(part.id) || !text(part.name)) return void 0;
-  const name = String(part.name), id = String(part.id), state = object2(part.state), time = object2(part.time);
-  const input = toolInput(state.input), metadata = { ...object2(part.metadata), ...object2(state.metadata) };
-  const error = object2(state.error), aborted = state.status === "error" && error.type === "aborted";
-  const timedOut = !aborted && metadata.timeout === true;
-  const failed = !aborted && (state.status === "error" || timedOut);
-  const status = aborted ? "interrupted" : failed ? "failed" : state.status === "streaming" ? "running" : String(state.status);
-  const canonical = canonicalToolFields(name, input);
-  const partForDiffs = { type: "tool", tool: name, state: { ...state, input, metadata, status: String(state.status) } };
-  const diffs = toolFileDiffs(partForDiffs);
-  const result = state.error ? errorText(state.error) : toolContent(state.content);
-  const duration = typeof time.ran === "number" && Number.isSafeInteger(time.ran) && typeof time.completed === "number" && Number.isSafeInteger(time.completed) && time.completed >= time.ran ? time.completed - time.ran : void 0;
-  return {
-    id: toolId(message, id),
-    seq,
-    type: "tool_call",
-    content: "",
-    toolName: name,
-    toolId: id,
-    toolKind: canonical.kind,
-    toolSummary: canonical.summary,
-    toolDetail: canonical.detail,
-    toolEdits: canonical.edits,
-    fileDiffs: diffs,
-    toolInput: input,
-    toolStatus: status,
-    ...result ? { toolResult: result } : {},
-    ...aborted ? { toolInterrupted: true } : failed ? { toolError: true } : state.status === "completed" ? { toolError: false } : {},
-    ...duration !== void 0 ? { toolDurationMs: duration } : {},
-    ...typeof time.ran === "number" ? { toolStartedAtMs: time.ran } : {},
-    ...typeof time.completed === "number" ? { toolCompletedAtMs: time.completed } : {},
-    ...timestamp2
-  };
-}
-function v2History(raw, order = "desc") {
-  const entries = list(raw), rows = [];
-  const chronological = order === "desc" ? [...entries].reverse() : entries;
-  for (const entry of chronological) {
-    const message = object2(entry), id = text(message.id), created = object2(message.time).created;
-    if (!id) fail("invalid_schema", "OpenCode history message is missing its identity");
-    const ts = typeof created === "number" ? created : void 0;
-    if (message.type === "compaction") {
-      if (message.status === "completed") rows.push({ id, seq: rows.length + 1, type: "system", content: "", timelineMarker: { kind: "context_compaction" }, ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
-      else if (message.status === "failed") rows.push({ id, seq: rows.length + 1, type: "system", content: "Context compaction failed", systemSubtype: "api_error", ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
-      continue;
-    }
-    if (message.type === "user") {
-      rows.push({ id, seq: rows.length + 1, type: "user", content: String(message.text ?? ""), ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {}, attachments: list(message.files).map((raw2, index) => {
-        const file = object2(raw2);
-        return { id: `${id}:file:${index}`, mimeType: String(file.mime ?? "application/octet-stream"), url: String(file.uri) };
-      }) });
-    } else if (message.type === "assistant") {
-      const content = list(message.content);
-      if (content.length > 512) fail("size_limit", "OpenCode history content exceeds its bound");
-      const ordinals = { text: 0, reasoning: 0 };
-      for (const part of content.map(object2)) {
-        const kind = part.type;
-        const ordinal = kind === "text" || kind === "reasoning" ? ordinals[kind]++ : 0;
-        const row = v2Content(id, part, ordinal, rows.length + 1, ts);
-        if (row) rows.push(row);
-      }
-      const error = object2(message.error);
-      if (message.finish === "error" && Object.keys(error).length > 0 && error.type !== "aborted") {
-        const model = object2(message.model);
-        const provider = text(model.providerID), modelLeaf = text(model.id);
-        const modelId = modelLeaf?.includes("/") ? modelLeaf : provider && modelLeaf ? `${provider}/${modelLeaf}` : void 0;
-        const { content: errorMessage, remediation } = classifiedTurnError(error, modelId, "OpenCode execution failed");
-        rows.push({
-          id: `${id}:error`,
-          seq: rows.length + 1,
-          type: "system",
-          systemSubtype: "api_error",
-          toolFlowId: id,
-          content: errorMessage,
-          ...remediation ? { toolInput: { remediation } } : {},
-          ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {}
-        });
-      }
-    }
-  }
-  return rows;
-}
-
 // plugins/provider-opencode/src/runtimeAttachments.ts
 function capabilitiesPlan(ctx, version, events) {
   const protocol = binding(ctx).protocol;
@@ -2747,6 +2976,11 @@ function v2Plan(ctx, op) {
     case "answer":
       return v2Answer(ctx, op);
     case "control":
+      if (op.action === "getSession") {
+        const sessionID = text(object2(op.value).sessionId);
+        if (!sessionID) fail("invalid_schema", "OpenCode session lookup requires a sessionId");
+        return request("v2.session.get", { path: { sessionID } }, { stage: "getSession", sessionID });
+      }
       if (op.action === "compact") return request("v2.session.compact", { path: { sessionID: own(ctx, op.threadId) }, body: {} });
       if (op.action === "auth") return request("v2.provider.list", { query: { "location[directory]": ctx.cwd } }, { stage: "authProviders" });
       if (op.action === "login") return v2LoginPlan(ctx, op);
@@ -2772,6 +3006,7 @@ function finishHistory(op, state, events = []) {
 function v2Response(ctx, op, state, reply) {
   if (reply.kind === "error") {
     if (op.kind === "readHistory" && state.stage === "historyActive") return finishHistory(op, state);
+    if (op.kind === "control" && op.action === "getSession" && reply.error.code === 404) return { kind: "complete", result: { kind: "sessionsListed", sessions: [] } };
     if (op.kind === "resumeThread" && reply.error.code === 404) return { kind: "refused", reason: { code: "thread_not_found", message: "The exact OpenCode session was not found" }, beforeAcceptance: false };
     if (op.kind === "control" && op.action === "login") return done([{ kind: "authLogin", login: { status: "failed", loginId: String(object2(op.value).loginId), error: `Sign-in request was refused (${reply.error.code})` } }]);
     return httpRefused(reply.error);
@@ -2852,6 +3087,12 @@ function v2Response(ctx, op, state, reply) {
     case "answer":
       return reply.value === null ? done() : refused("OpenCode did not acknowledge the prompt answer");
     case "control":
+      if (op.action === "getSession") {
+        const id = text(data.id), cwd = text(object2(data.location).directory);
+        if (!id || id !== text(state.sessionID) || !cwd) return { kind: "complete", result: { kind: "sessionsListed", sessions: [] } };
+        const title = text(data.title), updated = object2(data.time).updated;
+        return { kind: "complete", result: { kind: "sessionsListed", sessions: [{ sessionId: id, cwd, ...title ? { title } : {}, ...typeof updated === "number" ? { updatedAt: String(updated) } : {} }] } };
+      }
       if (op.action === "compact") return data.type === "compaction" && data.sessionID === own(ctx, op.threadId) && text(data.id) ? done() : refused("OpenCode did not acknowledge the exact compaction request; do not replay");
       if (op.action === "auth") {
         if (state.stage === "authProviders") {
@@ -3455,6 +3696,11 @@ function runtimePlan(ctx, op) {
     case "answer":
       return answerPlan(ctx, op);
     case "control": {
+      if (op.action === "getSession") {
+        const sessionID = text(object2(op.value).sessionId);
+        if (!sessionID) fail("invalid_schema", "OpenCode session lookup requires a sessionId");
+        return request("session.get", { path: { sessionID } }, { stage: "getSession", sessionID });
+      }
       if (op.action === "compact") {
         const threadId = own(ctx, op.threadId);
         const model = modelParts(ctx.settings.model ?? state.settings.model);
@@ -3490,6 +3736,7 @@ function runtimeResponse(ctx, op, raw, reply) {
   }
   if (binding(ctx).protocol === "v2") return v2Response(ctx, op, state, reply);
   if (reply.kind === "error") {
+    if (op.kind === "control" && op.action === "getSession" && reply.error.code === 404) return { kind: "complete", result: { kind: "sessionsListed", sessions: [] } };
     if (op.kind === "control" && op.action === "login" && text(object2(op.value).loginId)) return done([{ kind: "authLogin", login: { status: "failed", loginId: String(object2(op.value).loginId), error: `Sign-in request was refused (${reply.error.code})` } }]);
     if (op.kind === "resumeThread" && reply.error.code === 404) return { kind: "refused", reason: { code: "thread_not_found", message: "The exact OpenCode session was not found" }, beforeAcceptance: false };
     return httpRefused(reply.error);
@@ -3532,6 +3779,12 @@ function runtimeResponse(ctx, op, raw, reply) {
     case "answer":
       return done();
     case "control": {
+      if (op.action === "getSession") {
+        const value = object2(body), id = text(value.id), cwd = text(value.directory);
+        if (!id || id !== text(state.sessionID) || !cwd) return { kind: "complete", result: { kind: "sessionsListed", sessions: [] } };
+        const title = text(value.title), updated = object2(value.time).updated;
+        return { kind: "complete", result: { kind: "sessionsListed", sessions: [{ sessionId: id, cwd, ...title ? { title } : {}, ...typeof updated === "number" ? { updatedAt: String(updated) } : {} }] } };
+      }
       if (op.action === "compact") return body === true ? done() : refused("OpenCode did not acknowledge the compaction request; do not replay");
       if (op.action === "login") return loginResponse(ctx, op, state, body);
       if (op.action === "auth") {
@@ -3557,18 +3810,62 @@ function healthProtocol(health) {
 var CONTENT_SQL_HEAD = "WITH budget AS (SELECT id, SUM(octet_length(data)) OVER (ORDER BY time_created DESC, id DESC) AS running FROM part WHERE session_id = ?1) SELECT p.time_created AS ts, p.data AS part, m.data AS msg FROM budget b JOIN part p ON p.id = b.id JOIN message m ON m.id = p.message_id WHERE b.running <= ?2";
 var CONTENT_SQL_TAIL = " ORDER BY p.time_created ASC, p.id ASC";
 var TOTAL_SQL = "SELECT SUM(octet_length(data)) AS total FROM part WHERE session_id = ?1";
+var V2_CONTENT_SQL_HEAD = "WITH budget AS (SELECT id, SUM(octet_length(data)) OVER (ORDER BY time_created DESC, seq DESC, id DESC) AS running FROM session_message WHERE session_id = ?1 AND type IN ('user', 'assistant')) SELECT m.time_created AS ts, m.type AS role, m.data AS data FROM budget b JOIN session_message m ON m.id = b.id WHERE b.running <= ?2";
+var V2_CONTENT_SQL_TAIL = " ORDER BY m.time_created ASC, m.seq ASC, m.id ASC";
+var V2_TOTAL_SQL = "SELECT SUM(octet_length(data)) AS total FROM session_message WHERE session_id = ?1 AND type IN ('user', 'assistant')";
 function* queryRows(db, sql, params) {
-  return yield* host.io.fs.sqliteQueryNullable(db, sql, params);
+  try {
+    return yield* host.io.fs.sqliteQueryNullable(db, sql, params);
+  } catch {
+    return null;
+  }
 }
 function likePattern(term) {
   return "%" + term.replace(/[\\%_]/g, "\\$&") + "%";
+}
+function* readV2SessionContent(db, sessionId, maxBytes, hints) {
+  const totals = yield* queryRows(db, V2_TOTAL_SQL, [sessionId]);
+  if (!totals) return null;
+  const total = Number(totals.length > 0 ? totals[0].total : 0) || 0;
+  const params = [sessionId, maxBytes];
+  let hintSql = "";
+  for (let i = 0; i < hints.length; i++) {
+    params.push(likePattern(hints[i]));
+    hintSql += " AND m.data LIKE ?" + String(params.length) + " ESCAPE '\\'";
+  }
+  const rows = yield* queryRows(db, V2_CONTENT_SQL_HEAD + hintSql + V2_CONTENT_SQL_TAIL, params);
+  if (!rows) return null;
+  const messages = [];
+  for (let i = 0; i < rows.length; i++) {
+    const parsed = safeJson(rows[i].data);
+    if (!parsed || typeof parsed !== "object") continue;
+    const ts = typeof rows[i].ts === "number" ? Math.floor(rows[i].ts / 1e3) : null;
+    const role = rows[i].role === "user" ? "user" : "assistant";
+    if (role === "user") {
+      if (typeof parsed.text === "string" && parsed.text.trim()) {
+        messages.push({ role: "user", text: parsed.text, ts, isMeta: false });
+      }
+      continue;
+    }
+    const content = Array.isArray(parsed.content) ? parsed.content : [];
+    for (let j = 0; j < content.length; j++) {
+      const part = content[j];
+      if (!part || part.type !== "text" || typeof part.text !== "string" || !part.text.trim()) continue;
+      messages.push({ role: "assistant", text: part.text, ts, isMeta: false });
+    }
+  }
+  return { messages, truncated: total > maxBytes };
 }
 function* readOpencodeSessionContent(db, sessionId, query2) {
   const maxBytes = Math.max(0, Math.floor(Number(query2 && query2.maxBytes) || 0));
   const hints = query2 && Array.isArray(query2.hintTerms) ? query2.hintTerms.filter((term) => typeof term === "string" && term.length > 0) : [];
   const totals = yield* queryRows(db, TOTAL_SQL, [sessionId]);
-  if (!totals) return null;
-  const total = Number(totals.length > 0 ? totals[0].total : 0) || 0;
+  const v1Total = totals ? Number(totals.length > 0 ? totals[0].total : 0) || 0 : 0;
+  if (!totals || v1Total === 0) {
+    const v2 = yield* readV2SessionContent(db, sessionId, maxBytes, hints);
+    if (v2 && (!totals || v2.messages.length > 0 || v2.truncated)) return v2;
+    if (!totals) return null;
+  }
   const params = [sessionId, maxBytes];
   let hintSql = "";
   for (let i = 0; i < hints.length; i++) {
@@ -3590,7 +3887,7 @@ function* readOpencodeSessionContent(db, sessionId, query2) {
       isMeta: part.synthetic === true || part.ignored === true
     });
   }
-  return { messages, truncated: total > maxBytes };
+  return { messages, truncated: v1Total > maxBytes };
 }
 
 // plugins/provider-opencode/src/plugin.ts
@@ -3826,31 +4123,20 @@ var plugin = {
     if (!targetDirectory) return null;
     const windowMs = maxAgeMs != null && maxAgeMs > 0 ? maxAgeMs : 3e5;
     const excludeList = Array.isArray(exclude) ? exclude.filter((id) => typeof id === "string") : typeof exclude === "string" && exclude ? [exclude] : [];
-    const directoryAliases = targetDirectory.endsWith("/") ? [targetDirectory, targetDirectory] : [targetDirectory, targetDirectory + "/"];
-    const directoryExpression = host.platform() === "windows" ? "lower(replace(directory, char(92), '/'))" : "directory";
-    const excludeSql = excludeList.length ? " AND id NOT IN (" + excludeList.map((_, index) => "?" + String(index + 4)).join(", ") + ")" : "";
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT id, directory FROM session WHERE time_created > (strftime('%s','now') * 1000 - ?1) AND " + directoryExpression + " IN (?2, ?3)" + excludeSql + " ORDER BY time_created DESC LIMIT 20", [windowMs, ...directoryAliases, ...excludeList]);
-    for (let i = 0; i < rows.length; i++) {
-      const id = rows[i].id;
-      if (typeof id !== "string" || !id.startsWith("ses_")) continue;
-      if (normalizeSessionDirectory(rows[i].directory) !== targetDirectory) continue;
-      if (excludeList.indexOf(id) !== -1) continue;
-      return id;
-    }
-    return null;
+    return yield* detectRecentSessionIdInDb(db, targetDirectory, windowMs, excludeList);
   },
   *enumerateSessions() {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return [];
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT id, directory, title, time_created, time_updated FROM session ORDER BY time_updated DESC", []);
-    return rows.filter((row) => typeof row.id === "string" && row.id.startsWith("ses_")).map((row) => opencodeSessionRecord(row, db));
+    const rows = yield* enumerateSessionRowsInDb(db);
+    return rows.map((row) => opencodeSessionRecord(row, db));
   },
   *findSession(sessionId) {
     if (typeof sessionId !== "string" || !sessionId.startsWith("ses_")) return null;
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return null;
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT id, directory, title, time_created, time_updated FROM session WHERE id = ?1 LIMIT 1", [sessionId]);
-    return rows.length > 0 && rows[0].id === sessionId ? opencodeSessionRecord(rows[0], db) : null;
+    const row = yield* findSessionRowInDb(db, sessionId);
+    return row ? opencodeSessionRecord(row, db) : null;
   },
   *readSessionContent(sessionId, query2) {
     if (typeof sessionId !== "string" || !sessionId.startsWith("ses_")) return null;
@@ -3957,27 +4243,21 @@ var plugin = {
   *sessionExists(_cwd, sessionId) {
     const db = opencodeDbPath();
     if (!db) return null;
-    const rows = yield* host.io.fs.sqliteQueryNullable(db, "SELECT id FROM session WHERE id = ?1 LIMIT 1", [sessionId]);
-    if (!Array.isArray(rows)) return null;
-    return rows.some((row) => row?.id === sessionId);
+    return yield* sessionExistsInDb(db, sessionId);
   },
   // opencode keeps every session in one sqlite log, so the source carries the
   // session id: the reader must not charge a sibling's tokens to this tab.
   *usageSources(_cwd, sessionId) {
     const db = opencodeDbPath();
     if (!db || !sessionId || !(yield* host.io.fs.fileExists(db))) return [];
-    const sessions = yield* host.io.fs.sqliteQueryNullable(db, "SELECT id FROM session WHERE id = ?1 LIMIT 1", [sessionId]);
-    if (!Array.isArray(sessions) || !sessions.some((session2) => session2.id === sessionId)) return [];
+    if ((yield* sessionExistsInDb(db, sessionId)) !== true) return [];
     return [{ path: db, sessionId }];
   },
   // birth-time guard to sqlite-backed sessions, which have no per-session file.
   *sessionCreatedMs(_cwd, sessionId) {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return null;
-    const rows = yield* host.io.fs.sqliteQuery(db, "SELECT time_created FROM session WHERE id = ?1 LIMIT 1", [sessionId]);
-    if (!rows.length) return null;
-    const tc = rows[0].time_created;
-    return typeof tc === "number" ? tc : null;
+    return yield* sessionCreatedMsInDb(db, sessionId);
   },
   detectActiveSession(_cwd, _currentSid) {
     return null;
@@ -3988,7 +4268,7 @@ var plugin = {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return null;
     if (!sessionId) return null;
-    return (yield* scanMessagesForModel(db, "SELECT data FROM message WHERE session_id = ?1 AND octet_length(data) <= ?2 ORDER BY time_created DESC LIMIT 20", [sessionId, ASSISTANT_MESSAGE_MAX_BYTES])) ?? (yield* scanSessionModel(db, sessionId));
+    return (yield* scanSessionMessageModelInDb(db, sessionId)) ?? (yield* scanSessionModelInDb(db, sessionId));
   },
   structuredToolFileDiffs(part) {
     if (!part || typeof part !== "object" || part.state?.status !== "completed") return null;
@@ -4007,7 +4287,17 @@ var plugin = {
     const parsedCursor = parseStructuredCursor(cursor);
     if (!parsedCursor) return { messages: [], cursor: cursor ?? null };
     const [sinceMs, seenAtSinceMs] = parsedCursor;
-    return yield* ioSqlite(host.io.fs, db, "SELECT p.id AS id, p.time_created AS ts_created, p.time_updated AS ts_updated, p.data AS part, CASE WHEN octet_length(m.data) <= ?3 AND json_valid(m.data) THEN json_extract(m.data,'$.role') END AS role  , NULL AS message FROM part p JOIN message m ON m.id = p.message_id WHERE p.session_id = ?1 AND m.session_id = ?1 AND p.time_updated >= ?2 UNION ALL SELECT 'error:' || id, time_created, time_updated, NULL, 'assistant', data FROM message WHERE session_id = ?1 AND time_updated >= ?2 AND octet_length(data) <= ?3 AND json_valid(data) AND json_extract(data, '$.role') = 'assistant' AND (json_extract(data, '$.error.name') IN ('APIError', 'ProviderAuthError') OR json_extract(data, '$.time.completed') IS NOT NULL) ORDER BY ts_updated ASC, id ASC", [sessionId, sinceMs, MESSAGE_ROLE_MAX_BYTES], (rows) => structuredChatFromRows(rows, sessionId, sinceMs, seenAtSinceMs));
+    let v1Rows = null;
+    try {
+      v1Rows = yield* host.io.fs.sqliteQueryNullable(db, "SELECT p.id AS id, p.time_created AS ts_created, p.time_updated AS ts_updated, p.data AS part, CASE WHEN octet_length(m.data) <= ?3 AND json_valid(m.data) THEN json_extract(m.data,'$.role') END AS role  , NULL AS message FROM part p JOIN message m ON m.id = p.message_id WHERE p.session_id = ?1 AND m.session_id = ?1 AND p.time_updated >= ?2 UNION ALL SELECT 'error:' || id, time_created, time_updated, NULL, 'assistant', data FROM message WHERE session_id = ?1 AND time_updated >= ?2 AND octet_length(data) <= ?3 AND json_valid(data) AND json_extract(data, '$.role') = 'assistant' AND (json_extract(data, '$.error.name') IN ('APIError', 'ProviderAuthError') OR json_extract(data, '$.time.completed') IS NOT NULL) ORDER BY ts_updated ASC, id ASC", [sessionId, sinceMs, MESSAGE_ROLE_MAX_BYTES]);
+    } catch {
+      v1Rows = null;
+    }
+    if (v1Rows !== null) {
+      return structuredChatFromRows(v1Rows, sessionId, sinceMs, seenAtSinceMs);
+    }
+    const v2Result = yield* readV2StructuredChatInDb(db, sessionId, sinceMs, seenAtSinceMs);
+    return v2Result ?? structuredChatFromRows([], sessionId, sinceMs, seenAtSinceMs);
   }
 };
 function structuredChatFromRows(rows, sessionId, sinceMs, seenAtSinceMs) {
@@ -4045,7 +4335,7 @@ function structuredChatFromRows(rows, sessionId, sinceMs, seenAtSinceMs) {
 }
 function* resumeLaunchArgs(args, sessionId) {
   const db = opencodeDbPath();
-  const model = db && (yield* host.io.fs.fileExists(db)) ? yield* scanMessagesForQualifiedModel(db, sessionId) : null;
+  const model = db && (yield* host.io.fs.fileExists(db)) ? yield* scanSessionMessageModelInDb(db, sessionId) : null;
   if (!model) return args.map(String);
   const modelIndex = args.findIndex((arg) => arg === "-m" || arg === "--model");
   const requested = modelIndex >= 0 ? args[modelIndex + 1] : args.find((arg) => arg.startsWith("-m=") || arg.startsWith("--model="))?.split("=").slice(1).join("=");
@@ -4066,7 +4356,7 @@ function* resumeLaunchArgs(args, sessionId) {
 function* resumeLaunch(sessionId, skipPermissions, generation2 = 1) {
   const platform = host.platform();
   const db = generation2 === 1 ? opencodeDbPath() : null;
-  const directory3 = db && (yield* host.io.fs.fileExists(db)) ? yield* scanSessionDirectory(db, sessionId) : null;
+  const directory3 = db && (yield* host.io.fs.fileExists(db)) ? yield* scanSessionDirectoryInDb(db, sessionId) : null;
   const parts = ["opencode"];
   if (generation2 === 2) parts.push("--standalone");
   if (directory3) parts.push(host.shell.quoteFor(directory3, platform));

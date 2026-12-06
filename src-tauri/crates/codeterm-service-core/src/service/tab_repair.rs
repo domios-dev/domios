@@ -497,10 +497,22 @@ impl ServiceContext {
             }
         }
         let (session_id, cwd) = verified_session_query(evidence)?;
+        if let Some(provider) =
+            super::agent_runtime::session_list::verify_live_session_provider(
+                self, tab_id, &session_id,
+            )
+            .await
+        {
+            return Ok((session_id, provider));
+        }
         let registry = self.agent_registry.clone();
         let inspected_session = session_id.clone();
+        let store_overlay =
+            super::agent_runtime::session_store::overlay_for_tab_any_provider(self, tab_id);
         let provider = tokio::task::spawn_blocking(move || {
-            provider_for_claimed_session(&registry, &cwd, &inspected_session)
+            codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
+                provider_for_claimed_session(&registry, &cwd, &inspected_session)
+            })
         })
         .await
         .map_err(|error| {

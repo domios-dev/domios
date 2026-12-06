@@ -276,10 +276,15 @@ impl ExitRecoveryExt for ServiceContext {
         };
         let mut restart_claim = self.claim_restart(tab_id, admission)?;
         let records = self.lifecycle_journal.load().records;
+        let store_overlay =
+            crate::service::agent_runtime::session_store::overlay_for_tab_any_provider(self, tab_id);
         let recovery = select_journal_recovery_session(&records, tab_id, None, &shell.lineage)
             .and_then(|session_id| {
-                recovery_provider(&self.agent_registry, shell.cwd.as_deref(), &session_id)
-                    .map(|provider| (provider, Some(session_id)))
+                codeterm_plugin::provider_account::with_store_environment(
+                    store_overlay.clone(),
+                    || recovery_provider(&self.agent_registry, shell.cwd.as_deref(), &session_id),
+                )
+                .map(|provider| (provider, Some(session_id)))
             });
         let (provider, session_id) = recovery_target(recovery, fresh_provider)?;
         let auto_approve = crate::service::permission_policy::configured_permission_bypass_for(

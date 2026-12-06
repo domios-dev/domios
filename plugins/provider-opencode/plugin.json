@@ -407,6 +407,8 @@
           "v2.form.reject"
         ],
         "control": [
+          "session.get",
+          "v2.session.get",
           "session.summarize",
           "v2.session.compact",
           "provider.list",
@@ -669,11 +671,12 @@
   "cliCompatibility": {
     "supported": [
       "=1.18.35",
-      ">=1.19.0, <1.20.0"
+      ">=1.19.0, <1.20.0",
+      ">=2.3.0, <2.4.0"
     ],
     "breaking": [
       {
-        "range": ">=2.0.0, <3.0.0",
+        "range": ">=2.0.0, <2.3.0",
         "reasons": [
           "sqlite_schema_conversion",
           "event_route_changed",

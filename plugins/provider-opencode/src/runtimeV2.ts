@@ -43,6 +43,11 @@ export function v2Plan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "answer": return v2Answer(ctx,op);
     case "control":
+      if (op.action === "getSession") {
+        const sessionID=text(object(op.value).sessionId);
+        if (!sessionID) fail("invalid_schema","OpenCode session lookup requires a sessionId");
+        return request("v2.session.get",{path:{sessionID}},{stage:"getSession",sessionID});
+      }
       if (op.action === "compact") return request("v2.session.compact",{path:{sessionID:own(ctx,op.threadId)},body:{}});
       if (op.action === "auth") return request("v2.provider.list",{query:{"location[directory]":ctx.cwd}},{stage:"authProviders"});
       if (op.action === "login") return v2LoginPlan(ctx,op);
@@ -59,6 +64,7 @@ function finishHistory(op:Extract<Operation,{kind:"readHistory"}>, state:Record<
 export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string,unknown>, reply:RpcReply):RuntimeStep {
   if (reply.kind === "error") {
     if (op.kind === "readHistory" && state.stage === "historyActive") return finishHistory(op,state);
+    if (op.kind === "control" && op.action === "getSession" && reply.error.code === 404) return {kind:"complete",result:{kind:"sessionsListed",sessions:[]}};
     if (op.kind === "resumeThread" && reply.error.code === 404) return {kind:"refused",reason:{code:"thread_not_found",message:"The exact OpenCode session was not found"},beforeAcceptance:false};
     if (op.kind === "control" && op.action === "login") return done([{kind:"authLogin",login:{status:"failed",loginId:String(object(op.value).loginId),error:`Sign-in request was refused (${reply.error.code})`}}]);
     return httpRefused(reply.error);
@@ -132,6 +138,12 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
     }
     case "answer": return reply.value === null ? done() : refused("OpenCode did not acknowledge the prompt answer");
     case "control":
+      if (op.action === "getSession") {
+        const id=text(data.id), cwd=text(object(data.location).directory);
+        if (!id || id !== text(state.sessionID) || !cwd) return {kind:"complete",result:{kind:"sessionsListed",sessions:[]}};
+        const title=text(data.title), updated=object(data.time).updated;
+        return {kind:"complete",result:{kind:"sessionsListed",sessions:[{sessionId:id,cwd,...(title ? {title} : {}),...(typeof updated === "number" ? {updatedAt:String(updated)} : {})}]}};
+      }
       if (op.action === "compact") return data.type === "compaction" && data.sessionID === own(ctx,op.threadId) && text(data.id)
         ? done() : refused("OpenCode did not acknowledge the exact compaction request; do not replay");
       if (op.action === "auth") {
