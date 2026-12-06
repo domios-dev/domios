@@ -690,7 +690,16 @@ export function ExtensionsView({
           <div className="store-inner store-content">
             {section === "plugins" && browseTarget && storePeerId && (
               <>
-                {localError && <InlineErrorNotice error={localError} operation="managing plugins" role="alert" />}
+                {localError && (
+                  <div className="store-notice-slot">
+                    <InlineErrorNotice
+                      error={localError}
+                      operation="managing plugins"
+                      role="alert"
+                      actions={[{ label: "Dismiss", onClick: () => setLocalError(null) }]}
+                    />
+                  </div>
+                )}
                 <PeerPluginList
                   peerId={storePeerId}
                   peerName={browseTarget.name}
@@ -710,20 +719,29 @@ export function ExtensionsView({
                   </div>
                 )}
                 {pluginError && (
-                  <div data-testid="extensions-error">
-                    <InlineErrorNotice
-                      error={pluginError}
-                      operation="loading plugins"
-                      role="alert"
-                      actions={[
-                        {
-                          label: "Retry",
-                          onClick: () => {
-                            void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+                  <div className="store-notice-slot" data-testid="extensions-error">
+                    {localError ? (
+                      <InlineErrorNotice
+                        error={localError}
+                        operation="managing plugins"
+                        role="alert"
+                        actions={[{ label: "Dismiss", onClick: () => setLocalError(null) }]}
+                      />
+                    ) : (
+                      <InlineErrorNotice
+                        error={snapshotState.error}
+                        operation="loading plugins"
+                        role="alert"
+                        actions={[
+                          {
+                            label: "Retry",
+                            onClick: () => {
+                              void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+                            },
                           },
-                        },
-                      ]}
-                    />
+                        ]}
+                      />
+                    )}
                   </div>
                 )}
                 {snapshotState.refreshing && snapshotState.lastSuccessfulSnapshot && (

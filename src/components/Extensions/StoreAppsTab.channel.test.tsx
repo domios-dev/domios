@@ -191,4 +191,27 @@ describe("StoreAppsTab official channel discovery and install", () => {
     expect(notice?.textContent).toContain("Offline — showing cached official apps.");
     expect(host.querySelector('[data-testid="store-apps-error"]')).toBeNull();
   });
+
+  it("reports action failures with their operation and Dismiss instead of blaming loading apps", async () => {
+    install.mockRejectedValueOnce(new Error("backend refused launch"));
+    await renderTab([staticChannelApp], { channel: "codeterm-plugins", state: "ready" });
+
+    const installBtn = host.querySelector<HTMLButtonElement>('[data-testid="store-available-app-install"]');
+    await act(async () => {
+      installBtn?.click();
+    });
+
+    const banner = host.querySelector('[data-testid="store-apps-error"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain("installing Notes Board");
+    expect(banner?.textContent).not.toContain("loading apps");
+    const dismiss = banner?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+    expect(dismiss).not.toBeNull();
+    expect(banner?.querySelector('button[aria-label="Retry"]')).toBeNull();
+
+    await act(async () => {
+      dismiss?.click();
+    });
+    expect(host.querySelector('[data-testid="store-apps-error"]')).toBeNull();
+  });
 });

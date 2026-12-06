@@ -119,7 +119,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                           aria-label={`Update ${item.name}`}
                           title={`Update ${item.name}`}
                           onClick={() => void update.applyItem(item.id)}
-                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${item.targetVersion !== null ? "text-[var(--ct-accent)] hover:bg-[var(--ct-accent)]/15" : "text-[var(--ct-muted-fg)] hover:bg-[var(--ct-surface-hover)] hover:text-[var(--ct-fg)]"}`}
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${item.targetVersion !== null ? "text-[var(--ct-accent)] hover:bg-[var(--ct-accent)]/15" : "text-[var(--ct-muted-fg)] hover:bg-[var(--ct-bg-hover)] hover:text-[var(--ct-fg)]"}`}
                         >
                           <Download size={14} aria-hidden="true" />
                         </button>
@@ -141,7 +141,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
               title="Check again"
               disabled={update.checking || (update.busy && !update.error)}
               onClick={() => void update.retry()}
-              className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--ct-surface-hover)] hover:text-[var(--ct-fg)] disabled:pointer-events-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${update.checking ? "text-[var(--ct-accent)]" : "text-[var(--ct-muted-fg)] disabled:opacity-40"}`}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--ct-bg-hover)] hover:text-[var(--ct-fg)] disabled:pointer-events-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${update.checking ? "text-[var(--ct-accent)]" : "text-[var(--ct-muted-fg)] disabled:opacity-40"}`}
             >
               <BusySpinner icon={RotateCw} size={14} spinning={update.checking} />
             </button>

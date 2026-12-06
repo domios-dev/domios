@@ -172,7 +172,7 @@ export function StoreTeamsTab({
         </div>
       )}
       {error && (
-        <div data-testid="store-teams-error">
+        <div className="store-notice-slot" data-testid="store-teams-error">
           <InlineErrorNotice
             error={error}
             operation="loading team templates"

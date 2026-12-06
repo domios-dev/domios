@@ -197,7 +197,7 @@ export function StoreAppsTab({
   const muxActions = useOptionalMuxActions();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedAvailableSlug, setSelectedAvailableSlug] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ error: unknown; operation: string } | null>(null);
   const [dragError, setDragError] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, StoreAppItem>>(() => new Map());
@@ -266,6 +266,7 @@ export function StoreAppsTab({
     async (app: AvailableChannelApp, acceptConsent: boolean) => {
       setBusyKey(`channel-install:${app.slug}`);
       setActionError(null);
+      setDragError(null);
       try {
         await installOfficialChannelApp(app.slug, { acceptConsent }, explicitPeerId);
         setSelectedAvailableSlug(null);
@@ -274,7 +275,7 @@ export function StoreAppsTab({
           void ensurePluginSnapshot({ force: true, background: true }).catch(() => undefined);
         }
       } catch (err) {
-        setActionError(extractErrorMessage(err));
+        setActionError({ error: extractErrorMessage(err), operation: `installing ${app.title}` });
       } finally {
         setBusyKey(null);
       }
@@ -287,10 +288,25 @@ export function StoreAppsTab({
     [items, selectedId],
   );
 
+  const reportDeleteError = useCallback((message: string | null) => {
+    setDragError(null);
+    setActionError(message ? { error: message, operation: "removing this app" } : null);
+  }, []);
+
+  const reportForkError = useCallback((message: string | null) => {
+    setDragError(null);
+    setActionError(message ? { error: message, operation: "updating this app fork" } : null);
+  }, []);
+
+  const handleDragError = useCallback((message: string | null) => {
+    if (message) setActionError(null);
+    setDragError(message);
+  }, []);
+
   const { requestDelete, cancelDelete, dialog: deleteDialog } = useStoreAppDelete({
     peerId: explicitPeerId,
     setBusyKey,
-    setActionError,
+    setActionError: reportDeleteError,
     onDeleted: async (item) => {
       setStoppedSnapshots((prev) => {
         if (!prev.has(item.id)) return prev;
@@ -306,7 +322,7 @@ export function StoreAppsTab({
   const { forkMenuItems, requestUnfork, cancelForkAction, dialog: forkDialog } = useStoreAppFork({
     peerId: explicitPeerId,
     setBusyKey,
-    setActionError,
+    setActionError: reportForkError,
     onChanged: async () => {
       await data.refresh();
     },
@@ -355,6 +371,7 @@ export function StoreAppsTab({
       }
       setBusyKey(`open:${item.id}`);
       setActionError(null);
+      setDragError(null);
       try {
         const launchWorkspaceId = surfaceTarget
           ? mux.activeWorkspaceId || item.workspaceId || generalWsId
@@ -403,7 +420,7 @@ export function StoreAppsTab({
           openInstance(targetWorkspaceId, appId);
         }
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err));
+        setActionError({ error: err, operation: `launching ${item.title}` });
       } finally {
         setBusyKey(null);
       }
@@ -415,6 +432,7 @@ export function StoreAppsTab({
     async (item: StoreAppItem, instance: StoreAppInstance, keepCardInPlace: boolean) => {
       setBusyKey(`stop:${instance.appId}`);
       setActionError(null);
+      setDragError(null);
       try {
         if (explicitPeerId) {
           await resolveWorkspaceAppsClient(explicitPeerId).close(instance.appId);
@@ -437,7 +455,7 @@ export function StoreAppsTab({
         }
         await data.refresh();
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err));
+        setActionError({ error: err, operation: `stopping ${item.title}` });
       } finally {
         setBusyKey(null);
       }
@@ -449,6 +467,7 @@ export function StoreAppsTab({
     async (item: StoreAppItem, target: StoreInstallTarget) => {
       setBusyKey(`install:${item.id}:${target.teamId ?? target.workspaceId}`);
       setActionError(null);
+      setDragError(null);
       setInstallNotice(null);
       try {
         const scope: AppScope =
@@ -459,7 +478,7 @@ export function StoreAppsTab({
         setInstallNotice(`Added to ${target.label}.`);
         await data.refresh();
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err));
+        setActionError({ error: err, operation: `adding ${item.title}` });
       } finally {
         setBusyKey(null);
       }
@@ -470,7 +489,6 @@ export function StoreAppsTab({
   const generalTarget = useMemo(() => generalStoreInstallTarget(mux), [mux]);
   const installTargets = useMemo(() => storeAppInstallTargets(selected, mux), [mux, selected]);
 
-  const error = actionError ?? data.error;
   const generalWorkspaceId = useMemo(
     () => mux.workspaces.find((ws) => ws.protected)?.id ?? "",
     [mux.workspaces],
@@ -492,6 +510,7 @@ export function StoreAppsTab({
       if (!item.slug || !canExportDomapp(item)) return;
       setBusyKey(`export:${item.id}`);
       setActionError(null);
+      setDragError(null);
       try {
         const client = resolveWorkspaceAppsClient(explicitPeerId);
         if (!client.exportDomapp) {
@@ -500,7 +519,7 @@ export function StoreAppsTab({
         const { blob, filename } = await client.exportDomapp(item.slug);
         triggerBlobDownload(blob, filename);
       } catch (err) {
-        setActionError(extractErrorMessage(err));
+        setActionError({ error: extractErrorMessage(err), operation: `exporting ${item.title}` });
       } finally {
         setBusyKey(null);
       }
@@ -732,7 +751,7 @@ export function StoreAppsTab({
         </div>
       )}
       {dragError && (
-        <div data-testid="store-apps-drag-error">
+        <div className="store-notice-slot" data-testid="store-apps-drag-error">
           <InlineErrorNotice
             role="alert"
             description={{ title: dragError, cause: "", actions: [], raw: "" }}
@@ -740,14 +759,23 @@ export function StoreAppsTab({
           />
         </div>
       )}
-      {error && (
-        <div data-testid="store-apps-error">
-          <InlineErrorNotice
-            error={error}
-            operation="loading apps"
-            role="alert"
-            actions={[{ label: "Retry", onClick: () => { void data.refresh(); } }]}
-          />
+      {(actionError || data.error) && (
+        <div className="store-notice-slot" data-testid="store-apps-error">
+          {actionError ? (
+            <InlineErrorNotice
+              error={actionError.error}
+              operation={actionError.operation}
+              role="alert"
+              actions={[{ label: "Dismiss", onClick: () => setActionError(null) }]}
+            />
+          ) : (
+            <InlineErrorNotice
+              error={data.error}
+              operation="loading apps"
+              role="alert"
+              actions={[{ label: "Retry", onClick: () => { void data.refresh(); } }]}
+            />
+          )}
         </div>
       )}
 
@@ -861,7 +889,7 @@ export function StoreAppsTab({
                       item={item}
                       workspaceId={item.workspaceId || generalWorkspaceId}
                       peerId={explicitPeerId}
-                      onDragError={setDragError}
+                      onDragError={handleDragError}
                       title={item.title}
                       description={item.description}
                       icon={<AppIcon icon={item.icon} size={22} />}
