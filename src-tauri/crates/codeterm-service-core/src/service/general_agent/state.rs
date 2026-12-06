@@ -10,9 +10,24 @@ use super::general_dir;
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct GeneralAgentSessionState {
     pub(super) provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) launch_profile: Option<String>,
     pub(super) session_id: String,
     #[serde(default)]
     pub(super) by_provider: std::collections::BTreeMap<String, String>,
+}
+
+fn normalized_profile(launch_profile: Option<&str>) -> Option<&str> {
+    launch_profile
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty())
+}
+
+fn session_slot(provider_name: &str, launch_profile: Option<&str>) -> String {
+    match normalized_profile(launch_profile) {
+        Some(profile) => format!("{provider_name}:{profile}"),
+        None => provider_name.to_string(),
+    }
 }
 
 struct SessionCandidate {
@@ -35,9 +50,20 @@ pub(super) fn load_session_record(
     cwd: &str,
     excluded: &[String],
 ) -> Option<GeneralAgentSessionState> {
-    load_session_record_from(
+    load_session_record_for_profile(registry, provider_name, None, cwd, excluded)
+}
+
+pub(super) fn load_session_record_for_profile(
+    registry: &crate::agent::registry::AgentRegistry,
+    provider_name: &str,
+    launch_profile: Option<&str>,
+    cwd: &str,
+    excluded: &[String],
+) -> Option<GeneralAgentSessionState> {
+    load_session_record_for_profile_from(
         registry,
         provider_name,
+        launch_profile,
         cwd,
         excluded,
         &session_state_path(),
@@ -51,12 +77,27 @@ pub(super) fn load_session_record_from(
     excluded: &[String],
     path: &Path,
 ) -> Option<GeneralAgentSessionState> {
+    load_session_record_for_profile_from(registry, provider_name, None, cwd, excluded, path)
+}
+
+pub(super) fn load_session_record_for_profile_from(
+    registry: &crate::agent::registry::AgentRegistry,
+    provider_name: &str,
+    launch_profile: Option<&str>,
+    cwd: &str,
+    excluded: &[String],
+    path: &Path,
+) -> Option<GeneralAgentSessionState> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut state: GeneralAgentSessionState = serde_json::from_str(&text).ok()?;
-    let session_id = if state.provider == provider_name {
+    let profile = normalized_profile(launch_profile);
+    let slot = session_slot(provider_name, profile);
+    let session_id = if state.provider == provider_name
+        && normalized_profile(state.launch_profile.as_deref()) == profile
+    {
         state.session_id.clone()
     } else {
-        state.by_provider.get(provider_name)?.clone()
+        state.by_provider.get(&slot)?.clone()
     };
     if session_id.is_empty() || excluded.contains(&session_id) {
         return None;
@@ -72,6 +113,7 @@ pub(super) fn load_session_record_from(
         return None;
     }
     state.provider = provider_name.to_string();
+    state.launch_profile = profile.map(str::to_string);
     state.session_id = session_id;
     Some(state)
 }
@@ -81,26 +123,48 @@ fn can_resume_saved_session(runtime: bool, session_exists: impl FnOnce() -> Opti
 }
 
 pub(super) fn persist_session_id(provider_name: &str, session_id: &str) {
-    persist_session_id_to(&session_state_path(), provider_name, session_id);
+    persist_session_id_for_profile(provider_name, None, session_id);
+}
+
+pub(super) fn persist_session_id_for_profile(
+    provider_name: &str,
+    launch_profile: Option<&str>,
+    session_id: &str,
+) {
+    persist_session_id_for_profile_to(&session_state_path(), provider_name, launch_profile, session_id);
 }
 
 pub(super) fn persist_session_id_to(path: &Path, provider_name: &str, session_id: &str) {
+    persist_session_id_for_profile_to(path, provider_name, None, session_id);
+}
+
+pub(super) fn persist_session_id_for_profile_to(
+    path: &Path,
+    provider_name: &str,
+    launch_profile: Option<&str>,
+    session_id: &str,
+) {
+    let profile = normalized_profile(launch_profile);
     let mut by_provider = std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<GeneralAgentSessionState>(&text).ok())
         .map(|mut existing| {
             if !existing.provider.is_empty() && !existing.session_id.is_empty() {
+                let existing_slot =
+                    session_slot(&existing.provider, existing.launch_profile.as_deref());
                 existing
                     .by_provider
-                    .entry(existing.provider)
+                    .entry(existing_slot)
                     .or_insert(existing.session_id);
             }
             existing.by_provider
         })
         .unwrap_or_default();
-    by_provider.insert(provider_name.to_string(), session_id.to_string());
+    let slot = session_slot(provider_name, profile);
+    by_provider.insert(slot, session_id.to_string());
     let state = GeneralAgentSessionState {
         provider: provider_name.to_string(),
+        launch_profile: profile.map(str::to_string),
         session_id: session_id.to_string(),
         by_provider,
     };
@@ -218,10 +282,22 @@ fn clear_all_session_ids_at(path: &Path) {
 }
 
 pub(super) fn clear_session_id_for_provider(provider_name: &str) {
-    clear_session_id_for_provider_in(&session_state_path(), provider_name);
+    clear_session_id_for_profile(provider_name, None);
+}
+
+pub(super) fn clear_session_id_for_profile(provider_name: &str, launch_profile: Option<&str>) {
+    clear_session_id_for_profile_in(&session_state_path(), provider_name, launch_profile);
 }
 
 pub(super) fn clear_session_id_for_provider_in(path: &Path, provider_name: &str) {
+    clear_session_id_for_profile_in(path, provider_name, None);
+}
+
+pub(super) fn clear_session_id_for_profile_in(
+    path: &Path,
+    provider_name: &str,
+    launch_profile: Option<&str>,
+) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
@@ -229,14 +305,20 @@ pub(super) fn clear_session_id_for_provider_in(path: &Path, provider_name: &str)
         return;
     };
     if !state.provider.is_empty() && !state.session_id.is_empty() {
+        let existing_slot = session_slot(&state.provider, state.launch_profile.as_deref());
         state
             .by_provider
-            .entry(state.provider.clone())
+            .entry(existing_slot)
             .or_insert_with(|| state.session_id.clone());
     }
-    state.by_provider.remove(provider_name);
-    if state.provider == provider_name {
+    let profile = normalized_profile(launch_profile);
+    let slot = session_slot(provider_name, profile);
+    state.by_provider.remove(&slot);
+    if state.provider == provider_name
+        && normalized_profile(state.launch_profile.as_deref()) == profile
+    {
         state.provider.clear();
+        state.launch_profile = None;
         state.session_id.clear();
     }
     if state.session_id.is_empty() && state.by_provider.is_empty() {

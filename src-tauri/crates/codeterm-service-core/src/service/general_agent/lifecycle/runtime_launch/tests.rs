@@ -60,7 +60,7 @@ fn general_bootstrap_composition_follows_each_provider_capability() {
                 }
             );
             if provider.agent_runtime().is_some() {
-                let config = runtime_config("fragment-a19".into(), None, None, false);
+                let config = runtime_config("fragment-a19".into(), None, None, None, false);
                 assert_eq!(config["systemPrompt"], "fragment-a19");
             }
         }
@@ -76,9 +76,11 @@ fn general_runtime_config_preserves_permanent_context_and_tab_controls() {
             "opaque-general-developer-context".into(),
             Some("opaque-model".into()),
             Some("opaque-effort".into()),
+            Some("opaque-profile".into()),
             bypass,
         );
         assert_eq!(config["systemPrompt"], "opaque-general-developer-context");
+        assert_eq!(config["launchProfile"], "opaque-profile");
         assert_eq!(
             crate::service::agent_runtime::model::settings_from_config(&config),
             codeterm_plugin::agent_runtime::RuntimeSettings {
@@ -97,6 +99,99 @@ fn general_runtime_config_preserves_permanent_context_and_tab_controls() {
         );
         assert!(config.get("task").is_none());
         assert!(config.get("env").is_none());
+
+        let unprofiled = runtime_config(
+            "opaque-general-developer-context".into(),
+            Some("opaque-model".into()),
+            None,
+            None,
+            bypass,
+        );
+        assert!(unprofiled.get("launchProfile").is_none());
+    }
+}
+
+#[test]
+fn general_runtime_target_matching_tracks_both_provider_and_launch_profile() {
+    assert!(is_same_runtime_target(
+        Some("runtime"),
+        Some("alpha"),
+        "runtime",
+        Some("alpha")
+    ));
+    assert!(is_same_runtime_target(
+        Some("runtime"),
+        Some("alpha"),
+        "runtime",
+        None
+    ));
+    assert!(is_same_runtime_target(Some("runtime"), None, "runtime", None));
+    assert!(!is_same_runtime_target(
+        Some("runtime"),
+        Some("alpha"),
+        "runtime",
+        Some("beta")
+    ));
+    assert!(!is_same_runtime_target(
+        Some("runtime"),
+        None,
+        "runtime",
+        Some("alpha")
+    ));
+    assert!(!is_same_runtime_target(
+        Some("other"),
+        Some("alpha"),
+        "runtime",
+        Some("alpha")
+    ));
+}
+
+#[test]
+fn general_runtime_launch_refuses_missing_or_uninstalled_launch_profile() {
+    let mut mux = crate::multiplexer::state::MultiplexerState::empty();
+    crate::service::general_agent::ensure_general_workspace(&mut mux, true);
+    let tab_id = mux
+        .resolve_tab_id(crate::service::general_agent::GENERAL_ALIAS)
+        .expect("general tab");
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    fixture.service.agent_registry.register_provider(Box::new(
+        crate::agent::test_provider::MockProvider::new("opaque-profile-provider")
+            .with_agent_runtime(
+                crate::service::general_agent::provider_choice::test_support::profile_runtime_with_test_profiles(),
+            ),
+    ));
+    let svc = Arc::new(fixture.service.clone());
+    let config = svc.ext::<crate::config::ConfigState>().clone();
+
+    for (profile, expected_prefix) in [
+        (None, "launch_profile_required:"),
+        (Some("unknown"), "unknown_launch_profile:"),
+        (Some("uninstalled"), "launch_profile_not_installed:"),
+    ] {
+        let error = launch(
+            &svc,
+            &svc.mux,
+            &config,
+            TabLaunch {
+                tab_id: tab_id.clone(),
+                session_id: None,
+                provider: "opaque-profile-provider",
+                permission_bypass: true,
+                ownership: LaunchOwnership::Main,
+                allow_bootstrap: false,
+                selection: crate::service::general_agent::session_contract::FreshLaunchSelection {
+                    launch_profile: profile.map(str::to_owned),
+                    model: None,
+                    reasoning_effort: None,
+                    preset_args: Vec::new(),
+                },
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.starts_with(expected_prefix),
+            "{profile:?}: unexpected error {error}"
+        );
     }
 }
 

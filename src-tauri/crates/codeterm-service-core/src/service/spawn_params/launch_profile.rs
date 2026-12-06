@@ -118,7 +118,7 @@ impl From<SpawnTargetRefusal> for String {
     }
 }
 
-fn validate(
+pub(crate) fn validate(
     provider: &str,
     capability: Option<&AgentRuntimeCapability>,
     requested: Option<&str>,
@@ -144,6 +144,26 @@ fn validate(
         return Err(refusal("launch_profile_not_installed"));
     }
     Ok(())
+}
+
+pub(crate) fn validate_registry_launch_profile(
+    registry: &crate::agent::registry::AgentRegistry,
+    provider: &str,
+    requested: Option<&str>,
+) -> Result<(), LaunchProfileRefusal> {
+    let adapter = registry.provider_arc(provider);
+    let capability = adapter.as_ref().and_then(|p| p.agent_runtime());
+    validate(provider, capability.as_ref(), requested, |id, profile| {
+        let Some(adapter) = adapter.as_ref() else {
+            return false;
+        };
+        launch_profile_install::profile_root(provider).is_ok_and(|root| {
+            matches!(
+                launch_profile_install::detect(&root, id, profile, &adapter.cli_search_dirs()),
+                InstallState::Installed | InstallState::Detected
+            )
+        })
+    })
 }
 
 impl ServiceContext {
@@ -173,19 +193,7 @@ impl ServiceContext {
         provider: &str,
         requested: Option<&str>,
     ) -> Result<(), LaunchProfileRefusal> {
-        let adapter = self.agent_registry.provider_arc(provider);
-        let capability = adapter.as_ref().and_then(|p| p.agent_runtime());
-        validate(provider, capability.as_ref(), requested, |id, profile| {
-            let Some(adapter) = adapter.as_ref() else {
-                return false;
-            };
-            launch_profile_install::profile_root(provider).is_ok_and(|root| {
-                matches!(
-                    launch_profile_install::detect(&root, id, profile, &adapter.cli_search_dirs()),
-                    InstallState::Installed | InstallState::Detected
-                )
-            })
-        })
+        validate_registry_launch_profile(&self.agent_registry, provider, requested)
     }
 }
 

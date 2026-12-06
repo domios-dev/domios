@@ -19,16 +19,26 @@ fn protected_general_switch_persists_defaults_and_ordinary_switch_does_not() {
     let path = dir.path().join("config.toml");
     fixture
         .service
-        .persist_general_provider_switch_with(&before, "target-token", &launch, |state, config| {
-            crate::config::save_config_and_apply_with(state, config, |config| {
-                std::fs::write(&path, toml::to_string_pretty(config).unwrap())
-                    .map_err(|error| error.to_string())
-            })
-        })
+        .persist_general_provider_switch_with(
+            &before,
+            "target-token",
+            Some("profile-token"),
+            &launch,
+            |state, config| {
+                crate::config::save_config_and_apply_with(state, config, |config| {
+                    std::fs::write(&path, toml::to_string_pretty(config).unwrap())
+                        .map_err(|error| error.to_string())
+                })
+            },
+        )
         .unwrap();
     let restored: crate::config::schema::AppConfig =
-        toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(restored.general_agent.agent_provider, "target-token");
+    assert_eq!(
+        restored.general_agent.launch_profile.as_deref(),
+        Some("profile-token")
+    );
     assert_eq!(restored.general_agent.model.as_deref(), Some("model-token"));
     assert_eq!(
         restored.general_agent.reasoning_effort.as_deref(),
@@ -46,6 +56,7 @@ fn protected_general_switch_persists_defaults_and_ordinary_switch_does_not() {
         .persist_general_provider_switch_with(
             &ordinary,
             "other-token",
+            Some("other-profile"),
             &Default::default(),
             |_, _| panic!("ordinary tabs cannot save General defaults"),
         )
@@ -54,6 +65,37 @@ fn protected_general_switch_persists_defaults_and_ordinary_switch_does_not() {
         fixture.service.configuration().general_agent.agent_provider,
         "target-token"
     );
+    assert_eq!(
+        fixture
+            .service
+            .configuration()
+            .general_agent
+            .launch_profile
+            .as_deref(),
+        Some("profile-token")
+    );
+    // Switching away from a launch-profile provider to a non-profile provider clears launch_profile.
+    fixture
+        .service
+        .persist_general_provider_switch_with(
+            &before,
+            "non-profile-token",
+            None,
+            &Default::default(),
+            |state, config| {
+                crate::config::save_config_and_apply_with(state, config, |config| {
+                    std::fs::write(&path, toml::to_string_pretty(config).unwrap())
+                        .map_err(|error| error.to_string())
+                })
+            },
+        )
+        .unwrap();
+    let cleared: crate::config::schema::AppConfig =
+        toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(cleared.general_agent.agent_provider, "non-profile-token");
+    assert_eq!(cleared.general_agent.launch_profile, None);
+    assert_eq!(cleared.general_agent.model, None);
+    assert_eq!(cleared.general_agent.reasoning_effort, None);
     let after = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
     assert_eq!(after.id, before.id);
     assert_eq!(after.title, before.title);
