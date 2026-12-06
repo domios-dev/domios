@@ -93,6 +93,57 @@
           "--port={httpPort}"
         ]
       },
+      "storeEnvironment": [
+        {
+          "variable": "OPENCODE_DB",
+          "role": "data",
+          "kind": "file"
+        },
+        {
+          "variable": "XDG_DATA_HOME",
+          "role": "data",
+          "defaultPath": "~/.local/share",
+          "instanceSubdir": "data",
+          "subdir": "opencode",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "XDG_CONFIG_HOME",
+          "role": "config",
+          "defaultPath": "~/.config",
+          "instanceSubdir": "config",
+          "subdir": "opencode",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "OPENCODE_CONFIG_DIR",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG",
+          "role": "config",
+          "kind": "file"
+        },
+        {
+          "variable": "XDG_STATE_HOME",
+          "role": "data",
+          "defaultPath": "~/.local/state",
+          "instanceSubdir": "state",
+          "subdir": "opencode",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_CACHE_HOME",
+          "role": "data",
+          "defaultPath": "~/.cache",
+          "instanceSubdir": "cache",
+          "subdir": "opencode",
+          "kind": "directory"
+        }
+      ],
       "httpSse": {
         "readinessPrefix": "opencode server listening on ",
         "passwordEnv": "OPENCODE_SERVER_PASSWORD",
@@ -376,6 +427,8 @@
           "v2.form.reject"
         ],
         "control": [
+          "session.get",
+          "v2.session.get",
           "session.summarize",
           "v2.session.compact",
           "provider.list",
@@ -638,11 +691,12 @@
   "cliCompatibility": {
     "supported": [
       "=1.18.35",
-      ">=1.19.0, <1.20.0"
+      ">=1.19.0, <1.20.0",
+      ">=2.3.0, <2.4.0"
     ],
     "breaking": [
       {
-        "range": ">=2.0.0, <3.0.0",
+        "range": ">=2.0.0, <2.3.0",
         "reasons": [
           "sqlite_schema_conversion",
           "event_route_changed",

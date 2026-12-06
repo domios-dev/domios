@@ -605,6 +605,7 @@ async fn restart_inner(
             target.agent_session_id = None;
             target.agent_session_name = None;
             target.restored_from_snapshot = false;
+            target.restorable_launch.session_store = None;
             target.agent_state = Some(codeterm_types::pty::AgentLiveState::from(
                 codeterm_types::pty::TabVerdict {
                     state: codeterm_types::pty::TimelineState::Idle,

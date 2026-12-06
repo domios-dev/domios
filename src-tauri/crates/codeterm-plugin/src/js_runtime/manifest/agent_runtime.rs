@@ -12,6 +12,7 @@ pub enum RuntimeManifestError {
     InvalidProfile,
     SubprocessDenied,
     InvalidEnvironmentExclusion,
+    InvalidStoreEnvironment,
     InvalidMethods,
     InvalidHttpTransport,
     ConsentRequired,
@@ -303,6 +304,15 @@ impl AgentRuntimeCapability {
                 if !crate::agent_runtime::install_validation::validate(profile) {
                     return Err(RuntimeManifestError::InvalidProfile);
                 }
+                if !valid_store_environment(
+                    &profile.store_environment,
+                    |name| {
+                        profile.secret_env.keys().any(|k| k.eq_ignore_ascii_case(name))
+                            || profile.auth_env.keys().any(|k| k.eq_ignore_ascii_case(name))
+                    },
+                ) {
+                    return Err(RuntimeManifestError::InvalidStoreEnvironment);
+                }
                 if let Some(detection) = &profile.detection {
                     validate_command(&crate::agent_runtime::AgentRuntimeCommand {
                         binary: profile.binary.clone(),
@@ -324,6 +334,18 @@ impl AgentRuntimeCapability {
             || has_duplicates(exclusions)
         {
             return Err(RuntimeManifestError::InvalidEnvironmentExclusion);
+        }
+        if !valid_store_environment(&self.store_environment, |name| {
+            self.http_sse.as_ref().is_some_and(|http| {
+                http.password_env.eq_ignore_ascii_case(name)
+                    || http.username_env.eq_ignore_ascii_case(name)
+                    || http.alternatives.iter().any(|alt| {
+                        alt.password_env.eq_ignore_ascii_case(name)
+                            || alt.username_env.eq_ignore_ascii_case(name)
+                    })
+            })
+        }) {
+            return Err(RuntimeManifestError::InvalidStoreEnvironment);
         }
         if let Some(login) = &self.login {
             if login.methods.is_empty()
@@ -387,6 +409,83 @@ impl AgentRuntimeCapability {
             .get(operation.kind())
             .is_some_and(|methods| methods.iter().any(|allowed| allowed == method))
     }
+}
+
+fn valid_store_environment(
+    entries: &[crate::agent_runtime::RuntimeStoreEnvironmentEntry],
+    is_secret_var: impl Fn(&str) -> bool,
+) -> bool {
+    if entries.len() > 32 {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    entries.iter().all(|entry| {
+        let name = entry.variable.as_str();
+        let upper = name.to_ascii_uppercase();
+        if name.is_empty()
+            || name.len() > 128
+            || !name
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || upper.starts_with("CODETERM")
+            || upper.ends_with("_API_KEY")
+            || upper.ends_with("_TOKEN")
+            || upper.ends_with("_SECRET")
+            || upper.ends_with("_PASSWORD")
+            || is_secret_var(name)
+            || !seen.insert(upper)
+        {
+            return false;
+        }
+        if let Some(default_path) = entry.default_path.as_deref() {
+            if !valid_store_default_path(default_path) {
+                return false;
+            }
+        }
+        if let Some(instance_subdir) = entry.instance_subdir.as_deref() {
+            if !valid_store_subdir(instance_subdir) {
+                return false;
+            }
+        }
+        if let Some(subdir) = entry.subdir.as_deref() {
+            if !valid_store_subdir(subdir) {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+fn valid_store_default_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.len() > 512
+        || !path.starts_with("~/")
+        || path.contains(['\0', '\\'])
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let rest = &path[2..];
+    !rest.is_empty()
+        && rest
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn valid_store_subdir(subdir: &str) -> bool {
+    if subdir.is_empty()
+        || subdir.len() > 256
+        || subdir.starts_with(['/', '~'])
+        || subdir.contains(['\0', '\\', ':'])
+        || subdir.chars().any(char::is_control)
+    {
+        return false;
+    }
+    subdir
+        .split('/')
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 fn has_duplicates(values: &[String]) -> bool {

@@ -955,4 +955,20 @@ check("context occupancy and compaction threshold come from model limits, drop o
   assert.equal(lateUsage.usage.window_tokens,200_000);
   assert.equal(lateUsage.usage.compaction_threshold_tokens,180_000);
 });
+check("control getSession verifies an existing v2 session via v2.session.get and maps 404 to empty",()=>{
+  const ctx=initialized("v2-get-session");
+  const op:Operation={kind:"control",action:"getSession",value:{sessionId:"ses_owned"}};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.get",params:{path:{sessionID:"ses_owned"}}});
+  const found=response(ctx,op,plan,fixture.session);
+  assert.equal(found.kind,"complete");
+  if(found.kind === "complete" && found.result.kind === "sessionsListed") {
+    assert.deepEqual(found.result.sessions,[{sessionId:"ses_owned",cwd:"/fixture",updatedAt:"1794938564186"}]);
+  } else assert.fail("expected sessionsListed result");
+  const missing=runtimeResponse(ctx,op,plan.state,{kind:"error",error:{code:404,message:"not found"}});
+  assert.equal(missing.kind,"complete");
+  if(missing.kind === "complete" && missing.result.kind === "sessionsListed") {
+    assert.deepEqual(missing.result.sessions,[]);
+  } else assert.fail("expected empty sessionsListed on 404");
+});
 console.log(`${count} OpenCode v2 runtime cases passed`);

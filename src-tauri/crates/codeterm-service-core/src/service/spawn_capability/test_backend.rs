@@ -91,6 +91,7 @@ impl ChatBackendProvider for RuntimeTestBackend {
                 args: Vec::new(),
             },
             inherited_environment_exclusions: Vec::new(),
+            store_environment: Vec::new(),
             login: None,
             turn_scoped_requests: Vec::new(),
             request_methods: Default::default(),

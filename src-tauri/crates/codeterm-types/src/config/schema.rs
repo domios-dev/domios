@@ -213,6 +213,10 @@ pub struct ProviderConfig {
     /// Default: None → false (disabled). Only meaningful for providers that
     /// declare a `usage_parser()`; ignored otherwise.
     pub usage_tracking_enabled: Option<bool>,
+    /// Recorded per-provider store root overrides (e.g. XDG_DATA_HOME, XDG_CONFIG_HOME).
+    /// Explicit overrides live only in Domios config, never inherited ad hoc from shell env.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub store_overrides: BTreeMap<String, String>,
     /// Free-form per-provider settings the schema can declare without
     /// requiring a Rust struct field. Pluggable.
     #[serde(flatten)]

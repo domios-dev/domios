@@ -227,7 +227,8 @@ console.log("\n--- restored session lookup follows the configured session store 
   eq(
     queries.map(({ db, sql, params }) => ({ db, sql, params })),
     [
-      { db: dbPath, sql: "SELECT id FROM session WHERE id = ?1 LIMIT 1", params: [savedSession] },
+      { db: dbPath, sql: "SELECT id FROM session_v2 WHERE id = ?1 LIMIT 1", params: [savedSession] },
+      { db: dbPath, sql: "SELECT id FROM session_v2 WHERE id = ?1 LIMIT 1", params: ["ses_sibling"] },
       { db: dbPath, sql: "SELECT id FROM session WHERE id = ?1 LIMIT 1", params: ["ses_sibling"] },
     ],
     "lookup queries the configured database by the exact tab session id",
@@ -499,8 +500,12 @@ console.log("\n--- restored full-TUI command keeps the saved project, session, a
     queries,
     [
       {
-        sql: "SELECT id, directory FROM session WHERE id = ?1 LIMIT 1",
+        sql: "SELECT id, directory FROM session_v2 WHERE id = ?1 LIMIT 1",
         params: [savedSession],
+      },
+      {
+        sql: "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant' AND octet_length(data) <= ?2 ORDER BY time_created DESC, seq DESC LIMIT 20",
+        params: [savedSession, ASSISTANT_MESSAGE_MAX_BYTES],
       },
       {
         sql: "SELECT data FROM message WHERE session_id = ?1 AND octet_length(data) <= ?2 ORDER BY time_created DESC LIMIT 20",
@@ -920,8 +925,8 @@ console.log("\n--- detectSessionModel (identity-bound, no cwd fallback) ---\n");
   }, "findSession answers from the one session row with the enumerated record shape");
   eq(p.findSession("ses_missing"), null, "an id without a session row is not owned");
   eq(p.findSession("01900000-0000-7000-8000-000000000001"), null, "a foreign id shape is refused");
-  eq(queries.map((query) => query.params), [["ses_real"], ["ses_missing"]],
-    "each lookup issues exactly one query keyed by the requested id");
+  eq(queries.map((query) => query.params), [["ses_real"], ["ses_missing"], ["ses_missing"]],
+    "each lookup queries only by the requested id across v2 and v1 session tables");
   assert(queries.every((query) => /WHERE id = \?1 LIMIT 1/.test(query.sql) && query.sql.indexOf("ORDER BY") === -1),
     "exact lookup never scans the session table");
 }

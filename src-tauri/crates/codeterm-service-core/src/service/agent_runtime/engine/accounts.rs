@@ -334,9 +334,13 @@ async fn ensure_account(
             return Err(RuntimeFailure::Superseded);
         }
         let original = expected_nonce.as_ref().map(|_| expected.clone());
+        let store_env = super::super::session_store::overlay_for_tab(svc, tab);
         codeterm_plugin::provider_account::scope(
             invocation,
-            ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition),
+            codeterm_plugin::provider_account::scope_store_environment(
+                store_env,
+                ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition),
+            ),
         )
         .await
     })
@@ -456,11 +460,15 @@ pub async fn ensure_with_invocation(
     invocation: Option<Arc<codeterm_plugin::provider_account::InvocationContext>>,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     let authority = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
+    let store_env = super::super::session_store::overlay_for_tab(svc, tab);
     crate::service::messenger::switch_handoff::scope_launch(
         authority,
         codeterm_plugin::provider_account::scope(
             invocation,
-            ensure_scoped(svc, tab, None, None, None, None),
+            codeterm_plugin::provider_account::scope_store_environment(
+                store_env,
+                ensure_scoped(svc, tab, None, None, None, None),
+            ),
         ),
     )
     .await

@@ -840,3 +840,34 @@ fn stored_runtime_history_populates_envelope_segments_for_routed_user_frames() {
         Some([MessageSegment::UnknownFrame { attrs, body, .. }]) if attrs.get("from").map(String::as_str) == Some("cli") && body == "opaque cli body"
     ));
 }
+
+#[test]
+fn degraded_provider_held_runtime_serves_domios_fallback_mirror_rows() {
+    use super::super::chatbackend_history::ChatBackendHistory;
+    let (fixture, _cwd, provider, tab_id) = fixture(true);
+    ChatBackendHistory::runtime_fallback_shared(&provider, "own-thread")
+        .lock()
+        .snapshot(vec![kept_row("turn-1"), kept_row("turn-2")])
+        .unwrap();
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_runtime_state = Some(serde_json::json!({
+            "state": "degraded",
+            "epoch": 1,
+            "failureCode": "session_store_unavailable",
+            "reason": "Session store unavailable (XDG_DATA_HOME): expected '/tmp/a', current environment points to '/tmp/b' (missing)"
+        }));
+    }
+    let rows = super::for_tab(&fixture.service, &tab_id)
+        .unwrap()
+        .expect("degraded provider-held runtime must render fallback mirror rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].content, "opaque turn-1");
+    assert_eq!(rows[1].content, "opaque turn-2");
+
+    let attached = crate::service::agent_runtime::transport::attach_transcript(&fixture.service, &tab_id)
+        .expect("attach_transcript must return fallback mirror when runtime cannot resume");
+    assert_eq!(attached.messages.len(), 2);
+    assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
+}

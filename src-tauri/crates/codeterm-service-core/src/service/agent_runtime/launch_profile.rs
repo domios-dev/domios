@@ -49,6 +49,10 @@ impl ResolvedLaunch {
         self.working_directory.as_deref().unwrap_or(tab_cwd)
     }
 
+    pub(super) fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
     pub(super) fn apply_environment(
         &self,
         env: &mut HashMap<String, String>,

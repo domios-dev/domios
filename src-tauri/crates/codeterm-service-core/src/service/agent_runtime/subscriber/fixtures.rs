@@ -122,6 +122,7 @@ impl AgentProvider for Adapter {
                 args: Vec::new(),
             },
             inherited_environment_exclusions: Vec::new(),
+            store_environment: Vec::new(),
             login: None,
             turn_scoped_requests: Vec::new(),
             request_methods: std::collections::BTreeMap::from([
@@ -313,6 +314,7 @@ pub(super) fn scene() -> Scene {
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
         controls_confirmation: Mutex::new(None),
         control_changes: tokio::sync::watch::channel(()).0,
