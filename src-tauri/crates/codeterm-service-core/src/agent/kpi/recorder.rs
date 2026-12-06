@@ -325,23 +325,19 @@ fn ingest_into_ledger(
     committed: &mut Committed,
     providers: Option<&Arc<crate::agent::registry::AgentRegistry>>,
 ) {
-    if let Err(error) = ledger.remember_usage_provider(&source.key(), &attribution.provider) {
-        log::warn!("[kpi] source ownership failed: {error}");
-        return;
-    }
     if let Some(session_id) = &source.session_id {
-        match ledger.claim_usage_session_source(
-            &attribution.provider,
-            session_id,
-            codeterm_plugin::token_usage::UsageAccounting::Transcript,
-        ) {
-            Ok(true) => {}
-            Ok(false) => return,
+        match ledger.usage_session_source(&attribution.provider, session_id) {
+            Ok(Some(codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn)) => return,
+            Ok(_) => {}
             Err(error) => {
                 log::warn!("[kpi] transcript source ownership failed: {error}");
                 return;
             }
         }
+    }
+    if let Err(error) = ledger.remember_usage_provider(&source.key(), &attribution.provider) {
+        log::warn!("[kpi] source ownership failed: {error}");
+        return;
     }
     seed_cursor_from_ledger(ledger, ingestor, source);
     let cursor_before = ingestor.cursor(source);
@@ -396,6 +392,26 @@ fn ingest_into_ledger(
         .iter()
         .map(|record| usage_event(attribution, record))
         .collect();
+    if !events.is_empty() {
+        if let Some(session_id) = &source.session_id {
+            match ledger.claim_usage_session_source(
+                &attribution.provider,
+                session_id,
+                codeterm_plugin::token_usage::UsageAccounting::Transcript,
+            ) {
+                Ok(true) => {}
+                Ok(false) => {
+                    ingestor.forget(source);
+                    return;
+                }
+                Err(error) => {
+                    ingestor.forget(source);
+                    log::warn!("[kpi] transcript source ownership failed: {error}");
+                    return;
+                }
+            }
+        }
+    }
     match ledger.insert_usage_batch(&events, &source.key(), cursor.persisted()) {
         Ok(()) => committed.record(&events),
         Err(e) => {

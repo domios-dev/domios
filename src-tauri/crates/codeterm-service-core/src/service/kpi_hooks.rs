@@ -287,11 +287,12 @@ impl ServiceContext {
     /// session was never bound recorded nothing and said nothing. Name the missing
     /// input instead: silence here reads exactly like a tab that spent nothing.
     fn tab_usage_sources(&self, tab_id: &str) -> Option<Vec<UsageSource>> {
-        let (agent_type, cwd, session_id) = {
+        let (resolved, agent_type, cwd, session_id) = {
             let mux = self.mux.read();
             let resolved = mux.resolve_tab_id(tab_id)?;
             let tab = mux.get_tab(&resolved)?;
             (
+                resolved,
                 tab.agent_type.clone(),
                 tab.cwd.clone(),
                 tab.agent_session_id.clone(),
@@ -308,7 +309,7 @@ impl ServiceContext {
             return None;
         }
         let (agent_type, cwd, session_id) = (agent_type?, cwd?, session_id?);
-        let runtime_context = super::agent_runtime::engine::for_tab(tab_id)
+        let runtime_context = super::agent_runtime::engine::for_tab(&resolved)
             .filter(|session| session.provider == agent_type)
             .map(|session| session.context.lock().clone())
             .filter(|context| context.thread_id.as_deref() == Some(session_id.as_str()));

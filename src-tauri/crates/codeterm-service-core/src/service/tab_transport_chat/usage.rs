@@ -10,8 +10,11 @@ pub(super) struct UsageCursor {
 
 impl UsageCursor {
     fn begin(&mut self, cursor: &Option<String>) -> Option<u64> {
+        if self.recorded.as_ref() == Some(cursor) {
+            return None;
+        }
         self.generation = self.generation.checked_add(1)?;
-        (self.recorded.as_ref() != Some(cursor)).then_some(self.generation)
+        Some(self.generation)
     }
 
     fn finish(&mut self, generation: u64, cursor: Option<String>) {

@@ -184,4 +184,8 @@ fn completed_usage_cursor_keeps_failed_reads_retryable_and_refuses_stale_complet
     assert_eq!(cursor.begin(&second), None);
     assert!(cursor.begin(&first).is_some());
     assert!(cursor.begin(&first).is_some());
+    let active = cursor.begin(&first).unwrap();
+    assert_eq!(cursor.begin(&second), None);
+    cursor.finish(active, first.clone());
+    assert_eq!(cursor.begin(&first), None);
 }

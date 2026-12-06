@@ -3,6 +3,23 @@ use codeterm_plugin::token_usage::UsageAccounting;
 use rusqlite::{params, OptionalExtension};
 
 impl KpiLedger {
+    pub fn usage_session_source(
+        &self,
+        provider: &str,
+        session_id: &str,
+    ) -> Result<Option<UsageAccounting>, String> {
+        let held: Option<String> = self.conn.lock().query_row(
+            "SELECT source FROM kpi_usage_session_sources WHERE provider = ?1 AND session_id = ?2",
+            params![provider, session_id], |r| r.get(0),
+        ).optional().map_err(|e| e.to_string())?;
+        held.map(|source| match source.as_str() {
+            "transcript" => Ok(UsageAccounting::Transcript),
+            "runtime_turn" => Ok(UsageAccounting::RuntimeTurn),
+            _ => Err("unrecognized usage session authority".into()),
+        })
+        .transpose()
+    }
+
     pub fn claim_usage_session_source(
         &self,
         provider: &str,
