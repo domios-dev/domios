@@ -1660,6 +1660,24 @@
           "subcommands": []
         },
         {
+          "name": "sleep",
+          "about": "Put an idle agent tab to sleep, freeing its live process while preserving session history; open it or send to it to wake",
+          "aliases": [],
+          "args": [
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "spawn",
           "about": "Spawn a new agent; roleless unless --role is provided.",
           "aliases": [],
@@ -2733,13 +2751,13 @@
         },
         {
           "name": "install",
-          "about": "Install a saved Workspace App from the global catalog into a tab, team, or general scope",
+          "about": "Install an official channel app in one step, or add a saved Workspace App into a tab, team, or general scope",
           "aliases": [],
           "args": [
             {
               "name": "scope",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "SCOPE",
               "possible_values": [
                 "tab",
@@ -2747,7 +2765,7 @@
                 "general"
               ],
               "default": null,
-              "help": "Target scope to install the app into (tab, team, or general)",
+              "help": "Target scope to install the app into (tab, team, or general; defaults to general)",
               "aliases": []
             },
             {
@@ -2757,7 +2775,7 @@
               "value_name": "SLUG",
               "possible_values": [],
               "default": null,
-              "help": "Saved Workspace App slug",
+              "help": "Workspace App slug (installed catalog slug or official channel app slug)",
               "aliases": []
             },
             {
@@ -2778,6 +2796,16 @@
               "possible_values": [],
               "default": null,
               "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "yes",
+              "positional": false,
+              "required": false,
+              "value_name": "YES",
+              "possible_values": [],
+              "default": null,
+              "help": "Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)",
               "aliases": []
             }
           ],
@@ -3536,7 +3564,7 @@
         },
         {
           "name": "search",
-          "about": "Search saved apps by title, triggers and description; run before building a new one",
+          "about": "Search installed and official channel apps by title, triggers and description; run before building a new one",
           "aliases": [],
           "args": [
             {
@@ -3547,6 +3575,44 @@
               "possible_values": [],
               "default": null,
               "help": "What the app should do, e.g. `drawing board`",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "source",
+          "about": "Show or change the local development source of an app",
+          "aliases": [],
+          "args": [
+            {
+              "name": "dir",
+              "positional": false,
+              "required": false,
+              "value_name": "DIR",
+              "possible_values": [],
+              "default": null,
+              "help": "Directory containing the app payload",
+              "aliases": []
+            },
+            {
+              "name": "released",
+              "positional": false,
+              "required": false,
+              "value_name": "RELEASED",
+              "possible_values": [],
+              "default": null,
+              "help": "Return to the released source",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Workspace App slug",
               "aliases": []
             }
           ],
@@ -23320,6 +23386,140 @@
             }
           ],
           "subcommands": []
+        },
+        {
+          "name": "specialization",
+          "about": "Inspect or revise Team role harness specializations",
+          "aliases": [],
+          "args": [],
+          "subcommands": [
+            {
+              "name": "revise",
+              "about": "Bind or revise a Team role's harness specialization with monotonic revision audit",
+              "aliases": [],
+              "args": [
+                {
+                  "name": "expected-revision",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "EXPECTED_REVISION",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Expected current revision number (optimistic concurrency guard)",
+                  "aliases": []
+                },
+                {
+                  "name": "harness",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "HARNESS",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Target harness ID (e.g. rotterdom)",
+                  "aliases": []
+                },
+                {
+                  "name": "profile",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "PROFILE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Specialization profile ID",
+                  "aliases": []
+                },
+                {
+                  "name": "profile-file",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "PROFILE_FILE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "UTF-8 JSON or YAML specialization profile file (allowed only when `--source team`), or `-` for stdin",
+                  "aliases": []
+                },
+                {
+                  "name": "reason",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "REASON",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Owner-visible reason recorded in the revision audit log",
+                  "aliases": []
+                },
+                {
+                  "name": "role",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "ROLE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Registered Team role name (e.g. orchestrator)",
+                  "aliases": []
+                },
+                {
+                  "name": "source",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "SOURCE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Provenance: `bundled`, `team`, or `plugin:<plugin-id>`",
+                  "aliases": []
+                },
+                {
+                  "name": "summary",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "SUMMARY",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Short human-readable summary shown in `domios team show`",
+                  "aliases": []
+                },
+                {
+                  "name": "team_id",
+                  "positional": true,
+                  "required": true,
+                  "value_name": "TEAM_ID",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Team ID",
+                  "aliases": []
+                }
+              ],
+              "subcommands": []
+            },
+            {
+              "name": "show",
+              "about": "Show a Team's role specialization bindings or one role's full definition and history",
+              "aliases": [],
+              "args": [
+                {
+                  "name": "role",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "ROLE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Optional role name to inspect full specialization definition and revision history",
+                  "aliases": []
+                },
+                {
+                  "name": "team_id",
+                  "positional": true,
+                  "required": true,
+                  "value_name": "TEAM_ID",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Team ID",
+                  "aliases": []
+                }
+              ],
+              "subcommands": []
+            }
+          ]
         },
         {
           "name": "template",

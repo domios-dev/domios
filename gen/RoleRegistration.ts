@@ -3,6 +3,7 @@ import type { ModelPreference } from "./ModelPreference";
 import type { PinnedPackage } from "./PinnedPackage";
 import type { RoleFileRef } from "./RoleFileRef";
 import type { RoleKind } from "./RoleKind";
+import type { RoleSpecializationBinding } from "./RoleSpecializationBinding";
 import type { RoleStart } from "./RoleStart";
 
 /**
@@ -21,4 +22,4 @@ label: string, description?: string, start: RoleStart, package: PinnedPackage, i
 /**
  * The preview consent decision this registration was accepted under.
  */
-consent_decision_id?: string, files?: Array<RoleFileRef>, skills?: Array<string>, registered_at: number, };
+consent_decision_id?: string, files?: Array<RoleFileRef>, skills?: Array<string>, specialization?: RoleSpecializationBinding, registered_at: number, };
