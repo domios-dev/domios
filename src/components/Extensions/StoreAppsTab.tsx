@@ -380,6 +380,7 @@ export function StoreAppsTab({
           : (item.instances[0]?.workspaceId ?? item.workspaceId);
         if (!appId && item.slug) {
           try {
+            const generalWs = mux.workspaces.find((ws) => ws.protected);
             const activeWorkspace = mux.workspaces.find(
               (ws) => ws.id === (mux.activeWorkspaceId || generalWsId),
             );
@@ -387,6 +388,8 @@ export function StoreAppsTab({
               (item.ownerKind === "agent" && item.ownerId && mux.tabs[item.ownerId]
                 ? item.ownerId
                 : null) ??
+              generalWs?.active_tab_id ??
+              Object.values(mux.tabs).find((t) => t.workspace_id === generalWsId)?.id ??
               activeWorkspace?.active_tab_id ??
               Object.values(mux.tabs).find(
                 (t) => t.workspace_id === (activeWorkspace?.id ?? generalWsId),
