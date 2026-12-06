@@ -39,9 +39,10 @@ if (selected.has('appimage')) {
   cpSync(stage, resources, { recursive: true, errorOnExist: true, force: false });
   symlinkSync('../libexec/Domios', originalResources);
   for (const name of ['codeterm', 'domios']) {
+    const targetCli = path.join(resources, 'cli', name);
+    if (!lstatSync(targetCli).isFile()) throw new Error('Missing staged CLI binary: ' + name);
     const alias = path.join(appDir, 'usr/bin', name);
-    if (!lstatSync(alias).isFile()) throw new Error('Missing AppImage CLI alias: ' + name);
-    rmSync(alias);
+    if (existsSync(alias)) rmSync(alias);
     symlinkSync(`../libexec/Domios/cli/${name}`, alias);
   }
   const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
