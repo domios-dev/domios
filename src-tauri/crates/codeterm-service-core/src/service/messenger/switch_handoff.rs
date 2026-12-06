@@ -555,6 +555,21 @@ impl ServiceContext {
             input,
             Some(&send),
         );
+        let result = match result {
+            Err(crate::service::delivery_error::DeliveryError::SubmitUnconfirmed { .. })
+                if authority.was_claimed()
+                    && crate::service::agent_runtime::transport::await_switch_handoff_evidence(
+                        self,
+                        &authority.target.id,
+                        &send,
+                        std::time::Duration::from_secs(30),
+                    )
+                    .is_ok() =>
+            {
+                Ok(())
+            }
+            other => other,
+        };
         if let Err(error) = &result {
             let _ = self
                 .chat_send_ledger
