@@ -403,19 +403,36 @@ it("supports footer actions, manual refresh, and live contribution updates", asy
   const callsBeforeRefresh = backend.invoke.mock.calls.filter(([cmd]) => cmd === "plugin_tray").length;
   const refreshBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!;
   await act(async () => refreshBtn.click());
+  expect(backend.invoke).toHaveBeenCalledWith("plugin_tray_action", {
+    pluginId: "demo-runtime",
+    actionId: "refresh",
+  });
   const callsAfterRefresh = backend.invoke.mock.calls.filter(([cmd]) => cmd === "plugin_tray").length;
   expect(callsAfterRefresh).toBeGreaterThan(callsBeforeRefresh);
 
   plugins = [
     makeEntry({
       pluginId: "demo-runtime",
-      snapshot: { visible: true, badge: "2", tone: "warning", title: "Updated" },
+      snapshot: {
+        visible: true,
+        badge: "2",
+        tone: "warning",
+        title: "Updated",
+        actions: [
+          { id: "refresh", label: "Refresh", tone: "idle" },
+          { id: "stop_all", label: "Stop all", tone: "error" },
+        ],
+      },
     }),
   ];
   await act(async () => {
     backend.listener?.({ payload: { kind: "titlebar_tray" } });
   });
-  expect(host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]')?.textContent).toContain("Updated");
+  const updatedPopover = host.querySelector('[data-testid="plugin-tray-popover-demo-runtime"]')!;
+  expect(updatedPopover.textContent).toContain("Updated");
+  expect(
+    Array.from(updatedPopover.querySelectorAll("button")).filter((btn) => btn.textContent === "Refresh"),
+  ).toHaveLength(0);
 });
 
 it("shows an accessible inline alert when a tray action fails", async () => {

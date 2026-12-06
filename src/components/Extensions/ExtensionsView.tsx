@@ -133,7 +133,6 @@ export function ExtensionsView({
   const [peerPluginsNonce, setPeerPluginsNonce] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
-  const appImportPickerRef = useRef<(() => void) | null>(null);
   const appImportDropRef = useRef<((file: File) => void) | null>(null);
   const pluginImportInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingDroppedApp, setPendingDroppedApp] = useState<File | null>(null);
@@ -629,36 +628,25 @@ export function ExtensionsView({
                   )}
 
                   {section === "apps" && (
-                    <>
-                      <div className="store-filter-row" role="tablist" aria-label="App filters">
-                        {APPS_FILTERS.map((item) => (
-                          <button
-                            key={item.key}
-                            type="button"
-                            role="tab"
-                            className="store-filter-tab"
-                            data-testid="store-apps-filter"
-                            data-app-filter={item.key}
-                            aria-selected={appsFilter === item.key}
-                            onClick={() => {
-                              setAppsFilter(item.key);
-                              setSelectedAppId(null);
-                            }}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        className="store-btn-sec store-import-btn"
-                        data-testid="store-apps-import-btn"
-                        onClick={() => appImportPickerRef.current?.()}
-                      >
-                        <Upload size={13} strokeWidth={2} aria-hidden="true" />
-                        <span>Import app…</span>
-                      </button>
-                    </>
+                    <div className="store-filter-row" role="tablist" aria-label="App filters">
+                      {APPS_FILTERS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="tab"
+                          className="store-filter-tab"
+                          data-testid="store-apps-filter"
+                          data-app-filter={item.key}
+                          aria-selected={appsFilter === item.key}
+                          onClick={() => {
+                            setAppsFilter(item.key);
+                            setSelectedAppId(null);
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
                   )}
 
                   {section === "teams" && (
@@ -820,9 +808,7 @@ export function ExtensionsView({
                 onShowAll={() => setAppsFilter("all")}
                 selectedId={selectedAppId}
                 onSelectId={setSelectedAppId}
-                importPickerRef={appImportPickerRef}
                 importDropHandlerRef={appImportDropRef}
-                hideInlineImportButton
                 channelRefreshNotice={appsChannelNotice}
               />
             )}

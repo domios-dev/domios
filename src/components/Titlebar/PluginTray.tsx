@@ -316,7 +316,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
   const muxActions = useOptionalMuxActions();
 
   const openPluginId = panel.kind === "plugin" ? panel.pluginId : null;
-  const { entries, visibleEntries, busyPluginId, refreshing, errors, refresh, runAction } =
+  const { entries, visibleEntries, busyPluginId, refreshing, errors, refreshPlugin, runAction } =
     usePluginTray(openPluginId, locked);
 
   const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
@@ -422,7 +422,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
     : undefined;
   const openMetrics = openEntry?.snapshot.metrics ?? [];
   const openItems = openEntry?.snapshot.items ?? [];
-  const openActions = openEntry?.snapshot.actions ?? [];
+  const openActions = (openEntry?.snapshot.actions ?? []).filter((action) => action.id !== "refresh");
   const openIsPinned = Boolean(openEntry && pinnedSet.has(openEntry.pluginId));
   const flyoutColumns = Math.max(1, Math.min(FLYOUT_MAX_COLUMNS, hiddenCount));
   const flyoutWidth =
@@ -698,7 +698,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                     aria-label="Refresh"
                     title="Refresh"
                     disabled={openBusy || refreshing}
-                    onClick={() => void refresh(true)}
+                    onClick={() => void refreshPlugin(openEntry.pluginId)}
                     className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)] disabled:cursor-default disabled:opacity-50"
                   >
                     <RefreshCw size={12} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />

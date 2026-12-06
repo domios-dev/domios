@@ -197,6 +197,40 @@ export function usePluginTray(openPluginId: string | null, locked: boolean) {
     }
   }, []);
 
+  const refreshPlugin = useCallback(async (pluginId: string) => {
+    if (locked || actionBusy.current) return;
+    actionBusy.current = true;
+    setRefreshing(true);
+    setBusyPluginId(pluginId);
+    setErrors((prev) => {
+      if (!(pluginId in prev)) return prev;
+      const next = { ...prev };
+      delete next[pluginId];
+      return next;
+    });
+    try {
+      const updated = await invoke<PluginTrayEntry>("plugin_tray_action", {
+        pluginId,
+        actionId: "refresh",
+      });
+      if (mounted.current && updated && typeof updated.pluginId === "string") {
+        setEntries((prev) => {
+          const index = prev.findIndex((entry) => entry.pluginId === updated.pluginId);
+          if (index < 0) return [...prev, updated];
+          const next = prev.slice();
+          next[index] = updated;
+          return next;
+        });
+      }
+    } catch {
+      // Plugins without an explicit refresh action still update via the full tray poll below.
+    } finally {
+      actionBusy.current = false;
+      if (mounted.current) setBusyPluginId(null);
+    }
+    await refresh(true);
+  }, [locked, refresh]);
+
   const visibleEntries = entries.filter((entry) => entry.snapshot?.visible !== false);
 
   return {
@@ -206,6 +240,7 @@ export function usePluginTray(openPluginId: string | null, locked: boolean) {
     refreshing,
     errors,
     refresh,
+    refreshPlugin,
     runAction,
   };
 }

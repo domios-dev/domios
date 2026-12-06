@@ -176,7 +176,6 @@ export function StoreAppsTab({
   onSelectId,
   importPickerRef,
   importDropHandlerRef,
-  hideInlineImportButton = false,
   channelRefreshNotice = null,
 }: {
   data: StoreAppsData;
@@ -189,7 +188,6 @@ export function StoreAppsTab({
   onSelectId: (id: string | null) => void;
   importPickerRef?: MutableRefObject<(() => void) | null>;
   importDropHandlerRef?: MutableRefObject<((file: File) => void) | null>;
-  hideInlineImportButton?: boolean;
   channelRefreshNotice?: string | null;
 }) {
   const explicitPeerId = normalizeAppPeerId(peerId);
@@ -726,19 +724,6 @@ export function StoreAppsTab({
           if (file) void startImportFile(file);
         }}
       />
-      {!hideInlineImportButton && (
-        <div className="store-apps-inline-bar">
-          <button
-            type="button"
-            className="store-btn-sec store-import-btn"
-            data-testid="store-apps-import-btn"
-            onClick={openImportPicker}
-          >
-            <Upload size={13} strokeWidth={2} aria-hidden="true" />
-            <span>Import app…</span>
-          </button>
-        </div>
-      )}
       {dropActive && (
         <div className="store-drop-overlay" data-testid="store-apps-drop-overlay" role="status">
           <Upload size={18} strokeWidth={1.75} aria-hidden="true" />
