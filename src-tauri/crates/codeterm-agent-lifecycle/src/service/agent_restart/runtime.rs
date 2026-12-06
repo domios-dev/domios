@@ -169,9 +169,24 @@ impl RuntimeRestartExt for ServiceContext {
             self.require_fresh_restart_allowed(&snap, force)?;
         }
         let failed_unbound = fresh && agent_runtime::start_failure::for_tab(&tab);
-        let nonce = tab
-            .session_binding_nonce
-            .ok_or_else(|| AgentRestartError::BadRequest("Runtime binding nonce absent".into()))?;
+        let nonce = match tab.session_binding_nonce {
+            Some(nonce) => nonce,
+            None if tab.restored_from_snapshot => {
+                agent_runtime::restore::tab(self, tab_id).map_err(AgentRestartError::BadRequest)?;
+                self.mux
+                    .read()
+                    .get_tab(tab_id)
+                    .and_then(|current| current.session_binding_nonce.clone())
+                    .ok_or_else(|| {
+                        AgentRestartError::BadRequest("Runtime binding nonce absent".into())
+                    })?
+            }
+            None => {
+                return Err(
+                    AgentRestartError::BadRequest("Runtime binding nonce absent".into()).into(),
+                );
+            }
+        };
         let authorized = agent_runtime::authority::verifies(self, tab_id, &provider, &nonce);
         let revivable = agent_runtime::liveness::revivable(self, tab_id);
         if !authorized && !failed_unbound && !revivable {

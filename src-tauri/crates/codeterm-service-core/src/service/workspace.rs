@@ -781,6 +781,7 @@ impl ServiceContext {
             owner.live_tab_id
         };
         self.settle_reopened_transcript(&tab_id);
+        self.settle_reopened_runtime(&tab_id);
         self.emit_state_changed(MuxEmitCause::Workspace);
         Ok(tab_id)
     }
@@ -802,6 +803,7 @@ impl ServiceContext {
         };
         for owner in lineage {
             self.settle_reopened_transcript(&owner.live_tab_id);
+            self.settle_reopened_runtime(&owner.live_tab_id);
         }
         self.emit_state_changed(MuxEmitCause::Workspace);
         Ok(result)
@@ -819,8 +821,15 @@ impl ServiceContext {
             r
         };
         self.settle_reopened_transcript(&result.1);
+        self.settle_reopened_runtime(&result.1);
         self.emit_state_changed(MuxEmitCause::Workspace);
         Ok(result)
+    }
+
+    pub(super) fn settle_reopened_runtime(&self, live_tab_id: &str) {
+        if let Err(reason) = super::agent_runtime::restore::tab(self, live_tab_id) {
+            log::warn!("[agent-runtime-restore] reopened tab={live_tab_id}: {reason}");
+        }
     }
 
     fn settle_reopened_transcript(&self, live_tab_id: &str) {
