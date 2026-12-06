@@ -184,6 +184,8 @@ pub(crate) struct UserTab {
     pub(crate) waiting_for_runtime_drain: AtomicBool,
     pub(crate) waiting_for_runtime_gate: AtomicBool,
     pub(crate) waiting_for_dispatch: AtomicBool,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) drained_dispatch_generation: AtomicU64,
     pub(crate) wake_generation: AtomicU64,
     pub(crate) dispatch_generation: AtomicU64,
     pub(crate) dispatch_events: tokio::sync::watch::Sender<u64>,
@@ -298,6 +300,8 @@ impl UserSendStore {
                     waiting_for_runtime_drain: AtomicBool::new(false),
                     waiting_for_runtime_gate: AtomicBool::new(false),
                     waiting_for_dispatch: AtomicBool::new(false),
+                    #[cfg(any(test, feature = "test-support"))]
+                    drained_dispatch_generation: AtomicU64::new(0),
                     wake_generation: AtomicU64::new(0),
                     dispatch_generation: AtomicU64::new(0),
                     dispatch_events,

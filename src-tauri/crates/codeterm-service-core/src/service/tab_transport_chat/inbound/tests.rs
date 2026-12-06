@@ -291,6 +291,23 @@ fn poll(fixture: &crate::service::test_fixture::ServiceFixture, tab: &str, sessi
 #[test]
 fn two_ordered_inputs_require_the_real_own_result_and_persisted_consumption() {
     let (fixture, tab, session, backend) = fixture();
+    let authority = fixture.service.user_send_authority(&tab).unwrap();
+    assert!(authority.pty_id.is_none());
+    assert!(fixture.service.user_authority_is_current_session(
+        &authority,
+        &session,
+        "boundary-nonce"
+    ));
+    assert!(!fixture.service.user_authority_is_current_session(
+        &authority,
+        "foreign-session",
+        "boundary-nonce"
+    ));
+    assert!(!fixture.service.user_authority_is_current_session(
+        &authority,
+        &session,
+        "foreign-nonce"
+    ));
     let first = send(&fixture, &tab, "opaque-a");
     let second = send(&fixture, &tab, "opaque-b");
     assert!(backend.state.lock().consumed.is_empty());
@@ -324,14 +341,17 @@ fn two_ordered_inputs_require_the_real_own_result_and_persisted_consumption() {
     );
     drop(state);
     for send in [&first, &second] {
-        assert_eq!(
-            fixture
-                .service
-                .chat_send_ledger
-                .status(&send.send_id)
-                .unwrap()
-                .state,
-            ChatSendState::Sent
+        let status = fixture
+            .service
+            .chat_send_ledger
+            .status(&send.send_id)
+            .unwrap();
+        assert_eq!(status.state, ChatSendState::Sent);
+        let source = status.matched_row.unwrap().source;
+        assert_eq!(source.source_session_id, session);
+        assert!(
+            matches!(source.record, crate::service::chat_send_transaction::SourceRecord::Structured { thread_id, item_id }
+            if thread_id == session && item_id == send.send_id)
         );
     }
     poll(&fixture, &tab, &session);
