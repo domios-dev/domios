@@ -251,6 +251,11 @@ module.exports = {
     session.state.lock().session_capabilities =
         Some(serde_json::from_value(serde_json::json!({"compact":true})).unwrap());
     let state = crate::transport_tabs::fixture::app_state(&fixture);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        "Bearer preview-test-token".parse().unwrap(),
+    );
     let mut peer = BufReader::new(peer);
 
     // Direct chat-send with literal "/compact" refuses before write without touching the runtime.
@@ -258,7 +263,7 @@ module.exports = {
         serde_json::from_value(serde_json::json!({"text": "/compact"})).unwrap();
     let chat_rejection = chat_send_text(
         AxumState(state.clone()),
-        HeaderMap::new(),
+        headers.clone(),
         None,
         Path(tab.clone()),
         Json(chat_body),
@@ -289,7 +294,7 @@ module.exports = {
     let (sent, ()) = tokio::join!(
         send_text(
             AxumState(state.clone()),
-            HeaderMap::new(),
+            headers.clone(),
             Path(tab.clone()),
             Json(send_body),
         ),
@@ -309,15 +314,10 @@ module.exports = {
         Some(serde_json::from_value(serde_json::json!({"compactCommand":"compact"})).unwrap());
     let unsupported_body: SendTextBody =
         serde_json::from_value(serde_json::json!({"text": "/compact"})).unwrap();
-    let refusal = send_text(
-        AxumState(state),
-        HeaderMap::new(),
-        Path(tab),
-        Json(unsupported_body),
-    )
-    .await
-    .err()
-    .expect("unsupported runtime compact must refuse truthfully");
+    let refusal = send_text(AxumState(state), headers, Path(tab), Json(unsupported_body))
+        .await
+        .err()
+        .expect("unsupported runtime compact must refuse truthfully");
     assert_eq!(refusal.status, StatusCode::CONFLICT);
     assert_eq!(refusal.body["error"]["code"], "tab_busy_refused");
     assert_eq!(refusal.body["error"]["bytes_written"], false);
