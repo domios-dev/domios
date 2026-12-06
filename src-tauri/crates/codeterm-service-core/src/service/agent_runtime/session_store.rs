@@ -45,7 +45,7 @@ impl StoreEnvPort for SystemStoreEnv {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub struct TestStoreEnv(pub Arc<dyn StoreEnvPort>);
+pub(crate) struct TestStoreEnv(pub(crate) Arc<dyn StoreEnvPort>);
 
 fn port_for(svc: &ServiceContext) -> Arc<dyn StoreEnvPort> {
     #[cfg(any(test, feature = "test-support"))]
@@ -133,7 +133,9 @@ pub(super) fn prepare_launch(
     launch: &ResolvedLaunch,
     invocation: Option<&InvocationContext>,
 ) -> Result<PreparedStore, RuntimeFailure> {
-    let declared = launch.capability.effective_store_environment(launch.profile());
+    let declared = launch
+        .capability
+        .effective_store_environment(launch.profile());
     if declared.is_empty() {
         return Ok(PreparedStore::default());
     }
@@ -145,11 +147,9 @@ pub(super) fn prepare_launch(
         {
             return Err(RuntimeFailure::Superseded);
         }
-        let recorded = tab
-            .restorable_launch
-            .session_store
-            .clone()
-            .filter(|store| store.provider == provider && store.profile.as_deref() == launch.profile());
+        let recorded = tab.restorable_launch.session_store.clone().filter(|store| {
+            store.provider == provider && store.profile.as_deref() == launch.profile()
+        });
         let existing = tab.restored_from_snapshot
             || tab
                 .agent_session_id
@@ -560,7 +560,8 @@ pub(super) fn diagnose_model_unavailable_mismatch(
     })
 }
 
-pub(crate) fn capture_binding(
+#[cfg(test)]
+fn capture_binding(
     provider: &str,
     profile: Option<&str>,
     declared: &[RuntimeStoreEnvironmentEntry],
@@ -883,7 +884,11 @@ fn expand_path(raw: &str, home: Option<&Path>) -> PathBuf {
 
 fn path_accessible(path: &Path, is_file: bool) -> Result<bool, String> {
     match std::fs::metadata(path) {
-        Ok(meta) => Ok(if is_file { meta.is_file() } else { meta.is_dir() }),
+        Ok(meta) => Ok(if is_file {
+            meta.is_file()
+        } else {
+            meta.is_dir()
+        }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.to_string()),
     }
