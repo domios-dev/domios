@@ -380,19 +380,38 @@ export function StoreAppsTab({
           : (item.instances[0]?.workspaceId ?? item.workspaceId);
         if (!appId && item.slug) {
           try {
+            const activeWorkspace = mux.workspaces.find(
+              (ws) => ws.id === (mux.activeWorkspaceId || generalWsId),
+            );
+            const fallbackTabId =
+              (item.ownerKind === "agent" && item.ownerId && mux.tabs[item.ownerId]
+                ? item.ownerId
+                : null) ??
+              activeWorkspace?.active_tab_id ??
+              Object.values(mux.tabs).find(
+                (t) => t.workspace_id === (activeWorkspace?.id ?? generalWsId),
+              )?.id ??
+              Object.keys(mux.tabs)[0] ??
+              null;
+            const launchScope =
+              (item.slug === "live-transcript" || item.ownerKind === "agent") && fallbackTabId
+                ? ({ kind: "tab", tab_id: fallbackTabId } as const)
+                : item.bundledByPlugin || item.core
+                  ? ({ kind: "general" } as const)
+                  : undefined;
             let launched: ActiveAppInstance;
             if (explicitPeerId) {
               launched = await resolveWorkspaceAppsClient(explicitPeerId).launch(
                 item.slug,
-                item.bundledByPlugin || item.core ? { kind: "general" } : undefined,
+                launchScope,
                 launchWorkspaceId || undefined,
               );
             } else {
               const launchBody: Record<string, unknown> = {
                 slug: item.slug,
               };
-              if (item.bundledByPlugin || item.core) {
-                launchBody.scope = { kind: "general" };
+              if (launchScope) {
+                launchBody.scope = launchScope;
                 if (launchWorkspaceId) launchBody.workspace_id = launchWorkspaceId;
               } else {
                 launchBody.workspace_id = item.workspaceId;
