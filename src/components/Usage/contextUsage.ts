@@ -151,15 +151,13 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
       const remainingText = `${formatCompactTokens(remaining)} left`;
       const chipText = `${Math.round(usedPercent)}%`;
-      const label = limitKind === "compaction" ? "Until compaction" : "Context window";
+      const label = "Context";
       const effectiveWindow = window!;
       const detailNote = limitKind === "compaction" && effectiveWindow > limit
         ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText} (${formatCompactTokens(effectiveWindow)} window)`
         : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText}`;
-      const tooltip = `${label} · ${chipText} used (${formatCompactTokens(used)} / ${formatCompactTokens(limit)} · ${remainingText})`;
-      const ariaLabel = limitKind === "compaction"
-        ? `context ${chipText} used until compaction (${remainingText})`
-        : `context ${chipText} used of ${formatCompactTokens(limit)} (${remainingText})`;
+      const tooltip = `${label} · ${chipText} used (${formatCompactTokens(used)} / ${formatCompactTokens(limit)})`;
+      const ariaLabel = `context ${chipText} used (${formatCompactTokens(used)} of ${formatCompactTokens(limit)})`;
       return {
         kind: "remaining",
         used,

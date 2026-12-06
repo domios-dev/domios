@@ -30,7 +30,8 @@ describe("the shared context projection model", () => {
     expect(windowReading.remainingPercent).toBe(58);
     expect(windowReading.chipText).toBe("42%");
     expect(windowReading.detailValue).toBe("42%");
-    expect(windowReading.label).toBe("Context window");
+    expect(windowReading.label).toBe("Context");
+    expect(windowReading.tooltip).toBe("Context · 42% used (84K / 200K)");
     expect(windowReading.detailNote).toBe("84K of 200K used · 116K left");
     expect(windowReading.session.tokens).toBeNull();
     expect(windowReading.session.costMicros).toBeNull();
@@ -45,7 +46,8 @@ describe("the shared context projection model", () => {
     expect(compactionReading.remaining).toBe(69_188);
     expect(compactionReading.chipText).toBe("40%");
     expect(compactionReading.detailValue).toBe("40%");
-    expect(compactionReading.label).toBe("Until compaction");
+    expect(compactionReading.label).toBe("Context");
+    expect(compactionReading.tooltip).toBe("Context · 40% used (45.5K / 114.7K)");
     expect(compactionReading.detailNote).toBe("45.5K of 114.7K used · 69.2K left (131.1K window)");
 
     // After compaction occupancy drops while cumulative session tokens remain separate
@@ -149,14 +151,14 @@ describe("the usage bubble for a harness without quota", () => {
     await mount({ ...fill, cost_usd: 0.42 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
     expect(bubble.textContent).toBe("42%");
-    expect(bubble.getAttribute("aria-label")).toBe("context 42% used of 200K (116K left)");
+    expect(bubble.getAttribute("aria-label")).toBe("context 42% used (84K of 200K)");
     const ring = bubble.querySelectorAll('svg[data-usage-context="true"] circle')[1]!;
     expect(ring.getAttribute("stroke-dasharray")).toBe("42 100");
     expect(host.querySelectorAll("button")).toHaveLength(1);
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(popover.textContent).toContain("Gemini CLI usage");
-    expect(popover.textContent).toContain("Context window");
+    expect(popover.textContent).toContain("Context");
     expect(popover.textContent).toContain("42%");
     expect(popover.textContent).toContain("84K of 200K used · 116K left");
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
@@ -183,10 +185,10 @@ describe("the usage bubble for a harness without quota", () => {
     } as UsageSnapshot);
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
     expect(bubble.textContent).toBe("40%");
-    expect(bubble.getAttribute("aria-label")).toBe("context 40% used until compaction (69.2K left)");
+    expect(bubble.getAttribute("aria-label")).toBe("context 40% used (45.5K of 114.7K)");
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
-    expect(popover.textContent).toContain("Until compaction");
+    expect(popover.textContent).toContain("Context");
     expect(popover.textContent).toContain("40%");
     expect(popover.textContent).toContain("45.5K of 114.7K used · 69.2K left (131.1K window)");
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
@@ -222,7 +224,7 @@ describe("the usage bubble for a harness without quota", () => {
     </MuxStateStoreContext.Provider>));
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
     expect(bubble.textContent).toBe("42%");
-    expect(bubble.getAttribute("aria-label")).toBe("context 42% used of 200K (116K left)");
+    expect(bubble.getAttribute("aria-label")).toBe("context 42% used (84K of 200K)");
     expect(host.querySelectorAll("button")).toHaveLength(1);
     await act(async () => bubble.click());
     expect(document.body.querySelector('[role="dialog"][aria-label="usage details"]')!.textContent).toContain("Opaque reason");
@@ -331,10 +333,10 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   } as UsageSnapshot);
   const [bubble] = host.querySelectorAll<HTMLButtonElement>("button");
   expect(host.querySelectorAll("button")).toHaveLength(1);
-  expect(bubble.getAttribute("aria-label")).toBe("context 42% used of 200K (116K left), usage session 0% weekly 87%");
+  expect(bubble.getAttribute("aria-label")).toBe("context 42% used (84K of 200K), usage session 0% weekly 87%");
   expect(bubble.textContent).toBe("42%0%87%");
   for (const [text, expectedTip] of [
-    ["42%", "Context window · 42% used (84K / 200K · 116K left)"],
+    ["42%", "Context · 42% used (84K / 200K)"],
     ["0%", "Session usage · 0% used"],
     ["87%", "Weekly usage · 87% used"],
   ]) {
