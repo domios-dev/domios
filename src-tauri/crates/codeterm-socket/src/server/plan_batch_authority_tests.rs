@@ -24,13 +24,14 @@ const WORKER: &str = "worker";
 const SUCCESSOR: &str = "successor";
 
 struct Fixture {
-    _dir: tempfile::TempDir,
     store: PlanStore,
     plan_id: String,
     /// The task the worker was moved OFF; another tab holds it now.
     foreign: String,
     /// The task the worker actually holds.
     held: String,
+    // Declared last so SQLite handles in store drop before TempDir removes the directory on Windows.
+    _dir: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -98,11 +99,11 @@ fn moved_off_a_task() -> Fixture {
         .unwrap();
     store.assign_task(&plan.id, &held, WORKER, None, 4).unwrap();
     Fixture {
-        _dir: dir,
         store,
         plan_id: plan.id,
         foreign,
         held,
+        _dir: dir,
     }
 }
 

@@ -20,12 +20,13 @@ fn bound_report(authority: TaskMutationAuthority, message: &str) -> BoundWorkerR
 }
 
 struct BoundReviewFixture {
-    _dir: tempfile::TempDir,
     store: PlanStore,
     plan_id: String,
     task_id: String,
     attempt_id: String,
     authority: TaskMutationAuthority,
+    // Declared last so SQLite handles in store drop before TempDir removes the directory on Windows.
+    _dir: tempfile::TempDir,
 }
 
 fn bound_bounced_fixture() -> BoundReviewFixture {
@@ -96,12 +97,12 @@ fn bound_bounced_fixture() -> BoundReviewFixture {
         .unwrap();
     deliver_bounce(&store, &plan_id, &task_id, &bounce, 7);
     BoundReviewFixture {
-        _dir: dir,
         store,
         plan_id,
         task_id,
         attempt_id,
         authority,
+        _dir: dir,
     }
 }
 
