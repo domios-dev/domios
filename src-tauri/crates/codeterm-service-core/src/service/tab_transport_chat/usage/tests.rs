@@ -3,7 +3,6 @@ use crate::agent::chat_types::StructuredChat;
 use crate::agent::kpi::KpiRecorder;
 use crate::agent::kpi_ledger::KpiLedger;
 use crate::chatbackend::{ChatBackendError, ChatBackendProvider};
-use crate::multiplexer::commands::MuxState;
 use crate::service::test_fixture::ServiceFixture;
 use codeterm_plugin::token_usage::{CompletedUsage, TokenCounts};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
