@@ -14,7 +14,7 @@ import {
 import type { TelegramThreadMenuState } from "./telegramThreadActions";
 import { __setInvokeForTest } from "../../lib/bridge";
 import { performTabMenuAction } from "./tabMenuActions";
-import { compactTarget } from "../../lib/runtimeDeclaredControls";
+import { compactTarget, resolveComposerCompactCommand, runtimeCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 
 const SURFACES: TabMenuSurface[] = ["sidebar", "header"];
 
@@ -349,6 +349,53 @@ it("advertised compaction follows the exact session command and PTY declarations
   const advertised = { ...native, agent_runtime_state: { ...native.agent_runtime_state!, controls: { commands: [{ name: "compact", description: "" }] } } };
   expect(compactTarget(advertised, CURRENT)).toEqual({ threadId: "own", bindingNonce: "nonce", epoch: 7 });
   expect(compactTarget(tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" }), { ...CURRENT, compact_command: "/declared" })).toEqual({ threadId: "own", bindingNonce: "nonce" });
+});
+
+it("capability-driven composer /compact routes to runtime control, advertises slash suggestion, and refuses truthfully without plain prompt fallback", () => {
+  const native = tab({
+    agent_session_id: "own",
+    session_binding_nonce: "nonce",
+    reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compact: true } },
+  });
+  const descriptor = { ...CURRENT, compact_command: "/compact" };
+  expect(runtimeCompactCommand(native, descriptor)).toBe("/compact");
+  expect(runtimeSlashCommands(native, descriptor, [])).toEqual([
+    { name: "/compact", description: "Compact the conversation context" },
+  ]);
+  expect(resolveComposerCompactCommand(native, descriptor, { text: " /COMPACT ", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
+  });
+  // Custom declared compact_command works without provider-ID checks.
+  const custom = { ...CURRENT, compact_command: "/compress" };
+  expect(resolveComposerCompactCommand(native, custom, { text: "/compress", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
+  });
+  expect(resolveComposerCompactCommand(native, custom, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  // Ordinary prose, attachments, or replies never hijack into compact.
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "explain /compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: true, hasReply: false })).toEqual({ kind: "none" });
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: false, hasReply: true })).toEqual({ kind: "none" });
+  // Already compacting or unloaded/unsupported runtimes refuse truthfully rather than falling through to chat text.
+  expect(resolveComposerCompactCommand({ ...native, agent_state: { state: "working", phase: "compacting" } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Context compaction is already in progress.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loading", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Runtime session is not ready for compaction.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Native context compaction is unsupported by this runtime.",
+  });
+  // PTY tabs keep sending /compact through PTY input.
+  const ptyTab = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" });
+  expect(runtimeCompactCommand(ptyTab, descriptor)).toBe(null);
+  expect(resolveComposerCompactCommand(ptyTab, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
 });
 
 finish();

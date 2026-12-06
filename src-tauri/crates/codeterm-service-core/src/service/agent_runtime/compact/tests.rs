@@ -144,3 +144,106 @@ async fn unsupported_runtime_never_falls_back_to_a_user_turn() {
     let mut extra = String::new();
     assert!(peer.read_line(&mut extra).now_or_never().is_none());
 }
+
+#[tokio::test]
+async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal_submit() {
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact":true})).unwrap());
+    assert_eq!(
+        declared_command(&fixture.service, &tab).as_deref(),
+        Some("/compact")
+    );
+    assert!(matches_command(&fixture.service, &tab, " /COMPACT "));
+    assert!(!matches_command(
+        &fixture.service,
+        &tab,
+        "explain /compact"
+    ));
+
+    let thread_id = session.context.lock().thread_id.clone().unwrap();
+    let mut peer = BufReader::new(peer);
+    let receive = async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let call: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(call["method"], "fixture/control");
+        assert_eq!(call["params"]["kind"], "control");
+        assert_eq!(call["params"]["action"], "compact");
+        assert_eq!(call["params"]["threadId"], thread_id);
+        let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(
+        operate_current_runtime(&fixture.service, &tab, None),
+        receive
+    );
+    assert_eq!(result.unwrap()["status"], "requested");
+
+    // Managed tab: unattributed source_tab is refused, authorized agent source_tab succeeds.
+    let manager_tab = {
+        let mut mux = fixture.service.mux.write();
+        let workspace = mux.find_workspace_for_tab(&tab).unwrap();
+        let manager = mux.create_tab(&workspace).unwrap();
+        mux.get_tab_mut(&manager).unwrap().agent_type = Some(session.provider.clone());
+        mux.get_tab_mut(&tab).unwrap().managed = Some(crate::multiplexer::types::ManagedTab {
+            manager_tab_id: manager.clone(),
+            manager_name: "Manager".into(),
+            manager_closed: false,
+        });
+        manager
+    };
+    assert!(operate_current_runtime(&fixture.service, &tab, None)
+        .await
+        .unwrap_err()
+        .contains("managed by Manager"));
+    let receive_managed = async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let call: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(call["method"], "fixture/control");
+        assert_eq!(call["params"]["action"], "compact");
+        let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+    };
+    let (managed_result, ()) = tokio::join!(
+        operate_current_runtime(&fixture.service, &tab, Some(manager_tab.as_str())),
+        receive_managed
+    );
+    assert_eq!(managed_result.unwrap()["status"], "requested");
+    fixture.service.mux.write().get_tab_mut(&tab).unwrap().managed = None;
+
+    let process = session.process.lock().clone().unwrap();
+    let refusal = crate::service::agent_runtime::transport::submit_loaded(
+        &fixture.service,
+        &session,
+        &process,
+        "compact-guard-send",
+        crate::service::messenger::AgentInput::Human(
+            crate::service::messenger::HumanInput::composer("/compact"),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(!refusal.bytes_written());
+    assert!(crate::service::agent_runtime::transport::rejected_before_write(&refusal));
+
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compactCommand":"compress"})).unwrap());
+    assert_eq!(
+        declared_command(&fixture.service, &tab).as_deref(),
+        Some("/compress")
+    );
+    assert!(matches_command(&fixture.service, &tab, "/compress"));
+    assert!(!matches_command(&fixture.service, &tab, "/compact"));
+
+    // PTY backing for a runtime-capable provider must NOT be intercepted by runtime compact routing.
+    fixture.service.mux.write().get_tab_mut(&tab).unwrap().backing = TabBacking::Pty;
+    assert_eq!(declared_command(&fixture.service, &tab), None);
+    assert!(!matches_command(&fixture.service, &tab, "/compress"));
+    assert!(!matches_command(&fixture.service, &tab, "/compact"));
+
+    let mut extra = String::new();
+    assert!(peer.read_line(&mut extra).now_or_never().is_none());
+}

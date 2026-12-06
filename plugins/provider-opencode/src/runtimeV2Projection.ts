@@ -54,7 +54,7 @@ export function v2History(raw:unknown, order:"asc"|"desc"="desc"):ChatMsg[] {
     const ts=typeof created === "number" ? created : undefined;
     if (message.type === "compaction") {
       if (message.status === "completed") rows.push({id,seq:rows.length+1,type:"system",content:"",timelineMarker:{kind:"context_compaction"},...(ts !== undefined ? {timestamp:new Date(ts).toISOString()} : {})});
-      else if (message.status === "failed") rows.push({id,seq:rows.length+1,type:"system",content:"Context compaction failed",systemSubtype:"api_error",...(ts !== undefined ? {timestamp:new Date(ts).toISOString()} : {})});
+      else if (message.status === "failed") rows.push({id,seq:rows.length+1,type:"system",content:text(object(message.error).message) ?? "Context compaction failed",systemSubtype:"api_error",...(ts !== undefined ? {timestamp:new Date(ts).toISOString()} : {})});
       continue;
     }
     if (message.type === "user") {
