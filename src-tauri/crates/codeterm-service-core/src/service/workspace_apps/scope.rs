@@ -94,14 +94,19 @@ pub(super) fn app_team_ids_locked(
     saved: Option<&SavedWorkspaceApp>,
     extra_scope: &AppScope,
 ) -> Result<Vec<String>, WorkspaceAppError> {
-    let mut scopes = vec![extra_scope];
-    let mut bundled_team = None;
+    let mut ids = collect_app_team_ids(mux, vec![extra_scope], None)?;
     if let Some(saved) = saved {
-        scopes.push(&saved.scope);
-        scopes.extend(saved.installed_scopes.iter());
-        bundled_team = saved.bundled_by_team.as_deref();
+        let mut historical = vec![&saved.scope];
+        historical.extend(saved.installed_scopes.iter());
+        ids.extend(collect_app_team_ids_tolerant(
+            mux,
+            historical,
+            saved.bundled_by_team.as_deref(),
+        )?);
+        ids.sort();
+        ids.dedup();
     }
-    collect_app_team_ids(mux, scopes, bundled_team)
+    Ok(ids)
 }
 
 pub(super) fn active_app_team_ids(
@@ -179,6 +184,23 @@ fn collect_app_team_ids(
     scopes: Vec<&AppScope>,
     bundled_team: Option<&str>,
 ) -> Result<Vec<String>, WorkspaceAppError> {
+    collect_app_team_ids_inner(mux, scopes, bundled_team, true)
+}
+
+fn collect_app_team_ids_tolerant(
+    mux: &MultiplexerState,
+    scopes: Vec<&AppScope>,
+    bundled_team: Option<&str>,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    collect_app_team_ids_inner(mux, scopes, bundled_team, false)
+}
+
+fn collect_app_team_ids_inner(
+    mux: &MultiplexerState,
+    scopes: Vec<&AppScope>,
+    bundled_team: Option<&str>,
+    require_live_tabs: bool,
+) -> Result<Vec<String>, WorkspaceAppError> {
     validate_inventory_team(bundled_team).map_err(WorkspaceAppError::Internal)?;
     let mut ids: Vec<String> = bundled_team.into_iter().map(str::to_owned).collect();
     for scope in scopes {
@@ -186,9 +208,14 @@ fn collect_app_team_ids(
         match scope {
             AppScope::Team { team_id } => ids.push(team_id.clone()),
             AppScope::Tab { tab_id } => {
-                let tab = mux.get_tab(tab_id).ok_or_else(|| {
-                    WorkspaceAppError::NotFound(format!("App scope tab '{tab_id}' not found"))
-                })?;
+                let Some(tab) = mux.get_tab(tab_id) else {
+                    if require_live_tabs {
+                        return Err(WorkspaceAppError::NotFound(format!(
+                            "App scope tab '{tab_id}' not found"
+                        )));
+                    }
+                    continue;
+                };
                 if let Some(team_id) = &tab.team_id {
                     ids.push(team_id.clone());
                 }
