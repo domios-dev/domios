@@ -118,6 +118,30 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
         fixture.service.kpi = KpiRecorder::with_ledger(ledger.clone());
         let session = engine::for_tab(&tab).unwrap();
         let context = session.context.lock().clone();
+        if mode == "transcript" && bound_mode == "runtime_turn" {
+            let empty = directory.path().join("old-empty.jsonl");
+            std::fs::write(&empty, "").unwrap();
+            let source = format!(
+                "{}\u{1}{}",
+                empty.display(),
+                context.thread_id.as_deref().unwrap()
+            );
+            ledger
+                .remember_usage_provider(&source, &session.provider)
+                .unwrap();
+            ledger
+                .insert_usage_batch(
+                    &[],
+                    &source,
+                    crate::agent::kpi_ledger::UsageCursorState::default(),
+                )
+                .unwrap();
+            fixture
+                .service
+                .kpi
+                .set_provider_registry(fixture.service.agent_registry.clone());
+            fixture.service.kpi.rebuild_usage().unwrap();
+        }
         let event = |response| AgentRuntimeEvent::Usage {
             thread_id: context.thread_id.clone().unwrap(),
             usage: TokenUsage {
