@@ -26,7 +26,7 @@ vi.mock("../hooks/useProviderUpdateRows", async () => {
         bump(n => n + 1);
       }, []);
       const markFailed = React.useCallback((row: { id: string }, reason: string) => {
-        fake.providerRows = fake.providerRows.map(item => item.id === row.id ? { ...item, state: "failed", canApply: Boolean(item.targetVersion), failureReason: reason } : item);
+        fake.providerRows = fake.providerRows.map(item => item.id === row.id ? { ...item, state: "failed", canApply: item.target.profile === null, failureReason: reason } : item);
         bump(n => n + 1);
       }, []);
       const clearOutcomes = React.useCallback(() => {
@@ -580,5 +580,35 @@ it("advances Update all to the next provider even if completion arrives before l
     await act(async () => fake.notifyProviderRows?.());
     expect(host.querySelector('[aria-label="OpenCode CLI update completed"]')).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Check again"]')?.disabled).toBe(false);
+  } finally { await dispose(); }
+});
+
+it("offers a quiet per-row update button for unknown-latest rows with a supported updater without enabling Update all or fabricating a target", async () => {
+  const opencodeId = JSON.stringify(["provider", "opencode", null]);
+  fake.providerRows = [
+    { id: opencodeId, kind: "provider", target: { provider: "opencode", profile: null }, group: "Providers", name: "OpenCode CLI", currentVersion: "2.3.0", targetVersion: null, state: "last_known", alreadyCurrent: false, canApply: true },
+    { id: JSON.stringify(["provider", "acp", "antigravity"]), kind: "provider", target: { provider: "acp", profile: "antigravity" }, group: "Providers", name: "ACP / antigravity CLI", currentVersion: "Unknown", targetVersion: null, state: "last_known", alreadyCurrent: false, canApply: false },
+  ];
+  fake.launchProvider.mockResolvedValue({ tab_id: "cli-manual", launch_state: "command_dispatched" });
+  const { host, dispose } = await renderPanel({ errors: {}, items: [] });
+  try {
+    const rowButton = host.querySelector<HTMLButtonElement>('button[aria-label="Update OpenCode CLI"]')!;
+    const bulkButton = host.querySelector<HTMLButtonElement>('button[aria-label="Update all"]')!;
+    expect(rowButton).not.toBeNull();
+    expect(rowButton.disabled).toBe(false);
+    expect(bulkButton.disabled).toBe(true);
+    expect(host.querySelector('button[aria-label="Update ACP / antigravity CLI"]')).toBeNull();
+    expect(host.textContent).not.toContain("→");
+
+    await act(async () => rowButton.click());
+    expect(fake.launchProvider).toHaveBeenCalledExactlyOnceWith("opencode");
+    expect(host.querySelector('[aria-label="OpenCode CLI update active"] .ct-busy-spinner')).not.toBeNull();
+
+    fake.providerRows = fake.providerRows.map(row => row.id === opencodeId
+      ? { ...row, state: "completed", currentVersion: "2.3.0", targetVersion: "2.4.0", alreadyCurrent: true, canApply: false }
+      : row);
+    await act(async () => fake.notifyProviderRows?.());
+    expect(host.querySelector('[aria-label="OpenCode CLI update completed"]')).not.toBeNull();
+    expect(host.textContent).toContain("2.4.0");
   } finally { await dispose(); }
 });

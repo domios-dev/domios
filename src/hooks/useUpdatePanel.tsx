@@ -110,7 +110,7 @@ function useUpdatePanelController() {
         setLaunchedProviderId(providerRowId);
         return;
       }
-      if (!providerRow.canApply || providerRow.targetVersion === null) {
+      if (!providerRow.canApply) {
         save(advanceProviderIntent(intentRef.current ?? currentIntent, providerRowId));
         return;
       }
@@ -229,7 +229,7 @@ function useUpdatePanelController() {
     if (intent || running.current || app.installing || anyProviderActive) return;
     const provider = providerUpdates.rows.find(item => item.id === id);
     if (provider) {
-      if (!provider.canApply || provider.target.profile !== null || provider.targetVersion === null) return;
+      if (!provider.canApply || provider.target.profile !== null) return;
       setError(null);
       save({ appTarget: null, stage: "providers", pluginIds: [], providerIds: [provider.id], interfaceRequested: false });
       return;

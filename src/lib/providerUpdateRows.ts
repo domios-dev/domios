@@ -139,6 +139,9 @@ export function providerUpdateRows(providerId: string, name: string, status: Pro
     }];
   }
   if (status.installed !== true || !answered || !current) {
+    const canManualUpdate = status.installed === true
+      && Boolean(status.updater)
+      && status.update_action_supported === true;
     return [{
       id, group: "Providers", name: rowName,
       currentVersion: current ?? "Unknown",
@@ -147,7 +150,7 @@ export function providerUpdateRows(providerId: string, name: string, status: Pro
       alreadyCurrent: false,
       kind: "provider",
       target,
-      canApply: false,
+      canApply: canManualUpdate,
     }];
   }
   return [];

@@ -280,7 +280,6 @@ pub fn launch_with_dispatch(
     crate::async_runtime::spawn(async move {
         let completion = waiter.wait(std::time::Duration::from_secs(600)).await;
         let _ = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
             let failure_output = monitor_pty
                 .as_deref()
                 .and_then(|pty_id| service.screen_state.get_screen_text(pty_id))
@@ -365,6 +364,7 @@ pub fn launch_with_dispatch(
                     "provider": provider, "availability": status.as_ref().map(|s| s.availability), "tab_id": monitor_tab,
                 }));
             }
+            drop(permit);
             service.ui.emit("provider-cli-completed", serde_json::to_value(serde_json::json!({
                 "provider": provider, "operation": operation, "tab_id": monitor_tab,
                 "success": success, "old_version": old_version, "new_version": new_version,

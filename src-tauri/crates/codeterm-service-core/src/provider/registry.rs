@@ -219,6 +219,7 @@ impl ProviderRegistry {
             )
             .map(|version| version.latest_version);
             let compatibility = provider.cli_compatibility();
+            let self_update = provider.provider_self_update_capability().is_some();
             status.update_action_supported = status.required
                 && status.update_refusal.is_none()
                 && match (status.updater.as_deref(), status.latest_version.as_deref()) {
@@ -230,7 +231,14 @@ impl ProviderRegistry {
                         )
                         .is_ok()
                     }
-                    _ => false,
+                    (Some(updater), None) => {
+                        !self_update
+                            && !updater.contains("{version}")
+                            && compatibility.as_ref().is_none_or(|manifest| {
+                                manifest.validate().is_ok() && manifest.breaking.is_empty()
+                            })
+                    }
+                    (None, _) => false,
                 };
         }
         if !self

@@ -39,10 +39,16 @@ describe("provider update rows", () => {
     expect([noUpdater.targetVersion, noUpdater.state, noUpdater.canApply]).toEqual(["1.0.105", "last_known", false]);
 
     const [unanswered] = providerUpdateRows("aider", "Aider", status({
-      installed: true, required: true, detected_version: "0.86.2", latest_version: null, update_check_answered: false, updater: "aider-update",
+      installed: true, required: true, detected_version: "0.86.2", latest_version: null, update_check_answered: false, updater: "aider-update", update_action_supported: false,
     }));
     expect([unanswered.currentVersion, unanswered.targetVersion, unanswered.state, unanswered.canApply])
       .toEqual(["0.86.2", null, "last_known", false]);
+
+    const [manualUnanswered] = providerUpdateRows("opencode", "OpenCode", status({
+      installed: true, required: true, detected_version: "2.3.0", latest_version: null, update_check_answered: false, updater: "opencode upgrade", update_action_supported: true,
+    }));
+    expect([manualUnanswered.currentVersion, manualUnanswered.targetVersion, manualUnanswered.state, manualUnanswered.canApply])
+      .toEqual(["2.3.0", null, "last_known", true]);
 
     const unavailable = unavailableProviderUpdateRow("broken", "Broken");
     expect([unavailable.currentVersion, unavailable.targetVersion, unavailable.canApply]).toEqual(["Unknown", null, false]);

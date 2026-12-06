@@ -45,6 +45,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
   const hasUpdatable = update.rows.some(item =>
     !item.channelError
     && item.state !== "completed"
+    && item.targetVersion !== null
     && (item.canApply ?? update.items.some(offer => offer.id === item.id)),
   );
   const hasFailedRow = update.rows.some(row => row.state === "failed");
@@ -60,8 +61,9 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                 {section.items.map(item => {
                   const row = update.rows.find(current => current.id === item.id)!;
                   const provider = update.providerRows.find(current => current.id === item.id);
+                  const isQuietManualUpdate = Boolean(provider && provider.canApply && item.targetVersion === null && row.state === "last_known");
                   const canApply = !item.channelError && (provider ? provider.canApply : update.items.some(current => current.id === item.id))
-                    && (row.state === "available" || (row.state === "failed" && !update.error && !update.awaitingRetry));
+                    && (row.state === "available" || isQuietManualUpdate || (row.state === "failed" && !update.error && !update.awaitingRetry));
                   const restart = update.appStaged && row.group === "App" ? updateRestartDescription(row, true) : null;
                   const doneVersion = item.targetVersion ?? item.currentVersion;
                   const versionTitle = item.targetVersion ? `${item.currentVersion} → ${item.targetVersion}` : item.currentVersion;
@@ -117,7 +119,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                           aria-label={`Update ${item.name}`}
                           title={`Update ${item.name}`}
                           onClick={() => void update.applyItem(item.id)}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ct-accent)] transition-colors hover:bg-[var(--ct-accent)]/15 disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${item.targetVersion !== null ? "text-[var(--ct-accent)] hover:bg-[var(--ct-accent)]/15" : "text-[var(--ct-muted-fg)] hover:bg-[var(--ct-surface-hover)] hover:text-[var(--ct-fg)]"}`}
                         >
                           <Download size={14} aria-hidden="true" />
                         </button>
@@ -151,7 +153,7 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
               </FloatingTooltip>
             )}
           </div>
-          <Button variant={hasUpdatable ? "primary" : "ghost"} size="compact" className="gap-1.5" aria-label="Update all" disabled={update.busy || update.checking || update.awaitingRetry || !hasUpdatable} onClick={() => void update.updateAll()}>
+          <Button variant={hasUpdatable || update.busy ? "primary" : "ghost"} size="compact" className="gap-1.5" aria-label="Update all" disabled={update.busy || update.checking || update.awaitingRetry || !hasUpdatable} onClick={() => void update.updateAll()}>
             <BusySpinner icon={update.busy ? RotateCw : Download} size={13} spinning={update.busy} />
             <span>Update all</span>
           </Button>
