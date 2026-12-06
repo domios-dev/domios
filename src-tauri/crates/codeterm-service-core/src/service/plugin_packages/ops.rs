@@ -804,9 +804,11 @@ pub fn import_dompl_with_ledger(
                 if let Some(specs) =
                     svc.try_ext::<codeterm_plugin::specializations::SpecializationRegistryHandle>()
                 {
-                    specs.register(
-                        installed_manifest.id.clone(),
-                        Arc::new(installed_manifest.resolved_specializations.clone()),
+                    codeterm_plugin::specializations::register_plugin_specializations(
+                        specs,
+                        &installed_manifest.id,
+                        &installed_manifest.resolved_specializations,
+                        false,
                     );
                 }
             }

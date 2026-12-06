@@ -73,6 +73,8 @@ fn team_show_and_specialization_verbs_surface_management_binding_and_revisions()
             "team_id": team,
             "role": "orchestrator",
             "caller_tab_id": orchestrator,
+            "session_binding_nonce": "nonce-session-1",
+            "caller_binding_nonce": "nonce-caller-1",
             "harness": "rotterdom",
             "profile_id": "audio-producer",
             "source": "team",

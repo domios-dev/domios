@@ -173,4 +173,4 @@ A Team role (such as `orchestrator` or a specialist Worker) can bind a declarati
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

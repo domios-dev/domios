@@ -258,7 +258,8 @@ pub(super) fn resolve_manifest_specializations(
             source: source.clone(),
             profile,
             plugin_verbs: verified_verbs,
-            agent_commands_granted: permissions_agent_commands,
+            // Manifest load stays fail-closed; runtime registration stamps the live grant state.
+            agent_commands_granted: false,
         });
     }
     Ok(resolved)

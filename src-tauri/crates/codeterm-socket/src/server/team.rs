@@ -280,6 +280,8 @@ pub(super) fn dispatch(
                 object.remove("team_id");
                 object.remove("role");
                 object.remove("caller_tab_id");
+                object.remove("session_binding_nonce");
+                object.remove("caller_binding_nonce");
             }
             let request: codeterm_service_core::service::team_roles::SpecializationRevisionRequest =
                 serde_json::from_value(body).map_err(|error| JsonRpcError {

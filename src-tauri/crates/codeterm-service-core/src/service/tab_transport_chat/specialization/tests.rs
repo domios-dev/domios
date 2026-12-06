@@ -23,7 +23,7 @@ use crate::service::tab_transport_chat::{
 struct StubCommandProvider {
     id: String,
     granted: bool,
-    verbs: Vec<String>,
+    verbs: Option<Vec<String>>,
     read_only: Vec<String>,
 }
 
@@ -37,14 +37,9 @@ impl AgentCommandProvider for StubCommandProvider {
     }
 
     fn catalog(&self) -> Option<AgentVerbCatalog> {
-        Some(AgentVerbCatalog::compose(
-            &self.id,
-            &self.id,
-            None,
-            &self.verbs,
-            None,
-            &[],
-        ))
+        self.verbs
+            .as_ref()
+            .map(|verbs| AgentVerbCatalog::compose(&self.id, &self.id, None, verbs, None, &[]))
     }
 
     fn is_read_only_verb(&self, verb: &str) -> bool {
@@ -124,7 +119,7 @@ fn open_session_ctx_delivers_host_identity_validated_specialization_and_preserve
         Arc::new(StubCommandProvider {
             id: "dwarf-fortress".into(),
             granted: true,
-            verbs: vec!["status [--json]".into()],
+            verbs: Some(vec!["status [--json]".into()]),
             read_only: vec!["status".into()],
         }),
     );
@@ -208,7 +203,7 @@ fn specialization_precedence_and_fail_closed_refusals() {
         Arc::new(StubCommandProvider {
             id: "dwarf-fortress".into(),
             granted: true,
-            verbs: vec!["status [--json]".into()],
+            verbs: Some(vec!["status [--json]".into()]),
             read_only: vec!["status".into()],
         }),
     );
@@ -332,7 +327,7 @@ fn specialization_precedence_and_fail_closed_refusals() {
         Arc::new(StubCommandProvider {
             id: "dwarf-fortress".into(),
             granted: false,
-            verbs: vec!["status".into()],
+            verbs: Some(vec!["status".into()]),
             read_only: vec![],
         }),
     );
@@ -353,6 +348,51 @@ fn specialization_precedence_and_fail_closed_refusals() {
     assert!(
         ungranted.contains("specialization_plugin_ungranted"),
         "{ungranted}"
+    );
+
+    // Missing AgentCommandRegistry fails closed.
+    let no_registry = resolve_session_specialization(
+        "rotterdom",
+        &id,
+        &json!({
+            "specialization": {
+                "source": "plugin:dwarf-fortress",
+                "profile": "fortress-overseer"
+            }
+        }),
+        &role_store,
+        Some(&spec_registry),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        no_registry.contains("specialization_plugin_ungranted"),
+        "{no_registry}"
+    );
+
+    // Granted plugin with no agentVerb catalog fails closed when Team profile references a verb.
+    let catalogless_cmds = AgentCommandRegistry::new();
+    catalogless_cmds.register(
+        "dwarf-fortress",
+        Arc::new(StubCommandProvider {
+            id: "dwarf-fortress".into(),
+            granted: true,
+            verbs: None,
+            read_only: vec![],
+        }),
+    );
+    let no_catalog = resolve_session_specialization(
+        "rotterdom",
+        &id,
+        &json!({}),
+        &role_store,
+        Some(&spec_registry),
+        Some(&catalogless_cmds),
+    )
+    .unwrap_err();
+    assert!(
+        no_catalog.contains("specialization_tool_undeclared"),
+        "{no_catalog}"
     );
 }
 

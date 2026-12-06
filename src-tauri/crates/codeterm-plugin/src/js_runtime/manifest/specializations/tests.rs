@@ -71,7 +71,7 @@ fn plugin_manifest_loads_confined_specialization_and_verifies_owning_verbs_witho
     assert_eq!(desc.plugin_verbs.len(), 2);
     assert!(desc.plugin_verbs[0].read_only);
     assert!(!desc.plugin_verbs[1].read_only);
-    assert!(desc.agent_commands_granted);
+    assert!(!desc.agent_commands_granted);
     assert!(manifest.permissions.project_files.is_empty());
     assert!(!manifest.permissions.send_text);
     assert!(!manifest.permissions.secrets);

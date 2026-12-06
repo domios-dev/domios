@@ -65,7 +65,7 @@ pub struct SpecializationRevisionRequest {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SpecializationRevisionResult {
     pub team_id: String,
     pub role: String,

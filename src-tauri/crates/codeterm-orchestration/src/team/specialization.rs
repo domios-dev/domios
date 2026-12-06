@@ -89,7 +89,7 @@ fn verify_referenced_plugins(
         let granted = descriptor.agent_commands_granted
             && svc
                 .try_ext::<AgentCommandRegistryHandle>()
-                .is_none_or(|cmds| cmds.get(plugin_id).is_some_and(|handler| handler.granted()));
+                .is_some_and(|cmds| cmds.get(plugin_id).is_some_and(|handler| handler.granted()));
         if !granted {
             return Err(format!(
                 "Plugin `{plugin_id}` is not granted `agent_commands` and cannot provide specialization `{}`",
@@ -117,17 +117,20 @@ fn verify_referenced_plugins(
                         "Referenced plugin `{plugin_id}` is not granted `agent_commands`"
                     ));
                 }
-                if let Some(catalog) = handler.catalog() {
-                    let declared = catalog
-                        .verbs
-                        .iter()
-                        .filter_map(|usage| usage.split_whitespace().next())
-                        .any(|name| name == verb);
-                    if !declared {
-                        return Err(format!(
-                            "Referenced plugin `{plugin_id}` does not declare agentVerb `{verb}`"
-                        ));
-                    }
+                let catalog = handler.catalog().ok_or_else(|| {
+                    format!(
+                        "specialization_tool_undeclared: referenced plugin `{plugin_id}` exposes no agentVerb catalog to verify `{verb}`"
+                    )
+                })?;
+                let declared = catalog
+                    .verbs
+                    .iter()
+                    .filter_map(|usage| usage.split_whitespace().next())
+                    .any(|name| name == verb);
+                if !declared {
+                    return Err(format!(
+                        "specialization_tool_undeclared: referenced plugin `{plugin_id}` does not declare agentVerb `{verb}`"
+                    ));
                 }
             }
         }

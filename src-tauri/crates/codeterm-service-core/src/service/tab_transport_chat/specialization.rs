@@ -84,7 +84,7 @@ fn verify_plugin_descriptor(
     let plugin_id = descriptor.plugin_id.as_str();
     let granted = descriptor.agent_commands_granted
         && agent_commands
-            .is_none_or(|cmds| cmds.get(plugin_id).is_some_and(|handler| handler.granted()));
+            .is_some_and(|cmds| cmds.get(plugin_id).is_some_and(|handler| handler.granted()));
     if !granted {
         return Err(structured_error(
             "specialization_plugin_ungranted",
@@ -223,23 +223,27 @@ fn verify_team_binding(
                                 ),
                             ));
                         }
-                        let usage = if let Some(catalog) = handler.catalog() {
-                            catalog
-                                .verbs
-                                .iter()
-                                .find(|entry| entry.split_whitespace().next() == Some(verb))
-                                .cloned()
-                                .ok_or_else(|| {
-                                    structured_error(
-                                        "specialization_tool_undeclared",
-                                        format!(
-                                            "Referenced plugin `{plugin_id}` does not declare agentVerb `{verb}`"
-                                        ),
-                                    )
-                                })?
-                        } else {
-                            verb.to_string()
-                        };
+                        let catalog = handler.catalog().ok_or_else(|| {
+                            structured_error(
+                                "specialization_tool_undeclared",
+                                format!(
+                                    "Referenced plugin `{plugin_id}` exposes no agentVerb catalog to verify `{verb}`"
+                                ),
+                            )
+                        })?;
+                        let usage = catalog
+                            .verbs
+                            .iter()
+                            .find(|entry| entry.split_whitespace().next() == Some(verb))
+                            .cloned()
+                            .ok_or_else(|| {
+                                structured_error(
+                                    "specialization_tool_undeclared",
+                                    format!(
+                                        "Referenced plugin `{plugin_id}` does not declare agentVerb `{verb}`"
+                                    ),
+                                )
+                            })?;
                         plugin_verbs.push(VerifiedPluginVerb {
                             plugin: plugin_id.to_string(),
                             verb: verb.to_string(),
