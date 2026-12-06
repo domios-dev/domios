@@ -7,6 +7,7 @@ import type { RuntimeClientBridges } from "./RuntimeClientBridges";
 import type { RuntimeGoalCapability } from "./RuntimeGoalCapability";
 import type { RuntimeHostMcpDeclaration } from "./RuntimeHostMcpDeclaration";
 import type { RuntimeHttpSse } from "./RuntimeHttpSse";
+import type { RuntimeInfrastructureProcess } from "./RuntimeInfrastructureProcess";
 import type { RuntimeInterruptCapability } from "./RuntimeInterruptCapability";
 import type { RuntimeLaunchProfile } from "./RuntimeLaunchProfile";
 import type { RuntimeLoginCapability } from "./RuntimeLoginCapability";
@@ -24,4 +25,11 @@ registryDefaults?: { [key in string]: RuntimeRegistryDefaults }, restrictedCli?:
  * Agent permission requests carry declared option kinds, so the host answers them from the
  * launch policy and a full-access launch needs no command-line flag.
  */
-hostApprovals?: boolean, serviceTiers: Array<RuntimeServiceTier>, backgroundProcesses: boolean, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };
+hostApprovals?: boolean, serviceTiers: Array<RuntimeServiceTier>, backgroundProcesses: boolean,
+/**
+ * Late-start helper daemons spawned directly by the runtime itself (for example a PTY
+ * service daemon). Matching direct runtime descendants are treated as transparent
+ * infrastructure: excluded from user background work and protected from Stop while
+ * preserving their own real user command descendants.
+ */
+infrastructureProcesses?: Array<RuntimeInfrastructureProcess>, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };
