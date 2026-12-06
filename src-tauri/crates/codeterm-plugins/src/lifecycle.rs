@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 pub type Reload<'a> = dyn FnMut() -> Result<(), String> + 'a;
 pub type InstallOperation<'a> = dyn FnMut(&mut Reload<'_>) -> Result<(), String> + 'a;
+pub type InstallVerifier = Arc<dyn Fn(&str, &Path) -> Result<(), String> + Send + Sync>;
 
 pub trait InstallLifecycle: Send + Sync {
     fn install(
@@ -16,6 +17,7 @@ pub trait InstallLifecycle: Send + Sync {
 
 thread_local! {
     static LIFECYCLE: RefCell<Option<Arc<dyn InstallLifecycle>>> = RefCell::default();
+    static VERIFIER: RefCell<Option<InstallVerifier>> = RefCell::default();
 }
 
 struct LifecycleScope(Option<Arc<dyn InstallLifecycle>>);
@@ -26,6 +28,14 @@ impl Drop for LifecycleScope {
     }
 }
 
+struct VerifierScope(Option<InstallVerifier>);
+
+impl Drop for VerifierScope {
+    fn drop(&mut self) {
+        VERIFIER.with(|current| *current.borrow_mut() = self.0.take());
+    }
+}
+
 pub fn with_install_lifecycle<T>(
     lifecycle: Arc<dyn InstallLifecycle>,
     operation: impl FnOnce() -> T,
@@ -33,6 +43,22 @@ pub fn with_install_lifecycle<T>(
     let previous = LIFECYCLE.with(|current| current.borrow_mut().replace(lifecycle));
     let _scope = LifecycleScope(previous);
     operation()
+}
+
+/// Runs `operation` with a staging verifier called inside `stage_and_activate` after the
+/// plugin files are copied to staging and before activation touches the live plugin directory.
+pub fn with_install_verifier<T>(verifier: InstallVerifier, operation: impl FnOnce() -> T) -> T {
+    let previous = VERIFIER.with(|current| current.borrow_mut().replace(verifier));
+    let _scope = VerifierScope(previous);
+    operation()
+}
+
+pub(super) fn verify_staged(id: &str, staging: &Path) -> Result<(), String> {
+    let verifier = VERIFIER.with(|current| current.borrow().clone());
+    match verifier {
+        Some(verifier) => verifier(id, staging),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn activate(id: &str, staging: &Path, destination: &Path) -> Result<(), String> {

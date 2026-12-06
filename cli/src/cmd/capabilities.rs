@@ -165,7 +165,11 @@ fn render_apps(value: &Value) -> String {
                 .get("has_backend")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let default_install = if has_backend {
+            let has_sensitive_permissions = app
+                .get("sensitive_permissions")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty());
+            let default_install = if has_backend || has_sensitive_permissions {
                 format!("domios app install {slug} --yes")
             } else {
                 format!("domios app install {slug}")
@@ -177,6 +181,8 @@ fn render_apps(value: &Value) -> String {
                 .unwrap_or(&default_install);
             let note = if has_backend {
                 "official channel, backend requires owner consent"
+            } else if has_sensitive_permissions {
+                "official channel, requires owner consent"
             } else {
                 "official channel"
             };
@@ -477,7 +483,10 @@ mod tests {
         assert!(line.contains("when: edit media"));
         assert!(line.contains("opens: media-project"));
         assert!(line.contains("[install: `domios app install studio-fixture --yes`]"));
-        assert_eq!(out.lines().filter(|l| l.contains("studio-fixture")).count(), 1);
+        assert_eq!(
+            out.lines().filter(|l| l.contains("studio-fixture")).count(),
+            1
+        );
         assert!(out.contains("apps channel (offline): Offline — showing cached official apps."));
     }
 }

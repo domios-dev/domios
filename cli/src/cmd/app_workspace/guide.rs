@@ -167,7 +167,19 @@ fn search(catalog: &Value, query: &str) -> Value {
                     .get("has_backend")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let default_install = if has_backend {
+                let sensitive_permissions: Vec<String> = app
+                    .get("sensitive_permissions")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let requires_consent = has_backend || !sensitive_permissions.is_empty();
+                let default_install = if requires_consent {
                     format!("domios app install {slug} --yes")
                 } else {
                     format!("domios app install {slug}")
@@ -189,6 +201,9 @@ fn search(catalog: &Value, query: &str) -> Value {
                     "install": install,
                     "user_location": STORE_PATH,
                 });
+                if !sensitive_permissions.is_empty() {
+                    entry["sensitive_permissions"] = json!(sensitive_permissions);
+                }
                 if let Some(reason) = str_field(app, "blocked_reason") {
                     entry["blocked_reason"] = json!(reason);
                 }
@@ -239,8 +254,14 @@ pub(super) fn search_lines(value: &Value) -> Vec<String> {
                         .get("has_backend")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
+                    let has_sensitive_permissions = app
+                        .get("sensitive_permissions")
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| !items.is_empty());
                     let consent = if has_backend {
                         ", backend requires owner consent"
+                    } else if has_sensitive_permissions {
+                        ", requires owner consent"
                     } else {
                         ""
                     };

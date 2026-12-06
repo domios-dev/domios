@@ -106,6 +106,8 @@ pub struct CapabilityAppEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_backend: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive_permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
@@ -166,6 +168,8 @@ pub struct AvailableChannelApp {
     pub has_backend: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive_permissions: Vec<String>,
     #[serde(default = "default_true")]
     pub compatible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

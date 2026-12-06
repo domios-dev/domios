@@ -373,17 +373,11 @@ pub(super) fn dispatch(
             if mesh_caller {
                 methods.retain(|method| *method == "system.capabilities");
             }
-            let apps = if mesh_caller {
-                svc.workspace_apps().mesh_capabilities_projection(svc)
+            let (apps, app_channel_status) = if mesh_caller {
+                (svc.workspace_apps().mesh_capabilities_projection(svc), None)
             } else {
                 svc.workspace_apps()
-                    .capabilities_projection(svc, caller_tab_id.as_deref())
-            };
-            let app_channel_status = if mesh_caller {
-                None
-            } else {
-                svc.workspace_apps()
-                    .capabilities_app_channel_status(svc, caller_tab_id.as_deref())
+                    .capabilities_projection_with_channel_status(svc, caller_tab_id.as_deref())
             };
             let mut payload = serde_json::json!({
                 "methods": methods,

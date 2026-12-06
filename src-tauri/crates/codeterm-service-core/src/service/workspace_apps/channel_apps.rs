@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codeterm_plugin::bundled_apps::BundledAppRegistryHandle;
-use codeterm_plugin::js_runtime::manifest::PluginManifest;
+use codeterm_plugin::js_runtime::manifest::{PermissionsConfig, PluginManifest};
 use codeterm_plugins::{
     CachedChannelSnapshot, ChannelAppEntry, ChannelPlugin, OFFICIAL_PLUGIN_CHANNEL_NAME,
 };
@@ -28,6 +28,13 @@ use crate::service::ServiceContext;
 
 pub const CHANNEL_CACHE_STALE_AFTER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_AVAILABLE_CHANNEL_APPS: usize = 64;
+pub const CONSENT_REQUIRED_ERROR_PREFIX: &str = "consent_required:";
+
+pub fn strip_consent_required_error(error: &str) -> Option<&str> {
+    error
+        .strip_prefix(CONSENT_REQUIRED_ERROR_PREFIX)
+        .map(str::trim)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelInstallCaller {
@@ -44,6 +51,7 @@ pub struct ChannelAppCandidate {
     pub blocked_reason: Option<String>,
     pub entry: ChannelAppEntry,
     pub backend_command: Option<String>,
+    pub sensitive_permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,8 +176,8 @@ fn sanitize_icon(raw: Option<&str>) -> String {
     }
 }
 
-pub fn install_command_for_channel_app(slug: &str, has_backend: bool) -> String {
-    if has_backend {
+pub fn install_command_for_channel_app(slug: &str, requires_consent: bool) -> String {
+    if requires_consent {
         format!("domios app install {slug} --yes")
     } else {
         format!("domios app install {slug}")
@@ -200,6 +208,7 @@ pub fn project_available_channel_apps(
             continue;
         }
         let has_backend = candidate.entry.has_backend || candidate.backend_command.is_some();
+        let requires_consent = has_backend || !candidate.sensitive_permissions.is_empty();
         let when: Vec<String> = candidate
             .entry
             .when
@@ -216,7 +225,7 @@ pub fn project_available_channel_apps(
             .filter(|s| !s.is_empty())
             .take(16)
             .collect();
-        let install = install_command_for_channel_app(&slug, has_backend);
+        let install = install_command_for_channel_app(&slug, requires_consent);
         apps.push(AvailableChannelApp {
             slug,
             title: title.to_string(),
@@ -230,6 +239,7 @@ pub fn project_available_channel_apps(
             audience: parse_audience(candidate.entry.audience.as_deref()),
             has_backend,
             backend_command: candidate.backend_command.clone(),
+            sensitive_permissions: candidate.sensitive_permissions.clone(),
             compatible: candidate.compatible,
             blocked_reason: candidate.blocked_reason.clone(),
             install,
@@ -334,7 +344,11 @@ fn installed_plugin_dirs(data_root: &Path) -> HashSet<String> {
             let id = fs::read_to_string(&manifest_path)
                 .ok()
                 .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                .and_then(|val| val.get("id").and_then(serde_json::Value::as_str).map(str::to_owned))
+                .and_then(|val| {
+                    val.get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
                 .unwrap_or(name);
             Some(id)
         })
@@ -374,6 +388,46 @@ fn peek_plugin_app_backend_command(plugin_dir: &Path, slug: &str) -> Option<Stri
     Some(format_command(cmd, &args))
 }
 
+fn collect_sensitive_permissions(p: &PermissionsConfig) -> Vec<String> {
+    let mut sensitive_permissions = Vec::new();
+    if !p.subprocess.allow.is_empty() {
+        sensitive_permissions.push(format!("subprocess({})", p.subprocess.allow.join(", ")));
+    }
+    if p.secrets {
+        sensitive_permissions.push("secrets".to_string());
+    }
+    if p.local_recording {
+        sensitive_permissions.push("local_recording".to_string());
+    }
+    if p.send_text {
+        sensitive_permissions.push("send_text".to_string());
+    }
+    if p.manage_workspaces {
+        sensitive_permissions.push("manage_workspaces".to_string());
+    }
+    if p.spawn_agents {
+        sensitive_permissions.push("spawn_agents".to_string());
+    }
+    sensitive_permissions
+}
+
+fn peek_plugin_sensitive_permissions(plugin_dir: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(plugin_dir.join("plugin.json")) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(raw_permissions) = parsed.get("permissions") else {
+        return Vec::new();
+    };
+    let Ok(permissions) = serde_json::from_value::<PermissionsConfig>(raw_permissions.clone())
+    else {
+        return Vec::new();
+    };
+    collect_sensitive_permissions(&permissions)
+}
+
 fn build_candidates_from_snapshot(
     snapshot: &CachedChannelSnapshot,
     host_version: &str,
@@ -387,14 +441,17 @@ fn build_candidates_from_snapshot(
             continue;
         }
         let plugin_dir = cached_plugin_dir(&snapshot.channel_dir, plugin);
-        let (compatible, blocked_reason) =
-            match codeterm_plugins::check_min_codeterm_compatible(
-                plugin.min_codeterm.as_deref(),
-                host_version,
-            ) {
-                Ok(()) => (true, None),
-                Err(reason) => (false, Some(reason)),
-            };
+        let sensitive_permissions = plugin_dir
+            .as_deref()
+            .map(peek_plugin_sensitive_permissions)
+            .unwrap_or_default();
+        let (compatible, blocked_reason) = match codeterm_plugins::check_min_codeterm_compatible(
+            plugin.min_codeterm.as_deref(),
+            host_version,
+        ) {
+            Ok(()) => (true, None),
+            Err(reason) => (false, Some(reason)),
+        };
         for app_entry in &plugin.apps {
             let backend_command = plugin_dir
                 .as_deref()
@@ -407,6 +464,7 @@ fn build_candidates_from_snapshot(
                 blocked_reason: blocked_reason.clone(),
                 entry: app_entry.clone(),
                 backend_command,
+                sensitive_permissions: sensitive_permissions.clone(),
             });
         }
     }
@@ -460,26 +518,7 @@ pub fn extract_plugin_consent_profile(
             backend_commands.push(format_command(&backend.command, &backend.args));
         }
     }
-    let mut sensitive_permissions = Vec::new();
-    let p = &manifest.permissions;
-    if !p.subprocess.allow.is_empty() {
-        sensitive_permissions.push(format!("subprocess({})", p.subprocess.allow.join(", ")));
-    }
-    if p.secrets {
-        sensitive_permissions.push("secrets".to_string());
-    }
-    if p.local_recording {
-        sensitive_permissions.push("local_recording".to_string());
-    }
-    if p.send_text {
-        sensitive_permissions.push("send_text".to_string());
-    }
-    if p.manage_workspaces {
-        sensitive_permissions.push("manage_workspaces".to_string());
-    }
-    if p.spawn_agents {
-        sensitive_permissions.push("spawn_agents".to_string());
-    }
+    let sensitive_permissions = collect_sensitive_permissions(&manifest.permissions);
     ChannelInstallConsentProfile {
         slug: slug.to_string(),
         plugin_id: manifest.id.clone(),
@@ -488,29 +527,15 @@ pub fn extract_plugin_consent_profile(
     }
 }
 
-/// Checks whether installing a plugin from `plugin_id`/`from_dir`/`channel` would install an
-/// app backend or sensitive host permission (used to prevent agent bypass on `/api/plugins/action`).
-pub fn plugin_install_requires_owner_consent(
-    data_root: &Path,
-    plugin_id: Option<&str>,
-    from_dir: Option<&str>,
-    channel: Option<&str>,
-) -> Option<String> {
-    let manifest_dir = if let Some(dir) = from_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(PathBuf::from(dir))
-    } else if let Some(id) = plugin_id.map(str::trim).filter(|s| !s.is_empty()) {
-        let ch_name = channel.unwrap_or(OFFICIAL_PLUGIN_CHANNEL_NAME);
-        let snapshot = codeterm_plugins::read_cached_channel_snapshot(data_root, ch_name);
-        snapshot.manifest.and_then(|m| {
-            m.plugins
-                .into_iter()
-                .find(|p| p.id == id)
-                .and_then(|p| cached_plugin_dir(&snapshot.channel_dir, &p))
-        })
-    } else {
-        None
-    }?;
-    let manifest = PluginManifest::load(&manifest_dir.join("plugin.json")).ok()?;
+/// Fail-closed staging verifier for agent-initiated plugin installs (`/api/plugins/action`).
+/// Runs inside `stage_and_activate` on the exact staged directory before activation, refusing
+/// unless `plugin.json` parses cleanly and declares zero app backends and zero sensitive permissions.
+pub fn verify_staged_plugin_install_for_agent(id: &str, staged_dir: &Path) -> Result<(), String> {
+    let manifest = PluginManifest::load(&staged_dir.join("plugin.json")).map_err(|error| {
+        format!(
+            "{CONSENT_REQUIRED_ERROR_PREFIX}Plugin '{id}' manifest could not be verified ({error}); agents cannot install unverified plugins."
+        )
+    })?;
     let slug = manifest
         .apps
         .first()
@@ -518,12 +543,22 @@ pub fn plugin_install_requires_owner_consent(
         .unwrap_or(&manifest.id);
     let profile = extract_plugin_consent_profile(slug, &manifest);
     if !profile.requires_owner_consent() {
-        return None;
+        return Ok(());
     }
     match decide_channel_app_install(ChannelInstallCaller::Agent, &profile, false, false) {
-        ChannelInstallDecision::RequireOwnerConsent { message, .. } => Some(message),
-        ChannelInstallDecision::Allow { .. } => None,
+        ChannelInstallDecision::RequireOwnerConsent { message, .. } => {
+            Err(format!("{CONSENT_REQUIRED_ERROR_PREFIX}{message}"))
+        }
+        ChannelInstallDecision::Allow { .. } => Ok(()),
     }
+}
+
+/// Runs a blocking plugin install operation under the fail-closed agent staging verifier.
+pub fn with_agent_plugin_install_guard<T>(operation: impl FnOnce() -> T) -> T {
+    codeterm_plugins::with_install_verifier(
+        Arc::new(verify_staged_plugin_install_for_agent),
+        operation,
+    )
 }
 
 struct DaemonChannelInstallLifecycle;
@@ -548,8 +583,8 @@ fn same_data_root(left: &Path, right: &Path) -> bool {
     }
 }
 
-fn consent_identity(channel: &str, plugin_id: &str, version: &str) -> String {
-    format!("official-channel-app:{channel}:{plugin_id}:{version}")
+fn consent_identity(channel: &str, plugin_id: &str, version: &str, bundle_digest: &str) -> String {
+    format!("official-channel-app:{channel}:{plugin_id}:{version}:{bundle_digest}")
 }
 
 /// Attempts one-step installation of an uninstalled official channel app.
@@ -609,12 +644,13 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
             "Cached plugin files for official app '{slug}' are missing. Refresh channels and try again."
         ))
     })?;
-    let plugin_manifest = PluginManifest::load(&plugin_dir.join("plugin.json")).map_err(|error| {
-        WorkspaceAppError::InvalidPackage(format!(
-            "Official plugin '{}' manifest is invalid: {error}",
-            plugin_entry.id
-        ))
-    })?;
+    let plugin_manifest =
+        PluginManifest::load(&plugin_dir.join("plugin.json")).map_err(|error| {
+            WorkspaceAppError::InvalidPackage(format!(
+                "Official plugin '{}' manifest is invalid: {error}",
+                plugin_entry.id
+            ))
+        })?;
     if !plugin_manifest.apps.iter().any(|app| app.slug == slug) {
         return Err(WorkspaceAppError::InvalidPackage(format!(
             "Official plugin '{}' manifest does not declare app '{slug}'.",
@@ -631,6 +667,13 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
         )));
     }
 
+    let bundle_digest =
+        codeterm_plugins::compute_plugin_bundle_digest(&plugin_dir).map_err(|error| {
+            WorkspaceAppError::InvalidPackage(format!(
+                "Official plugin '{}' bundle could not be hashed: {error}",
+                plugin_manifest.id
+            ))
+        })?;
     let profile = extract_plugin_consent_profile(slug, &plugin_manifest);
     let caller = if caller_tab_id.is_some() {
         ChannelInstallCaller::Agent
@@ -641,6 +684,7 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
         OFFICIAL_PLUGIN_CHANNEL_NAME,
         &plugin_manifest.id,
         &plugin_manifest.version,
+        &bundle_digest,
     );
     let already_accepted = if profile.requires_owner_consent() {
         ledger.accepted_identity(&identity)
@@ -673,6 +717,7 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
                 ctx,
                 OFFICIAL_PLUGIN_CHANNEL_NAME,
                 &plugin_manifest.id,
+                Some(&bundle_digest),
             )
         })
     } else {
@@ -680,6 +725,7 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
             ctx,
             OFFICIAL_PLUGIN_CHANNEL_NAME,
             &plugin_manifest.id,
+            Some(&bundle_digest),
         )
     }
     .map_err(|error| {

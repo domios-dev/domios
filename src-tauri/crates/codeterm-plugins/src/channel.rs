@@ -510,6 +510,16 @@ pub(super) fn plugin_path(plugin: &ChannelPlugin) -> Result<String, String> {
 }
 
 pub(super) fn read_cached_channel_snapshot_in_ctx(channel_name: &str) -> CachedChannelSnapshot {
+    if validate_channel_name(channel_name).is_err() {
+        return CachedChannelSnapshot {
+            channel_dir: channels_root(),
+            has_cache: false,
+            unreadable: true,
+            updated_at_ms: None,
+            manifest: None,
+            last_refresh_failed: false,
+        };
+    }
     let channel_dir = channels_root().join(channel_name);
     let manifest_path = channel_dir.join("channel.json");
     let last_refresh_failed = last_channel_refresh_failed(channel_name);
@@ -570,7 +580,13 @@ fn last_channel_refresh_failed(channel_name: &str) -> bool {
         let kind = value.get("kind").and_then(serde_json::Value::as_str);
         if !matches!(
             kind,
-            Some("refresh-fetched" | "refresh-failed" | "channel_add")
+            Some(
+                "refresh-fetched"
+                    | "refresh-failed"
+                    | "channel_add"
+                    | "channel-add-failed"
+                    | "channel-ensure-default-failed"
+            )
         ) {
             continue;
         }
@@ -578,8 +594,10 @@ fn last_channel_refresh_failed(channel_name: &str) -> bool {
         if event_channel.is_some() && event_channel != Some(channel_name) {
             continue;
         }
-        return kind == Some("refresh-failed")
-            || value.get("ok").and_then(serde_json::Value::as_bool) == Some(false);
+        return matches!(
+            kind,
+            Some("refresh-failed" | "channel-add-failed" | "channel-ensure-default-failed")
+        ) || value.get("ok").and_then(serde_json::Value::as_bool) == Some(false);
     }
     false
 }

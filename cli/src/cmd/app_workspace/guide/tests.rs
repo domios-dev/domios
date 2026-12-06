@@ -69,5 +69,7 @@ fn search_includes_uninstalled_official_channel_apps_and_calm_channel_status() {
     assert!(lines[0].contains("not installed"));
     assert!(lines[0].contains("owner consent"));
     assert!(lines[0].contains("domios app install media-deck --yes"));
-    assert!(lines.iter().any(|l| l.contains("Offline — showing cached official apps.")));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("Offline — showing cached official apps.")));
 }

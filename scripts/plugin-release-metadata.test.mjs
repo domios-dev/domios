@@ -112,14 +112,23 @@ for (const [field, override] of [
   ["description", { description: "Different description" }],
   ["when", { when: ["something else"] }],
   ["icon", { icon: "box" }],
+  ["icon", { icon: undefined }],
   ["opens", { opens: ["other-kind"] }],
+  ["opens", { opens: undefined }],
   ["audience", { audience: "all" }],
   ["hasBackend", { hasBackend: false }],
+  ["hasBackend", { hasBackend: undefined }],
+  ["hasBackend", { hasBackend: "yes" }],
 ]) {
-  test(`disagreeing channel app ${field} fails release metadata check`, (t) => {
+  const label = override[field] === undefined ? `omitted ${field}` : `${field}=${JSON.stringify(override[field])}`;
+  test(`disagreeing channel app ${label} fails release metadata check`, (t) => {
+    const channelEntry = { ...VALID_CHANNEL_APP, ...override };
+    if (override[field] === undefined) {
+      delete channelEntry[field];
+    }
     const dir = makeChannelFixture(t, {
       manifestApp: [VALID_MANIFEST_APP],
-      channelApp: [{ ...VALID_CHANNEL_APP, ...override }],
+      channelApp: [channelEntry],
     });
     assert.throws(
       () => channelPlugins(REPO_ROOT, dir),

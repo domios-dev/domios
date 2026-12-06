@@ -37,7 +37,10 @@ mod git_tool;
 mod install;
 mod install_swap;
 mod lifecycle;
-pub use lifecycle::{with_install_lifecycle, InstallLifecycle, InstallOperation, Reload};
+pub use lifecycle::{
+    with_install_lifecycle, with_install_verifier, InstallLifecycle, InstallOperation,
+    InstallVerifier, Reload,
+};
 mod list;
 mod provenance;
 use provenance::*;
@@ -375,15 +378,22 @@ pub fn resolve_channel_plugin_rel_path(plugin: &ChannelPlugin) -> Result<String,
     channel::plugin_path(plugin)
 }
 
+/// Computes a deterministic SHA-256 digest of the runtime files in a plugin bundle directory.
+pub fn compute_plugin_bundle_digest(dir: &Path) -> Result<String, String> {
+    install::compute_plugin_bundle_digest(dir)
+}
+
 /// Installs a plugin strictly from the verified local channel cache without re-fetching,
 /// preserving install provenance, compatibility checks, audit logging, and lifecycle hooks.
+/// When `expected_digest` is provided, the staged copy is verified against it before activation.
 pub fn install_from_channel_cache(
     ctx: PluginCtx,
     channel_name: &str,
     plugin_id: &str,
+    expected_digest: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let _guard = enter_ctx(ctx);
-    install::install_from_channel_cache(channel_name, plugin_id)
+    install::install_from_channel_cache(channel_name, plugin_id, expected_digest)
 }
 
 #[cfg(test)]

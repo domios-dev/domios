@@ -42,6 +42,22 @@ const backendChannelApp: AvailableChannelApp = {
   install: "domios app install studio-deck --yes",
 };
 
+const sensitivePermissionApp: AvailableChannelApp = {
+  slug: "vault-helper",
+  title: "Vault Helper",
+  description: "Reads secrets with host permission",
+  icon: "lock",
+  channel: "codeterm-plugins",
+  plugin_id: "vault-helper",
+  version: "1.0.0",
+  when: ["check vault"],
+  opens: [],
+  has_backend: false,
+  sensitive_permissions: ["secrets", "subprocess(bw)"],
+  compatible: true,
+  install: "domios app install vault-helper --yes",
+};
+
 describe("StoreAppsTab official channel discovery and install", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -134,6 +150,31 @@ describe("StoreAppsTab official channel discovery and install", () => {
 
     expect(install).toHaveBeenCalledTimes(1);
     expect(install).toHaveBeenCalledWith("studio-deck", undefined, { acceptConsent: true });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens consent review showing requested host permissions for sensitive-permission apps without a backend", async () => {
+    await renderTab([sensitivePermissionApp], { channel: "codeterm-plugins", state: "ready" });
+
+    const card = host.querySelector('[data-testid="store-available-app-card"][data-app-slug="vault-helper"]');
+    const installBtn = card?.querySelector<HTMLButtonElement>('[data-testid="store-available-app-install"]');
+    await act(async () => {
+      installBtn?.click();
+    });
+
+    expect(install).not.toHaveBeenCalled();
+    const consentSection = document.querySelector('[data-testid="store-available-app-backend-consent"]');
+    expect(consentSection?.textContent).toContain("secrets");
+    expect(consentSection?.textContent).toContain("subprocess(bw)");
+
+    const confirmBtn = document.querySelector<HTMLButtonElement>('[data-testid="store-available-sheet-install"]');
+    expect(confirmBtn?.textContent).toContain("Approve & install");
+    await act(async () => {
+      confirmBtn?.click();
+    });
+
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledWith("vault-helper", undefined, { acceptConsent: true });
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 

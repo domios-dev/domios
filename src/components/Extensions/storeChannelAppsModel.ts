@@ -40,8 +40,10 @@ export function filterAvailableChannelApps(
   return matched.sort((a, b) => a.title.localeCompare(b.title));
 }
 
-export function channelAppRequiresConsentReview(app: Pick<AvailableChannelApp, "has_backend">): boolean {
-  return app.has_backend === true;
+export function channelAppRequiresConsentReview(
+  app: Pick<AvailableChannelApp, "has_backend" | "sensitive_permissions">,
+): boolean {
+  return app.has_backend === true || (app.sensitive_permissions?.length ?? 0) > 0;
 }
 
 export function resolveChannelCatalogNotice(

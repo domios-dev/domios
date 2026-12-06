@@ -1,4 +1,4 @@
-import { BadgeCheck, CloudOff, Puzzle, Terminal } from "lucide-react";
+import { BadgeCheck, CloudOff, Puzzle, ShieldAlert, Terminal } from "lucide-react";
 import type { AppChannelCatalogStatus, AvailableChannelApp } from "../../lib/workspaceAppsTypes";
 import { AppIcon } from "../Apps/appIcons";
 import { HubCard } from "./HubCard";
@@ -22,6 +22,9 @@ function AvailableAppMeta({ app }: { app: AvailableChannelApp }) {
       </span>
       {app.version && <span className="store-meta-text store-tabular">· v{app.version}</span>}
       {app.has_backend && <span className="store-meta-text">· Runs backend</span>}
+      {!app.has_backend && (app.sensitive_permissions?.length ?? 0) > 0 && (
+        <span className="store-meta-text">· Requests host permissions</span>
+      )}
     </>
   );
 }
@@ -52,6 +55,8 @@ export function StoreChannelAppSection({
     ? resolveChannelCatalogNotice(channelStatus, refreshNotice, apps.length > 0)
     : null;
   const selected = selectedSlug ? apps.find((app) => app.slug === selectedSlug) ?? null : null;
+  const selectedRequiresConsent = selected ? channelAppRequiresConsentReview(selected) : false;
+  const selectedSensitivePermissions = selected?.sensitive_permissions ?? [];
 
   if (!showSection || (apps.length === 0 && !notice)) {
     return null;
@@ -108,7 +113,7 @@ export function StoreChannelAppSection({
                     title: !app.compatible
                       ? app.blocked_reason ?? "Incompatible with this Domios version"
                       : requiresConsent
-                        ? "Review backend command and approve install"
+                        ? "Review permissions and approve install"
                         : `Install ${app.title}`,
                     testId: "store-available-app-install",
                     onClick: () => {
@@ -139,13 +144,17 @@ export function StoreChannelAppSection({
             </span>
           ) : null
         }
-        status={selected && !selected.compatible ? "error" : selected?.has_backend ? "needs_setup" : null}
+        status={
+          selected && !selected.compatible ? "error" : selectedRequiresConsent ? "needs_setup" : null
+        }
         statusLabel={
           selected && !selected.compatible
             ? "incompatible"
             : selected?.has_backend
               ? "runs backend"
-              : undefined
+              : selectedRequiresConsent
+                ? "requires consent"
+                : undefined
         }
         onClose={() => onSelectSlug(null)}
         primaryAction={
@@ -154,7 +163,7 @@ export function StoreChannelAppSection({
                 label:
                   installingSlug === selected.slug
                     ? "Installing…"
-                    : selected.has_backend
+                    : selectedRequiresConsent
                       ? "Approve & install"
                       : "Install",
                 testId: "store-available-sheet-install",
@@ -162,7 +171,7 @@ export function StoreChannelAppSection({
                 title: !selected.compatible
                   ? selected.blocked_reason ?? "Incompatible with this Domios version"
                   : undefined,
-                onClick: () => onInstall(selected, selected.has_backend),
+                onClick: () => onInstall(selected, selectedRequiresConsent),
               }
             : null
         }
@@ -187,26 +196,47 @@ export function StoreChannelAppSection({
                 </p>
               )}
 
-              {selected.has_backend && (
+              {selectedRequiresConsent && (
                 <section
                   className="store-sheet-sec"
-                  aria-label="Backend consent"
+                  aria-label="Owner consent"
                   data-testid="store-available-app-backend-consent"
                 >
-                  <h4 className="store-sheet-sec-title">Commands that will run</h4>
+                  <h4 className="store-sheet-sec-title">
+                    {selected.has_backend ? "Commands that will run" : "Permissions requested"}
+                  </h4>
                   <p className="store-sheet-desc">
-                    This official app runs a managed local backend when launched. Approve to install its providing plugin.
+                    {selected.has_backend && selectedSensitivePermissions.length > 0
+                      ? "This official app runs a managed local backend and requests host permissions. Approve to install its providing plugin."
+                      : selected.has_backend
+                        ? "This official app runs a managed local backend when launched. Approve to install its providing plugin."
+                        : "This official app's providing plugin requests sensitive host permissions. Approve to install it."}
                   </p>
                   <ul className="store-sheet-list">
-                    <li className="store-import-cmd-row" data-testid="store-available-app-backend-cmd">
-                      <span className="store-import-cmd-head">
-                        <Terminal size={14} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
-                        <span className="store-inspector-label">Backend (runs on launch)</span>
-                      </span>
-                      <code className="store-import-cmd-code">
-                        {selected.backend_command ?? "Managed local backend"}
-                      </code>
-                    </li>
+                    {selected.has_backend && (
+                      <li className="store-import-cmd-row" data-testid="store-available-app-backend-cmd">
+                        <span className="store-import-cmd-head">
+                          <Terminal size={14} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
+                          <span className="store-inspector-label">Backend (runs on launch)</span>
+                        </span>
+                        <code className="store-import-cmd-code">
+                          {selected.backend_command ?? "Managed local backend"}
+                        </code>
+                      </li>
+                    )}
+                    {selectedSensitivePermissions.map((perm) => (
+                      <li
+                        key={perm}
+                        className="store-import-cmd-row"
+                        data-testid="store-available-app-permission"
+                      >
+                        <span className="store-import-cmd-head">
+                          <ShieldAlert size={14} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
+                          <span className="store-inspector-label">Host permission</span>
+                        </span>
+                        <code className="store-import-cmd-code">{perm}</code>
+                      </li>
+                    ))}
                   </ul>
                 </section>
               )}

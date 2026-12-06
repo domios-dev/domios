@@ -122,6 +122,7 @@ pub fn project_capability_apps(
             channel: None,
             plugin_id: app.bundled_by_plugin.clone(),
             has_backend: app.backend.is_some(),
+            sensitive_permissions: Vec::new(),
             when: app.when.clone(),
             opens: app.opens.clone(),
             embeds: app.embeds.iter().map(|embed| embed.id.clone()).collect(),
@@ -148,6 +149,7 @@ pub fn project_available_capability_apps(
     let mut entries: Vec<CapabilityAppEntry> =
         channel_apps::filter_for_capabilities_audience(available, caller_is_worker)
             .into_iter()
+            .filter(|app| app.compatible)
             .map(|app| CapabilityAppEntry {
                 slug: app.slug.clone(),
                 title: app.title.clone(),
@@ -158,6 +160,7 @@ pub fn project_available_capability_apps(
                 channel: Some(app.channel.clone()),
                 plugin_id: Some(app.plugin_id.clone()),
                 has_backend: app.has_backend,
+                sensitive_permissions: app.sensitive_permissions.clone(),
                 when: app.when.clone(),
                 opens: app.opens.clone(),
                 embeds: Vec::new(),
@@ -176,61 +179,43 @@ pub fn project_available_capability_apps(
     entries
 }
 
-fn is_worker_tab(svc: &ServiceContext, caller_tab_id: Option<&str>) -> bool {
-    let Some(tab_id) = caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) else {
-        return false;
-    };
-    let mux = svc.mux.read();
-    let resolved = mux
-        .resolve_tab_id(tab_id)
-        .unwrap_or_else(|| tab_id.to_string());
-    mux.get_tab(&resolved)
-        .is_some_and(|tab| tab.role == Some(AgentRole::Worker))
-}
-
 impl WorkspaceAppsRegistry {
     pub fn capabilities_projection(
         &self,
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
     ) -> Vec<CapabilityAppEntry> {
-        let (visibility, caller_is_worker) = match caller_tab_id
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        {
-            None => (CallerScopeVisibility::Owner, false),
-            Some(tab_id) => {
-                let mux = svc.mux.read();
-                let resolved = mux
-                    .resolve_tab_id(tab_id)
-                    .unwrap_or_else(|| tab_id.to_string());
-                let tab = mux.get_tab(&resolved);
-                let team_id = tab.and_then(|t| t.team_id.clone());
-                let worker = tab.is_some_and(|t| t.role == Some(AgentRole::Worker));
-                (
-                    CallerScopeVisibility::Agent {
-                        tab_id: resolved,
-                        team_id,
-                    },
-                    worker,
-                )
-            }
-        };
-
-        self.capabilities_projection_for_visibility(svc, &visibility, true, caller_is_worker)
+        self.capabilities_projection_with_channel_status(svc, caller_tab_id)
+            .0
     }
 
-    pub fn capabilities_app_channel_status(
+    pub fn capabilities_projection_with_channel_status(
         &self,
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
-    ) -> Option<AppChannelCatalogStatus> {
-        if is_worker_tab(svc, caller_tab_id) {
-            return None;
-        }
-        let combined_saved = core_apps::collect_all_saved_apps(svc);
-        let listing = channel_apps::list_official_channel_apps(svc, &combined_saved);
-        (listing.status.state != AppChannelCatalogState::Ready).then_some(listing.status)
+    ) -> (Vec<CapabilityAppEntry>, Option<AppChannelCatalogStatus>) {
+        let (visibility, caller_is_worker) =
+            match caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) {
+                None => (CallerScopeVisibility::Owner, false),
+                Some(tab_id) => {
+                    let mux = svc.mux.read();
+                    let resolved = mux
+                        .resolve_tab_id(tab_id)
+                        .unwrap_or_else(|| tab_id.to_string());
+                    let tab = mux.get_tab(&resolved);
+                    let team_id = tab.and_then(|t| t.team_id.clone());
+                    let worker = tab.is_some_and(|t| t.role == Some(AgentRole::Worker));
+                    (
+                        CallerScopeVisibility::Agent {
+                            tab_id: resolved,
+                            team_id,
+                        },
+                        worker,
+                    )
+                }
+            };
+
+        self.capabilities_projection_for_visibility(svc, &visibility, true, caller_is_worker)
     }
 
     pub fn mesh_capabilities_projection(&self, svc: &ServiceContext) -> Vec<CapabilityAppEntry> {
@@ -240,6 +225,7 @@ impl WorkspaceAppsRegistry {
             false,
             false,
         )
+        .0
     }
 
     fn capabilities_projection_for_visibility(
@@ -248,7 +234,7 @@ impl WorkspaceAppsRegistry {
         visibility: &CallerScopeVisibility,
         include_channel_available: bool,
         caller_is_worker: bool,
-    ) -> Vec<CapabilityAppEntry> {
+    ) -> (Vec<CapabilityAppEntry>, Option<AppChannelCatalogStatus>) {
         let mut active_refs: Vec<ActiveAppRef> = {
             let guard = self.inner.lock();
             guard
@@ -278,14 +264,18 @@ impl WorkspaceAppsRegistry {
         let combined_saved = core_apps::collect_all_saved_apps(svc);
 
         let mut entries = project_capability_apps(&combined_saved, &active_refs, visibility);
+        let mut channel_status = None;
         if include_channel_available {
             let listing = channel_apps::list_official_channel_apps(svc, &combined_saved);
             let available_entries =
                 project_available_capability_apps(&listing.available, caller_is_worker);
             let remaining = MAX_CAPABILITY_APPS.saturating_sub(entries.len());
             entries.extend(available_entries.into_iter().take(remaining));
+            if !caller_is_worker && listing.status.state != AppChannelCatalogState::Ready {
+                channel_status = Some(listing.status);
+            }
         }
-        entries
+        (entries, channel_status)
     }
 
     pub fn read_app_docs(

@@ -343,6 +343,7 @@ export interface AvailableChannelApp {
   audience?: CoreAppAudience | null;
   has_backend: boolean;
   backend_command?: string | null;
+  sensitive_permissions?: string[];
   compatible: boolean;
   blocked_reason?: string | null;
   install: string;

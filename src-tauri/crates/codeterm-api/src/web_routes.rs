@@ -837,30 +837,39 @@ pub async fn plugin_action(
             "Recording permissions require the local owner".into(),
         ));
     }
-    if action.kind == "install"
-        && matches!(
-            caller,
-            Some(axum::Extension(crate::auth::CallerIdentity::Tab(_)))
-        )
-    {
-        if let Some(reason) =
-            codeterm_service_core::service::workspace_apps::channel_apps::plugin_install_requires_owner_consent(
-                &state.svc.agent_pad_data_dir,
-                action.plugin_id.as_deref(),
-                action.from_dir.as_deref(),
-                action.channel.as_deref(),
-            )
-        {
-            return Err((StatusCode::FORBIDDEN, reason));
-        }
-    }
+    let is_agent_tab = matches!(
+        caller,
+        Some(axum::Extension(crate::auth::CallerIdentity::Tab(_)))
+    );
     // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
     let svc = state.svc.clone();
-    let result =
-        tokio::task::spawn_blocking(move || commands::plugins::run_action(action, svc.as_ref()))
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let result = tokio::task::spawn_blocking(move || {
+        if is_agent_tab && action.kind == "install" {
+            codeterm_service_core::service::workspace_apps::channel_apps::with_agent_plugin_install_guard(
+                || commands::plugins::run_action(action, svc.as_ref()),
+            )
+        } else {
+            commands::plugins::run_action(action, svc.as_ref())
+        }
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| {
+        if let Some(message) =
+            codeterm_service_core::service::workspace_apps::channel_apps::strip_consent_required_error(&e)
+        {
+            (
+                StatusCode::FORBIDDEN,
+                serde_json::json!({
+                    "error": "consent_required",
+                    "message": message,
+                })
+                .to_string(),
+            )
+        } else {
+            (StatusCode::INTERNAL_SERVER_ERROR, e)
+        }
+    })?;
     commands::plugins::invalidate_plugin_snapshot();
     Ok(Json(result))
 }

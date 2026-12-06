@@ -57,9 +57,15 @@ describe("storeChannelAppsModel", () => {
     expect(filterAvailableChannelApps(apps, "all", "not installed").length).toBe(2);
   });
 
-  test("requires consent review for backend apps and allows one-click for static apps", () => {
+  test("requires consent review for backend or sensitive-permission apps and allows one-click for static apps", () => {
     expect(channelAppRequiresConsentReview(STATIC_APP)).toBe(false);
     expect(channelAppRequiresConsentReview(BACKEND_APP)).toBe(true);
+    expect(
+      channelAppRequiresConsentReview({
+        ...STATIC_APP,
+        sensitive_permissions: ["secrets", "subprocess(ffmpeg)"],
+      }),
+    ).toBe(true);
   });
 
   test("formats calm notices for offline, stale, and missing cache states", () => {
