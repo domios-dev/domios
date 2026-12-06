@@ -737,7 +737,7 @@ fn refused_queue_append_preserves_the_deliverable_original() {
             let manifest = PluginManifest::from_json_str(
                 &serde_json::json!({
                     "id":"boundary-fixture", "version":"1.0.0", "displayName":"Boundary Fixture",
-                    "spawn":{"readinessStrategy":{"kind":"fixed_delay","durationMs":0},"paste":{"untrustedAboveLines":0,"typedFollowUp":"opaque-typed-tail"}}
+                    "spawn":{"readinessStrategy":{"kind":"fixed_delay","durationMs":0},"taskDelivery":"pty_input","verifySubmit":{"kind":"none"},"paste":{"untrustedAboveLines":0,"typedFollowUp":"opaque-typed-tail"}}
                 })
                 .to_string(),
             )
