@@ -810,7 +810,15 @@ fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript
                 .with_provider(&provider, |adapter| adapter.agent_runtime())
                 .flatten()?;
             match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(rows) => rows?,
+                Ok(Some(rows)) => rows,
+                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return None,
+                    Err(error) => {
+                        log::warn!("[chat-attach] tab={tab} fallback transcript unreadable: {error}");
+                        return None;
+                    }
+                },
                 Err(error) => {
                     log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
                     return None;

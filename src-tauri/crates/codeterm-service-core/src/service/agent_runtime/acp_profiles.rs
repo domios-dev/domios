@@ -74,6 +74,7 @@ fn inherit(profile: &mut RuntimeLaunchProfile, base: RuntimeLaunchProfile) {
     profile.limits_source = base.limits_source;
     profile.full_access_mode = base.full_access_mode;
     profile.ask_scope = base.ask_scope;
+    profile.store_environment = base.store_environment;
 }
 
 fn client_capabilities(

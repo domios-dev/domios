@@ -1,4 +1,11 @@
 import { describeError, isPendingRuntimeDeadline } from "./describeError";
+export interface RuntimeStoreMismatch {
+  variable: string;
+  expected: string;
+  actual: string;
+  reason: string;
+}
+
 export interface AgentRuntimeState {
   /** Set while Domios restarts this dead runtime by itself. */
   autoRestart?: { attempt: number; limit: number };
@@ -38,6 +45,7 @@ export interface AgentRuntimeState {
   epoch: number;
   reason?: string | null;
   failureCode?: import("@codeterm/plugin-sdk").RuntimeFailureCode;
+  storeMismatch?: RuntimeStoreMismatch | null;
   unavailableModels?: string[];
   active_turn_started_at_ms?: number | null;
   last_turn_duration_ms?: number | null;
@@ -64,6 +72,11 @@ export type RuntimeHistoryState = "loading" | "complete" | "failed";
 /** The harness can no longer load this tab's conversation, so only a new one can continue; one notice owns it. */
 export function runtimeSessionUnavailable(state: AgentRuntimeState | null | undefined): boolean {
   return state?.state === "degraded" && (state.failureCode === "session_load_refused" || state.failureCode === "thread_not_found");
+}
+
+/** The session's recorded store path is missing or unreachable; history stays read-only and Retry resumes once restored. */
+export function runtimeStoreUnavailable(state: AgentRuntimeState | null | undefined): boolean {
+  return state?.state === "degraded" && state.failureCode === "session_store_unavailable";
 }
 
 export function runtimeResponseDeadlinePending(
@@ -142,7 +155,7 @@ export function runtimeRetryFailed(current: AgentRuntimeState | null, reason: st
 }
 
 export function runtimeStatusPresentation(state: AgentRuntimeState | null, startupOwned = false) {
-  if (runtimeSessionUnavailable(state)) return null;
+  if (runtimeSessionUnavailable(state) || runtimeStoreUnavailable(state)) return null;
   if (state?.state === "loginPending") return { severity: "action_needed" as const,
     label: "Sign-in required", reason: "Sign in to continue.", details: null, canRetry: true };
   if (runtimeResponseDeadlinePending(state)) {

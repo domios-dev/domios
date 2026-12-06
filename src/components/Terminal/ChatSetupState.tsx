@@ -9,14 +9,14 @@ import type { LockedView } from "../billing/freeLimitModel";
 import { LockedOverlay } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
 import { useTabRecovery } from "./useTabRecovery";
-import { describeError, describeRuntimeConnectionError, isMissingRuntimeConversation, MISSING_CONVERSATION_TITLE } from "../../lib/describeError";
+import { describeError, describeRuntimeConnectionError, isMissingRuntimeConversation, isSessionStoreUnavailable, MISSING_CONVERSATION_TITLE } from "../../lib/describeError";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { freshSessionAction, restartRecovery } from "./recovery/restartRecovery";
 import { FolderRecoveryNotice } from "./TabFailureNotice";
 import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
 import { paneStateModel } from "../shared/paneStateModel";
-import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
+import { runtimeSessionUnavailable, runtimeStoreUnavailable } from "../../lib/agentRuntimeState";
 import { tabFailure, tabLaunched } from "../../lib/tabFailure";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
@@ -171,6 +171,25 @@ export function ChatSetupState({
       title="Review this concierge's access to continue" detail="Domios can't confirm what it's allowed to do."
       details={accessReason ?? tab.agent_runtime_state?.reason}
       primary={{ label: "Review access", ariaLabel: "Review concierge access", run: () => openNeighborPage(friendship, "permissions") }} />;
+  }
+  const storeUnavailable = runtimeStoreUnavailable(tab?.agent_runtime_state)
+    || (view.kind === "attach_failed" && isSessionStoreUnavailable(view.reason));
+  if (!legacyChat && storeUnavailable) {
+    const mismatch = tab?.agent_runtime_state?.storeMismatch;
+    const rawDetail = (view.kind === "attach_failed" ? view.reason : tab?.agent_runtime_state?.reason) ?? "";
+    const detail = mismatch
+      ? `History is read-only. Expected ${mismatch.variable} store at ${mismatch.expected}, while the current environment points to ${mismatch.actual}. Restore that store, then retry to resume.`
+      : "History is read-only. Restore the session's recorded store, then retry to resume.";
+    return <RecoveryNotice cause="runtime" severity="yellow" rank={4} testId="chat-store-unavailable" busy={recovery.restarting}
+      title="Recorded session store is unavailable"
+      detail={detail}
+      details={[recovery.error, rawDetail].filter(Boolean).join("\n\n")}
+      primary={isReadOnlyTab(tab) ? undefined : {
+        label: "Retry",
+        ariaLabel: "Retry resuming session from recorded store",
+        loading: recovery.restarting,
+        run: () => { if (onRetry && view.kind === "attach_failed") onRetry(); else void recovery.restart(); },
+      }} />;
   }
   const startUnbound = tab?.agent_runtime_state?.state === "degraded"
     && tab.agent_runtime_state.failureCode === "runtime_start_unbound";

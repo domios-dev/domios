@@ -41,6 +41,8 @@ pub struct RuntimeLaunchProfile {
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub store_environment: Vec<RuntimeStoreEnvironmentEntry>,
     /// The agent process starts in a host-owned directory under the profile's data;
     /// its sessions still open in the tab's working directory.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -241,6 +243,8 @@ pub struct AgentRuntimeCapability {
     pub command: AgentRuntimeCommand,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inherited_environment_exclusions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub store_environment: Vec<RuntimeStoreEnvironmentEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub login: Option<RuntimeLoginCapability>,
@@ -356,6 +360,55 @@ pub struct RuntimeClientBridges {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeInterruptCapability {
     pub before_first_turn: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeStorePathKind {
+    Directory,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeStoreEnvironmentEntry {
+    pub variable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subdir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<RuntimeStorePathKind>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub required: bool,
+}
+
+impl AgentRuntimeCapability {
+    pub fn effective_store_environment(
+        &self,
+        profile: Option<&str>,
+    ) -> Vec<RuntimeStoreEnvironmentEntry> {
+        let mut entries = self.store_environment.clone();
+        if let Some(profile_entries) = profile
+            .and_then(|name| self.launch_profiles.as_ref()?.get(name))
+            .map(|entry| &entry.store_environment)
+        {
+            for item in profile_entries {
+                if let Some(existing) = entries
+                    .iter_mut()
+                    .find(|existing| existing.variable.eq_ignore_ascii_case(&item.variable))
+                {
+                    *existing = item.clone();
+                } else {
+                    entries.push(item.clone());
+                }
+            }
+        }
+        entries
+    }
 }
 
 fn is_false(value: &bool) -> bool {

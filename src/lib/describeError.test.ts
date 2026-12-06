@@ -18,6 +18,8 @@ test("reorder failures retain their reason through transport and notification se
 
 const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   {input:"ConversationMissing: opaque diagnostic",title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
+  {input:"Session store unavailable (XDG_DATA_HOME): expected '/tmp/store-a/opencode', current environment points to '/tmp/store-b/opencode' (recorded store directory is missing)",title:"The recorded session store is unavailable",actions:["retry"]},
+  {input:{code:"session_store_unavailable",raw:"opaque"},title:"The recorded session store is unavailable",actions:["retry"]},
   {input:"/api/tabs/opaque/chat-raw/start → HTTP 409: ConversationMissing: opaque diagnostic",title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
   {input:{kind:"conversationMissing",detail:"opaque diagnostic"},title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
   { input: { code: "constructor", raw: "opaque" }, title: "Something went wrong while opening this file", actions: ["retry"] },

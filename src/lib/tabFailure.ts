@@ -2,7 +2,7 @@ import type { AgentRuntimeState } from "./agentRuntimeState";
 import type { ErrorDescription } from "./describeError";
 import type { BootStage, Tab, TabStatus } from "./types";
 
-export type TabFailureKind = "ended" | "launch_failed" | "session_unavailable" | "runtime_needs_recovery" | "runtime_stopped" | "agent_error";
+export type TabFailureKind = "ended" | "launch_failed" | "session_unavailable" | "store_unavailable" | "runtime_needs_recovery" | "runtime_stopped" | "agent_error";
 export type TabRecovery = "restart" | "start_new_session" | null;
 
 export interface TabFailure {
@@ -39,6 +39,7 @@ const ENDED: TabFailure = { kind: "ended", label: "Ended", recovery: null };
 const LAUNCH_FAILED: TabFailure = { kind: "launch_failed", label: "Launch failed", recovery: "restart" };
 const START_UNBOUND: TabFailure = { ...LAUNCH_FAILED, recovery: "start_new_session" };
 const SESSION_UNAVAILABLE: TabFailure = { kind: "session_unavailable", label: "Session unavailable", recovery: "start_new_session" };
+const STORE_UNAVAILABLE: TabFailure = { kind: "store_unavailable", label: "Session store unavailable", recovery: "restart" };
 const RUNTIME_NEEDS_RECOVERY: TabFailure = { kind: "runtime_needs_recovery", label: "Runtime needs recovery", recovery: "restart" };
 const RUNTIME_STOPPED: TabFailure = { kind: "runtime_stopped", label: "Runtime stopped", recovery: "restart" };
 const LEGACY_CHAT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", recovery: null };
@@ -49,6 +50,7 @@ const AGENT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", rec
 export function tabFailure({ status, bootStage, runtime, launched, chatBacked, runtimeDeclared }: TabFailureFacts): TabFailure {
   if (status === "Dead") return ENDED;
   if (chatBacked && (runtimeDeclared === false || (runtimeDeclared === undefined && !runtime))) return launched ? LEGACY_CHAT_ERROR : LEGACY_CHAT_LAUNCH;
+  if (runtime?.state === "degraded" && runtime.failureCode === "session_store_unavailable") return STORE_UNAVAILABLE;
   if (runtime?.state === "degraded" && (runtime.failureCode === "session_load_refused" || runtime.failureCode === "thread_not_found")) return SESSION_UNAVAILABLE;
   if (runtime?.state === "degraded" && runtime.failureCode === "runtime_start_unbound") return START_UNBOUND;
   if (!launched) return chatBacked ? START_UNBOUND : LAUNCH_FAILED;

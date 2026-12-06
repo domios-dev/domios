@@ -290,6 +290,7 @@ pub enum RuntimeFailureCode {
     ThreadNotFound,
     SessionLoadRefused,
     RuntimeStartUnbound,
+    SessionStoreUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

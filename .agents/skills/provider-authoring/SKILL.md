@@ -848,6 +848,8 @@ manifest validator and the SDK `validLimitsSource` agree on
 
 `agentRuntime.usage: true` declares live usage publication and earns the shared Usage Tracking setting. Runtime auth events declare `billingMode`; account rate windows reach the subscription meter and exact-thread token events reach the session chip. `TokenUsage.cost_micros` is optional reported USD cost, never an estimate. These pure data extensions grant no host filesystem, environment, network or subprocess access.
 
+`agentRuntime.storeEnvironment` (and per-profile `launchProfiles.<id>.storeEnvironment`) declares the non-secret environment variables and default home-relative paths (`variable`, optional `defaultPath`, `subdir`, `kind: "directory" | "file"`, `required`) that determine where the runtime persists session and config state. Domios records the effective store binding at launch, refreshes path existence on session bind, and reapplies exact overrides/unset removals on restore regardless of ambient daemon environment changes. If a recorded store path is unavailable on restore, the host refuses with `session_store_unavailable` naming expected vs actual store rather than launching against a different store. Multi-account `InvocationContext` environment entries keep precedence over store bindings.
+
 `agentRuntime.resetCreditsMinVersion` declares account rate-limit reset support
 and the minimum installed provider CLI version. The host hides reset data and
 refuses redemption below that version or when the version is unknown. Runtime

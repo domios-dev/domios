@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { runtimeStatusPresentation, type AgentRuntimeState } from "../../lib/agentRuntimeState";
-import { describeRuntimeConnectionError, isMissingRuntimeConversation } from "../../lib/describeError";
+import { describeRuntimeConnectionError, isMissingRuntimeConversation, isSessionStoreUnavailable } from "../../lib/describeError";
 import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
 import { runtimeSignInRequired } from "./RuntimeLoginActions";
@@ -31,7 +31,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
   if (notInstalled) {
     return <ProviderNotInstalledNotice key={tabId} tabId={tabId} info={notInstalled} rawReason={view.details ?? view.reason} inline onRetry={retry} />;
   }
-  const missing = Boolean(tabId && isMissingRuntimeConversation(view.details));
+  const missing = Boolean(tabId && isMissingRuntimeConversation(view.details) && !isSessionStoreUnavailable(view.details));
   const sentence = missing ? "This conversation is no longer available"
     : view.label === "Agent runtime unavailable" ? describeRuntimeConnectionError(view.details).title : view.reason;
 

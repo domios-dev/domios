@@ -29,7 +29,7 @@ export function ChatTabRecovery({ tabId, tab, activity, restartable, composerErr
   const refusedModel = lastMessage?.systemSubtype === "model_unavailable" ? lastMessage : null;
   const model = (refusedModel?.toolInput as { model?: unknown } | undefined)?.model;
   return <>
-    {restartable && activity.failure?.recovery === "restart" && <StripFailureRecovery tabId={tabId} label={activity.failure.label} />}
+    {restartable && activity.failure?.recovery === "restart" && activity.failure.kind !== "store_unavailable" && <StripFailureRecovery tabId={tabId} label={activity.failure.label} />}
     <LostTurnRecovery tab={tab} messages={messages} working={activity.kind === "working"} providerName={providerName} onResend={onResend} />
     {canRepair && <BindingRepair tabId={tabId} sessionId={bindingSessionId} />}
     {refusedModel && <ModelUnavailableCard tab={tab ?? undefined} model={typeof model === "string" ? model : undefined} detail={refusedModel.content} />}

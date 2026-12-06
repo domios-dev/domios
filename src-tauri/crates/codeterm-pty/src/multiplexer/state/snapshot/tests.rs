@@ -1087,8 +1087,6 @@ fn restorable_launch_parameters_round_trip_in_snapshot() {
     let (mut state, tab_id) = MultiplexerState::new();
     let launch = crate::multiplexer::types::RestorableLaunchParameters {
         account_id: Some("account-snapshot".into()),
-        account_namespace: None,
-        account_notices: Vec::new(),
         execution_mode: Some("fixture-cloud".into()),
         execution_sandbox: Some(codeterm_types::plan::ExecutionSandboxPolicy {
             intent: codeterm_types::plan::ExecutionIntent::ReadOnly,
@@ -1099,10 +1097,6 @@ fn restorable_launch_parameters_round_trip_in_snapshot() {
             environment: Default::default(),
         }),
         failed_provider: Some("failed-provider-fixture".into()),
-        exited_chat_binding: None,
-        context_files: None,
-        context_skills: None,
-        worker_restart: None,
         captured: true,
         requested_model: Some("gpt-6-luna".into()),
         model: Some("gpt-6-luna".into()),
@@ -1111,12 +1105,18 @@ fn restorable_launch_parameters_round_trip_in_snapshot() {
         args: Some(vec!["--opaque-option".into(), "opaque-value".into()]),
         agent_name: Some("agent-label".into()),
         identity_instructions: Some("opaque-instruction-fragment".into()),
-        runtime_prompt_source: None,
         permission_bypass_requested: true,
-        runtime_launch_options: None,
         host_approval_choice: Some(crate::multiplexer::types::HostApprovalChoice::Ask),
         selected_session_mode: Some("opaque-session-mode".into()),
         structured_runtime_mode: Some("auto".into()),
+        session_store: Some(crate::multiplexer::types::SessionStoreBinding {
+            provider: "fixture".into(), profile: None,
+            entries: vec![crate::multiplexer::types::SessionStoreEntry {
+                variable: "XDG_DATA_HOME".into(), value: Some("/tmp/store-a".into()),
+                resolved_path: Some("/tmp/store-a/fixture".into()), existed_at_bind: true, required: true, is_file: false,
+            }],
+        }),
+        ..Default::default()
     };
     state.get_tab_mut(&tab_id).unwrap().restorable_launch = launch.clone();
 
@@ -1126,14 +1126,8 @@ fn restorable_launch_parameters_round_trip_in_snapshot() {
     let tab = restored.tabs.get(&tab_id).expect("Tab restored");
 
     assert_eq!(tab.restorable_launch, launch);
-    assert_eq!(
-        tab.reasoning_effort_identity.requested.as_deref(),
-        Some("xhigh")
-    );
-    assert_eq!(
-        tab.reasoning_effort_identity.resolved.as_deref(),
-        Some("xhigh")
-    );
+    assert_eq!(tab.reasoning_effort_identity.requested.as_deref(), Some("xhigh"));
+    assert_eq!(tab.reasoning_effort_identity.resolved.as_deref(), Some("xhigh"));
     assert_eq!(tab.reasoning_effort_identity.actual, None);
 }
 

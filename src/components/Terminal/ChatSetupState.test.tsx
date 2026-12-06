@@ -315,6 +315,45 @@ async function main() {
     assert(!host.querySelector('[data-testid="chat-setup-state"]'), "a reported failure never keeps the loader");
   });
 
+  await test("session_store_unavailable names expected vs actual store and offers Retry, never Start new session", async () => {
+    const requests: Array<{ command: string; args: unknown }> = [];
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+      requests.push({ command, args });
+      return undefined as T;
+    });
+    try {
+      const p = {
+        ...tab("agent_ready"),
+        agent_session_id: "ses-store-1",
+        agent_runtime_state: {
+          state: "degraded" as const,
+          epoch: 1,
+          failureCode: "session_store_unavailable" as const,
+          reason: "Session store unavailable (XDG_DATA_HOME): expected '/store-a/opencode', current environment points to '/store-b/opencode' (missing)",
+          storeMismatch: {
+            variable: "XDG_DATA_HOME",
+            expected: "/store-a/opencode",
+            actual: "/store-b/opencode",
+            reason: "recorded store directory is missing",
+          },
+        },
+      };
+      const host = await render(<ChatSetupState tab={p} view={{ kind: "none" }} providerName="OpenCode" />);
+      const banner = host.querySelector('[data-testid="chat-store-unavailable"]');
+      assert(banner, "renders typed store-unavailable banner");
+      assert(banner.textContent?.includes("/store-a/opencode"), "names expected store");
+      assert(banner.textContent?.includes("/store-b/opencode"), "names actual store");
+      assert(!host.querySelector('button[aria-label="Start new session"]'), "never offers destructive Start new session");
+      const retry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry resuming session from recorded store"]');
+      assert(retry, "offers Retry as primary recovery action");
+      await act(async () => { retry.click(); });
+      assert(
+        JSON.stringify(requests) === JSON.stringify([{ command: "restart_agent_tab", args: { tabId: p.id } }]),
+        "Retry restarts non-destructively against the recorded store",
+      );
+    } finally { __setInvokeForTest(null); }
+  });
+
   console.log(failures === 0 ? "ChatSetupState tests: all passed" : `ChatSetupState tests: ${failures} failed`);
   if (failures > 0) process.exit(1);
 }

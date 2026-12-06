@@ -377,3 +377,46 @@ fn launch_profile_client_capabilities_are_typed_and_strict() {
         assert!(PluginManifest::from_json_str(&invalid_raw.to_string()).is_err());
     }
 }
+
+#[test]
+fn store_environment_validates_variables_paths_and_profile_overrides() {
+    let mut raw = manifest();
+    raw["capabilities"]["agentRuntime"]["storeEnvironment"] = json!([
+        {"variable":"XDG_DATA_HOME","defaultPath":"~/.local/share","subdir":"fixture","kind":"directory","required":true},
+        {"variable":"FIXTURE_DB","kind":"file"}
+    ]);
+    raw["capabilities"]["agentRuntime"]["launchProfiles"] = json!({"selected":{
+        "binary":"runtime-engine","args":[],
+        "storeEnvironment":[
+            {"variable":"XDG_DATA_HOME","defaultPath":"~/.local/alt","subdir":"profile","kind":"directory"}
+        ]
+    }});
+    let parsed = PluginManifest::from_json_str(&raw.to_string()).unwrap();
+    assert_eq!(parsed.validate_agent_runtime(), Ok(()));
+    let runtime = parsed.capabilities.agent_runtime.unwrap();
+    let effective = runtime.effective_store_environment(Some("selected"));
+    assert_eq!(effective.len(), 2);
+    assert_eq!(effective[0].default_path.as_deref(), Some("~/.local/alt"));
+    assert_eq!(effective[1].variable, "FIXTURE_DB");
+
+    for invalid in [
+        json!([{"variable":"CODETERM_DATA"}]),
+        json!([{"variable":"PROVIDER_API_KEY"}]),
+        json!([{"variable":"AUTH_TOKEN"}]),
+        json!([{"variable":"1INVALID"}]),
+        json!([{"variable":"XDG_DATA_HOME"},{"variable":"xdg_data_home"}]),
+        json!([{"variable":"XDG_DATA_HOME","defaultPath":"/etc/data"}]),
+        json!([{"variable":"XDG_DATA_HOME","defaultPath":"~/../escape"}]),
+        json!([{"variable":"XDG_DATA_HOME","subdir":"../escape"}]),
+        json!([{"variable":"XDG_DATA_HOME","subdir":"/abs"}]),
+    ] {
+        let mut bad = manifest();
+        bad["capabilities"]["agentRuntime"]["storeEnvironment"] = invalid.clone();
+        let parsed: PluginManifest = serde_json::from_value(bad).unwrap();
+        assert_eq!(
+            parsed.validate_agent_runtime(),
+            Err(RuntimeManifestError::InvalidStoreEnvironment),
+            "{invalid}"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 {
   "id": "opencode",
-  "version": "1.14.45",
+  "version": "1.14.46",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "capabilities": {
@@ -93,6 +93,45 @@
           "--port={httpPort}"
         ]
       },
+      "storeEnvironment": [
+        {
+          "variable": "OPENCODE_DB",
+          "kind": "file"
+        },
+        {
+          "variable": "XDG_DATA_HOME",
+          "defaultPath": "~/.local/share",
+          "subdir": "opencode",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "XDG_CONFIG_HOME",
+          "defaultPath": "~/.config",
+          "subdir": "opencode",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG_DIR",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG",
+          "kind": "file"
+        },
+        {
+          "variable": "XDG_STATE_HOME",
+          "defaultPath": "~/.local/state",
+          "subdir": "opencode",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_CACHE_HOME",
+          "defaultPath": "~/.cache",
+          "subdir": "opencode",
+          "kind": "directory"
+        }
+      ],
       "httpSse": {
         "readinessPrefix": "opencode server listening on ",
         "passwordEnv": "OPENCODE_SERVER_PASSWORD",

@@ -1,6 +1,6 @@
 {
   "id": "acp",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "ACP",
@@ -23,6 +23,52 @@
         "binary": "acp-agent",
         "args": []
       },
+      "storeEnvironment": [
+        {
+          "variable": "XDG_DATA_HOME",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_CONFIG_HOME",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_STATE_HOME",
+          "kind": "directory"
+        },
+        {
+          "variable": "CLAUDE_CONFIG_DIR",
+          "kind": "directory"
+        },
+        {
+          "variable": "CODEX_HOME",
+          "kind": "directory"
+        },
+        {
+          "variable": "CODEX_SQLITE_HOME",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_DB",
+          "kind": "file"
+        },
+        {
+          "variable": "OPENCODE_CONFIG_DIR",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG",
+          "kind": "file"
+        },
+        {
+          "variable": "GEMINI_CLI_HOME",
+          "kind": "directory"
+        },
+        {
+          "variable": "COPILOT_HOME",
+          "kind": "directory"
+        }
+      ],
       "launchProfiles": {
         "antigravity": {
           "binary": "agy",

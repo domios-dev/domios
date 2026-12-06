@@ -35,7 +35,7 @@ export function restorePanelOwnsBody(tab: Partial<Tab>, wake: Partial<WakeReques
 /** A launched session's failure that belongs in the Session status row, so it never takes the body from the transcript. */
 export function dockedTabFailure(tab: Partial<Tab> | null | undefined, wake?: Partial<WakeRequestView>): TabFailure | null {
   const failure = tabActivity(tab).failure;
-  if (failure?.recovery !== "restart" || !tabLaunched(tab)) return null;
+  if (failure?.kind === "store_unavailable" || failure?.recovery !== "restart" || !tabLaunched(tab)) return null;
   return restoreStageView(tab ?? {}, wake).phase === "failed" ? failure : null;
 }
 
