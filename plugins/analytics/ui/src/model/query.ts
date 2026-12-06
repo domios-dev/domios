@@ -14,7 +14,7 @@ export type FilterGroupId = keyof FilterState;
 export const NO_FILTERS: FilterState = { providers: [], models: [], workspaces: [], teams: [], plans: [] };
 
 export const GROUP_BY_OPTIONS: Array<{ value: AnalyticsGroupBy; label: string }> = [
-  { value: "provider_model", label: "Provider" },
+  { value: "provider_model", label: "Harness" },
   { value: "workspace", label: "Workspace" },
   { value: "team", label: "Team" },
   { value: "plan", label: "Plan" },

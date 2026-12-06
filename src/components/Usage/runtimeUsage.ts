@@ -63,9 +63,13 @@ export function runtimeLimitsSnapshot(snapshot:UsageLatestView, reading:RuntimeU
 export function runtimeTokenLabel(reading:RuntimeUsageProjection): string {
   const tokens = reading.token_usage?.value;
   if (!tokens) return "—";
+  // The harness reports no context window here, so there is no fill to show as a percentage: the chip says the
+  // session's size compactly (95.7K tokens) and its cost only when there is one.
   const total = tokens.input_tokens + tokens.output_tokens;
-  const cost = tokens.cost_micros == null ? "" : ` · $${(tokens.cost_micros / 1e6).toFixed(2)}`;
-  return `${total.toLocaleString("en-US")} tokens${cost}`;
+  const dollars = (tokens.cost_micros ?? 0) / 1e6;
+  const cost = dollars >= 0.005 ? ` · $${dollars.toFixed(2)}` : "";
+  const size = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(total);
+  return `${size} tokens${cost}`;
 }
 
 export function runtimeTokenBreakdown(reading:RuntimeUsageProjection): string {

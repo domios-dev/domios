@@ -142,8 +142,8 @@ describe("the usage bubble for a harness without quota", () => {
       }],
     } as UsageSnapshot);
     const bubble = host.querySelector<HTMLButtonElement>(".ct-usage-bubble")!;
-    expect(bubble.textContent).toBe("25,401 tokens · $0.00");
-    expect(bubble.getAttribute("aria-label")).toBe("usage 25,401 tokens · $0.00");
+    expect(bubble.textContent).toBe("25.4K tokens");
+    expect(bubble.getAttribute("aria-label")).toBe("usage 25.4K tokens");
     await act(async () => bubble.click());
     const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]');
     expect(dialog).not.toBeNull();
@@ -193,8 +193,8 @@ describe("the usage bubble for a harness without quota", () => {
     </MuxStateStoreContext.Provider>));
     await act(async () => { await Promise.resolve(); });
     const bubble = host.querySelector<HTMLButtonElement>(".ct-usage-bubble")!;
-    expect(bubble.textContent).toBe("1,500 tokens");
-    expect(bubble.getAttribute("aria-label")).toBe("usage 1,500 tokens");
+    expect(bubble.textContent).toBe("1.5K tokens");
+    expect(bubble.getAttribute("aria-label")).toBe("usage 1.5K tokens");
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     const breakdown = popover.querySelector('[aria-label="Token breakdown"]');

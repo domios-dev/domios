@@ -203,25 +203,8 @@
   color: var(--ct-fg);
   cursor: pointer;
 }
-/* While a turn runs, Stop carries a slow accent arc: the button itself says "working", so small panes need no words. */
+/* Stop is a plain, still button: the thinking indicator in the transcript already says the turn is running. */
 .ct-composer-stop { position: relative; }
-.ct-composer-stop::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  padding: 1.5px;
-  background: conic-gradient(from 0deg, transparent 0 62%, color-mix(in srgb, var(--ct-accent) 85%, transparent) 88%, transparent 100%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: ct-stop-orbit 1.4s linear infinite;
-  pointer-events: none;
-}
-@keyframes ct-stop-orbit { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) {
-  .ct-composer-stop::before { animation: none; background: color-mix(in srgb, var(--ct-accent) 45%, transparent); }
-}
 .ct-composer-stop:hover,
 .ct-composer-stop:focus-visible {
   color: var(--ct-err);
@@ -427,8 +410,13 @@
     order: 0; display: inline-flex; max-width: none;
   }
   .ct-chat-bottom-bar .ct-composer-toolbar__end { order: 0; }
-  /* Small panes give the words up: the dots and the orbiting Stop already say it is working. */
+  /* Small panes give the words up: the dots already say it is working. */
   .ct-chat-bottom-bar .ct-composer-toolbar-status .ct-agent-msg { display: none; }
+  /* A narrow pane keeps the essentials: attach, model, mic, send/stop. Schedule send stays one long-press (or right-click) on Send away,
+     which leaves room for the working dots beside Stop. */
+  .ct-chat-bottom-bar [data-testid="composer-schedule-button"] { display: none; }
+  .ct-chat-bottom-bar .ct-composer-toolbar__start { min-width: 0; flex: 1 1 auto; overflow: hidden; }
+  .ct-chat-bottom-bar .ct-composer-toolbar__end { flex: none; gap: 0.25rem; }
 }
 .ct-dictation-presence {
   display: inline-flex;
