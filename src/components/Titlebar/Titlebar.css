@@ -380,3 +380,21 @@
 .ct-plugin-tray__action--error:hover:not(:disabled) { background: color-mix(in srgb, var(--ct-err) 16%, transparent); color: var(--ct-err); }
 .ct-plugin-tray__action--active { border: 0; background: color-mix(in srgb, var(--ct-accent) 16%, transparent); color: var(--ct-accent); }
 .ct-plugin-tray__action--active:hover:not(:disabled) { border: 0; background: color-mix(in srgb, var(--ct-accent) 24%, transparent); }
+
+/* Tray item header: a slim nav bar, then the identity, all on one left edge (10px) with the facts and rows. */
+.ct-plugin-tray__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  padding: 4px 6px 0 6px;
+}
+.ct-plugin-tray__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 10px 8px;
+}
+.ct-plugin-tray__head-icon { flex: none; margin-top: 2px; color: var(--ct-muted-fg); }
+/* Facts and item rows share the same 10px edge; values stay right, labels left, in one rhythm. */
+.ct-plugin-tray__facts { padding-inline: 10px; }

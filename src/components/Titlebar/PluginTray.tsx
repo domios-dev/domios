@@ -639,8 +639,10 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
             aria-busy={openBusy || refreshing}
           >
             <div className="ct-menu-head">
-              <div className="flex items-start justify-between gap-2 px-2.5 pt-2 pb-1.5">
-                <div className="flex min-w-0 items-start gap-2">
+              {/* One header for every tray item: a navigation bar (back on the left, pin and refresh on the right), then
+                  the item's icon, name and subtitle on the same left edge as the facts and rows below. */}
+              <div className="ct-plugin-tray__nav">
+                <div className="flex items-center">
                   {panel.kind === "plugin" && panel.fromTray && hiddenCount > 0 && (
                     <button
                       type="button"
@@ -653,25 +655,6 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                       <ChevronLeft size={14} aria-hidden="true" />
                     </button>
                   )}
-                  <span className="mt-0.5 shrink-0 text-[var(--ct-muted-fg)]">
-                    <PluginTrayIcon entry={openEntry} size={14} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-semibold text-[var(--ct-fg)]">
-                        {entryTitle(openEntry)}
-                      </span>
-                      <ToneDot tone={openEntry.snapshot.tone} />
-                    </div>
-                    {openEntry.snapshot.subtitle && (
-                      <div
-                        title={openEntry.snapshot.subtitle}
-                        className="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 text-[var(--ct-muted-fg)]"
-                      >
-                        {openEntry.snapshot.subtitle}
-                      </div>
-                    )}
-                  </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <button
@@ -701,6 +684,20 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                   >
                     <RefreshCw size={12} aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />
                   </button>
+                </div>
+              </div>
+              <div className="ct-plugin-tray__head">
+                <span className="ct-plugin-tray__head-icon"><PluginTrayIcon entry={openEntry} size={14} /></span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-semibold text-[var(--ct-fg)]">{entryTitle(openEntry)}</span>
+                    <ToneDot tone={openEntry.snapshot.tone} />
+                  </div>
+                  {openEntry.snapshot.subtitle && (
+                    <div title={openEntry.snapshot.subtitle} className="mt-0.5 line-clamp-2 break-words text-[11.5px] leading-4 text-[var(--ct-muted-fg)]">
+                      {openEntry.snapshot.subtitle}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
