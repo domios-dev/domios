@@ -642,7 +642,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
               {/* One header for every tray item: a navigation bar (back on the left, pin and refresh on the right), then
                   the item's icon, name and subtitle on the same left edge as the facts and rows below. */}
               <div className="ct-plugin-tray__nav">
-                <div className="flex items-center">
+                <div className="ct-plugin-tray__nav-side flex items-center">
                   {panel.kind === "plugin" && panel.fromTray && hiddenCount > 0 && (
                     <button
                       type="button"
@@ -656,7 +656,12 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                     </button>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="ct-plugin-tray__title">
+                  <span className="ct-plugin-tray__head-icon"><PluginTrayIcon entry={openEntry} size={14} /></span>
+                  <span className="truncate text-[13px] font-semibold text-[var(--ct-fg)]">{entryTitle(openEntry)}</span>
+                  <ToneDot tone={openEntry.snapshot.tone} />
+                </div>
+                <div className="ct-plugin-tray__nav-side flex shrink-0 items-center justify-end gap-0.5">
                   <button
                     type="button"
                     data-testid={`plugin-tray-pin-${openEntry.pluginId}`}
@@ -686,20 +691,11 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                   </button>
                 </div>
               </div>
-              <div className="ct-plugin-tray__head">
-                <span className="ct-plugin-tray__head-icon"><PluginTrayIcon entry={openEntry} size={14} /></span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[13px] font-semibold text-[var(--ct-fg)]">{entryTitle(openEntry)}</span>
-                    <ToneDot tone={openEntry.snapshot.tone} />
-                  </div>
-                  {openEntry.snapshot.subtitle && (
-                    <div title={openEntry.snapshot.subtitle} className="mt-0.5 line-clamp-2 break-words text-[11.5px] leading-4 text-[var(--ct-muted-fg)]">
-                      {openEntry.snapshot.subtitle}
-                    </div>
-                  )}
+              {openEntry.snapshot.subtitle && (
+                <div title={openEntry.snapshot.subtitle} className="ct-plugin-tray__subtitle line-clamp-2 break-words text-[11.5px] leading-4 text-[var(--ct-muted-fg)]">
+                  {openEntry.snapshot.subtitle}
                 </div>
-              </div>
+              )}
             </div>
 
             {openMetrics.length > 0 && (

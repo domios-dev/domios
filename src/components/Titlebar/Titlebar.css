@@ -398,3 +398,9 @@
 .ct-plugin-tray__head-icon { flex: none; margin-top: 2px; color: var(--ct-muted-fg); }
 /* Facts and item rows share the same 10px edge; values stay right, labels left, in one rhythm. */
 .ct-plugin-tray__facts { padding-inline: 10px; }
+/* Centred title: back on the left, pin/refresh on the right (equal side widths), icon + name centred, the subtitle
+   centred under it, so nothing shifts when Back is absent. */
+.ct-plugin-tray__nav { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; padding: 6px 6px 2px; }
+.ct-plugin-tray__title { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
+.ct-plugin-tray__title .ct-plugin-tray__head-icon { margin-top: 0; }
+.ct-plugin-tray__subtitle { padding: 0 16px 10px; text-align: center; }
