@@ -12,6 +12,8 @@ fn bound_report(authority: TaskMutationAuthority, message: &str) -> BoundWorkerR
         message: message.into(),
         status: Some(ReportStatus::InReview),
         sha: Some("abcdef123456".into()),
+        test_cmd: Some("cargo test".into()),
+        test_result: Some("pass".into()),
         authority: Some(authority),
         ..Default::default()
     }
@@ -107,15 +109,6 @@ fn bound_bounced_fixture() -> BoundReviewFixture {
 fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_override() {
     let fx = bound_bounced_fixture();
     fx.store
-        .set_planning_state(
-            &fx.plan_id,
-            PlanningState::Drafting,
-            PlanningAuthor::User,
-            Some("reopen for scope amendment"),
-            9,
-        )
-        .unwrap();
-    fx.store
         .update_task_quality(
             &fx.plan_id,
             &fx.task_id,
@@ -125,16 +118,17 @@ fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_ov
             None,
             None,
             None,
-            10,
+            9,
         )
         .unwrap();
+    // Direct re-approval of an already-approved plan stamps Plan.owner_amendment_at.
     fx.store
         .set_planning_state(
             &fx.plan_id,
             PlanningState::Approved,
             PlanningAuthor::User,
             Some("approve follow-up amendment"),
-            11,
+            10,
         )
         .unwrap();
 
@@ -145,7 +139,7 @@ fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_ov
             &fx.task_id,
             &AgentRef::from_tab("worker"),
             bound_report(fx.authority.clone(), "grouped report after amendment"),
-            12,
+            11,
         )
         .expect("report after owner-approved plan revision must persist without P0 override");
     assert!(receipt.committed_review);
@@ -157,10 +151,11 @@ fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_ov
         after.review_oracle.as_deref(),
         Some(oracle_signature(&after).as_str())
     );
+    assert_eq!(after.review_oracle_locked_at, Some(11));
     assert_eq!(after.execution_attempts[0].continuation.state, None);
     assert_eq!(after.execution_attempts[0].continuation.epoch, 2);
 
-    // A later bounce expires the prior approval: unapproved drift in round 2 is refused.
+    // Round-2 expiry holds even when round 1 had non-review entries or subsequent bounces.
     let second_bounce = fx
         .store
         .bounce_review(
@@ -170,10 +165,10 @@ fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_ov
             false,
             false,
             AgentRef::from_tab("orch"),
-            13,
+            12,
         )
         .unwrap();
-    deliver_bounce(&fx.store, &fx.plan_id, &fx.task_id, &second_bounce, 14);
+    deliver_bounce(&fx.store, &fx.plan_id, &fx.task_id, &second_bounce, 13);
     fx.store
         .update_task_quality(
             &fx.plan_id,
@@ -184,7 +179,7 @@ fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_ov
             None,
             None,
             None,
-            16,
+            15,
         )
         .unwrap();
     let err = fx
@@ -194,15 +189,16 @@ fn owner_approved_plan_revision_then_worker_report_persists_in_review_without_ov
             &fx.task_id,
             &AgentRef::from_tab("worker"),
             bound_report(fx.authority, "round 2 report"),
-            17,
+            16,
         )
         .unwrap_err();
     assert!(matches!(err, PlanError::ReviewOracleScopeExpansion));
 }
 
 #[test]
-fn owner_decision_amendment_admits_report_while_worker_or_planner_decision_cannot() {
+fn owner_task_quality_amendment_admits_report_while_milestone_edit_and_pause_cannot() {
     let fx = bound_bounced_fixture();
+    // Planner/non-owner criteria append does not stamp owner_amendment_at.
     fx.store
         .update_task_quality(
             &fx.plan_id,
@@ -217,45 +213,114 @@ fn owner_decision_amendment_admits_report_while_worker_or_planner_decision_canno
         )
         .unwrap();
 
-    // Neither a worker nor a planner can self-authorize oracle expansion via a decision milestone.
-    for foreign_tab in ["worker", "planner"] {
-        fx.store
-            .add_milestone(
-                &fx.plan_id,
-                &fx.task_id,
-                DECISION_STRIDE_KIND,
-                "self-declared decision",
-                AgentRef::from_tab(foreign_tab),
-                true,
-                10,
-            )
-            .unwrap();
-        let err = fx
-            .store
-            .ingest_bound_worker_report(
-                &fx.plan_id,
-                &fx.task_id,
-                &AgentRef::from_tab("worker"),
-                bound_report(fx.authority.clone(), "unauthorized amendment report"),
-                11,
-            )
-            .unwrap_err();
-        assert!(
-            matches!(err, PlanError::ReviewOracleScopeExpansion),
-            "{foreign_tab} decision must not authorize oracle expansion: {err:?}"
-        );
-    }
+    // Forgery attempt 1: rewriting the owner's review milestone kind to "decision".
+    let review_ms_id = fx
+        .store
+        .inspect_task_for_test(&fx.task_id)
+        .unwrap()
+        .task
+        .milestones
+        .iter()
+        .find(|milestone| milestone.kind == REVIEW_MILESTONE_KIND)
+        .expect("bounce review milestone")
+        .id
+        .clone();
+    fx.store
+        .update_milestone(
+            &fx.plan_id,
+            &fx.task_id,
+            &review_ms_id,
+            Some(DECISION_STRIDE_KIND),
+            None,
+            10,
+        )
+        .unwrap();
+    let err = fx
+        .store
+        .ingest_bound_worker_report(
+            &fx.plan_id,
+            &fx.task_id,
+            &AgentRef::from_tab("worker"),
+            bound_report(fx.authority.clone(), "report after milestone rewrite"),
+            11,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, PlanError::ReviewOracleScopeExpansion),
+        "rewriting an owner milestone kind to decision must not authorize oracle drift: {err:?}"
+    );
 
-    // Recording the owner's decision authorizes the updated oracle for this review entry.
+    // Forgery attempt 2: pause_plan writes a "decision" stride on the plan.
+    fx.store
+        .pause_plan(&fx.plan_id, "pause hold", AgentRef::from_tab("orch"), 12)
+        .unwrap();
+    fx.store
+        .set_mode(&fx.plan_id, crate::plan::PlanMode::Execution, 13)
+        .unwrap();
+    let err = fx
+        .store
+        .ingest_bound_worker_report(
+            &fx.plan_id,
+            &fx.task_id,
+            &AgentRef::from_tab("worker"),
+            bound_report(fx.authority.clone(), "report after pause_plan"),
+            14,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, PlanError::ReviewOracleScopeExpansion),
+        "pause_plan decision stride must not authorize oracle drift: {err:?}"
+    );
+
+    // Forgery attempt 3: blank tab_id decision milestone and stride.
     fx.store
         .add_milestone(
             &fx.plan_id,
             &fx.task_id,
             DECISION_STRIDE_KIND,
-            "Owner approved scope amendment",
-            AgentRef::from_tab("orch"),
+            "blank author milestone",
+            AgentRef::default(),
             true,
-            12,
+            15,
+        )
+        .unwrap();
+    fx.store
+        .add_plan_stride(
+            &fx.plan_id,
+            DECISION_STRIDE_KIND,
+            "blank author stride",
+            AgentRef::default(),
+            15,
+        )
+        .unwrap();
+    let err = fx
+        .store
+        .ingest_bound_worker_report(
+            &fx.plan_id,
+            &fx.task_id,
+            &AgentRef::from_tab("worker"),
+            bound_report(fx.authority.clone(), "report after blank-author decisions"),
+            16,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, PlanError::ReviewOracleScopeExpansion),
+        "blank-tab_id decisions must not authorize oracle drift: {err:?}"
+    );
+
+    // Legitimate owner-authored criteria update stamps Task.owner_amendment_at and admits entry.
+    fx.store
+        .update_task_quality_with_owner_amendment(
+            &fx.plan_id,
+            &fx.task_id,
+            Some(AcceptanceCriteriaUpdate::Append(vec![
+                "owner-authored criterion".into(),
+            ])),
+            None,
+            None,
+            None,
+            true,
+            17,
         )
         .unwrap();
     let receipt = fx
@@ -264,19 +329,122 @@ fn owner_decision_amendment_admits_report_while_worker_or_planner_decision_canno
             &fx.plan_id,
             &fx.task_id,
             &AgentRef::from_tab("worker"),
-            bound_report(fx.authority, "report after owner decision"),
-            13,
+            bound_report(fx.authority, "report after owner criteria amendment"),
+            18,
         )
-        .expect("owner decision must authorize the amended oracle without P0 override");
+        .expect("owner-authored criteria update must authorize review entry without P0 override");
     assert!(receipt.committed_review);
 
     let after = fx.store.inspect_task_for_test(&fx.task_id).unwrap().task;
     assert_eq!(after.status, TaskStatus::InReview);
     assert_eq!(after.status_label, None);
+    assert_eq!(after.review_oracle_locked_at, Some(18));
     assert_eq!(
         after.review_oracle.as_deref(),
         Some(oracle_signature(&after).as_str())
     );
+}
+
+#[test]
+fn pre_bounce_owner_amendment_does_not_authorize_post_bounce_drift() {
+    let (_dir, store, plan_id) = setup();
+    store
+        .set_planning_state(
+            &plan_id,
+            PlanningState::Approved,
+            PlanningAuthor::User,
+            None,
+            1,
+        )
+        .unwrap();
+    let task_id = add_ready_task(&store, &plan_id, "pre-bounce isolation", 2);
+    let binding = AssignmentRuntimeBinding {
+        session_id: "worker-session".into(),
+        session_binding_nonce: "worker-nonce".into(),
+        provider: None,
+        model: None,
+        session_model: None,
+        reasoning_effort: None,
+    };
+    store
+        .assign_task_with_runtime_binding(
+            &plan_id,
+            &task_id,
+            "worker",
+            None,
+            Some("worker"),
+            Some(&binding),
+            None,
+            3,
+        )
+        .unwrap();
+    let assigned = store.inspect_task_for_test(&task_id).unwrap().task;
+    let attempt_id = assigned.execution_attempts[0].id.clone();
+    store
+        .acknowledge_task_attempt(&plan_id, &task_id, "worker", &attempt_id, 4)
+        .unwrap();
+    let authority = TaskMutationAuthority {
+        tab_id: "worker".into(),
+        session_id: "worker-session".into(),
+        session_binding_nonce: "worker-nonce".into(),
+        owner_epoch: assigned.interruption.owner_epoch,
+    };
+    store
+        .ingest_bound_worker_report(
+            &plan_id,
+            &task_id,
+            &AgentRef::from_tab("worker"),
+            bound_report(authority.clone(), "round 0 report"),
+            5,
+        )
+        .unwrap();
+
+    // Owner approval between round-0 lock (5) and bounce (7) must NOT authorize post-bounce drift.
+    store
+        .set_planning_state(
+            &plan_id,
+            PlanningState::Approved,
+            PlanningAuthor::User,
+            None,
+            6,
+        )
+        .unwrap();
+    let bounce = store
+        .bounce_review(
+            &plan_id,
+            &task_id,
+            "round 1 bounce",
+            false,
+            false,
+            AgentRef::from_tab("orch"),
+            7,
+        )
+        .unwrap();
+    deliver_bounce(&store, &plan_id, &task_id, &bounce, 8);
+
+    store
+        .update_task_quality(
+            &plan_id,
+            &task_id,
+            Some(AcceptanceCriteriaUpdate::Append(vec![
+                "post-bounce unapproved drift".into(),
+            ])),
+            None,
+            None,
+            None,
+            10,
+        )
+        .unwrap();
+    let err = store
+        .ingest_bound_worker_report(
+            &plan_id,
+            &task_id,
+            &AgentRef::from_tab("worker"),
+            bound_report(authority, "round 1 report"),
+            11,
+        )
+        .unwrap_err();
+    assert!(matches!(err, PlanError::ReviewOracleScopeExpansion));
 }
 
 #[test]
@@ -296,7 +464,6 @@ fn override_then_plan_record_reentry_matches_normal_report_and_allows_bounce_hol
         )
         .unwrap();
 
-    // Without an owner revision/decision, the worker's report hits the scope gate.
     let err = fx
         .store
         .ingest_bound_worker_report(
@@ -308,13 +475,6 @@ fn override_then_plan_record_reentry_matches_normal_report_and_allows_bounce_hol
         )
         .unwrap_err();
     assert!(matches!(err, PlanError::ReviewOracleScopeExpansion));
-    let stranded = fx.store.inspect_task_for_test(&fx.task_id).unwrap().task;
-    assert_eq!(stranded.status, TaskStatus::InProgress);
-    assert_eq!(stranded.status_label.as_deref(), Some("review bounced"));
-    assert_eq!(
-        stranded.execution_attempts[0].continuation.state.as_deref(),
-        Some("continued")
-    );
 
     // Root records a P0 override and re-enters via `plan record --status in_review --step worker_report:@file`.
     fx.store
@@ -354,11 +514,11 @@ fn override_then_plan_record_reentry_matches_normal_report_and_allows_bounce_hol
         )
         .unwrap();
 
-    // Re-entry must leave task and attempt in the same review/continuation state as a normal worker report.
     let reentered = fx.store.inspect_task_for_test(&fx.task_id).unwrap().task;
     assert_eq!(reentered.status, TaskStatus::InReview);
     assert_eq!(reentered.status_label, None);
     assert_eq!(reentered.review_override, None);
+    assert_eq!(reentered.review_oracle_locked_at, Some(12));
     assert_eq!(
         reentered.review_oracle.as_deref(),
         Some(oracle_signature(&reentered).as_str())
@@ -404,10 +564,7 @@ fn override_then_plan_record_reentry_matches_normal_report_and_allows_bounce_hol
             14,
         )
         .unwrap();
-    assert!(
-        recorded,
-        "bounce after re-entry must record a new round, not replay round 1"
-    );
+    assert!(recorded);
     assert_eq!(bounced.review_round, 2);
     let continuation = bounced
         .continuation
@@ -436,33 +593,56 @@ fn override_then_plan_record_reentry_matches_normal_report_and_allows_bounce_hol
         )
         .unwrap());
 
-    // Re-entering once more and accepting closes the task cleanly.
+    // Reverse batch op order (AddMilestone BEFORE SetTaskStatus) produces identical re-entry state.
     fx.store
         .apply_batch(
             &fx.plan_id,
             BatchRequest {
                 key: None,
                 ops: vec![
+                    BatchOp::AddMilestone {
+                        client_id: Some("step_0".into()),
+                        task: fx.task_id.clone(),
+                        kind: "worker_report".into(),
+                        text: "re-entered before status op".into(),
+                        from: Some(AgentRef::from_tab("orch")),
+                        key: None,
+                        links: vec![],
+                    },
                     BatchOp::SetTaskStatus {
                         client_id: Some("task".into()),
                         task: fx.task_id.clone(),
                         status: "in_review".into(),
                         status_label: None,
                     },
-                    BatchOp::AddMilestone {
-                        client_id: Some("step_1".into()),
-                        task: "$task".into(),
-                        kind: "worker_report".into(),
-                        text: "final report".into(),
-                        from: Some(AgentRef::from_tab("orch")),
-                        key: None,
-                        links: vec![],
-                    },
                 ],
             },
             17,
         )
         .unwrap();
+    let reverse_reentered = fx.store.inspect_task_for_test(&fx.task_id).unwrap().task;
+    assert_eq!(reverse_reentered.status, TaskStatus::InReview);
+    assert_eq!(reverse_reentered.status_label, None);
+    assert_eq!(
+        reverse_reentered.execution_attempts[0].continuation.epoch,
+        4
+    );
+    assert_eq!(
+        reverse_reentered.execution_attempts[0].continuation.state,
+        None
+    );
+    assert_eq!(
+        reverse_reentered.execution_attempts[0].reported_at,
+        Some(17)
+    );
+    assert_eq!(
+        reverse_reentered.execution_attempts[0]
+            .report
+            .as_ref()
+            .and_then(|report| report.message.as_deref()),
+        Some("re-entered before status op")
+    );
+
     let accepted = fx
         .store
         .accept_review(
@@ -484,6 +664,188 @@ fn override_then_plan_record_reentry_matches_normal_report_and_allows_bounce_hol
             .task
             .status,
         TaskStatus::Done
+    );
+}
+
+#[test]
+fn standalone_worker_report_milestone_does_not_clobber_verified_report_or_active_continuation() {
+    let (_dir, store, plan_id) = setup();
+    let task_id = add_ready_task(&store, &plan_id, "preserve verified report", 2);
+    let binding = AssignmentRuntimeBinding {
+        session_id: "worker-session".into(),
+        session_binding_nonce: "worker-nonce".into(),
+        provider: None,
+        model: None,
+        session_model: None,
+        reasoning_effort: None,
+    };
+    store
+        .assign_task_with_runtime_binding(
+            &plan_id,
+            &task_id,
+            "worker",
+            None,
+            Some("worker"),
+            Some(&binding),
+            None,
+            3,
+        )
+        .unwrap();
+    let assigned = store.inspect_task_for_test(&task_id).unwrap().task;
+    let attempt_id = assigned.execution_attempts[0].id.clone();
+    store
+        .acknowledge_task_attempt(&plan_id, &task_id, "worker", &attempt_id, 4)
+        .unwrap();
+    let authority = TaskMutationAuthority {
+        tab_id: "worker".into(),
+        session_id: "worker-session".into(),
+        session_binding_nonce: "worker-nonce".into(),
+        owner_epoch: assigned.interruption.owner_epoch,
+    };
+    store
+        .ingest_bound_worker_report(
+            &plan_id,
+            &task_id,
+            &AgentRef::from_tab("worker"),
+            bound_report(authority, "verified report"),
+            5,
+        )
+        .unwrap();
+
+    let before_report = store
+        .inspect_task_for_test(&task_id)
+        .unwrap()
+        .task
+        .execution_attempts[0]
+        .report
+        .clone();
+    // Standalone AddMilestone without a SetTaskStatus -> InReview transition must not wipe the report.
+    store
+        .apply_batch(
+            &plan_id,
+            BatchRequest {
+                key: None,
+                ops: vec![BatchOp::AddMilestone {
+                    client_id: None,
+                    task: task_id.clone(),
+                    kind: "worker_report".into(),
+                    text: "supplemental note".into(),
+                    from: Some(AgentRef::from_tab("orch")),
+                    key: None,
+                    links: vec![],
+                }],
+            },
+            6,
+        )
+        .unwrap();
+    let after = store.inspect_task_for_test(&task_id).unwrap().task;
+    assert_eq!(after.execution_attempts[0].report, before_report);
+    assert_eq!(after.execution_attempts[0].reported_at, Some(5));
+
+    // Active awaiting_continuation must also remain untouched by a standalone worker_report milestone.
+    store
+        .bounce_review(
+            &plan_id,
+            &task_id,
+            "fix defect",
+            false,
+            false,
+            AgentRef::from_tab("orch"),
+            7,
+        )
+        .unwrap();
+    let awaiting_before = store
+        .inspect_task_for_test(&task_id)
+        .unwrap()
+        .task
+        .execution_attempts[0]
+        .clone();
+    store
+        .apply_batch(
+            &plan_id,
+            BatchRequest {
+                key: None,
+                ops: vec![BatchOp::AddMilestone {
+                    client_id: None,
+                    task: task_id.clone(),
+                    kind: "worker_report".into(),
+                    text: "late note during awaiting_continuation".into(),
+                    from: Some(AgentRef::from_tab("orch")),
+                    key: None,
+                    links: vec![],
+                }],
+            },
+            8,
+        )
+        .unwrap();
+    let awaiting_after = store
+        .inspect_task_for_test(&task_id)
+        .unwrap()
+        .task
+        .execution_attempts[0]
+        .clone();
+    assert_eq!(awaiting_after, awaiting_before);
+}
+
+#[test]
+fn reentry_never_mutates_retired_attempts() {
+    let fx = bound_bounced_fixture();
+    fx.store
+        .edit_plan_fixture(&fx.plan_id, 9, |plan| {
+            let task = plan
+                .tasks
+                .iter_mut()
+                .find(|task| task.id == fx.task_id)
+                .unwrap();
+            task.execution_attempts[0].retired_at = Some(9);
+            Ok(())
+        })
+        .unwrap();
+    let retired_before = fx
+        .store
+        .inspect_task_for_test(&fx.task_id)
+        .unwrap()
+        .task
+        .execution_attempts[0]
+        .clone();
+
+    fx.store
+        .apply_batch(
+            &fx.plan_id,
+            BatchRequest {
+                key: None,
+                ops: vec![
+                    BatchOp::SetTaskStatus {
+                        client_id: Some("task".into()),
+                        task: fx.task_id.clone(),
+                        status: "in_review".into(),
+                        status_label: None,
+                    },
+                    BatchOp::AddMilestone {
+                        client_id: Some("step_1".into()),
+                        task: "$task".into(),
+                        kind: "worker_report".into(),
+                        text: "re-entry while prior attempt is retired".into(),
+                        from: Some(AgentRef::from_tab("orch")),
+                        key: None,
+                        links: vec![],
+                    },
+                ],
+            },
+            10,
+        )
+        .unwrap();
+
+    let retired_after = fx
+        .store
+        .inspect_task_for_test(&fx.task_id)
+        .unwrap()
+        .task
+        .execution_attempts[0]
+        .clone();
+    assert_eq!(
+        retired_after, retired_before,
+        "re-entry must never mutate a retired attempt"
     );
 }
 

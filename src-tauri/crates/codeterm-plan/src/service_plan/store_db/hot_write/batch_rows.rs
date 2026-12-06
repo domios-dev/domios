@@ -17,6 +17,9 @@ impl PlanDatabase {
         let mut result = BatchResult::default();
         let mut keys = keys.into_iter();
         let receipt = self.hot_transaction(plan_id, now_ms, |tx, receipt| {
+            let mut entered_review = BTreeSet::new();
+            let mut worker_reports: std::collections::HashMap<String, (String, AgentRef)> =
+                std::collections::HashMap::new();
             for op in request.ops {
                 match op {
                     BatchOp::SetTaskBody { task, body } => {
@@ -58,6 +61,7 @@ impl PlanDatabase {
                         if current != next { task.status_changed_at = now_ms; task.status = next; }
                         if entering {
                             review_rows::enter_review_in_tx(tx, plan_id, &mut task, &amendment, now_ms, receipt)?;
+                            entered_review.insert(id.clone());
                         } else if closing {
                             task_fields::change_review_credit(tx, plan_id, 1, receipt)?;
                         }
@@ -88,16 +92,9 @@ impl PlanDatabase {
                             task.updated_at = now_ms;
                             write_task(tx, plan_id, &task, receipt)?;
                             append_milestone(tx, plan_id, &id, &milestone, receipt)?;
-                            if milestone.kind == "worker_report" && task.status == TaskStatus::InReview {
-                                review_rows::record_reentry_worker_report_in_tx(
-                                    tx,
-                                    plan_id,
-                                    &task,
-                                    &milestone.text,
-                                    &milestone.from,
-                                    now_ms,
-                                    receipt,
-                                )?;
+                            if milestone.kind == "worker_report" {
+                                worker_reports
+                                    .insert(id.clone(), (milestone.text.clone(), milestone.from.clone()));
                             }
                             task_fields::queue_task_index(tx, plan_id, &task, false, false, receipt)?;
                             milestone_id
@@ -105,10 +102,26 @@ impl PlanDatabase {
                         if let Some(client_id) = client_id { result.ids.insert(client_id, milestone_id.clone()); }
                         push_once(&mut result.milestone_ids, milestone_id);
                     }
-                    op @ BatchOp::UpsertTask { .. } => tasks::upsert(tx, plan_id, op, &mut result, &mut keys, now_ms, receipt)?,
+                    op @ BatchOp::UpsertTask { .. } => tasks::upsert(tx, plan_id, op, &mut result, &mut keys, &mut entered_review, now_ms, receipt)?,
                     op @ (BatchOp::SetGoal { .. } | BatchOp::Link { .. } | BatchOp::IngestSections { .. } | BatchOp::AddElement { .. }) => plan::apply(tx, plan_id, op, &mut result, now_ms, receipt)?,
                     op @ BatchOp::AddHandoff { .. } => handoff::apply(tx, plan_id, op, &mut result, now_ms, receipt)?,
                     op @ (BatchOp::UpsertSpec { .. } | BatchOp::UpsertSpecSection { .. } | BatchOp::SetSpecSectionBody { .. } | BatchOp::LinkSpecSection { .. } | BatchOp::UnlinkSpecSection { .. } | BatchOp::CreatePlanFromSpec { .. }) => specs::apply(tx, plan_id, op, &mut result, now_ms, receipt)?,
+                }
+            }
+            for task_id in entered_review {
+                if let Some((text, from)) = worker_reports.get(&task_id) {
+                    let task = read_task(tx, plan_id, &task_id, receipt)?;
+                    if task.status == TaskStatus::InReview {
+                        review_rows::record_reentry_worker_report_in_tx(
+                            tx,
+                            plan_id,
+                            &task,
+                            text,
+                            from,
+                            now_ms,
+                            receipt,
+                        )?;
+                    }
                 }
             }
             Ok(())

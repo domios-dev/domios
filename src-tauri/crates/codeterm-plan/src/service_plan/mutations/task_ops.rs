@@ -434,6 +434,31 @@ impl PlanStore {
         correctness: Option<Option<&str>>,
         now_ms: u64,
     ) -> Result<Option<AcceptanceCriteriaCounts>, PlanError> {
+        self.update_task_quality_with_owner_amendment(
+            plan_id,
+            task_id,
+            acceptance_criteria,
+            test_plan,
+            qa_plan,
+            correctness,
+            false,
+            now_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_task_quality_with_owner_amendment(
+        &self,
+        plan_id: &str,
+        task_id: &str,
+        acceptance_criteria: Option<AcceptanceCriteriaUpdate>,
+        test_plan: Option<Option<&str>>,
+        qa_plan: Option<Option<&str>>,
+        correctness: Option<Option<&str>>,
+        owner_approved: bool,
+        now_ms: u64,
+    ) -> Result<Option<AcceptanceCriteriaCounts>, PlanError> {
+        let updates_oracle = acceptance_criteria.is_some() || test_plan.is_some();
         if let Some(update) = &acceptance_criteria {
             let values = match update {
                 AcceptanceCriteriaUpdate::Append(values)
@@ -488,6 +513,9 @@ impl PlanStore {
                 }
                 if let Some(vector) = correctness {
                     task.correctness = vector.map(str::to_string);
+                }
+                if owner_approved && updates_oracle {
+                    task.owner_amendment_at = Some(now_ms);
                 }
                 task.updated_at = now_ms;
                 crate::service_plan::text_bounds::validate_stored_task_text(task)?;

@@ -250,23 +250,29 @@ fn owner_approved_amendment_admits_oracle_change_and_stale_approval_still_refuse
     let dir = tempfile::tempdir().unwrap();
     let mut task = reviewed_task(dir.path());
     task.review_round = 1;
-    task.review_evidence = vec![bounce(false)];
+    task.review_oracle_locked_at = Some(8);
+    task.review_evidence = vec![bounce(false)]; // at: 10
     correct_the_oracle(&mut task);
 
-    // Approval recorded before the oracle was locked does not authorize post-lock drift.
-    let stale = ReviewAmendmentContext {
-        latest_owner_approval_at: Some(5),
-        prior_report_at: Some(8),
+    // Approval at or before max(review_oracle_locked_at=8, latest_bounce_at=10) does not authorize drift.
+    let pre_bounce = ReviewAmendmentContext {
+        plan_owner_amendment_at: Some(9),
     };
     assert!(matches!(
-        validate_enter_review_with_amendment(&task, &stale).unwrap_err(),
+        validate_enter_review_with_amendment(&task, &pre_bounce).unwrap_err(),
+        PlanError::ReviewOracleScopeExpansion
+    ));
+    let at_bounce = ReviewAmendmentContext {
+        plan_owner_amendment_at: Some(10),
+    };
+    assert!(matches!(
+        validate_enter_review_with_amendment(&task, &at_bounce).unwrap_err(),
         PlanError::ReviewOracleScopeExpansion
     ));
 
-    // Approval recorded after the oracle was locked admits the amended oracle without override.
+    // Approval strictly after max(locked_at, bounce_at) admits the amended oracle without override.
     let approved = ReviewAmendmentContext {
-        latest_owner_approval_at: Some(12),
-        prior_report_at: Some(8),
+        plan_owner_amendment_at: Some(12),
     };
     validate_enter_review_with_amendment(&task, &approved)
         .expect("owner-approved amendment must admit the updated oracle");
@@ -275,5 +281,13 @@ fn owner_approved_amendment_admits_oracle_change_and_stale_approval_still_refuse
         task.review_oracle.as_deref(),
         Some(oracle_signature(&task).as_str())
     );
+    assert_eq!(task.review_oracle_locked_at, Some(15));
     assert!(task.review_override.is_none());
+
+    // After locking at 15, the prior approval at 12 no longer covers further unapproved drift.
+    task.acceptance_criteria.push("extra unapproved".into());
+    assert!(matches!(
+        validate_enter_review_with_amendment(&task, &approved).unwrap_err(),
+        PlanError::ReviewOracleScopeExpansion
+    ));
 }

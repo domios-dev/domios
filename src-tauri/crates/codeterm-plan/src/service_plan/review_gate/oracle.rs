@@ -1,20 +1,14 @@
 use crate::plan::{ReviewOverride, ReviewVerdict, Task};
 use crate::service_plan::PlanError;
 
-/// Plan-level owner approval facts used to decide whether an acceptance-oracle
-/// change during a correction round was authorized by an owner-approved plan
-/// amendment rather than unapproved scope drift.
+/// Plan-level owner amendment state combined with `Task.owner_amendment_at` to
+/// decide whether an acceptance-oracle change during a correction round was
+/// explicitly authorized by the Plan owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReviewAmendmentContext {
-    /// Latest timestamp of an owner-approved plan revision (`planning_log`
-    /// transition to `Approved` by `PlanningAuthor::User`), an owner-authored
-    /// `decision` milestone on this task or `decision` stride on the plan, or
-    /// an owner-answered `DecisionGate` applying to this task.
-    pub latest_owner_approval_at: Option<u64>,
-    /// Timestamp of the prior `worker_report` milestone that locked the
-    /// current `review_oracle` (between the previous bounce, if any, and the
-    /// latest bounce).
-    pub prior_report_at: Option<u64>,
+    /// Timestamp stamped on `Plan.owner_amendment_at` by an authenticated
+    /// owner-only plan approval (`approve_and_activate_plan`).
+    pub plan_owner_amendment_at: Option<u64>,
 }
 
 /// A stable signature over the fields that define "what must be true to accept"
@@ -48,17 +42,12 @@ fn override_is_complete(o: &ReviewOverride) -> bool {
     !o.owner.trim().is_empty() && !o.reason.trim().is_empty() && !o.reproduction.trim().is_empty()
 }
 
-/// Returns `(previous_bounce_at, latest_bounce_at)` from `task.review_evidence`.
-pub(in crate::service_plan) fn bounce_timestamps(task: &Task) -> (Option<u64>, Option<u64>) {
-    let mut previous = None;
-    let mut latest = None;
-    for evidence in &task.review_evidence {
-        if evidence.verdict == ReviewVerdict::Bounce {
-            previous = latest;
-            latest = Some(evidence.at);
-        }
-    }
-    (previous, latest)
+fn latest_bounce_at(task: &Task) -> Option<u64> {
+    task.review_evidence
+        .iter()
+        .rev()
+        .find(|evidence| evidence.verdict == ReviewVerdict::Bounce)
+        .map(|evidence| evidence.at)
 }
 
 /// A BOUNCE recorded with `distinct_oracle` is the reviewer stating that this
@@ -75,8 +64,7 @@ fn latest_bounce_reopened_oracle(task: &Task) -> bool {
 }
 
 /// True when the task has moved its locked oracle during a correction round and
-/// was not already reopened by a `distinct_oracle` bounce, so storage callers
-/// should query plan/task owner approvals before validating review entry.
+/// was not already reopened by a `distinct_oracle` bounce.
 pub(in crate::service_plan) fn needs_amendment_check(task: &Task) -> bool {
     task.review_round > 0
         && !latest_bounce_reopened_oracle(task)
@@ -86,20 +74,21 @@ pub(in crate::service_plan) fn needs_amendment_check(task: &Task) -> bool {
             .is_some_and(|prev_oracle| prev_oracle != oracle_signature(task))
 }
 
-/// An owner-approved plan revision or decision recorded after the locked oracle
-/// (or at/after the latest bounce when no prior report timestamp exists)
-/// authorizes the updated oracle for this correction round only.
+/// An explicit owner-only amendment (plan approval or owner-authored task
+/// oracle update) recorded strictly after both the previous oracle lock and the
+/// latest bounce authorizes the updated oracle for this correction round only.
 fn owner_amendment_reopened_oracle(task: &Task, amendment: &ReviewAmendmentContext) -> bool {
-    let Some(approval_at) = amendment.latest_owner_approval_at else {
+    let Some(bounce_at) = latest_bounce_at(task) else {
         return false;
     };
-    let (_, Some(latest_bounce_at)) = bounce_timestamps(task) else {
-        return false;
-    };
-    match amendment.prior_report_at {
-        Some(locked_at) => approval_at > locked_at,
-        None => approval_at >= latest_bounce_at,
-    }
+    let floor = task
+        .review_oracle_locked_at
+        .map_or(bounce_at, |locked_at| locked_at.max(bounce_at));
+    let owner_amendment_at = [task.owner_amendment_at, amendment.plan_owner_amendment_at]
+        .into_iter()
+        .flatten()
+        .max();
+    owner_amendment_at.is_some_and(|at| at > floor)
 }
 
 /// The only gate a review re-entry trips: an acceptance oracle that moved with
@@ -141,7 +130,7 @@ pub fn validate_enter_review_with_amendment(
 }
 
 /// Fixes the acceptance oracle on first review entry or an authorized correction,
-/// then retires the override it spent.
+/// updates `review_oracle_locked_at`, then retires the override it spent.
 ///
 /// Nothing is written to `review_audit` any more: that log records review-ROUND-
 /// LIMIT exceptions, and the round limit no longer refuses anything.
@@ -156,7 +145,7 @@ pub fn fix_oracle_and_consume_override(task: &mut Task, now_ms: u64) {
 pub fn fix_oracle_and_consume_override_with_amendment(
     task: &mut Task,
     amendment: &ReviewAmendmentContext,
-    _now_ms: u64,
+    now_ms: u64,
 ) {
     // Read before the oracle moves: the scope verdict depends on the stored one.
     let spent_on_scope = oracle_scope_expanded(task, amendment);
@@ -171,6 +160,9 @@ pub fn fix_oracle_and_consume_override_with_amendment(
                 .is_some_and(override_is_complete));
     if task.review_oracle.is_none() || authorized_correction {
         task.review_oracle = Some(current_oracle);
+    }
+    if task.review_oracle.is_some() {
+        task.review_oracle_locked_at = Some(now_ms);
     }
     if !spent_on_scope {
         return;

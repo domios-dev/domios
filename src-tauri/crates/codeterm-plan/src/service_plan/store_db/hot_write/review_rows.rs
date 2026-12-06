@@ -216,13 +216,26 @@ pub(super) fn edit_task_rows<T>(
     } else {
         (Vec::new(), false)
     };
-    let (mode_json, owner_json, canonical_checkout): (String, String, String) = tx.query_row("SELECT json_quote(coalesce(json_extract(header_json,'$.mode'),'planning')), coalesce(json_extract(header_json,'$.owner'),'{}'), CASE WHEN trim(coalesce(json_extract(header_json,'$.canonical_project_path'),''))='' THEN project_path ELSE json_extract(header_json,'$.canonical_project_path') END FROM plans WHERE id=?1", [plan_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(db_error)?;
+    let (mode_json, owner_json, canonical_checkout, plan_owner_amendment_at): (
+        String,
+        String,
+        String,
+        Option<i64>,
+    ) = tx
+        .query_row(
+            "SELECT json_quote(coalesce(json_extract(header_json,'$.mode'),'planning')), coalesce(json_extract(header_json,'$.owner'),'{}'), CASE WHEN trim(coalesce(json_extract(header_json,'$.canonical_project_path'),''))='' THEN project_path ELSE json_extract(header_json,'$.canonical_project_path') END, CAST(json_extract(header_json,'$.owner_amendment_at') AS INTEGER) FROM plans WHERE id=?1",
+            [plan_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(db_error)?;
     receipt.decoded_bytes += mode_json.len() + owner_json.len();
     receipt.projected_text_bytes += canonical_checkout.len();
     let mode: crate::plan::PlanMode = serde_json::from_str(&mode_json).map_err(json_error)?;
     let original_mode = mode.clone();
     let owner = serde_json::from_str(&owner_json).map_err(json_error)?;
-    let review_amendment = read_review_amendment_context(tx, plan_id, &task)?;
+    let review_amendment = crate::service_plan::review_gate::ReviewAmendmentContext {
+        plan_owner_amendment_at: i64_to_u64(plan_owner_amendment_at),
+    };
     let mut edit = TaskRowEdit {
         task,
         mode,
@@ -411,118 +424,16 @@ pub(super) fn read_review_amendment_context(
     if !crate::service_plan::review_gate::needs_amendment_check(task) {
         return Ok(Default::default());
     }
-    let (prev_bounce_at, Some(latest_bounce_at)) =
-        crate::service_plan::review_gate::bounce_timestamps(task)
-    else {
-        return Ok(Default::default());
-    };
-    let (owner_tab_id, planning_approval_at, gate_answer_at): (
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-    ) = tx
+    let plan_owner_amendment_at: Option<i64> = tx
         .query_row(
-            "SELECT
-                owner_tab_id,
-                (SELECT max(CAST(json_extract(entry.value, '$.at') AS INTEGER))
-                 FROM json_each(coalesce(json_extract(p.header_json, '$.planning_log'), '[]')) entry
-                 WHERE json_extract(entry.value, '$.to') = 'approved'
-                   AND json_extract(entry.value, '$.by.kind') = 'user'),
-                (SELECT max(CAST(json_extract(g.value, '$.answer.at') AS INTEGER))
-                 FROM json_each(coalesce(json_extract(p.header_json, '$.gates'), '[]')) g
-                 WHERE json_extract(g.value, '$.status') = 'answered'
-                   AND json_extract(g.value, '$.answer.at') IS NOT NULL
-                   AND (
-                       coalesce(json_array_length(g.value, '$.blocking_task_ids'), 0) = 0
-                       OR EXISTS (
-                           SELECT 1
-                           FROM json_each(coalesce(json_extract(g.value, '$.blocking_task_ids'), '[]')) b
-                           WHERE b.value = ?2
-                       )
-                   )
-                   AND (
-                       trim(coalesce(json_extract(g.value, '$.answer.by_tab_id'), '')) = ''
-                       OR (
-                           trim(coalesce(p.owner_tab_id, '')) <> ''
-                           AND trim(json_extract(g.value, '$.answer.by_tab_id')) = trim(p.owner_tab_id)
-                       )
-                   ))
-            FROM plans p
-            WHERE p.id = ?1",
-            params![plan_id, task.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .map_err(db_error)?;
-    let owner_tab = owner_tab_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|tab| !tab.is_empty());
-    let task_decision_at: Option<i64> = tx
-        .query_row(
-            "SELECT max(CAST(json_extract(row_json, '$.ts') AS INTEGER))
-             FROM plan_task_milestones
-             WHERE plan_id = ?1
-               AND task_id = ?2
-               AND json_extract(row_json, '$.kind') = 'decision'
-               AND substr(coalesce(json_extract(row_json, '$.text'), ''), 1, 13) <> 'paused: gate:'
-               AND (
-                   trim(coalesce(json_extract(row_json, '$.from.tab_id'), '')) = ''
-                   OR (?3 IS NOT NULL AND trim(json_extract(row_json, '$.from.tab_id')) = ?3)
-               )",
-            params![plan_id, task.id, owner_tab],
+            "SELECT CAST(json_extract(header_json, '$.owner_amendment_at') AS INTEGER)
+             FROM plans WHERE id = ?1",
+            [plan_id],
             |row| row.get(0),
         )
         .map_err(db_error)?;
-    let plan_decision_at: Option<i64> = tx
-        .query_row(
-            "SELECT max(CAST(json_extract(row_json, '$.ts') AS INTEGER))
-             FROM plan_strides
-             WHERE plan_id = ?1
-               AND json_extract(row_json, '$.kind') = 'decision'
-               AND substr(coalesce(json_extract(row_json, '$.text'), ''), 1, 13) <> 'unblocked by '
-               AND (
-                   coalesce(json_array_length(row_json, '$.links'), 0) = 0
-                   OR EXISTS (
-                       SELECT 1
-                       FROM json_each(coalesce(json_extract(row_json, '$.links'), '[]')) l
-                       WHERE l.value = ?2
-                   )
-               )
-               AND (
-                   trim(coalesce(json_extract(row_json, '$.from.tab_id'), '')) = ''
-                   OR (?3 IS NOT NULL AND trim(json_extract(row_json, '$.from.tab_id')) = ?3)
-               )",
-            params![plan_id, task.id, owner_tab],
-            |row| row.get(0),
-        )
-        .map_err(db_error)?;
-    let latest_bounce_i64 = i64::try_from(latest_bounce_at).unwrap_or(i64::MAX);
-    let prev_bounce_i64 = prev_bounce_at.and_then(|v| i64::try_from(v).ok());
-    let prior_report_at: Option<i64> = tx
-        .query_row(
-            "SELECT max(CAST(json_extract(row_json, '$.ts') AS INTEGER))
-             FROM plan_task_milestones
-             WHERE plan_id = ?1
-               AND task_id = ?2
-               AND json_extract(row_json, '$.kind') = 'worker_report'
-               AND CAST(json_extract(row_json, '$.ts') AS INTEGER) <= ?3
-               AND (?4 IS NULL OR CAST(json_extract(row_json, '$.ts') AS INTEGER) > ?4)",
-            params![plan_id, task.id, latest_bounce_i64, prev_bounce_i64],
-            |row| row.get(0),
-        )
-        .map_err(db_error)?;
-    let latest_owner_approval_at = [
-        i64_to_u64(planning_approval_at),
-        i64_to_u64(gate_answer_at),
-        i64_to_u64(task_decision_at),
-        i64_to_u64(plan_decision_at),
-    ]
-    .into_iter()
-    .flatten()
-    .max();
     Ok(crate::service_plan::review_gate::ReviewAmendmentContext {
-        latest_owner_approval_at,
-        prior_report_at: i64_to_u64(prior_report_at),
+        plan_owner_amendment_at: i64_to_u64(plan_owner_amendment_at),
     })
 }
 
@@ -537,6 +448,7 @@ fn read_open_attempts(
             "SELECT position, row_json FROM plan_task_attempts
              WHERE plan_id=?1 AND task_id=?2
                AND json_extract(row_json,'$.closed_at') IS NULL
+               AND json_extract(row_json,'$.retired_at') IS NULL
              ORDER BY position",
         )
         .map_err(db_error)?;
@@ -646,6 +558,12 @@ pub(super) fn record_reentry_worker_report_in_tx(
         return Ok(());
     };
     let (position, attempt) = &mut open_attempts[index];
+    if matches!(
+        attempt.continuation.state.as_deref(),
+        Some("awaiting_continuation" | "continuation_delivering" | "bounce_continuation_failed")
+    ) {
+        return Ok(());
+    }
     let reporter_tab = from
         .tab_id
         .as_deref()

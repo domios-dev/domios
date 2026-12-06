@@ -12,7 +12,7 @@ mod accept;
 mod bounce;
 mod oracle;
 
-pub(in crate::service_plan) use oracle::{bounce_timestamps, needs_amendment_check};
+pub(in crate::service_plan) use oracle::needs_amendment_check;
 pub use oracle::{
     fix_oracle_and_consume_override, fix_oracle_and_consume_override_with_amendment,
     has_exact_qa_evidence, has_independent_review_evidence, oracle_signature,
