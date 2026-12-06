@@ -1,7 +1,15 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  MultiplexerActionsContext,
+  MuxStateStoreContext,
+  type MultiplexerActionsContextType,
+} from "../../store/multiplexer/context";
+import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { PluginTrayEntry, PluginTrayResponse } from "./usePluginTray";
+import { KeepAwakeTray } from "./KeepAwakeTray";
+import { KEEP_AWAKE_TRAY_ID, resetPinnedTrayCacheForTest } from "./pluginTrayPinStore";
 
 const backend = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -75,6 +83,7 @@ async function openPluginFromTray(pluginId: string) {
 
 beforeEach(async () => {
   localStorage.removeItem("domios.pluginTray.pinned");
+  resetPinnedTrayCacheForTest();
   plugins = [
     makeEntry(),
     makeEntry({
@@ -119,6 +128,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   localStorage.removeItem("domios.pluginTray.pinned");
+  resetPinnedTrayCacheForTest();
 });
 
 it("starts collapsed behind the chevron toggle, opens the icon tray flyout, and drills into a plugin detail popover", async () => {
@@ -162,7 +172,10 @@ it("pins and unpins plugins to the titlebar, persists to localStorage, and hides
   expect(pinBtn.getAttribute("aria-pressed")).toBe("false");
 
   await act(async () => pinBtn.click());
-  expect(JSON.parse(localStorage.getItem("domios.pluginTray.pinned") ?? "[]")).toEqual(["demo-runtime"]);
+  expect(JSON.parse(localStorage.getItem("domios.pluginTray.pinned") ?? "[]")).toEqual([
+    KEEP_AWAKE_TRAY_ID,
+    "demo-runtime",
+  ]);
   const pinnedTrigger = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-demo-runtime"]');
   expect(pinnedTrigger).not.toBeNull();
   expect(pinnedTrigger?.textContent).toContain("14G");
@@ -180,9 +193,111 @@ it("pins and unpins plugins to the titlebar, persists to localStorage, and hides
 
   // Unpinning returns the plugin to the collapsed chevron tray.
   await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-pin-demo-runtime"]')!.click());
-  expect(JSON.parse(localStorage.getItem("domios.pluginTray.pinned") ?? "[]")).toEqual([]);
+  expect(JSON.parse(localStorage.getItem("domios.pluginTray.pinned") ?? "[]")).toEqual([KEEP_AWAKE_TRAY_ID]);
   expect(host.querySelector('[data-testid="plugin-tray-demo-runtime"]')).toBeNull();
   expect(host.querySelector('[data-testid="plugin-tray-toggle"]')).not.toBeNull();
+});
+
+it("keeps Keep Awake pinned by default and moves it into the chevron tray when unpinned", async () => {
+  backend.invoke.mockImplementation(async (command: string) => {
+    if (command === "plugin_tray") return { plugins } satisfies PluginTrayResponse;
+    if (command === "keepawake_status") {
+      return { active: false, display: false, expires_at: null, gnome_policy: false, system_block: false };
+    }
+    throw new Error(`unexpected command: ${command}`);
+  });
+  await act(async () => {
+    root.render(
+      <>
+        <PluginTray />
+        <KeepAwakeTray />
+      </>,
+    );
+  });
+
+  // Pinned in titlebar by default; not duplicated inside the chevron flyout.
+  const keepAwakeTrigger = host.querySelector<HTMLButtonElement>('[data-testid="keepawake-tray"]');
+  expect(keepAwakeTrigger).not.toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-toggle"]')?.getAttribute("aria-label")).toBe("Plugin tray (1)");
+
+  // Open Keep Awake and unpin it -> disappears from Titlebar and joins the chevron flyout.
+  await act(async () => keepAwakeTrigger!.click());
+  const unpinBtn = host.querySelector<HTMLButtonElement>(`[data-testid="plugin-tray-pin-${KEEP_AWAKE_TRAY_ID}"]`);
+  expect(unpinBtn?.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => unpinBtn!.click());
+  expect(host.querySelector('[data-testid="keepawake-tray"]')).toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-toggle"]')?.getAttribute("aria-label")).toBe("Plugin tray (2)");
+
+  // Open chevron flyout -> Keep Awake tile is present, opens popover with Back, and pins back to Titlebar.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-toggle"]')!.click());
+  const tile = host.querySelector<HTMLButtonElement>(`[data-testid="plugin-tray-tile-${KEEP_AWAKE_TRAY_ID}"]`);
+  expect(tile).not.toBeNull();
+  await act(async () => tile!.click());
+  expect(host.querySelector('[data-testid="keepawake-popover"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-back"]')).not.toBeNull();
+
+  await act(async () => host.querySelector<HTMLButtonElement>(`[data-testid="plugin-tray-pin-${KEEP_AWAKE_TRAY_ID}"]`)!.click());
+  expect(host.querySelector('[data-testid="keepawake-tray"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="plugin-tray-toggle"]')?.getAttribute("aria-label")).toBe("Plugin tray (1)");
+});
+
+it("renders clickable tab links for Tab HEX and domios tab tags in metrics and item details", async () => {
+  const selectTabByTab = vi.fn(async () => undefined);
+  plugins = [
+    makeEntry({
+      pluginId: "receiver-plugin",
+      displayName: "Receiver",
+      snapshot: {
+        visible: true,
+        badge: "Ready",
+        tone: "active",
+        title: "Receiver",
+        metrics: [
+          { label: "Target", value: "Tab 46137477" },
+          { label: "Fallback", value: '<domios type="tab" id="deadbeef" />' },
+        ],
+        items: [
+          {
+            id: "r1",
+            title: "Routing",
+            detail: 'Sending audio to <domios type="tab" id="46137477" />',
+            tone: "active",
+          },
+        ],
+      },
+    }),
+  ];
+  const muxState = {
+    workspaces: [{ id: "ws-1", name: "Main", tabs: ["46137477"], active_tab_id: null, cwd: null }],
+    teams: [],
+    tabs: {
+      "46137477": { id: "46137477", title: "Elgar", workspace_id: "ws-1" },
+    },
+    active_workspace_id: "ws-1",
+  };
+  const store = createMuxStateStore(() => muxState as never);
+  const actions = { selectTabByTab } as unknown as MultiplexerActionsContextType;
+
+  await act(async () => {
+    root.render(
+      <MuxStateStoreContext.Provider value={store}>
+        <MultiplexerActionsContext.Provider value={actions}>
+          <PluginTray />
+        </MultiplexerActionsContext.Provider>
+      </MuxStateStoreContext.Provider>,
+    );
+  });
+
+  await openPluginFromTray("receiver-plugin");
+  const links = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-testid="plugin-tray-tab-link"]'));
+  expect(links).toHaveLength(3);
+  expect(links[0].textContent).toBe("Elgar");
+  expect(links[1].textContent).toBe("Tab deadbeef");
+  expect(links[2].textContent).toBe("Elgar");
+
+  await act(async () => links[0].click());
+  expect(selectTabByTab).toHaveBeenCalledWith("ws-1", "46137477");
+  expect(host.querySelector('[data-testid="plugin-tray-popover-receiver-plugin"]')).toBeNull();
 });
 
 it("dispatches item and footer actions and renders the refreshed snapshot", async () => {

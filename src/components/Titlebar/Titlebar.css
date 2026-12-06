@@ -307,3 +307,27 @@
   outline: 2px solid var(--ct-accent);
   outline-offset: 1px;
 }
+
+.ct-plugin-tray__tab-link {
+  display: inline;
+  padding: 0;
+  background: transparent;
+  color: var(--ct-accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ct-accent) 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color 120ms ease, text-decoration-color 120ms ease;
+}
+
+.ct-plugin-tray__tab-link:hover {
+  text-decoration-color: var(--ct-accent);
+}
+
+.ct-plugin-tray__tab-link:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+  border-radius: 3px;
+}

@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, Pin, PinOff, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, Coffee, Pin, PinOff, RefreshCw } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { UI_TRAY_BTN } from "../shared/design";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { useOptionalMuxActions, useOptionalMuxSnapshot } from "../Extensions/useOptionalMux";
+import type { MuxContextSnapshot } from "../Extensions/storeModel";
+import type { MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { PluginTrayIcon } from "./pluginTrayIcon";
 import {
   usePluginTray,
@@ -10,21 +13,34 @@ import {
   type PluginTrayEntry,
   type PluginTrayTone,
 } from "./usePluginTray";
+import {
+  KeepAwakePopoverContent,
+  keepAwakeCaption,
+  keepAwakeTitle,
+} from "./KeepAwakeTray";
+import { useKeepAwake } from "./useKeepAwake";
+import {
+  KEEP_AWAKE_TRAY_ID,
+  togglePinnedTrayId,
+  usePinnedTrayIds,
+} from "./pluginTrayPinStore";
 
-const PINNED_STORAGE_KEY = "domios.pluginTray.pinned";
-const MAX_PINNED_PLUGINS = 32;
 const FLYOUT_MAX_COLUMNS = 3;
 const FLYOUT_TILE_WIDTH = 68;
 const FLYOUT_GRID_GAP = 4;
 const FLYOUT_PADDING = 12;
 const FLYOUT_BORDER = 2;
 
+const TAB_REF_RE =
+  /<domios\b[^>]*?(?:\btype=["']tab["'][^>]*?\bid=["']([0-9a-fA-F-]{6,36})["']|\bid=["']([0-9a-fA-F-]{6,36})["'][^>]*?\btype=["']tab["'])[^>]*?\/?>|\bTab\s+([0-9a-fA-F]{8}(?:-[0-9a-fA-F-]{27})?)\b/g;
+
 type CanonicalTrayTone = "idle" | "active" | "warning" | "error";
 
 type TrayPanelState =
   | { kind: "closed" }
   | { kind: "tray" }
-  | { kind: "plugin"; pluginId: string; fromTray: boolean };
+  | { kind: "plugin"; pluginId: string; fromTray: boolean }
+  | { kind: "keep-awake" };
 
 function normalizeTone(tone?: PluginTrayTone): CanonicalTrayTone {
   switch (tone) {
@@ -50,46 +66,14 @@ const TONE_SEVERITY: Record<CanonicalTrayTone, number> = {
   error: 3,
 };
 
-function aggregateTone(entries: readonly PluginTrayEntry[]): CanonicalTrayTone {
+function aggregateTone(tones: readonly CanonicalTrayTone[]): CanonicalTrayTone {
   let highest: CanonicalTrayTone = "idle";
-  for (const entry of entries) {
-    const tone = normalizeTone(entry.snapshot.tone);
+  for (const tone of tones) {
     if (TONE_SEVERITY[tone] > TONE_SEVERITY[highest]) {
       highest = tone;
     }
   }
   return highest;
-}
-
-function readPinnedPluginIds(): string[] {
-  try {
-    if (typeof localStorage === "undefined") return [];
-    const raw = localStorage.getItem(PINNED_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const seen = new Set<string>();
-    const ids: string[] = [];
-    for (const item of parsed) {
-      if (typeof item === "string" && item.trim() && !seen.has(item)) {
-        seen.add(item);
-        ids.push(item);
-        if (ids.length >= MAX_PINNED_PLUGINS) break;
-      }
-    }
-    return ids;
-  } catch {
-    return [];
-  }
-}
-
-function writePinnedPluginIds(ids: readonly string[]): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(ids.slice(0, MAX_PINNED_PLUGINS)));
-  } catch {
-    // Ignore storage quota / private mode failures.
-  }
 }
 
 const TONE_DOT_COLOR: Record<Exclude<CanonicalTrayTone, "idle">, string> = {
@@ -130,6 +114,90 @@ function entryTileCaption(entry: PluginTrayEntry): string {
   return entry.snapshot.badge?.trim() || entry.label || entry.displayName;
 }
 
+function resolveTabTarget(
+  rawId: string,
+  mux: MuxContextSnapshot,
+): { tabId: string; workspaceId: string | null; label: string } {
+  const exact = mux.tabs[rawId];
+  const matched =
+    exact ??
+    Object.values(mux.tabs).find(
+      (tab) => tab.id === rawId || tab.id.toLowerCase().startsWith(rawId.toLowerCase()),
+    );
+  const tabId = matched?.id ?? rawId;
+  const workspaceId =
+    matched?.workspace_id ??
+    mux.workspaces.find((ws) => ws.tabs.includes(tabId))?.id ??
+    mux.activeWorkspaceId ??
+    null;
+  const title = matched?.title?.trim();
+  return {
+    tabId,
+    workspaceId,
+    label: title || `Tab ${rawId}`,
+  };
+}
+
+function navigateToTab(
+  tabId: string,
+  workspaceId: string | null,
+  muxActions: MultiplexerActionsContextType | null,
+  onNavigate: () => void,
+): void {
+  if (workspaceId && muxActions?.selectTabByTab) {
+    void muxActions.selectTabByTab(workspaceId, tabId);
+  } else if (workspaceId && muxActions?.setActiveTab) {
+    muxActions.setActiveWorkspace?.(workspaceId);
+    muxActions.setActiveTab(workspaceId, tabId);
+  } else {
+    muxActions?.setFocusedTab?.(tabId);
+  }
+  onNavigate();
+}
+
+function renderTrayText(
+  text: string,
+  mux: MuxContextSnapshot,
+  muxActions: MultiplexerActionsContextType | null,
+  onNavigate: () => void,
+): ReactNode {
+  TAB_REF_RE.lastIndex = 0;
+  let match = TAB_REF_RE.exec(text);
+  if (!match) return text;
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let key = 0;
+  while (match) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const rawId = match[1] ?? match[2] ?? match[3];
+    const target = resolveTabTarget(rawId, mux);
+    parts.push(
+      <button
+        key={`tab-${key++}-${target.tabId}`}
+        type="button"
+        data-testid="plugin-tray-tab-link"
+        data-tab-id={target.tabId}
+        title={`Focus ${target.label}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          navigateToTab(target.tabId, target.workspaceId, muxActions, onNavigate);
+        }}
+        className="ct-plugin-tray__tab-link"
+      >
+        {target.label}
+      </button>,
+    );
+    lastIndex = match.index + match[0].length;
+    match = TAB_REF_RE.exec(text);
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts;
+}
+
 function ToneDot({ tone }: { tone?: PluginTrayTone }) {
   const normalized = normalizeTone(tone);
   if (normalized === "idle") return null;
@@ -163,18 +231,93 @@ function TrayActionButton({
   );
 }
 
+function KeepAwakeFlyoutTile({
+  open,
+  onOpen,
+  onPin,
+}: {
+  open: boolean;
+  onOpen: () => void;
+  onPin: () => void;
+}) {
+  const { status } = useKeepAwake(open);
+  const time = status.active && status.expires_at !== null
+    ? (() => {
+        const diff = status.expires_at - Date.now();
+        if (diff <= 0) return null;
+        const mins = Math.ceil(diff / 60000);
+        return { h: Math.floor(mins / 60), m: mins % 60 };
+      })()
+    : null;
+  const label = keepAwakeTitle(status.active, status.expires_at, time);
+  const caption = keepAwakeCaption(status.active, status.expires_at, time);
+
+  return (
+    <div className="ct-plugin-tray__tile-wrap">
+      <button
+        type="button"
+        data-testid={`plugin-tray-tile-${KEEP_AWAKE_TRAY_ID}`}
+        aria-label={label}
+        title={label}
+        onClick={onOpen}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onPin();
+        }}
+        className="ct-plugin-tray__tile"
+      >
+        <span
+          className={`ct-plugin-tray__tile-icon ${status.active ? "text-[var(--ct-accent)]" : "text-[var(--ct-muted-fg)]"}`}
+        >
+          <Coffee size={16} strokeWidth={1.75} aria-hidden="true" />
+          {status.active && (
+            <span
+              aria-hidden="true"
+              className="ct-plugin-tray__tile-dot"
+              style={{ backgroundColor: "var(--ct-accent)" }}
+            />
+          )}
+        </span>
+        <span
+          className={`ct-plugin-tray__tile-label ${status.active ? "text-[var(--ct-fg)]" : "text-[var(--ct-muted-fg)]"}`}
+        >
+          {caption}
+        </span>
+      </button>
+      <button
+        type="button"
+        data-testid={`plugin-tray-tile-pin-${KEEP_AWAKE_TRAY_ID}`}
+        aria-label="Pin Keep Awake to titlebar"
+        title="Pin Keep Awake to titlebar"
+        onClick={(event) => {
+          event.stopPropagation();
+          onPin();
+        }}
+        className="ct-plugin-tray__tile-pin"
+      >
+        <Pin size={10} strokeWidth={2} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function PluginTray({ locked = false }: { locked?: boolean }) {
   const [panel, setPanel] = useState<TrayPanelState>({ kind: "closed" });
-  const [pinnedIds, setPinnedIds] = useState<string[]>(() => readPinnedPluginIds());
+  const pinnedIds = usePinnedTrayIds();
   const chevronRef = useRef<HTMLButtonElement | null>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const mux = useOptionalMuxSnapshot();
+  const muxActions = useOptionalMuxActions();
 
   const openPluginId = panel.kind === "plugin" ? panel.pluginId : null;
   const { entries, visibleEntries, busyPluginId, refreshing, errors, refresh, runAction } =
     usePluginTray(openPluginId, locked);
 
   const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  const keepAwakePinned = pinnedSet.has(KEEP_AWAKE_TRAY_ID);
+  const keepAwakeInTray = !locked && !keepAwakePinned;
+
   const pinnedEntries = useMemo(
     () => visibleEntries.filter((entry) => pinnedSet.has(entry.pluginId)),
     [pinnedSet, visibleEntries],
@@ -184,22 +327,25 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
     [pinnedSet, visibleEntries],
   );
 
-  const togglePin = useCallback((pluginId: string) => {
-    setPinnedIds((current) => {
-      const next = current.includes(pluginId)
-        ? current.filter((id) => id !== pluginId)
-        : [...current, pluginId].slice(0, MAX_PINNED_PLUGINS);
-      writePinnedPluginIds(next);
-      return next;
-    });
+  const hiddenCount = unpinnedEntries.length + (keepAwakeInTray ? 1 : 0);
+
+  const togglePin = useCallback((id: string) => {
+    togglePinnedTrayId(id);
   }, []);
 
-  // Close the tray flyout cleanly if the last unpinned plugin gets pinned or hidden.
+  const closePanel = useCallback(() => {
+    setPanel({ kind: "closed" });
+  }, []);
+
+  // Close the tray flyout cleanly if the last hidden item gets pinned or disappears.
   useEffect(() => {
-    if (panel.kind === "tray" && unpinnedEntries.length === 0) {
+    if (panel.kind === "tray" && hiddenCount === 0) {
       setPanel({ kind: "closed" });
     }
-  }, [panel.kind, unpinnedEntries.length]);
+    if (panel.kind === "keep-awake" && keepAwakePinned) {
+      setPanel({ kind: "closed" });
+    }
+  }, [hiddenCount, keepAwakePinned, panel.kind]);
 
   if (locked) return null;
 
@@ -207,14 +353,22 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
     ? entries.find((entry) => entry.pluginId === openPluginId) ?? null
     : null;
 
-  if (visibleEntries.length === 0 && !openEntry) return null;
+  if (visibleEntries.length === 0 && !openEntry && !keepAwakeInTray) return null;
 
-  const showChevron = unpinnedEntries.length > 0 || (panel.kind === "plugin" && panel.fromTray);
-  const trayTone = aggregateTone(unpinnedEntries);
+  const showChevron =
+    hiddenCount > 0 ||
+    (panel.kind === "plugin" && panel.fromTray) ||
+    panel.kind === "keep-awake";
+
+  const hiddenTones: CanonicalTrayTone[] = unpinnedEntries.map((entry) =>
+    normalizeTone(entry.snapshot.tone),
+  );
+  const trayTone = aggregateTone(hiddenTones);
   const isTrayOpen = panel.kind === "tray";
-  const isFromTrayDetailOpen = panel.kind === "plugin" && panel.fromTray;
+  const isFromTrayDetailOpen =
+    (panel.kind === "plugin" && panel.fromTray) || panel.kind === "keep-awake";
 
-  if (panel.kind === "tray") {
+  if (panel.kind === "tray" || panel.kind === "keep-awake") {
     anchorRef.current = chevronRef.current;
   } else if (panel.kind === "plugin") {
     anchorRef.current = panel.fromTray
@@ -230,8 +384,17 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
   const openItems = openEntry?.snapshot.items ?? [];
   const openActions = openEntry?.snapshot.actions ?? [];
   const openIsPinned = Boolean(openEntry && pinnedSet.has(openEntry.pluginId));
-  const flyoutColumns = Math.max(1, Math.min(FLYOUT_MAX_COLUMNS, unpinnedEntries.length));
-  const flyoutWidth = flyoutColumns * FLYOUT_TILE_WIDTH + (flyoutColumns - 1) * FLYOUT_GRID_GAP + FLYOUT_PADDING + FLYOUT_BORDER;
+  const flyoutColumns = Math.max(1, Math.min(FLYOUT_MAX_COLUMNS, hiddenCount));
+  const flyoutWidth =
+    flyoutColumns * FLYOUT_TILE_WIDTH +
+    (flyoutColumns - 1) * FLYOUT_GRID_GAP +
+    FLYOUT_PADDING +
+    FLYOUT_BORDER;
+
+  const hiddenTitles = [
+    ...unpinnedEntries.map((entry) => entryTitle(entry)),
+    ...(keepAwakeInTray ? ["Keep Awake"] : []),
+  ];
 
   return (
     <>
@@ -240,17 +403,17 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
           ref={chevronRef}
           type="button"
           data-testid="plugin-tray-toggle"
-          aria-label={`Plugin tray (${unpinnedEntries.length})`}
+          aria-label={`Plugin tray (${hiddenCount})`}
           aria-expanded={isTrayOpen || isFromTrayDetailOpen}
-          title={
-            unpinnedEntries.length > 0
-              ? `Plugin tray · ${unpinnedEntries.map((entry) => entryTitle(entry)).join(", ")}`
-              : "Plugin tray"
-          }
+          title={hiddenTitles.length > 0 ? `Plugin tray · ${hiddenTitles.join(", ")}` : "Plugin tray"}
           onClick={() =>
-            setPanel((current) => (current.kind === "tray" || (current.kind === "plugin" && current.fromTray)
-              ? { kind: "closed" }
-              : { kind: "tray" }))
+            setPanel((current) =>
+              current.kind === "tray" ||
+              current.kind === "keep-awake" ||
+              (current.kind === "plugin" && current.fromTray)
+                ? { kind: "closed" }
+                : { kind: "tray" },
+            )
           }
           className={`${UI_TRAY_BTN} relative ${isTrayOpen || isFromTrayDetailOpen ? "bg-[var(--ct-hover)] text-[var(--ct-fg)]" : ""}`}
         >
@@ -325,13 +488,13 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
       })}
 
       <AnchoredPopover
-        open={isTrayOpen && unpinnedEntries.length > 0 && Boolean(chevronRef.current)}
+        open={isTrayOpen && hiddenCount > 0 && Boolean(chevronRef.current)}
         anchor={chevronRef}
         placement="bottom-end"
         width={flyoutWidth}
-        onClose={() => setPanel({ kind: "closed" })}
+        onClose={closePanel}
       >
-        {isTrayOpen && unpinnedEntries.length > 0 && (
+        {isTrayOpen && hiddenCount > 0 && (
           <div
             data-testid="plugin-tray-flyout"
             role="region"
@@ -395,8 +558,32 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                   </div>
                 );
               })}
+              {keepAwakeInTray && (
+                <KeepAwakeFlyoutTile
+                  open={isTrayOpen}
+                  onOpen={() => setPanel({ kind: "keep-awake" })}
+                  onPin={() => togglePin(KEEP_AWAKE_TRAY_ID)}
+                />
+              )}
             </div>
           </div>
+        )}
+      </AnchoredPopover>
+
+      <AnchoredPopover
+        open={panel.kind === "keep-awake" && Boolean(chevronRef.current)}
+        anchor={chevronRef}
+        placement="bottom-end"
+        width={260}
+        onClose={closePanel}
+      >
+        {panel.kind === "keep-awake" && (
+          <KeepAwakePopoverContent
+            open
+            pinned={false}
+            onBack={hiddenCount > 0 ? () => setPanel({ kind: "tray" }) : undefined}
+            onTogglePin={() => togglePin(KEEP_AWAKE_TRAY_ID)}
+          />
         )}
       </AnchoredPopover>
 
@@ -405,7 +592,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
         anchor={anchorRef}
         placement="bottom-end"
         width={336}
-        onClose={() => setPanel({ kind: "closed" })}
+        onClose={closePanel}
       >
         {openEntry && (
           <div
@@ -416,7 +603,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
             <div className="ct-menu-head">
               <div className="flex items-start justify-between gap-2 px-2.5 pt-2 pb-1.5">
                 <div className="flex min-w-0 items-start gap-2">
-                  {panel.kind === "plugin" && panel.fromTray && unpinnedEntries.length > 0 && (
+                  {panel.kind === "plugin" && panel.fromTray && hiddenCount > 0 && (
                     <button
                       type="button"
                       data-testid="plugin-tray-back"
@@ -496,7 +683,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                         title={metric.value}
                         className="mt-0.5 line-clamp-2 break-words text-[12px] font-medium tabular-nums leading-4 text-[var(--ct-fg)]"
                       >
-                        {metric.value}
+                        {renderTrayText(metric.value, mux, muxActions, closePanel)}
                       </div>
                     </div>
                   );
@@ -525,7 +712,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                             title={item.detail}
                             className="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 text-[var(--ct-muted-fg)]"
                           >
-                            {item.detail}
+                            {renderTrayText(item.detail, mux, muxActions, closePanel)}
                           </div>
                         )}
                       </div>
