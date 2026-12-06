@@ -430,7 +430,7 @@ fn peek_plugin_sensitive_permissions(plugin_dir: &Path) -> Vec<String> {
 
 fn build_candidates_from_snapshot(
     snapshot: &CachedChannelSnapshot,
-    host_version: &str,
+    host_version: Option<&str>,
 ) -> Vec<ChannelAppCandidate> {
     let Some(manifest) = snapshot.manifest.as_ref() else {
         return Vec::new();
@@ -445,12 +445,15 @@ fn build_candidates_from_snapshot(
             .as_deref()
             .map(peek_plugin_sensitive_permissions)
             .unwrap_or_default();
-        let (compatible, blocked_reason) = match codeterm_plugins::check_min_codeterm_compatible(
-            plugin.min_codeterm.as_deref(),
-            host_version,
-        ) {
-            Ok(()) => (true, None),
-            Err(reason) => (false, Some(reason)),
+        let (compatible, blocked_reason) = match host_version {
+            Some(version) => match codeterm_plugins::check_min_codeterm_compatible(
+                plugin.min_codeterm.as_deref(),
+                version,
+            ) {
+                Ok(()) => (true, None),
+                Err(reason) => (false, Some(reason)),
+            },
+            None => (true, None),
         };
         for app_entry in &plugin.apps {
             let backend_command = plugin_dir
@@ -478,7 +481,7 @@ pub fn list_official_channel_apps(
     list_official_channel_apps_at(
         &svc.agent_pad_data_dir,
         installed_saved,
-        codeterm_build_info::version(),
+        codeterm_build_info::installed_version(),
         now_epoch_ms(),
     )
 }
@@ -486,7 +489,7 @@ pub fn list_official_channel_apps(
 pub fn list_official_channel_apps_at(
     data_root: &Path,
     installed_saved: &[SavedWorkspaceApp],
-    host_version: &str,
+    host_version: Option<&str>,
     now_ms: u64,
 ) -> OfficialChannelAppsListing {
     let snapshot =
@@ -628,15 +631,17 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
         return Ok(None);
     };
 
-    let host_version = codeterm_build_info::version().to_string();
-    if let Err(reason) = codeterm_plugins::check_min_codeterm_compatible(
-        plugin_entry.min_codeterm.as_deref(),
-        &host_version,
-    ) {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "Official app '{slug}' (plugin '{}') {reason}",
-            plugin_entry.id
-        )));
+    let host_version = codeterm_build_info::installed_version();
+    if let Some(version) = host_version {
+        if let Err(reason) = codeterm_plugins::check_min_codeterm_compatible(
+            plugin_entry.min_codeterm.as_deref(),
+            version,
+        ) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Official app '{slug}' (plugin '{}') {reason}",
+                plugin_entry.id
+            )));
+        }
     }
 
     let plugin_dir = cached_plugin_dir(&snapshot.channel_dir, plugin_entry).ok_or_else(|| {
@@ -657,14 +662,16 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
             plugin_entry.id
         )));
     }
-    if let Err(reason) = codeterm_plugins::check_min_codeterm_compatible(
-        plugin_manifest.min_codeterm.as_deref(),
-        &host_version,
-    ) {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "Official app '{slug}' (plugin '{}') {reason}",
-            plugin_manifest.id
-        )));
+    if let Some(version) = host_version {
+        if let Err(reason) = codeterm_plugins::check_min_codeterm_compatible(
+            plugin_manifest.min_codeterm.as_deref(),
+            version,
+        ) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Official app '{slug}' (plugin '{}') {reason}",
+                plugin_manifest.id
+            )));
+        }
     }
 
     let bundle_digest =
@@ -706,7 +713,7 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
 
     let ctx = codeterm_plugins::PluginCtx {
         data_root: data_root.clone(),
-        version: Some(host_version),
+        version: host_version.map(str::to_string),
     };
     let use_live_watcher = codeterm_plugin::js_runtime::hot_reload::has_watcher()
         && same_data_root(data_root, &crate::paths::data_dir());

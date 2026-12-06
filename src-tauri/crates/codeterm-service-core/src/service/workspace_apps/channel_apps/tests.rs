@@ -352,6 +352,7 @@ fn write_fixture_channel(data_root: &Path) {
 
 #[test]
 fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
+    codeterm_build_info::install_version("1.24.0");
     let mut mux = MultiplexerState::empty();
     let general_ws = mux.create_workspace("General".into(), None);
     mux.set_workspace_protected(&general_ws.id, true);
@@ -602,7 +603,7 @@ fn invalid_channel_name_is_rejected_and_initial_channel_failure_reports_offline(
             + "\n",
     )
     .unwrap();
-    let listing = list_official_channel_apps_at(data_root, &[], "1.24.0", 1_000_000);
+    let listing = list_official_channel_apps_at(data_root, &[], Some("1.24.0"), 1_000_000);
     assert_eq!(listing.status.state, AppChannelCatalogState::Offline);
     assert!(listing
         .status
