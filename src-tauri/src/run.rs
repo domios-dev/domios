@@ -553,7 +553,24 @@ fn client_resource_root(
     if let Some(directory) = std::env::var_os("DOMIOS_UPDATE_ROLLBACK") {
         return Ok(std::path::PathBuf::from(directory).join("rollback/resources"));
     }
-    app.path().resource_dir().map_err(io::Error::other)
+    match app.path().resource_dir() {
+        Ok(dir) => Ok(dir),
+        Err(error) => {
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(candidate) = exe
+                    .parent()
+                    .and_then(|dir| dir.parent())
+                    .map(|dir| dir.join("lib/codeterm"))
+                {
+                    if candidate.join("server-component.json").is_file() {
+                        return Ok(candidate);
+                    }
+                }
+            }
+            Err(io::Error::other(error))
+        }
+    }
 }
 
 fn load_client_components(

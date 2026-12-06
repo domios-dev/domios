@@ -47,9 +47,9 @@ impl StoreEnvPort for SystemStoreEnv {
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct TestStoreEnv(pub(crate) Arc<dyn StoreEnvPort>);
 
-fn port_for(svc: &ServiceContext) -> Arc<dyn StoreEnvPort> {
+fn port_for(_svc: &ServiceContext) -> Arc<dyn StoreEnvPort> {
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(test_env) = svc.try_ext::<TestStoreEnv>() {
+    if let Some(test_env) = _svc.try_ext::<TestStoreEnv>() {
         return test_env.0.clone();
     }
     Arc::new(SystemStoreEnv)
