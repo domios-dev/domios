@@ -392,6 +392,8 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "submitTurn": {
       const sessionId = ownSession(ctx, state);
+      if (op.activeTurnId && (!state.steering || !state.inFlight || op.activeTurnId !== `${sessionId}:turn:${state.cursor.prompt}`))
+        return refusePlan("ACP steering requires this runtime's advertised running prompt");
       state.nativeCompaction=false;
       const slash=op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
       if (slash && !state.settings?.commands?.some(command=>command.name === slash[1]))

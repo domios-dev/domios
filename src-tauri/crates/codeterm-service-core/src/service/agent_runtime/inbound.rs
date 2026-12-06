@@ -495,7 +495,15 @@ fn release_handoff(
 pub(super) fn settle_abandoned_tool_claims(svc: &ServiceContext, tab: &str) {
     let running = engine::for_tab(tab)
         .filter(|session| turn_requests::holds_new_submit(session))
-        .map(|session| session.context.lock().binding_nonce.clone());
+        .map(|session| {
+            let context = session.context.lock();
+            (
+                context.epoch,
+                context.binding_nonce.clone(),
+                context.thread_id.clone(),
+                context.active_turn_id.clone(),
+            )
+        });
     let mut abandoned = Vec::new();
     {
         let mut claims = TOOL_CLAIMS.lock();
@@ -504,7 +512,15 @@ pub(super) fn settle_abandoned_tool_claims(svc: &ServiceContext, tab: &str) {
         };
         for claim in list
             .iter_mut()
-            .filter(|claim| !claim.settled && running.as_deref() != Some(claim.nonce.as_str()))
+            .filter(|claim| {
+                !claim.settled
+                    && !running.as_ref().is_some_and(|(epoch, nonce, thread, turn)| {
+                        *epoch == claim.epoch
+                            && nonce == &claim.nonce
+                            && thread.as_deref() == Some(claim.thread.as_str())
+                            && turn.as_deref() == Some(claim.turn.as_str())
+                    })
+            })
         {
             claim.settled = true;
             abandoned.extend(claim.records.iter().cloned());
