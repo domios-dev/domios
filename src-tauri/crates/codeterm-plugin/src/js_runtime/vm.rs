@@ -476,6 +476,12 @@ impl PluginVm {
         self.sandbox.grant_cwd_read_root(cwd);
     }
 
+    /// Record a host-supplied tab workspace cwd as a sandbox read root, and as a
+    /// write root when the plugin holds the persisted `project_write` grant.
+    pub fn grant_tab_workspace(&self, cwd: &Path) {
+        self.sandbox.grant_tab_workspace(cwd);
+    }
+
     /// Re-stamp the plugin's settings into the existing sandbox without rebuilding the
     /// VM, so a config-only reload preserves in-memory state (open chatBackend sessions).
     pub fn reload_settings(&self, settings_json: String) {

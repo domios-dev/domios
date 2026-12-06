@@ -1,6 +1,7 @@
 mod executable;
 mod lock_cleanup;
 mod observation;
+mod workspace_grants;
 
 use super::*;
 use crate::js_runtime::vm::PluginVm;

@@ -436,6 +436,9 @@ impl ModelSwitchExt for ServiceContext {
                 None,
             );
         }
+        if let Some(tab) = self.chatbackend_model_switch_tab(tab_id) {
+            return self.switch_chatbackend_tab_model(&tab, requested, requested_effort);
+        }
         let requested = requested.trim();
         let (resolved_tab, provider) = {
             let mux = self.mux.read();

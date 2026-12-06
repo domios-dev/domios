@@ -49,6 +49,7 @@ pub struct JsChatBackend {
     model_catalogue: ModelCatalogueCapability,
     model_catalogue_input_files: Vec<PathBuf>,
     session_exec_env: parking_lot::Mutex<HashMap<String, HashMap<String, String>>>,
+    session_cwd: parking_lot::Mutex<HashMap<String, PathBuf>>,
 }
 
 impl JsChatBackend {
@@ -73,6 +74,7 @@ impl JsChatBackend {
             model_catalogue: ModelCatalogueCapability::default(),
             model_catalogue_input_files: Vec::new(),
             session_exec_env: parking_lot::Mutex::new(HashMap::new()),
+            session_cwd: parking_lot::Mutex::new(HashMap::new()),
         }
     }
 
@@ -98,6 +100,23 @@ impl JsChatBackend {
                 super::host_credentials::resolved_files(&manifest.credentials),
             ),
             session_exec_env: parking_lot::Mutex::new(HashMap::new()),
+            session_cwd: parking_lot::Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn host_cwd_from_ctx(ctx: &serde_json::Value) -> Option<PathBuf> {
+        ctx.get("identity")
+            .and_then(|identity| identity.get("cwd"))
+            .or_else(|| ctx.get("cwd"))
+            .and_then(|value| value.as_str())
+            .filter(|cwd| !cwd.is_empty())
+            .map(PathBuf::from)
+    }
+
+    fn refresh_session_workspace(&self, session_id: &str) {
+        let cwd = self.session_cwd.lock().get(session_id).cloned();
+        if let Some(cwd) = cwd {
+            self.vm.grant_tab_workspace(&cwd);
         }
     }
 
@@ -337,6 +356,10 @@ impl ChatBackendProvider for JsChatBackend {
     }
 
     fn open_session(&self, ctx: serde_json::Value) -> Result<String, ChatBackendError> {
+        let host_cwd = Self::host_cwd_from_ctx(&ctx);
+        if let Some(cwd) = host_cwd.as_deref() {
+            self.vm.grant_tab_workspace(cwd);
+        }
         let exec_env = chatbackend_host_exec_env(&self.vm, &ctx).map_err(ChatBackendError::Call)?;
         let _guard = super::host_exec::host_env_scope(exec_env.clone());
         let out: OpenOut =
@@ -351,10 +374,14 @@ impl ChatBackendProvider for JsChatBackend {
         self.session_exec_env
             .lock()
             .insert(session_id.clone(), exec_env);
+        if let Some(cwd) = host_cwd {
+            self.session_cwd.lock().insert(session_id.clone(), cwd);
+        }
         Ok(session_id)
     }
 
     fn send_message(&self, session_id: &str, text: &str) -> Result<(), ChatBackendError> {
+        self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
         call_json::<serde_json::Value>(&self.vm, "sendMessage", &[json!(session_id), json!(text)])
             .map_err(|e| map_err("sendMessage", e))?;
@@ -457,6 +484,7 @@ impl ChatBackendProvider for JsChatBackend {
     }
 
     fn send_turn(&self, session_id: &str, turn: HostTurn) -> Result<(), ChatBackendError> {
+        self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
         let turn = serde_json::to_value(&turn)
             .map_err(|e| ChatBackendError::Call(format!("sendTurn payload failed: {e}")))?;
@@ -473,6 +501,7 @@ impl ChatBackendProvider for JsChatBackend {
     }
 
     fn pump(&self, session_id: &str) -> Result<(), ChatBackendError> {
+        self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
         // Optional export, best-effort: errors are swallowed so a flaky pump can't kill the host poll loop.
         let _ = call_json::<serde_json::Value>(&self.vm, "pump", &[json!(session_id)]);
@@ -484,6 +513,7 @@ impl ChatBackendProvider for JsChatBackend {
         session_id: &str,
         cursor: Option<&str>,
     ) -> Result<StructuredChat, ChatBackendError> {
+        self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
         let out: PollOut = call_json(&self.vm, "poll", &[json!(session_id), json!(cursor)])
             .map_err(|e| map_err("poll", e))?;
@@ -539,6 +569,7 @@ impl ChatBackendProvider for JsChatBackend {
         // Optional export; a missing `closeSession` is not an error.
         let _ = call_json::<serde_json::Value>(&self.vm, "closeSession", &[json!(session_id)]);
         self.session_exec_env.lock().remove(session_id);
+        self.session_cwd.lock().remove(session_id);
         Ok(())
     }
 
@@ -564,6 +595,7 @@ impl ChatBackendProvider for JsChatBackend {
             ));
         }
         self.session_exec_env.lock().remove(session_id);
+        self.session_cwd.lock().remove(session_id);
         Ok(())
     }
 
@@ -629,7 +661,20 @@ impl ChatBackendProvider for JsChatBackend {
         })
     }
 
+    fn grant_tab_workspace(&self, cwd: &std::path::Path) {
+        self.vm.grant_tab_workspace(cwd);
+    }
+
+    fn model_switch(&self) -> crate::provider::ModelSwitchMode {
+        if super::vm::has_method(&self.vm, "setModel") {
+            crate::provider::ModelSwitchMode::Live
+        } else {
+            crate::provider::ModelSwitchMode::Unsupported
+        }
+    }
+
     fn set_model(&self, session_id: &str, model: &str) -> Result<(), ChatBackendError> {
+        self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
         // Required for a switch — a missing export surfaces as an error so the command reports "unsupported".
         match call_json::<serde_json::Value>(
@@ -655,6 +700,7 @@ impl ChatBackendProvider for JsChatBackend {
         session_id: &str,
         input: serde_json::Value,
     ) -> Result<(), ChatBackendError> {
+        self.refresh_session_workspace(session_id);
         let _guard = self.exec_env_scope(session_id);
         match call_json::<serde_json::Value>(&self.vm, "watcherTick", &[json!(session_id), input]) {
             Ok(_) => Ok(()),

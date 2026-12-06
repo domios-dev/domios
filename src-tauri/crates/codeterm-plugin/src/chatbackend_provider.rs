@@ -267,6 +267,16 @@ pub trait ChatBackendProvider: Send + Sync {
         Ok(ChatSessionInfo::default())
     }
 
+    /// Grant a host-owned tab workspace cwd on this backend's sandbox (read always;
+    /// write only when the plugin holds the persisted `project_write` grant).
+    fn grant_tab_workspace(&self, _cwd: &std::path::Path) {}
+
+    /// How an open session on this backend switches models mid-session.
+    /// Default `Unsupported`; backends implementing `set_model` override this.
+    fn model_switch(&self) -> crate::provider::ModelSwitchMode {
+        crate::provider::ModelSwitchMode::Unsupported
+    }
+
     /// Switch the model an open session uses next turn. Optional — a backend that can't switch returns an error (default).
     fn set_model(&self, session_id: &str, model: &str) -> Result<(), ChatBackendError> {
         let _ = (session_id, model);
@@ -342,7 +352,7 @@ pub trait ChatBackendProvider: Send + Sync {
             install_command: None,
             badge: None,
             update_command: None,
-            model_switch: crate::provider::ModelSwitchMode::Unsupported,
+            model_switch: self.model_switch(),
             fresh_context_command: None,
             compact_command: None,
             integration_trust_grant: None,

@@ -223,7 +223,8 @@ fn compute_sandbox(
         })
         .unwrap_or_default();
     let grants = crate::js_runtime::grants::load_grants(bundle_dir);
-    let approved = if grants.permissions.get("project_write") == Some(&true) {
+    let project_write_granted = grants.permissions.get("project_write") == Some(&true);
+    let approved = if project_write_granted {
         grants
             .project_write_roots
             .iter()
@@ -248,6 +249,7 @@ fn compute_sandbox(
             approved,
             crate::js_runtime::grants::grants_path(bundle_dir),
         )
+        .with_project_write_grant(project_write_granted)
         .with_token_mode(manifest.capabilities.decision_model.token_mode)
         .with_settings(settings_json))
 }
