@@ -59,6 +59,7 @@ pub struct CapabilityRegistries {
     pub tab_menu: crate::tab_menu::TabMenuRegistryHandle,
     pub surfaces: crate::surfaces::SurfaceRegistryHandle,
     pub bundled_apps: crate::bundled_apps::BundledAppRegistryHandle,
+    pub specializations: crate::specializations::SpecializationRegistryHandle,
     pub plugin_input: crate::plugin_input::PluginInputRegistryHandle,
     pub secret: Option<Arc<dyn SecretBackendRegistrar>>,
 }
@@ -269,6 +270,12 @@ impl CapabilityRegistries {
             }
             self.bundled_apps.register(id.clone(), Arc::new(apps));
         }
+        crate::specializations::register_plugin_specializations(
+            &self.specializations,
+            &id,
+            &manifest.resolved_specializations,
+            vm.agent_commands_allowed(),
+        );
         self.plugin_input.register(
             id.clone(),
             Arc::new(super::JsPluginInputHandler::new(
@@ -291,46 +298,8 @@ impl CapabilityRegistries {
             );
         }
         if caps.transcriber || caps.chat_preprocessor.enabled() {
-            warn_stage_conflicts(&self.transcribe, &self.chat_preprocessor);
+            self.warn_stage_conflicts();
         }
-    }
-
-    pub fn deregister_plugin(&self, id: &str) {
-        self.deregister_common(id);
-        self.chatbackend.unregister(id);
-    }
-
-    /// The reload variant: the plugin is re-registered on the next line, and its
-    /// models resolve asynchronously afterwards, so the catalog must be swapped
-    /// rather than emptied and refilled.
-    fn deregister_plugin_keeping_models(&self, id: &str) {
-        self.deregister_common(id);
-        self.chatbackend.unregister_for_reload(id);
-    }
-
-    fn deregister_common(&self, id: &str) {
-        super::host_transfer::deactivate(id);
-        super::host_exec::drop_plugin_jobs(id);
-        crate::media_delivery::revoke_plugin(id);
-        self.decision_model.unregister(id);
-        self.transcribe.unregister(id);
-        self.converter.unregister(id);
-        self.graph_nodes.unregister(id);
-        self.event_source.unregister(id);
-        if let Some(reg) = &self.secret {
-            reg.unregister_secret_backend(id);
-        }
-        self.glance.unregister(id);
-        self.bubble.unregister(id);
-        self.view.unregister(id);
-        self.chat_preprocessor.unregister(id);
-        self.agent_command.unregister(id);
-        self.webhook_receiver.unregister(id);
-        self.local_recording.unregister(id);
-        self.tab_menu.unregister(id);
-        self.surfaces.unregister(id);
-        self.bundled_apps.unregister(id);
-        self.plugin_input.unregister(id);
     }
 }
 
@@ -1155,33 +1124,6 @@ fn grants_mtime_for(manifest_path: &std::path::Path) -> SystemTime {
         .parent()
         .map(|dir| mtime_or_epoch(&super::grants::grants_path(dir)))
         .unwrap_or(SystemTime::UNIX_EPOCH)
-}
-
-fn warn_stage_conflicts(
-    transcribers: &crate::transcribe::TranscribeRegistry,
-    preprocessors: &dyn crate::chatpreprocessor::ChatPreprocessorPort,
-) {
-    let voice = transcribers.ids();
-    let text = preprocessors.active_preprocessors();
-    if voice.len() > 1 {
-        log::warn!(
-            "[chatpipeline] voice slot grabbed by >1 stage ({}); they would run twice — uninstall one",
-            voice.join(", ")
-        );
-    }
-    let mut scopes: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
-    for stage in text {
-        scopes
-            .entry(stage.provider_scope().map(str::to_owned))
-            .or_default()
-            .push(stage.id().to_string());
-    }
-    for ids in scopes.into_values().filter(|ids| ids.len() > 1) {
-        log::warn!(
-            "[chatpipeline] text slot grabbed by >1 stage ({}); they would run twice — uninstall one",
-            ids.join(", ")
-        );
-    }
 }
 
 #[cfg(test)]

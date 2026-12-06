@@ -1,6 +1,70 @@
 use super::*;
 
 impl CapabilityRegistries {
+    pub fn deregister_plugin(&self, id: &str) {
+        self.deregister_common(id);
+        self.chatbackend.unregister(id);
+    }
+
+    /// The reload variant: the plugin is re-registered on the next line, and its
+    /// models resolve asynchronously afterwards, so the catalog must be swapped
+    /// rather than emptied and refilled.
+    pub(super) fn deregister_plugin_keeping_models(&self, id: &str) {
+        self.deregister_common(id);
+        self.chatbackend.unregister_for_reload(id);
+    }
+
+    fn deregister_common(&self, id: &str) {
+        super::super::host_transfer::deactivate(id);
+        super::super::host_exec::drop_plugin_jobs(id);
+        crate::media_delivery::revoke_plugin(id);
+        self.decision_model.unregister(id);
+        self.transcribe.unregister(id);
+        self.converter.unregister(id);
+        self.graph_nodes.unregister(id);
+        self.event_source.unregister(id);
+        if let Some(reg) = &self.secret {
+            reg.unregister_secret_backend(id);
+        }
+        self.glance.unregister(id);
+        self.bubble.unregister(id);
+        self.view.unregister(id);
+        self.chat_preprocessor.unregister(id);
+        self.agent_command.unregister(id);
+        self.webhook_receiver.unregister(id);
+        self.local_recording.unregister(id);
+        self.tab_menu.unregister(id);
+        self.surfaces.unregister(id);
+        self.bundled_apps.unregister(id);
+        self.specializations.unregister(id);
+        self.plugin_input.unregister(id);
+    }
+
+    pub(super) fn warn_stage_conflicts(&self) {
+        use crate::chatpreprocessor::ChatPreprocessorPort as _;
+        let voice = self.transcribe.ids();
+        let text = self.chat_preprocessor.active_preprocessors();
+        if voice.len() > 1 {
+            log::warn!(
+                "[chatpipeline] voice slot grabbed by >1 stage ({}); they would run twice — uninstall one",
+                voice.join(", ")
+            );
+        }
+        let mut scopes: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
+        for stage in text {
+            scopes
+                .entry(stage.provider_scope().map(str::to_owned))
+                .or_default()
+                .push(stage.id().to_string());
+        }
+        for ids in scopes.into_values().filter(|ids| ids.len() > 1) {
+            log::warn!(
+                "[chatpipeline] text slot grabbed by >1 stage ({}); they would run twice — uninstall one",
+                ids.join(", ")
+            );
+        }
+    }
+
     pub(super) fn suspend_invalid_channel_apps(&self, id: &str) -> bool {
         let Some(existing) = self.bundled_apps.get(id) else {
             return false;

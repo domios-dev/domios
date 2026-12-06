@@ -603,6 +603,7 @@ impl Reader<'_> {
                 "start" => role.start = self.start(value, &field),
                 "model" => role.model = self.model(value, &field),
                 "reasoning" => role.reasoning = self.string(value, &field),
+                "specialization" => role.specialization = self.specialization(value, &field),
                 "skills" => role.skills = self.strings(value, &field),
                 "tools" => role.tools = self.strings(value, &field),
                 "files" => role.files = self.strings(value, &field),
@@ -662,6 +663,48 @@ impl Reader<'_> {
                 None
             }
         }
+    }
+
+    fn specialization(&mut self, node: &Node, path: &str) -> Option<crate::RoleSpecialization> {
+        let entries = self.map(node, path)?;
+        let (mut harness, mut profile, mut source, mut summary, mut file) =
+            (None, None, None, None, None);
+        for (key, value) in entries {
+            let field = child_path(path, &key.text);
+            match key.text.as_str() {
+                "harness" => harness = self.string(value, &field),
+                "profile" => profile = self.string(value, &field),
+                "source" => source = self.string(value, &field),
+                "summary" => summary = self.string(value, &field),
+                "file" => file = self.string(value, &field),
+                _ => self.unknown(key, path),
+            }
+        }
+        for (field, present) in [
+            (
+                "harness",
+                entries.iter().any(|(key, _)| key.text == "harness"),
+            ),
+            (
+                "profile",
+                entries.iter().any(|(key, _)| key.text == "profile"),
+            ),
+            (
+                "source",
+                entries.iter().any(|(key, _)| key.text == "source"),
+            ),
+        ] {
+            if !present {
+                self.missing(path, node, field);
+            }
+        }
+        Some(crate::RoleSpecialization {
+            harness: harness?,
+            profile: profile?,
+            source: source?,
+            summary,
+            file,
+        })
     }
 
     fn model(&mut self, node: &Node, path: &str) -> Option<ModelPreference> {

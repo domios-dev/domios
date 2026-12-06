@@ -40,7 +40,12 @@ fn target<'a>(
     Ok(current)
 }
 
-fn diff(before: &str, after: &str) -> String {
+pub(super) fn unified_diff(
+    before: &str,
+    after: &str,
+    before_label: &str,
+    after_label: &str,
+) -> String {
     if before == after {
         return String::new();
     }
@@ -54,7 +59,7 @@ fn diff(before: &str, after: &str) -> String {
         .take_while(|(a, b)| a == b)
         .count();
     let mut output = format!(
-        "--- pinned\n+++ shipped\n@@ -{},{} +{},{} @@\n",
+        "--- {before_label}\n+++ {after_label}\n@@ -{},{} +{},{} @@\n",
         prefix + 1,
         old.len() - prefix - suffix,
         prefix + 1,
@@ -73,6 +78,10 @@ fn diff(before: &str, after: &str) -> String {
         }
     }
     output
+}
+
+fn diff(before: &str, after: &str) -> String {
+    unified_diff(before, after, "pinned", "shipped")
 }
 
 impl TeamRoleStore {

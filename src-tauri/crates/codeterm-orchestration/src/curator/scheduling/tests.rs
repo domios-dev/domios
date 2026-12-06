@@ -82,6 +82,7 @@ fn a_curator_round_runs_on_its_registered_pick_and_otherwise_mirrors_the_orchest
         consent_decision_id: None,
         files: Vec::new(),
         skills: Vec::new(),
+        specialization: None,
         registered_at: 1,
     };
 

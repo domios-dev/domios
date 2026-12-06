@@ -22,6 +22,7 @@ pub mod app_quit;
 pub mod api_contracts;
 pub mod workspace_close_preview;
 
+pub use codeterm_team_package::specialization;
 pub use workspace_close_preview::*;
 
 pub mod workspace_app;

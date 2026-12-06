@@ -152,3 +152,73 @@ fn pair_parses_the_acknowledge_leaf_declaration() {
         _ => panic!("expected team pair"),
     }
 }
+
+#[test]
+fn team_specialization_verbs_parse() {
+    let show = Cli::try_parse_from([
+        "domios",
+        "team",
+        "specialization",
+        "show",
+        "team_alpha",
+        "--role",
+        "orchestrator",
+    ])
+    .expect("team specialization show parses");
+    assert!(matches!(
+        show.command,
+        Commands::Team {
+            action: TeamAction::Specialization {
+                action: super::specialization::TeamSpecializationAction::Show { team_id, role }
+            }
+        } if team_id == "team_alpha" && role.as_deref() == Some("orchestrator")
+    ));
+
+    let revise = Cli::try_parse_from([
+        "domios",
+        "team",
+        "specialization",
+        "revise",
+        "team_alpha",
+        "--role",
+        "orchestrator",
+        "--harness",
+        "rotterdom",
+        "--profile",
+        "audio-producer",
+        "--source",
+        "team",
+        "--profile-file",
+        "profile.json",
+        "--expected-revision",
+        "2",
+        "--reason",
+        "Tighten tool allowlist",
+    ])
+    .expect("team specialization revise parses");
+    assert!(matches!(
+        revise.command,
+        Commands::Team {
+            action: TeamAction::Specialization {
+                action: super::specialization::TeamSpecializationAction::Revise {
+                    team_id,
+                    role,
+                    harness,
+                    profile,
+                    source,
+                    profile_file,
+                    expected_revision,
+                    reason,
+                    ..
+                }
+            }
+        } if team_id == "team_alpha"
+            && role == "orchestrator"
+            && harness == "rotterdom"
+            && profile == "audio-producer"
+            && source == "team"
+            && profile_file.as_deref() == Some("profile.json")
+            && expected_revision == Some(2)
+            && reason.as_deref() == Some("Tighten tool allowlist")
+    ));
+}
