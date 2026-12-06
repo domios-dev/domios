@@ -22,6 +22,8 @@ export interface PluginTrayAction {
   id: string;
   label: string;
   tone?: PluginTrayTone;
+  args?: Record<string, unknown>;
+  prompt?: string;
 }
 
 export interface PluginTrayItem {

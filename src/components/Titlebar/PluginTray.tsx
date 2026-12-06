@@ -6,6 +6,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useOptionalMuxActions, useOptionalMuxSnapshot } from "../Extensions/useOptionalMux";
 import type { MuxContextSnapshot } from "../Extensions/storeModel";
 import type { MultiplexerActionsContextType } from "../../store/multiplexer/context";
+import { askGeneralAgent, focusTab } from "../../lib/generalAgent";
 import { PluginTrayIcon } from "./pluginTrayIcon";
 import {
   usePluginTray,
@@ -149,8 +150,10 @@ function navigateToTab(
   } else if (workspaceId && muxActions?.setActiveTab) {
     muxActions.setActiveWorkspace?.(workspaceId);
     muxActions.setActiveTab(workspaceId, tabId);
+  } else if (muxActions?.setFocusedTab) {
+    muxActions.setFocusedTab(tabId);
   } else {
-    muxActions?.setFocusedTab?.(tabId);
+    focusTab(tabId, workspaceId);
   }
   onNavigate();
 }
@@ -303,6 +306,8 @@ function KeepAwakeFlyoutTile({
 
 export function PluginTray({ locked = false }: { locked?: boolean }) {
   const [panel, setPanel] = useState<TrayPanelState>({ kind: "closed" });
+  const [localError, setLocalError] = useState<{ pluginId: string; message: string } | null>(null);
+  const [askingGeneral, setAskingGeneral] = useState(false);
   const pinnedIds = usePinnedTrayIds();
   const chevronRef = useRef<HTMLButtonElement | null>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -334,8 +339,39 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
   }, []);
 
   const closePanel = useCallback(() => {
+    setLocalError(null);
     setPanel({ kind: "closed" });
   }, []);
+
+  const handleTrayAction = useCallback(
+    async (entry: PluginTrayEntry, action: PluginTrayAction, itemId?: string) => {
+      setLocalError(null);
+      if (action.id === "ask-general") {
+        const rawPrompt =
+          typeof action.args?.prompt === "string"
+            ? action.args.prompt
+            : typeof action.prompt === "string"
+              ? action.prompt
+              : "";
+        const prompt = rawPrompt.trim() || `Help me with ${entry.displayName}`;
+        setAskingGeneral(true);
+        try {
+          await askGeneralAgent({ workspaces: mux.workspaces, tabs: mux.tabs }, prompt);
+          closePanel();
+        } catch (err) {
+          setLocalError({
+            pluginId: entry.pluginId,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          setAskingGeneral(false);
+        }
+        return;
+      }
+      await runAction(entry.pluginId, action.id, itemId);
+    },
+    [closePanel, mux.tabs, mux.workspaces, runAction],
+  );
 
   // Close the tray flyout cleanly if the last hidden item gets pinned or disappears.
   useEffect(() => {
@@ -378,8 +414,10 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
     anchorRef.current = null;
   }
 
-  const openBusy = Boolean(openEntry && busyPluginId === openEntry.pluginId);
-  const openError = openEntry ? errors[openEntry.pluginId] : undefined;
+  const openBusy = Boolean(openEntry && (busyPluginId === openEntry.pluginId || askingGeneral));
+  const openError = openEntry
+    ? (localError?.pluginId === openEntry.pluginId ? localError.message : undefined) ?? errors[openEntry.pluginId]
+    : undefined;
   const openMetrics = openEntry?.snapshot.metrics ?? [];
   const openItems = openEntry?.snapshot.items ?? [];
   const openActions = openEntry?.snapshot.actions ?? [];
@@ -723,7 +761,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                               key={action.id}
                               action={action}
                               disabled={openBusy}
-                              onClick={() => void runAction(openEntry.pluginId, action.id, item.id)}
+                              onClick={() => void handleTrayAction(openEntry, action, item.id)}
                             />
                           ))}
                         </div>
@@ -757,7 +795,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                       key={action.id}
                       action={action}
                       disabled={openBusy}
-                      onClick={() => void runAction(openEntry.pluginId, action.id)}
+                      onClick={() => void handleTrayAction(openEntry, action)}
                     />
                   ))}
                 </div>

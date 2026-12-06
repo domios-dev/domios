@@ -300,6 +300,76 @@ it("renders clickable tab links for Tab HEX and domios tab tags in metrics and i
   expect(host.querySelector('[data-testid="plugin-tray-popover-receiver-plugin"]')).toBeNull();
 });
 
+it("handles ask-general actions directly via General Agent and closes the popover without calling plugin_tray_action", async () => {
+  const focusEvents: Array<{ tabId?: string; workspaceId?: string }> = [];
+  const onFocus = (event: Event) => {
+    focusEvents.push((event as CustomEvent<{ tabId?: string; workspaceId?: string }>).detail);
+  };
+  window.addEventListener("codeterm:focus-tab", onFocus);
+
+  plugins = [
+    makeEntry({
+      pluginId: "local-models",
+      displayName: "Local Models",
+      snapshot: {
+        visible: true,
+        badge: "2.0G",
+        tone: "idle",
+        title: "Local Models",
+        actions: [
+          {
+            id: "ask-general",
+            label: "Ask General",
+            tone: "active",
+            args: { prompt: "Which local models fit on my RTX 4090?" },
+          },
+        ],
+      },
+    }),
+  ];
+  backend.invoke.mockImplementation(async (command: string) => {
+    if (command === "plugin_tray") return { plugins } satisfies PluginTrayResponse;
+    if (command === "chat_send_text") return undefined;
+    throw new Error(`unexpected command: ${command}`);
+  });
+  const muxState = {
+    workspaces: [{ id: "ws-general", name: "General", protected: true, tabs: ["gen-tab"], active_tab_id: "gen-tab", cwd: null }],
+    teams: [],
+    tabs: {
+      "gen-tab": { id: "gen-tab", title: "Domios", workspace_id: "ws-general", protected: true },
+    },
+    active_workspace_id: "ws-general",
+  };
+  const store = createMuxStateStore(() => muxState as never);
+
+  try {
+    await act(async () => {
+      root.render(
+        <MuxStateStoreContext.Provider value={store}>
+          <PluginTray />
+        </MuxStateStoreContext.Provider>,
+      );
+    });
+
+    await openPluginFromTray("local-models");
+    const askBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent === "Ask General",
+    )!;
+    expect(askBtn).not.toBeNull();
+
+    await act(async () => askBtn.click());
+    expect(backend.invoke).toHaveBeenCalledWith("chat_send_text", {
+      tabId: "gen-tab",
+      text: "Which local models fit on my RTX 4090?",
+    });
+    expect(backend.invoke).not.toHaveBeenCalledWith("plugin_tray_action", expect.anything());
+    expect(focusEvents).toEqual([{ tabId: "gen-tab", workspaceId: "ws-general" }]);
+    expect(host.querySelector('[data-testid="plugin-tray-popover-local-models"]')).toBeNull();
+  } finally {
+    window.removeEventListener("codeterm:focus-tab", onFocus);
+  }
+});
+
 it("dispatches item and footer actions and renders the refreshed snapshot", async () => {
   await openPluginFromTray("demo-runtime");
 
