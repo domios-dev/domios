@@ -76,6 +76,7 @@ fn token_only_reading_is_visible_without_fabricating_allowance() {
                 cache_write_tokens: None,
                 used_tokens: Some(15),
                 window_tokens: Some(100),
+                compaction_threshold_tokens: None,
             },
         }),
         rate_limits: None,
@@ -320,6 +321,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
         thread_id: "own-thread".into(),
         used_tokens: used,
         window_tokens: window,
+        compaction_threshold_tokens: None,
         cost_micros: cost,
     };
     crate::async_runtime::block_on(subscriber::publish_events(
@@ -374,6 +376,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
         cache_write_tokens: None,
         used_tokens: Some(6),
         window_tokens: Some(300),
+        compaction_threshold_tokens: Some(250),
     };
     usage(&fixture.service, &session, token_usage.clone(), 12);
     let current = fixture
@@ -387,6 +390,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
         .unwrap();
     assert_eq!(current.used_tokens, 6);
     assert_eq!(current.window_tokens, 300);
+    assert_eq!(current.compaction_threshold_tokens, Some(250));
     assert_eq!(current.cost_usd, Some(0.5));
     token_usage.used_tokens = None;
     token_usage.window_tokens = None;
@@ -423,6 +427,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
             thread_id: "foreign-thread".into(),
             used_tokens: 99,
             window_tokens: 100,
+            compaction_threshold_tokens: None,
             cost_micros: None,
         }],
         15,
@@ -578,6 +583,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: Some(100),
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         10,
     );
@@ -593,6 +599,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: Some(100),
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         11,
     );
@@ -608,6 +615,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: None,
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         12,
     );
@@ -636,6 +644,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: None,
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         13,
     );

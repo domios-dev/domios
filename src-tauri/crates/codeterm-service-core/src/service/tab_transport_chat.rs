@@ -720,6 +720,9 @@ impl ServiceContext {
                 self.observe_chatbackend_activity(plugin_id, session_id, &bound, &delta);
                 if delta.done == Some(true) {
                     self.record_chatbackend_completed_usage(plugin_id, session_id, &bound, &delta);
+                    if !delta.messages.is_empty() {
+                        self.sync_chatbackend_context(plugin_id, session_id, &bound);
+                    }
                 }
                 Ok(delta)
             }
@@ -727,6 +730,45 @@ impl ServiceContext {
                 self.chatbackend_liveness_failure(plugin_id, session_id, &bound, &error);
                 Err(error)
             }
+        }
+    }
+
+    fn sync_chatbackend_context(
+        &self,
+        plugin_id: &str,
+        session_id: &str,
+        bound: &liveness::BoundSession,
+    ) {
+        if bound.current().is_err() {
+            return;
+        }
+        let context = bound
+            .provider
+            .session_info(session_id)
+            .ok()
+            .and_then(|info| info.context)
+            .or_else(|| {
+                if !bound.provider.supports_completed_usage() {
+                    return None;
+                }
+                let last = bound.provider.completed_usage(session_id).ok()?.pop()?;
+                Some(codeterm_types::agent::context::TurnContext {
+                    used_tokens: last.tokens.input,
+                    window_tokens: 0,
+                    compaction_threshold_tokens: None,
+                    cost_usd: None,
+                    source: "chatbackend-usage".into(),
+                })
+            });
+        if let Some(context) = context {
+            crate::service::context_feed::apply_chatbackend(
+                self,
+                plugin_id,
+                session_id,
+                &bound.tab_id,
+                &bound.binding_nonce,
+                context,
+            );
         }
     }
 

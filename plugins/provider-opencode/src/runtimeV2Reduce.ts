@@ -1,6 +1,6 @@
 import type {AgentEvent, ChatMsg, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReduction} from "@codeterm/plugin-sdk";
 import {fail, json, object, text, utf8Length} from "./runtimeProtocol";
-import {binding} from "./runtimeState";
+import {binding, modelContextLimit} from "./runtimeState";
 import {contentId, toolId, v2Content} from "./runtimeV2Projection";
 import {v2Prompt} from "./runtimeV2Requests";
 import {v2LoginEvents} from "./runtimeV2Auth";
@@ -8,7 +8,7 @@ import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
 import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, observeDurable, promotedInputs, type V2InputState} from "./runtimeV2Input";
 
 interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string}}
-interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;compacting?:boolean;compactionId?:string;parts:Record<string,Part>;inputs:V2InputState}
+interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;model?:string;compacting?:boolean;compactionId?:string;parts:Record<string,Part>;inputs:V2InputState}
 function current(ctx:RuntimeContext, raw:JsonValue):State {
   const old=object(raw);
   if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return {protocol:"v2",epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,seen:[],evidenced:[],completed:[],pendingPrompts:[],parts:Object.create(null),inputs:inputState()};
@@ -69,6 +69,14 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     }
     if (type === "session.compaction.ended") {
       state.compacting=false;
+      const model=object(data.model);
+      if (text(model.providerID) && text(model.id)) state.model=`${model.providerID}/${model.id}`;
+      const tokens=object(data.tokens);
+      const postTokens=tokens.output;
+      if (typeof postTokens === "number" && Number.isSafeInteger(postTokens) && postTokens >= 0) {
+        const limit=modelContextLimit(ctx,state.model);
+        events.push({kind:"context",threadId:ctx.threadId,used_tokens:postTokens,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {})});
+      }
       events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:state.compactionId ?? id,seq:++state.seq,type:"system",content:"",timelineMarker:{kind:"context_compaction"}}},
         {kind:"turnState",threadId:ctx.threadId,state:"idle"});
       delete state.compactionId;
@@ -139,13 +147,20 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     if (!message) continue;
     if (type === "session.step.started") {
       const model=object(data.model);
-      if (text(model.providerID) && text(model.id)) events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model:`${model.providerID}/${model.id}`,...(text(model.variant) ? {effort:String(model.variant)} : {})}});
+      if (text(model.providerID) && text(model.id)) {
+        state.model=`${model.providerID}/${model.id}`;
+        events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model:state.model,...(text(model.variant) ? {effort:String(model.variant)} : {})}});
+      }
       continue;
     }
     if (type === "session.step.ended") {
       const tokens=object(data.tokens), cache=object(tokens.cache);
       const counts=[tokens.input,tokens.output,tokens.reasoning,cache.read,cache.write];
-      if (counts.every(value=>typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:message,input_tokens:Number(tokens.input)+Number(cache.read),output_tokens:Number(tokens.output)+Number(tokens.reasoning),cache_read_tokens:Number(cache.read),cache_write_tokens:Number(cache.write),...(typeof data.cost === "number" && Number.isFinite(data.cost) && data.cost >= 0 ? {cost_micros:Math.round(data.cost*1e6)} : {})}});
+      if (counts.every(value=>typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
+        const occupancy=Number(tokens.input)+Number(cache.read)+Number(cache.write);
+        const limit=modelContextLimit(ctx,state.model);
+        events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:message,input_tokens:Number(tokens.input)+Number(cache.read),output_tokens:Number(tokens.output)+Number(tokens.reasoning),cache_read_tokens:Number(cache.read),cache_write_tokens:Number(cache.write),used_tokens:occupancy,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {}),...(typeof data.cost === "number" && Number.isFinite(data.cost) && data.cost >= 0 ? {cost_micros:Math.round(data.cost*1e6)} : {})}});
+      }
       continue;
     }
     if (/^session\.(text|reasoning)\./.test(type) && Number.isSafeInteger(data.ordinal) && Number(data.ordinal) >= 0) {

@@ -20,12 +20,15 @@ pub struct PresetInfo {
     pub description: Option<String>,
 }
 
-/// Live state of an open chatBackend session — currently just its model. `model: None` ⇒ the backend exposes no session model.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
+/// Live state of an open chatBackend session: its active model and optional context occupancy/window.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, ts_rs::TS)]
 pub struct ChatSessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context: Option<codeterm_types::agent::context::TurnContext>,
 }
 
 #[derive(Debug, serde::Deserialize, ts_rs::TS)]

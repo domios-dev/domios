@@ -74,7 +74,7 @@ fn context_event_wire_shape_and_owned_thread_validation() {
         thread_id: Some("own".into()),
         ..Default::default()
     };
-    let raw = json!({"kind":"context","threadId":"own","used_tokens":53000,"window_tokens":200000,"cost_micros":45000});
+    let raw = json!({"kind":"context","threadId":"own","used_tokens":53000,"window_tokens":200000,"compaction_threshold_tokens":180000,"cost_micros":45000});
     let event: AgentRuntimeEvent = serde_json::from_value(raw.clone()).unwrap();
     assert_eq!(serde_json::to_value(&event).unwrap(), raw);
     let reduction = RuntimeReduction {
@@ -86,6 +86,8 @@ fn context_event_wire_shape_and_owned_thread_validation() {
         json!({"kind":"context","threadId":"foreign","used_tokens":1,"window_tokens":2}),
         json!({"kind":"context","threadId":"own","used_tokens":9007199254740992_u64,"window_tokens":2}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":9007199254740992_u64}),
+        json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"compaction_threshold_tokens":0}),
+        json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"compaction_threshold_tokens":9007199254740992_u64}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"cost_micros":9007199254740992_u64}),
     ] {
         let event: AgentRuntimeEvent = serde_json::from_value(raw).unwrap();

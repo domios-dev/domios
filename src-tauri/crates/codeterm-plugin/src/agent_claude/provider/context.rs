@@ -16,6 +16,7 @@ pub(super) fn parse(record: &Value) -> Option<TurnContext> {
         return Some(TurnContext {
             used_tokens,
             window_tokens: 0,
+            compaction_threshold_tokens: None,
             cost_usd: None,
             source: "claude-jsonl-compaction".into(),
         });
@@ -51,6 +52,7 @@ pub(super) fn parse(record: &Value) -> Option<TurnContext> {
     let context = TurnContext {
         used_tokens: input.checked_add(creation)?.checked_add(read)?,
         window_tokens: window,
+        compaction_threshold_tokens: None,
         cost_usd: record
             .pointer("/cost/total_cost_usd")
             .and_then(Value::as_f64)
