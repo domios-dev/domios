@@ -18,6 +18,14 @@ public technical contract; they do not select a legacy data root.
 
 ## Host I/O jobs
 
+HTTP/SSE GET request parameters may use `responseFields` to keep named top-level
+response fields and selected object members of their array entries. Members may
+be bare keys or JSON Pointers into objects (at most eight segments and 4096 bytes).
+Pointers preserve their object structure and use `~0`/`~1` escaping. Existing
+transport and runtime byte limits still apply. This lets a provider select the
+exact model's capability without marshalling unrelated catalogue metadata into
+QuickJS; it grants no new origin, filesystem, SQLite or environment access.
+
 Every plugin must declare `hostIoJobs: true`; Domios 1.20.0 refuses false or
 omitted declarations before evaluating the bundle. `hostApi` remains 2. Plugins use
 `host.io(request, then)` for blocking host operations. The host releases the VM
@@ -354,6 +362,17 @@ its `initialized` result. The host then submits during that turn with
 and answers in its own reply. Return a `refused` step with `beforeAcceptance: true`
 only when the agent proved it did not take the input; the host holds it for the
 next prompt. Any other failure stays uncertain and is never resent.
+
+For an HTTP/SSE provider with `completionEvents: true`, a joined request's reply
+acknowledges admission only. Original execution completion retires the live
+request, including a lost reply. Up to eight late write witnesses and their
+claims remain available for exact provider evidence; eviction leaves the
+original input uncertain and never replays it. This bounded retention cannot
+consume live request admission. This input request never owns foreground
+activity, completion or cancellation of that execution. A reducer must prove
+actual consumption, not queue admission, and attribute it to the execution whose
+authenticated event ordering contains it. A successor execution receives its own
+turn identity; ambiguous consumption remains unconfirmed and never replays.
 
 The write receipt releases the submit gate with a written/awaiting-evidence
 outcome, displayed as `submit_unconfirmed`; it does not invent delivery. The first

@@ -7,9 +7,10 @@ import {parseUsageRecord} from "./usageRecord";
 import {count} from "../../provider-shared/usageRecord";
 import {v2Reduce} from "./runtimeV2Reduce";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
+import {omissionNotice, transmittedAttachments} from "./runtimeAttachments";
 
 interface Part {seq:number;bytes:number}
-interface Echo {text:boolean;files:number[];itemId?:string}
+interface Echo {text:boolean;files:{id:string;index:number}[];itemId?:string}
 interface State {
   epoch:number;nonce:string;thread:string;seq:number;turn?:string;
   messages:Record<string,Record<string,unknown>>;parts:Record<string,Part>;echoes:Record<string,Echo>;
@@ -23,7 +24,7 @@ function stateFor(ctx:RuntimeContext, raw:JsonValue):State {
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.thread !== ctx.threadId)
     return {epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,messages:Object.create(null),parts:Object.create(null),echoes:Object.create(null),evidenced:[],completed:[],usage:[],errors:[]};
   const state=previous as unknown as State;
-  return {...state,messages:Object.assign(Object.create(null),state.messages),parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part}])),echoes:Object.fromEntries(Object.entries(state.echoes).map(([id,echo])=>[id,{...echo,files:[...echo.files]}])),evidenced:[...state.evidenced],completed:[...state.completed],usage:[...state.usage],errors:[...(state.errors ?? [])]};
+  return {...state,messages:Object.assign(Object.create(null),state.messages),parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part}])),echoes:Object.fromEntries(Object.entries(state.echoes).map(([id,echo])=>[id,{...echo,files:echo.files.map(file=>({...file}))}])),evidenced:[...state.evidenced],completed:[...state.completed],usage:[...state.usage],errors:[...(state.errors ?? [])]};
 }
 function bounded<T>(map:Record<string,T>, limit:number):void {
   const keys=Object.keys(map);
@@ -70,18 +71,23 @@ function evidence(ctx:RuntimeContext, state:State, part:Record<string,unknown>, 
   const witness=ctx.streamWindow?.turnRequests?.find(request=>request.sendId === planned.sendId);
   if (!claim || !witness || !witness.written && witness.handedOff !== true || witness.afterSequence === undefined || sequence === undefined || sequence <= witness.afterSequence) return;
   const echo=state.echoes[planned.sendId] ?? {text:false,files:[]};
+  const attachments=transmittedAttachments(planned,claim.input.attachments);
+  const partId=text(part.id);
+  if (!partId) return;
+  echo.files=echo.files.filter(file=>file.id !== partId);
   if (part.type === "text" && part.text === claim.input.text && part.synthetic !== true) {echo.text=true;echo.itemId=String(part.id);}
   if (part.type === "file") {
-    const index=claim.input.attachments.findIndex(attachment=>attachment.mimeType === part.mime && attachmentUrl(attachment) === part.url);
-    if (index >= 0 && !echo.files.includes(index)) echo.files.push(index);
+    const index=attachments.findIndex((attachment,index)=>!echo.files.some(file=>file.index === index) && attachment.mimeType === part.mime && attachmentUrl(attachment) === part.url);
+    if (index >= 0) echo.files.push({id:partId,index});
   }
   state.echoes[planned.sendId]=echo;
-  if (!echo.text || echo.files.length !== claim.input.attachments.length) return;
+  if (!echo.text || echo.files.length !== attachments.length) return;
   state.evidenced.push(planned.sendId);
   state.evidenced=state.evidenced.slice(-256);
   delete state.echoes[planned.sendId];
   events.push({kind:"chatItem",threadId:ctx.threadId!,item:{id:planned.messageId,seq:++state.seq,type:"user",content:claim.input.text,attachments:claim.input.attachments.map(attachment=>({id:attachment.id,mimeType:attachment.mimeType,url:attachmentUrl(attachment)}))}},
     {kind:"sendEvidence",threadId:ctx.threadId!,sendId:planned.sendId,turnId:witness.turnId,itemId:planned.messageId});
+  if (attachments.length !== claim.input.attachments.length) events.push(...omissionNotice(ctx,planned,claim.input.attachments,++state.seq));
 }
 export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly RuntimeFrame[]):RuntimeReduction {
   const protocol=binding(ctx).protocol;
@@ -135,6 +141,8 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     }
     if (type === "message.part.updated") {
       const part=object(params.part), id=text(part.id), info=state.messages[String(part.messageID)];
+      if (id && info?.role === "user" && info.summary !== true)
+        evidence(ctx,state,part,ctx.streamWindow?.frameSequences?.[index],events);
       if (part.type === "compaction" && id && !state.parts[id]) {
         state.parts[id]={seq:++state.seq,bytes:0};state.compacting=true;state.compactionCompletionPending=false;delete state.compactionId;
         events.push({kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"});
@@ -143,7 +151,6 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       if (!id || !info) continue;
       if (info.summary === true) continue;
       if (info.role === "user") {
-        evidence(ctx,state,part,ctx.streamWindow?.frameSequences?.[index],events);
         if (!binding(ctx).sends.some(send=>send.messageId === part.messageID) && part.type === "text" && typeof part.text === "string" && part.synthetic !== true)
           events.push({kind:"chatItemPatch",threadId:ctx.threadId,item:{id:String(part.messageID),seq:++state.seq,type:"user",content:part.text}});
         continue;
