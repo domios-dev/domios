@@ -266,6 +266,7 @@ impl Drop for Process {
     }
 }
 
+#[cfg(test)]
 pub(super) fn spawn(
     launch: &super::launch_profile::ResolvedLaunch,
     tab_cwd: &str,
