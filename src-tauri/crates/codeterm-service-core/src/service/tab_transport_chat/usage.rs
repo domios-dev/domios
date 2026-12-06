@@ -104,6 +104,9 @@ impl ServiceContext {
                     source: "chatbackend-usage".into(),
                 })
             });
+        if !current() || bound.current().is_err() {
+            return;
+        }
         if let Some(context) = context {
             crate::service::context_feed::apply_chatbackend(
                 self,

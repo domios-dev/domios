@@ -57,6 +57,7 @@ fn carry_compaction_threshold(
 ) -> Option<u64> {
     match next_window {
         Some(0) => None,
+        None if previous_window == Some(0) => None,
         Some(window) => next_threshold.or_else(|| {
             (previous_window == Some(window))
                 .then_some(previous_threshold)

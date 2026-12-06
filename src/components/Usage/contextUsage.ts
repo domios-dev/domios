@@ -101,7 +101,7 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
   compactionThreshold: number | null;
 } {
   const raw = context && typeof context === "object" ? (context as Record<string, unknown>) : null;
-  const runtimeTokens = runtime?.token_usage?.value as (NonNullable<RuntimeUsageProjection["token_usage"]>["value"] & { compaction_threshold_tokens?: unknown }) | undefined;
+  const runtimeTokens = runtime?.token_usage?.value;
   const rawUsed = raw ? nonNegativeInt(raw.used_tokens) : null;
   const rawWindow = raw ? nonNegativeInt(raw.window_tokens) : null;
   const rawThreshold = raw ? positiveInt(raw.compaction_threshold_tokens) : null;
