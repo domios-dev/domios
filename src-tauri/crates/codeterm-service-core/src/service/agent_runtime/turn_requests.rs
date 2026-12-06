@@ -135,6 +135,7 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
                 turn_id: Some(turn.into()),
             })));
     }
+    session.control_changes.send_replace(());
     true
 }
 
@@ -543,6 +544,17 @@ async fn await_reply(
             ));
         }
         validate(svc, session, &pending.context)?;
+        if pending.input_only && pending.observed.load(Ordering::Acquire) {
+            return Ok(RuntimeResult::TurnAccepted {
+                thread_id: pending
+                    .context
+                    .thread_id
+                    .clone()
+                    .ok_or(RuntimeFailure::Superseded)?,
+                send_id: pending.send_id.clone(),
+                turn_id: None,
+            });
+        }
         if pending.input_only
             && (pending.witness.written() || pending.witness.handed_off())
             && pending
@@ -1041,7 +1053,7 @@ pub(super) async fn cancel_timed_out(
         .turn_requests
         .lock()
         .values()
-        .filter(|pending| pending.context.epoch == epoch)
+        .filter(|pending| pending.context.epoch == epoch && !pending.input_only)
         .cloned()
         .collect::<Vec<_>>();
     for turn in &pending {

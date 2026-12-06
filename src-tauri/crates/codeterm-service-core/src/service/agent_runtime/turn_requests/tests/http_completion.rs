@@ -190,6 +190,69 @@ fn input_turn(thread: &str, turn: &str, state: RuntimeTurnState) -> AgentRuntime
 }
 
 #[tokio::test]
+async fn cancellation_timeout_belongs_to_the_primary_and_never_its_joined_inputs() {
+    for primary_present in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(ACK_SOURCE);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let epoch = session.context.lock().epoch;
+        let thread = session.context.lock().thread_id.clone().unwrap();
+        subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![input_turn(&thread, "turn", RuntimeTurnState::Working)],
+            1,
+        )
+        .await
+        .unwrap();
+        let mut joined = handed_off_turn(&session);
+        session.turn_requests.lock().remove("send");
+        let joined_mut = Arc::get_mut(&mut joined).unwrap();
+        joined_mut.input_only = true;
+        joined_mut.send_id = "steer".into();
+        session.context.lock().claimed_sends.push(ClaimedSend {
+            send_id: "steer".into(),
+            thread_id: thread.clone(),
+            input: TurnInput {
+                text: "opaque steer".into(),
+                attachments: Vec::new(),
+            },
+        });
+        session
+            .turn_requests
+            .lock()
+            .insert("steer".into(), joined.clone());
+        let primary = primary_present.then(|| handed_off_turn(&session));
+        assert_eq!(
+            cancel_timed_out(svc, &session, epoch).await.unwrap(),
+            primary_present
+        );
+        assert!(
+            !*joined.cancelled.borrow(),
+            "joined input cannot own foreground cancellation"
+        );
+        if let Some(primary) = primary {
+            assert!(*primary.cancelled.borrow());
+            assert!(session.context.lock().active_turn_id.is_none());
+            let process = session.process.lock().clone().unwrap();
+            wait_for_completion(svc, &session, &process, &joined)
+                .await
+                .unwrap();
+            assert!(joined.settled.load(Ordering::Acquire));
+            assert_eq!(late::window(&session, &session.context.lock()).len(), 1);
+        } else {
+            assert_eq!(
+                session.context.lock().active_turn_id.as_deref(),
+                Some("turn")
+            );
+            assert!(!joined.settled.load(Ordering::Acquire));
+            assert!(late::window(&session, &session.context.lock()).is_empty());
+        }
+    }
+}
+
+#[tokio::test]
 async fn joined_http_input_retains_its_witness_through_ack_or_error_and_successor_promotion() {
     for uncertain_response in [false, true] {
         let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(ACK_SOURCE);
@@ -364,7 +427,7 @@ async fn joined_http_input_retains_its_witness_through_ack_or_error_and_successo
 }
 
 #[tokio::test]
-async fn unconfirmed_joins_retire_without_starving_a_same_session_primary() {
+async fn confirmed_and_unconfirmed_joins_release_slots_for_a_same_session_primary() {
     let source = ACK_SOURCE.replace("turnId:'turn'", "turnId:op.activeTurnId||op.sendId");
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
     let svc = &fixture.service;
@@ -377,6 +440,62 @@ async fn unconfirmed_joins_retire_without_starving_a_same_session_primary() {
     let (finished, keep_peer) = tokio::sync::oneshot::channel();
     let exchange = async {
         let mut changes = session.control_changes.subscribe();
+        subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![input_turn(
+                &thread,
+                "confirmed-run",
+                RuntimeTurnState::Working,
+            )],
+            1,
+        )
+        .await
+        .unwrap();
+        for index in 0..40u64 {
+            let send = format!("confirmed-{index}");
+            let op = RuntimeOperation::SubmitTurn {
+                thread_id: thread.clone(),
+                send_id: send.clone(),
+                active_turn_id: Some("confirmed-run".into()),
+                input: TurnInput {
+                    text: format!("opaque-confirmed-{index}"),
+                    attachments: Vec::new(),
+                },
+                settings: session.context.lock().settings.clone(),
+            };
+            let (_, written) = engine::run_submit(svc, &session, &process, op).await;
+            assert!(written);
+            let mut observed = session.control_changes.subscribe();
+            assert!(evidence(&session, &send, &thread, "confirmed-run"));
+            assert!(
+                observed.has_changed().unwrap(),
+                "exact evidence wakes the outstanding request"
+            );
+            observed.borrow_and_update();
+            loop {
+                changes.borrow_and_update();
+                if session.turn_requests.lock().is_empty() {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+            assert_eq!(
+                session.context.lock().active_turn_id.as_deref(),
+                Some("confirmed-run"),
+                "confirmed input owns no foreground completion"
+            );
+        }
+        subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![input_turn(&thread, "confirmed-run", RuntimeTurnState::Idle)],
+            2,
+        )
+        .await
+        .unwrap();
         for index in 0..40u64 {
             let turn = format!("original-{index}");
             let send = format!("uncertain-{index}");
@@ -461,7 +580,7 @@ async fn unconfirmed_joins_retire_without_starving_a_same_session_primary() {
     };
     let server = async {
         let mut peer = BufReader::new(peer);
-        for _ in 0..41 {
+        for _ in 0..81 {
             let mut line = String::new();
             peer.read_line(&mut line).await.unwrap();
             let request: Value = serde_json::from_str(&line).unwrap();
