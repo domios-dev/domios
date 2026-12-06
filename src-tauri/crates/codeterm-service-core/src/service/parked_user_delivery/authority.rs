@@ -9,9 +9,9 @@ impl super::super::ServiceContext {
         &self,
         tab_id: &str,
         allow_exited: bool,
-        expected: Option<&super::chat_send_transaction::ExpectedChatRecipient>,
+        expected: Option<&crate::service::chat_send_transaction::ExpectedChatRecipient>,
     ) -> Result<UserSendAuthority, String> {
-        let runtime = super::agent_runtime::requested_for_tab(self, tab_id);
+        let runtime = crate::service::agent_runtime::requested_for_tab(self, tab_id);
         if !runtime {
             if let Some(authority) = self.chatbackend_inbound_authority(tab_id, expected)? {
                 return Ok(authority);
