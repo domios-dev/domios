@@ -70,6 +70,7 @@ pub fn project_with_archived_provider_sessions(
     project_timeline(segments)
 }
 
+#[derive(Debug)]
 pub struct IncrementalHandoff {
     pub messages: Vec<ChatMsg>,
     pub reference: serde_json::Value,
@@ -319,7 +320,16 @@ pub fn current_visit_messages(
                         continue;
                     }
                     if let Some(existing) = rows.iter_mut().find(|existing| existing.id == row.id) {
-                        *existing = row;
+                        let source_record =
+                            row.source_record.or_else(|| existing.source_record.take());
+                        let runtime_source_item_id = row
+                            .runtime_source_item_id
+                            .or_else(|| existing.runtime_source_item_id.take());
+                        *existing = ChatMsg {
+                            source_record,
+                            runtime_source_item_id,
+                            ..row
+                        };
                     } else {
                         rows.push(row);
                     }
@@ -335,32 +345,7 @@ pub fn current_visit_messages(
                 "provider_switch_superseded: current visit changed while reading history".into(),
             );
         }
-        let mut current_visit = previous.clone();
-        let visit = current_visit
-            .visit
-            .as_mut()
-            .ok_or("provider_switch_history_unverified: source visit lacks provenance")?;
-        visit.start_after = visit.end_at.clone();
-        visit.start_digest = visit.end_digest.clone();
-        visit.end_at = current
-            .iter()
-            .rev()
-            .find(|row| row.kind != "system")
-            .map(|row| {
-                row.source_record
-                    .clone()
-                    .or_else(|| {
-                        row.runtime_source_item_id.as_ref().map(|item| {
-                            codeterm_types::agent::delivery::SourceRecord::Structured {
-                                thread_id: session.into(),
-                                item_id: item.clone(),
-                            }
-                        })
-                    })
-                    .ok_or("provider_switch_history_unverified: source cursor unavailable")
-            })
-            .transpose()?;
-        visit_messages(&current_visit, current)
+        rows_after_visit(previous, current)
     } else {
         Ok(current)
     }
@@ -654,6 +639,100 @@ pub(super) fn validate_visit_records(
         }
     }
     Ok(())
+}
+
+pub(super) fn rows_after_visit(
+    previous: &ContextEpochArchive,
+    rows: Vec<ChatMsg>,
+) -> Result<Vec<ChatMsg>, String> {
+    let Some(visit) = &previous.visit else {
+        return Ok(rows);
+    };
+    let Some(start_after) = &visit.end_at else {
+        return Ok(rows);
+    };
+    if matches!(
+        start_after,
+        codeterm_types::agent::delivery::SourceRecord::Structured { thread_id, .. }
+            if thread_id != &previous.session_id
+    ) {
+        return Err("visit cursor belongs to a different session".into());
+    }
+    if let codeterm_types::agent::delivery::SourceRecord::Jsonl {
+        incarnation,
+        record_start,
+        record_row,
+    } = start_after
+    {
+        let lower = (*record_start, *record_row);
+        let mut result = Vec::new();
+        for row in rows {
+            if let Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
+                before_offset,
+                ..
+            }) = &row.timeline_marker
+            {
+                if lower.0 < *before_offset {
+                    result.push(row);
+                }
+                continue;
+            }
+            match &row.source_record {
+                Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    incarnation: found,
+                    record_start,
+                    record_row,
+                }) => {
+                    if found != incarnation {
+                        return Err("visit transcript incarnation changed".into());
+                    }
+                    if (*record_start, *record_row) > lower {
+                        result.push(row);
+                    }
+                }
+                Some(_) | None => result.push(row),
+            }
+        }
+        return Ok(result);
+    }
+    let source = |row: &ChatMsg| {
+        row.source_record.clone().or_else(|| {
+            row.runtime_source_item_id.as_ref().map(|item| {
+                codeterm_types::agent::delivery::SourceRecord::Structured {
+                    thread_id: previous.session_id.clone(),
+                    item_id: item.clone(),
+                }
+            })
+        })
+    };
+    let start_visible = rows
+        .iter()
+        .any(|row| source(row).as_ref() == Some(start_after));
+    let truncated = rows.iter().any(|row| {
+        matches!(
+            row.timeline_marker.as_ref(),
+            Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
+        )
+    });
+    let mut started = !start_visible && truncated;
+    let mut result = Vec::new();
+    for row in rows {
+        let record = source(&row);
+        if !started {
+            if record.as_ref() == Some(start_after) {
+                started = true;
+            }
+            continue;
+        }
+        if record.as_ref() == Some(start_after) {
+            continue;
+        }
+        result.push(row);
+    }
+    if !started {
+        return Err("visit cursor is outside the available history window".into());
+    }
+    Ok(result)
 }
 
 pub(super) fn visit_messages(

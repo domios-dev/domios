@@ -67,29 +67,7 @@ pub fn snapshot(
                     && visit.launch_profile == record.launch_profile
             })
     }) {
-        let mut range = previous.clone();
-        let visit = range.visit.as_mut().unwrap();
-        visit.start_after = visit.end_at.clone();
-        visit.start_digest = visit.end_digest.clone();
-        visit.end_at = current
-            .iter()
-            .rev()
-            .find(|row| row.kind != "system")
-            .map(|row| {
-                row.source_record
-                    .clone()
-                    .or_else(|| {
-                        row.runtime_source_item_id.as_ref().map(|item| {
-                            codeterm_types::agent::delivery::SourceRecord::Structured {
-                                thread_id: record.session_id.clone(),
-                                item_id: item.clone(),
-                            }
-                        })
-                    })
-                    .ok_or("Closed transcript cursor is unavailable")
-            })
-            .transpose()?;
-        current = super::session_segments::visit_messages(&range, current)?;
+        current = super::session_segments::rows_after_visit(previous, current)?;
     }
     let archives: Vec<_> = record
         .archives

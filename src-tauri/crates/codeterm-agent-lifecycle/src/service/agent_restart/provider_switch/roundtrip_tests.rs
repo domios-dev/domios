@@ -275,7 +275,7 @@ fn roundtrip_stored_runtime_to_profile_runtime_and_back_preserves_handoff_and_re
         SwitchHandoffMode::Return(&return_target),
     )
     .expect("switch-back after host-retained profile runtime must succeed");
-    let frame = codeterm_wire::message_markers::parse_host_injected(handoff.text()).unwrap();
+    let frame = codeterm_wire::message_markers::parse_host_injected(&handoff.text()).unwrap();
     let parts: Vec<_> = frame.payload.split("\n\n").collect();
     let context: serde_json::Value = serde_json::from_str(parts[1]).unwrap();
     assert_eq!(context["intervening_history"]["intervening_visits"], 1);

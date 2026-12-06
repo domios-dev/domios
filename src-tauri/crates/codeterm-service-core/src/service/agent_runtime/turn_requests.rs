@@ -12,8 +12,11 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
+mod handoff_wait;
 pub(super) mod late;
 mod refusal;
+
+pub(super) use handoff_wait::await_handoff_evidence;
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 

@@ -542,6 +542,7 @@ fn apply(
                     "[runtime-send] tab={} send_id={send_id} turn={turn_id} delivered: own-session evidence confirmed",
                     context.tab_id
                 );
+                session.control_changes.send_replace(());
             }
         }
         RuntimeEvent::TurnUpdated {

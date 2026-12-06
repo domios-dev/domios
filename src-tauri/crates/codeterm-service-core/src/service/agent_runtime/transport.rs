@@ -36,6 +36,17 @@ pub fn send(
     send_inner(svc, tab, input, send_id, None)
 }
 
+pub(crate) fn await_switch_handoff_evidence(
+    svc: &ServiceContext,
+    tab: &str,
+    send_id: &str,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    crate::async_runtime::block_on(super::turn_requests::await_handoff_evidence(
+        svc, tab, send_id, timeout,
+    ))
+}
+
 pub(super) fn send_selected(
     svc: &ServiceContext,
     tab: &str,
@@ -837,7 +848,9 @@ fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript
                     Ok(Some(rows)) => rows,
                     Ok(None) => return None,
                     Err(error) => {
-                        log::warn!("[chat-attach] tab={tab} fallback transcript unreadable: {error}");
+                        log::warn!(
+                            "[chat-attach] tab={tab} fallback transcript unreadable: {error}"
+                        );
                         return None;
                     }
                 },
