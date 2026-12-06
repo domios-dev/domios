@@ -83,6 +83,10 @@ const TONE_DOT_COLOR: Record<Exclude<CanonicalTrayTone, "idle">, string> = {
   error: "var(--ct-err)",
 };
 
+function isAlertTone(tone: CanonicalTrayTone): tone is "warning" | "error" {
+  return tone === "warning" || tone === "error";
+}
+
 const TONE_TRIGGER_COLOR: Record<CanonicalTrayTone, string> = {
   idle: "text-[var(--ct-muted-fg)]",
   active: "text-[var(--ct-fg)]",
@@ -273,13 +277,6 @@ function KeepAwakeFlyoutTile({
           className={`ct-plugin-tray__tile-icon ${status.active ? "text-[var(--ct-accent)]" : "text-[var(--ct-muted-fg)]"}`}
         >
           <Coffee size={16} strokeWidth={1.75} aria-hidden="true" />
-          {status.active && (
-            <span
-              aria-hidden="true"
-              className="ct-plugin-tray__tile-dot"
-              style={{ backgroundColor: "var(--ct-accent)" }}
-            />
-          )}
         </span>
         <span
           className={`ct-plugin-tray__tile-label ${status.active ? "text-[var(--ct-fg)]" : "text-[var(--ct-muted-fg)]"}`}
@@ -463,7 +460,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
             aria-hidden="true"
             className={`transition-transform duration-150 ${isTrayOpen ? "rotate-180" : ""}`}
           />
-          {trayTone !== "idle" && (
+          {isAlertTone(trayTone) && (
             <span
               data-testid="plugin-tray-toggle-dot"
               aria-hidden="true"
@@ -516,7 +513,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                 {badge}
               </span>
             )}
-            {tone !== "idle" && (
+            {isAlertTone(tone) && (
               <span
                 aria-hidden="true"
                 className={badge ? "h-1.5 w-1.5 shrink-0 rounded-full" : "pointer-events-none absolute top-1 right-1 h-1.5 w-1.5 rounded-full"}
@@ -568,7 +565,7 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                     >
                       <span className={`ct-plugin-tray__tile-icon ${TONE_TRIGGER_COLOR[tone]}`}>
                         <PluginTrayIcon entry={entry} size={16} />
-                        {tone !== "idle" && (
+                        {isAlertTone(tone) && (
                           <span
                             aria-hidden="true"
                             className="ct-plugin-tray__tile-dot"

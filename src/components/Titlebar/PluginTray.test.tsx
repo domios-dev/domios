@@ -135,7 +135,8 @@ it("starts collapsed behind the chevron toggle, opens the icon tray flyout, and 
   const toggle = host.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-toggle"]');
   expect(toggle).not.toBeNull();
   expect(toggle?.getAttribute("aria-label")).toBe("Plugin tray (1)");
-  expect(host.querySelector('[data-testid="plugin-tray-toggle-dot"]')).not.toBeNull();
+  // Normal healthy/active plugins do not draw noisy attention dots on the tray chevron or tiles.
+  expect(host.querySelector('[data-testid="plugin-tray-toggle-dot"]')).toBeNull();
   expect(host.querySelector('[data-testid="plugin-tray-demo-runtime"]')).toBeNull();
   expect(host.querySelector('[data-testid="plugin-tray-flyout"]')).toBeNull();
 
@@ -145,6 +146,7 @@ it("starts collapsed behind the chevron toggle, opens the icon tray flyout, and 
   const tile = flyout?.querySelector<HTMLButtonElement>('[data-testid="plugin-tray-tile-demo-runtime"]');
   expect(tile).not.toBeNull();
   expect(tile?.textContent).toContain("14G");
+  expect(tile?.querySelector(".ct-plugin-tray__tile-dot")).toBeNull();
   expect(flyout?.querySelector('[data-testid="plugin-tray-tile-hidden-plugin"]')).toBeNull();
 
   await act(async () => tile!.click());
@@ -433,6 +435,8 @@ it("supports footer actions, manual refresh, and live contribution updates", asy
   expect(
     Array.from(updatedPopover.querySelectorAll("button")).filter((btn) => btn.textContent === "Refresh"),
   ).toHaveLength(0);
+  // Warning/error tones still surface an attention dot on the chevron toggle.
+  expect(host.querySelector('[data-testid="plugin-tray-toggle-dot"]')).not.toBeNull();
 });
 
 it("shows an accessible inline alert when a tray action fails", async () => {
