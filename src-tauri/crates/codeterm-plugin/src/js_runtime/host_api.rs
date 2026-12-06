@@ -135,10 +135,15 @@ pub(super) struct PluginSandbox {
     write_roots: Vec<PathBuf>,
     project_read_roots: Vec<PathBuf>,
     project_write_roots: Vec<PathBuf>,
+    /// Whether the plugin holds the persisted `project_write: true` grant.
+    project_write_grant_enabled: bool,
     denied_writes: Vec<PathBuf>,
     /// Read-roots granted at runtime for tab cwds the HOST hands the plugin
     /// (bubble/glance ctx). Never fed from plugin-authored values (view args).
     granted_read_roots: parking_lot::Mutex<Vec<PathBuf>>,
+    /// Write-roots granted at runtime for host-supplied tab workspaces when
+    /// `project_write_grant_enabled` is true. Never fed from plugin-authored values.
+    granted_write_roots: parking_lot::Mutex<Vec<PathBuf>>,
     /// Files inside a read root the plugin still may not read — every declared
     /// credential file. Declaring a credential is what revokes direct access.
     denied_reads: Vec<PathBuf>,
@@ -191,8 +196,10 @@ impl PluginSandbox {
             write_roots: Vec::new(),
             project_read_roots: Vec::new(),
             project_write_roots: Vec::new(),
+            project_write_grant_enabled: false,
             denied_writes: Vec::new(),
             granted_read_roots: parking_lot::Mutex::new(Vec::new()),
+            granted_write_roots: parking_lot::Mutex::new(Vec::new()),
             denied_reads: Vec::new(),
             credentials: Vec::new(),
             denials: std::sync::atomic::AtomicU64::new(0),
@@ -225,8 +232,10 @@ impl PluginSandbox {
             write_roots,
             project_read_roots: Vec::new(),
             project_write_roots: Vec::new(),
+            project_write_grant_enabled: false,
             denied_writes: Vec::new(),
             granted_read_roots: parking_lot::Mutex::new(Vec::new()),
+            granted_write_roots: parking_lot::Mutex::new(Vec::new()),
             denied_reads: Vec::new(),
             credentials: Vec::new(),
             denials: std::sync::atomic::AtomicU64::new(0),
@@ -418,7 +427,9 @@ impl PluginSandbox {
         }
         match permission {
             "local_recording" => self.local_recording_allowed,
-            "project_write" => !self.project_write_roots.is_empty(),
+            "project_write" => {
+                self.project_write_grant_enabled || !self.project_write_roots.is_empty()
+            }
             "manage_workspaces" => self.manage_workspaces_allowed,
             "spawn_agents" => self.spawn_agents_allowed,
             "agent_commands" => self.agent_commands_allowed,
@@ -481,15 +492,7 @@ impl PluginSandbox {
     /// Oldest grant is evicted past this; a tab rarely visits this many cwds.
     const MAX_GRANTED_CWD_ROOTS: usize = 32;
 
-    /// Record a host-supplied tab cwd so reads under it pass `can_read`.
-    /// Callers must only pass paths the host itself assembled (bubble/glance
-    /// ctx) — never plugin-authored values, or the sandbox self-widens.
-    pub(super) fn grant_cwd_read_root(&self, cwd: &str) {
-        if self.unrestricted || !Path::new(cwd).is_absolute() {
-            return;
-        }
-        let path = PathBuf::from(cwd);
-        let mut roots = self.granted_read_roots.lock();
+    fn push_granted_root(roots: &mut Vec<PathBuf>, path: PathBuf) {
         if let Some(pos) = roots.iter().position(|p| p == &path) {
             let refreshed = roots.remove(pos);
             roots.push(refreshed);
@@ -498,6 +501,44 @@ impl PluginSandbox {
         roots.push(path);
         if roots.len() > Self::MAX_GRANTED_CWD_ROOTS {
             roots.remove(0);
+        }
+    }
+
+    /// Record a host-supplied tab cwd so reads under it pass `can_read`.
+    /// Callers must only pass paths the host itself assembled (bubble/glance
+    /// ctx) — never plugin-authored values, or the sandbox self-widens.
+    pub(super) fn grant_cwd_read_root(&self, cwd: &str) {
+        if self.unrestricted || !Path::new(cwd).is_absolute() {
+            return;
+        }
+        let mut roots = self.granted_read_roots.lock();
+        Self::push_granted_root(&mut roots, PathBuf::from(cwd));
+    }
+
+    /// Record a host-supplied tab workspace cwd: always grants reads under it,
+    /// and also grants writes when the plugin holds the persisted `project_write`
+    /// grant. Callers must only pass host-owned tab cwds, never plugin-authored values.
+    pub(in crate::js_runtime) fn grant_tab_workspace(&self, cwd: &Path) {
+        if !cwd.is_absolute()
+            || cwd
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return;
+        }
+        let Ok(canonical) = std::fs::canonicalize(cwd) else {
+            return;
+        };
+        if !canonical.is_dir() {
+            return;
+        }
+        if !self.unrestricted {
+            let mut reads = self.granted_read_roots.lock();
+            Self::push_granted_root(&mut reads, canonical.clone());
+        }
+        if self.project_write_grant_enabled {
+            let mut writes = self.granted_write_roots.lock();
+            Self::push_granted_root(&mut writes, canonical);
         }
     }
 

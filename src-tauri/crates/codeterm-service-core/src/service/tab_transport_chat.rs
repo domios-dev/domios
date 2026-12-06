@@ -16,6 +16,7 @@ mod activity;
 mod close;
 mod inbound;
 mod liveness;
+mod model_switch;
 mod recovery;
 pub mod specialization;
 mod usage;
@@ -520,6 +521,9 @@ impl ServiceContext {
         let pad = self.ensure_agent_pad(tab_id)?;
         let pad_dir = pad.env_value();
         let provider = self.chatbackend_provider(plugin_id)?;
+        if !identity.cwd.is_empty() {
+            provider.grant_tab_workspace(std::path::Path::new(&identity.cwd));
+        }
         let nonce = self.rotate_session_binding_nonce(tab_id);
         let mut ctx = build_chatbackend_open_session_ctx(
             tab_id,
@@ -896,14 +900,28 @@ impl ServiceContext {
         session_id: &str,
         model: &str,
     ) -> Result<crate::chatbackend::ChatSessionInfo, String> {
-        let provider = self
-            .chatbackend_bound_session(plugin_id, session_id)?
-            .provider
-            .clone();
+        let bound = self.chatbackend_bound_session(plugin_id, session_id)?;
+        let provider = bound.provider.clone();
         provider
             .set_model(session_id, model)
             .map_err(|e| e.to_string())?;
-        provider.session_info(session_id).map_err(|e| e.to_string())
+        let info = provider
+            .session_info(session_id)
+            .map_err(|e| e.to_string())?;
+        let confirmed = info
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(model);
+        self.record_chatbackend_model_switch(
+            &bound.tab_id,
+            plugin_id,
+            session_id,
+            &bound.binding_nonce,
+            confirmed,
+        );
+        Ok(info)
     }
 }
 

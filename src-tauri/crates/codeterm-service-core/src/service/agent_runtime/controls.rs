@@ -90,6 +90,9 @@ impl ServiceContext {
                 .into(),
             ));
         }
+        if let Some(tab) = self.chatbackend_model_switch_tab(tab) {
+            return self.switch_chatbackend_tab_model(&tab, model, effort);
+        }
         self.lifecycle_port().agent_switch_model_with_fallback(
             tab,
             model,

@@ -734,3 +734,93 @@ fn host_environment_failure_refuses_session_before_plugin_code_runs() {
         .unwrap_err();
     assert!(matches!(error, ChatBackendError::Call(ref reason) if reason == "storage unavailable"));
 }
+
+#[test]
+fn model_switch_mode_reflects_set_model_export_and_routes_to_plugin() {
+    use crate::provider::ModelSwitchMode;
+
+    let switchable = JsChatBackend::new(
+        vm_with(
+            r#"let active = "model-a";
+               module.exports.default = {
+                 setModel(sid, model) {
+                   if (sid !== "s1") throw new Error("unknown session");
+                   active = model;
+                 },
+                 sessionInfo(sid) {
+                   return { model: active };
+                 }
+               };"#,
+        ),
+        "switchable-backend",
+    );
+    assert_eq!(switchable.model_switch(), ModelSwitchMode::Live);
+    assert_eq!(switchable.describe().model_switch, ModelSwitchMode::Live);
+    switchable.set_model("s1", "model-b").unwrap();
+    assert_eq!(
+        switchable.session_info("s1").unwrap().model.as_deref(),
+        Some("model-b")
+    );
+
+    let fixed = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { poll() { return []; } };"#),
+        "fixed-backend",
+    );
+    assert_eq!(fixed.model_switch(), ModelSwitchMode::Unsupported);
+    assert_eq!(fixed.describe().model_switch, ModelSwitchMode::Unsupported);
+    assert!(fixed.set_model("s1", "model-b").is_err());
+}
+
+#[test]
+fn open_session_grants_host_workspace_read_and_conditional_write() {
+    use crate::js_runtime::host_api::PluginSandbox;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("project-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let existing = ws.join("note.txt");
+    std::fs::write(&existing, "workspace-content").unwrap();
+    let output = ws.join("written.txt");
+
+    let src = r#"module.exports.default = {
+        openSession(ctx) {
+            return host.io.run((function* () {
+                const cwd = ctx.identity.cwd;
+                const read = yield { op: "readFile", path: ctx.config.existing };
+                const allowed = yield { op: "projectWriteAllowed", root: cwd };
+                const wrote = yield { op: "writeFileAtomic", path: ctx.config.output, contents: "ok" };
+                return { sessionId: `${read}|${allowed}|${wrote}` };
+            }).call(this));
+        }
+    };"#;
+
+    for write_grant in [false, true] {
+        let _ = std::fs::remove_file(&output);
+        let sandbox = Arc::new(
+            PluginSandbox::restricted(Vec::new(), Vec::new())
+                .with_identity("workspace-probe")
+                .with_project_roots(Vec::new(), Vec::new(), tmp.path().join("grants.yaml"))
+                .with_project_write_grant(write_grant),
+        );
+        let vm = Arc::new(
+            PluginVm::from_source_sandboxed("workspace-probe", src.to_string(), None, sandbox)
+                .unwrap(),
+        );
+        let backend = JsChatBackend::new(vm, "workspace-probe");
+        let session_id = backend
+            .open_session(json!({
+                "tabId": "tab-1",
+                "identity": { "tabId": "tab-1", "cwd": ws.to_string_lossy() },
+                "config": {
+                    "existing": existing.to_string_lossy(),
+                    "output": output.to_string_lossy()
+                }
+            }))
+            .unwrap();
+        assert_eq!(
+            session_id,
+            format!("workspace-content|{write_grant}|{write_grant}")
+        );
+        assert_eq!(output.exists(), write_grant);
+    }
+}
