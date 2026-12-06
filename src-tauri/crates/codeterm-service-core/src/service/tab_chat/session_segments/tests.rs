@@ -302,3 +302,128 @@ fn current_visit_rows_handles_null_end_at_and_cursorless_live_runtime_rows() {
         ["next-stored", "live-cursorless"]
     );
 }
+
+#[test]
+fn reentered_visit_suppresses_history_gap_when_window_covers_visit_start() {
+    use codeterm_types::agent::chat_types::{ChatHistorySource, ChatTimelineMarker};
+    use codeterm_types::agent::delivery::SourceRecord;
+
+    let make_visit = |end_at: Option<SourceRecord>, end_offset: Option<u64>| {
+        crate::multiplexer::types::ProviderSessionVisit {
+            id: "visit-0".into(),
+            tab_id: "tab".into(),
+            account_id: None,
+            account_namespace: None,
+            launch_profile: None,
+            model: None,
+            session_name: None,
+            last_used_ms: 1,
+            start_after: None,
+            end_at,
+            end_offset,
+            start_digest: None,
+            end_digest: None,
+            source_identity: Some("structured:session".into()),
+        }
+    };
+
+    let prior = make_visit(None, Some(106_162_425));
+    assert_eq!(current_visit_gap_start(&prior, 105_900_000), 0);
+    assert_eq!(current_visit_gap_start(&prior, 106_162_425), 0);
+    assert_eq!(current_visit_gap_start(&prior, 106_500_000), 106_500_000);
+
+    let archive = |visit| ContextEpochArchive {
+        provider: "stored-runtime".into(),
+        cwd: "cwd".into(),
+        session_id: "session".into(),
+        transport: ContextEpochTransport::ChatBackend,
+        boundary: ContextEpochBoundary::ProviderHandoff,
+        visit: Some(visit),
+    };
+    let visit2_rows = || {
+        ["v2-1", "v2-2", "v2-3"]
+            .into_iter()
+            .map(|id| ChatMsg {
+                id: id.into(),
+                kind: "assistant".into(),
+                content: id.into(),
+                runtime_source_item_id: Some(id.into()),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Case 1: end_at: None + end_offset drops any leading history_gap at or before prior_end.
+    let mut with_bogus_gap = vec![ChatMsg {
+        id: "bogus-gap".into(),
+        kind: "system".into(),
+        system_subtype: Some(super::super::history_gap::SUBTYPE.into()),
+        timeline_marker: Some(ChatTimelineMarker::HistoryGap {
+            source: ChatHistorySource::ChatBackend,
+            session_id: "visit:current-visit-0:session".into(),
+            before_offset: 105_900_000,
+        }),
+        ..Default::default()
+    }];
+    with_bogus_gap.extend(visit2_rows());
+    let cleaned = rows_after_visit_at(&archive(prior), with_bogus_gap, Some(105_900_000)).unwrap();
+    assert!(cleaned
+        .iter()
+        .all(|row| row.system_subtype.as_deref() != Some(super::super::history_gap::SUBTYPE)));
+    assert_eq!(
+        cleaned
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["v2-1", "v2-2", "v2-3"]
+    );
+
+    // Case 2: exact boundary (window_start == prior_end) emits all Visit 2 rows with zero gap.
+    let structured_prior = make_visit(
+        Some(SourceRecord::Structured {
+            thread_id: "session".into(),
+            item_id: "prior-item".into(),
+        }),
+        Some(106_162_425),
+    );
+    let exact = rows_after_visit_at(
+        &archive(structured_prior.clone()),
+        visit2_rows(),
+        Some(106_162_425),
+    )
+    .unwrap();
+    assert!(exact
+        .iter()
+        .all(|row| row.system_subtype.as_deref() != Some(super::super::history_gap::SUBTYPE)));
+    assert_eq!(
+        exact.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["v2-1", "v2-2", "v2-3"]
+    );
+
+    // Case 3: Visit 2 genuinely truncated (window_start > prior_end) preserves the real gap.
+    let mut genuinely_truncated = vec![ChatMsg {
+        id: "real-gap".into(),
+        kind: "system".into(),
+        system_subtype: Some(super::super::history_gap::SUBTYPE.into()),
+        timeline_marker: Some(ChatTimelineMarker::HistoryGap {
+            source: ChatHistorySource::ChatBackend,
+            session_id: "visit:current-visit-0:session".into(),
+            before_offset: 106_500_000,
+        }),
+        ..Default::default()
+    }];
+    genuinely_truncated.extend(visit2_rows());
+    let truncated = rows_after_visit_at(
+        &archive(structured_prior),
+        genuinely_truncated,
+        Some(106_500_000),
+    )
+    .unwrap();
+    assert_eq!(
+        truncated
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["real-gap", "v2-1", "v2-2", "v2-3"]
+    );
+}

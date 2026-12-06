@@ -272,9 +272,9 @@ pub fn current_visit_messages(
             prior_visit.account_id.as_deref(),
             prior_visit.account_namespace.as_deref(),
         )?;
-        let current = codeterm_plugin::provider_account::with_context(
+        let (current, window_start) = codeterm_plugin::provider_account::with_context(
             invocation,
-            || -> Result<Vec<ChatMsg>, String> {
+            || -> Result<(Vec<ChatMsg>, u64), String> {
                 validate_visit_records(svc, previous)?;
                 let (rows, start) = match previous.transport {
                     ContextEpochTransport::AgentProvider => {
@@ -334,7 +334,11 @@ pub fn current_visit_messages(
                         rows.push(row);
                     }
                 }
-                Ok(super::history_gap::bounded(kind, &session_key, start, rows))
+                let gap_start = current_visit_gap_start(prior_visit, start);
+                Ok((
+                    super::history_gap::bounded(kind, &session_key, gap_start, rows),
+                    start,
+                ))
             },
         )?;
         if !svc.mux.read().get_tab(&source.id).is_some_and(|tab| {
@@ -345,7 +349,7 @@ pub fn current_visit_messages(
                 "provider_switch_superseded: current visit changed while reading history".into(),
             );
         }
-        rows_after_visit(previous, current)
+        rows_after_visit_at(previous, current, Some(window_start))
     } else {
         Ok(current)
     }
@@ -641,13 +645,53 @@ pub(super) fn validate_visit_records(
     Ok(())
 }
 
+fn current_visit_gap_start(
+    prior_visit: &crate::multiplexer::types::ProviderSessionVisit,
+    window_start: u64,
+) -> u64 {
+    if prior_visit
+        .end_offset
+        .is_some_and(|prior_end| window_start <= prior_end)
+    {
+        return 0;
+    }
+    if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) =
+        prior_visit.end_at.as_ref()
+    {
+        if window_start <= *record_start {
+            return 0;
+        }
+    }
+    window_start
+}
+
+#[cfg(test)]
 pub(super) fn rows_after_visit(
     previous: &ContextEpochArchive,
     rows: Vec<ChatMsg>,
 ) -> Result<Vec<ChatMsg>, String> {
+    rows_after_visit_at(previous, rows, None)
+}
+
+pub(super) fn rows_after_visit_at(
+    previous: &ContextEpochArchive,
+    mut rows: Vec<ChatMsg>,
+    window_start: Option<u64>,
+) -> Result<Vec<ChatMsg>, String> {
     let Some(visit) = &previous.visit else {
         return Ok(rows);
     };
+    if let Some(prior_end) = visit.end_offset {
+        rows.retain(|row| {
+            !matches!(
+                row.timeline_marker.as_ref(),
+                Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
+                    before_offset,
+                    ..
+                }) if *before_offset <= prior_end
+            )
+        });
+    }
     let Some(start_after) = &visit.end_at else {
         return Ok(rows);
     };
@@ -672,7 +716,11 @@ pub(super) fn rows_after_visit(
                 ..
             }) = &row.timeline_marker
             {
-                if lower.0 < *before_offset {
+                if lower.0 < *before_offset
+                    && visit
+                        .end_offset
+                        .is_none_or(|prior_end| *before_offset > prior_end)
+                {
                     result.push(row);
                 }
                 continue;
@@ -714,7 +762,10 @@ pub(super) fn rows_after_visit(
             Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
         )
     });
-    let mut started = !start_visible && truncated;
+    let starts_at_or_after_prior = window_start
+        .zip(visit.end_offset)
+        .is_some_and(|(start, prior_end)| start >= prior_end);
+    let mut started = !start_visible && (truncated || starts_at_or_after_prior);
     let mut result = Vec::new();
     for row in rows {
         let record = source(&row);

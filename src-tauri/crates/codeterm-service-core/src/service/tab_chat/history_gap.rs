@@ -354,11 +354,16 @@ fn page_scoped(
                     if thread_id != native_session {
                         return Err("History visit session changed".into());
                     }
+                    let prior_end = matches!(&owner, Owner::CurrentVisit(_, _))
+                        .then_some(visit.end_offset)
+                        .flatten();
                     if let Some(index) = messages.iter().rposition(|row| {
                         row.runtime_source_item_id.as_deref() == Some(item_id.as_str())
                             || row.source_record.as_ref() == Some(start)
                     }) {
                         messages.drain(..=index);
+                        has_earlier = false;
+                    } else if prior_end.is_some_and(|end| start_offset <= end) {
                         has_earlier = false;
                     } else if start_offset == 0 {
                         return Err("History visit start cursor is unavailable".into());

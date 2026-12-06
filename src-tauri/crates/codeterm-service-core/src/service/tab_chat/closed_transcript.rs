@@ -56,6 +56,7 @@ pub fn snapshot(
         }
         Ok::<_, String>((rows, start))
     })?;
+    let mut truncated = start > 0;
     if let Some(previous) = record.archives.iter().rev().find(|archive| {
         archive.provider == record.provider
             && archive.session_id == record.session_id
@@ -67,7 +68,15 @@ pub fn snapshot(
                     && visit.launch_profile == record.launch_profile
             })
     }) {
-        current = super::session_segments::rows_after_visit(previous, current)?;
+        if previous
+            .visit
+            .as_ref()
+            .and_then(|visit| visit.end_offset)
+            .is_some_and(|prior_end| start <= prior_end)
+        {
+            truncated = false;
+        }
+        current = super::session_segments::rows_after_visit_at(previous, current, Some(start))?;
     }
     let archives: Vec<_> = record
         .archives
@@ -94,7 +103,7 @@ pub fn snapshot(
             .map(ChatMsg::with_segments)
             .collect(),
         count,
-        truncated: start > 0,
+        truncated,
     })
 }
 
