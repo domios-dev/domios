@@ -94,6 +94,36 @@ fn is_agent_tab(tab: &Tab) -> bool {
     tab.agent_type.is_some() || matches!(tab.backing, TabBacking::ChatBackend { .. })
 }
 
+fn has_active_runtime_background_processes(tab: &Tab, state: &serde_json::Value) -> bool {
+    if state.get("state").and_then(serde_json::Value::as_str) != Some("loaded") {
+        return false;
+    }
+    let (Some(session_id), Some(nonce)) = (
+        tab.agent_session_id.as_deref(),
+        tab.session_binding_nonce.as_deref(),
+    ) else {
+        return false;
+    };
+    let Some(roster) = state.get("backgroundProcesses") else {
+        return false;
+    };
+    let matching_session = roster
+        .get("rootThreadId")
+        .and_then(serde_json::Value::as_str)
+        == Some(session_id)
+        && roster
+            .get("bindingNonce")
+            .and_then(serde_json::Value::as_str)
+            == Some(nonce)
+        && state.get("epoch").is_some()
+        && roster.get("epoch") == state.get("epoch");
+    matching_session
+        && roster
+            .get("processes")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|processes| !processes.is_empty())
+}
+
 fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
     if is_protected_or_general(tab) {
         return Err(TabSleepError::Protected(
@@ -165,8 +195,14 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
             tab.id
         )));
     }
-    if tab.agent_runtime_state.as_ref().is_some_and(|state| {
-        state
+    if let Some(state) = tab.agent_runtime_state.as_ref() {
+        if state.get("state").and_then(serde_json::Value::as_str) == Some("loginPending") {
+            return Err(TabSleepError::Busy(format!(
+                "Tab {} is waiting on sign-in",
+                tab.id
+            )));
+        }
+        if state
             .get("active_turn_started_at_ms")
             .is_some_and(|value| !value.is_null())
             || matches!(
@@ -177,9 +213,37 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
                 state.get("state").and_then(serde_json::Value::as_str),
                 Some("loading")
             )
-    }) {
+        {
+            return Err(TabSleepError::Busy(format!(
+                "Tab {} has an active agent turn",
+                tab.id
+            )));
+        }
+        if has_active_runtime_background_processes(tab, state) {
+            return Err(TabSleepError::Busy(format!(
+                "Tab {} has running background work",
+                tab.id
+            )));
+        }
+    }
+    if tab
+        .agent_runtime_questions
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("resolved").is_none_or(serde_json::Value::is_null))
+        })
+    {
         return Err(TabSleepError::Busy(format!(
-            "Tab {} has an active agent turn",
+            "Tab {} has an unresolved question",
+            tab.id
+        )));
+    }
+    if tab.pending_delivery.is_some() {
+        return Err(TabSleepError::Busy(format!(
+            "Tab {} has a pending delivery in progress",
             tab.id
         )));
     }

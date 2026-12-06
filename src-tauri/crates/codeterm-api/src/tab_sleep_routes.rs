@@ -35,11 +35,16 @@ pub(crate) async fn sleep_tab(
     let tab_id = match crate::routes::resolve_tab_async(&state, &raw_tab_id).await {
         Ok(tab_id) => tab_id,
         Err((status, message)) => {
+            let code = if status == StatusCode::NOT_FOUND {
+                "tab_not_found"
+            } else {
+                "internal_error"
+            };
             return (
                 status,
                 Json(serde_json::json!({
                     "ok": false,
-                    "code": "tab_not_found",
+                    "code": code,
                     "error": message,
                 })),
             )

@@ -259,7 +259,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 throw new Error("Remote tab owner mismatch");
             }
             const suffix = s(a, "suffix");
-            if (["/focus", "/select", "/agent/restart", "/close"].includes(suffix.split("?")[0])) {
+            if (["/focus", "/select", "/agent/restart", "/sleep", "/close"].includes(suffix.split("?")[0])) {
                 remotePtyIds.invalidate(ordinary);
             }
             const remoteTab = identity.remoteTabId;

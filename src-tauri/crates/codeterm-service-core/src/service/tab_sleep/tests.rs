@@ -5,7 +5,8 @@ use codeterm_types::pty::{AgentLiveState, BootStage, PendingPrompt, TimelineStat
 use super::*;
 use crate::multiplexer::state::MultiplexerState;
 use crate::multiplexer::types::{
-    AgentRole, SleepReason, SurfaceBacking, TabBacking, TabType, TaskBinding,
+    AgentRole, PendingDeliveryChannel, PendingDeliveryRecord, SleepReason, SurfaceBacking,
+    TabBacking, TabType, TaskBinding,
 };
 use crate::service::lazy_restore::test_boundary::Boundary;
 use crate::service::test_fixture::ServiceFixture;
@@ -293,6 +294,156 @@ fn sleep_tab_refuses_busy_booting_prompting_failed_and_missing_tabs() {
         fixture.service.sleep_tab(&id),
         Err(TabSleepError::Conflict(_))
     ));
+}
+
+#[test]
+fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_delivery() {
+    let (fixture, id) = idle_worker_fixture();
+
+    // Active matching runtime backgroundProcesses -> Busy
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .agent_runtime_state = Some(serde_json::json!({
+        "state": "loaded",
+        "epoch": 3,
+        "backgroundProcesses": {
+            "rootThreadId": "own-session",
+            "bindingNonce": "own-nonce",
+            "epoch": 3,
+            "processes": [{ "processId": "proc-1" }]
+        }
+    }));
+    assert!(matches!(
+        fixture.service.sleep_tab(&id),
+        Err(TabSleepError::Busy(_))
+    ));
+
+    // loginPending -> Busy
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .agent_runtime_state = Some(serde_json::json!({ "state": "loginPending" }));
+    assert!(matches!(
+        fixture.service.sleep_tab(&id),
+        Err(TabSleepError::Busy(_))
+    ));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .agent_runtime_state = None;
+
+    // Unresolved runtime question (missing or null resolved) -> Busy
+    for questions in [
+        serde_json::json!([{ "itemId": "q-1" }]),
+        serde_json::json!([{ "itemId": "q-1", "resolved": null }]),
+    ] {
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&id)
+            .unwrap()
+            .agent_runtime_questions = Some(questions);
+        assert!(matches!(
+            fixture.service.sleep_tab(&id),
+            Err(TabSleepError::Busy(_))
+        ));
+    }
+
+    // Resolved runtime questions do not block sleep once pending_delivery is absent
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .agent_runtime_questions = Some(serde_json::json!([{ "itemId": "q-1", "resolved": 123 }]));
+
+    // pending_delivery -> Busy
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .pending_delivery = Some(PendingDeliveryRecord::new(
+        "digest-1".into(),
+        PendingDeliveryChannel::InteractiveInput,
+    ));
+    assert!(matches!(
+        fixture.service.sleep_tab(&id),
+        Err(TabSleepError::Busy(_))
+    ));
+
+    // Clearing pending_delivery with stale/mismatched backgroundProcesses allows sleep
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.pending_delivery = None;
+        tab.agent_runtime_state = Some(serde_json::json!({
+            "state": "loaded",
+            "epoch": 4,
+            "backgroundProcesses": {
+                "rootThreadId": "own-session",
+                "bindingNonce": "own-nonce",
+                "epoch": 3,
+                "processes": [{ "processId": "stale-proc" }]
+            }
+        }));
+    }
+    assert!(fixture.service.sleep_tab(&id).unwrap().frozen);
+}
+
+#[test]
+fn wake_tab_on_open_waits_for_in_flight_sleep_retirement_and_wakes_newly_frozen_tab() {
+    let (fixture, id) = idle_worker_fixture();
+    let claim = sleep_transition::claim(fixture.service.ext::<RestartTracker>(), &id).unwrap();
+    let _boundary = Boundary::install(&id, Arc::new(|| Ok(())));
+    let svc = fixture.service.clone();
+    let tab_id = id.clone();
+
+    std::thread::scope(|scope| {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            done_tx.send(svc.wake_tab_on_open(&tab_id)).unwrap();
+        });
+        // Wait briefly until wake_tab_on_open registers wake_requested on the active sleep claim.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !claim.wake_requested() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wake_tab_on_open should fence on active sleep_transition"
+            );
+            std::thread::yield_now();
+        }
+        assert!(done_rx.try_recv().is_err());
+
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&id).unwrap();
+            tab.frozen = true;
+            tab.restored_from_snapshot = true;
+            tab.pty_id = None;
+        }
+        claim.finish(Ok(()));
+
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+    });
+
+    assert!(!fixture.service.mux.read().get_tab(&id).unwrap().frozen);
 }
 
 #[test]
