@@ -324,6 +324,32 @@ function attachmentTurn(ctx:RuntimeContext, text:string, attachments:ChatAttachm
   ctx.streamWindow={frameSequences:frames.map((_,index)=>101+index),turnRequests:[{sendId,turnId:id,afterSequence:100,written:true}]};
   return {op,plan,body,id,receipt,frames};
 }
+check("v1 counts distinct file part IDs and invalidates incompatible updates before delivery",()=>{
+  const ctx=attachmentContext("v1","distinct-file-parts",false);
+  const turn=attachmentTurn(ctx,"opaque original text",[document,{...document,id:"second-document"}]);
+  assert.ok(turn.frames);
+  const [message,text,first,second]=turn.frames;
+  ctx.streamWindow!.frameSequences=[101,102,103,104];
+  const repeated=runtimeReduce(ctx,null,[message,text,first,copy(first)]);
+  assert.equal(repeated.events.some(event=>event.kind === "sendEvidence"),false);
+  assert.equal(repeated.events.some(event=>event.kind === "chatItem" && event.item.type === "user"),false);
+  ctx.streamWindow!.frameSequences=[105];
+  const distinct=runtimeReduce(ctx,repeated.state,[second]);
+  assert.equal(distinct.events.filter(event=>event.kind === "sendEvidence").length,1);
+  assert.equal(distinct.events.filter(event=>event.kind === "chatItem" && event.item.type === "user").length,1);
+  assert.equal(runtimeReduce(ctx,distinct.state,[first,second]).events.some(event=>event.kind === "sendEvidence"),false);
+  for (const change of [{mime:"application/octet-stream"},{url:"file:///fixture/foreign.txt"},{type:"text",text:"other text"},{type:"compaction"}]) {
+    const changed=copy(first);
+    const params=changed.params as {properties:{part:Record<string,JsonValue>}};
+    Object.assign(params.properties.part,change);
+    ctx.streamWindow!.frameSequences=[105,106];
+    const invalidated=runtimeReduce(ctx,repeated.state,[changed,second]);
+    assert.equal(invalidated.events.some(event=>event.kind === "sendEvidence"),false);
+    ctx.streamWindow!.frameSequences=[107];
+    const repaired=runtimeReduce(ctx,invalidated.state,[first]);
+    assert.equal(repaired.events.filter(event=>event.kind === "sendEvidence").length,1);
+  }
+});
 for (const protocol of ["v1","v2"] as const) {
   check(`${protocol} filters only unsupported images and confirms the transmitted projection once`,()=>{
     const ctx=attachmentContext(protocol,`images-${protocol}`,false);
