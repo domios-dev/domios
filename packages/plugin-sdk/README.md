@@ -363,6 +363,15 @@ and answers in its own reply. Return a `refused` step with `beforeAcceptance: tr
 only when the agent proved it did not take the input; the host holds it for the
 next prompt. Any other failure stays uncertain and is never resent.
 
+For an HTTP/SSE provider with `completionEvents: true`, a joined request's reply
+acknowledges admission only. Its exact write witness remains available until
+validated provider input evidence or lifecycle replacement, including after the
+original foreground execution ends. This input request never owns foreground
+activity, completion or cancellation of that execution. A reducer must prove
+actual consumption, not queue admission, and attribute it to the execution whose
+authenticated event ordering contains it. A successor execution receives its own
+turn identity; ambiguous consumption remains unconfirmed and never replays.
+
 The write receipt releases the submit gate with a written/awaiting-evidence
 outcome, displayed as `submit_unconfirmed`; it does not invent delivery. The first
 validated own-session `sendEvidence` may confirm that send later. The host retains the pending RPC under that

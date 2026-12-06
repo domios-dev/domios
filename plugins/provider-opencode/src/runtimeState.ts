@@ -1,7 +1,7 @@
 import type {RuntimeAuthentication, RuntimeContext, RuntimeSettings, RuntimeLoginState} from "@codeterm/plugin-sdk";
 import {fail} from "./runtimeProtocol";
 
-export interface PromptClaim {sendId:string;messageId:string;turnId:string;attachmentIndexes:number[]}
+export interface PromptClaim {sendId:string;messageId:string;turnId:string;attachmentIndexes:number[];joinedTurnId?:string}
 interface Binding {
   protocol?:"v1"|"v2";
   providers?:{id:string;integration:string}[];

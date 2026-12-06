@@ -12,8 +12,8 @@ export function v2Model(settings:RuntimeSettings):Record<string,string>|undefine
   return model ? {providerID:model.providerID,id:model.modelID,...(variant ? {variant} : {})} : undefined;
 }
 function prompt(op:Extract<Operation,{kind:"submitTurn"}>, id:string, indexes:number[]):RuntimePlan {
-  const plan=request("v2.session.prompt",{path:{sessionID:op.threadId},body:{id,text:op.input.text,files:indexes.map(index=>({uri:attachmentUrl(op.input.attachments[index])}))}},{stage:"prompt",id});
-  if (plan.action.kind === "request") plan.action.call.target={threadId:op.threadId,turnId:id};
+  const plan=request("v2.session.prompt",{path:{sessionID:op.threadId},body:{id,text:op.input.text,files:indexes.map(index=>({uri:attachmentUrl(op.input.attachments[index])})),...(op.activeTurnId ? {delivery:"steer"} : {})}},{stage:"prompt",id});
+  if (plan.action.kind === "request") plan.action.call.target={threadId:op.threadId,turnId:op.activeTurnId ?? id};
   return plan;
 }
 export function v2Plan(ctx:RuntimeContext, op:Operation):RuntimePlan {
@@ -32,13 +32,13 @@ export function v2Plan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "submitTurn": {
       own(ctx,state.sessionId);
-      if (op.activeTurnId) fail("provider_refused","OpenCode does not accept concurrent prompt turns");
+      if (op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) fail("binding_mismatch","OpenCode steering requires the exact running turn");
       if (JSON.stringify(v2Model(op.settings)) !== JSON.stringify(v2Model(state.settings))) return {action:{kind:"refused",reason:"OpenCode model changes require restarting the same session"},state:null};
       const indexes=attachmentIndexes(ctx,op.settings.model,op.input.attachments);
       const refusal=imageOnlyRefusal(indexes,op.input.attachments,op.input.text);
       if (refusal) return refusal;
       const id=messageIdentity(op.sendId,Date.now(),++state.counter);
-      claimed(ctx,{sendId:op.sendId,messageId:id,turnId:id,attachmentIndexes:indexes});
+      claimed(ctx,{sendId:op.sendId,messageId:id,turnId:op.activeTurnId ?? id,attachmentIndexes:indexes,...(op.activeTurnId ? {joinedTurnId:op.activeTurnId} : {})});
       return prompt(op,id,indexes);
     }
     case "answer": return v2Answer(ctx,op);
@@ -94,6 +94,7 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
     case "submitTurn": {
       const planned=binding(ctx).sends.find(send=>send.sendId === op.sendId && send.messageId === state.id);
       if (!planned) return refused("Prompt response has no exact runtime handoff");
+      if (planned.joinedTurnId && data.delivery !== "steer") return refused("OpenCode did not acknowledge the native steer delivery mode");
       if (data.id !== planned.messageId || data.sessionID !== op.threadId || data.type !== "user" || object(data.payload).text !== op.input.text) return refused("OpenCode did not acknowledge the exact prompt inbox entry");
       const files=list(object(data.payload).files).map(object);
       const attachments=transmittedAttachments(planned,op.input.attachments);

@@ -15,7 +15,7 @@ export function capabilitiesPlan(ctx:RuntimeContext, version:unknown, events:Age
 
 export function capabilitiesResponse(ctx:RuntimeContext, state:Record<string,unknown>, reply:RpcReply):RuntimeStep {
   selectedImageSupport(ctx,reply.kind === "success" ? object(reply.value).body : undefined,binding(ctx).protocol!);
-  return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false,sessionCapabilities:{compact:true}},
+  return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:binding(ctx).protocol === "v2",sessionCapabilities:{compact:true}},
     events:state.events as AgentEvent[]};
 }
 

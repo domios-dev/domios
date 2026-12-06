@@ -442,8 +442,9 @@ pub(crate) async fn submit_loaded(
             send_id,
             turn_id,
         }) if thread_id == thread && send_id == pending.send_id => {
-            let joined_turn = turn_id.clone().filter(|_| joins_turn);
-            if turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref() {
+            let asynchronous_input = joins_turn && super::turn_requests::completes_with_events(session);
+            let joined_turn = turn_id.clone().filter(|_| joins_turn && !asynchronous_input);
+            if !asynchronous_input && (turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref()) {
                 svc.arm_runtime_turn_start(
                     session,
                     context.clone(),
@@ -452,7 +453,7 @@ pub(crate) async fn submit_loaded(
                     turn_id.clone(),
                 );
             }
-            if let Some(turn) = turn_id {
+            if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
                 if current.epoch == context.epoch
                     && session.completions.lock().permits_receipt(
