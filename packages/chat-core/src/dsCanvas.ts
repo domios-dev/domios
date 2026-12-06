@@ -24,7 +24,7 @@ export interface DsCanvasAuthor {
   label: string;
 }
 
-export interface DsCanvasLayout {
+interface DsCanvasLayout {
   sources: { label: string; line: number; text: string }[];
   frame?: { x: number; y: number; w: number; h: number };
   default_gap: number;

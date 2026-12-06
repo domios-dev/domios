@@ -127,7 +127,7 @@ for (const restoredRowOrdinal of [0,3]) {
   console.log("✓ ACP a host-ended turn frees the next prompt to run and settle");
 }
 
-// A prompt the host still reports as active keeps its turn: the next submit stays queued behind it.
+// Non-steering input stays at the host until the active prompt settles.
 {
   const own=openedSession("still-outstanding");
   const first:Operation={kind:"submitTurn",threadId:SESSION,sendId:"first",input:{text:"first",attachments:[]},settings:{}};
@@ -135,9 +135,12 @@ for (const restoredRowOrdinal of [0,3]) {
   const turn=`${SESSION}:turn:1`;
   const active={...own,activeTurnId:turn,activeTurns:[{threadId:SESSION,turnId:turn}]} as RuntimeContext;
   const second:Operation={kind:"submitTurn",threadId:SESSION,activeTurnId:turn,sendId:"second",input:{text:"second",attachments:[]},settings:{}};
-  runtimePlan(active,second);
+  assert.equal(runtimePlan(active,second).action.kind,"refused");
   const reply=runtimeResponse(active,first,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
   assert.deepEqual(reply.kind === "complete" ? turnStates(reply.events ?? []).map(event=>[event.turnId,event.state]) : [],
-    [[turn,"idle"],[`${SESSION}:turn:2`,"working"]],"the running prompt settles and promotes the queued one");
-  console.log("✓ ACP a prompt the host reports active keeps its turn");
+    [[turn,"idle"]],"the running prompt settles without a queued plugin request");
+  const sequential:Operation={kind:"submitTurn",threadId:SESSION,sendId:"second",input:{text:"second",attachments:[]},settings:{}};
+  const plan=runtimePlan(own,sequential);
+  assert.equal(plan.action.kind,"request","the host can submit the held input after settlement");
+  console.log("✓ ACP refuses non-steering input until the active prompt settles");
 }

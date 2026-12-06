@@ -132,6 +132,29 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
   const fixture:Fixture = JSON.parse(fs.readFileSync(new URL(name,root),"utf8"));
   assert.equal(fixture.schemaVersion,1);
   for (const entry of fixture.operations) assertRuntimeOperation(entry.context ?? fixture.context,entry.operation);
+  if (["active-error-queued-prompt.json", "concurrent-rpc-refusal.json", "self-send-overlapping-prompts.json"].includes(name)) {
+    // These captures predate host-owned queuing; keep their original identities and
+    // assert the current boundary before exercising the next sequential prompt.
+    for (const index of [0,1]) {
+      const entry=fixture.operations[index];
+      const reply=fixture.rpc.find(record=>record.direction === "inbound" && "reply" in record && record.operation === index);
+      assert.ok(reply && "reply" in reply);
+      const context=entry.context ?? fixture.context;
+      assert.equal(hooks.runtimeResponse(context,entry.operation,hooks.runtimePlan(context,entry.operation).state,reply.reply).kind,"complete");
+    }
+    const first=fixture.operations[2], second=fixture.operations[3];
+    const firstContext=first.context ?? fixture.context, active=second.context ?? fixture.context;
+    const firstPlan=hooks.runtimePlan(firstContext,first.operation);
+    assert.equal(firstPlan.action.kind,"request");
+    assertPlanRefusal(hooks.runtimePlan(active,second.operation));
+    assert.equal(hooks.runtimeResponse(firstContext,first.operation,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}}).kind,"complete");
+    if (second.operation.kind !== "submitTurn") throw new Error("Expected submit fixture");
+    const {activeTurnId: _activeTurnId,...sequential}=second.operation;
+    const idle={...active,activeTurnId:undefined,activeTurns:[]};
+    assert.equal(hooks.runtimePlan(idle,sequential).action.kind,"request");
+    console.log(`✓ ACP ${name}: active input refused, sequential input admitted`);
+    return [];
+  }
   const plans = new Map<number,RuntimePlan>();
   const results:{operation:number; step:RuntimeStep}[] = [];
   const events:AgentEvent[] = [];
