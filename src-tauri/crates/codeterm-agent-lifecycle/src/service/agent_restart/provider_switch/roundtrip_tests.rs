@@ -3,7 +3,7 @@ use crate::agent::chat_types::ChatMsg;
 use crate::agent::provider::{
     AgentLaunchParams, AgentProvider, ProviderDescriptor, ReadinessStrategy, TaskDelivery,
 };
-use crate::agent::test_provider::{test_shell_binary, MockProvider};
+use crate::agent::test_provider::MockProvider;
 use crate::multiplexer::types::{ContextEpochArchive, ContextEpochBoundary, ProviderSessionVisit};
 use crate::service::messenger::switch_handoff::SwitchSourceAuthority;
 use crate::service::tab_chat::chatbackend_history::{self, ChatBackendHistory};
@@ -70,7 +70,7 @@ impl AgentProvider for StoredRuntimeProvider {
             serde_json::from_value(serde_json::json!({
                 "storedHistory": true,
                 "runtime": "stdio-jsonrpc",
-                "command": {"binary": test_shell_binary(), "args": []},
+                "command": {"binary": "git", "args": []},
                 "requestMethods": {"initialize": ["initialize"]},
                 "notificationMethods": []
             }))
@@ -102,13 +102,14 @@ impl AgentProvider for StoredRuntimeProvider {
 }
 
 fn register_profile_runtime(svc: &ServiceContext, provider_id: &str) {
-    let shell = test_shell_binary();
+    // Manifest validation forbids shell binaries; use a real non-shell executable on PATH.
+    let binary = "git";
     let manifest = PluginManifest::from_json_str(
         &serde_json::json!({
             "id": provider_id,
             "version": "1.0.0",
             "displayName": "Profile Runtime Fixture",
-            "binaryName": shell,
+            "binaryName": binary,
             "capabilities": {
                 "agentProvider": true,
                 "chatBackend": {
@@ -119,10 +120,10 @@ fn register_profile_runtime(svc: &ServiceContext, provider_id: &str) {
                 },
                 "agentRuntime": {
                     "runtime": "stdio-jsonrpc",
-                    "command": {"binary": shell, "args": []},
+                    "command": {"binary": binary, "args": []},
                     "launchProfiles": {
                         "profile-a": {
-                            "binary": shell,
+                            "binary": binary,
                             "args": []
                         }
                     },
@@ -131,7 +132,7 @@ fn register_profile_runtime(svc: &ServiceContext, provider_id: &str) {
                 }
             },
             "permissions": {
-                "subprocess": {"allow": [shell]}
+                "subprocess": {"allow": [binary]}
             }
         })
         .to_string(),

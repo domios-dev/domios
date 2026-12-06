@@ -927,6 +927,7 @@ fn switch_handoff_awaits_turn_scoped_own_session_evidence_before_failing_unconfi
     let input = AgentInput::Framed(
         Messenger::from(MessageEnvelope::from_codeterm()).framed_delivery("opaque switch handoff"),
     );
+    let handoff_text = input.text().into_owned();
 
     let session = engine::for_tab(&tab).unwrap();
     let svc_for_driver = fixture.service.clone();
@@ -964,6 +965,15 @@ fn switch_handoff_awaits_turn_scoped_own_session_evidence_before_failing_unconfi
                     started_at: None,
                     completed_at: None,
                     parent_thread_id: None,
+                },
+                AgentRuntimeEvent::ChatItem {
+                    thread_id: thread.clone(),
+                    item: ChatMsg {
+                        id: "handoff-item".into(),
+                        kind: "user".into(),
+                        content: handoff_text,
+                        ..Default::default()
+                    },
                 },
                 AgentRuntimeEvent::SendEvidence {
                     thread_id: thread,
