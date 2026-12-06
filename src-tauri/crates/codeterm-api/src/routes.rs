@@ -12,10 +12,10 @@ use super::{
     clipboard_routes, config_routes, cron_routes, debug_routes, essence_map_routes, fs_routes,
     health_routes, inbound_webhook, logs_routes, mem_routes, mesh_inventory, mesh_routes,
     network_routes, notification_routes, output_stream, pasteboard_routes, plan_routes,
-    plugin_host_action_routes, plugin_package_routes, plugin_tab_menu_routes, pty_routes,
-    services_routes, session_routes, stream_mux, surface_routes, tab_agent_routes, tab_routes,
-    team_mission_control_routes, team_spend, theme_routes, updater_routes, usage_routes,
-    web_routes, webhook_routes, workspace_app_routes, workspace_routes,
+    plugin_host_action_routes, plugin_package_routes, plugin_tab_menu_routes, plugin_tray_routes,
+    pty_routes, services_routes, session_routes, stream_mux, surface_routes, tab_agent_routes,
+    tab_routes, team_mission_control_routes, team_spend, theme_routes, updater_routes,
+    usage_routes, web_routes, webhook_routes, workspace_app_routes, workspace_routes,
 };
 
 mod cors;
@@ -817,6 +817,11 @@ pub(super) fn create_router_with_preview_admission(
         .route(
             "/api/plugins/tab-menu",
             get(plugin_tab_menu_routes::tab_menu),
+        )
+        .route("/api/plugins/tray", get(plugin_tray_routes::list))
+        .route(
+            "/api/plugins/{id}/tray/action",
+            post(plugin_tray_routes::action),
         )
         .route("/api/surfaces", get(surface_routes::list))
         .route("/api/surfaces/open", post(surface_routes::open))

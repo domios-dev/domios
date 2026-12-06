@@ -10,6 +10,7 @@ fn registries(registry: Arc<SecretRegistry>) -> CapabilityRegistries {
         event_source: Arc::new(codeterm_plugin::event_source::EventSourceRegistry::default()),
         glance: Arc::new(codeterm_plugin::glance::GlanceRegistry::new()),
         bubble: Arc::new(codeterm_plugin::bubble::BubbleRegistry::new()),
+        titlebar_tray: Arc::new(codeterm_plugin::titlebar_tray::TitlebarTrayRegistry::new()),
         view: Arc::new(codeterm_plugin::view_host::ViewRegistry::new()),
         chatbackend: Arc::new(codeterm_plugin::chatbackend_provider::ChatBackendRegistry::new()),
         chat_preprocessor: Arc::new(

@@ -111,6 +111,7 @@ impl PluginManifest {
         manifest.capabilities.validate_tab_menu()?;
         manifest.capabilities.validate_surfaces()?;
         manifest.capabilities.validate_view_host_actions()?;
+        manifest.capabilities.titlebar_tray.normalize();
         crate::plugin_input::validate_manifest_slots(
             &manifest.id,
             &mut manifest.capabilities.input_slots,

@@ -80,6 +80,9 @@ fn enabled_capabilities(manifest: &PluginManifest) -> Vec<String> {
     if c.status_bubble {
         out.push("statusBubble".into());
     }
+    if c.titlebar_tray.enabled() {
+        out.push("titlebarTray".into());
+    }
     if c.view {
         out.push("view".into());
     }

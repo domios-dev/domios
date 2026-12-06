@@ -19,6 +19,7 @@ const stores = vi.hoisted(() => ({
   },
   update: { error: "update-store-error", busy: false, checking: false, items: [] as UpdateRow[], rows: [] as UpdateRow[], providerRows: [],
     diagnostics: [], history: [], information: [], checkDetails: [], blockingTabs: [], retry: vi.fn() },
+  showPluginTray: false,
 }));
 
 vi.mock("../Settings/useAccount", () => ({ useAccount: () => stores.account }));
@@ -37,6 +38,11 @@ vi.mock("../Settings/useAccountPlan", () => ({ useAccountPlan: () => stores.bill
 vi.mock("../billing/useDesktopBilling", () => ({ useDesktopBilling: () => ({ subscription: { paid_subscription: { tier: "pro" } } }) }));
 vi.mock("../../hooks/useUpdatePanel", () => ({ useUpdatePanel: () => stores.update }));
 vi.mock("../../hooks/useUpdate", () => ({ useUpdate: () => ({ phase: "idle", installing: false, downloadedBytes: 0, downloadTotalBytes: null }) }));
+vi.mock("./PluginTray", () => ({
+  PluginTray: () => stores.showPluginTray
+    ? <button type="button" data-testid="plugin-tray-sample" aria-label="Sample Tray" />
+    : null,
+}));
 vi.mock("./KeepAwakeTray", () => ({ KeepAwakeTray: () => <button type="button" data-testid="keepawake-tray" aria-label="Keep Awake" /> }));
 vi.mock("./ExtensionsTray", () => ({ ExtensionsTray: () => <button type="button" data-testid="extensions-tray" aria-label="Apps" /> }));
 vi.mock("../WebPeerPicker/WebPeerPicker", () => ({ WebPeerPicker: () => null }));
@@ -238,5 +244,25 @@ it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Settin
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it("renders PluginTray immediately to the left of KeepAwakeTray before the first divider", async () => {
+  stores.showPluginTray = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Harness onExtensions={() => {}} onAnalytics={() => {}} withBell />));
+    const tray = host.querySelector<HTMLElement>('[data-testid="titlebar"] .ml-auto')!;
+    const pluginBtn = tray.querySelector('[data-testid="plugin-tray-sample"]')!;
+    const keepAwake = tray.querySelector('[data-testid="keepawake-tray"]')!;
+    const dividers = tray.querySelectorAll(':scope > span[aria-hidden="true"]');
+    expect(pluginBtn.compareDocumentPosition(keepAwake) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(keepAwake.compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    stores.showPluginTray = false;
   }
 });

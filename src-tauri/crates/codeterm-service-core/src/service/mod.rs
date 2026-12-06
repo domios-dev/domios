@@ -110,6 +110,7 @@ pub mod ordered_actions;
 pub mod package_container;
 pub mod parked_user_delivery;
 pub mod plugin_packages;
+pub mod plugin_tray;
 pub mod post_update;
 pub mod process_tree;
 pub(crate) mod prompt_answer;

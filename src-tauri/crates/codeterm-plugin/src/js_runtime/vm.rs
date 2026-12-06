@@ -47,6 +47,9 @@ globalThis.__ct_invoke__ = function () {
     if (out && typeof out.then === 'function') {
         throw new Error(m + ' returned a Promise; plugin methods must be synchronous');
     }
+    if (out && typeof out.next === 'function' && typeof host === 'object' && host !== null && host.io && typeof host.io.run === 'function') {
+        out = host.io.run(out);
+    }
     return JSON.stringify(out === undefined ? null : out);
 };
 globalThis.__ct_invoke_strict__ = function () {
@@ -57,6 +60,9 @@ globalThis.__ct_invoke_strict__ = function () {
     var out = fn.apply(p, globalThis.__ct_call_args__());
     if (out && typeof out.then === 'function') {
         throw new Error(m + ' returned a Promise; plugin methods must be synchronous');
+    }
+    if (out && typeof out.next === 'function' && typeof host === 'object' && host !== null && host.io && typeof host.io.run === 'function') {
+        out = host.io.run(out);
     }
     if (out === undefined) { return '{"__ctUndefined__":true}'; }
     return JSON.stringify(out);

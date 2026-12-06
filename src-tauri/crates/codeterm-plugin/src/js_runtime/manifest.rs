@@ -31,6 +31,7 @@ pub(super) fn export_protocol_contracts(
     use ts_rs::TS;
     capabilities::DecisionModelManifestCapability::export_all(config)?;
     capabilities::ChatBackendCapability::export_all(config)?;
+    capabilities::TitlebarTrayCapability::export_all(config)?;
     graph_nodes::export_protocol_contracts(config)?;
     Ok(())
 }
@@ -42,7 +43,7 @@ pub use bundled_apps::{
 };
 pub use capabilities::{
     Capabilities, ChatBackendCap, ChatPreprocessorCap, DecisionModelCap, SecretBackendCap,
-    WebhookReceiverCap, WebhookReceiverKind,
+    TitlebarTrayCap, TitlebarTrayConfig, WebhookReceiverCap, WebhookReceiverKind,
 };
 pub use config::{
     resolve_hook_event_roster, substitute_template, unknown_template_placeholder, CommandsConfig,
@@ -317,6 +318,7 @@ fn default_capabilities() -> Capabilities {
         decision_model: Default::default(),
         glance_view: false,
         status_bubble: false,
+        titlebar_tray: TitlebarTrayCap::default(),
         view: false,
         media_delivery: None,
         binary_transfer: None,
@@ -339,3 +341,5 @@ fn default_capabilities() -> Capabilities {
 mod input_slots_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod titlebar_tray_tests;

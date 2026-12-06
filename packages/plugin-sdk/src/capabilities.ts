@@ -691,6 +691,57 @@ export interface PluginInputHandler {
   onPluginInput(ctx: PluginInputContext): PluginInputResult;
 }
 
+// ── titlebarTray (plugin.json `capabilities.titlebarTray`) ──
+
+export type TitlebarTrayCapability =
+  | boolean
+  | {
+      icon?: string;
+      label?: string;
+      refreshMs?: number;
+    };
+
+export type TrayTone = "idle" | "active" | "warning" | "error";
+
+export interface TrayMetric {
+  label: string;
+  value: string;
+}
+
+export interface TrayAction {
+  id: string;
+  label: string;
+  tone?: TrayTone;
+}
+
+export interface TrayItem {
+  id: string;
+  title: string;
+  detail?: string;
+  tone?: TrayTone;
+  actions?: TrayAction[];
+}
+
+export interface TrayStatusSnapshot {
+  visible?: boolean;
+  badge?: string;
+  tone?: TrayTone;
+  tooltip?: string;
+  title?: string;
+  subtitle?: string;
+  metrics?: TrayMetric[];
+  items?: TrayItem[];
+  actions?: TrayAction[];
+}
+
+export interface TitlebarTrayProvider {
+  trayStatus?(): TrayStatusSnapshot | null | import("./io").HostIoSteps<TrayStatusSnapshot | null>;
+  trayAction?(
+    actionId: string,
+    itemId?: string,
+  ): void | TrayStatusSnapshot | null | import("./io").HostIoSteps<void | TrayStatusSnapshot | null>;
+}
+
 // ── The default-export shape: every capability method optional ──
 
 export interface PluginModule
@@ -707,6 +758,7 @@ export interface PluginModule
     Partial<AgentCommandHandler>,
     Partial<PluginInputHandler>,
     Partial<SurfaceAgentHandler>,
+    Partial<TitlebarTrayProvider>,
     Partial<ModelProviderConfig> {
   onPermissionChanged?(event: PermissionChangedEvent): void | import("./gen/HostError").HostError;
   statusBubble?(ctx: TabContext): StatusBubble | null;

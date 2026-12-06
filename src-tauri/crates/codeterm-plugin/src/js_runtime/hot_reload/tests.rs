@@ -54,6 +54,7 @@ pub(super) fn test_caps() -> CapabilityRegistries {
         event_source: Arc::new(crate::event_source::EventSourceRegistry::default()),
         glance: Arc::new(crate::glance::GlanceRegistry::new()),
         bubble: Arc::new(crate::bubble::BubbleRegistry::new()),
+        titlebar_tray: Arc::new(crate::titlebar_tray::TitlebarTrayRegistry::new()),
         view: Arc::new(crate::view_host::ViewRegistry::new()),
         chatbackend: Arc::new(crate::chatbackend_provider::ChatBackendRegistry::new()),
         chat_preprocessor: Arc::new(crate::chatpreprocessor::ChatPreprocessorRegistry::new()),

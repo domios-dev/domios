@@ -626,6 +626,9 @@ impl ServiceFixture {
         extensions.insert::<crate::bubble::BubbleRegistryHandle>(Arc::new(
             crate::bubble::BubbleRegistry::new(),
         ));
+        extensions.insert::<codeterm_plugin::titlebar_tray::TitlebarTrayRegistryHandle>(Arc::new(
+            codeterm_plugin::titlebar_tray::TitlebarTrayRegistry::new(),
+        ));
         let events = Arc::new(codeterm_events::EventBroadcaster::new());
         let ui = Arc::new(RecordedUiEvents::with_broadcaster(events.clone()));
         let repo_sink = Arc::new(crate::repowatch::TauriRepoEventSink::new(ui.clone()));
