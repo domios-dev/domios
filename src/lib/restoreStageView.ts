@@ -1,5 +1,5 @@
 import type { BootStage, Tab } from "./types";
-import { runtimeResponseDeadlinePending } from "./agentRuntimeState";
+import { effectiveRestoreState, runtimeResponseDeadlinePending } from "./agentRuntimeState";
 import { lazyFirstTurnComposerIsLive, tabActivity } from "./tabActivity";
 import { tabLaunched, type TabFailure } from "./tabFailure";
 import { tabWakeRequiresRetry } from "./wakeOnOpen";
@@ -34,6 +34,7 @@ export function restorePanelOwnsBody(tab: Partial<Tab>, wake: Partial<WakeReques
 
 /** A launched session's failure that belongs in the Session status row, so it never takes the body from the transcript. */
 export function dockedTabFailure(tab: Partial<Tab> | null | undefined, wake?: Partial<WakeRequestView>): TabFailure | null {
+  if (effectiveRestoreState(tab?.agent_runtime_state)?.kind === "recovering") return null;
   const failure = tabActivity(tab).failure;
   if (failure?.recovery !== "restart" || !tabLaunched(tab)) return null;
   return restoreStageView(tab ?? {}, wake).phase === "failed" ? failure : null;
@@ -78,8 +79,9 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
   ] : [{ id: "backend", label: "Starting terminal" }, { id: "ready", label: "Ready" }];
   const stage = tab.boot_stage;
   const runtime = tab.agent_runtime_state;
-  const wakeRequiresRetry = tabWakeRequiresRetry(tab);
-  const deadlinePending = stage !== "spawn_failed" && runtimeResponseDeadlinePending(runtime, tab.boot_failure_reason);
+  const recoveringSilently = effectiveRestoreState(runtime)?.kind === "recovering";
+  const wakeRequiresRetry = !recoveringSilently && tabWakeRequiresRetry(tab);
+  const deadlinePending = !recoveringSilently && stage !== "spawn_failed" && runtimeResponseDeadlinePending(runtime, tab.boot_failure_reason);
   const activeStage = Boolean(stage && (backendStages.has(stage) || sessionStages.has(stage) || connectingStages.has(stage)));
   const ready = !tab.frozen && !wakeRequiresRetry && runtime?.state !== "degraded" && runtime?.state !== "loginPending" && !deadlinePending
     && (stage === "agent_ready" || lazyFirstTurnComposerIsLive(tab) || (!agent && (stage === "shell_ready" || stage === "pty_reattached"))
@@ -100,7 +102,7 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
     phase = wake?.requested ? "restoring" : "sleeping";
     current = -1;
     detail = wake?.requested ? "Wake requested" : null;
-  } else if (!deadlinePending && !activeStage && runtime?.state === "degraded") {
+  } else if (!recoveringSilently && !deadlinePending && !activeStage && runtime?.state === "degraded") {
     phase = "failed";
     detail = tab.boot_failure_reason || runtime?.reason || "The session could not be restored.";
   } else if (runtime?.state === "loginPending" || stage === "awaiting_owner_prompt") {

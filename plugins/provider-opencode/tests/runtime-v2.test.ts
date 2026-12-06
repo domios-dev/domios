@@ -4,7 +4,7 @@ import type {JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, Ru
 import {runtimePlan,runtimeResponse,runtimeReduce} from "../src/runtime";
 import {v2History} from "../src/runtimeV2Projection";
 import {v2AuthEvents, v2LoginEvents} from "../src/runtimeV2Auth";
-import {binding, runtimeUsageAccounting} from "../src/runtimeState";
+import {binding, effectiveContextLimit, runtimeUsageAccounting} from "../src/runtimeState";
 import {v2Model} from "../src/runtimeV2";
 
 const fixture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/runtime-http-sse.json",import.meta.url),"utf8")) as {
@@ -674,7 +674,8 @@ check("five routed turns keep their stream identities and chronological order in
   const step=historyResponse(restarted,read,plan,{data:history.reverse()});
   assert.equal(step.result.threadId,threadId);
   assert.equal(step.result.order,"desc");
-  assert.deepEqual(step.events,[{kind:"turnState",threadId,state:"idle"}]);
+  assert.deepEqual(step.events?.filter(event=>event.kind === "turnState"),[{kind:"turnState",threadId,state:"idle"}]);
+  assert.ok(step.events?.some(event=>event.kind === "context"));
   assert.equal(visible.length,10);
   assert.deepEqual(step.result.items.map(({id,type,content})=>({id,type,content})),visible);
 });
@@ -778,7 +779,10 @@ check("native v2 compaction validates its receipt and projects only own-session 
   assert.equal(completed.events.filter(event=>event.kind === "chatItem").length,1);
   assert.deepEqual(runtimeReduce(ctx,null,[frame("session.compaction.ended","foreign-end","foreign")]).events,[]);
   const failed=runtimeReduce(ctx,started.state,[frame("session.compaction.failed","failed")]);
-  assert.deepEqual(failed.events,[{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"}]);
+  assert.deepEqual(failed.events,[
+    {kind:"chatItem",threadId:ctx.threadId,item:{id:"compact-history",seq:1,type:"system",content:"Context compaction failed",systemSubtype:"api_error",timestamp:new Date(1).toISOString()}},
+    {kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"},
+  ]);
   const history=v2History([{id:"compact-history",type:"compaction",status:"completed",time:{created:1},summary:"opaque native summary"}]);
   assert.equal(history[0].timelineMarker?.kind,"context_compaction");
   assert.equal(history[0].content,"");
@@ -794,6 +798,67 @@ check("native v2 compaction validates its receipt and projects only own-session 
   else assert.fail("Automatic native compaction marker missing");
   assert.equal(v2History([{id:"running",type:"compaction",status:"running"}]).length,0);
   assert.equal(v2History([{id:"failed",type:"compaction",status:"failed"}])[0].systemSubtype,"api_error");
+  assert.equal(v2History([{id:"failed-msg",type:"compaction",status:"failed",error:{type:"compaction.unavailable",message:"Nothing to compact yet"}}])[0].content,"Nothing to compact yet");
+});
+check("opencode v2.3.0 live compaction SSE sequence preserves compacting, context drop, and truthful failure across execution.succeeded",()=>{
+  const ctx={...copy(fixture.context),tabId:"v2-compact-230",settings:{model:"local/qwen"}};
+  const initOp:Operation={kind:"initialize"};
+  let initPlan=runtimePlan(ctx,initOp);
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.health));
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.providers));
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.integrations));
+  assert.equal(response(ctx,initOp,initPlan,{data:[
+    {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:160_000,output:16_384}},
+  ]}).kind,"complete");
+  const op:Operation={kind:"control",threadId:ctx.threadId,action:"compact",value:null};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.compact",params:{path:{sessionID:ctx.threadId},body:{}}});
+  const receipt=response(ctx,op,plan,{data:{id:"msg_compact_1",sessionID:ctx.threadId,time:{created:100},type:"compaction",payload:{},delivery:"steer"}});
+  assert.equal(receipt.kind,"complete");
+
+  const durableFrame=(type:string,id:string,seq:number,data:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"http/event",
+    params:{id,created:100+seq,type,data:{sessionID:ctx.threadId!,...data},durable:{aggregateID:ctx.threadId!,seq,version:1}},
+  });
+
+  // Live v2.3.0 sequence on manual compaction success:
+  // inbox.enqueued -> execution.started -> inbox.delivered -> compaction.started -> compaction.ended -> execution.succeeded
+  const okStep=runtimeReduce(ctx,null,[
+    durableFrame("session.inbox.enqueued","evt_1",1,{inboxID:"msg_compact_1",item:{type:"compaction",payload:{},delivery:"steer"}}),
+    durableFrame("session.execution.started","evt_2",2,{}),
+    durableFrame("session.inbox.delivered","evt_3",3,{inboxID:"msg_compact_1"}),
+    durableFrame("session.compaction.started","evt_4",4,{reason:"manual",inputID:"msg_compact_1"}),
+    durableFrame("session.compaction.ended","evt_5",5,{reason:"manual",model:{providerID:"local",id:"qwen"},text:"summary",tokens:{input:15_000,output:420,reasoning:0,cache:{read:0,write:0}}}),
+    durableFrame("session.execution.succeeded","evt_6",6,{}),
+  ]);
+  assert.ok(okStep.events.some(e=>e.kind === "turnState" && e.state === "working" && e.detail === "compacting"));
+  assert.deepEqual(okStep.events.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:420,window_tokens:160_000,compaction_threshold_tokens:143_616,
+  });
+  const marker=okStep.events.find(e=>e.kind === "chatItem" && e.item.timelineMarker?.kind === "context_compaction");
+  assert.ok(marker?.kind === "chatItem" && marker.item.id === "msg_compact_1");
+  const idleEvents=okStep.events.filter(e=>e.kind === "turnState" && e.state === "idle");
+  assert.equal(idleEvents.length,1,"trailing execution.succeeded must not emit a duplicate idle transition");
+
+  // Live v2.3.0 sequence on manual compaction failure (e.g. empty session):
+  const failStep=runtimeReduce(ctx,okStep.state,[
+    durableFrame("session.inbox.enqueued","evt_7",7,{inboxID:"msg_compact_2",item:{type:"compaction",payload:{},delivery:"steer"}}),
+    durableFrame("session.execution.started","evt_8",8,{}),
+    durableFrame("session.inbox.delivered","evt_9",9,{inboxID:"msg_compact_2"}),
+    durableFrame("session.compaction.started","evt_10",10,{reason:"manual",inputID:"msg_compact_2"}),
+    durableFrame("session.compaction.failed","evt_11",11,{reason:"manual",inputID:"msg_compact_2",error:{type:"compaction.unavailable",message:"Nothing to compact yet"}}),
+    durableFrame("session.execution.succeeded","evt_12",12,{}),
+  ]);
+  const errRow=failStep.events.find(e=>e.kind === "chatItem");
+  assert.ok(errRow?.kind === "chatItem");
+  if(errRow?.kind === "chatItem") {
+    assert.equal(errRow.item.id,"msg_compact_2");
+    assert.equal(errRow.item.systemSubtype,"api_error");
+    assert.equal(errRow.item.content,"Nothing to compact yet");
+  }
+  const failIdles=failStep.events.filter(e=>e.kind === "turnState" && e.state === "idle");
+  assert.deepEqual(failIdles,[{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"}],
+    "trailing execution.succeeded must not overwrite failed compaction state with plain idle");
 });
 check("accounting follows the authenticated exact session protocol",()=>{
   const ctx=loaded("v2-accounting");
@@ -805,5 +870,105 @@ check("accounting follows the authenticated exact session protocol",()=>{
   assert.equal(runtimeUsageAccounting(ctx),"unreported");
   binding(ctx).protocol="v1";
   assert.equal(runtimeUsageAccounting(ctx),"transcript");
+});
+check("context occupancy and compaction threshold come from model limits, drop on compaction, and keep unknown limits unknown",()=>{
+  assert.deepEqual(effectiveContextLimit(undefined),{window:0});
+  assert.deepEqual(effectiveContextLimit({context:200_000,output:32_000}),{window:200_000,compactionThreshold:180_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,output:16_000}),{window:100_000,compactionThreshold:84_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,output:4_000}),{window:100_000,compactionThreshold:96_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,input:85_000,output:16_000}),{window:100_000,compactionThreshold:85_000});
+
+  const ctx={...copy(fixture.context),tabId:"v2-context-limits",settings:{model:"local/qwen"}};
+  const initOp:Operation={kind:"initialize"};
+  let plan=runtimePlan(ctx,initOp);
+  plan=continued(response(ctx,initOp,plan,fixture.health));
+  plan=continued(response(ctx,initOp,plan,fixture.providers));
+  plan=continued(response(ctx,initOp,plan,fixture.integrations));
+  assert.deepEqual(call(plan).params,{query:{"location[directory]":ctx.cwd},responseFields:{data:["id","providerID","/capabilities/input","limit"]}});
+  assert.equal(response(ctx,initOp,plan,{data:[
+    {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:131_072,output:16_384}},
+    {id:"nolimit",providerID:"local",capabilities:{input:["text"]}},
+  ]}).kind,"complete");
+
+  const step=(id:string,msg:string,tokens:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"http/event",
+    params:{id,type:"session.step.ended",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:msg,tokens,cost:0}},
+  });
+  const s1=runtimeReduce(ctx,null,[
+    {kind:"notification",method:"http/event",params:{id:"e0",type:"session.step.started",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:"m1",model:{providerID:"local",id:"qwen"}}}},
+    step("e1","m1",{input:5_000,output:400,reasoning:0,cache:{read:40_000,write:500}}),
+  ]);
+  const u1=s1.events.find(e=>e.kind === "usage");
+  assert.ok(u1?.kind === "usage");
+  assert.equal(u1.usage.used_tokens,45_500);
+  assert.equal(u1.usage.window_tokens,131_072);
+  assert.equal(u1.usage.compaction_threshold_tokens,114_688);
+
+  const compacted=runtimeReduce(ctx,s1.state,[
+    {kind:"notification",method:"http/event",params:{id:"e2",type:"session.compaction.started",created:2,data:{sessionID:ctx.threadId!,reason:"manual"}}},
+    {kind:"notification",method:"http/event",params:{id:"e3",type:"session.compaction.ended",created:3,data:{sessionID:ctx.threadId!,reason:"manual",model:{providerID:"local",id:"qwen"},tokens:{input:5_000,output:600,reasoning:0,cache:{read:40_000,write:0}}}}},
+  ]);
+  assert.deepEqual(compacted.events.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:600,window_tokens:131_072,compaction_threshold_tokens:114_688,
+  });
+
+  const s2=runtimeReduce(ctx,compacted.state,[step("e4","m2",{input:2_200,output:180,reasoning:0,cache:{read:1_000,write:0}})]);
+  const u2=s2.events.find(e=>e.kind === "usage");
+  assert.ok(u2?.kind === "usage");
+  assert.equal(u2.usage.used_tokens,3_200);
+  assert.equal(u2.usage.compaction_threshold_tokens,114_688);
+
+  const historyPage=historyResponse(ctx,{kind:"readHistory",threadId:ctx.threadId!,order:"desc"},runtimePlan(ctx,{kind:"readHistory",threadId:ctx.threadId!,order:"desc"}),{
+    data:[
+      {id:"m_after",type:"assistant",model:{providerID:"local",id:"qwen"},tokens:{input:1_200,output:50,reasoning:0,cache:{read:2_000,write:0}},content:[]},
+      {id:"cmp_1",type:"compaction",status:"completed",tokens:{input:40_000,output:600,reasoning:0,cache:{read:5_000,write:0}}},
+    ],
+  });
+  assert.deepEqual(historyPage.events?.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:3_200,window_tokens:131_072,compaction_threshold_tokens:114_688,
+  });
+
+  const unknownStep=runtimeReduce(ctx,null,[
+    {kind:"notification",method:"http/event",params:{id:"u0",type:"session.step.started",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:"mu",model:{providerID:"local",id:"nolimit"}}}},
+    step("u1","mu",{input:1_000,output:50,reasoning:0,cache:{read:4_000,write:0}}),
+  ]);
+  const uu=unknownStep.events.find(e=>e.kind === "usage");
+  assert.ok(uu?.kind === "usage");
+  assert.equal(uu.usage.used_tokens,5_000);
+  assert.equal(uu.usage.window_tokens,0);
+  assert.equal(uu.usage.compaction_threshold_tokens,undefined);
+
+  // Selected model beyond the 512-entry cache cap must still retain its limit
+  const overflowCtx={...copy(fixture.context),tabId:"v2-context-limits-overflow",settings:{model:"local/selected-late"}};
+  let overflowPlan=runtimePlan(overflowCtx,initOp);
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.health));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.providers));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.integrations));
+  const manyModels=Array.from({length:520},(_,i)=>({id:`filler-${i}`,providerID:"local",capabilities:{input:["text"]},limit:{context:64_000,output:8_000}}));
+  manyModels.push({id:"selected-late",providerID:"local",capabilities:{input:["text"]},limit:{context:200_000,output:32_000}});
+  assert.equal(response(overflowCtx,initOp,overflowPlan,{data:manyModels}).kind,"complete");
+  assert.equal(Object.keys(binding(overflowCtx).modelLimits ?? {}).length,512);
+  const lateStep=runtimeReduce(overflowCtx,null,[step("late1","mlate",{input:2_000,output:100,reasoning:0,cache:{read:8_000,write:0}})]);
+  const lateUsage=lateStep.events.find(e=>e.kind === "usage");
+  assert.ok(lateUsage?.kind === "usage");
+  assert.equal(lateUsage.usage.used_tokens,10_000);
+  assert.equal(lateUsage.usage.window_tokens,200_000);
+  assert.equal(lateUsage.usage.compaction_threshold_tokens,180_000);
+});
+check("control getSession verifies an existing v2 session via v2.session.get and maps 404 to empty",()=>{
+  const ctx=initialized("v2-get-session");
+  const op:Operation={kind:"control",action:"getSession",value:{sessionId:"ses_owned"}};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.get",params:{path:{sessionID:"ses_owned"}}});
+  const found=response(ctx,op,plan,fixture.session);
+  assert.equal(found.kind,"complete");
+  if(found.kind === "complete" && found.result.kind === "sessionsListed") {
+    assert.deepEqual(found.result.sessions,[{sessionId:"ses_owned",cwd:"/fixture",updatedAt:"1794938564186"}]);
+  } else assert.fail("expected sessionsListed result");
+  const missing=runtimeResponse(ctx,op,plan.state,{kind:"error",error:{code:404,message:"not found"}});
+  assert.equal(missing.kind,"complete");
+  if(missing.kind === "complete" && missing.result.kind === "sessionsListed") {
+    assert.deepEqual(missing.result.sessions,[]);
+  } else assert.fail("expected empty sessionsListed on 404");
 });
 console.log(`${count} OpenCode v2 runtime cases passed`);

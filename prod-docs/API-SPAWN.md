@@ -6,7 +6,7 @@ One-call agent creation, launch validation, placement, model routing, and respon
 
 ### Agent Spawn (POST /api/agents/spawn)
 
-Creates a new tab in the parent's workspace, assigns its role and launches the provider with an optional task. Each agent owns a tab; hierarchy is logical. Spawn never changes the active tab. Launch verdicts are bounded below.
+Creates a new tab in the parent's workspace, assigns its role and launches the provider with an optional task. Each agent owns a tab; hierarchy is logical. Spawn never changes the active tab. Launch verdicts are bounded below. Spawning an ordinary or roled agent into the protected General workspace — whether by workspace inheritance from General, active/fallback workspace default, or explicit `workspace_id` — is refused before tab creation with HTTP 422 (`error.code` `general_workspace_agent_refused`) and a hint to pass a project `--workspace <id>`.
 
 **Request body:**
 ```json
@@ -145,4 +145,4 @@ text reason. Installed package files remain on disk. Deletion and CLI mutation
 share the same reservation. Terminal setup state is cleared on successful removal.
 These routes create no agent tab.
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

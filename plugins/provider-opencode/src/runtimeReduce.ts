@@ -2,7 +2,7 @@ import type {AgentEvent, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReducti
 import {attachmentUrl, fail, json, object, text, utf8Length} from "./runtimeProtocol";
 import {partRow} from "./runtimeProjection";
 import {requestPrompt} from "./runtimeRequests";
-import {binding} from "./runtimeState";
+import {binding, modelContextLimit} from "./runtimeState";
 import {parseUsageRecord} from "./usageRecord";
 import {count} from "../../provider-shared/usageRecord";
 import {v2Reduce} from "./runtimeV2Reduce";
@@ -124,11 +124,20 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
           finishCompaction(state,events);
         }
         const tokens=object(info.tokens), cache=object(tokens.cache), completed=count(object(info.time).completed), usage=completed === undefined ? null : parseUsageRecord(info,Math.floor(completed/1000));
-        if (completed !== undefined && !state.usage.includes(id) && usage?.kind === "response") {
+        const model=typeof info.modelID === "string" && typeof info.providerID === "string" ? `${info.providerID}/${info.modelID}` : undefined;
+        if (completed !== undefined && info.summary === true && !state.usage.includes(id)) {
+          const output=count(tokens.output);
+          if (output !== undefined) {
+            state.usage.push(id);state.usage=state.usage.slice(-256);
+            const limit=modelContextLimit(ctx,model);
+            events.push({kind:"context",threadId:ctx.threadId,used_tokens:output,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {})});
+          }
+        } else if (completed !== undefined && !state.usage.includes(id) && usage?.kind === "response") {
           state.usage.push(id);state.usage=state.usage.slice(-256);
-          events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:id,input_tokens:usage.tokens.input,output_tokens:usage.tokens.output,...(count(cache.read) !== undefined ? {cache_read_tokens:Number(cache.read)} : {}),...(count(cache.write) !== undefined ? {cache_write_tokens:Number(cache.write)} : {}),...(typeof info.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? {cost_micros:Math.round(info.cost*1e6)} : {})}});
+          const limit=modelContextLimit(ctx,model);
+          events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:id,input_tokens:usage.tokens.input,output_tokens:usage.tokens.output,...(count(cache.read) !== undefined ? {cache_read_tokens:Number(cache.read)} : {}),...(count(cache.write) !== undefined ? {cache_write_tokens:Number(cache.write)} : {}),used_tokens:usage.tokens.input,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {}),...(typeof info.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? {cost_micros:Math.round(info.cost*1e6)} : {})}});
         }
-        if (typeof info.modelID === "string" && typeof info.providerID === "string") events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model:`${info.providerID}/${info.modelID}`}});
+        if (model) events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model}});
         const error=object(info.error);
         if (Object.keys(error).length && !state.errors.includes(id)) {
           const turn=currentTurn(ctx,state,index);

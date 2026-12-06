@@ -164,7 +164,7 @@ fn hold_refuses_a_child_that_left_the_leased_team() {
 }
 
 #[test]
-fn policy_startup_reaps_only_owned_empty_forming_team() {
+fn policy_startup_preserves_owned_empty_forming_team_when_stores_are_unverified() {
     let mut fixture = PairFixture::new();
     assert_eq!(fixture.reap(), TeamReapOutcome::MemberStillLive);
 
@@ -176,12 +176,12 @@ fn policy_startup_reaps_only_owned_empty_forming_team() {
     );
 
     fixture.mux.close_tab(&fixture.orchestrator).unwrap();
-    assert_eq!(fixture.reap(), TeamReapOutcome::Reaped);
-    assert!(fixture.mux.get_team(&fixture.team_id).is_none());
+    assert_eq!(fixture.reap(), TeamReapOutcome::StoresUnverified);
+    assert!(fixture.mux.get_team(&fixture.team_id).is_some());
     assert_eq!(
         fixture.reap(),
-        TeamReapOutcome::TeamGone,
-        "reaping is idempotent"
+        TeamReapOutcome::StoresUnverified,
+        "an unverified Team remains protected on repeated sweeps"
     );
 }
 
@@ -244,8 +244,8 @@ fn workspace_close_preserves_unowned_teams() {
     fixture.close_members();
     let reaped = reap_orphaned_leases(&mut fixture.mux, &leases);
 
-    assert_eq!(reaped, vec![fixture.team_id.clone()]);
-    assert!(fixture.mux.get_team(&fixture.team_id).is_none());
+    assert!(reaped.is_empty());
+    assert!(fixture.mux.get_team(&fixture.team_id).is_some());
     assert!(
         fixture.mux.get_team(&manual_team_id).is_some(),
         "a manually created Team with a live member survives"
@@ -266,8 +266,8 @@ fn release_owned_reservation_detaches_only_its_own_members() {
     let outcome =
         release_owned_reservation(&mut fixture.mux, &lease.team_id, &lease.member_tab_ids);
 
-    assert_eq!(outcome, TeamReapOutcome::Reaped);
-    assert!(fixture.mux.get_team(&fixture.team_id).is_none());
+    assert_eq!(outcome, TeamReapOutcome::StoresUnverified);
+    assert!(fixture.mux.get_team(&fixture.team_id).is_some());
     assert!(fixture
         .mux
         .get_tab(&fixture.orchestrator)

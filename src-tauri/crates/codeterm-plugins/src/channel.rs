@@ -508,3 +508,96 @@ pub(super) fn plugin_path(plugin: &ChannelPlugin) -> Result<String, String> {
         plugin.id
     ))
 }
+
+pub(super) fn read_cached_channel_snapshot_in_ctx(channel_name: &str) -> CachedChannelSnapshot {
+    if validate_channel_name(channel_name).is_err() {
+        return CachedChannelSnapshot {
+            channel_dir: channels_root(),
+            has_cache: false,
+            unreadable: true,
+            updated_at_ms: None,
+            manifest: None,
+            last_refresh_failed: false,
+        };
+    }
+    let channel_dir = channels_root().join(channel_name);
+    let manifest_path = channel_dir.join("channel.json");
+    let last_refresh_failed = last_channel_refresh_failed(channel_name);
+    let metadata = match fs::metadata(&manifest_path) {
+        Ok(meta) if meta.is_file() => meta,
+        _ => {
+            return CachedChannelSnapshot {
+                channel_dir,
+                has_cache: false,
+                unreadable: false,
+                updated_at_ms: None,
+                manifest: None,
+                last_refresh_failed,
+            };
+        }
+    };
+    let updated_at_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|ts| ts.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    match read_channel_manifest(&channel_dir) {
+        Ok(manifest) => CachedChannelSnapshot {
+            channel_dir,
+            has_cache: true,
+            unreadable: false,
+            updated_at_ms,
+            manifest: Some(manifest),
+            last_refresh_failed,
+        },
+        Err(_) => CachedChannelSnapshot {
+            channel_dir,
+            has_cache: true,
+            unreadable: true,
+            updated_at_ms,
+            manifest: None,
+            last_refresh_failed,
+        },
+    }
+}
+
+fn last_channel_refresh_failed(channel_name: &str) -> bool {
+    const MAX_TAIL_BYTES: usize = 64 * 1024;
+    let path = audit_log_path();
+    let Ok(bytes) = fs::read(&path) else {
+        return false;
+    };
+    let slice = if bytes.len() > MAX_TAIL_BYTES {
+        &bytes[bytes.len() - MAX_TAIL_BYTES..]
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(slice);
+    for line in text.lines().rev() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let kind = value.get("kind").and_then(serde_json::Value::as_str);
+        if !matches!(
+            kind,
+            Some(
+                "refresh-fetched"
+                    | "refresh-failed"
+                    | "channel_add"
+                    | "channel-add-failed"
+                    | "channel-ensure-default-failed"
+            )
+        ) {
+            continue;
+        }
+        let event_channel = value.get("channel").and_then(serde_json::Value::as_str);
+        if event_channel.is_some() && event_channel != Some(channel_name) {
+            continue;
+        }
+        return matches!(
+            kind,
+            Some("refresh-failed" | "channel-add-failed" | "channel-ensure-default-failed")
+        ) || value.get("ok").and_then(serde_json::Value::as_bool) == Some(false);
+    }
+    false
+}

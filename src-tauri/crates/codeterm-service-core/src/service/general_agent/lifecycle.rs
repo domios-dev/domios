@@ -332,6 +332,7 @@ fn start_general_agent_inner(
             svc,
             mux,
             config,
+            &general_config,
             provider_name,
             permission_bypass,
             resume_sessions_enabled,
@@ -525,9 +526,7 @@ fn start_general_agent_inner(
             permission_bypass,
             ownership: super::session_contract::LaunchOwnership::Main,
             allow_bootstrap,
-            selection: super::session_contract::default_selection(
-                &svc.configuration().general_agent,
-            ),
+            selection: super::session_contract::default_selection(&general_config),
         },
     );
 }
@@ -545,7 +544,13 @@ fn prepare_chat_to_pty_session(
         source.agent_session_id.as_deref(),
     ) {
         if prev_provider != provider_name && !prev_session.is_empty() {
-            state::persist_session_id_to(state_path, prev_provider, prev_session);
+            let prev_profile = crate::service::agent_runtime::launch_profile::of_tab(source);
+            state::persist_session_id_for_profile_to(
+                state_path,
+                prev_provider,
+                prev_profile.as_deref(),
+                prev_session,
+            );
         }
     }
     let session = pty_handoff::prepare(svc, source, provider_name, resume, general_cwd)?;
@@ -1010,17 +1015,24 @@ fn clear_stale_general_binding(
     tab_id: &str,
 ) {
     let provider = svc.configuration().general_agent.agent_provider;
-    let previous = mux
-        .read()
-        .get_tab(tab_id)
-        .map(|tab| (tab.agent_type.clone(), tab.agent_session_id.clone()));
+    let previous = mux.read().get_tab(tab_id).map(|tab| {
+        (
+            tab.agent_type.clone(),
+            crate::service::agent_runtime::launch_profile::of_tab(tab),
+            tab.agent_session_id.clone(),
+        )
+    });
     let same_provider = previous
         .as_ref()
-        .is_some_and(|(agent_type, _)| agent_type.as_deref() == Some(provider.as_str()));
+        .is_some_and(|(agent_type, _, _)| agent_type.as_deref() == Some(provider.as_str()));
     if !same_provider {
-        if let Some((Some(prev_provider), Some(prev_session))) = previous.as_ref() {
+        if let Some((Some(prev_provider), prev_profile, Some(prev_session))) = previous.as_ref() {
             if !prev_session.is_empty() {
-                state::persist_session_id(prev_provider, prev_session);
+                state::persist_session_id_for_profile(
+                    prev_provider,
+                    prev_profile.as_deref(),
+                    prev_session,
+                );
             }
         }
         svc.set_tab_agent_type(tab_id, None);

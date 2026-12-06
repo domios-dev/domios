@@ -321,9 +321,39 @@ export interface ActiveAppInstance {
   created_at: number;
 }
 
+export type AppChannelCatalogState = "ready" | "stale" | "offline" | "missing";
+
+export interface AppChannelCatalogStatus {
+  channel: string;
+  state: AppChannelCatalogState;
+  message?: string | null;
+  updated_at_ms?: number | null;
+}
+
+export interface AvailableChannelApp {
+  slug: string;
+  title: string;
+  description: string;
+  icon: string;
+  channel: string;
+  plugin_id: string;
+  version?: string | null;
+  when?: string[];
+  opens?: string[];
+  audience?: CoreAppAudience | null;
+  has_backend: boolean;
+  backend_command?: string | null;
+  sensitive_permissions?: string[];
+  compatible: boolean;
+  blocked_reason?: string | null;
+  install: string;
+}
+
 export interface WorkspaceAppsListResponse {
   active: ActiveAppInstance[];
   saved: SavedWorkspaceApp[];
+  available?: AvailableChannelApp[];
+  channel_status?: AppChannelCatalogStatus | null;
 }
 
 export interface ListAppsFilter {
@@ -556,7 +586,11 @@ export interface WorkspaceAppsClient {
   list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
   open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
   launch(slug: string, scope?: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
-  install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
+  install(
+    slug: string,
+    scope?: AppScope,
+    options?: { acceptConsent?: boolean },
+  ): Promise<SavedWorkspaceApp | void>;
   uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
   ask?(appId: string, req: AskWorkspaceAppRequest): Promise<AskWorkspaceAppResponse>;

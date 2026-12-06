@@ -206,6 +206,7 @@ impl ProviderSwitchExt for ServiceContext {
             crate::service::general_agent::validate_general_agent_provider(
                 &self.agent_registry,
                 target,
+                launch_profile.as_deref(),
             )?;
         }
         let route = self.provider_switch_route(source, target, &tab)?;
@@ -648,7 +649,13 @@ impl ProviderSwitchExt for ServiceContext {
                 }
             }
         }
-        self.persist_general_provider_switch(&tab, target, &input.launch_parameters, &session_id)?;
+        self.persist_general_provider_switch(
+            &tab,
+            target,
+            input.params.launch_profile.as_deref(),
+            &input.launch_parameters,
+            &session_id,
+        )?;
         let authority = source_authority.ready_target(&ready_target)?;
         let persisted = crate::service::session_persist::write_session_snapshot(self, &self.mux)?;
         if !matches!(persisted, crate::session::store::SaveOutcome::Saved) {

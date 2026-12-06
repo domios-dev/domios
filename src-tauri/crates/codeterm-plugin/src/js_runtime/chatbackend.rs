@@ -175,6 +175,8 @@ struct PluginPreset {
 struct PluginSessionInfo {
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    context: Option<codeterm_types::agent::context::TurnContext>,
 }
 
 fn map_err(method: &str, e: super::vm::VmError) -> ChatBackendError {
@@ -619,7 +621,12 @@ impl ChatBackendProvider for JsChatBackend {
                 }
                 Err(e) => return Err(map_err("sessionInfo", e)),
             };
-        Ok(ChatSessionInfo { model: info.model })
+        Ok(ChatSessionInfo {
+            model: info.model,
+            context: info
+                .context
+                .filter(codeterm_types::agent::context::TurnContext::valid),
+        })
     }
 
     fn set_model(&self, session_id: &str, model: &str) -> Result<(), ChatBackendError> {

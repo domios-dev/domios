@@ -36,7 +36,8 @@ async function main() {
 
   const session = { provider: "fixture-acp", tabId: "fixture-tab", threadId: null, context: { used_tokens: 50, window_tokens: 200 }, label: "Fixture" };
   await act(async () => root.render(<UnavailableLimitsBubble key="context" reason="Opaque reason" session={session} />));
-  assert.equal(button()?.getAttribute("aria-label"), "context 25% of window", "the session's own reported context replaces the dash");
+  assert.equal(button()?.textContent, "25%");
+  assert.equal(button()?.getAttribute("aria-label"), "context 25% used (50 of 200)", "the session's own reported context replaces the dash");
   await act(async () => { button()?.click(); });
   assert.ok(document.body.textContent?.includes("Opaque reason"), "and the popover keeps the reason");
   await act(async () => { button()?.click(); });
@@ -56,7 +57,7 @@ async function main() {
   } as unknown as UsageSnapshot;
   const profileSession = { ...session, profileAccountId: "profile:fixture-acp" };
   await act(async () => root.render(<UnavailableLimitsBubble key="quota-reset" reason="Opaque reason" session={profileSession} />));
-  assert.equal(button()?.getAttribute("aria-label"), "context 25% of window, quota limit reached, resets in 25m");
+  assert.equal(button()?.getAttribute("aria-label"), "context 25% used (50 of 200), quota limit reached, resets in 25m");
   await act(async () => { button()?.click(); });
   assert.ok(document.body.textContent?.includes("Quota limit"), "popover reuses UsageGauge for quota limit");
   assert.ok(document.body.textContent?.includes("Individual quota reached."), "popover includes observed reason");
@@ -78,7 +79,7 @@ async function main() {
     },
   } as unknown as UsageSnapshot;
   await act(async () => { for (const listener of listeners) listener({ payload: { provider: "fixture-acp", account_id: "profile:fixture-acp", snapshot_id: 9 } }); });
-  assert.equal(button()?.getAttribute("aria-label"), "context 25% of window, usage limits 18% used on fixture-tier");
+  assert.equal(button()?.getAttribute("aria-label"), "context 25% used (50 of 200), usage limits 18% used on fixture-tier");
   await act(async () => { button()?.click(); });
   assert.ok(document.body.textContent?.includes("Account quota (Pro)"));
   assert.ok(document.body.textContent?.includes("fixture-tier"));
@@ -97,7 +98,7 @@ async function main() {
     },
   } as unknown as UsageSnapshot;
   await act(async () => { for (const listener of listeners) listener({ payload: { provider: "fixture-acp", account_id: "profile:fixture-acp", snapshot_id: 10 } }); });
-  assert.equal(button()?.getAttribute("aria-label"), "context 25% of window", "expired quota reset clears back to context pill");
+  assert.equal(button()?.getAttribute("aria-label"), "context 25% used (50 of 200)", "expired quota reset clears back to context pill");
 
   calls.length = 0;
   snapshot = null;

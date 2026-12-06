@@ -410,6 +410,12 @@ Promote your own live roleless, team-less agent to Orchestrator (can spawn worke
 
 - `--tab` — Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
 
+#### `domios agent sleep`
+
+Put an idle agent tab to sleep, freeing its live process while preserving session history; open it or send to it to wake
+
+- `--tab` — Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)
+
 #### `domios agent spawn`
 
 Spawn a new agent; roleless unless --role is provided.
@@ -620,12 +626,13 @@ Inspect a running Workspace App's live UI as a bounded accessibility outline (re
 
 #### `domios app install`
 
-Install a saved Workspace App from the global catalog into a tab, team, or general scope
+Install an official channel app in one step, or add a saved Workspace App into a tab, team, or general scope
 
-- `--scope` — Target scope to install the app into (tab, team, or general)
-- `<slug>` — Saved Workspace App slug
+- `--scope` — Target scope to install the app into (tab, team, or general; defaults to general)
+- `<slug>` — Workspace App slug (installed catalog slug or official channel app slug)
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--yes` — Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)
 
 #### `domios app launch`
 
@@ -751,9 +758,17 @@ Save a running ephemeral Workspace App into the persistent global Apps catalog
 
 #### `domios app search`
 
-Search saved apps by title, triggers and description; run before building a new one
+Search installed and official channel apps by title, triggers and description; run before building a new one
 
 - `<query>` — What the app should do, e.g. `drawing board`
+
+#### `domios app source`
+
+Show or change the local development source of an app
+
+- `--dir` — Directory containing the app payload
+- `--released` — Return to the released source
+- `<slug>` — Workspace App slug
 
 #### `domios app state`
 
@@ -4977,6 +4992,31 @@ Give a Team a human-readable name
 
 Show one Team
 
+- `<team_id>` — Team ID
+
+#### `domios team specialization`
+
+Inspect or revise Team role harness specializations
+
+#### `domios team specialization revise`
+
+Bind or revise a Team role's harness specialization with monotonic revision audit
+
+- `--expected-revision` — Expected current revision number (optimistic concurrency guard)
+- `--harness` — Target harness ID (e.g. rotterdom)
+- `--profile` — Specialization profile ID
+- `--profile-file` — UTF-8 JSON or YAML specialization profile file (allowed only when `--source team`), or `-` for stdin
+- `--reason` — Owner-visible reason recorded in the revision audit log
+- `--role` — Registered Team role name (e.g. orchestrator)
+- `--source` — Provenance: `bundled`, `team`, or `plugin:<plugin-id>`
+- `--summary` — Short human-readable summary shown in `domios team show`
+- `<team_id>` — Team ID
+
+#### `domios team specialization show`
+
+Show a Team's role specialization bindings or one role's full definition and history
+
+- `--role` — Optional role name to inspect full specialization definition and revision history
 - `<team_id>` — Team ID
 
 #### `domios team template`

@@ -359,7 +359,12 @@ fn wake_with_intent(
         {
             return outcome;
         }
-        if intent == WakeIntent::Open
+        let retirement = super::agent_lifecycle::sleep_transition::request_wake(
+            svc.ext::<super::agent_lifecycle::RestartTracker>(),
+            &resolved,
+        );
+        if retirement.is_none()
+            && intent == WakeIntent::Open
             && !mux
                 .get_tab(&resolved)
                 .is_some_and(|tab| wake_eligible_for_intent(tab, allow_failed, intent))
@@ -369,10 +374,7 @@ fn wake_with_intent(
         if let Some(tab) = mux.get_tab_mut(&resolved) {
             tab.record_activity();
         }
-        super::agent_lifecycle::sleep_transition::request_wake(
-            svc.ext::<super::agent_lifecycle::RestartTracker>(),
-            &resolved,
-        )
+        retirement
     };
     super::agent_lifecycle::sleep_transition::wait_for_retirement(
         retirement,

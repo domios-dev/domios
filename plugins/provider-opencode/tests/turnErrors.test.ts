@@ -176,6 +176,13 @@ it("reads the 410 from a real SQLite own session, advances on message updates, a
       execStart: () => JSON.stringify({ jobId: "discovery" }),
       awaitJob: (_id: string, then: (result: unknown) => unknown) => then({ code: 0, stdout: 'opencode/exo-free\n{"name":"Exo"}\nopencode/good\n{"name":"Good"}' }),
       unixNowMs: () => 1_000_000,
+      sqliteQueryAllJson: (_path: string, sql: string, params: string) => {
+        try { return JSON.stringify(queryLikeHost(db, sql, JSON.parse(params))); }
+        catch (error) {
+          if (error instanceof Error && error.message.startsWith("no such table:")) return null;
+          throw error;
+        }
+      },
       fs: withAsyncSqlite({ fileExists: () => true, sqliteQuery: (_path: string, sql: string, params: Array<string | number>) => queryLikeHost(db, sql, params) }),
     } });
     const delta = plugin.readStructuredChat("/work", "ses_own", '[20,[]]') as {

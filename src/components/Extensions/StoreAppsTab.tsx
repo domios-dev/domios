@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type MutableRefObject } from "react";
 import { Bot, Download, Folder, GitFork, Link2, Play, Plus, Puzzle, Shield, Trash2, Upload, Users } from "lucide-react";
-import { listen } from "../../lib/bridge";
-import { peerEventRail } from "../../lib/peerEventRail";
+import { ensurePluginSnapshot } from "../../lib/pluginSnapshotStore";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
+  installOfficialChannelApp,
   installWorkspaceApp,
   parseAppAlreadyRunningError,
   SURFACE_APP_ID_PREFIX,
@@ -13,7 +13,7 @@ import {
 import { decideSurfaceAppClickFromSnapshot, surfaceAppTargetOf } from "../../lib/surfaceAppOpenDecision";
 import { normalizeAppPeerId, resolveWorkspaceAppsClient } from "../../lib/workspaceAppsClient";
 import { triggerBlobDownload } from "../../lib/workspaceAppsDomapp";
-import type { AppScope, DomappImportPreview } from "../../lib/workspaceAppsTypes";
+import type { AppScope, AvailableChannelApp, DomappImportPreview } from "../../lib/workspaceAppsTypes";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDrag } from "../Apps/AppDragCard";
@@ -24,6 +24,8 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { HubCard, StopAppButton } from "./HubCard";
 import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
 import { StoreAppImportSheet, type ImportScopeOption } from "./StoreAppImportSheet";
+import { StoreChannelAppSection } from "./StoreChannelAppSection";
+import { filterAvailableChannelApps } from "./storeChannelAppsModel";
 import {
   canAddStoreAppToGeneral,
   generalStoreInstallTarget,
@@ -45,114 +47,11 @@ import {
   type AppsFilter,
   type StoreAppInstance,
   type StoreAppItem,
-  type StoreAppsListResponse,
 } from "./storeModel";
 import { useOptionalMuxActions, useStoreMuxSnapshot } from "./useOptionalMux";
+import { useGlobalStoreApps, type StoreAppsData } from "./useGlobalStoreApps";
 
-const EMPTY_RESPONSE: StoreAppsListResponse = { active: [], saved: [] };
-
-export interface StoreAppsData {
-  response: StoreAppsListResponse;
-  loading: boolean;
-  loaded: boolean;
-  error: string | null;
-  refresh: () => Promise<void>;
-}
-
-export function useGlobalStoreApps(visible: boolean, peerId?: string | null): StoreAppsData {
-  const explicitPeerId = normalizeAppPeerId(peerId);
-  const [response, setResponse] = useState<StoreAppsListResponse>(EMPTY_RESPONSE);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setResponse(EMPTY_RESPONSE);
-    setLoaded(false);
-    setError(null);
-  }, [explicitPeerId]);
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    try {
-      const data: StoreAppsListResponse = explicitPeerId
-        ? await resolveWorkspaceAppsClient(explicitPeerId).list()
-        : await webJson<StoreAppsListResponse>(
-            "GET",
-            "/api/apps",
-            undefined,
-            signal ? { signal } : undefined,
-          );
-      if (signal?.aborted) return;
-      setResponse({
-        active: Array.isArray(data?.active) ? data.active : [],
-        saved: Array.isArray(data?.saved) ? data.saved : [],
-      });
-      setError(null);
-      setLoaded(true);
-    } catch (err) {
-      if (signal?.aborted) return;
-      setError(err instanceof Error ? err.message : String(err));
-      setLoaded(true);
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [explicitPeerId]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const controller = new AbortController();
-    void load(controller.signal);
-
-    let unlisten: (() => void) | null = null;
-    let disposed = false;
-
-    if (explicitPeerId) {
-      unlisten = peerEventRail.observe(explicitPeerId, (event) => {
-        if (
-          !disposed &&
-          (event.type === "reconcile" ||
-            event.type === "workspace-apps-changed" ||
-            event.type === "workspace-app-updated")
-        ) {
-          void load(controller.signal);
-        }
-      });
-      return () => {
-        disposed = true;
-        controller.abort();
-        unlisten?.();
-      };
-    }
-
-    void listen("workspace-apps-changed", () => {
-      if (!disposed) void load();
-    })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch(() => undefined);
-
-    const onMuxRefresh = () => {
-      if (!disposed) void load();
-    };
-    window.addEventListener("codeterm-refresh-mux-state", onMuxRefresh);
-
-    return () => {
-      disposed = true;
-      controller.abort();
-      unlisten?.();
-      window.removeEventListener("codeterm-refresh-mux-state", onMuxRefresh);
-    };
-  }, [explicitPeerId, visible, load]);
-
-  const refresh = useCallback(async () => {
-    await load();
-  }, [load]);
-
-  return { response, loading, loaded, error, refresh };
-}
+export { useGlobalStoreApps, type StoreAppsData };
 
 function OwnerGlyph({
   kind,
@@ -184,7 +83,9 @@ function appOriginMeta(item: StoreAppItem) {
     return (
       <>
         <Shield size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text" data-testid="store-app-core-badge">Core</span>
+        <span className="store-meta-text" data-testid="store-app-core-badge">
+          {item.savedApp?.channel_version ? `Updated from channel ${item.savedApp.channel_version}` : "Built-in"}
+        </span>
       </>
     );
   }
@@ -276,6 +177,7 @@ export function StoreAppsTab({
   importPickerRef,
   importDropHandlerRef,
   hideInlineImportButton = false,
+  channelRefreshNotice = null,
 }: {
   data: StoreAppsData;
   peerId?: string | null;
@@ -288,11 +190,13 @@ export function StoreAppsTab({
   importPickerRef?: MutableRefObject<(() => void) | null>;
   importDropHandlerRef?: MutableRefObject<((file: File) => void) | null>;
   hideInlineImportButton?: boolean;
+  channelRefreshNotice?: string | null;
 }) {
   const explicitPeerId = normalizeAppPeerId(peerId);
   const mux = useStoreMuxSnapshot(explicitPeerId);
   const muxActions = useOptionalMuxActions();
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [selectedAvailableSlug, setSelectedAvailableSlug] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [dragError, setDragError] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
@@ -351,6 +255,31 @@ export function StoreAppsTab({
   const flatItems = useMemo(
     () => filterFlatStoreApps(items, filter, query),
     [items, filter, query],
+  );
+
+  const availableChannelApps = useMemo(
+    () => filterAvailableChannelApps(data.response.available, filter, query),
+    [data.response.available, filter, query],
+  );
+
+  const installChannelApp = useCallback(
+    async (app: AvailableChannelApp, acceptConsent: boolean) => {
+      setBusyKey(`channel-install:${app.slug}`);
+      setActionError(null);
+      try {
+        await installOfficialChannelApp(app.slug, { acceptConsent }, explicitPeerId);
+        setSelectedAvailableSlug(null);
+        await data.refresh();
+        if (!explicitPeerId) {
+          void ensurePluginSnapshot({ force: true, background: true }).catch(() => undefined);
+        }
+      } catch (err) {
+        setActionError(extractErrorMessage(err));
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [data, explicitPeerId],
   );
 
   const selected = useMemo(
@@ -822,7 +751,7 @@ export function StoreAppsTab({
         </div>
       )}
 
-      {flatItems.length === 0 ? (
+      {flatItems.length === 0 && availableChannelApps.length === 0 ? (
         query.trim() ? (
           <div className="store-empty-search" data-testid="store-empty-search">
             <span>No apps match &quot;{query.trim()}&quot;.</span>
@@ -839,9 +768,25 @@ export function StoreAppsTab({
               </button>
             </div>
           ) : (
-            <p className="store-empty-copy" data-testid="store-apps-empty">
-              No apps in this view yet.
-            </p>
+            <>
+              <StoreChannelAppSection
+                apps={availableChannelApps}
+                channelStatus={data.response.channel_status}
+                refreshNotice={channelRefreshNotice}
+                filter={filter}
+                selectedSlug={selectedAvailableSlug}
+                installingSlug={busyKey?.startsWith("channel-install:") ? busyKey.slice("channel-install:".length) : null}
+                busy={busyKey !== null}
+                onSelectSlug={(slug) => {
+                  setSelectedAvailableSlug(slug);
+                  if (slug) onSelectId(null);
+                }}
+                onInstall={(app, acceptConsent) => void installChannelApp(app, acceptConsent)}
+              />
+              <p className="store-empty-copy" data-testid="store-apps-empty">
+                No apps in this view yet.
+              </p>
+            </>
           )
         ) : null
       ) : (
@@ -976,6 +921,20 @@ export function StoreAppsTab({
               </div>
             </section>
           ))}
+          <StoreChannelAppSection
+            apps={availableChannelApps}
+            channelStatus={data.response.channel_status}
+            refreshNotice={channelRefreshNotice}
+            filter={filter}
+            selectedSlug={selectedAvailableSlug}
+            installingSlug={busyKey?.startsWith("channel-install:") ? busyKey.slice("channel-install:".length) : null}
+            busy={busyKey !== null}
+            onSelectSlug={(slug) => {
+              setSelectedAvailableSlug(slug);
+              if (slug) onSelectId(null);
+            }}
+            onInstall={(app, acceptConsent) => void installChannelApp(app, acceptConsent)}
+          />
         </div>
       )}
 

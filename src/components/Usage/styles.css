@@ -103,6 +103,17 @@
   padding-top: 12px;
   border-top: 1px solid var(--u-overlay-2);
 }
+.ct-usage-session-section {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--u-overlay-2);
+}
+.ct-usage-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ct-muted-fg, #8b949e);
+  letter-spacing: 0.02em;
+}
 .ct-usage-quota-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

@@ -568,10 +568,13 @@ pub(super) fn start_with_host_env(
     let worker_plugin_id = normalize_plugin_id(plugin_id);
     let worker_job_id = job_id.clone();
     let account = crate::provider_account::current();
+    let store_env = crate::provider_account::current_store_environment();
     std::thread::spawn(move || {
-        crate::provider_account::with_context(account, || {
-            let _scope = control::Scope::new(process);
-            run_exec_worker(worker_plugin_id, worker_job_id, owned, host_env, sandbox)
+        crate::provider_account::with_store_environment(store_env, || {
+            crate::provider_account::with_context(account, || {
+                let _scope = control::Scope::new(process);
+                run_exec_worker(worker_plugin_id, worker_job_id, owned, host_env, sandbox)
+            })
         })
     });
 
@@ -582,6 +585,15 @@ pub(super) fn start_with_host_env(
 fn with_host_env(mut opts: ExecOpts, host_env: &HashMap<String, String>) -> ExecOpts {
     opts.env.insert("CODETERM_API_TOKEN".into(), String::new());
     opts.env.extend(host_env.clone());
+    if let Some(store_env) = crate::provider_account::current_store_environment() {
+        for (key, value) in store_env.iter() {
+            opts.env
+                .retain(|existing, _| !(existing == key || (cfg!(windows) && existing.eq_ignore_ascii_case(key))));
+            if let Some(value) = value {
+                opts.env.insert(key.clone(), value.clone());
+            }
+        }
+    }
     if let Some(account) = crate::provider_account::current() {
         account.apply_environment(&mut opts.env);
     }

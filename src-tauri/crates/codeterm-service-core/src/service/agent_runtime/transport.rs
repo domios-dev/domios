@@ -291,6 +291,17 @@ pub(crate) async fn submit_loaded(
     let tab = context.tab_id.as_str();
     let input =
         bound_turn_input(&mut classified, &context).map_err(|reason| before_write(tab, reason))?;
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
+        && input.attachments.is_empty()
+        && super::compact::matches_command(svc, tab, &input.text)
+    {
+        return Err(DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail: format!(
+                "{REJECTED_BEFORE_WRITE}: Context compaction must use the runtime compact control action"
+            ),
+        });
+    }
     let _update_input =
         svc.admit_update_input(tab)
             .map_err(|detail| DeliveryError::TabBusyRefused {
@@ -821,7 +832,15 @@ fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript
                 .with_provider(&provider, |adapter| adapter.agent_runtime())
                 .flatten()?;
             match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(rows) => rows?,
+                Ok(Some(rows)) => rows,
+                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return None,
+                    Err(error) => {
+                        log::warn!("[chat-attach] tab={tab} fallback transcript unreadable: {error}");
+                        return None;
+                    }
+                },
                 Err(error) => {
                     log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
                     return None;

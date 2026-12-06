@@ -1,8 +1,8 @@
 {
   "version": 1,
   "sources": {
-    "tests-fast.yml": "7fcf14689887383e603ecee350a8b900ddbd42511c6b5574eb6b79a482dee6ac",
-    "tests-pr.yml": "5f72fca7149a23c7b67ddcb0f05f425eaee4e56869bf80f11bd75a9a801cb487"
+    "tests-fast.yml": "a555b7b2b57c8fb1c83756a859cf6fd601b67b5ad605bec068754d79752556ce",
+    "tests-pr.yml": "dbb8fe8b1a9cf5d75cdaf8fd1fa85d3c5d5dc58a0504516a7cbc2c1f0a8576ec"
   },
   "bindings": [
     {

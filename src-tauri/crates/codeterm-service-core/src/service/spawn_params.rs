@@ -3,7 +3,7 @@ use super::spawn::{AgentSpawnSpec, SpawnTabSpec, TabCommand, TabVisibility};
 use super::ServiceContext;
 use crate::multiplexer::types::{WatcherPolicy, WatcherSpec};
 
-mod launch_profile;
+pub(crate) mod launch_profile;
 mod prompt_layers;
 pub use launch_profile::{LaunchProfileRefusal, SpawnTargetRefusal};
 

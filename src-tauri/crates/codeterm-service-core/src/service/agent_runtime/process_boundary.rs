@@ -69,6 +69,7 @@ impl Member {
 pub(super) struct Boundary {
     pid: u32,
     infrastructure: HashMap<u32, native::Member>,
+    declared_infrastructure: Vec<codeterm_plugin::agent_runtime::RuntimeInfrastructureProcess>,
     #[cfg(windows)]
     job: std::sync::Arc<crate::service::windows_job::Job>,
     #[cfg(windows)]
@@ -93,6 +94,7 @@ impl Boundary {
         let mut boundary = Self {
             pid,
             infrastructure: HashMap::new(),
+            declared_infrastructure: Vec::new(),
             #[cfg(windows)]
             job,
             #[cfg(windows)]
@@ -106,6 +108,14 @@ impl Boundary {
             .map(|member| (member.pid, member.native))
             .collect();
         Ok(boundary)
+    }
+
+    pub(super) fn with_infrastructure_processes(
+        mut self,
+        processes: Vec<codeterm_plugin::agent_runtime::RuntimeInfrastructureProcess>,
+    ) -> Self {
+        self.declared_infrastructure = processes;
+        self
     }
 
     pub(super) fn snapshot(&self) -> Result<Vec<Member>, RuntimeFailure> {

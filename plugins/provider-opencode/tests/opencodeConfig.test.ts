@@ -45,7 +45,10 @@ console.log("\n--- applyDomiosProviders: add owned entries ---\n");
   eq(entry.npm, "@ai-sdk/openai-compatible", "openai kind uses openai-compatible npm");
   eq(entry.name, "My LLM", "name is set");
   eq(entry.options, { baseURL: "https://api.example.com/v1", apiKey: "{env:MYLLM_API_KEY}" }, "options has baseURL and env apiKey");
-  eq(entry.models, { "model-a": {}, "model-b": {} }, "models are set");
+  eq(entry.models, {
+    "model-a": { modalities: { input: ["text"], output: ["text"] } },
+    "model-b": { modalities: { input: ["text"], output: ["text"] } },
+  }, "models declare the default text modalities");
   eq(entry["x-domios"], true, "ownership marker is set");
 }
 

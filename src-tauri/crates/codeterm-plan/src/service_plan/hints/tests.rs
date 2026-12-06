@@ -157,6 +157,8 @@ fn make_task(
         qa_state: None,
         review_round: 0,
         review_oracle: None,
+        review_oracle_locked_at: None,
+        owner_amendment_at: None,
         review_evidence: vec![],
         key: None,
         review_override: None,

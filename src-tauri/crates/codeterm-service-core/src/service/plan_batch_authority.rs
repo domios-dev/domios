@@ -19,6 +19,10 @@ mod completion;
 /// `data.type` on the socket and `plan_error.type` over HTTP.
 pub const STALE_TASK_BINDING_TYPE: &str = "stale_task_binding";
 
+/// Machine-readable discriminant when a non-owner agent tries to move a task
+/// into `in_review` through `plan.batch` instead of `agent report`.
+pub const REVIEW_ENTRY_OWNER_ONLY_TYPE: &str = "review_entry_owner_only";
+
 /// Why this caller may write. Every entrance states one; there is no default.
 pub enum BatchAuthority<'a> {
     /// Identified only by the tab id it sent, so every task it names is checked.
@@ -32,6 +36,7 @@ pub enum BatchAuthority<'a> {
 /// answerable from the caller's own error and from the daemon log alike.
 pub struct BatchRefusal {
     pub message: String,
+    pub(crate) error_type: &'static str,
     pub(crate) attempting_tab: Option<String>,
     pub(crate) plan_id: String,
     pub(crate) task_id: String,
@@ -40,7 +45,7 @@ pub struct BatchRefusal {
 impl BatchRefusal {
     pub fn to_json(&self) -> Value {
         json!({
-            "type": STALE_TASK_BINDING_TYPE,
+            "type": self.error_type,
             "attempted_by_tab": self.attempting_tab,
             "plan_id": self.plan_id,
             "task_id": self.task_id,
@@ -95,7 +100,7 @@ pub fn apply_batch_from_http(
 pub fn apply_batch_with_authority(
     store: &PlanStore,
     plan_id: &str,
-    request: BatchRequest,
+    mut request: BatchRequest,
     now_ms: u64,
     authority: BatchAuthority<'_>,
 ) -> Result<BatchResult, BatchWriteError> {
@@ -103,6 +108,9 @@ pub fn apply_batch_with_authority(
         BatchAuthority::Caller { tab_id } => {
             let tab_id = tab_id.map(str::trim).filter(|tab| !tab.is_empty());
             authorize_caller(store, plan_id, &request, tab_id)?;
+            if let Some(caller_tab) = tab_id {
+                enforce_non_owner_batch_rules(store, plan_id, caller_tab, &mut request)?;
+            }
         }
         BatchAuthority::EstablishedUpstream { established_by } => log::debug!(
             "[plan/authority] batch write on {plan_id} authorized upstream by {established_by}"
@@ -111,6 +119,60 @@ pub fn apply_batch_with_authority(
     store
         .apply_batch(plan_id, request, now_ms)
         .map_err(BatchWriteError::Plan)
+}
+
+fn enforce_non_owner_batch_rules(
+    store: &PlanStore,
+    plan_id: &str,
+    caller_tab: &str,
+    request: &mut BatchRequest,
+) -> Result<(), BatchWriteError> {
+    let review_entry_task = request.ops.iter().find_map(|op| match op {
+        BatchOp::SetTaskStatus { task, status, .. }
+            if status.trim().eq_ignore_ascii_case("in_review") =>
+        {
+            Some(task.clone())
+        }
+        BatchOp::UpsertTask {
+            handle,
+            status: Some(status),
+            ..
+        } if status.trim().eq_ignore_ascii_case("in_review") => Some(handle.clone()),
+        _ => None,
+    });
+    let has_milestone = request
+        .ops
+        .iter()
+        .any(|op| matches!(op, BatchOp::AddMilestone { .. }));
+    if review_entry_task.is_none() && !has_milestone {
+        return Ok(());
+    }
+    let owner_tab = store
+        .owner_of(plan_id)
+        .and_then(|owner| owner.tab_id)
+        .map(|tab| tab.trim().to_string())
+        .filter(|tab| !tab.is_empty());
+    if owner_tab.as_deref() == Some(caller_tab) {
+        return Ok(());
+    }
+    if let Some(task_id) = review_entry_task {
+        return Err(BatchWriteError::Refused(BatchRefusal {
+            message: format!(
+                "only the Plan owner may set task '{task_id}' to in_review via plan.batch; Workers must submit via `domios agent report --status in_review`"
+            ),
+            error_type: REVIEW_ENTRY_OWNER_ONLY_TYPE,
+            attempting_tab: Some(caller_tab.to_string()),
+            plan_id: plan_id.to_string(),
+            task_id,
+        }));
+    }
+    for op in &mut request.ops {
+        if let BatchOp::AddMilestone { from, .. } = op {
+            let author = from.get_or_insert_with(Default::default);
+            author.tab_id = Some(caller_tab.to_string());
+        }
+    }
+    Ok(())
 }
 
 fn authorize_caller(
@@ -202,6 +264,7 @@ fn refuse(
     );
     Ok(BatchRefusal {
         message,
+        error_type: STALE_TASK_BINDING_TYPE,
         attempting_tab: tab_id.map(str::to_string),
         plan_id: plan_id.to_string(),
         task_id,

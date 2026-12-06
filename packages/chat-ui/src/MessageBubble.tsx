@@ -31,6 +31,7 @@ import { NeighborOriginHeader } from "./codeterm/NeighborOriginHeader";
 import { CompactMessageContent } from "./codeterm/CompactMessageContent";
 import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
+import { SystemInboundRow } from "./SystemInboundRow";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
 import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
@@ -283,23 +284,35 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
-    if (effectiveOrigin?.kind === "system_prompt" || effectiveOrigin?.kind === "system") {
-      const prompt = effectiveOrigin.kind === "system_prompt";
-      const curatorStarted = !prompt && effectiveOrigin.context
-        ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
-      const reminder = prompt ? null : readableSystemReminder(message.content);
+    if (effectiveOrigin?.kind === "system_prompt") {
       return (
         <ChatNoticeCard
-          testId={prompt ? "chat-system-prompt-card" : "chat-system-event"}
-          role={prompt ? undefined : "status"}
-          tone={prompt ? "var(--ct-green)" : undefined}
+          testId="chat-system-prompt-card"
+          tone="var(--ct-green)"
           icon={<Info size={14} strokeWidth={2} aria-hidden="true" />}
-          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : prompt ? "System prompt" : systemOriginLabel(effectiveOrigin.context)}
-          subtitle={prompt ? "This is the shell system prompt." : reminder?.title}
+          title="System prompt"
+          subtitle="This is the shell system prompt."
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
-          status={prompt ? undefined : noticeStatus}
+        >
+          <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
+        </ChatNoticeCard>
+      );
+    }
+
+    if (effectiveOrigin?.kind === "system") {
+      const curatorStarted = effectiveOrigin.context
+        ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
+      const reminder = readableSystemReminder(message.content);
+      return (
+        <SystemInboundRow
+          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : systemOriginLabel(effectiveOrigin.context)}
+          subtitle={reminder?.title}
+          expanded={expanded}
+          onToggle={() => setExpandedPersistent(!expanded)}
+          bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
+          status={noticeStatus}
         >
           {reminder && reminder.sections.some((section) => section.taskStrides)
             ? reminder.sections.map((section, index) => section.taskStrides
@@ -325,7 +338,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             : reminder
               ? <CompactMessageContent text={reminder.text} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
               : <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />}
-        </ChatNoticeCard>
+        </SystemInboundRow>
       );
     }
 

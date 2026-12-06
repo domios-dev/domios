@@ -574,6 +574,18 @@ export async function installWorkspaceApp(
   return updated;
 }
 
+export async function installOfficialChannelApp(
+  slug: string,
+  options?: { acceptConsent?: boolean; scope?: AppScope },
+  peerId?: string | null,
+): Promise<SavedWorkspaceApp | void> {
+  const updated = await resolveWorkspaceAppsClient(peerId).install(slug, options?.scope, {
+    acceptConsent: options?.acceptConsent,
+  });
+  refreshTouchedEntries(undefined, peerId);
+  return updated;
+}
+
 export async function uninstallWorkspaceApp(
   slug: string,
   scope: AppScope,

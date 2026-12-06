@@ -49,7 +49,7 @@ mod spawn_reasoning_effort;
 #[cfg(test)]
 pub(crate) use spawn_identity::task_spawn_handle;
 pub(crate) use spawn_identity::{
-    now_unix_secs, params_caller_tab_id, roleless_spawner, spawn_caller_tab_id,
+    now_unix_secs, params_caller_tab_id, roleless_spawner, spawn_caller_tab_id, spec_caller_tab_id,
     stamp_launch_authority, task_binding_from_spawn,
 };
 pub use spawn_reasoning_effort::validate_agent_reasoning_effort;
@@ -223,6 +223,7 @@ impl ServiceContext {
         emit_state_change: bool,
     ) -> Result<TabHandle, String> {
         if !matches!(&spec.command, TabCommand::Shell) {
+            self.validate_spawn_tab_workspace(&spec)?;
             self.validate_request_cwd(
                 spec.workspace_id.as_deref(),
                 spec.parent_tab_id
@@ -325,21 +326,9 @@ impl ServiceContext {
             self.notify_model_fallback(notice);
         }
 
-        let (ws_id, ws_cwd, ws_provisioned_cwd) = {
-            let mux = self.mux.read();
-            let id = resolve_spawn_workspace_id(
-                spec.workspace_id.clone(),
-                spec.parent_tab_id.as_deref(),
-                spawn_caller_tab_id(&agent, &spec),
-                |pid| mux.find_workspace_for_tab(pid),
-                mux.get_active_workspace().map(|w| w.id.clone()),
-                mux.list_workspaces().first().map(|w| w.id.clone()),
-            )?;
-            let workspace = mux.get_workspace(&id);
-            let cwd = workspace.and_then(|ws| ws.cwd.clone());
-            let provisioned_cwd = workspace.and_then(|ws| ws.provisioned_cwd.clone());
-            (id, cwd, provisioned_cwd)
-        };
+        let resolved_ws = self.resolve_guarded_agent_workspace_for_spec(&spec)?;
+        let (ws_id, ws_cwd, ws_provisioned_cwd) =
+            (resolved_ws.id, resolved_ws.cwd, resolved_ws.provisioned_cwd);
 
         // Authorized before the tab exists: a non-member caller must never leave
         // an orphan agent behind.

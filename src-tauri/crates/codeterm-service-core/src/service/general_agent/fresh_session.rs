@@ -10,6 +10,8 @@ use crate::service::{ServiceContext, SpawnAgentParams};
 pub struct FreshGeneralSessionRequest {
     pub workspace_id: Option<String>,
     pub provider_id: Option<String>,
+    #[serde(default)]
+    pub launch_profile: Option<String>,
     #[serde(rename = "cwd")]
     _cwd: Option<String>,
     pub role: String,
@@ -23,6 +25,7 @@ pub struct FreshGeneralSessionRequest {
 struct ResolvedFreshGeneralSessionRequest {
     workspace_id: String,
     provider_id: String,
+    launch_profile: Option<String>,
     role: String,
     intent: String,
     model: Option<String>,
@@ -37,15 +40,25 @@ impl FreshGeneralSessionRequest {
         mux: &MultiplexerState,
         config: &crate::config::schema::GeneralAgentConfig,
     ) -> Result<ResolvedFreshGeneralSessionRequest, String> {
+        let provider_id = self
+            .provider_id
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| config.agent_provider.clone());
+        let launch_profile = self
+            .launch_profile
+            .filter(|profile| !profile.trim().is_empty())
+            .or_else(|| {
+                (provider_id == config.agent_provider)
+                    .then(|| config.launch_profile.clone())
+                    .flatten()
+            });
         Ok(ResolvedFreshGeneralSessionRequest {
             workspace_id: self
                 .workspace_id
                 .or_else(|| super::general_workspace_id(mux))
                 .ok_or("General workspace is unavailable")?,
-            provider_id: self
-                .provider_id
-                .filter(|id| !id.trim().is_empty())
-                .unwrap_or_else(|| config.agent_provider.clone()),
+            provider_id,
+            launch_profile,
             role: self.role,
             intent: self.intent,
             model: self.model.or_else(|| config.model.clone()),
@@ -193,6 +206,7 @@ impl ServiceContext {
         let mux = self.mux.read();
         let request = request.resolve(&mux, &general)?;
         let mut selection = super::session_contract::FreshLaunchSelection {
+            launch_profile: request.launch_profile.clone(),
             model: request.model.clone(),
             reasoning_effort: request.reasoning_effort.clone(),
             ..Default::default()
@@ -205,7 +219,23 @@ impl ServiceContext {
             &crate::service::SpawnAgentParams::default(),
             None,
         )?;
-        self.require_agent_provider_ready(&request.provider_id)?;
+        let declares_launch_profiles = self
+            .agent_registry
+            .with_provider(&request.provider_id, |provider| {
+                provider
+                    .agent_runtime()
+                    .is_some_and(|runtime| runtime.launch_profiles.is_some())
+            })
+            .unwrap_or(false);
+        if declares_launch_profiles {
+            super::validate_general_agent_provider(
+                &self.agent_registry,
+                &request.provider_id,
+                selection.launch_profile.as_deref(),
+            )?;
+        } else {
+            self.require_agent_provider_ready(&request.provider_id)?;
+        }
         let permission_bypass = crate::service::permission_policy::authorize_permission_bypass(
             &self.agent_registry,
             &request.provider_id,

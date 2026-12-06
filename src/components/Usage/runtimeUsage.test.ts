@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {accountUsageSnapshot,ownRuntimeUsage,latestUsageSnapshot,runtimeLimitsSnapshot,runtimeTokenLabel,runtimeTokenBreakdown,runtimeAccountCreditsLabel,formatAccountCredits} from "./runtimeUsage";
+import {accountUsageSnapshot,ownRuntimeUsage,latestUsageSnapshot,runtimeLimitsSnapshot,runtimeTokenBreakdown,runtimeAccountCreditsLabel,formatAccountCredits} from "./runtimeUsage";
 import type {UsageSnapshot,RuntimeUsageProjection} from "../../types/usage";
 const reading:RuntimeUsageProjection={tab_id:"own",thread_id:"thread",billing_mode:"subscription",token_usage:null,rate_limits:{captured_at:100,value:[{window:"primary",usedPercent:2,resetsAt:1000},{window:"secondary",usedPercent:0,resetsAt:2000}]}};
 const snapshot={provider:"fixture",captured_at:100,runtime_usage:[reading]} as UsageSnapshot;
@@ -33,10 +33,8 @@ assert.equal(latestUsageSnapshot({...latest,runtime_usage:[{...reading,rate_limi
 assert.equal(latestUsageSnapshot({...latest,runtime_usage:[api]},"own","thread")?.session_pct,null);
 assert.equal(latestUsageSnapshot(latest,"foreign","thread"),null);
 assert.equal(latestUsageSnapshot({...latest,runtime_usage:undefined})?.weekly_pct,11);
-assert.equal(runtimeTokenLabel(api),"120 tokens");
 assert.equal(runtimeTokenBreakdown(api),"Session input: 100; cached input: 30; cache write: 0; output: 20");
-assert.equal(runtimeTokenLabel({...api,token_usage:{captured_at:200,value:{...api.token_usage.value,cost_micros:20000}}}),"120 tokens · $0.02");
-assert.equal(runtimeTokenLabel({...api, token_usage:null}), "—");
+assert.equal(runtimeTokenBreakdown({...api, token_usage:null}), "Session tokens not reported");
 console.log("PASS runtime usage: exact binding, windows, API tokens and optional cost");
 
 assert.equal(formatAccountCredits("53200.2300300000"), "53,200.23");

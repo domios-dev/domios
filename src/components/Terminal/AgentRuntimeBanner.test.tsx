@@ -86,7 +86,7 @@ it("asks for a sign-in only when the agent needs one, never for an unreported (u
   expect(runtimeSignInRequired({state:"loaded",epoch:1,auth:"signedOut",loginMethods:["browser"]})).toBe(true);
 });
 
-it("shows one typed failure sentence with collapsed technical details", async () => {
+it("keeps raw technical details in the status icon tooltip instead of inline text", async () => {
   const host=document.createElement("div"); document.body.append(host);
   const root=createRoot(host);
   const reason='/api/tabs/opaque/chat-raw/start → HTTP 400: '+JSON.stringify({error:{code:"provider_refused",message:"The session is already active.",sessionId:"opaque-session"}});
@@ -94,15 +94,66 @@ it("shows one typed failure sentence with collapsed technical details", async ()
     await act(async()=>root.render(<AgentRuntimeBanner tabId="owned" state={{state:"degraded",epoch:1,reason}} onRetry={vi.fn()} />));
     const notice = host.querySelector('[data-testid="runtime-chat-notice"]')!;
     expect(notice.getAttribute("aria-label")).toBe("The session is already active");
-    const details = [...notice.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details")!;
-    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(notice.querySelector("pre")).toBeNull();
+    expect([...notice.querySelectorAll("button")].some(button => button.textContent?.trim() === "Details")).toBe(false);
     expect(notice.textContent).not.toContain("HTTP 400");
-    await act(async () => details.click());
-    expect(notice.querySelector("pre")?.textContent).toContain("HTTP 400");
+    const trigger = notice.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    expect(trigger).toBeTruthy();
+    await act(async () => trigger!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("HTTP 400");
     await act(async()=>root.render(<AgentRuntimeBanner tabId="owned" state={{state:"degraded",epoch:1,reason:JSON.stringify({error:{code:"provider_refused",message:"Provider refused: ProviderRefused: opaque"}})}} onRetry={vi.fn()} />));
     expect(host.querySelector('[data-testid="runtime-chat-notice"]')?.getAttribute("aria-label")).toBe("The agent refused this operation");
 
   } finally {await act(async()=>root.unmount());host.remove();}
+});
+
+it("handles typed restore states: silent recovering, non-destructive store mismatch and budget exhausted, and gone", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const retry = vi.fn();
+  try {
+    await act(async () => root.render(<AgentRuntimeBanner tabId="opaque-tab" state={{
+      state: "degraded", epoch: 1,
+      restoreState: { kind: "recovering", attempt: 1, limit: 3, trigger: "runtime_ready" },
+    }} onRetry={retry} />));
+    expect(host.querySelector('[data-testid="runtime-chat-notice"]')).toBeNull();
+
+    await act(async () => root.render(<AgentRuntimeBanner tabId="opaque-tab" state={{
+      state: "degraded", epoch: 2,
+      restoreState: {
+        kind: "store_mismatch",
+        mismatches: [{ variable: "XDG_DATA_HOME", role: "data", expected: "/store-a", actual: "/store-b", reason: "root changed" }],
+        variable: "XDG_DATA_HOME", expected: "/store-a", actual: "/store-b", reason: "root changed",
+      },
+    }} onRetry={retry} />));
+    const mismatchButtons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    expect(mismatchButtons.map((button) => button.textContent)).toEqual(["Start new session", "Retry"]);
+    expect(host.textContent).not.toContain("/store-a");
+    const mismatchTrigger = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    await act(async () => mismatchTrigger!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("/store-a");
+    await act(async () => mismatchButtons[1].click());
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(<AgentRuntimeBanner tabId="opaque-tab" state={{
+      state: "degraded", epoch: 3,
+      restoreState: { kind: "budget_exhausted", attempts: 3, limit: 3, reason: "opaque transient error" },
+    }} onRetry={retry} />));
+    const exhaustedButtons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    expect(exhaustedButtons.map((button) => button.textContent)).toEqual(["Start new session", "Retry"]);
+    expect(host.textContent).not.toContain("opaque transient error");
+
+    await act(async () => root.render(<AgentRuntimeBanner tabId="opaque-tab" state={{
+      state: "degraded", epoch: 4,
+      restoreState: { kind: "gone", reason: "ConversationMissing: confirmed absent" },
+    }} onRetry={retry} />));
+    const goneButtons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    expect(goneButtons.map((button) => button.textContent)).toEqual(["Start new session"]);
+    expect(host.textContent).not.toContain("ConversationMissing");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
 
 it("asks for a sign-in when the harness reports one is needed", () => {

@@ -248,6 +248,7 @@
       ]
     ],
     "wake_tab": [["POST", "/api/tabs/tab/wake"]],
+    "sleep_tab": [["POST", "/api/tabs/tab/sleep"]],
     "mux_set_focused_tab": [
       [
         "POST",

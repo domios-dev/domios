@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
@@ -13,7 +13,7 @@ pub trait ProviderUpdateHost: Clone + Send + Sync + 'static {
     fn auto_update_enabled(&self) -> bool;
     fn matches_own_session(&self, snapshot: &TabStateSnapshot) -> bool;
     fn provider_busy(&self, provider: &str) -> bool;
-    fn completed(&self, provider: &str, summary: &str);
+    fn completed(&self, provider: &str, success: bool, summary: &str);
     fn availability_changed(&self, _provider: &str) {}
 }
 use state::Admission;
@@ -64,6 +64,23 @@ pub fn publish_available(
 }
 static WAITING: LazyLock<Mutex<HashMap<String, Update>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static ACTIVE_UPDATES: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub struct ActiveUpdatePermit(String);
+
+impl Drop for ActiveUpdatePermit {
+    fn drop(&mut self) {
+        ACTIVE_UPDATES.lock().remove(&self.0);
+    }
+}
+
+pub fn reserve_active_update(provider: &str) -> Result<ActiveUpdatePermit, String> {
+    if !ACTIVE_UPDATES.lock().insert(provider.to_owned()) {
+        return Err("A CLI update is already running for this provider".into());
+    }
+    Ok(ActiveUpdatePermit(provider.to_owned()))
+}
 
 pub fn check_available(service: Arc<impl ProviderUpdateHost>, api_port: u16, allow_non_prod: bool) {
     let instance_override = std::env::var("CODETERM_INSTANCE").ok();
@@ -330,6 +347,10 @@ fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
             return;
         }
     };
+    let Ok(active_permit) = reserve_active_update(&provider_id) else {
+        WAITING.lock().insert(provider_id, update);
+        return;
+    };
     let admission = storage::transact(|state| {
         state.begin(
             &provider_id,
@@ -354,7 +375,7 @@ fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
     let failure_service = service.clone();
     let failure_key = key.clone();
     let builder = std::thread::Builder::new().name("provider-update-install".into());
-    let spawned = builder.spawn(move || install(service, key, provider_id, update));
+    let spawned = builder.spawn(move || install(service, key, provider_id, update, active_permit));
     if let Err(error) = spawned {
         let _ = storage::transact(|state| {
             state.finish(
@@ -366,7 +387,13 @@ fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
     }
 }
 
-fn install(service: impl ProviderUpdateHost, key: String, provider_id: String, update: Update) {
+fn install(
+    service: impl ProviderUpdateHost,
+    key: String,
+    provider_id: String,
+    update: Update,
+    active_permit: ActiveUpdatePermit,
+) {
     let mut child_stopped = true;
     let mut result = if journal(
         &provider_id,
@@ -400,6 +427,7 @@ fn install(service: impl ProviderUpdateHost, key: String, provider_id: String, u
                 .into(),
         );
     }
+    let success = result.is_ok();
     let summary = match &result {
         Ok(()) => format!(
             "{provider_id} CLI updater completed for target {}; applies at next launch",
@@ -418,7 +446,8 @@ fn install(service: impl ProviderUpdateHost, key: String, provider_id: String, u
             "[provider-update] completion persistence failed; update result unconfirmed: {error}"
         );
     }
-    service.completed(&provider_id, &summary);
+    drop(active_permit);
+    service.completed(&provider_id, success, &summary);
     process_waiting(&service);
 }
 

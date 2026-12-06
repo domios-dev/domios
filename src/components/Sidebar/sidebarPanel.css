@@ -770,6 +770,16 @@
   --team-surface: color-mix(in srgb, var(--ct-bg) 91%, var(--ct-surface));
 }
 
+.sidebar-team-sleeping-workers {
+  margin-top: 2px;
+}
+.sidebar-team-sleeping-toggle {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  padding-left: 4px;
+}
+
 
 /* ===== Footer: the machine's own faculties read as live entries, not disabled ones ===== */
 .sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) {

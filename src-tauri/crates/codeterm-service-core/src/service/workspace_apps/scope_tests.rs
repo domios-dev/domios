@@ -89,6 +89,130 @@ fn setup_scoped() -> ScopedFixture {
 }
 
 #[test]
+fn stale_tab_team_does_not_authorize_team_app_scope() {
+    let s = setup_scoped();
+    let mut mux = s.fixture.service.mux.write();
+    mux.get_tab_mut(&s.tab_a1).unwrap().team_id = Some("team_removed".into());
+    let result = super::scope::validate_and_resolve_scope(
+        &mux,
+        Some(&s.tab_a1),
+        AppScope::Team {
+            team_id: String::new(),
+        },
+        true,
+    );
+    assert!(matches!(result, Err(WorkspaceAppError::NotFound(_))));
+    drop(mux);
+    for caller in [Some(s.tab_a1.as_str()), None] {
+        assert!(matches!(
+            super::scope::check_bundled_by_team_for_caller(
+                &s.fixture.service,
+                caller,
+                Some("team_removed"),
+            ),
+            Err(WorkspaceAppError::NotFound(_))
+        ));
+    }
+}
+
+#[test]
+fn staged_team_app_commit_refuses_after_team_removal() {
+    let s = setup_scoped();
+    let svc = s.fixture.service.clone();
+    let ids = super::scope::capture_app_team_identities(&svc, &[s.team_a.clone()]).unwrap();
+    let team_id = s.team_a.clone();
+    let caller = s.tab_a1.clone();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
+    let writer_svc = svc.clone();
+    let writer_team = team_id.clone();
+    let writer = svc
+        .with_app_root_read(|| {
+            svc.with_team_lifecycle_admission(&[&team_id], || {
+                let writer = std::thread::spawn(move || {
+                    started_tx.send(()).unwrap();
+                    let target = AppScope::Team {
+                        team_id: writer_team,
+                    };
+                    super::scope::with_app_lifecycle_commit(
+                        &writer_svc,
+                        &ids,
+                        Some(&caller),
+                        Some(&target),
+                        || Ok(()),
+                    )
+                });
+                started_rx.recv().unwrap();
+                assert!(svc.mux.write().remove_team(&team_id).is_some());
+                writer
+            })
+        })
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        writer.join().unwrap(),
+        Err(WorkspaceAppError::NotFound(_))
+    ));
+}
+
+#[test]
+fn team_app_commit_requires_admission_for_the_target_team() {
+    let s = setup_scoped();
+    let scope = AppScope::Team {
+        team_id: s.team_a.clone(),
+    };
+    let mut committed = false;
+    let result = super::scope::with_app_lifecycle_commit(
+        &s.fixture.service,
+        &[],
+        Some(&s.tab_a1),
+        Some(&scope),
+        || {
+            committed = true;
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(WorkspaceAppError::Forbidden(_))));
+    assert!(!committed);
+}
+
+#[test]
+fn app_commit_for_an_unrelated_team_can_run_during_admission() {
+    let s = setup_scoped();
+    let svc = s.fixture.service.clone();
+    let ids = super::scope::capture_app_team_identities(&svc, &[s.team_b.clone()]).unwrap();
+    let writer_svc = svc.clone();
+    let writer_team = s.team_b.clone();
+    let caller = s.tab_b1.clone();
+    let (committed_tx, committed_rx) = std::sync::mpsc::channel();
+    let (writer, observed) = svc
+        .with_app_root_read(|| {
+            svc.with_team_lifecycle_admission(&[&s.team_a], || {
+                let writer = std::thread::spawn(move || {
+                    let target = AppScope::Team {
+                        team_id: writer_team,
+                    };
+                    super::scope::with_app_lifecycle_commit(
+                        &writer_svc,
+                        &ids,
+                        Some(&caller),
+                        Some(&target),
+                        || {
+                            committed_tx.send(()).unwrap();
+                            Ok(())
+                        },
+                    )
+                });
+                let observed = committed_rx.recv_timeout(std::time::Duration::from_secs(5));
+                (writer, observed)
+            })
+            .unwrap()
+        })
+        .unwrap();
+    assert!(writer.join().unwrap().is_ok());
+    assert!(observed.is_ok());
+}
+
+#[test]
 fn required_icon_and_description_validation_enforces_protocol_rules() {
     assert_eq!(
         validate_required_icon(Some(" GamePad ".into())).unwrap(),
@@ -586,9 +710,10 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
             Some(&s.tab_b1),
             InstallWorkspaceAppRequest {
                 slug: "office-bundle".into(),
-                scope: AppScope::Team {
+                scope: Some(AppScope::Team {
                     team_id: s.team_b.clone(),
-                },
+                }),
+                accept_consent: false,
             },
         )
         .expect("team b installs bundled app");

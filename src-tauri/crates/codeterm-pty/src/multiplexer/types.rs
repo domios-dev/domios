@@ -14,7 +14,10 @@ mod neighbor;
 pub use neighbor::NeighborAuthority;
 mod restorable_launch;
 pub use managed_tab::ManagedTab;
-pub use restorable_launch::{ExitedChatBinding, RuntimePromptSource};
+pub use restorable_launch::{
+    ExitedChatBinding, RuntimePromptSource, SessionStoreBinding, SessionStoreEntry,
+    SessionStoreRootRole,
+};
 mod turn_resume;
 pub use model_identity::{
     LaunchModelReport, ModelFallbackNotice, ModelIdentityMismatch, PendingModelSwitchObservation,

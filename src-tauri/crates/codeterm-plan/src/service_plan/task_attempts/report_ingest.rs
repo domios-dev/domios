@@ -175,7 +175,7 @@ impl PlanStore {
                     .as_ref()
                     .filter(|next| *next != &current)
                 {
-                    crate::service_plan::mutations::status_transition::validate(
+                    crate::service_plan::mutations::status_transition::validate_with_amendment(
                         Some(&edit.task),
                         &current,
                         next,
@@ -185,10 +185,12 @@ impl PlanStore {
                             .as_deref()
                             .or(edit.task.lane.tab_id.as_deref())
                             .is_some_and(|tab| !tab.trim().is_empty()),
+                        &edit.review_amendment,
                         |_| Ok(()),
                         || Ok(()),
                     )?;
                 }
+                let review_amendment = edit.review_amendment.clone();
                 let task = &mut edit.task;
                 if task.lane.branch.as_deref().unwrap_or("").is_empty() {
                     task.lane.branch = report
@@ -260,7 +262,11 @@ impl PlanStore {
                             task, index,
                         )?;
                     }
-                    crate::service_plan::review_gate::fix_oracle_and_consume_override(task, now_ms);
+                    crate::service_plan::review_gate::fix_oracle_and_consume_override_with_amendment(
+                        task,
+                        &review_amendment,
+                        now_ms,
+                    );
                 }
                 task.updated_at = now_ms;
                 if entering_review {

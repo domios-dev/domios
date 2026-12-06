@@ -43,6 +43,22 @@ cors_allow_origins = ["https://console.example"]
 
 Inventories: API-PLAN (plans/tasks), API-TEAMS (authority), API-LIFECYCLE (host/hooks/account/Neighbor receiving), API-EVENTS (Blueprints/notifications), API-SERVICES (Mesh/plugins).
 
+#### Browser, app source and Team specialization
+
+| Method | Path | Body | Description |
+|--------|------|------|-------------|
+| GET | `/api/browser/runtime` | — | Read the browser runtime choice and availability. |
+| POST | `/api/browser/runtime/choice` | `{choice, path?}` | Set the browser runtime choice, optionally specifying a path. |
+| POST | `/api/browser/runtime/install` | — | Start installation of the browser runtime. |
+| POST | `/api/browser/runtime/install/cancel` | — | Cancel installation; returns `{cancelled}`. |
+| POST | `/api/browser/runtime/recheck` | — | Recheck browser runtime availability. |
+| POST | `/api/apps/source` | `{slug, dir?, released?}` | Manage an app source override; local Owner or current local General only. |
+| POST | `/api/apps/{app_id}/runtime/install` | `{runtime}` | Install the runtime needed by the app. |
+| POST | `/api/apps/{app_id}/runtime/recheck` | — | Recheck availability of the app's runtime. |
+| GET | `/api/teams/{team_id}/specializations` | — | Inspect the Team's role specializations. |
+| GET | `/api/teams/{team_id}/roles/{role}/specialization` | — | Inspect one Team role's specialization. |
+| POST | `/api/teams/{team_id}/roles/{role}/specialization` | `{harness, profile_id, source, summary?, profile_data?, expected_revision?, reason?}` | Revise a role specialization under Team authority. |
+
 #### CI failure events
 
 POST `/api/ci/webhook`: `API-EVENTS`.
@@ -165,6 +181,7 @@ Restore matches normalized `cwd`. `GET /api/mux/state`: newest-first `recently_c
 | GET | `/api/shells` | `?refresh=true` | Shell profiles; refresh replaces cache. |
 | GET | `/api/tabs` | `?workspace_id=<id>&agents=<bool>` or `?all_workspaces=true` | Summaries: `workspace_id` scopes one, `all_workspaces=true` lists all; `focused_workspace=true` uses caller identity, else focus. Rows: `workspace_id`, `workspace_name`, `scope` (`all_workspaces` \| `workspace`), `scope_workspace_id`, `scope_workspace_name`, `other_workspace_tab_count`, `agent_liveness` (`live` \| `absent` \| `unobserved`), `agent_label` (model/provider; `?` unobserved, `!` absent), `status` matching `/status` (`working` \| `question` \| `idle` \| `error` \| `exited`). Writer locks held over 5 s return `503`. |
 | POST | `/api/tabs/{id}/wake` | — | Local-owner request to wake a sleeping tab; returns `202 {accepted:true}` immediately. Backend materialization runs off the async runtime; observe tab state for readiness. Repeated requests materialize once while a wake runs. A failed wake publishes `spawn_failed` and `boot_failure_reason`; an explicit new wake request retries it. |
+| POST | `/api/tabs/{id}/sleep` | — | Sleep an eligible agent tab; returns tab and session identity, sleep time and frozen state. Busy, already asleep and conflicting requests return `409`; protected and non-agent tabs return `400`. |
 | GET | `/api/tabs/inspect` | `?tab_ids=<id>,<id>` | Full tab payload for the selected tab IDs only. |
 | POST | `/api/tabs` | `{title?, description?, cwd?, workspace_id?, team_id?, creator_tab_id?, detach_from_team?, cmd?, eager?, chat_backend?, system_prompt?, preset?, model?}` | Create tab: `title` one word, max 64 chars; `description` trimmed one line, max 200 chars, empty clears. Workspace: explicit, creator-owned, then focus. PTY shells inherit the live creator Team unless `detach_from_team`; explicit `team_id` is membership-checked; chat backends never inherit. `cmd` uses `/send` plus Enter. `chat_backend` opens an installed `chatBackend` shell instead of a PTY; only these accept `system_prompt`, `preset` (plugin `defaultPreset` default), and `model`. |
 | POST | `/api/tabs/{id}/send` | `{text?, raw?, actions?: [{type:"key", key} \| {type:"delay", ms}], batch?: [{text, delay_ms?}], source_tab?}` | The ordinary write path, also used by mesh relay and service push tokens. Plain text and every batch item submit; `actions`/`raw` are only for explicit low-level terminal input. Delivery results (`sent`, `pending`, or a structured error with `bytes_written`): API-CHAT. |
@@ -278,6 +295,8 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/canvas/boards` | `{id?, title?, scope?}` | Create an empty `domios.canvas/2` board in `tab`, `team`, or `general` scope. |
 | GET | `/api/canvas/boards/{id}` | — | Read a board envelope (`{id, scope, revision, board}`). |
 | POST | `/api/canvas/boards/{id}/regions/claim` | `{id?, name?, x?, y?, w?, h?, color?, expected_revision?}` | Claim or resize a region the caller owns: `id` selects one, else a matching `name`; a new name adds a region. |
+| POST | `/api/canvas/boards/{id}/layout` | `{expected_revision?, region_id?, sources?, frame?, default_gap?, distribute_equal?, dry_run?, reapply?, force?}` | Solve and apply a revision-checked board layout, or preview it with `dry_run`. |
+| POST | `/api/canvas/boards/{id}/regions/place` | `{expected_revision?, id?, name?, w?, h?, color?, place?, source?}` | Place a region relative to another region or using a layout source. |
 | POST | `/api/canvas/boards/{id}/ops` | `{expected_revision, ops}` | Atomically apply revisioned board ops (`If-Match` or `expected_revision`; `409` on conflict, `403` on foreign region). |
 | GET | `/api/canvas/boards/{id}/export` | — | Export standalone `"domios.canvas/2"` JSON with `"format"` first (also live SSE via app-origin `/events`). |
 
@@ -309,4 +328,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 276 -->
+<!-- revision: 277 -->

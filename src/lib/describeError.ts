@@ -30,6 +30,11 @@ export function isMissingRuntimeConversation(input: unknown): boolean {
   return code === "conversationMissing" || /(?:^|:\s)ConversationMissing:/.test(raw);
 }
 
+export function isSessionStoreUnavailable(input: unknown): boolean {
+  const { raw, code } = unpack(input);
+  return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
+}
+
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
 
 const runtimeFailures: readonly (readonly [RegExp, string, string])[] = [
@@ -102,6 +107,7 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
     binding_mismatch: "The conversation no longer matches this tab.",
     protocol_error: "The agent could not complete the connection.",
     conversationMissing: MISSING_CONVERSATION_TITLE,
+    session_store_unavailable: "The recorded session store for this conversation is unavailable.",
     deadline: "The agent did not respond in time.",
   };
   const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : "The connection to the agent could not be completed.";
@@ -141,7 +147,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_in_progress" || /\bprovider_switch_in_progress\b/.test(raw)) {
       return result("The tab is restarting or switching providers", "Wait for it to finish, then try again.", ["retry"]);
     }
-    if (/\bprovider_switch_(?:binding_refused|binding_missing|superseded)\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
+    if (kind === "provider_switch_binding_refused" || /\bprovider_switch_binding_refused\b/i.test(raw)) {
+      return result("The task binding could not be carried", "The current task attempt could not be verified for this switch. Check the details before switching again.", []);
+    }
+    if (kind === "provider_switch_binding_missing" || /\bprovider_switch_binding_missing\b/i.test(raw)) {
+      return result("The conversation binding is unavailable", "The switch requires a verified session binding. Check the details before switching again.", []);
+    }
+    if (/\bprovider_switch_superseded\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
       return result("The conversation changed before the switch", "Reopen this dialog and try again.", ["retry"]);
     }
     if (/\bprovider_switch_(?:busy|background_work)\b/.test(raw)) {
@@ -232,6 +244,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result("The program could not be found", "The shell or agent program is unavailable. Check that it is installed and its path is correct.", ["check-executable", "retry"]);
   }
   const runtime = inferred ? runtimeFailures.find(([pattern]) => pattern.test(raw)) : undefined;
+  if (isSessionStoreUnavailable(input)) {
+    return result(
+      "The recorded session store is unavailable",
+      "History is shown read-only. Restore the expected store location, then retry to resume this session.",
+      ["retry"],
+    );
+  }
   // The start-new-conversation action already says what to do, so no cause repeats it.
   if (isMissingRuntimeConversation(input)) return result(MISSING_CONVERSATION_TITLE, "", ["start-new-conversation"]);
   if (runtime) return result(runtime[1], runtime[2], ["retry"]);

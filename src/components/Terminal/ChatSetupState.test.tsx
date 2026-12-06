@@ -54,13 +54,16 @@ async function render(element: React.ReactElement): Promise<HTMLElement> {
   return host;
 }
 
-/** Opens the card's collapsed Details and returns the raw technical text. */
+/** Focuses the status icon tooltip and returns the redacted technical detail text. */
 async function openDetails(host: HTMLElement): Promise<string> {
-  const toggles = Array.from(host.querySelectorAll("button")).filter(button => button.textContent?.trim() === "Details");
-  assert(toggles.length === 1, "one Details");
-  assert(toggles[0].getAttribute("aria-expanded") === "false" && !host.querySelector("pre"), "technical details start collapsed");
-  await act(async () => toggles[0].click());
-  return host.querySelector("pre")?.textContent ?? "";
+  assert(!host.querySelector("pre"), "technical details never render inline");
+  const icon = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]');
+  const trigger = icon?.parentElement;
+  assert(trigger, "status icon tooltip trigger exists");
+  await act(async () => trigger.focus());
+  const text = document.querySelector('[role="tooltip"]')?.textContent ?? "";
+  await act(async () => trigger.blur());
+  return text;
 }
 
 async function main() {
@@ -93,7 +96,7 @@ async function main() {
         const host = await render(<ChatSetupState tab={p} view={{ kind: "none" }} providerName="fixture" />);
         const start = host.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]');
         assert(start, "typed refusal exposes fresh recovery with the transcript body still active");
-        assert(await openDetails(host) === "opaque provider detail", "raw detail is preserved once");
+        assert((await openDetails(host)).includes("opaque provider detail"), "raw detail is preserved in tooltip");
         await act(async () => { start.click(); start.click(); });
         assert(start.disabled, "repeated activation is disabled while the restart is pending");
         assert(JSON.stringify(requests) === JSON.stringify([{ command: "restart_agent_tab", args: { tabId: p.id, fresh: true } }]), "one explicit fresh restart targets the current tab");
@@ -114,7 +117,7 @@ async function main() {
       assert(!host.querySelector('[aria-label="Chat connection failed"]'), "no connection-failure card");
       assert(!host.querySelector('[data-testid="chat-retry"]'), "no Retry that cannot succeed");
       assert(host.querySelectorAll('button[aria-label="Start new session"]').length === 1, "one action that helps");
-      assert(await openDetails(host) === reason, "the raw cause stays in collapsed Details");
+      assert((await openDetails(host)).includes(reason), "the raw cause stays in tooltip");
       let retries = 0;
       const other = await render(<ChatSetupState tab={tab("agent_ready")} view={{ kind: "attach_failed", reason: "opaque-path → HTTP 409: opaque" }} providerName="fixture" onRetry={() => { retries++; }} />);
       await act(async () => other.querySelector<HTMLButtonElement>('[data-testid="chat-retry"]')?.click());
@@ -136,7 +139,7 @@ async function main() {
       assert(host.querySelectorAll("section").length === 1, "one notice, not a second card");
       assert(host.textContent?.includes("A new session didn't start. Try again."), "the failure is the notice's cause line");
       const raw = await openDetails(host);
-      assert(raw.indexOf("opaque restart refusal") === 0 && raw.includes("opaque missing detail"), "the new failure leads, the original cause follows");
+      assert(raw.includes("opaque restart refusal") && raw.includes("opaque missing detail"), "the new failure and original cause are in tooltip");
       await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]')!.click(); });
       assert(requests.filter(command => command === "restart_agent_tab").length === 2, "pressing the action again retries");
     } finally { __setInvokeForTest(null); }
@@ -313,6 +316,52 @@ async function main() {
     );
     assert(host.querySelector('[data-testid="chat-transcript-unavailable"]'), "reported failure is rendered");
     assert(!host.querySelector('[data-testid="chat-setup-state"]'), "a reported failure never keeps the loader");
+  });
+
+  await test("typed restore states: silent recovering hides the banner; store_mismatch and budget_exhausted keep Retry primary", async () => {
+    const requests: Array<{ command: string; args: unknown }> = [];
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+      requests.push({ command, args });
+      return undefined as T;
+    });
+    try {
+      const recoveringTab = {
+        ...tab("agent_launching"),
+        agent_runtime_state: {
+          state: "degraded" as const,
+          epoch: 1,
+          restoreState: { kind: "recovering" as const, attempt: 1, limit: 3 },
+        },
+      };
+      const recoveringHost = await render(<ChatSetupState tab={recoveringTab} view={{ kind: "none" }} providerName="fixture" />);
+      assert(!recoveringHost.querySelector("section"), "recovering state shows no failure banner");
+
+      const mismatchTab = {
+        ...tab("agent_launching"),
+        agent_runtime_state: {
+          state: "degraded" as const,
+          epoch: 2,
+          restoreState: {
+            kind: "store_mismatch" as const,
+            mismatches: [{ variable: "XDG_DATA_HOME", role: "data" as const, expected: "/store-a", actual: "/store-b", reason: "drifted" }],
+            variable: "XDG_DATA_HOME",
+            expected: "/store-a",
+            actual: "/store-b",
+            reason: "drifted",
+          },
+        },
+      };
+      const mismatchHost = await render(<ChatSetupState tab={mismatchTab} view={{ kind: "none" }} providerName="fixture" />);
+      const retry = mismatchHost.querySelector<HTMLButtonElement>('button[aria-label="Retry session restore"]');
+      const fresh = mismatchHost.querySelector<HTMLButtonElement>('button[aria-label="Start new session"]');
+      assert(retry && fresh, "store_mismatch exposes Retry and secondary Start new session");
+      assert(!mismatchHost.textContent?.includes("/store-a"), "store paths stay out of inline text");
+      assert((await openDetails(mismatchHost)).includes("/store-a"), "expected store path is in the status tooltip");
+      await act(async () => retry.click());
+      assert(JSON.stringify(requests) === JSON.stringify([{ command: "restart_agent_tab", args: { tabId: "p-1" } }]), "Retry restarts without fresh:true");
+    } finally {
+      __setInvokeForTest(null);
+    }
   });
 
   console.log(failures === 0 ? "ChatSetupState tests: all passed" : `ChatSetupState tests: ${failures} failed`);

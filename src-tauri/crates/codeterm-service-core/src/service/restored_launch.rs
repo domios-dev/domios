@@ -78,6 +78,10 @@ pub(crate) fn capture_tab_launch_parameters(
         selected_session_mode: previous.and_then(|launch| launch.selected_session_mode.clone()),
         execution_sandbox: previous.and_then(|launch| launch.execution_sandbox.clone()),
         exited_chat_binding: previous.and_then(|launch| launch.exited_chat_binding.clone()),
+        session_store: previous
+            .and_then(|launch| launch.session_store.as_ref())
+            .filter(|store| store.provider == capture.provider_id)
+            .cloned(),
         captured: true,
         requested_model: capture.requested_model,
         model: capture.model,

@@ -196,3 +196,43 @@ pub(super) async fn make_planner(
     super::super::agent_routes::make_planner(State(state), (*headers).clone(), Path(id), Json(body))
         .await
 }
+
+pub(super) async fn specializations(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<
+    Json<codeterm_service_core::service::team_roles::TeamSpecializationsProjection>,
+    RouteError,
+> {
+    super::super::team_routes::inspect_team_specializations(State(state), Path(id)).await
+}
+
+pub(super) async fn role_specialization(
+    State(state): State<AppState>,
+    Path((id, role)): Path<(String, String)>,
+) -> Result<
+    Json<Option<codeterm_service_core::service::team_roles::TeamRoleSpecializationDetail>>,
+    RouteError,
+> {
+    super::super::team_routes::inspect_team_role_specialization(State(state), Path((id, role)))
+        .await
+}
+
+pub(super) async fn revise_role_specialization(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, role)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<
+    Json<codeterm_service_core::service::team_roles::SpecializationRevisionResult>,
+    RouteError,
+> {
+    let (headers, body) = attributed_body_async(&state, headers, body).await?;
+    super::super::team_routes::revise_team_role_specialization(
+        State(state),
+        headers,
+        Path((id, role)),
+        Json(body),
+    )
+    .await
+}

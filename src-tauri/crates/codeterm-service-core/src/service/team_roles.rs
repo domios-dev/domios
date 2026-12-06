@@ -16,7 +16,13 @@ use crate::persisted_state::{Loaded, StateFile};
 const FILE_NAME: &str = "roles.json";
 const MAX_REGISTRATIONS: usize = 64;
 
+pub(crate) mod specialization;
 pub(crate) mod sync;
+
+pub use specialization::{
+    SpecializationRevisionRequest, SpecializationRevisionResult, TeamRoleSpecializationDetail,
+    TeamSpecializationView, TeamSpecializationsProjection,
+};
 
 /// One `roles.json` per Team under `<root>/<team_id>/`, written atomically with backups.
 pub struct TeamRoleStore {
@@ -62,6 +68,9 @@ fn validate(registration: &RoleRegistration) -> Result<(), String> {
     }
     if registration.label.trim().is_empty() {
         return Err(format!("`{name}` carries no label"));
+    }
+    if let Some(binding) = &registration.specialization {
+        specialization::validate_binding(binding)?;
     }
     Ok(())
 }
@@ -162,6 +171,15 @@ impl TeamRoleStore {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(format!("remove {}: {error}", path.display())),
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(self.root.join(team_id)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("specialization-revisions-") && name.ends_with(".json") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
             }
         }
         // Only empty folders go; anything else under the Team folder is not ours.

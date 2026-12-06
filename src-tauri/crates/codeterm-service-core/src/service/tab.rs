@@ -594,15 +594,27 @@ impl ServiceContext {
 
     /// A tab someone opened wakes from lazy restore off the request path.
     pub(super) fn wake_opened_tab(&self, tab_id: &str) {
-        let target = {
+        let (resolved, eligible) = {
             let mux = self.mux.read();
-            mux.resolve_tab_id(tab_id).filter(|id| {
-                mux.get_tab(id)
-                    .is_some_and(super::lazy_restore::wake_on_open_eligible)
-            })
+            match mux.resolve_tab_id(tab_id) {
+                Some(id) => {
+                    let eligible = mux
+                        .get_tab(&id)
+                        .is_some_and(super::lazy_restore::wake_on_open_eligible);
+                    (Some(id), eligible)
+                }
+                None => (None, false),
+            }
         };
+        let wake_target = resolved.clone().filter(|id| {
+            eligible
+                || super::agent_lifecycle::sleep_transition::is_active(
+                    self.ext::<super::agent_lifecycle::RestartTracker>(),
+                    id,
+                )
+        });
         if let Some(target) =
-            target.filter(|id| !super::restore_admission::owns_startup_restore(self, id))
+            wake_target.filter(|id| !super::restore_admission::owns_startup_restore(self, id))
         {
             let service = self.clone();
             crate::async_runtime::spawn_blocking(move || {
@@ -610,6 +622,8 @@ impl ServiceContext {
                     log::warn!("[tab-focus] wake failed tab={target}: {reason}");
                 }
             });
+        } else if let Some(target) = resolved {
+            super::agent_runtime::restore::try_recover_if_store_reachable(self, &target);
         }
     }
 

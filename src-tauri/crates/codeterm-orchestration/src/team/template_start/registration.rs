@@ -7,7 +7,9 @@ use codeterm_service_core::service::team_roles::TeamRoleStore;
 use codeterm_service_core::service::team_template_payload::role_file_refs;
 use codeterm_service_core::service::team_template_start::AdmittedTemplate;
 use codeterm_team_package::contracts::{TemplateItemState, TemplateStartItem};
-use codeterm_types::team::role_registration::{RoleRegistration, RoleRegistrationOutcome};
+use codeterm_types::team::role_registration::{
+    RoleRegistration, RoleRegistrationOutcome, RoleSpecializationBinding,
+};
 
 use super::seats::Seat;
 
@@ -27,6 +29,25 @@ pub(crate) fn registrations_for(
             let instructions = package.role_instructions(name)?.to_string();
             // The payload leaf owns where a role's files live once applied.
             let files = role_file_refs(team_id, package, role);
+            let specialization = role.specialization.as_ref().map(|spec| {
+                let profile_data = package.role_specialization_profile(name).ok().flatten();
+                let summary = spec.summary.clone().or_else(|| {
+                    profile_data
+                        .as_ref()
+                        .and_then(|profile| profile.summary.clone())
+                });
+                RoleSpecializationBinding {
+                    harness: spec.harness.clone(),
+                    profile_id: spec.profile.clone(),
+                    source: spec.source.clone(),
+                    revision: 1,
+                    summary,
+                    profile_data,
+                    updated_at: Some(registered_at),
+                    updated_by: None,
+                    history: Vec::new(),
+                }
+            });
             Some(RoleRegistration {
                 team_id: team_id.to_string(),
                 kind: role.kind,
@@ -41,6 +62,7 @@ pub(crate) fn registrations_for(
                 consent_decision_id: admitted.decision_id.clone(),
                 files,
                 skills: role.skills.clone(),
+                specialization,
                 registered_at,
             })
         })

@@ -41,20 +41,21 @@ pub(super) fn descriptor_to_saved_app(
         bundled_by_team: None,
         bundled_by_plugin: Some(desc.plugin_id.clone()),
         bundled_by_plugin_name: Some(desc.plugin_display_name.clone()),
+        channel_version: None,
         core: false,
-        audience: None,
+        audience: desc.audience,
         title: desc.title.clone(),
         description: desc.description.clone(),
         icon: desc.icon.clone(),
         open_handles: desc.open_handles.clone(),
         opens: desc.opens.clone(),
-        embeds: Vec::new(),
-        when: Vec::new(),
-        cli: None,
-        skill: None,
+        embeds: desc.embeds.clone(),
+        when: desc.when.clone(),
+        cli: desc.cli.clone(),
+        skill: desc.skill.clone(),
         forked_from: None,
         imported_from: None,
-        revision: 1,
+        revision: desc.content_revision,
         source: WorkspaceAppSource::Dir {
             path: clean_display_path(&desc.dir),
             entry: desc.entry.clone(),
@@ -87,7 +88,7 @@ pub(super) fn list_plugin_descriptors(svc: &ServiceContext) -> Vec<PluginBundled
 pub(super) fn plugin_upstream(desc: &PluginBundledAppDescriptor) -> BundledUpstream {
     BundledUpstream {
         slug: desc.slug.clone(),
-        revision: 1,
+        revision: desc.revision,
         version: Some(desc.plugin_version.clone()),
     }
 }
@@ -128,3 +129,47 @@ pub(super) fn find_plugin_app_by_slug(
     let dir = desc.dir.clone();
     Some((dir, saved, desc))
 }
+
+fn channel_is_newer(
+    desc: &PluginBundledAppDescriptor,
+    core_version: Option<&semver::Version>,
+) -> bool {
+    let Ok(version) = semver::Version::parse(&desc.plugin_version) else {
+        return false;
+    };
+    desc.official_channel && core_version.is_some_and(|core| version.cmp_precedence(core).is_gt())
+}
+
+pub(super) fn find_core_channel_update(
+    svc: &ServiceContext,
+    core: &SavedWorkspaceApp,
+) -> Option<(PathBuf, SavedWorkspaceApp, BundledUpstream)> {
+    let core_version = super::core_apps::find_descriptor_by_slug(&core.slug)
+        .and_then(|desc| desc.version)
+        .and_then(|version| semver::Version::parse(&version).ok());
+    let desc = list_plugin_descriptors(svc)
+        .into_iter()
+        .filter(|desc| desc.slug == core.slug && channel_is_newer(desc, core_version.as_ref()))
+        .max_by(|a, b| {
+            match (
+                semver::Version::parse(&a.plugin_version),
+                semver::Version::parse(&b.plugin_version),
+            ) {
+                (Ok(a), Ok(b)) => a.cmp_precedence(&b),
+                _ => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| b.plugin_id.cmp(&a.plugin_id))
+        })?;
+    let mut saved =
+        descriptor_to_saved_app(&desc, &core.workspace_id, core.installed_scopes.clone());
+    saved.id = core.id.clone();
+    saved.workspace_id = core.workspace_id.clone();
+    saved.scope = core.scope.clone();
+    saved.core = true;
+    saved.channel_version = Some(desc.plugin_version.clone());
+    let upstream = plugin_upstream(&desc);
+    Some((desc.dir.clone(), saved, upstream))
+}
+
+#[cfg(test)]
+mod tests;

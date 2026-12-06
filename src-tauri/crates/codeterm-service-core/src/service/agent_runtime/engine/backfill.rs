@@ -391,6 +391,7 @@ pub(super) fn finish(
     drop(checkpoint);
     match outcome {
         Ok(()) => {
+            super::super::transcript::schedule_fallback_mirror(&port.session);
             crate::startup::boot_timing::mark(
                 tab,
                 None,

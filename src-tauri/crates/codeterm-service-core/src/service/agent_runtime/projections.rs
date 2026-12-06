@@ -49,6 +49,24 @@ fn add_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
+fn carry_compaction_threshold(
+    previous_window: Option<u64>,
+    previous_threshold: Option<u64>,
+    next_window: Option<u64>,
+    next_threshold: Option<u64>,
+) -> Option<u64> {
+    match next_window {
+        Some(0) => None,
+        None if previous_window == Some(0) => None,
+        Some(window) => next_threshold.or_else(|| {
+            (previous_window == Some(window))
+                .then_some(previous_threshold)
+                .flatten()
+        }),
+        None => next_threshold.or(previous_threshold),
+    }
+}
+
 fn max_token_usage(held: &TokenUsage, next: &TokenUsage) -> TokenUsage {
     TokenUsage {
         response_id: next
@@ -62,6 +80,12 @@ fn max_token_usage(held: &TokenUsage, next: &TokenUsage) -> TokenUsage {
         cache_write_tokens: max_opt(held.cache_write_tokens, next.cache_write_tokens),
         used_tokens: next.used_tokens.or(held.used_tokens),
         window_tokens: next.window_tokens.or(held.window_tokens),
+        compaction_threshold_tokens: carry_compaction_threshold(
+            held.window_tokens,
+            held.compaction_threshold_tokens,
+            next.window_tokens,
+            next.compaction_threshold_tokens,
+        ),
     }
 }
 
@@ -75,6 +99,12 @@ fn sum_token_usage(base: &TokenUsage, add: &TokenUsage) -> TokenUsage {
         cache_write_tokens: add_opt(base.cache_write_tokens, add.cache_write_tokens),
         used_tokens: add.used_tokens.or(base.used_tokens),
         window_tokens: add.window_tokens.or(base.window_tokens),
+        compaction_threshold_tokens: carry_compaction_threshold(
+            base.window_tokens,
+            base.compaction_threshold_tokens,
+            add.window_tokens,
+            add.compaction_threshold_tokens,
+        ),
     }
 }
 
@@ -306,6 +336,7 @@ pub fn context(
     session: &Session,
     used_tokens: u64,
     window_tokens: u64,
+    compaction_threshold_tokens: Option<u64>,
     cost_micros: Option<u64>,
 ) {
     if !publishes_usage(svc, session) || session.adapter.lock().is_none() {
@@ -332,6 +363,9 @@ pub fn context(
         codeterm_types::agent::context::TurnContext {
             used_tokens,
             window_tokens,
+            compaction_threshold_tokens: (window_tokens > 0)
+                .then_some(compaction_threshold_tokens)
+                .flatten(),
             cost_usd: cost_micros.map(|cost| cost as f64 / 1_000_000.0),
             source: "agent-runtime".into(),
         },
@@ -340,7 +374,14 @@ pub fn context(
 
 pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64) {
     if let (Some(used), Some(window)) = (usage.used_tokens, usage.window_tokens) {
-        context(svc, session, used, window, usage.cost_micros);
+        context(
+            svc,
+            session,
+            used,
+            window,
+            usage.compaction_threshold_tokens,
+            usage.cost_micros,
+        );
     }
     let context = session.context.lock().clone();
     if let Some(thread_id) = &context.thread_id {

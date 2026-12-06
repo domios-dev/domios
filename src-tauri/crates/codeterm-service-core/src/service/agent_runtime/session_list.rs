@@ -86,6 +86,160 @@ async fn query_session_list(
     }
 }
 
+fn supports_live_session_get(svc: &ServiceContext, provider: &str) -> bool {
+    svc.agent_registry
+        .with_provider(provider, |adapter| {
+            let Some(cap) = adapter.agent_runtime() else {
+                return false;
+            };
+            let Some(control) = cap.request_methods.get("control") else {
+                return false;
+            };
+            let Some(resume) = cap.request_methods.get("resumeThread") else {
+                return false;
+            };
+            control.iter().any(|method| resume.contains(method))
+        })
+        .unwrap_or(false)
+}
+
+async fn query_get_session(
+    svc: &ServiceContext,
+    session: &std::sync::Arc<engine::Session>,
+    process: &std::sync::Arc<super::process::Process>,
+    session_id: &str,
+) -> Option<RuntimeListedSession> {
+    let reply = tokio::time::timeout(
+        Duration::from_secs(3),
+        engine::run(
+            svc,
+            &session.provider,
+            session,
+            process,
+            RuntimeOperation::Control {
+                thread_id: None,
+                action: "getSession".into(),
+                value: serde_json::json!({ "sessionId": session_id }),
+            },
+        ),
+    )
+    .await;
+    match reply {
+        Ok(Ok(RuntimeResult::SessionsListed { sessions, .. })) => sessions
+            .into_iter()
+            .find(|item| item.session_id == session_id),
+        _ => None,
+    }
+}
+
+fn metadata_from_listed(provider: &str, item: RuntimeListedSession) -> SessionMetadata {
+    let item_cwd = normalize_workspace_path(&item.cwd);
+    let modified_ts = parse_iso_unix_secs(item.updated_at.as_deref());
+    SessionMetadata {
+        session_id: item.session_id,
+        provider: provider.to_owned(),
+        project_path: Some(item_cwd),
+        title: item.title,
+        summary: None,
+        file_path: String::new(),
+        transcript_path: None,
+        created_ts: modified_ts,
+        modified_ts,
+    }
+}
+
+async fn find_live_session_owners(
+    svc: &ServiceContext,
+    session_id: &str,
+    preferred_tab_id: Option<&str>,
+    provider_filter: Option<&str>,
+) -> Vec<SessionMetadata> {
+    let preferred_store =
+        preferred_tab_id.and_then(|tab_id| super::session_store::binding_for_tab(svc, tab_id));
+    let mut candidates = engine::all_sessions();
+    if let Some(target_tab) = preferred_tab_id {
+        if let Some(pos) = candidates.iter().position(|(id, _)| id == target_tab) {
+            let preferred = candidates.remove(pos);
+            candidates.insert(0, preferred);
+        }
+    }
+    let mut owners = Vec::new();
+    let mut matched_providers = std::collections::HashSet::new();
+    for (tab_id, session) in candidates {
+        if let Some(filter) = provider_filter {
+            if session.provider != filter {
+                continue;
+            }
+        }
+        if matched_providers.contains(&session.provider) {
+            continue;
+        }
+        if let Some(ref target_store) = preferred_store {
+            if preferred_tab_id != Some(tab_id.as_str()) {
+                let candidate_store = super::session_store::binding_for_tab(svc, &tab_id);
+                if candidate_store.as_ref() != Some(target_store) {
+                    continue;
+                }
+            }
+        }
+        let Some(process) = session.process.lock().clone() else {
+            continue;
+        };
+        if process.ended.borrow().is_some() {
+            continue;
+        }
+        let Ok(_permit) = session.gate.try_acquire() else {
+            continue;
+        };
+        let found = if supports_live_session_get(svc, &session.provider) {
+            query_get_session(svc, &session, &process, session_id).await
+        } else if session
+            .state
+            .lock()
+            .session_capabilities
+            .as_ref()
+            .is_some_and(|caps| caps.list)
+        {
+            let raw_cwd = normalize_workspace_path(&session.context.lock().cwd);
+            query_session_list(svc, &session, &process, &raw_cwd)
+                .await
+                .and_then(|items| items.into_iter().find(|item| item.session_id == session_id))
+        } else {
+            None
+        };
+        if let Some(item) = found {
+            matched_providers.insert(session.provider.clone());
+            owners.push(metadata_from_listed(&session.provider, item));
+        }
+    }
+    owners
+}
+
+pub async fn find_live_session(
+    svc: &ServiceContext,
+    session_id: &str,
+    preferred_tab_id: Option<&str>,
+    provider_filter: Option<&str>,
+) -> Option<SessionMetadata> {
+    find_live_session_owners(svc, session_id, preferred_tab_id, provider_filter)
+        .await
+        .into_iter()
+        .next()
+}
+
+pub async fn verify_live_session_provider(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session_id: &str,
+) -> Option<String> {
+    let mut owners = find_live_session_owners(svc, session_id, Some(tab_id), None)
+        .await
+        .into_iter()
+        .map(|meta| meta.provider);
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
 pub async fn list_live_sessions(
     svc: &ServiceContext,
     project_path: Option<&str>,

@@ -67,6 +67,10 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        provider.runtime_usage_accounting(&context),
+        crate::token_usage::UsageAccounting::Transcript
+    );
     let submit = RuntimeOperation::SubmitTurn {
         thread_id: "ses_owned".into(),
         active_turn_id: None,

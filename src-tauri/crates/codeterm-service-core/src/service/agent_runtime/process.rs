@@ -20,7 +20,7 @@ pub struct Process {
     turn_members: parking_lot::Mutex<Vec<super::process_boundary::Member>>,
     session_baseline: parking_lot::Mutex<HashSet<(u32, u128)>>,
     first_turn_started: AtomicBool,
-    pub(super) tracked_os_background: parking_lot::Mutex<HashMap<(u32, u128), Vec<(u32, u128)>>>,
+    pub(super) tracked_os_background: parking_lot::Mutex<super::background::TrackedOsBackground>,
     pub(super) background_changed: Arc<tokio::sync::Notify>,
     pub(super) background_operation: tokio::sync::Mutex<()>,
     boundary: Option<Arc<super::process_boundary::Boundary>>,
@@ -51,7 +51,7 @@ impl Process {
             pid: None,
             session_baseline: parking_lot::Mutex::new(HashSet::new()),
             first_turn_started: AtomicBool::new(false),
-            tracked_os_background: parking_lot::Mutex::new(HashMap::new()),
+            tracked_os_background: parking_lot::Mutex::new(Default::default()),
             background_changed: Arc::new(tokio::sync::Notify::new()),
             background_operation: Default::default(),
             turn_members: parking_lot::Mutex::new(Vec::new()),
@@ -270,14 +270,29 @@ pub(super) fn spawn(
     launch: &super::launch_profile::ResolvedLaunch,
     tab_cwd: &str,
     env: HashMap<String, String>,
+    tab: &str,
+) -> Result<Process, RuntimeFailure> {
+    spawn_with_env_removals(launch, tab_cwd, env, &[], tab)
+}
+
+pub(super) fn spawn_with_env_removals(
+    launch: &super::launch_profile::ResolvedLaunch,
+    tab_cwd: &str,
+    mut env: HashMap<String, String>,
+    env_removals: &[String],
     _tab: &str,
 ) -> Result<Process, RuntimeFailure> {
+    for key in env_removals {
+        env.retain(|existing, _| {
+            !(existing == key || (cfg!(windows) && existing.eq_ignore_ascii_case(key)))
+        });
+    }
     let (binary, cap) = (launch.binary.as_path(), &launch.capability);
     let binary_fingerprint = codeterm_plugin::model_catalog::fingerprint_path(binary);
     let cwd = launch.process_cwd(tab_cwd);
     #[cfg(any(test, feature = "test-support"))]
     if let Some(factory) = test_ports::factory(_tab) {
-        test_ports::record_spawn(_tab, &env, cwd);
+        test_ports::record_spawn_with_removals(_tab, &env, env_removals, cwd);
         return Ok(factory());
     }
     let http = super::rpc::http::Launch::prepare(cap)?;
@@ -297,6 +312,18 @@ pub(super) fn spawn(
         command.env_remove(key);
     }
     command.envs(&env);
+    for key in env_removals {
+        command.env_remove(key);
+        #[cfg(windows)]
+        for (existing, _) in std::env::vars_os() {
+            if existing
+                .to_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case(key) && name != key)
+            {
+                command.env_remove(&existing);
+            }
+        }
+    }
     let has_explicit_path = env.keys().any(|key| key.eq_ignore_ascii_case("PATH"));
     let merged_path = if has_explicit_path {
         None
@@ -381,11 +408,14 @@ pub(super) fn spawn(
         crate::service::windows_job::Job::contain(&child)
             .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?,
     );
-    let boundary = Arc::new(super::process_boundary::Boundary::new(
-        pid,
-        #[cfg(windows)]
-        job.clone(),
-    )?);
+    let boundary = Arc::new(
+        super::process_boundary::Boundary::new(
+            pid,
+            #[cfg(windows)]
+            job.clone(),
+        )?
+        .with_infrastructure_processes(cap.infrastructure_processes.clone()),
+    );
     #[cfg(windows)]
     crate::service::windows_job::resume(&child)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
@@ -528,7 +558,7 @@ pub(super) fn spawn(
         pid: Some(pid),
         session_baseline: parking_lot::Mutex::new(HashSet::new()),
         first_turn_started: AtomicBool::new(false),
-        tracked_os_background: parking_lot::Mutex::new(HashMap::new()),
+        tracked_os_background: parking_lot::Mutex::new(Default::default()),
         background_changed: Arc::new(tokio::sync::Notify::new()),
         background_operation: Default::default(),
         turn_members: parking_lot::Mutex::new(Vec::new()),
@@ -550,7 +580,11 @@ fn effective_env(command: &std::process::Command) -> HashMap<String, String> {
                 env.insert(key, value.to_string_lossy().into_owned());
             }
             None => {
-                env.remove(&key);
+                if cfg!(windows) {
+                    env.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
+                } else {
+                    env.remove(&key);
+                }
             }
         }
     }

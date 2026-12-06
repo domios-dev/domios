@@ -219,6 +219,12 @@ pub enum AgentAction {
         #[arg(long = "tab", value_name = "TAB")]
         tab: Option<String>,
     },
+    /// Put an idle agent tab to sleep, freeing its live process while preserving session history; open it or send to it to wake
+    Sleep {
+        /// Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)
+        #[arg(long = "tab", value_name = "TAB")]
+        tab: Option<String>,
+    },
     /// Restart a live agent, or resume an exited provider's verified session in its shell
     Restart {
         /// Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)

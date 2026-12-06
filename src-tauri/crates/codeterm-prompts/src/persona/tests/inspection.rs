@@ -28,6 +28,7 @@ fn team_worker(name: &str) -> RoleRegistration {
         consent_decision_id: None,
         files: Vec::new(),
         skills: Vec::new(),
+        specialization: None,
         registered_at: 1,
     }
 }

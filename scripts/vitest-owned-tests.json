@@ -269,6 +269,7 @@
   "src/components/Terminal/opencodeLaunchDelivery.test.tsx",
   "src/components/Sidebar/workspaceTeamModel.test.ts",
   "src/components/Sidebar/TeamUnit.agents.test.tsx",
+  "src/components/Sidebar/TeamUnit.sleeping.test.tsx",
   "src/components/Sidebar/TeamUnit.toast.test.tsx",
   "src/components/Settings/UpdateSection.test.tsx",
   "src/components/UpdateBadge.test.tsx",
@@ -563,6 +564,8 @@
   "src/components/Extensions/StoreAppsTab.peer.test.tsx",
   "src/components/Extensions/StoreAppsTab.domapp.test.tsx",
   "src/components/Extensions/StoreAppsTab.fork.test.tsx",
+  "src/components/Extensions/StoreAppsTab.channel.test.tsx",
+  "src/components/Extensions/storeChannelAppsModel.test.ts",
   "src/components/Extensions/storeAppOriginModel.test.ts",
   "src/components/Extensions/storeAppScopeModel.test.ts",
   "src/components/Apps/SidebarAppsRows.test.tsx",
@@ -576,5 +579,6 @@
   "src/components/Terminal/PtyPromptTextEntry.test.tsx",
   "src/components/Apps/placementMemoryModel.test.ts",
   "src/components/Apps/AppRuntimeNeededCard.test.tsx",
-  "src/components/Surface/BrowserNeededCard.test.tsx"
+  "src/components/Surface/BrowserNeededCard.test.tsx",
+  "src/components/Terminal/ChatComposer.compact.test.tsx"
 ]

@@ -720,6 +720,7 @@ fn apply(
             thread_id,
             used_tokens,
             window_tokens,
+            compaction_threshold_tokens,
             cost_micros,
         } if owned(&thread_id) => {
             super::super::projections::context(
@@ -727,6 +728,7 @@ fn apply(
                 session,
                 used_tokens,
                 window_tokens,
+                compaction_threshold_tokens,
                 cost_micros,
             );
         }

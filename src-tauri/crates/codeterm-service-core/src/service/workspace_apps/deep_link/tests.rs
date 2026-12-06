@@ -30,6 +30,7 @@ fn saved_app(
         bundled_by_team: bundled_by_team.map(str::to_string),
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: false,
         audience: None,
         title: format!("App {slug}"),

@@ -25,6 +25,7 @@ pub mod provider_choice;
 pub(crate) mod recovery;
 mod recovery_episode;
 pub mod session_contract;
+pub mod spawn_guard;
 mod state;
 pub mod team_membership;
 mod watchdog;
@@ -33,8 +34,25 @@ mod workspace;
 use std::path::PathBuf;
 
 pub use lifecycle::restart_general_agent_fresh_after_exit;
-pub fn persist_switched_session(provider: &str, session: &str) {
-    state::persist_session_id(provider, session);
+pub fn persist_switched_session(provider: &str, launch_profile: Option<&str>, session: &str) {
+    state::persist_session_id_for_profile(provider, launch_profile, session);
+}
+
+pub fn persist_switched_tab_session(mux: &crate::MuxState, tab_id: &str, session: &str) {
+    let target = {
+        let mux = mux.read();
+        mux.get_tab(tab_id)
+            .filter(|tab| session_contract::owns_main(&mux, tab))
+            .and_then(|tab| {
+                Some((
+                    tab.agent_type.clone()?,
+                    crate::service::agent_runtime::launch_profile::of_tab(tab),
+                ))
+            })
+    };
+    if let Some((provider, launch_profile)) = target {
+        persist_switched_session(&provider, launch_profile.as_deref(), session);
+    }
 }
 
 pub use first_run::{
@@ -51,6 +69,11 @@ pub use lifecycle::{
     start_general_agent, start_general_agent_prepared, validate_general_agent_tab_retry,
 };
 pub use provider_choice::validate_general_agent_provider;
+pub use spawn_guard::{
+    general_workspace_admission_for_params, general_workspace_admission_for_spec,
+    refuse_agent_spawn_in_protected_general_workspace, GeneralWorkspaceAgentAdmission,
+    GENERAL_WORKSPACE_AGENT_REFUSED,
+};
 pub use team_membership::{
     refuse_general_agent_team_membership, refuse_parenting_under_general_agent, shape_for_tab,
 };

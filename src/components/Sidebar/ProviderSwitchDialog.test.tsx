@@ -37,6 +37,7 @@ vi.mock("../../lib/useAgentDescriptor", () => ({ useAgentDescriptor: () => undef
     { id: "other-token", display_name: "Other Model", group: "Published models" },
   ] },
   { id: "other", display_name: "Other", transport: "pty", available_models: [] },
+  { id: "profile-runtime", display_name: "Profile Runtime", transport: "chat_backend", agent_runtime: { launchProfiles: { installed: { binary: "opaque-bin", args: [] } } }, available_models: [] },
 ] }));
 
 const tab = { id: "owned", agent_type: "source", title: "Baton" } as Tab;
@@ -768,5 +769,81 @@ it("keeps the tab restart cooldown when the target harness changes", async () =>
     expect(harness("Target")?.getAttribute("aria-checked")).toBe("false");
     expect(button("Switch in 19 s").disabled).toBe(true);
     expect(send).toHaveBeenCalledTimes(1);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("sends the selected installed launch profile for General Agent and omits it when switching back", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const send = vi.fn(async () => result);
+  __setTabProviderApiForTest({ switchProvider: send });
+  __setListenForTest(async <T,>(event: string, handler: (value: { payload: T }) => void) => {
+    if (event === "provider-switch-status") publishStatus = (status) => handler({ payload: status as T });
+    return () => {};
+  });
+  __setInvokeForTest(async <T,>(command: string) => {
+    if (command === "provider_launch_profiles") {
+      return [{
+        id: "installed",
+        install: "detected",
+        auth: "authenticated",
+        canInstall: false,
+        ownerConfigured: false,
+        configOptions: [
+          { id: "model", name: "Model", category: "model", options: [{ value: "model-alpha", name: "Model Alpha" }] },
+          { id: "thought_level", name: "Effort", category: "thought_level", options: [{ value: "low", name: "Low" }] },
+        ],
+      }] as T;
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const pickProfileOption = async (control: string, option: string) => {
+    const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-label]"))
+      .find((candidate) => (candidate.getAttribute("aria-label") ?? "").startsWith(`${control}:`));
+    expect(trigger).toBeDefined();
+    await act(async () => {
+      trigger!.dispatchEvent(new window.Event("pointerdown", { bubbles: true, cancelable: true }));
+    });
+    const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+      .find((candidate) => candidate.textContent?.trim() === option);
+    expect(item).toBeDefined();
+    await act(async () => item!.click());
+  };
+  const generalTab = {
+    id: "main-tab",
+    agent_type: "source",
+    title: "Domios",
+    protected: true,
+    role: "Manager",
+    role_profile: "general_agent",
+  } as Tab;
+  try {
+    await act(async () => root.render(<ProviderSwitchDialog key="to-profile" tab={generalTab} initialProviderId="profile-runtime" onClose={() => {}} />));
+    expect(harness("Profile Runtime")?.getAttribute("aria-checked")).toBe("true");
+    await pickProfileOption("Agent model", "Model Alpha");
+    await pickProfileOption("Agent effort", "Low");
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("main-tab", "profile-runtime", {
+      model: "model-alpha",
+      reasoningEffort: "low",
+      launchProfile: "installed",
+      expectedSource: { provider: "source", session_id: null, nonce: null },
+      force: false,
+    });
+
+    send.mockClear();
+    const profiledGeneralTab = {
+      ...generalTab,
+      agent_type: "profile-runtime",
+      agent_runtime_config: { launchProfile: "installed" },
+    } as Tab;
+    await act(async () => root.render(<ProviderSwitchDialog key="to-target" tab={profiledGeneralTab} initialProviderId="target" onClose={() => {}} />));
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("main-tab", "target", {
+      model: "model-token",
+      reasoningEffort: "effort-token",
+      expectedSource: { provider: "profile-runtime", session_id: null, nonce: null },
+      force: false,
+    });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

@@ -153,6 +153,45 @@ fn core_apps_parse_defaults_metadata_and_serve_embedded_assets() {
 }
 
 #[test]
+fn canvas_core_backend_routes_for_directory_override_and_channel() {
+    let _guard = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
+    let (fixture, _, _, _) = setup_fixture_with_team();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let app = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "canvas".into(),
+                url: None,
+            },
+            0,
+        )
+        .unwrap();
+    for channel in [false, true] {
+        {
+            let mut active = registry.inner.lock();
+            let instance = &mut active.active.get_mut(&app.app_id).unwrap().instance;
+            instance.source = WorkspaceAppSource::Dir {
+                path: "payload".into(),
+                entry: "index.html".into(),
+            };
+            instance.bundled_by_plugin = channel.then(|| "canvas-channel".into());
+            instance.forked_from = None;
+            assert_eq!(instance_core_backend(instance).as_deref(), Some("canvas"));
+        }
+        let (source, _, upstream) = registry.resolve_content_target(&app.app_id).unwrap();
+        assert_eq!(
+            core_backend_slug(&source, upstream.as_deref()),
+            Some("canvas")
+        );
+    }
+}
+
+#[test]
 fn core_descriptor_validates_managed_backend_metadata() {
     static ENTRIES: &[DirEntry<'static>] = &[
         DirEntry::File(File::new("studio/index.html", b"studio")),
@@ -413,7 +452,8 @@ fn core_apps_refuse_in_place_mutations_and_serve_their_skill_doc() {
             None,
             InstallWorkspaceAppRequest {
                 slug: "canvas".into(),
-                scope: AppScope::General,
+                scope: Some(AppScope::General),
+                accept_consent: false,
             },
         )
         .expect("owner re-adds canvas to general");
@@ -459,17 +499,38 @@ fn reconcile_disk_catalog_removes_stale_core_copies_and_keeps_user_apps() {
 fn core_runtime_materialization_keeps_dependencies_and_reuses_version() {
     let _bundle = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
     let root = tempfile::tempdir().unwrap();
-    let target = materialize_core_runtime("canvas", root.path()).unwrap();
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let target = materialize_core_runtime(&fixture.service, "canvas", root.path()).unwrap();
     assert_eq!(
         fs::read(target.join("node_modules/runtime/index.js")).unwrap(),
         b"dependency"
     );
     assert!(target.join("domios-app.json").is_file());
+    assert!(target.join("index.html").is_file());
+    assert!(target.join("assets/board.js").is_file());
+    assert!(!target.join("canvas").exists());
     fs::write(target.join("sentinel"), b"kept").unwrap();
     assert_eq!(
-        materialize_core_runtime("canvas", root.path()).unwrap(),
+        materialize_core_runtime(&fixture.service, "canvas", root.path()).unwrap(),
         target
     );
     assert_eq!(fs::read(target.join("sentinel")).unwrap(), b"kept");
-    assert!(materialize_core_runtime("missing", root.path()).is_err());
+    assert!(materialize_core_runtime(&fixture.service, "missing", root.path()).is_err());
+}
+
+#[test]
+fn core_runtime_publication_refuses_a_stale_app_root() {
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let temp = tempfile::tempdir().unwrap();
+    let staging = temp.path().join("staging");
+    let target = temp.path().join("target");
+    fs::create_dir(&staging).unwrap();
+    fs::write(staging.join("payload"), "keep").unwrap();
+    let stale_root = temp.path().join("different-root");
+    assert!(matches!(
+        publish_core_runtime(&fixture.service, &stale_root, &staging, &target),
+        Err(WorkspaceAppError::Forbidden(_))
+    ));
+    assert!(staging.join("payload").is_file());
+    assert!(!target.exists());
 }

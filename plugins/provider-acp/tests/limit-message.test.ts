@@ -45,14 +45,16 @@ import type {Operation} from "@codeterm/plugin-sdk";
   const firstPlan=runtimePlan(ctx,first);
   const active={...ctx,activeTurnId:"redacted:turn:1",activeTurns:[{threadId:"redacted",turnId:"redacted:turn:1"}]};
   const second:Operation={...first,sendId:"second",activeTurnId:"redacted:turn:1"};
-  const secondPlan=runtimePlan(active,second);
+  assert.equal(runtimePlan(active,second).action.kind,"refused","non-steering input stays held by the host");
   runtimeResponse(active,first,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  const sequential:Operation={...first,sendId:"second"};
+  const secondPlan=runtimePlan(ctx,sequential);
   const secondCtx={...ctx,activeTurnId:"redacted:turn:2",activeTurns:[{threadId:"redacted",turnId:"redacted:turn:2"}]};
   runtimeReduce(secondCtx,null,[{kind:"notification",method:"session/update",params:{sessionId:"redacted",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:rows[1].content}}}}]);
   const originalNow=Date.now;
   try {
     Date.now=()=>now;
-    const result=runtimeResponse(secondCtx,second,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+    const result=runtimeResponse(secondCtx,sequential,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
     assert.equal(result.kind,"complete");
     if (result.kind === "complete") {
       const error=result.events?.find(event=>event.kind === "chatItem" && event.item.systemSubtype === "api_error");

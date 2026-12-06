@@ -1,7 +1,7 @@
 import type { Tab, TabAgentState, TabStatus } from "./types";
 import type { BackgroundProcessEntry } from "./backgroundProcesses";
 import { groupBackgroundProcesses } from "./backgroundProcessGroups";
-import { runtimeResponseDeadlinePending } from "./agentRuntimeState";
+import { effectiveRestoreState, runtimeResponseDeadlinePending } from "./agentRuntimeState";
 import { providerErrorReason } from "./providerSignals";
 import { shellStateLabel } from "./shellCommandState";
 import { tabFailure, tabLaunched, tabSessionBound, type TabFailure } from "./tabFailure";
@@ -193,7 +193,8 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   const runtimeFailed = tab?.backing?.kind === "chat_backend"
     && (tab.agent_runtime_state?.state === "degraded"
       || (tab.agent_runtime_state?.state === "unloaded" && Boolean(tab.agent_runtime_state.reason)))
-    && !runtimeResponseDeadlinePending(tab.agent_runtime_state, tab.boot_failure_reason);
+    && !runtimeResponseDeadlinePending(tab.agent_runtime_state, tab.boot_failure_reason)
+    && effectiveRestoreState(tab.agent_runtime_state)?.kind !== "recovering";
   const authoritativeStatus = orphanedPermission && status === "Waiting"
     ? tab?.agent_runtime_state?.active_turn_started_at_ms != null ? "Working" : "Idle"
     : status ?? "Idle";

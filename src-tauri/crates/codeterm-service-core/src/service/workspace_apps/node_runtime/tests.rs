@@ -35,10 +35,17 @@ fn only_core_node_backends_require_node_admission() {
         entry: "index.html".into(),
     };
     let external = WorkspaceAppSource::Backend;
-    assert!(is_node_core_backend(&core, "node"));
-    assert!(is_node_core_backend(&core, "node.exe"));
-    assert!(!is_node_core_backend(&external, "node"));
-    assert!(!is_node_core_backend(&core, "python"));
+    let updated = WorkspaceAppSource::Dir {
+        path: "channel-or-override".into(),
+        entry: "index.html".into(),
+    };
+    assert!(is_node_core_backend(&core, false, "node"));
+    assert!(is_node_core_backend(&core, false, "node.exe"));
+    assert!(is_node_core_backend(&updated, true, "node"));
+    assert!(is_node_core_backend(&updated, true, "node.exe"));
+    assert!(!is_node_core_backend(&updated, false, "node"));
+    assert!(!is_node_core_backend(&external, false, "node"));
+    assert!(!is_node_core_backend(&core, false, "python"));
 }
 
 #[test]

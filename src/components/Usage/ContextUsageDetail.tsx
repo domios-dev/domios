@@ -1,12 +1,8 @@
 import { ArrowRight } from "lucide-react";
 import type { Ref } from "react";
-import type { RuntimeUsageProjection } from "../../types/usage";
-import { classify } from "../../types/usage";
 import { formatRelative } from "./format";
 import { UsageGauge } from "./UsageGauge";
-import { formatCostMicros, type ContextTokenDetails, type ContextUsage } from "./contextUsage";
-
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+import { formatCostMicros, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
 
 function breakdownRows(details: ContextTokenDetails): Array<[string, number]> {
   const rows: Array<[string, number]> = [
@@ -18,11 +14,18 @@ function breakdownRows(details: ContextTokenDetails): Array<[string, number]> {
   return rows;
 }
 
-function SessionTokenSection({ usage }: { usage: Pick<ContextUsage, "sessionTokens" | "tokenDetails" | "tokenBreakdown" | "costMicros"> }) {
-  const breakdown = usage.tokenDetails ? breakdownRows(usage.tokenDetails) : null;
+function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
+  if (session.tokens == null && session.costMicros == null) return null;
+  const breakdown = session.details ? breakdownRows(session.details) : null;
   return (
-    <>
-      {usage.sessionTokens != null && <div className="ct-usage-account-credits"><span className="k">Session tokens</span><span className="v">{usage.sessionTokens.toLocaleString("en-US")}</span></div>}
+    <section className="ct-usage-session-section" aria-label="Session usage">
+      <div className="ct-usage-section-label">Session usage</div>
+      {session.tokens != null && (
+        <div className="ct-usage-account-credits">
+          <span className="k">Session tokens</span>
+          <span className="v">{session.tokens.toLocaleString("en-US")}</span>
+        </div>
+      )}
       {breakdown ? (
         <dl className="ct-usage-breakdown" aria-label="Token breakdown">
           {breakdown.map(([label, value]) => (
@@ -32,36 +35,36 @@ function SessionTokenSection({ usage }: { usage: Pick<ContextUsage, "sessionToke
             </div>
           ))}
         </dl>
-      ) : usage.tokenBreakdown ? (
-        <p className="ct-usage-detail">{usage.tokenBreakdown}</p>
+      ) : session.breakdown ? (
+        <p className="ct-usage-detail">{session.breakdown}</p>
       ) : null}
-      {usage.costMicros != null && <div className="ct-usage-account-credits"><span className="k">Session cost</span><span className="v">{formatCostMicros(usage.costMicros)}</span></div>}
-    </>
-  );
-}
-
-export function RuntimeTokenSection({ reading }: { reading: RuntimeUsageProjection }) {
-  const tokens = reading.token_usage?.value;
-  if (!tokens) return <p role="status" className="ct-usage-detail">Session tokens not reported</p>;
-  return (
-    <section aria-label="Session usage">
-      <SessionTokenSection usage={{
-        sessionTokens: tokens.input_tokens + tokens.output_tokens,
-        tokenDetails: { input: tokens.input_tokens, output: tokens.output_tokens, cacheRead: tokens.cache_read_tokens ?? 0, cacheWrite: tokens.cache_write_tokens ?? 0 },
-        tokenBreakdown: null,
-        costMicros: tokens.cost_micros ?? null,
-      }} />
+      {session.costMicros != null && (
+        <div className="ct-usage-account-credits">
+          <span className="k">Session cost</span>
+          <span className="v">{formatCostMicros(session.costMicros)}</span>
+        </div>
+      )}
     </section>
   );
 }
 
 export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: number }) {
   return (
-    <section className="ct-usage-context-section" aria-label="Chat context">
-      <UsageGauge label="Context window" variant="session" pct={usage.percent} resetsAt={null} state={classify(usage.percent)}
-        now={now} note={`${compact.format(usage.used)} of ${compact.format(usage.window)} tokens`} />
-      <SessionTokenSection usage={usage} />
-    </section>
+    <div className="ct-usage-context-section">
+      <section aria-label="Chat context">
+        <UsageGauge
+          label={usage.label}
+          variant="session"
+          pct={usage.usedPercent}
+          valueText={usage.detailValue}
+          resetsAt={null}
+          state={usage.state}
+          now={now}
+          note={usage.detailNote}
+        />
+      </section>
+      <SessionUsageSection session={usage.session} />
+    </div>
   );
 }
 

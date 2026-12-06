@@ -24,6 +24,7 @@ fn registration(kind: RoleKind, name: &str, instructions: &str) -> RoleRegistrat
         consent_decision_id: None,
         files: Vec::new(),
         skills: Vec::new(),
+        specialization: None,
         registered_at: 1,
     }
 }

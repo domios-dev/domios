@@ -4,6 +4,7 @@ use crate::service::plan::{PlanError, PlanStore};
 use super::{ServiceState, SpawnIdentityProvenance};
 
 pub mod restore_binding;
+pub(crate) mod resumed_binding;
 pub mod review_bounce;
 
 pub use review_bounce::restore_review_attempt_binding;

@@ -88,8 +88,17 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
         ...(workspaceId ? { workspace_id: workspaceId } : {}),
       }, targetPeer);
     },
-    install(slug, scope) {
-      return requestJson<SavedWorkspaceApp>("POST", "/api/apps/install", { slug, scope }, targetPeer);
+    install(slug, scope, options) {
+      return requestJson<SavedWorkspaceApp>(
+        "POST",
+        "/api/apps/install",
+        {
+          slug,
+          ...(scope ? { scope } : {}),
+          ...(options?.acceptConsent ? { accept_consent: true } : {}),
+        },
+        targetPeer,
+      );
     },
     uninstall(slug, scope) {
       return requestJson<SavedWorkspaceApp>("POST", "/api/apps/uninstall", { slug, scope }, targetPeer);

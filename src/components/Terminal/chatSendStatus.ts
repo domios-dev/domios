@@ -253,6 +253,7 @@ export function isProvenAdmissionRefusal(error: unknown): boolean {
     "user token retention capacity reached",
     "user original exceeds 4 MiB storage bound",
     "The message recipient changed while preparing the message.",
+    "Context compaction must use the runtime compact control action",
   ].some((refusal) => message.includes(refusal));
 }
 

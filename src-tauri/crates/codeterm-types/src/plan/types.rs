@@ -479,6 +479,12 @@ pub struct Task {
     pub review_round: u32,
     #[serde(default)]
     pub review_oracle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub review_oracle_locked_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub owner_amendment_at: Option<u64>,
     #[serde(default)]
     pub review_evidence: Vec<ReviewEvidence>,
     #[serde(default)]
@@ -706,6 +712,9 @@ pub struct Plan {
     #[serde(default)]
     pub regression_gate_overrides: Vec<RegressionGateOverride>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub owner_amendment_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub orphaned: Option<super::PlanOrphan>,
 }
@@ -754,6 +763,7 @@ impl Plan {
             planner_inbox: vec![],
             strides: vec![],
             regression_gate_overrides: vec![],
+            owner_amendment_at: None,
             orphaned: None,
         }
     }

@@ -195,47 +195,84 @@ pub fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), Wo
     Ok(())
 }
 
+fn read_saved_candidate(
+    dir: &Path,
+    slug: &str,
+) -> Result<Option<SavedWorkspaceApp>, WorkspaceAppError> {
+    let metadata = match fs::symlink_metadata(dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(WorkspaceAppError::Internal(format!(
+                "inspect saved app: {error}"
+            )))
+        }
+    };
+    if !metadata.file_type().is_dir() {
+        return Err(WorkspaceAppError::Internal(
+            "Saved app path is not a directory".into(),
+        ));
+    }
+    let path = dir.join(MANIFEST_FILE);
+    let metadata = fs::symlink_metadata(&path)
+        .map_err(|error| WorkspaceAppError::Internal(format!("inspect app manifest: {error}")))?;
+    if !metadata.file_type().is_file() {
+        return Err(WorkspaceAppError::Internal(
+            "App manifest is not a regular file".into(),
+        ));
+    }
+    let manifest = read_manifest(&path)?;
+    if manifest.slug != slug {
+        return Err(WorkspaceAppError::Internal(
+            "Saved app manifest identity does not match storage path".into(),
+        ));
+    }
+    Ok(Some(manifest))
+}
+
 pub fn load_saved_app_with_dir(
     data_dir: &Path,
     slug: &str,
     preferred_workspace_id: Option<&str>,
 ) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
     validate_slug(slug)?;
-    let global_dir = global_saved_app_dir(data_dir, slug)?;
-    let global_manifest = global_dir.join(MANIFEST_FILE);
-    if global_manifest.is_file() {
-        let manifest = read_manifest(&global_manifest)?;
-        if manifest.slug != slug {
+    let data_metadata = fs::symlink_metadata(data_dir)
+        .map_err(|error| WorkspaceAppError::Internal(format!("inspect app root: {error}")))?;
+    if !data_metadata.file_type().is_dir() {
+        return Err(WorkspaceAppError::Internal(
+            "App root is not a directory".into(),
+        ));
+    }
+    let global_root = global_saved_apps_root(data_dir);
+    match fs::symlink_metadata(&global_root) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
             return Err(WorkspaceAppError::Internal(
-                "Saved app manifest identity does not match storage path".into(),
-            ));
+                "Saved apps root is not a directory".into(),
+            ))
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(WorkspaceAppError::Internal(format!(
+                "inspect saved apps root: {error}"
+            )))
+        }
+    }
+    let global_dir = global_saved_app_dir(data_dir, slug)?;
+    if let Some(manifest) = read_saved_candidate(&global_dir, slug)? {
         return Ok((global_dir, manifest));
     }
 
     if let Some(ws) = preferred_workspace_id.filter(|ws| !ws.is_empty()) {
-        if let Ok(legacy_dir) = legacy_saved_app_dir(data_dir, ws, slug) {
-            let manifest_path = legacy_dir.join(MANIFEST_FILE);
-            if manifest_path.is_file() {
-                let manifest = read_manifest(&manifest_path)?;
-                if manifest.slug != slug {
-                    return Err(WorkspaceAppError::Internal(
-                        "Saved app manifest identity does not match storage path".into(),
-                    ));
-                }
-                return Ok((legacy_dir, manifest));
-            }
+        let legacy_dir = legacy_saved_app_dir(data_dir, ws, slug)?;
+        if let Some(manifest) = read_saved_candidate(&legacy_dir, slug)? {
+            return Ok((legacy_dir, manifest));
         }
     }
 
-    for (_, apps_dir) in AppsPaths::at(data_dir).existing_workspace_apps_dirs() {
+    for (_, apps_dir) in AppsPaths::at(data_dir).try_existing_workspace_apps_dirs()? {
         let legacy_dir = apps_dir.join(slug);
-        let manifest_path = legacy_dir.join(MANIFEST_FILE);
-        if !manifest_path.is_file() {
-            continue;
-        }
-        let manifest = read_manifest(&manifest_path)?;
-        if manifest.slug == slug {
+        if let Some(manifest) = read_saved_candidate(&legacy_dir, slug)? {
             return Ok((legacy_dir, manifest));
         }
     }
@@ -298,6 +335,78 @@ pub fn list_all_saved_apps(data_dir: &Path) -> Vec<SavedWorkspaceApp> {
             .then_with(|| a.slug.cmp(&b.slug))
     });
     apps
+}
+
+fn inventory_directory(path: &Path) -> Result<fs::ReadDir, String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
+    if !metadata.file_type().is_dir() {
+        return Err(format!("not a directory: {}", path.display()));
+    }
+    fs::read_dir(path).map_err(|error| format!("cannot inspect {}: {error}", path.display()))
+}
+
+fn inventory_apps_root(path: &Path, apps: &mut Vec<SavedWorkspaceApp>) -> Result<(), String> {
+    let entries = inventory_directory(path)?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("read {}: {error}", path.display()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| format!("inspect {}: {error}", entry.path().display()))?;
+        if kind.is_symlink() {
+            return Err(format!("linked app entry {}", entry.path().display()));
+        }
+        if kind.is_dir() {
+            let manifest = entry.path().join(MANIFEST_FILE);
+            let metadata = fs::symlink_metadata(&manifest)
+                .map_err(|error| format!("inspect {}: {error}", manifest.display()))?;
+            if !metadata.file_type().is_file() {
+                return Err(format!("not a regular manifest: {}", manifest.display()));
+            }
+            let app = read_manifest(&manifest)
+                .map_err(|error| format!("inspect app manifest {}: {error}", manifest.display()))?;
+            for scope in std::iter::once(&app.scope).chain(app.installed_scopes.iter()) {
+                super::scope::validate_inventory_scope(scope)?;
+            }
+            super::scope::validate_inventory_team(app.bundled_by_team.as_deref())
+                .map_err(|error| format!("{}: {error}", manifest.display()))?;
+            apps.push(app);
+        } else if !kind.is_file() {
+            return Err(format!("unsupported app entry {}", entry.path().display()));
+        }
+    }
+    Ok(())
+}
+
+/// Requires the caller to hold app-root and Team admission throughout the lifecycle decision.
+pub fn inventory_saved_apps(data_dir: &Path) -> Result<Vec<SavedWorkspaceApp>, String> {
+    let _root = inventory_directory(data_dir)?;
+    let paths = AppsPaths::at(data_dir);
+    let mut apps = Vec::new();
+    inventory_apps_root(&paths.saved_apps_dir(), &mut apps)?;
+    for workspace in inventory_directory(&paths.workspaces_root())? {
+        let workspace = workspace.map_err(|error| format!("read workspaces: {error}"))?;
+        let kind = workspace.file_type().map_err(|error| {
+            format!("inspect workspace {}: {error}", workspace.path().display())
+        })?;
+        if kind.is_symlink() {
+            return Err(format!("linked workspace {}", workspace.path().display()));
+        }
+        if kind.is_dir() {
+            let apps_dir = workspace.path().join(super::paths::SAVED_APPS_DIR_NAME);
+            match fs::symlink_metadata(&apps_dir) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("inspect {}: {error}", apps_dir.display())),
+                Ok(_) => inventory_apps_root(&apps_dir, &mut apps)?,
+            }
+        } else if !kind.is_file() {
+            return Err(format!(
+                "unsupported workspace entry {}",
+                workspace.path().display()
+            ));
+        }
+    }
+    Ok(apps)
 }
 
 #[derive(Default)]
@@ -477,9 +586,31 @@ pub fn save_dir_app_with_hooks(
     data_dir: &Path,
     source_dir: &Path,
     entry: &str,
+    manifest: SavedWorkspaceApp,
+    before_commit: impl FnOnce(),
+    on_commit_failed: impl FnOnce(),
+) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
+    save_dir_app_with_admission(
+        data_dir,
+        source_dir,
+        entry,
+        manifest,
+        before_commit,
+        on_commit_failed,
+        |commit| commit(),
+    )
+}
+
+pub(super) fn save_dir_app_with_admission(
+    data_dir: &Path,
+    source_dir: &Path,
+    entry: &str,
     mut manifest: SavedWorkspaceApp,
     before_commit: impl FnOnce(),
     on_commit_failed: impl FnOnce(),
+    admit: impl FnOnce(
+        &mut dyn FnMut() -> Result<(), WorkspaceAppError>,
+    ) -> Result<(), WorkspaceAppError>,
 ) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
     let apps_root = global_saved_apps_root(data_dir);
     let target_dir = global_saved_app_dir(data_dir, &manifest.slug)?;
@@ -506,7 +637,26 @@ pub fn save_dir_app_with_hooks(
 
     if same_dir {
         before_commit();
-        if let Err(error) = write_manifest(&target_dir, &manifest) {
+        let mut attempted = false;
+        let result = {
+            let mut commit = || {
+                if std::mem::replace(&mut attempted, true) {
+                    return Err(WorkspaceAppError::Internal(
+                        "App commit attempted twice".into(),
+                    ));
+                }
+                write_manifest(&target_dir, &manifest)
+            };
+            admit(&mut commit)
+        };
+        let result = if result.is_ok() && !attempted {
+            Err(WorkspaceAppError::Internal(
+                "App commit was not attempted".into(),
+            ))
+        } else {
+            result
+        };
+        if let Err(error) = result {
             on_commit_failed();
             return Err(error);
         }
@@ -536,29 +686,57 @@ pub fn save_dir_app_with_hooks(
     // Stop any backends holding directory/file handles inside target_dir before swapping.
     before_commit();
 
-    let backup = if target_dir.exists() {
-        let backup_path = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
-        if let Err(e) = fs::rename(&target_dir, &backup_path) {
-            let _ = fs::remove_dir_all(&staging);
-            on_commit_failed();
-            return Err(WorkspaceAppError::Internal(format!(
-                "stage previous saved app: {e}"
-            )));
-        }
-        Some(backup_path)
-    } else {
-        None
+    let mut backup = None;
+    let mut attempted = false;
+    let result = {
+        let mut commit = || {
+            if std::mem::replace(&mut attempted, true) {
+                return Err(WorkspaceAppError::Internal(
+                    "App commit attempted twice".into(),
+                ));
+            }
+            match fs::symlink_metadata(&target_dir) {
+                Ok(_) => {
+                    let backup_path = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
+                    fs::rename(&target_dir, &backup_path).map_err(|error| {
+                        WorkspaceAppError::Internal(format!("stage previous saved app: {error}"))
+                    })?;
+                    backup = Some(backup_path);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(WorkspaceAppError::Internal(format!(
+                        "inspect saved app target: {error}"
+                    )))
+                }
+            }
+            if let Err(error) = fs::rename(&staging, &target_dir) {
+                if let Some(backup_path) = backup.take() {
+                    if let Err(rollback) = fs::rename(&backup_path, &target_dir) {
+                        return Err(WorkspaceAppError::Internal(format!(
+                        "commit saved app directory: {error}; restore previous directory: {rollback}"
+                    )));
+                    }
+                }
+                return Err(WorkspaceAppError::Internal(format!(
+                    "commit saved app directory: {error}"
+                )));
+            }
+            Ok(())
+        };
+        admit(&mut commit)
     };
-
-    if let Err(error) = fs::rename(&staging, &target_dir) {
+    let result = if result.is_ok() && !attempted {
+        Err(WorkspaceAppError::Internal(
+            "App commit was not attempted".into(),
+        ))
+    } else {
+        result
+    };
+    if let Err(error) = result {
         let _ = fs::remove_dir_all(&staging);
-        if let Some(backup_path) = backup {
-            let _ = fs::rename(&backup_path, &target_dir);
-        }
         on_commit_failed();
-        return Err(WorkspaceAppError::Internal(format!(
-            "commit saved app directory: {error}"
-        )));
+        return Err(error);
     }
     if let Some(backup_path) = backup {
         let _ = fs::remove_dir_all(&backup_path);
@@ -570,10 +748,37 @@ pub fn save_url_app(
     data_dir: &Path,
     manifest: SavedWorkspaceApp,
 ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+    save_url_app_with_admission(data_dir, manifest, |commit| commit())
+}
+
+pub(super) fn save_url_app_with_admission(
+    data_dir: &Path,
+    manifest: SavedWorkspaceApp,
+    admit: impl FnOnce(
+        &mut dyn FnMut() -> Result<(), WorkspaceAppError>,
+    ) -> Result<(), WorkspaceAppError>,
+) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
     let target_dir = global_saved_app_dir(data_dir, &manifest.slug)?;
-    fs::create_dir_all(&target_dir)
-        .map_err(|e| WorkspaceAppError::Internal(format!("create saved app dir: {e}")))?;
-    write_manifest(&target_dir, &manifest)?;
+    let mut attempted = false;
+    let result = {
+        let mut commit = || {
+            if std::mem::replace(&mut attempted, true) {
+                return Err(WorkspaceAppError::Internal(
+                    "App commit attempted twice".into(),
+                ));
+            }
+            fs::create_dir_all(&target_dir)
+                .map_err(|e| WorkspaceAppError::Internal(format!("create saved app dir: {e}")))?;
+            write_manifest(&target_dir, &manifest)
+        };
+        admit(&mut commit)
+    };
+    result?;
+    if !attempted {
+        return Err(WorkspaceAppError::Internal(
+            "App commit was not attempted".into(),
+        ));
+    }
     Ok(manifest)
 }
 

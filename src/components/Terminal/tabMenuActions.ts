@@ -12,6 +12,7 @@ import {
   reconnectTabSession,
   restartTabSession,
   setTabPermissionAutoConfirm,
+  sleepTabSession,
   stopTabSession,
 } from "./tabSessionActions";
 import { closeTelegramThread, openTelegramThread } from "./telegramThreadActions";
@@ -81,6 +82,8 @@ export async function performTabMenuAction(
       return reconnectTabSession(tabId);
     case "restart":
       return restartTabSession(tabId);
+    case "sleep":
+      return sleepTabSession(tabId);
     case "stop":
       return stopTabSession(tabId);
     case "compact":

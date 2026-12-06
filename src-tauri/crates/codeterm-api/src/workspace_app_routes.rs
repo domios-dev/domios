@@ -26,6 +26,7 @@ use codeterm_service_core::{
 mod browser_runtime;
 mod domapp;
 pub(crate) mod root;
+mod source;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -109,6 +110,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/launch", post(launch_app))
         .route("/api/apps/open-link", post(open_app_link))
         .route("/api/apps/fork", post(fork_app))
+        .route("/api/apps/source", post(source::app_source))
         .route("/api/apps/export", post(domapp::export_app))
         .route(
             "/api/apps/saved/{slug}/export",
@@ -541,7 +543,14 @@ async fn install_app(
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();
-    run_blocking(move || svc.workspace_apps().install(&svc, tab_id.as_deref(), req)).await
+    run_blocking(move || {
+        let saved = svc.workspace_apps().install(&svc, tab_id.as_deref(), req)?;
+        if saved.bundled_by_plugin.is_some() {
+            codeterm_commands::commands::plugins::invalidate_plugin_snapshot();
+        }
+        Ok(saved)
+    })
+    .await
 }
 
 async fn uninstall_app(

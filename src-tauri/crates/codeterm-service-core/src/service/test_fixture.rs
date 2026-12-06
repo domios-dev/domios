@@ -670,6 +670,9 @@ impl ServiceFixture {
         extensions.insert::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(Arc::new(
             codeterm_plugin::bundled_apps::BundledAppRegistry::new(),
         ));
+        extensions.insert::<codeterm_plugin::specializations::SpecializationRegistryHandle>(
+            Arc::new(codeterm_plugin::specializations::SpecializationRegistry::new()),
+        );
         extensions.insert::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(Arc::new(
             codeterm_plugin::plugin_input::PluginInputRegistry::new(),
         ));

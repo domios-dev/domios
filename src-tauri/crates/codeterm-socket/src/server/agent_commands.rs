@@ -167,10 +167,17 @@ pub(super) fn dispatch(
         );
         codeterm_service_core::agent::model_catalog::invalidate(&id);
         if let Some(provider) = svc.agent_registry.provider_arc(&id) {
-            codeterm_service_core::async_runtime::spawn(async move {
-                let _ = codeterm_service_core::agent::model_catalog::refresh_models(provider, true)
-                    .await;
-            });
+            let overlay =
+                codeterm_service_core::service::agent_runtime::session_store::default_overlay_for_provider(
+                    svc, &id,
+                );
+            codeterm_service_core::async_runtime::spawn(
+                codeterm_plugin::provider_account::scope_store_environment(overlay, async move {
+                    let _ =
+                        codeterm_service_core::agent::model_catalog::refresh_models(provider, true)
+                            .await;
+                }),
+            );
         } else if svc.chatbackend_registry.get(&id).is_some() {
             let _ = svc.chatbackend_registry.refresh_provider(&id);
         }

@@ -271,6 +271,8 @@ fn review_evidence_and_policy_roundtrip() {
         qa_state: None,
         review_round: 1,
         review_oracle: Some("sig".into()),
+        review_oracle_locked_at: None,
+        owner_amendment_at: None,
         review_evidence: vec![ReviewEvidence {
             id: "rev_1".into(),
             from: OrchestratorRef::from_tab("qa1"),

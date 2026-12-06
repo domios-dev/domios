@@ -690,13 +690,21 @@ impl ServiceContext {
         let client: &dyn ModelProviderClient = client
             .map(|state| state.0.as_ref())
             .unwrap_or(&HttpModelProviderClient);
-        let mut result = execute_with_client(
-            &self.secrets,
+        let overlay =
+            super::agent_runtime::session_store::default_overlay_for_provider(self, owner.id());
+        let mut result = super::agent_runtime::session_store::with_provider_store_env(
+            self,
             owner.id(),
-            &*adapter,
-            request,
-            client,
-            caller.map(|caller| (self, caller, session.unwrap_or_default())),
+            || {
+                execute_with_client(
+                    &self.secrets,
+                    owner.id(),
+                    &*adapter,
+                    request,
+                    client,
+                    caller.map(|caller| (self, caller, session.unwrap_or_default())),
+                )
+            },
         )?;
         if preset_list {
             result["provider"] = json!(owner.id());
@@ -706,12 +714,18 @@ impl ServiceContext {
             crate::agent::model_binary_watch::install(owner.clone());
             // Endpoint models answer this change now; the live probe can take seconds
             // on a slow provider CLI, so it publishes in the background.
-            crate::async_runtime::block_on(crate::agent::model_catalog::refresh_endpoints(
-                owner.clone(),
-            ));
-            crate::async_runtime::spawn(async move {
-                let _ = crate::agent::model_catalog::refresh_models(owner, true).await;
-            });
+            let refresh_overlay = overlay.clone();
+            crate::async_runtime::block_on(
+                codeterm_plugin::provider_account::scope_store_environment(
+                    refresh_overlay,
+                    crate::agent::model_catalog::refresh_endpoints(owner.clone()),
+                ),
+            );
+            crate::async_runtime::spawn(
+                codeterm_plugin::provider_account::scope_store_environment(overlay, async move {
+                    let _ = crate::agent::model_catalog::refresh_models(owner, true).await;
+                }),
+            );
         }
         Ok(result)
     }
@@ -809,23 +823,56 @@ impl ServiceContext {
         else {
             return Ok(HashMap::new());
         };
-        let path = adapter.path().map_err(|_| {
-            ModelProviderError::LaunchSetup(format!(
-                "launch model-provider config path lookup for '{provider_id}' failed"
-            ))
-        })?;
-        let providers = adapter
-            .read(&read_config(&path).map_err(|_| {
-                ModelProviderError::LaunchSetup(format!(
-                    "launch model-provider config read for '{provider_id}' failed"
-                ))
-            })?)
-            .map_err(|_| {
-                ModelProviderError::LaunchSetup(format!(
-                    "launch model-provider config lookup for '{provider_id}' failed"
-                ))
-            })?;
-        launch_env(&self.secrets, provider_id, &*adapter, &providers, model)
+        let mut env = super::agent_runtime::session_store::with_provider_store_env(
+            self,
+            provider_id,
+            || {
+                let path = adapter.path().map_err(|_| {
+                    ModelProviderError::LaunchSetup(format!(
+                        "launch model-provider config path lookup for '{provider_id}' failed"
+                    ))
+                })?;
+                let providers = adapter
+                    .read(&read_config(&path).map_err(|_| {
+                        ModelProviderError::LaunchSetup(format!(
+                            "launch model-provider config read for '{provider_id}' failed"
+                        ))
+                    })?)
+                    .map_err(|_| {
+                        ModelProviderError::LaunchSetup(format!(
+                            "launch model-provider config lookup for '{provider_id}' failed"
+                        ))
+                    })?;
+                launch_env(&self.secrets, provider_id, &*adapter, &providers, model)
+            },
+        )?;
+        // When a tab runs under a custom recorded store overlay, still expose any
+        // Domios-owned endpoint secrets registered in this instance's default store.
+        if codeterm_plugin::provider_account::current_store_environment().is_some() {
+            if let Some(default_overlay) =
+                super::agent_runtime::session_store::default_overlay_for_provider(self, provider_id)
+            {
+                let extra = codeterm_plugin::provider_account::with_store_environment(
+                    Some(default_overlay),
+                    || {
+                        let Ok(path) = adapter.path() else {
+                            return Ok(HashMap::new());
+                        };
+                        let Ok(config) = read_config(&path) else {
+                            return Ok(HashMap::new());
+                        };
+                        let Ok(providers) = adapter.read(&config) else {
+                            return Ok(HashMap::new());
+                        };
+                        launch_env(&self.secrets, provider_id, &*adapter, &providers, model)
+                    },
+                )?;
+                for (key, value) in extra {
+                    env.entry(key).or_insert(value);
+                }
+            }
+        }
+        Ok(env)
     }
 }
 

@@ -5,13 +5,12 @@ import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { formatAge } from "../../lib/timeLabels";
 import { classify } from "../../types/usage";
 import type { ModelGroup } from "../../lib/types";
-import { contextMeter } from "../Terminal/composerModels";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { DropdownSelect } from "../shared/DropdownMenu";
 import { balanceFailure, balanceLabel, balanceNeedsRead, balanceReading } from "./balanceModel";
 import { ContextUsageBubble } from "./ContextUsageBubble";
-import { contextUsage, contextUsageLabel, type ContextUsage } from "./contextUsage";
-import { ContextUsageSection, RuntimeTokenSection } from "./ContextUsageDetail";
+import { contextMetricForGlyph, contextUsage, contextUsageLabel, hasReportedContext, type ContextUsage } from "./contextUsage";
+import { ContextUsageSection } from "./ContextUsageDetail";
 import {
   activeQuotaReset,
   activeQuotaGroup,
@@ -27,7 +26,7 @@ import {
   type QuotaGroup,
   type QuotaResetReading,
 } from "./quotaModel";
-import { ownRuntimeUsage, runtimeTokenLabel } from "./runtimeUsage";
+import { ownRuntimeUsage } from "./runtimeUsage";
 import { UsageGauge } from "./UsageGauge";
 import { UsageMetricGlyph } from "./UsageMetricGlyph";
 
@@ -37,15 +36,16 @@ function LimitsPill({ title, label, text, tone, context, children }: {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  const contextState = classify(context?.percent ?? null);
+  const pillContext = hasReportedContext(context) ? context : null;
+  const contextState = pillContext?.state ?? "neutral";
   const pillTone = tone === "danger" || contextState === "danger" ? "danger" : tone === "warn" || contextState === "warn" ? "warn" : tone;
   return (
     <div className="ct-usage" style={{ position: "relative", display: "inline-flex" }}>
-      <button ref={anchor} type="button" aria-label={context ? `${contextUsageLabel(context)}, ${label}` : label} aria-haspopup="dialog" aria-expanded={open}
+      <button ref={anchor} type="button" aria-label={pillContext ? `${contextUsageLabel(pillContext)}, ${label}` : label} aria-haspopup="dialog" aria-expanded={open}
         className={["ct-bar-pill ct-usage-bubble", pillTone ? `is-${pillTone}` : "", open ? "is-open" : ""].filter(Boolean).join(" ")}
         onClick={(event) => { event.stopPropagation(); setOpen((value) => !value); }}>
-        {context && <>
-          <UsageMetricGlyph metric={{ key: "context", pct: context.percent }} state={contextState} separated={false} tooltip={!open} />
+        {pillContext && <>
+          <UsageMetricGlyph metric={contextMetricForGlyph(pillContext)} state={contextState} separated={false} tooltip={!open} />
           <span className="sep" />
         </>}
         {typeof text === "function" ? text(!open) : typeof text === "string" ? <span className="pct" title={label}>{text}</span> : text}
@@ -184,15 +184,6 @@ export function UnavailableLimitsBubble({ reason, session, context }: { reason: 
     return <ContextUsageBubble title={title} usage={usage} reason={reason}
       capturedAt={runtime?.token_usage?.captured_at ?? runtime?.captured_at ?? null} />;
   }
-  if (session && runtime?.token_usage) {
-    const label = runtimeTokenLabel(runtime);
-    return (
-      <LimitsPill title={title} label={`usage ${label}`} text={label}>
-        <RuntimeTokenSection reading={runtime} />
-        <p className="ct-usage-detail">{reason}</p>
-      </LimitsPill>
-    );
-  }
   const pill = unavailablePill(reason);
   return (
     <LimitsPill title="Usage limits" label={pill.label} text={pill.text} tone="quiet">
@@ -206,7 +197,7 @@ export function QuotaBubble({ provider, accountId, trackingEnabled, session }: {
   const peerId = useUsageMachine();
   const { snapshot, error, refresh, refetch } = useUsageSnapshot({ provider, accountId, enabled: trackingEnabled });
   const lastRequested = useRef<number | null>(null);
-  const reportedContext = contextMeter(session?.context)?.used ?? null;
+  const reportedContext = contextUsage(session?.context, null)?.used ?? null;
   useEffect(() => {
     if (!trackingEnabled || peerId || !quotaReadDue(lastRequested.current, Date.now())) return;
     lastRequested.current = Date.now();

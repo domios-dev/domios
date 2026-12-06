@@ -2,6 +2,7 @@ use clap::Subcommand;
 
 pub mod channel;
 pub mod exchange;
+pub mod specialization;
 pub mod template_start;
 
 #[derive(Subcommand)]
@@ -116,6 +117,11 @@ pub enum TeamAction {
     Recall(exchange::RecallArgs),
     /// Remove a saved template from My templates
     DeleteTemplate(exchange::DeleteArgs),
+    /// Inspect or revise Team role harness specializations
+    Specialization {
+        #[command(subcommand)]
+        action: specialization::TeamSpecializationAction,
+    },
 }
 
 #[cfg(test)]

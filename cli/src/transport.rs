@@ -240,6 +240,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
         | AppAction::OpenLink { .. }
+        | AppAction::Source { .. }
         | AppAction::Fork { .. }
         | AppAction::Unfork { .. }
         | AppAction::Export { .. }
@@ -288,7 +289,8 @@ fn team_transport(action: &TeamAction) -> Transport {
         | TeamAction::Export(_)
         | TeamAction::Import(_)
         | TeamAction::Recall(_)
-        | TeamAction::DeleteTemplate(_) => socket_rpc_relayed(TEAM_LOCAL_ONLY),
+        | TeamAction::DeleteTemplate(_)
+        | TeamAction::Specialization { .. } => socket_rpc_relayed(TEAM_LOCAL_ONLY),
     }
 }
 

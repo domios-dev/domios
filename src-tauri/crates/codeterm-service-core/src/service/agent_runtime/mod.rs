@@ -51,8 +51,9 @@ pub mod projections;
 pub mod report_position;
 pub mod reset_credits;
 pub mod session_list;
+pub mod session_store;
 pub mod thread_history;
-mod transcript;
+pub(crate) mod transcript;
 mod turn_end;
 pub(crate) mod update;
 pub use projections::latest as projections_latest;
@@ -90,6 +91,9 @@ pub async fn retry(
 ) -> Result<model::RuntimeSnapshot, String> {
     if !requested_for_tab(svc, tab) {
         return Err("Tab has no agent runtime capability".into());
+    }
+    if let Some(existing) = engine::for_tab(tab) {
+        existing.recovery.reset();
     }
     let refused = svc.mux.read().get_tab(tab).is_some_and(|target| {
         target.agent_runtime_state.as_ref().is_some_and(|state| {

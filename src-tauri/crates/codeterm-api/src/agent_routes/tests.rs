@@ -5,6 +5,17 @@ use super::*;
 use axum::http::HeaderMap;
 
 #[test]
+fn general_workspace_agent_refusal_keeps_typed_422_without_unclassified_retry_hint() {
+    let code = codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED;
+    let message = format!("{code}: pass a project --workspace <id>");
+    let refusal = SpawnRejection::from(message.clone());
+    assert_eq!(refusal.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refusal.body["error"]["code"], code);
+    assert_eq!(refusal.body["error"]["message"], message);
+    assert!(refusal.body["error"].get("class").is_none());
+}
+
+#[test]
 fn neighbor_spawn_refusals_keep_their_typed_403_instead_of_spawn_failed() {
     for code in [
         "neighbor_capability_denied",

@@ -26,6 +26,7 @@ fn saved_fixture(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: false,
         audience: None,
         title: format!("Title {slug}"),
