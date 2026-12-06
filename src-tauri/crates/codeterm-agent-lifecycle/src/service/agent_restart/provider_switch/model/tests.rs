@@ -87,7 +87,15 @@ fn return_visit_requires_tab_recorded_account_profile_and_cwd() {
             ..context
         },
     ] {
-        assert!(return_visit(&archives, &different).is_err());
+        assert!(return_visit(&archives, &different).unwrap().is_none());
+        assert!(return_visit(
+            &archives,
+            &ReturnContext {
+                requested_session: Some("session-visit-1"),
+                ..different
+            }
+        )
+        .is_err());
     }
     assert!(return_visit(
         &archives,
@@ -100,9 +108,27 @@ fn return_visit_requires_tab_recorded_account_profile_and_cwd() {
     .is_none());
     let mut unknown = visit("unknown");
     unknown.visit = None;
-    assert!(return_visit(&[unknown], &context).is_err());
+    assert!(return_visit(&[unknown.clone()], &context)
+        .unwrap()
+        .is_none());
+    assert!(return_visit(
+        &[unknown],
+        &ReturnContext {
+            requested_session: Some("session-unknown"),
+            ..context
+        }
+    )
+    .is_err());
     let duplicate = vec![visit("same"), visit("same")];
-    assert!(return_visit(&duplicate, &context).is_err());
+    assert!(return_visit(&duplicate, &context).unwrap().is_none());
+    assert!(return_visit(
+        &duplicate,
+        &ReturnContext {
+            requested_session: Some("session-same"),
+            ..context
+        }
+    )
+    .is_err());
 }
 
 #[test]
