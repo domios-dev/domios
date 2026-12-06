@@ -93,7 +93,8 @@ fn selects_top_level_command_roots_and_excludes_baseline_mcp_and_console_hosts()
         ),
     ];
 
-    let selected = select_background_processes(100, &observed, &baseline, Some(&host_mcp), "/repo");
+    let selected =
+        select_background_processes(100, &observed, &baseline, &[], Some(&host_mcp), "/repo");
     assert_eq!(
         selected,
         vec![
@@ -103,6 +104,7 @@ fn selects_top_level_command_roots_and_excludes_baseline_mcp_and_console_hosts()
                 parent_pid: None,
                 command: "cargo nextest run -p codeterm-service-core".into(),
                 cwd: "/repo".into(),
+                promoted_child: None,
                 children: vec![
                     SelectedBackgroundChild {
                         pid: 202,
@@ -122,6 +124,7 @@ fn selects_top_level_command_roots_and_excludes_baseline_mcp_and_console_hosts()
                 parent_pid: None,
                 command: "python3 scripts/build.py --watch".into(),
                 cwd: "/repo".into(),
+                promoted_child: None,
                 children: Vec::new(),
             },
         ]
@@ -138,7 +141,7 @@ fn recycled_baseline_pid_with_new_birth_token_is_not_excluded() {
         &["bash", "-lc", "npm test"],
         Some("/repo"),
     )];
-    let selected = select_background_processes(100, &observed, &baseline, None, "/repo");
+    let selected = select_background_processes(100, &observed, &baseline, &[], None, "/repo");
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].pid, 200);
     assert_eq!(selected[0].born, 99);
@@ -153,7 +156,7 @@ fn bare_shell_resolves_to_active_child_and_idle_bare_shell_is_skipped() {
         proc_entry(401, 100, 20, &["bash", "-l"], Some("/repo")),
         proc_entry(402, 401, 21, &["cargo", "test", "--lib"], Some("/repo")),
     ];
-    let selected = select_background_processes(100, &observed, &[], None, "/repo");
+    let selected = select_background_processes(100, &observed, &[], &[], None, "/repo");
     assert_eq!(
         selected,
         vec![SelectedBackgroundProcess {
@@ -162,6 +165,7 @@ fn bare_shell_resolves_to_active_child_and_idle_bare_shell_is_skipped() {
             parent_pid: None,
             command: "cargo test --lib".into(),
             cwd: "/repo".into(),
+            promoted_child: Some((402, 21)),
             children: Vec::new(),
         }]
     );
@@ -196,7 +200,7 @@ fn groups_exited_pipeline_siblings_subshells_and_orphaned_sccache_into_one_comma
         // Detached compiler daemon whose short-lived client parent 950 already exited
         proc_entry(40977, 950, 52, &["sccache"], Some("/repo")),
     ];
-    let selected = select_background_processes(100, &observed, &[], None, "/repo");
+    let selected = select_background_processes(100, &observed, &[], &[], None, "/repo");
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].pid, 41208);
     assert_eq!(selected[0].parent_pid, Some(900));
@@ -229,7 +233,7 @@ fn excluded_console_host_between_parent_and_child_does_not_split_the_tree() {
         proc_entry(501, 500, 11, &["conhost.exe", "0x4"], Some("/repo")),
         proc_entry(502, 501, 12, &["cargo", "nextest", "run"], Some("/repo")),
     ];
-    let selected = select_background_processes(100, &observed, &[], None, "/repo");
+    let selected = select_background_processes(100, &observed, &[], &[], None, "/repo");
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].pid, 500);
     assert_eq!(selected[0].children.len(), 1);
@@ -242,7 +246,7 @@ fn standalone_orphaned_compiler_daemon_stays_visible_when_root_exited() {
         proc_entry(100, 1, 1, &["harness", "acp"], Some("/repo")),
         proc_entry(40977, 950, 52, &["sccache"], Some("/repo")),
     ];
-    let selected = select_background_processes(100, &observed, &[], None, "/repo");
+    let selected = select_background_processes(100, &observed, &[], &[], None, "/repo");
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].pid, 40977);
     assert_eq!(selected[0].command, "sccache");
@@ -266,4 +270,150 @@ fn exit_wait_cancel_signals_cleanly() {
     cancel.cancel();
     // Repeated cancel must stay idempotent and panic-free.
     cancel.cancel();
+}
+
+#[test]
+fn late_start_declared_infrastructure_daemon_is_excluded_while_preserving_real_child_work_and_pid_reuse(
+) {
+    let declared = vec![RuntimeInfrastructureProcess {
+        executable: "runtime-pty".into(),
+        args_prefix: vec!["daemon".into()],
+    }];
+
+    // Idle runtime with only a late-start PTY daemon (spawned after baseline capture):
+    // must be classified as infrastructure and never offered as cancellable user work.
+    let idle_observed = vec![
+        proc_entry(100, 1, 1, &["runtime", "serve"], Some("/repo")),
+        proc_entry(149, 100, 49, &["conhost.exe", "0x4"], Some("/repo")),
+        proc_entry(
+            150,
+            149,
+            50,
+            &[
+                "C:/tools/runtime-pty.exe",
+                "daemon",
+                "--runtime-dir",
+                "C:/state/runtime/pty",
+                "--name",
+                "76e2f9d5-5401-4208-954a-456f9a92425b",
+            ],
+            Some("/repo"),
+        ),
+    ];
+    let infra = classify_infrastructure_identities(100, &idle_observed, &[], &declared);
+    assert!(infra.contains(&(150, 50)));
+    assert!(
+        select_background_processes(100, &idle_observed, &[], &declared, None, "/repo").is_empty()
+    );
+
+    // Real user commands hosted under the same late-start daemon remain separate top-level entries,
+    // keep their own descendants and promoted child watch identity, and never expose the daemon.
+    let active_observed = vec![
+        proc_entry(100, 1, 1, &["runtime", "serve"], Some("/repo")),
+        proc_entry(
+            150,
+            100,
+            50,
+            &[
+                "runtime-pty",
+                "daemon",
+                "--runtime-dir",
+                "/state/pty",
+                "--name",
+                "abc",
+            ],
+            Some("/repo"),
+        ),
+        proc_entry(
+            200,
+            150,
+            60,
+            &["pwsh.exe", "-NoProfile", "-Command", "cargo test --lib"],
+            Some("/repo"),
+        ),
+        proc_entry(201, 200, 61, &["cargo.exe", "test", "--lib"], Some("/repo")),
+        proc_entry(300, 150, 70, &["bash", "-l"], Some("/repo")),
+        proc_entry(301, 300, 71, &["node", "dev-server.mjs"], Some("/repo")),
+    ];
+    let selected =
+        select_background_processes(100, &active_observed, &[], &declared, None, "/repo");
+    assert_eq!(
+        selected,
+        vec![
+            SelectedBackgroundProcess {
+                pid: 200,
+                born: 60,
+                parent_pid: None,
+                command: "cargo test --lib".into(),
+                cwd: "/repo".into(),
+                promoted_child: None,
+                children: vec![SelectedBackgroundChild {
+                    pid: 201,
+                    born: 61,
+                    command: "cargo test --lib".into(),
+                }],
+            },
+            SelectedBackgroundProcess {
+                pid: 300,
+                born: 70,
+                parent_pid: None,
+                command: "node dev-server.mjs".into(),
+                cwd: "/repo".into(),
+                promoted_child: Some((301, 71)),
+                children: Vec::new(),
+            },
+        ]
+    );
+
+    // A user command running the same executable inside a shell or detached from an exited shell
+    // is not a direct runtime infrastructure descendant and stays visible as cancellable user work.
+    let user_spawned = vec![
+        proc_entry(100, 1, 1, &["runtime", "serve"], Some("/repo")),
+        proc_entry(150, 100, 50, &["runtime-pty", "daemon"], Some("/repo")),
+        proc_entry(
+            400,
+            150,
+            80,
+            &["bash", "-lc", "runtime-pty daemon --name user-test"],
+            Some("/repo"),
+        ),
+        proc_entry(
+            401,
+            400,
+            81,
+            &["runtime-pty", "daemon", "--name", "user-test"],
+            Some("/repo"),
+        ),
+        proc_entry(
+            500,
+            999,
+            82,
+            &["runtime-pty", "daemon", "--name", "detached-user"],
+            Some("/repo"),
+        ),
+    ];
+    let user_infra = classify_infrastructure_identities(100, &user_spawned, &[], &declared);
+    assert!(user_infra.contains(&(150, 50)));
+    assert!(!user_infra.contains(&(401, 81)));
+    assert!(!user_infra.contains(&(500, 82)));
+    let user_selected =
+        select_background_processes(100, &user_spawned, &[], &declared, None, "/repo");
+    assert_eq!(user_selected.len(), 2);
+    assert_eq!(user_selected[0].pid, 400);
+    assert_eq!(user_selected[0].children.len(), 1);
+    assert_eq!(user_selected[0].children[0].pid, 401);
+    assert_eq!(user_selected[1].pid, 500);
+
+    // If PID 150 exits and is recycled with a new birth token by genuine user work,
+    // exact incarnation ownership prevents false exclusion.
+    let reused_pid = vec![
+        proc_entry(100, 1, 1, &["runtime", "serve"], Some("/repo")),
+        proc_entry(150, 100, 99, &["python3", "worker.py"], Some("/repo")),
+    ];
+    let reused_selected =
+        select_background_processes(100, &reused_pid, &[(150, 50)], &declared, None, "/repo");
+    assert_eq!(reused_selected.len(), 1);
+    assert_eq!(reused_selected[0].pid, 150);
+    assert_eq!(reused_selected[0].born, 99);
+    assert_eq!(reused_selected[0].command, "python3 worker.py");
 }

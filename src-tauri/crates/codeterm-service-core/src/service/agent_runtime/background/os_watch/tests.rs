@@ -9,13 +9,14 @@ fn selected(pid: u32, born: u128, command: &str) -> SelectedBackgroundProcess {
         parent_pid: None,
         command: command.into(),
         cwd: "/work".into(),
+        promoted_child: None,
         children: Vec::new(),
     }
 }
 
 #[test]
 fn idle_surfaces_os_and_bridge_work_active_turn_keeps_tracked_only_and_clears_on_exit() {
-    let mut tracked = HashMap::new();
+    let mut tracked = TrackedOsBackground::default();
     let mut bg_cmd = selected(5000, 100, "cargo nextest run -p codeterm-service-core");
     bg_cmd.children = vec![SelectedBackgroundChild {
         pid: 5002,
@@ -29,7 +30,7 @@ fn idle_surfaces_os_and_bridge_work_active_turn_keeps_tracked_only_and_clears_on
         reconcile_os_entries("root", true, &[bg_cmd.clone()], &[], &mut tracked);
     assert!(during_turn1.is_empty());
     assert!(kept.is_empty());
-    assert!(tracked.is_empty());
+    assert!(tracked.entries.is_empty());
 
     // Once the turn settles to idle, surviving OS subprocesses and bridge terminals surface.
     let bridge = vec![(
@@ -92,9 +93,54 @@ fn idle_surfaces_os_and_bridge_work_active_turn_keeps_tracked_only_and_clears_on
         reconcile_os_entries("root", true, &[fg_turn2], &[], &mut tracked);
     assert!(after_exit_mid_turn.is_empty());
     assert!(kept.is_empty());
-    assert!(tracked.is_empty());
+    assert!(tracked.entries.is_empty());
 
     // Settling idle with no remaining subprocesses keeps the roster empty.
     let (idle_empty, _) = reconcile_os_entries("root", false, &[], &[], &mut tracked);
     assert!(idle_empty.is_empty());
+}
+
+#[test]
+fn stop_planning_and_session_rebind_enforce_exact_incarnation_and_retire_exited_promoted_children()
+{
+    let mut tracked = TrackedOsBackground::default();
+    let mut promoted_shell = selected(5000, 100, "cargo test --lib");
+    promoted_shell.promoted_child = Some((5010, 101));
+    let sibling = selected(6000, 200, "node watch.mjs");
+
+    let (entries, kept) = reconcile_os_entries(
+        "thread-a",
+        false,
+        &[promoted_shell.clone(), sibling.clone()],
+        &[],
+        &mut tracked,
+    );
+    assert_eq!(entries.len(), 2);
+    // Both the bare shell and its promoted child must be watched so child exit wakes immediately.
+    assert!(kept.contains(&(5000, 100)));
+    assert!(kept.contains(&(5010, 101)));
+    assert!(kept.contains(&(6000, 200)));
+
+    // Stop targets only exact tracked root+promoted identities and protects sibling work.
+    let planned = plan_os_stop(&tracked, "thread-a", 5000, 100).expect("owned entry");
+    assert_eq!(planned.targets, vec![(5000, 100), (5010, 101)]);
+    assert_eq!(planned.others, vec![(6000, 200)]);
+
+    // Untracked/infrastructure PIDs, recycled birth tokens, and foreign threads are refused.
+    assert!(plan_os_stop(&tracked, "thread-a", 150, 50).is_none());
+    assert!(plan_os_stop(&tracked, "thread-a", 5000, 999).is_none());
+    assert!(plan_os_stop(&tracked, "thread-b", 5000, 100).is_none());
+
+    // Rebinding to another thread retires prior tracked rows immediately.
+    let (after_rebind, kept) = reconcile_os_entries(
+        "thread-b",
+        true,
+        &[promoted_shell, sibling],
+        &[],
+        &mut tracked,
+    );
+    assert!(after_rebind.is_empty());
+    assert!(kept.is_empty());
+    assert!(tracked.entries.is_empty());
+    assert_eq!(tracked.thread_id.as_deref(), Some("thread-b"));
 }

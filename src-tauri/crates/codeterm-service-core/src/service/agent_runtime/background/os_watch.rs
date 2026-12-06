@@ -34,14 +34,32 @@ fn host_mcp_filter(context: &RuntimeContext) -> Option<HostMcpFilter> {
     })
 }
 
+#[derive(Default)]
+pub(in crate::service::agent_runtime) struct TrackedOsBackground {
+    pub(super) thread_id: Option<String>,
+    pub(super) entries: HashMap<(u32, u128), Vec<(u32, u128)>>,
+}
+
+impl TrackedOsBackground {
+    pub(super) fn clear(&mut self) {
+        self.thread_id = None;
+        self.entries.clear();
+    }
+}
+
 pub(super) fn reconcile_os_entries(
     root_thread_id: &str,
     active_turn: bool,
     observed: &[SelectedBackgroundProcess],
     bridge_terminals: &[(String, String, String, u32)],
-    tracked: &mut HashMap<(u32, u128), Vec<(u32, u128)>>,
+    tracked: &mut TrackedOsBackground,
 ) -> (Vec<BackgroundProcessEntry>, HashSet<(u32, u128)>) {
+    if tracked.thread_id.as_deref() != Some(root_thread_id) {
+        tracked.entries.clear();
+        tracked.thread_id = Some(root_thread_id.to_owned());
+    }
     let previously_tracked: HashSet<(u32, u128)> = tracked
+        .entries
         .iter()
         .flat_map(|(root, members)| std::iter::once(*root).chain(members.iter().copied()))
         .collect();
@@ -51,6 +69,9 @@ pub(super) fn reconcile_os_entries(
     for item in observed {
         let key = (item.pid, item.born);
         let group_previously_tracked = previously_tracked.contains(&key)
+            || item
+                .promoted_child
+                .is_some_and(|child| previously_tracked.contains(&child))
             || item
                 .children
                 .iter()
@@ -62,7 +83,12 @@ pub(super) fn reconcile_os_entries(
             break;
         }
         kept_ids.insert(key);
-        let mut child_identities = Vec::with_capacity(item.children.len());
+        let mut child_identities =
+            Vec::with_capacity(item.children.len() + usize::from(item.promoted_child.is_some()));
+        if let Some(promoted) = item.promoted_child {
+            kept_ids.insert(promoted);
+            child_identities.push(promoted);
+        }
         let mut children = Vec::with_capacity(item.children.len());
         for child in &item.children {
             let child_key = (child.pid, child.born);
@@ -87,7 +113,7 @@ pub(super) fn reconcile_os_entries(
             children: (!children.is_empty()).then_some(children),
         });
     }
-    *tracked = next_tracked;
+    tracked.entries = next_tracked;
     for (id, command, cwd, pid) in bridge_terminals {
         if entries.len() >= MAX_BACKGROUND_PROCESSES {
             break;
@@ -293,6 +319,35 @@ pub(super) async fn list(
     Ok(snap)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PlannedOsStop {
+    pub(super) targets: Vec<(u32, u128)>,
+    pub(super) others: Vec<(u32, u128)>,
+}
+
+pub(super) fn plan_os_stop(
+    tracked: &TrackedOsBackground,
+    root_thread_id: &str,
+    pid: u32,
+    born: u128,
+) -> Option<PlannedOsStop> {
+    if tracked.thread_id.as_deref() != Some(root_thread_id) {
+        return None;
+    }
+    let children = tracked.entries.get(&(pid, born))?;
+    let mut targets = Vec::with_capacity(1 + children.len());
+    targets.push((pid, born));
+    targets.extend(children.iter().copied());
+    let target_set: HashSet<(u32, u128)> = targets.iter().copied().collect();
+    let others: Vec<(u32, u128)> = tracked
+        .entries
+        .iter()
+        .flat_map(|(root, members)| std::iter::once(*root).chain(members.iter().copied()))
+        .filter(|item| !target_set.contains(item))
+        .collect();
+    Some(PlannedOsStop { targets, others })
+}
+
 pub(super) async fn stop(
     svc: &ServiceContext,
     tab: &str,
@@ -317,22 +372,23 @@ pub(super) async fn stop(
                 BackgroundStopDegradation::ExitUnconfirmed
             })
     } else if let Some((pid, born)) = parse_os_process_id(process_id) {
-        let (targets, others) = {
+        let planned = {
             let tracked = process.tracked_os_background.lock();
-            let mut targets = vec![(pid, born)];
-            if let Some(children) = tracked.get(&(pid, born)) {
-                targets.extend(children.iter().copied());
-            }
-            let target_set: HashSet<(u32, u128)> = targets.iter().copied().collect();
-            let others: Vec<(u32, u128)> = tracked
-                .iter()
-                .flat_map(|(root, members)| std::iter::once(*root).chain(members.iter().copied()))
-                .filter(|item| !target_set.contains(item))
-                .collect();
-            (targets, others)
+            plan_os_stop(&tracked, &authority.root_thread_id, pid, born)
         };
-        let outcome = process.stop_os_background(targets, others).await;
-        process.tracked_os_background.lock().remove(&(pid, born));
+        let Some(planned) = planned else {
+            let _ = refresh_locked(svc, session, process, context, authority).await;
+            process.background_changed.notify_one();
+            return Err(refused("Background process is not owned by this session"));
+        };
+        let outcome = process
+            .stop_os_background(planned.targets, planned.others)
+            .await;
+        process
+            .tracked_os_background
+            .lock()
+            .entries
+            .remove(&(pid, born));
         outcome.map_err(|reason| {
             log::debug!("[background-work] tab={tab} os stop: {reason}");
             BackgroundStopDegradation::ExitUnconfirmed

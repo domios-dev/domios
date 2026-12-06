@@ -50,6 +50,7 @@ fn capability() -> AgentRuntimeCapability {
         host_approvals: false,
         service_tiers: Vec::new(),
         background_processes: false,
+        infrastructure_processes: Vec::new(),
         goals: None,
         thread_history: None,
         stored_history: false,
