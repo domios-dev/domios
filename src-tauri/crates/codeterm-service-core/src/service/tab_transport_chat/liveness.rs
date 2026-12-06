@@ -39,7 +39,7 @@ impl BoundSession {
         Ok(())
     }
 
-    pub(super) fn preflight(&self, session: &str) -> Result<(), String> {
+    pub(super) fn preflight(&self, session: &str) -> Result<bool, String> {
         self.current()?;
         let snapshot = self
             .provider
@@ -54,7 +54,7 @@ impl BoundSession {
                 .map(|message| message.id)
                 .collect();
         }
-        Ok(())
+        Ok(snapshot.done != Some(false))
     }
 
     fn arm(&self) -> Option<mpsc::Receiver<()>> {

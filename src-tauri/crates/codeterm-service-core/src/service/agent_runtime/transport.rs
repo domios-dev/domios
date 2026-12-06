@@ -286,6 +286,7 @@ pub(crate) async fn submit_loaded(
     send_id: &str,
     mut classified: crate::service::messenger::AgentInput,
 ) -> Result<(), DeliveryError> {
+    super::turn_requests::late::prepare_admission(session);
     let context = session.context.lock().clone();
     let tab = context.tab_id.as_str();
     let input =
@@ -442,9 +443,14 @@ pub(crate) async fn submit_loaded(
             send_id,
             turn_id,
         }) if thread_id == thread && send_id == pending.send_id => {
-            let asynchronous_input = joins_turn && super::turn_requests::completes_with_events(session);
-            let joined_turn = turn_id.clone().filter(|_| joins_turn && !asynchronous_input);
-            if !asynchronous_input && (turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref()) {
+            let asynchronous_input =
+                joins_turn && super::turn_requests::completes_with_events(session);
+            let joined_turn = turn_id
+                .clone()
+                .filter(|_| joins_turn && !asynchronous_input);
+            if !asynchronous_input
+                && (turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref())
+            {
                 svc.arm_runtime_turn_start(
                     session,
                     context.clone(),

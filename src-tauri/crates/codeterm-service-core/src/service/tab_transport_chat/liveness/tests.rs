@@ -355,12 +355,12 @@ fn refused_second_send_does_not_poison_active_session_or_replay() {
         )
     };
     send("first").unwrap();
-    *backend.done.lock() = Some(false);
     backend.refuse_send.store(true, Ordering::SeqCst);
     assert!(send("second")
         .unwrap_err()
         .starts_with("submit_unconfirmed:"));
     assert_eq!(backend.sends.load(Ordering::SeqCst), 2);
+    *backend.done.lock() = Some(false);
     fixture
         .service
         .chatbackend_poll("liveness-fixture", "own-session", None)
@@ -377,6 +377,80 @@ fn refused_second_send_does_not_poison_active_session_or_replay() {
         Some(codeterm_types::pty::BootStage::SpawnFailed)
     );
     assert_eq!(backend.sends.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn busy_backend_input_finishes_as_proven_before_write_refusal_without_replay_on_idle() {
+    use crate::service::chat_send_transaction::{run_chat_send, ChatSendState};
+    use crate::service::delivery_error::DeliveryError;
+    use crate::service::messenger::{AgentInput, HumanInput};
+    let (fixture, tab_id, backend) = service_fixture();
+    *backend.done.lock() = Some(false);
+    let pending = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&tab_id, "opaque", None)
+        .unwrap();
+    let original = pending.send_id.clone();
+    let status = run_chat_send(
+        &fixture.service.chat_send_ledger,
+        pending,
+        "opaque",
+        |text| {
+            fixture
+                .service
+                .chatbackend_send(
+                    "liveness-fixture",
+                    "own-session",
+                    &AgentInput::Human(HumanInput::composer(text)),
+                )
+                .map_err(|error| DeliveryError::from_opaque(&tab_id, error))
+        },
+    );
+    assert_eq!(status.send_id, original);
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert!(status
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("chat_backend_turn_active"));
+    assert!(!fixture
+        .service
+        .chat_send_ledger
+        .user_payload_may_have_been_written(&original));
+    assert_eq!(backend.sends.load(Ordering::SeqCst), 0);
+    fixture
+        .service
+        .chatbackend_poll("liveness-fixture", "own-session", None)
+        .unwrap();
+    *backend.done.lock() = Some(true);
+    fixture
+        .service
+        .chatbackend_poll("liveness-fixture", "own-session", None)
+        .unwrap();
+    assert_eq!(
+        backend.sends.load(Ordering::SeqCst),
+        0,
+        "idle cannot replay a refused or uncertain payload"
+    );
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&original)
+            .unwrap()
+            .state,
+        ChatSendState::Failed
+    );
+    fixture
+        .service
+        .chatbackend_send(
+            "liveness-fixture",
+            "own-session",
+            &AgentInput::Human(HumanInput::composer("explicit new input")),
+        )
+        .unwrap();
+    assert_eq!(backend.sends.load(Ordering::SeqCst), 1);
 }
 
 #[test]

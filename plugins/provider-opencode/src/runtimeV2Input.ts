@@ -5,28 +5,52 @@ import {omissionNotice, transmittedAttachments} from "./runtimeAttachments";
 
 interface Execution {turn:string;start:number;end?:number}
 interface Promotion {enqueued?:number;delivered?:number;sequence?:number;created?:number}
-export interface V2InputState {executions:Execution[];promotions:Record<string,Promotion>;lifecycle?:number}
+export interface V2InputState {executions:Execution[];promotions:Record<string,Promotion>;coverage:{from:number;through:number}[];terminals:number[];lifecycle?:number}
 export function inputState(previous?:V2InputState):V2InputState {
-  return {executions:(previous?.executions ?? []).map(value=>({...value})),promotions:Object.fromEntries(Object.entries(previous?.promotions ?? {}).map(([id,value])=>[id,{...value}])),...(previous?.lifecycle !== undefined ? {lifecycle:previous.lifecycle} : {})};
+  return {executions:(previous?.executions ?? []).map(value=>({...value})),promotions:Object.fromEntries(Object.entries(previous?.promotions ?? {}).map(([id,value])=>[id,{...value}])),coverage:(previous?.coverage ?? []).map(value=>({...value})),terminals:[...(previous?.terminals ?? [])],...(previous?.lifecycle !== undefined ? {lifecycle:previous.lifecycle} : {})};
+}
+export function observeDurable(state:V2InputState, sequence:number):void {
+  const ranges=[...state.coverage,{from:sequence,through:sequence}].sort((a,b)=>a.from-b.from);
+  state.coverage=[];
+  for (const range of ranges) {
+    const previous=state.coverage.at(-1);
+    if (previous && range.from <= previous.through+1) previous.through=Math.max(previous.through,range.through);
+    else state.coverage.push({...range});
+  }
+  state.coverage=state.coverage.slice(-64);
+}
+function covered(state:V2InputState, from:number, through:number):boolean {
+  // A missing durable sequence could contain a successor start arriving later.
+  return state.coverage.some(range=>range.from <= from && range.through >= through);
 }
 export function durableSequence(event:Record<string,unknown>, session:string):number|undefined {
   const durable=object(event.durable);
   return durable.aggregateID === session && durable.version === 1 && Number.isSafeInteger(durable.seq) && Number(durable.seq) > 0 ? Number(durable.seq) : undefined;
 }
+function intervals(state:V2InputState):void {
+  state.executions.sort((a,b)=>a.start-b.start);
+  for (const [index,execution] of state.executions.entries()) {
+    const next=state.executions[index+1]?.start;
+    const terminal=state.terminals.find(value=>value > execution.start);
+    const ends=[execution.end,next,terminal].filter((value):value is number=>value !== undefined);
+    if (ends.length) execution.end=Math.min(...ends);
+  }
+}
 export function executionStarted(state:V2InputState, sequence:number, turn:string):boolean {
+  if (!state.executions.some(value=>value.start === sequence)) state.executions.push({turn,start:sequence});
+  intervals(state);
+  state.executions=state.executions.slice(-32);
   if (state.lifecycle !== undefined && sequence <= state.lifecycle) return false;
   state.lifecycle=sequence;
-  const previous=state.executions[state.executions.length-1];
-  if (previous && previous.end === undefined) previous.end=sequence;
-  state.executions.push({turn,start:sequence});
-  state.executions=state.executions.slice(-32);
   return true;
 }
 export function executionEnded(state:V2InputState, sequence:number):boolean {
+  if (!state.terminals.includes(sequence)) state.terminals.push(sequence);
+  state.terminals.sort((a,b)=>a-b);
+  state.terminals=state.terminals.slice(-32);
+  intervals(state);
   if (state.lifecycle !== undefined && sequence <= state.lifecycle) return false;
   state.lifecycle=sequence;
-  const current=state.executions[state.executions.length-1];
-  if (current && current.end === undefined) current.end=sequence;
   return true;
 }
 export function inputWitness(ctx:RuntimeContext, sequence:number|undefined, sendId?:string) {
@@ -66,10 +90,21 @@ export function promotedInputs(ctx:RuntimeContext, state:V2InputState, evidenced
   const events:AgentEvent[]=[];
   for (const planned of binding(ctx).sends) {
     if (!planned.joinedTurnId || evidenced.includes(planned.sendId)) continue;
+    const claimed=ctx.claimedSends.some(claim=>claim.sendId === planned.sendId && claim.threadId === ctx.threadId);
+    const witness=ctx.streamWindow?.turnRequests?.find(value=>value.sendId === planned.sendId && (value.written || value.handedOff));
+    if (!claimed || !witness) continue;
+    const closed=state.executions.some(value=>value.turn === planned.joinedTurnId && value.end !== undefined);
+    const barrier=!closed && (ctx.activeTurnId === planned.joinedTurnId || state.executions.some(value=>value.turn === planned.joinedTurnId && value.end === undefined));
     const entry=state.promotions[planned.messageId];
-    if (!entry || entry.enqueued === undefined || entry.delivered === undefined || entry.enqueued >= entry.delivered || !inputWitness(ctx,entry.sequence,planned.sendId)) break;
+    if (!entry || entry.enqueued === undefined || entry.delivered === undefined || entry.enqueued >= entry.delivered || !inputWitness(ctx,entry.sequence,planned.sendId)) {
+      if (barrier) break;
+      continue;
+    }
     const execution=state.executions.filter(value=>value.start < entry.delivered! && (value.end === undefined || entry.delivered! < value.end)).pop();
-    if (!execution) break;
+    if (!execution || !covered(state,execution.start,entry.delivered)) {
+      if (barrier) break;
+      continue;
+    }
     const accepted=inputEvents(ctx,planned,execution.turn,nextSeq,entry.created);
     if (!accepted.length) continue;
     evidenced.push(planned.sendId);

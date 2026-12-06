@@ -12,6 +12,7 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
+pub(super) mod late;
 mod refusal;
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
@@ -64,18 +65,27 @@ pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> Run
             request.witness.wait_departed().await;
         }
     }
+    let mut witnesses: Vec<_> = pending
+        .iter()
+        .map(|request| RuntimeTurnRequestWitness {
+            send_id: request.send_id.clone(),
+            turn_id: request.turn.clone(),
+            after_sequence: request.witness.after_sequence(),
+            written: request.witness.written(),
+            handed_off: request.witness.handed_off(),
+        })
+        .collect();
+    for witness in late::window(session, &context) {
+        if !witnesses
+            .iter()
+            .any(|current| current.send_id == witness.send_id)
+        {
+            witnesses.push(witness);
+        }
+    }
     RuntimeStreamWindow {
         frame_sequences: sequences,
-        turn_requests: pending
-            .iter()
-            .map(|request| RuntimeTurnRequestWitness {
-                send_id: request.send_id.clone(),
-                turn_id: request.turn.clone(),
-                after_sequence: request.witness.after_sequence(),
-                written: request.witness.written(),
-                handed_off: request.witness.handed_off(),
-            })
-            .collect(),
+        turn_requests: witnesses,
     }
 }
 
@@ -91,6 +101,9 @@ pub(super) fn written_pending(session: &Session, context: &RuntimeContext) -> bo
 }
 
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
+    if let Some(accepted) = late::evidence(session, send, thread, turn) {
+        return accepted;
+    }
     let pending = session.turn_requests.lock().get(send).cloned();
     let Some(pending) = pending else {
         return true;
@@ -530,6 +543,16 @@ async fn await_reply(
             ));
         }
         validate(svc, session, &pending.context)?;
+        if pending.input_only
+            && (pending.witness.written() || pending.witness.handed_off())
+            && pending
+                .context
+                .thread_id
+                .as_deref()
+                .is_some_and(|thread| session.completions.lock().contains(thread, &pending.turn))
+        {
+            return Err(RuntimeFailure::WrittenAwaitingEvidence);
+        }
         if pending.witness.written() && pending.activity.get().is_none() {
             publish_written_activity(svc, session, pending).await?;
         }
@@ -730,7 +753,6 @@ async fn wait_for_completion(
     let mut changes = session.control_changes.subscribe();
     let mut ended = process.ended.clone();
     let mut cancelled = pending.cancelled.subscribe();
-    let mut unconfirmed = false;
     loop {
         validate(svc, session, &pending.context)?;
         let finished = if pending.input_only {
@@ -745,13 +767,16 @@ async fn wait_for_completion(
             pending.settled.store(true, Ordering::Release);
             return Ok(());
         }
-        if pending.input_only && !unconfirmed && pending.context.thread_id.as_deref().is_some_and(|thread| {
-            session.completions.lock().contains(thread, &pending.turn)
-        }) {
-            unconfirmed = true;
-            if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id) {
-                svc.ui.emit("chat-send-status", serde_json::to_value(status).unwrap_or_default());
-            }
+        if pending.input_only
+            && pending
+                .context
+                .thread_id
+                .as_deref()
+                .is_some_and(|thread| session.completions.lock().contains(thread, &pending.turn))
+        {
+            late::retire(svc, session, pending);
+            pending.settled.store(true, Ordering::Release);
+            return Ok(());
         }
         if *cancelled.borrow_and_update() {
             return Err(RuntimeFailure::Superseded);
@@ -827,7 +852,10 @@ async fn settle_failure(
     validate(svc, session, &pending.context)?;
     if pending.input_only {
         if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id) {
-            svc.ui.emit("chat-send-status", serde_json::to_value(status).unwrap_or_default());
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
         }
         return Ok(());
     }
@@ -899,11 +927,11 @@ async fn settle_failure(
 }
 
 pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
-    session
-        .turn_requests
-        .lock()
-        .values()
-        .any(|pending| !pending.input_only && pending.context.epoch == epoch && !pending.settled.load(Ordering::Acquire))
+    session.turn_requests.lock().values().any(|pending| {
+        !pending.input_only
+            && pending.context.epoch == epoch
+            && !pending.settled.load(Ordering::Acquire)
+    })
 }
 
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";

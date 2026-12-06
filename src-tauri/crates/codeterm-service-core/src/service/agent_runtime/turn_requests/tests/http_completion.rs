@@ -203,11 +203,22 @@ async fn joined_http_input_retains_its_witness_through_ack_or_error_and_successo
             context.claimed_sends.push(ClaimedSend {
                 send_id: "send".into(),
                 thread_id: thread.clone(),
-                input: TurnInput { text: "opaque prompt".into(), attachments: Vec::new() },
+                input: TurnInput {
+                    text: "opaque prompt".into(),
+                    attachments: Vec::new(),
+                },
             });
             (thread, context.epoch)
         };
-        subscriber::publish_events(svc, &session, epoch, vec![input_turn(&thread, "turn", RuntimeTurnState::Working)], 1).await.unwrap();
+        subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![input_turn(&thread, "turn", RuntimeTurnState::Working)],
+            1,
+        )
+        .await
+        .unwrap();
         let process = session.process.lock().clone().unwrap();
         let mut op = operation(&session.context.lock());
         if let RuntimeOperation::SubmitTurn { active_turn_id, .. } = &mut op {
@@ -216,8 +227,13 @@ async fn joined_http_input_retains_its_witness_through_ack_or_error_and_successo
         let submit = async {
             let (result, written) = engine::run_submit(svc, &session, &process, op).await;
             assert!(written);
-            assert!(matches!(&result, Ok(RuntimeResult::TurnAccepted { .. }) | Err(RuntimeFailure::WrittenAwaitingEvidence))
-                || uncertain_response && matches!(&result, Err(RuntimeFailure::Refused(_))));
+            assert!(
+                matches!(
+                    &result,
+                    Ok(RuntimeResult::TurnAccepted { .. })
+                        | Err(RuntimeFailure::WrittenAwaitingEvidence)
+                ) || uncertain_response && matches!(&result, Err(RuntimeFailure::Refused(_)))
+            );
         };
         let server = async {
             let mut changes = session.control_changes.subscribe();
@@ -230,43 +246,233 @@ async fn joined_http_input_retains_its_witness_through_ack_or_error_and_successo
             } else {
                 json!({"id":request["id"],"result":{}})
             };
-            peer.get_mut().write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            peer.get_mut()
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
             loop {
                 changes.borrow_and_update();
-                if session.turn_requests.lock().get("send").is_some_and(|pending| pending.outcome.borrow().is_some()) { break; }
+                if session
+                    .turn_requests
+                    .lock()
+                    .get("send")
+                    .is_some_and(|pending| pending.outcome.borrow().is_some())
+                {
+                    break;
+                }
                 changes.changed().await.unwrap();
             }
-            assert!(!waiting(&session, epoch), "input owns no foreground request");
-            assert_eq!(session.context.lock().active_turn_id.as_deref(), Some("turn"));
+            assert!(
+                !waiting(&session, epoch),
+                "input owns no foreground request"
+            );
+            assert_eq!(
+                session.context.lock().active_turn_id.as_deref(),
+                Some("turn")
+            );
             let pending = session.turn_requests.lock().get("send").cloned().unwrap();
             assert!(pending.input_only);
-            assert!(!pending.observed.load(Ordering::Acquire), "HTTP success is no promotion evidence");
-            assert_eq!(stream_window(&session, vec![1]).await.turn_requests.len(), 1);
+            assert!(
+                !pending.observed.load(Ordering::Acquire),
+                "HTTP success is no promotion evidence"
+            );
+            assert_eq!(
+                stream_window(&session, vec![1]).await.turn_requests.len(),
+                1
+            );
 
-            subscriber::publish_events(svc, &session, epoch, vec![input_turn(&thread, "turn", RuntimeTurnState::Idle)], 2).await.unwrap();
+            subscriber::publish_events(
+                svc,
+                &session,
+                epoch,
+                vec![input_turn(&thread, "turn", RuntimeTurnState::Idle)],
+                2,
+            )
+            .await
+            .unwrap();
             assert!(session.context.lock().active_turn_id.is_none());
             assert!(!waiting(&session, epoch));
-            assert_eq!(stream_window(&session, vec![2]).await.turn_requests.len(), 1, "terminal foreground state does not erase uncertain input");
-            assert!(!evidence(&session, "send", "foreign", "turn"));
-            assert!(!evidence(&session, "send", &thread, "unobserved-successor"));
-            subscriber::publish_events(svc, &session, epoch, vec![
-                input_turn(&thread, "successor", RuntimeTurnState::Working),
-                AgentRuntimeEvent::ChatItem {
-                    thread_id: thread.clone(),
-                    item: ChatMsg { id: "promoted-user".into(), kind: "user".into(), content: "opaque prompt".into(), ..Default::default() },
-                },
-                AgentRuntimeEvent::SendEvidence { thread_id: thread.clone(), send_id: "send".into(), turn_id: "successor".into(), item_id: Some("promoted-user".into()) },
-            ], 3).await.unwrap();
-            assert!(pending.observed.load(Ordering::Acquire));
             loop {
                 changes.borrow_and_update();
-                if !session.turn_requests.lock().contains_key("send") { break; }
+                if !session.turn_requests.lock().contains_key("send") {
+                    break;
+                }
                 changes.changed().await.unwrap();
             }
-            assert_eq!(session.context.lock().active_turn_id.as_deref(), Some("successor"));
-            assert!(stream_window(&session, vec![3]).await.turn_requests.is_empty());
-            assert_eq!(session.cache.lock().snapshot().iter().filter(|row| row.kind == "user").count(), 1);
+            assert_eq!(
+                stream_window(&session, vec![2]).await.turn_requests.len(),
+                1,
+                "terminal foreground state does not erase uncertain input"
+            );
+            assert!(!evidence(&session, "send", "foreign", "turn"));
+            assert!(!evidence(&session, "send", &thread, "unobserved-successor"));
+            subscriber::publish_events(
+                svc,
+                &session,
+                epoch,
+                vec![
+                    input_turn(&thread, "successor", RuntimeTurnState::Working),
+                    AgentRuntimeEvent::ChatItem {
+                        thread_id: thread.clone(),
+                        item: ChatMsg {
+                            id: "promoted-user".into(),
+                            kind: "user".into(),
+                            content: "opaque prompt".into(),
+                            ..Default::default()
+                        },
+                    },
+                    AgentRuntimeEvent::SendEvidence {
+                        thread_id: thread.clone(),
+                        send_id: "send".into(),
+                        turn_id: "successor".into(),
+                        item_id: Some("promoted-user".into()),
+                    },
+                ],
+                3,
+            )
+            .await
+            .unwrap();
+            assert!(
+                !session.turn_requests.lock().contains_key("send"),
+                "late proof needs no live request task"
+            );
+            assert_eq!(
+                session.context.lock().active_turn_id.as_deref(),
+                Some("successor")
+            );
+            assert!(stream_window(&session, vec![3])
+                .await
+                .turn_requests
+                .is_empty());
+            assert_eq!(
+                session
+                    .cache
+                    .lock()
+                    .snapshot()
+                    .iter()
+                    .filter(|row| row.kind == "user")
+                    .count(),
+                1
+            );
         };
-        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(submit, server); }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(submit, server);
+        })
+        .await
+        .unwrap();
     }
+}
+
+#[tokio::test]
+async fn unconfirmed_joins_retire_without_starving_a_same_session_primary() {
+    let source = ACK_SOURCE.replace("turnId:'turn'", "turnId:op.activeTurnId||op.sendId");
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(&source);
+    let svc = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    *session.adapter.lock() = Some(adapter(true, &source));
+    session.state.lock().mid_turn_input = true;
+    let process = session.process.lock().clone().unwrap();
+    let thread = session.context.lock().thread_id.clone().unwrap();
+    let epoch = session.context.lock().epoch;
+    let (finished, keep_peer) = tokio::sync::oneshot::channel();
+    let exchange = async {
+        let mut changes = session.control_changes.subscribe();
+        for index in 0..40u64 {
+            let turn = format!("original-{index}");
+            let send = format!("uncertain-{index}");
+            let input = TurnInput {
+                text: format!("opaque-{index}"),
+                attachments: Vec::new(),
+            };
+            subscriber::publish_events(
+                svc,
+                &session,
+                epoch,
+                vec![input_turn(&thread, &turn, RuntimeTurnState::Working)],
+                index * 2 + 1,
+            )
+            .await
+            .unwrap();
+            session.context.lock().claimed_sends.push(ClaimedSend {
+                send_id: send.clone(),
+                thread_id: thread.clone(),
+                input: input.clone(),
+            });
+            let op = RuntimeOperation::SubmitTurn {
+                thread_id: thread.clone(),
+                send_id: send.clone(),
+                active_turn_id: Some(turn.clone()),
+                input,
+                settings: session.context.lock().settings.clone(),
+            };
+            let (_, written) = engine::run_submit(svc, &session, &process, op).await;
+            assert!(written);
+            subscriber::publish_events(
+                svc,
+                &session,
+                epoch,
+                vec![input_turn(&thread, &turn, RuntimeTurnState::Idle)],
+                index * 2 + 2,
+            )
+            .await
+            .unwrap();
+            loop {
+                changes.borrow_and_update();
+                if session.turn_requests.lock().is_empty() {
+                    break;
+                }
+                changes.changed().await.unwrap();
+            }
+            assert!(stream_window(&session, vec![]).await.turn_requests.len() <= 8);
+            assert!(session.context.lock().claimed_sends.len() <= 8);
+            assert!(!waiting(&session, epoch));
+        }
+        let input = TurnInput {
+            text: "opaque primary".into(),
+            attachments: Vec::new(),
+        };
+        session.context.lock().claimed_sends.push(ClaimedSend {
+            send_id: "primary".into(),
+            thread_id: thread.clone(),
+            input: input.clone(),
+        });
+        let op = RuntimeOperation::SubmitTurn {
+            thread_id: thread.clone(),
+            send_id: "primary".into(),
+            active_turn_id: None,
+            input,
+            settings: session.context.lock().settings.clone(),
+        };
+        let (_, written) = engine::run_submit(svc, &session, &process, op).await;
+        assert!(
+            written,
+            "uncertain retired inputs do not exhaust shared admission"
+        );
+        subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![input_turn(&thread, "primary", RuntimeTurnState::Idle)],
+            100,
+        )
+        .await
+        .unwrap();
+        let _ = finished.send(());
+    };
+    let server = async {
+        let mut peer = BufReader::new(peer);
+        for _ in 0..41 {
+            let mut line = String::new();
+            peer.read_line(&mut line).await.unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            // Every response is lost: authoritative foreground completion retires the wait.
+            assert_eq!(request["method"], "v2.session.prompt");
+        }
+        let _ = keep_peer.await;
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(exchange, server);
+    })
+    .await
+    .unwrap();
 }

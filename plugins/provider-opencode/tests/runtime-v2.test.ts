@@ -467,7 +467,7 @@ function nativeFrame(ctx:RuntimeContext,type:string,seq:number,data:Record<strin
 function nativeSteers(tab:string) {
   const {ctx,id}=prepared(tab);
   ctx.activeTurnId=id;
-  let state=runtimeReduce(ctx,null,[nativeFrame(ctx,"session.execution.started",2)]).state;
+  let state=runtimeReduce(ctx,null,[nativeFrame(ctx,"session.execution.started",2),nativeFrame(ctx,"session.instructions.updated",3),nativeFrame(ctx,"session.instructions.updated",4)]).state;
   const steers=["first","second"].map((suffix,index)=>{
     const op:Extract<Operation,{kind:"submitTurn"}>={kind:"submitTurn",threadId:ctx.threadId!,sendId:`steer-${suffix}`,activeTurnId:id,input:{text:`opaque ${suffix}`,attachments:[]},settings:ctx.settings};
     ctx.claimedSends.push({sendId:op.sendId,threadId:op.threadId,input:op.input});
@@ -494,7 +494,7 @@ check("native steers join a running execution once at promotion, in order, witho
     if (accepted.kind !== "complete") throw new Error("complete required");
     assert.equal(accepted.events?.length,undefined);
   }
-  assert.equal(reduce(steers.map(steer=>steer.enqueued)).filter(event=>event.kind === "sendEvidence").length,0);
+  assert.equal(reduce([nativeFrame(ctx,"session.instructions.updated",7),...steers.map(steer=>steer.enqueued)]).filter(event=>event.kind === "sendEvidence").length,0);
   assert.equal(reduce([steers[1].delivered]).length,0,"a late earlier promotion retains arrival order");
   const events=reduce([steers[0].delivered]);
   assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>[event.sendId,event.turnId]),steers.map(steer=>[steer.op.sendId,id]));
@@ -510,7 +510,7 @@ check("native promotion after succession belongs to the new execution and stale 
   assert.deepEqual(reduce([started]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"working"]]);
   const delivered=steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}));
   assert.equal(reduce(delivered).filter(event=>event.kind === "sendEvidence").length,0,"promotion alone has no payload identity");
-  const events=reduce(steers.map(steer=>steer.enqueued));
+  const events=reduce([nativeFrame(ctx,"session.instructions.updated",9),...steers.map(steer=>steer.enqueued)]);
   assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
   const stale=nativeFrame(ctx,"session.execution.failed",6);
   assert.deepEqual(reduce([stale]).filter(event=>event.kind === "turnState"),[]);
@@ -520,12 +520,22 @@ check("native promotion after succession belongs to the new execution and stale 
   assert.deepEqual(reduce([nativeFrame(ctx,"session.execution.succeeded",12)]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"idle"]]);
 });
 check("native steers keep uncertain and foreign input unconfirmed and accept exact promotion without an HTTP receipt",()=>{
-  for (const mode of ["foreign","unwritten","prewrite","lost-response","rebind","ambiguous-execution","late-promotion","wrong-delivery"]) {
+  for (const mode of ["foreign","unwritten","prewrite","lost-response","rebind","ambiguous-execution","late-promotion","wrong-delivery","compacting-execution","evicted-terminal"]) {
     const {ctx,steers,reduce}=nativeSteers(`v2-native-${mode}`);
     if (mode === "unwritten") for (const witness of ctx.streamWindow!.turnRequests!) witness.written=false;
     if (mode === "prewrite") for (const witness of ctx.streamWindow!.turnRequests!) witness.afterSequence=999;
     if (mode === "lost-response") for (const witness of ctx.streamWindow!.turnRequests!) {witness.written=false;witness.handedOff=true;}
-    const frames=steers.flatMap(steer=>[steer.enqueued,steer.delivered]);
+    const frames=[nativeFrame(ctx,"session.instructions.updated",7),...steers.flatMap(steer=>[steer.enqueued,steer.delivered])];
+    if (mode === "compacting-execution") {
+      const compact=nativeFrame(ctx,"session.compaction.started",4);
+      delete (compact.params as Record<string,JsonValue>).durable;
+      reduce([compact]);
+      frames[0]=nativeFrame(ctx,"session.execution.started",7);
+    }
+    if (mode === "evicted-terminal") {
+      reduce([nativeFrame(ctx,"session.execution.succeeded",7),...Array.from({length:33},(_,index)=>nativeFrame(ctx,"session.execution.succeeded",10+index))]);
+      frames.shift();
+    }
     if (mode === "foreign") for (const frame of frames) (frame.params as {data:Record<string,JsonValue>}).data.sessionID="foreign";
     if (mode === "rebind") ctx.epoch++;
     if (mode === "wrong-delivery") for (const steer of steers) ((steer.enqueued.params as Record<string,JsonValue>).data as {item:Record<string,JsonValue>}).item.delivery="queue";
@@ -539,8 +549,31 @@ check("a successor start preceding the old terminal on the transport cannot attr
   const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
   assert.deepEqual(reduce([started]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"working"]]);
   assert.deepEqual(reduce([nativeFrame(ctx,"session.execution.succeeded",7)]).filter(event=>event.kind === "turnState"),[]);
-  const events=reduce([...steers.map(steer=>steer.enqueued),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))]);
+  const events=reduce([nativeFrame(ctx,"session.instructions.updated",9),...steers.map(steer=>steer.enqueued),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))]);
   assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
+});
+check("late lower native successor sequences cannot retrospectively change an accepted delivery",()=>{
+  const {ctx,steers,reduce}=nativeSteers("v2-native-late-start");
+  const early=[...steers.map(steer=>steer.enqueued),nativeFrame(ctx,"session.instructions.updated",7),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))];
+  assert.equal(reduce(early).filter(event=>event.kind === "sendEvidence").length,0,"missing ingress sequences retain uncertainty");
+  reduce([nativeFrame(ctx,"session.execution.succeeded",12)]);
+  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
+  const events=reduce([started,nativeFrame(ctx,"session.instructions.updated",9)]);
+  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
+  assert.deepEqual(events.filter(event=>event.kind === "turnState"),[],"late start must not reopen foreground");
+});
+check("retired uncertain claims cannot indefinitely block later exact promotions",()=>{
+  for (const retired of [false,true]) {
+    const {ctx,steers,reduce}=nativeSteers(`v2-native-retired-${retired}`);
+    const frames=[nativeFrame(ctx,"session.instructions.updated",5),steers[1].enqueued,nativeFrame(ctx,"session.instructions.updated",7),nativeFrame(ctx,"session.instructions.updated",8),steers[1].delivered];
+    assert.equal(reduce(frames).filter(event=>event.kind === "sendEvidence").length,0,"eligible earlier claim retains ordering");
+    if (retired) {
+      ctx.claimedSends=ctx.claimedSends.filter(claim=>claim.sendId !== steers[0].op.sendId);
+      ctx.streamWindow!.turnRequests=ctx.streamWindow!.turnRequests!.filter(witness=>witness.sendId !== steers[0].op.sendId);
+    }
+    const events=retired ? reduce([]) : reduce([nativeFrame(ctx,"session.execution.succeeded",10)]);
+    assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.sendId),[steers[1].op.sendId]);
+  }
 });
 check("uncertain steers do not choose the foreground identity of a later primary prompt",()=>{
   const {ctx,reduce}=nativeSteers("v2-native-next-primary");

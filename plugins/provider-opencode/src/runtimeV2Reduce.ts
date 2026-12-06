@@ -5,7 +5,7 @@ import {contentId, toolId, v2Content} from "./runtimeV2Projection";
 import {v2Prompt} from "./runtimeV2Requests";
 import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
-import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, promotedInputs, type V2InputState} from "./runtimeV2Input";
+import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, observeDurable, promotedInputs, type V2InputState} from "./runtimeV2Input";
 
 interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string}}
 interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;compacting?:boolean;compactionId?:string;parts:Record<string,Part>;inputs:V2InputState}
@@ -59,6 +59,8 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     const sequence=ctx.streamWindow?.frameSequences?.[index];
     const turn=state.turn ?? ctx.activeTurnId ?? inputWitness(ctx,sequence)?.turnId;
     const durable=durableSequence(event,ctx.threadId);
+    const deferredExecution=state.compacting && ["session.execution.started","session.execution.succeeded"].includes(type);
+    if (durable !== undefined && !deferredExecution) observeDurable(state.inputs,durable);
     if (type === "session.compaction.started") {
       state.compacting=true;
       state.compactionId=text(data.inputID) ?? id.replace(/^evt_/,"msg_");
@@ -96,7 +98,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       if (state.inputs.lifecycle !== undefined && durable === undefined) continue;
       const previous=state.inputs.executions[state.inputs.executions.length-1];
       const candidate=previous && ctx.activeTurnId && ctx.activeTurnId !== previous.turn ? ctx.activeTurnId : turn;
-      const actual=candidate && !state.completed.includes(candidate) && candidate !== previous?.turn ? candidate : `${ctx.threadId}:execution:${id}`;
+      const actual=!(durable !== undefined && state.inputs.lifecycle !== undefined && durable <= state.inputs.lifecycle) && candidate && !state.completed.includes(candidate) && candidate !== previous?.turn ? candidate : `${ctx.threadId}:execution:${id}`;
       if (durable !== undefined && !executionStarted(state.inputs,durable,actual)) continue;
       if (previous && previous.turn !== actual && !state.completed.includes(previous.turn)) state.completed.push(previous.turn);
       if (durable !== undefined || turn && !state.completed.includes(turn)) {state.turn=actual;events.push({kind:"turnState",threadId:ctx.threadId,turnId:actual,state:"working"});}
@@ -201,6 +203,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       }
     }
   }
+  events.push(...promotedInputs(ctx,state.inputs,state.evidenced,()=>++state.seq));
   state.evidenced=state.evidenced.slice(-256);state.completed=state.completed.slice(-256);
   const keys=Object.keys(state.parts);for (const key of keys.slice(0,Math.max(0,keys.length-256))) delete state.parts[key];
   // Keep identities and offsets when a running tool's arguments exhaust the state budget.

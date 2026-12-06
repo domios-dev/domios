@@ -149,6 +149,7 @@ pub struct RuntimeMaps {
     requests: HashMap<String, bool>,
     evidence: HashMap<String, (String, String, Option<String>)>,
     refused_claims: HashMap<String, RefusedClaim>,
+    pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
     routed_inputs: HashMap<String, (String, ChatMsg)>,
     digest_members: HashMap<String, Vec<String>>,
     usage: HashMap<String, TokenUsage>,
@@ -358,8 +359,14 @@ impl RuntimeMaps {
     }
 
     pub fn take_evidence(&mut self, send_id: &str) -> Option<(String, String, Option<String>)> {
+        self.late_inputs.remove(send_id);
         self.refused_claims.remove(send_id);
         self.evidence.remove(send_id)
+    }
+
+    pub(in crate::service::agent_runtime) fn forget_input_claim(&mut self, send_id: &str) {
+        self.take_evidence(send_id);
+        self.routed_inputs.remove(send_id);
     }
 }
 

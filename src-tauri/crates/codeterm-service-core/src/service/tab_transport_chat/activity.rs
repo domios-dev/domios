@@ -46,5 +46,6 @@ impl ServiceContext {
         );
         drop(mux);
         self.emit_state_changed(super::super::MuxEmitCause::RuntimeSignal);
+        self.wake_user_owner_on_state_change(&bound.tab_id);
     }
 }
