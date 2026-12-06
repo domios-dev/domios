@@ -127,7 +127,7 @@ describe("CloseConfirmDialog contract", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("caps only agent rows at 5 while showing all Jobs, Blueprints, and Lanes immediately", async () => {
+  it("caps agent rows at 5 and other rows at 3, the rest one tap away", async () => {
     const members = Array.from({ length: 7 }, (_, index) => ({
       tabId: `w-${index}`,
       title: `Agent ${index + 1}`,
@@ -157,12 +157,10 @@ describe("CloseConfirmDialog contract", () => {
     expect(group.querySelectorAll('[data-kind="Worker"]')).toHaveLength(5);
     expect(group.querySelectorAll('[data-kind="Job"]')).toHaveLength(2);
     expect(group.querySelectorAll('[data-kind="Blueprint"]')).toHaveLength(1);
-    expect(group.querySelectorAll('[data-kind="Lane"]')).toHaveLength(2);
+    expect(group.querySelectorAll('[data-kind="Lane"]')).toHaveLength(0);
     expect(group.textContent).toContain("Nightly audit");
-    expect(group.textContent).toContain("Hourly sync");
     expect(group.textContent).toContain("Release graph");
-    expect(group.textContent).toContain("lane/api");
-    expect(group.textContent).toContain("lane/ui");
+    expect(group.textContent).toContain("and 2 more");
 
     const more = [...group.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "+ 2 more",

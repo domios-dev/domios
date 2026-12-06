@@ -258,7 +258,17 @@ export function CloseConfirmDialog({
                         + {remainingAgents} more
                       </button>
                     )}
-                    {nonAgentRows.map((row) => <CloseConfirmRowView key={row.id} row={row} />)}
+                    {/* Other rows (jobs, lanes…) show the first three; the rest stay one tap away. */}
+                    {(expanded ? nonAgentRows : nonAgentRows.slice(0, 3)).map((row) => <CloseConfirmRowView key={row.id} row={row} />)}
+                    {!expanded && nonAgentRows.length > 3 && (
+                      <button
+                        type="button"
+                        onClick={() => expandGroup(group.id)}
+                        className="flex h-7 w-full items-center rounded px-1 text-left text-[13px] text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
+                      >
+                        and {nonAgentRows.length - 3} more
+                      </button>
+                    )}
                   </div>
                   {group.caption && (
                     <p className="mt-1 text-[12px] leading-[1.4] text-[var(--ct-muted-fg)]">{group.caption}</p>
