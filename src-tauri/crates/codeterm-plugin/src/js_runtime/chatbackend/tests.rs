@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn completed_usage_is_optional_exact_session_scoped_and_fallible() {
+    let absent = JsChatBackend::new(vm_with("module.exports.default = {};"), "opaque");
+    assert!(!absent.supports_completed_usage());
+    let backend = JsChatBackend::new(
+        vm_with(
+            r#"module.exports.default = {
+        completedUsage(session) {
+            if (session !== 'owned') throw new Error('unknown session');
+            return [{response_id:'reply', timestamp:123, model:'actual', tokens:{input:12,uncached_input:8,output:4}}];
+        }
+    };"#,
+        ),
+        "opaque",
+    );
+    assert!(backend.supports_completed_usage());
+    let rows = backend.completed_usage("owned").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tokens.input, 12);
+    assert_eq!(rows[0].model.as_deref(), Some("actual"));
+    assert!(backend.completed_usage("foreign").is_err());
+    let malformed = JsChatBackend::new(
+        vm_with(
+            r#"module.exports.default = {
+        completedUsage() { return [{response_id:'reply',timestamp:123,tokens:{input:12,output:4}}]; }
+    };"#,
+        ),
+        "opaque",
+    );
+    assert!(malformed.completed_usage("owned").is_err());
+}
+
+#[test]
 fn open_and_send_children_receive_host_tab_credential_and_nonce() {
     use crate::host_traits::PluginHostCtx;
     use crate::js_runtime::host_compute::tests::AnalyticsHost;

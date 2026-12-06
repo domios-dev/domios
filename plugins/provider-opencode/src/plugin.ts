@@ -1,4 +1,5 @@
 import { parseUsageRecord } from "./usageRecord";
+import { runtimeUsageAccounting } from "./runtimeState";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
 import { defineProviderIo, type IoExports } from "@codeterm/plugin-sdk";
 import { ioSqlite, ioResolve, type HostIoSteps } from "@codeterm/plugin-sdk";
@@ -81,6 +82,7 @@ function withPadPermissionConfig(command: string, instructions?: string[], clean
 const plugin = {
   runtimePlan, runtimeResponse, runtimeReduce,
   usageAccounting: () => "transcript" as const,
+  runtimeUsageAccounting,
   parseUsageRecord,
   usageSqlQuery: (scoped: boolean) => `SELECT rowid, id, data FROM message WHERE rowid > ?1 AND rowid <= ?2 ${scoped ? "AND session_id = ?3 " : ""}ORDER BY rowid ASC`,
   ...runPromptSteps(() => host.agentRun),
@@ -462,6 +464,8 @@ const plugin = {
   *usageSources(_cwd: string, sessionId: string): HostIoSteps<{ path: string; sessionId?: string }[]> {
     const db = opencodeDbPath();
     if (!db || !sessionId || !(yield* host.io.fs.fileExists(db))) return [];
+    const sessions = yield* host.io.fs.sqliteQueryNullable<{ id: string }>(db, "SELECT id FROM session WHERE id = ?1 LIMIT 1", [sessionId]);
+    if (!Array.isArray(sessions) || !sessions.some(session => session.id === sessionId)) return [];
     return [{ path: db, sessionId }];
   },
 

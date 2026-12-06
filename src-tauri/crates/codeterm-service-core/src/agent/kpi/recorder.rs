@@ -14,7 +14,10 @@ type RebuildReply = SyncSender<Result<UsageRebuildOutcome, String>>;
 
 enum KpiCommand {
     Event(KpiEventInput),
-    RuntimeUsage(KpiEventInput),
+    RuntimeUsage {
+        event: KpiEventInput,
+        session_id: String,
+    },
     Ingest {
         source: UsageSource,
         attribution: Box<KpiAttribution>,
@@ -98,8 +101,22 @@ impl KpiRecorder {
                     for cmd in std::iter::once(first).chain(rx.try_iter()) {
                         match cmd {
                             KpiCommand::Event(event) => pending.push(event),
-                            KpiCommand::RuntimeUsage(event) => {
+                            KpiCommand::RuntimeUsage { event, session_id } => {
                                 flush(&ledger, &mut pending, &mut committed);
+                                match ledger.claim_usage_session_source(
+                                    &event.provider,
+                                    &session_id,
+                                    codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn,
+                                ) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(error) => {
+                                        log::warn!(
+                                            "[kpi] runtime source ownership failed: {error}"
+                                        );
+                                        continue;
+                                    }
+                                }
                                 match ledger.record_runtime_usage(&event) {
                                     Ok(()) => committed.record(&[event]),
                                     Err(error) => {
@@ -186,9 +203,12 @@ impl KpiRecorder {
         }
     }
 
-    pub fn record_runtime_usage(&self, event: KpiEventInput) {
+    pub fn record_session_runtime_usage(&self, event: KpiEventInput, session_id: &str) {
         if let Some(inner) = &self.inner {
-            let _ = inner.tx.send(KpiCommand::RuntimeUsage(event));
+            let _ = inner.tx.send(KpiCommand::RuntimeUsage {
+                event,
+                session_id: session_id.into(),
+            });
         }
     }
 
@@ -308,6 +328,20 @@ fn ingest_into_ledger(
     if let Err(error) = ledger.remember_usage_provider(&source.key(), &attribution.provider) {
         log::warn!("[kpi] source ownership failed: {error}");
         return;
+    }
+    if let Some(session_id) = &source.session_id {
+        match ledger.claim_usage_session_source(
+            &attribution.provider,
+            session_id,
+            codeterm_plugin::token_usage::UsageAccounting::Transcript,
+        ) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                log::warn!("[kpi] transcript source ownership failed: {error}");
+                return;
+            }
+        }
     }
     seed_cursor_from_ledger(ledger, ingestor, source);
     let cursor_before = ingestor.cursor(source);

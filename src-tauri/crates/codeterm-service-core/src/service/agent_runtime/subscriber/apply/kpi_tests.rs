@@ -104,8 +104,14 @@ fn runtime_completion_ingests_provider_transcript_once_without_a_pty() {
 
 #[test]
 fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
-    for (mode, expected) in [("runtime_turn", 1), ("transcript", 0), ("unreported", 0)] {
-        let source = format!("module.exports = {{ usageAccounting() {{ return '{mode}'; }} }};");
+    for (mode, bound_mode, expected) in [
+        ("runtime_turn", "runtime_turn", 1),
+        ("transcript", "transcript", 0),
+        ("unreported", "unreported", 0),
+        ("transcript", "runtime_turn", 1),
+        ("transcript", "unreported", 0),
+    ] {
+        let source = format!("module.exports = {{ usageAccounting() {{ return '{mode}'; }}, runtimeUsageAccounting() {{ return '{bound_mode}'; }} }};");
         let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
         let directory = tempfile::tempdir().unwrap();
         let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
