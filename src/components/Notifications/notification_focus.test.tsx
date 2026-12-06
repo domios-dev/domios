@@ -125,11 +125,11 @@ async function widthFollowsDefaultOpenState() {
   const control = disclosure(panel, current.title);
 
   const onArrival = panel.dataset.expanded;
-  assert(onArrival === "true" && width(panel) === "560px", "an open newest card widens the panel on arrival");
+  assert(onArrival === "true" && width(panel) === "600px", "an open newest card widens the panel on arrival");
   await act(async () => control.click());
   // Read again rather than re-testing the narrowed value the assert above left behind.
   const afterClosing = panel.dataset.expanded;
-  assert(afterClosing === "false" && width(panel) === "360px", "closing the only open card restores the compact panel");
+  assert(afterClosing === "false" && width(panel) === "420px", "closing the only open card restores the compact panel");
 }
 
 async function goneTabNeverSubstitutesAnotherIdentity() {
