@@ -779,7 +779,10 @@ check("native v2 compaction validates its receipt and projects only own-session 
   assert.equal(completed.events.filter(event=>event.kind === "chatItem").length,1);
   assert.deepEqual(runtimeReduce(ctx,null,[frame("session.compaction.ended","foreign-end","foreign")]).events,[]);
   const failed=runtimeReduce(ctx,started.state,[frame("session.compaction.failed","failed")]);
-  assert.deepEqual(failed.events,[{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"}]);
+  assert.deepEqual(failed.events,[
+    {kind:"chatItem",threadId:ctx.threadId,item:{id:"compact-history",seq:1,type:"system",content:"Context compaction failed",systemSubtype:"api_error",timestamp:new Date(1).toISOString()}},
+    {kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"},
+  ]);
   const history=v2History([{id:"compact-history",type:"compaction",status:"completed",time:{created:1},summary:"opaque native summary"}]);
   assert.equal(history[0].timelineMarker?.kind,"context_compaction");
   assert.equal(history[0].content,"");
@@ -795,6 +798,67 @@ check("native v2 compaction validates its receipt and projects only own-session 
   else assert.fail("Automatic native compaction marker missing");
   assert.equal(v2History([{id:"running",type:"compaction",status:"running"}]).length,0);
   assert.equal(v2History([{id:"failed",type:"compaction",status:"failed"}])[0].systemSubtype,"api_error");
+  assert.equal(v2History([{id:"failed-msg",type:"compaction",status:"failed",error:{type:"compaction.unavailable",message:"Nothing to compact yet"}}])[0].content,"Nothing to compact yet");
+});
+check("opencode v2.3.0 live compaction SSE sequence preserves compacting, context drop, and truthful failure across execution.succeeded",()=>{
+  const ctx={...copy(fixture.context),tabId:"v2-compact-230",settings:{model:"local/qwen"}};
+  const initOp:Operation={kind:"initialize"};
+  let initPlan=runtimePlan(ctx,initOp);
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.health));
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.providers));
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.integrations));
+  assert.equal(response(ctx,initOp,initPlan,{data:[
+    {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:160_000,output:16_384}},
+  ]}).kind,"complete");
+  const op:Operation={kind:"control",threadId:ctx.threadId,action:"compact",value:null};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.compact",params:{path:{sessionID:ctx.threadId},body:{}}});
+  const receipt=response(ctx,op,plan,{data:{id:"msg_compact_1",sessionID:ctx.threadId,time:{created:100},type:"compaction",payload:{},delivery:"steer"}});
+  assert.equal(receipt.kind,"complete");
+
+  const durableFrame=(type:string,id:string,seq:number,data:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"http/event",
+    params:{id,created:100+seq,type,data:{sessionID:ctx.threadId!,...data},durable:{aggregateID:ctx.threadId!,seq,version:1}},
+  });
+
+  // Live v2.3.0 sequence on manual compaction success:
+  // inbox.enqueued -> execution.started -> inbox.delivered -> compaction.started -> compaction.ended -> execution.succeeded
+  const okStep=runtimeReduce(ctx,null,[
+    durableFrame("session.inbox.enqueued","evt_1",1,{inboxID:"msg_compact_1",item:{type:"compaction",payload:{},delivery:"steer"}}),
+    durableFrame("session.execution.started","evt_2",2,{}),
+    durableFrame("session.inbox.delivered","evt_3",3,{inboxID:"msg_compact_1"}),
+    durableFrame("session.compaction.started","evt_4",4,{reason:"manual",inputID:"msg_compact_1"}),
+    durableFrame("session.compaction.ended","evt_5",5,{reason:"manual",model:{providerID:"local",id:"qwen"},text:"summary",tokens:{input:15_000,output:420,reasoning:0,cache:{read:0,write:0}}}),
+    durableFrame("session.execution.succeeded","evt_6",6,{}),
+  ]);
+  assert.ok(okStep.events.some(e=>e.kind === "turnState" && e.state === "working" && e.detail === "compacting"));
+  assert.deepEqual(okStep.events.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:420,window_tokens:160_000,compaction_threshold_tokens:143_616,
+  });
+  const marker=okStep.events.find(e=>e.kind === "chatItem" && e.item.timelineMarker?.kind === "context_compaction");
+  assert.ok(marker?.kind === "chatItem" && marker.item.id === "msg_compact_1");
+  const idleEvents=okStep.events.filter(e=>e.kind === "turnState" && e.state === "idle");
+  assert.equal(idleEvents.length,1,"trailing execution.succeeded must not emit a duplicate idle transition");
+
+  // Live v2.3.0 sequence on manual compaction failure (e.g. empty session):
+  const failStep=runtimeReduce(ctx,okStep.state,[
+    durableFrame("session.inbox.enqueued","evt_7",7,{inboxID:"msg_compact_2",item:{type:"compaction",payload:{},delivery:"steer"}}),
+    durableFrame("session.execution.started","evt_8",8,{}),
+    durableFrame("session.inbox.delivered","evt_9",9,{inboxID:"msg_compact_2"}),
+    durableFrame("session.compaction.started","evt_10",10,{reason:"manual",inputID:"msg_compact_2"}),
+    durableFrame("session.compaction.failed","evt_11",11,{reason:"manual",inputID:"msg_compact_2",error:{type:"compaction.unavailable",message:"Nothing to compact yet"}}),
+    durableFrame("session.execution.succeeded","evt_12",12,{}),
+  ]);
+  const errRow=failStep.events.find(e=>e.kind === "chatItem");
+  assert.ok(errRow?.kind === "chatItem");
+  if(errRow?.kind === "chatItem") {
+    assert.equal(errRow.item.id,"msg_compact_2");
+    assert.equal(errRow.item.systemSubtype,"api_error");
+    assert.equal(errRow.item.content,"Nothing to compact yet");
+  }
+  const failIdles=failStep.events.filter(e=>e.kind === "turnState" && e.state === "idle");
+  assert.deepEqual(failIdles,[{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"}],
+    "trailing execution.succeeded must not overwrite failed compaction state with plain idle");
 });
 check("accounting follows the authenticated exact session protocol",()=>{
   const ctx=loaded("v2-accounting");

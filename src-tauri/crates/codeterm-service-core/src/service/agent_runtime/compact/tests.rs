@@ -144,3 +144,64 @@ async fn unsupported_runtime_never_falls_back_to_a_user_turn() {
     let mut extra = String::new();
     assert!(peer.read_line(&mut extra).now_or_never().is_none());
 }
+
+#[tokio::test]
+async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal_submit() {
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact":true})).unwrap());
+    assert_eq!(
+        declared_command(&fixture.service, &tab).as_deref(),
+        Some("/compact")
+    );
+    assert!(matches_command(&fixture.service, &tab, " /COMPACT "));
+    assert!(!matches_command(
+        &fixture.service,
+        &tab,
+        "explain /compact"
+    ));
+
+    let thread_id = session.context.lock().thread_id.clone().unwrap();
+    let mut peer = BufReader::new(peer);
+    let receive = async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let call: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(call["method"], "fixture/control");
+        assert_eq!(call["params"]["kind"], "control");
+        assert_eq!(call["params"]["action"], "compact");
+        assert_eq!(call["params"]["threadId"], thread_id);
+        let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(operate_current_runtime(&fixture.service, &tab), receive);
+    assert_eq!(result.unwrap()["status"], "requested");
+
+    let process = session.process.lock().clone().unwrap();
+    let refusal = crate::service::agent_runtime::transport::submit_loaded(
+        &fixture.service,
+        &session,
+        &process,
+        "compact-guard-send",
+        crate::service::messenger::AgentInput::Human(
+            crate::service::messenger::HumanInput::composer("/compact"),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(!refusal.bytes_written());
+    assert!(crate::service::agent_runtime::transport::rejected_before_write(&refusal));
+
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compactCommand":"compress"})).unwrap());
+    assert_eq!(
+        declared_command(&fixture.service, &tab).as_deref(),
+        Some("/compress")
+    );
+    assert!(matches_command(&fixture.service, &tab, "/compress"));
+    assert!(!matches_command(&fixture.service, &tab, "/compact"));
+
+    let mut extra = String::new();
+    assert!(peer.read_line(&mut extra).now_or_never().is_none());
+}

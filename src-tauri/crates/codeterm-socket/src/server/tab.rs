@@ -404,6 +404,42 @@ pub(super) fn dispatch(
                 ));
             }
             let writes_pty = svc.as_ref().tab_chat_backing(&resolved_target).is_none();
+            if enter
+                && local
+                && system_context.is_none()
+                && attachments.is_empty()
+                && codeterm_service_core::service::agent_runtime::compact::matches_command(
+                    svc.as_ref(),
+                    &resolved_target,
+                    &raw_text,
+                )
+            {
+                let result = codeterm_service_core::async_runtime::block_on(
+                    codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
+                        svc.as_ref(),
+                        &resolved_target,
+                    ),
+                );
+                return Ok(match result {
+                    Ok(value) => serde_json::json!({
+                        "ok": true,
+                        "delivery": "sent",
+                        "action": "compact",
+                        "status": value.get("status").cloned().unwrap_or_else(|| serde_json::json!("requested")),
+                        "bytes_written": false,
+                    }),
+                    Err(detail) => local_send_response(
+                        Err(
+                            codeterm_service_core::service::delivery_error::DeliveryError::TabBusyRefused {
+                                tab: resolved_target,
+                                detail,
+                            },
+                        ),
+                        false,
+                        None,
+                    ),
+                });
+            }
             let target_has_agent = mux
                 .read()
                 .get_tab(&resolved_target)

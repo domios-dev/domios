@@ -22,6 +22,98 @@ pub enum Action {
     Compact,
 }
 
+fn normalize_slash_command(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    })
+}
+
+/// Declared slash command that triggers native compaction for a runtime tab, if any.
+/// PTY tabs keep sending their compact command as PTY input.
+pub fn declared_command(svc: &ServiceContext, tab: &str) -> Option<String> {
+    if !super::requested_for_tab(svc, tab) {
+        return None;
+    }
+    let provider = svc
+        .mux
+        .read()
+        .get_tab(tab)
+        .and_then(|target| target.agent_type.clone());
+    if let Some(command) = provider
+        .as_deref()
+        .and_then(|id| {
+            svc.agent_registry
+                .with_provider(id, |p| p.compact_command().map(str::to_owned))
+        })
+        .flatten()
+        .and_then(|raw| normalize_slash_command(&raw))
+    {
+        return Some(command);
+    }
+    let session = engine::for_tab(tab)?;
+    let caps = session.state.lock().session_capabilities.clone()?;
+    if let Some(command) = caps
+        .compact_command
+        .as_deref()
+        .and_then(normalize_slash_command)
+    {
+        return Some(command);
+    }
+    caps.compact.then(|| "/compact".into())
+}
+
+/// True when `text` is the exact standalone compact command for a native runtime tab.
+pub fn matches_command(svc: &ServiceContext, tab: &str, text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && declared_command(svc, tab)
+            .is_some_and(|command| trimmed.eq_ignore_ascii_case(&command))
+}
+
+/// Execute native runtime compaction against the tab's currently authenticated session binding.
+pub async fn operate_current_runtime(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
+    svc.require_managed_send_allowed(tab, None)?;
+    let (thread_id, binding_nonce) = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
+        if matches!(target.backing, TabBacking::Pty) || !target.launch_session_authenticated() {
+            return Err("Runtime session is not ready for compaction".into());
+        }
+        let thread_id = target
+            .agent_session_id
+            .clone()
+            .filter(|id| !id.is_empty())
+            .ok_or("Runtime session is not ready for compaction")?;
+        let binding_nonce = target
+            .session_binding_nonce
+            .clone()
+            .filter(|nonce| !nonce.is_empty())
+            .ok_or("Runtime session is not ready for compaction")?;
+        (thread_id, binding_nonce)
+    };
+    let epoch = engine::for_tab(tab)
+        .map(|session| session.context.lock().epoch)
+        .ok_or("Runtime unavailable")?;
+    operate(
+        svc,
+        tab,
+        Request {
+            action: Action::Compact,
+            thread_id,
+            binding_nonce,
+            epoch: Some(epoch),
+            operation_id: uuid::Uuid::new_v4().to_string(),
+        },
+    )
+    .await
+}
+
 pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
     svc.require_managed_send_allowed(tab, None)?;
     uuid::Uuid::parse_str(&request.operation_id)

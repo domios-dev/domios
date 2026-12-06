@@ -44,6 +44,8 @@ import { createPortal } from "react-dom";
 import { ComposerContextHeader } from "./ComposerContextHeader";
 import { DelayedMessageModal, type DelayedModalTarget } from "./DelayedMessageModal";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
+import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
+import { compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import {
@@ -367,6 +369,7 @@ function ChatComposerImpl({
     [showComposerError],
   );
   const provider = useAgentDescriptor(tabProvider);
+  const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
     keepTextInline: Boolean(tabProvider && !provider?.attachments?.filePaths), focusAttachments: !transcriptOwner });
@@ -412,9 +415,13 @@ function ChatComposerImpl({
     promptSuggestion.consumeOnInput();
     return capsules.insert(await classifyAttachmentPaths(paths));
   };
-  const commands = useMuxSelector(useLatestCallback(state => state.tabs[tabId]?.agent_runtime_state?.controls?.commands !== undefined
-    ? (state.tabs[tabId]?.agent_runtime_state?.controls?.commands ?? []).map(command => ({name:`/${command.name}`,description:command.description,argumentHint:command.argumentHint}))
-    : cachedSlashCommands(state.tabs[tabId]?.provider_signals?.capabilities ?? (state.tabs[tabId]?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined)), [tabId]), slashCommandsEqual);
+  const commands = useMuxSelector(useLatestCallback(state => {
+    const tab = state.tabs[tabId];
+    const base = tab?.agent_runtime_state?.controls?.commands !== undefined
+      ? (tab.agent_runtime_state.controls.commands ?? []).map(command => ({name:`/${command.name}`,description:command.description,argumentHint:command.argumentHint}))
+      : cachedSlashCommands(tab?.provider_signals?.capabilities ?? (tab?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined));
+    return runtimeSlashCommands(tab, provider, base);
+  }, [tabId, provider]), slashCommandsEqual);
   const firstLine = input.split("\n")[0] || "";
   const suggestions = useMemo(
     () => filterSlashCommands(firstLine, commands),
@@ -615,6 +622,27 @@ function ChatComposerImpl({
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted);
     if (tabProvider && attachmentError) { flagComposerError(attachmentError); return; }
+    const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
+      text,
+      hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
+      hasReply: quoted !== null,
+    });
+    if (compactAction.kind === "refused") { flagComposerError(compactAction.reason); return; }
+    if (compactAction.kind === "compact") {
+      const portable = capsules.toPortable(text);
+      setExpandedEditor(false);
+      setInput("");
+      if (textareaRef.current) textareaRef.current.value = "";
+      clearAttachments();
+      capsules.detach();
+      reply.clearIfSent(quoted);
+      setComposerInvalid(false);
+      recall.remember(portable);
+      try { await compactRuntime(tabId, compactAction.target); }
+      catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); }
+      finally { refocusComposer(); }
+      return;
+    }
     const registry = capsules.registryRef.current;
     const dupKey = JSON.stringify([text, allAttachments, recordedVoiceAttachments,
       capsulesInDraft(text, registry).map(({ kind, path, uploadId }) => [kind, path, uploadId]), quoted]);

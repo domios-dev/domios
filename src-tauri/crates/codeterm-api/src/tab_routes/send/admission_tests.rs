@@ -230,3 +230,99 @@ fn ordinary_client_tokens_remain_available_to_user_sends() {
         assert!(validate_user_client_token("tab", token).is_ok());
     }
 }
+
+#[tokio::test]
+async fn send_text_routes_compact_command_to_runtime_control_and_never_falls_back_to_prompt() {
+    use codeterm_service_core::service::agent_runtime::engine::{self, sync_fixture};
+    use futures_util::FutureExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    const CONTROL: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
+  },
+  runtimeResponse() { return {kind:'complete',result:{kind:'done'},events:[]}; },
+  runtimeReduce() { return {state:null,events:[]}; }
+};
+"#;
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(serde_json::json!({"compact":true})).unwrap());
+    let state = crate::transport_tabs::fixture::app_state(&fixture);
+    let mut peer = BufReader::new(peer);
+
+    // Direct chat-send with literal "/compact" refuses before write without touching the runtime.
+    let chat_body: SendTextBody =
+        serde_json::from_value(serde_json::json!({"text": "/compact"})).unwrap();
+    let chat_rejection = chat_send_text(
+        AxumState(state.clone()),
+        HeaderMap::new(),
+        None,
+        Path(tab.clone()),
+        Json(chat_body),
+    )
+    .await
+    .err()
+    .expect("chat-send must refuse literal /compact on a compact-capable runtime");
+    assert_eq!(chat_rejection.status, StatusCode::CONFLICT);
+    assert_eq!(chat_rejection.body["error"]["code"], "tab_busy_refused");
+    assert_eq!(chat_rejection.body["error"]["bytes_written"], false);
+    let mut unexpected = String::new();
+    assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
+
+    // Public send (/api/tabs/{id}/send, used by `domios send "/compact"`) routes to runtime compact control.
+    let send_body: SendTextBody =
+        serde_json::from_value(serde_json::json!({"text": "/compact"})).unwrap();
+    let receive = async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let call: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(call["method"], "fixture/control");
+        assert_eq!(call["params"]["kind"], "control");
+        assert_eq!(call["params"]["action"], "compact");
+        let response =
+            serde_json::json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+    };
+    let (sent, ()) = tokio::join!(
+        send_text(
+            AxumState(state.clone()),
+            HeaderMap::new(),
+            Path(tab.clone()),
+            Json(send_body),
+        ),
+        receive
+    );
+    let body = sent
+        .unwrap_or_else(|rejection| panic!("Expected compact control success: {}", rejection.body))
+        .0;
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["delivery"], "sent");
+    assert_eq!(body["action"], "compact");
+    assert_eq!(body["status"], "requested");
+
+    // When compaction is not advertised/supported, refusal surfaces truthfully and never sends a user prompt.
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(serde_json::json!({"compactCommand":"compact"})).unwrap());
+    let unsupported_body: SendTextBody =
+        serde_json::from_value(serde_json::json!({"text": "/compact"})).unwrap();
+    let refusal = send_text(
+        AxumState(state),
+        HeaderMap::new(),
+        Path(tab),
+        Json(unsupported_body),
+    )
+    .await
+    .err()
+    .expect("unsupported runtime compact must refuse truthfully");
+    assert_eq!(refusal.status, StatusCode::CONFLICT);
+    assert_eq!(refusal.body["error"]["code"], "tab_busy_refused");
+    assert_eq!(refusal.body["error"]["bytes_written"], false);
+    assert!(refusal.body["error"]["message"]
+        .as_str()
+        .is_some_and(|msg| msg.contains("unsupported")));
+    let mut extra = String::new();
+    assert!(peer.read_line(&mut extra).now_or_never().is_none());
+}
