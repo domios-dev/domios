@@ -1,5 +1,5 @@
 use super::*;
-use crate::plan::{PlanningAuthor, PlanningState};
+use crate::plan::{MilestoneKind, PlanningAuthor, PlanningState};
 use crate::service_plan::batch::{BatchOp, BatchRequest};
 use crate::service_plan::interruption::TaskMutationAuthority;
 use crate::service_plan::mutations::task_ops::AcceptanceCriteriaUpdate;
@@ -214,6 +214,18 @@ fn owner_task_quality_amendment_admits_report_while_milestone_edit_and_pause_can
         .unwrap();
 
     // Forgery attempt 1: rewriting the owner's review milestone kind to "decision".
+    // Declare the "decision" kind on the plan (as created plans do) so update_milestone succeeds.
+    fx.store
+        .set_kinds(
+            &fx.plan_id,
+            vec![MilestoneKind {
+                key: DECISION_STRIDE_KIND.into(),
+                label: DECISION_STRIDE_KIND.into(),
+                color: None,
+            }],
+            9,
+        )
+        .unwrap();
     let review_ms_id = fx
         .store
         .inspect_task_for_test(&fx.task_id)
