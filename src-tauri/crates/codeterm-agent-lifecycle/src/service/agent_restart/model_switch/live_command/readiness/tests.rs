@@ -16,8 +16,10 @@ fn fixture(name: &str) -> String {
 fn declared() -> (Arc<CommandReadiness>, String, ComposerInputState) {
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(plugin_manifest()).unwrap()).unwrap();
-    let commands =
+    let mut commands: crate::agent::provider::ModelSwitchCommands =
         serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
+    commands.model.picker =
+        Some(serde_json::from_str(&fixture("picker-declaration.json")).unwrap());
     let target = CommandTarget {
         tab_id: "tab".into(),
         pty_id: "pty".into(),

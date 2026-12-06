@@ -336,6 +336,11 @@ fn runtime_routing_preserves_plan_task_authority_while_composing_identity() {
     let prompt = actual.system_prompt.take().unwrap();
     assert_eq!(prompt.matches("opaque-system").count(), 1);
     assert_eq!(prompt.matches("opaque-task\nUnicode: λ").count(), 1);
+    let layers = actual.chatbackend_prompt_layers.take().unwrap();
+    assert_eq!(layers.custom_prompt.as_deref(), Some("opaque-system"));
+    let host = layers.host_system_prompt.unwrap();
+    assert!(host.contains(crate::service::orchestrator::ROLE_AUTHORITY));
+    assert!(!host.contains("opaque-system"));
     assert_eq!(format!("{actual:?}").into_bytes(), expected);
 }
 

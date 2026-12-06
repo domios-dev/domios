@@ -205,7 +205,8 @@ fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
     assert!(apps
         .team_has_app_associations(&fixture.service, &team_id)
         .is_err());
-    row.scope_json = "invalid".into();
+    // Storage admits only well-formed JSON; corruption here is a scope the service cannot decode.
+    row.scope_json = r#"{"kind":"invalid"}"#.into();
     storage
         .desk()
         .upsert_workspace_app(row)

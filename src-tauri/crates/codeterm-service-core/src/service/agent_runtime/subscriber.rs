@@ -255,20 +255,19 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     .filter(engine::recovery::transient)
                     .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()))
                     .filter(|_| !always_on);
-                if let Some(reason) = transient {
+                // A mid-turn loss takes the same-session restart below so the turn gets its continue.
+                if let Some(reason) = transient.filter(|_| idle) {
                     session.state.lock().degrade(epoch, &reason);
                     engine::publish(&svc, &expired.tab_id, &session);
                     svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
-                    if idle {
-                        engine::recovery::after_idle_exit(
-                            svc.clone(),
-                            session.clone(),
-                            expired,
-                            reason,
-                            recovery_cancelled,
-                            exit_handling,
-                        );
-                    }
+                    engine::recovery::after_idle_exit(
+                        svc.clone(),
+                        session.clone(),
+                        expired,
+                        reason,
+                        recovery_cancelled,
+                        exit_handling,
+                    );
                 } else if !crate::crash::shutdown::is_shutting_down()
                     && !crate::multiplexer::state::is_shutdown_failure(&reason.to_string())
                     && !matches!(

@@ -96,6 +96,7 @@ pub struct RunWatcherRegistry {
     cron_allocations: Mutex<HashSet<(String, String)>>,
     cron_finalizers: Mutex<HashMap<(String, String), Arc<cron_end::Finalizer>>>,
     cron_recovery: Mutex<cron_end::Recovery>,
+    cron_end_threads: Arc<cron_end::CronEndThreads>,
 }
 
 impl Default for RunWatcherRegistry {
@@ -115,7 +116,13 @@ impl RunWatcherRegistry {
             cron_allocations: Mutex::new(HashSet::new()),
             cron_finalizers: Mutex::new(HashMap::new()),
             cron_recovery: Mutex::new(cron_end::Recovery::default()),
+            cron_end_threads: Default::default(),
         }
+    }
+
+    /// Waits until no detached cron-run-end thread can still write cron state.
+    pub(crate) fn wait_for_cron_end_threads(&self, deadline: Duration) -> bool {
+        self.cron_end_threads.wait_idle(deadline)
     }
 
     pub fn register(
