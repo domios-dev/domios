@@ -2012,7 +2012,7 @@ function v2History(raw, order = "desc") {
     const ts = typeof created === "number" ? created : void 0;
     if (message.type === "compaction") {
       if (message.status === "completed") rows.push({ id, seq: rows.length + 1, type: "system", content: "", timelineMarker: { kind: "context_compaction" }, ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
-      else if (message.status === "failed") rows.push({ id, seq: rows.length + 1, type: "system", content: "Context compaction failed", systemSubtype: "api_error", ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
+      else if (message.status === "failed") rows.push({ id, seq: rows.length + 1, type: "system", content: text(object2(message.error).message) ?? "Context compaction failed", systemSubtype: "api_error", ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
       continue;
     }
     if (message.type === "user") {
@@ -3362,6 +3362,7 @@ function v2Reduce(ctx, raw, frames) {
     if (type === "session.compaction.started") {
       state.compacting = true;
       state.compactionId = text(data.inputID) ?? id.replace(/^evt_/, "msg_");
+      if (state.turn?.startsWith(`${ctx.threadId}:execution:`)) state.compactionExecution = state.turn;
       events.push({ kind: "turnState", threadId: ctx.threadId, state: "working", detail: "compacting" });
       continue;
     }
@@ -3384,7 +3385,14 @@ function v2Reduce(ctx, raw, frames) {
     }
     if (type === "session.compaction.failed") {
       state.compacting = false;
-      events.push({ kind: "turnState", threadId: ctx.threadId, state: "idle", detail: "failed" });
+      const errorMessage = text(object2(data.error).message) ?? "Context compaction failed";
+      const itemId = state.compactionId ?? text(data.inputID) ?? id;
+      const timestamp2 = typeof event.created === "number" ? { timestamp: new Date(event.created).toISOString() } : {};
+      events.push(
+        { kind: "chatItem", threadId: ctx.threadId, item: { id: itemId, seq: ++state.seq, type: "system", content: errorMessage, systemSubtype: "api_error", ...timestamp2 } },
+        { kind: "turnState", threadId: ctx.threadId, state: "idle", detail: "failed" }
+      );
+      delete state.compactionId;
       continue;
     }
     if (frame.kind === "request") {
@@ -3403,6 +3411,7 @@ function v2Reduce(ctx, raw, frames) {
     }
     if (type === "session.execution.started") {
       if (state.compacting) continue;
+      delete state.compactionExecution;
       if (state.inputs.lifecycle !== void 0 && durable === void 0) continue;
       const previous = state.inputs.executions[state.inputs.executions.length - 1];
       const candidate = previous && ctx.activeTurnId && ctx.activeTurnId !== previous.turn ? ctx.activeTurnId : turn;
@@ -3420,6 +3429,13 @@ function v2Reduce(ctx, raw, frames) {
       if (state.compacting && type === "session.execution.succeeded") continue;
       if (state.inputs.lifecycle !== void 0 && durable === void 0) continue;
       if (durable !== void 0 && !executionEnded(state.inputs, durable)) continue;
+      if (type === "session.execution.succeeded" && state.compactionExecution && state.turn === state.compactionExecution) {
+        if (!state.completed.includes(state.turn)) state.completed.push(state.turn);
+        delete state.turn;
+        delete state.compactionExecution;
+        continue;
+      }
+      delete state.compactionExecution;
       if (!turn || !state.completed.includes(turn)) {
         if (turn) state.completed.push(turn);
         state.pendingPrompts = [];
@@ -3450,6 +3466,7 @@ function v2Reduce(ctx, raw, frames) {
     const message = text(data.assistantMessageID);
     if (!message) continue;
     if (type === "session.step.started") {
+      delete state.compactionExecution;
       const model = object2(data.model);
       if (text(model.providerID) && text(model.id)) {
         state.model = `${model.providerID}/${model.id}`;
