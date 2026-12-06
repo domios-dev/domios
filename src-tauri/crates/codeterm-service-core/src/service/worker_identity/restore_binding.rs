@@ -72,8 +72,15 @@ fn restore_attempt_binding(
             .is_some_and(|team| mux.get_team(team).is_some());
         (tab, live_team)
     };
-    let request =
-        prepare_restoration(&service.plan_store, &tab, live_team, target, caller, now_ms)?;
+    let request = prepare_restoration(
+        &service.plan_store,
+        &tab,
+        live_team,
+        target,
+        caller,
+        expected_old_nonce.is_some(),
+        now_ms,
+    )?;
     if expected_old_nonce.is_some_and(|expected| request.expected_old_nonce != expected) {
         return Err(Refusal::CurrentBindingRequired.refusal());
     }
@@ -83,7 +90,7 @@ fn restore_attempt_binding(
     let current = {
         let mux = service.mux.read();
         mux.get_tab(tab_id).is_some_and(|current| {
-            same_restoration_authority(&tab, current)
+            same_restoration_authority(&tab, current, expected_old_nonce.is_some())
                 && current
                     .team_id
                     .as_deref()
@@ -124,7 +131,7 @@ pub fn restore_attempt_binding_for_mux(
         .team_id
         .as_deref()
         .is_some_and(|team| mux.get_team(team).is_some());
-    let request = prepare_restoration(store, tab, live_team, target, caller, now_ms)?;
+    let request = prepare_restoration(store, tab, live_team, target, caller, false, now_ms)?;
     store
         .restore_current_attempt_binding(request, now_ms)
         .map(map_restore_result)
@@ -136,6 +143,7 @@ fn prepare_restoration(
     live_team: bool,
     target: AttemptBindingRestoreTarget<'_>,
     caller: &AuthenticatedPlanCaller,
+    attested_resume: bool,
     now_ms: u64,
 ) -> Result<RestoreCurrentAttemptBinding, PlanError> {
     let tab_id = caller
@@ -156,7 +164,7 @@ fn prepare_restoration(
     {
         return Err(Refusal::CurrentBindingRequired.refusal());
     }
-    if !crate::service::plan_reconcile::tab_has_live_agent(tab) {
+    if !restoration_is_live(tab, attested_resume) {
         return Err(Refusal::LiveAgentRequired.refusal());
     }
     let binding =
@@ -243,7 +251,7 @@ fn map_restore_result(result: RestoreCurrentAttemptBindingResult) -> AttemptBind
     }
 }
 
-fn same_restoration_authority(a: &Tab, b: &Tab) -> bool {
+fn same_restoration_authority(a: &Tab, b: &Tab, attested_resume: bool) -> bool {
     a.agent_type == b.agent_type
         && a.agent_session_id == b.agent_session_id
         && a.session_binding_nonce == b.session_binding_nonce
@@ -260,7 +268,25 @@ fn same_restoration_authority(a: &Tab, b: &Tab) -> bool {
         && a.parent_tab_id == b.parent_tab_id
         && a.lifecycle_epoch == b.lifecycle_epoch
         && a.lifecycle_operation_id == b.lifecycle_operation_id
-        && crate::service::plan_reconcile::tab_has_live_agent(b)
+        && restoration_is_live(b, attested_resume)
+}
+
+fn restoration_is_live(tab: &Tab, attested_resume: bool) -> bool {
+    crate::service::plan_reconcile::tab_has_live_agent(tab)
+        || (attested_resume
+            && matches!(&tab.backing, crate::multiplexer::types::TabBacking::Pty)
+            && tab.pty_id.as_deref().is_some_and(|id| !id.is_empty())
+            && tab.exit_suspected_at.is_none()
+            && tab.agent_type.as_deref().is_some_and(|id| !id.is_empty())
+            && tab
+                .agent_session_id
+                .as_deref()
+                .is_some_and(|id| !id.is_empty())
+            && tab
+                .session_binding_nonce
+                .as_deref()
+                .is_some_and(|nonce| !nonce.is_empty())
+            && tab.session_binding_nonce == tab.reported_session_binding_nonce)
 }
 
 fn prove_authenticated_restoration(
@@ -287,8 +313,12 @@ fn prove_authenticated_restoration(
         current_nonce,
         session_id,
     )?;
-    let bytes =
-        serde_json::to_vec(lineage).map_err(|_| Refusal::LineageEncodingFailed.refusal())?;
+    let old_index = lineage
+        .iter()
+        .position(|entry| entry.nonce == old_nonce)
+        .ok_or_else(|| Refusal::LineageOldNonceNotUnique.refusal())?;
+    let bytes = serde_json::to_vec(&lineage[old_index..])
+        .map_err(|_| Refusal::LineageEncodingFailed.refusal())?;
     Ok(SameSessionLineageProof {
         digest: digest(&bytes),
     })

@@ -100,15 +100,8 @@ pub async fn finish_session_binding(
             let tab = tab_id.to_string();
             let session = sid.to_string();
             let nonce = nonce.to_string();
-            let provider = provider_id.to_string();
-            let attestation = claim.clone();
             tokio::task::spawn_blocking(move || {
-                if !service.carry_authorized_runtime_restart_binding(&tab, &session, &nonce)? {
-                    crate::service::worker_identity::resumed_binding::restore_attested_resume_attempt(
-                        &service, &tab, &provider, &session, &nonce, &attestation, epoch_ms(),
-                    ).map_err(crate::service::agent_runtime::plan_warning::PlanBindingFailure::from_plan_error)?;
-                }
-                Ok::<(), crate::service::agent_runtime::plan_warning::PlanBindingFailure>(())
+                service.carry_authorized_runtime_restart_binding(&tab, &session, &nonce)
             })
             .await
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
@@ -245,6 +238,13 @@ pub async fn finish_session_binding(
                 source: binding_source,
             },
         );
+    }
+    if let (true, Some(nonce)) = (claim.nonce_verified, report_nonce) {
+        if let Err(error) = crate::service::worker_identity::resumed_binding::restore_attested_resume_attempt(
+            svc, tab_id, provider_id, sid, nonce, &claim, epoch_ms(),
+        ) {
+            log::debug!("[resume-binding] tab={tab_id} task refresh skipped: {error}");
+        }
     }
     }).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let relay_service = svc.clone();

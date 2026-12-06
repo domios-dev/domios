@@ -1,4 +1,6 @@
-use super::restore_binding::{restore_resumed_attempt_binding, AttemptBindingRestoreTarget};
+use super::restore_binding::{
+    restore_resumed_attempt_binding, AttemptBindingRestoreResult, AttemptBindingRestoreTarget,
+};
 use crate::service::hook_session_binding::SessionStartClaim;
 use crate::service::plan::{PlanError, TaskRestartQuery};
 use crate::service::{AuthenticatedPlanCaller, ServiceContext};
@@ -38,6 +40,9 @@ pub(crate) fn restore_attested_resume_attempt(
                 && entry.session_id.is_none()
                 && entry.resume_target_session_id.as_deref() == Some(session)
         });
+    if !resume {
+        return Ok(());
+    }
     if tab.agent_type.as_deref() != Some(provider)
         || tab.agent_session_id.as_deref() != Some(session)
         || tab.session_binding_nonce.as_deref() != Some(nonce)
@@ -48,9 +53,6 @@ pub(crate) fn restore_attested_resume_attempt(
         return Err(PlanError::Io(
             "resumed task binding attestation changed".into(),
         ));
-    }
-    if !resume {
-        return Ok(());
     }
     let attempts = service
         .plan_store
@@ -92,7 +94,7 @@ pub(crate) fn restore_attested_resume_attempt(
             "resumed task binding has no exact activated owner".into(),
         ));
     }
-    restore_resumed_attempt_binding(
+    let restored = restore_resumed_attempt_binding(
         service,
         AttemptBindingRestoreTarget {
             plan_id: plan,
@@ -110,6 +112,9 @@ pub(crate) fn restore_attested_resume_attempt(
             .ok_or_else(|| PlanError::Io("resumed task binding source nonce absent".into()))?,
         now_ms,
     )?;
+    if matches!(restored, AttemptBindingRestoreResult::Restored(_)) {
+        service.emit_committed_plan_changed(plan);
+    }
     Ok(())
 }
 
