@@ -272,7 +272,8 @@ it.each(["heic", "jpg", "png"])("shows a two-attachment %s photo with its real n
     expect(chips).toHaveLength(1);
     expect(chips[0].getAttribute("data-attachment-path")).toBe(original);
     expect(chips[0].getAttribute("aria-label")).toBe(`Open image ${name}`);
-    expect(host.textContent).toContain(name);
+    expect(host.textContent).toContain("IMG_4321");
+    expect(host.textContent).not.toContain(name);
     expect(host.textContent).not.toContain("original");
     expect(host.textContent).not.toContain("a".repeat(16));
     await act(async () => chips[0].focus());
@@ -292,7 +293,8 @@ it("keeps multiple real attachments compact and hides only the model-copy item",
   expect(host.querySelectorAll('[data-testid="chat-inline-attachment"]')).toHaveLength(3);
   const inline = host.querySelector('[data-testid="chat-inline-attachment-text"]')!;
   expect([...inline.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).some(node => /\n\s*\n/.test(node.textContent ?? ""))).toBe(false);
-  expect(inline.textContent).toContain("Holiday.heic");
+  expect(inline.textContent).toContain("Holiday");
+  expect(inline.querySelector('[aria-label="Open image Holiday.heic"]')).not.toBeNull();
   expect(inline.textContent).toContain("clip.mov");
   expect(inline.textContent).toContain("document.pdf");
 });
@@ -307,6 +309,6 @@ it("groups a photo's preview copy even beside a voice attachment", async () => {
   ];
   const host = await render({ id: "voice-photo", type: "user", content: "", segments, attachmentNames: { [original]: "IMG_4321.heic" } });
   expect(host.querySelectorAll('[data-testid="chat-inline-attachment"]')).toHaveLength(1);
-  expect(host.textContent).toContain("IMG_4321.heic");
+  expect(host.querySelector('[aria-label="Open image IMG_4321.heic"]')).not.toBeNull();
   expect(host.textContent).toContain("A voice note");
 });

@@ -110,7 +110,7 @@ test("restored user caption starts at the top of its bubble after a restart noti
     const chip = bubble.querySelector<HTMLButtonElement>('button[aria-label="Open image image.png"]')!;
     expect(chip).not.toBeNull();
     expect(readImage).toHaveBeenCalledWith(path, "image", "restored-tab");
-    expect(bubble.textContent).toBe("Check the shadows image.png and adjust them.");
+    expect(bubble.textContent).toBe("Check the shadows image and adjust them.");
     await act(async () => chip.focus());
     const preview = document.querySelector('[role="region"][aria-label="Preview image.png"]');
     expect(preview).not.toBeNull();
@@ -118,7 +118,7 @@ test("restored user caption starts at the top of its bubble after a restart noti
     await act(async () => reject(new Error("Image unavailable")));
     expect(document.querySelector('[role="region"][aria-label="Preview image.png"]')).toBeNull();
     expect(bubble.contains(chip)).toBe(true);
-    expect(bubble.textContent).toBe("Check the shadows image.png and adjust them.");
+    expect(bubble.textContent).toBe("Check the shadows image and adjust them.");
   } finally {
     await act(async () => root.unmount());
     host.remove();

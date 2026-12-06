@@ -152,10 +152,8 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
     assert(host.querySelectorAll('[data-testid="chat-tool-run"]').length === 1, "expected one folded run for consecutive shell tool_calls");
     assertIncludes(host, "command", "folded shell tool run title");
     assertIncludes(host, "2 failed", "folded run surfaces failed call count");
-    assert(host.querySelectorAll('[data-testid="chat-tool-run-error-member"]').length === 2, "collapsed run surfaces both failed shell calls");
+    assert(host.querySelectorAll('[data-testid="chat-tool-run-member"]').length === 0, "collapsed run keeps failed shell calls inside the group");
     assertIncludes(host, "run a command", "user message");
-    assertIncludes(host, "exit 1", "older failed command summary");
-    assertIncludes(host, "exit 2", "latest failed command summary");
     assert(!host.querySelector('[data-message-role="tool_result"]'), "attached tool_result should not render as a separate row");
     const toggle = host.querySelector<HTMLButtonElement>('[data-testid="chat-tool-run-toggle"]');
     assert(toggle !== null, "folded run exposes expand toggle");
@@ -164,6 +162,8 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
     });
     const members = host.querySelectorAll('[data-testid="chat-tool-run-member"]');
     assert(members.length === 3, "expanding the folded run exposes all three shell tool calls");
+    assertIncludes(host, "exit 1", "older failed command summary");
+    assertIncludes(host, "exit 2", "latest failed command summary");
     const firstMemberToggle = members[0].querySelector<HTMLButtonElement>("button");
     assert(firstMemberToggle !== null, "folded shell member exposes drill-down toggle");
     await act(async () => {

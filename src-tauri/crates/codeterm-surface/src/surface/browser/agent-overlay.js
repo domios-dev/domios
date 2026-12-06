@@ -53,6 +53,7 @@
   let finish = null;
   let suppressed = 0;
   let generation = 0;
+  let tagWidth = 0;
   function mount() {
     if (!host.isConnected && document.documentElement) document.documentElement.append(host);
   }
@@ -96,10 +97,13 @@
     const appearing = cursor.hidden || nameChanged;
     if (nameChanged) tagName.textContent = name;
     const action = request.kind === 'typing' ? 'typing' : request.kind === 'click' ? 'clicking' : request.kind === 'drag' ? 'dragging' : 'moving';
-    tagAction.textContent = `· ${action}`;
+    const actionText = `· ${action}`;
+    const labelChanged = nameChanged || tagAction.textContent !== actionText;
+    tagAction.textContent = actionText;
     tag.hidden = !name;
     cursor.hidden = false;
-    const tagWidth = name ? tag.offsetWidth : 0;
+    // Reading offsetWidth forces layout, so measure only when the visible label changes.
+    if (labelChanged) tagWidth = name ? tag.offsetWidth : 0;
     const tagX = x + tagWidth + 12 > window.innerWidth ? x - tagWidth - 9 : x + 9;
     const tagY = y + 30 > window.innerHeight ? y - 25 : y + 13;
     tag.style.left = `${Math.max(4, Math.min(tagX, window.innerWidth - tagWidth - 4)) - x}px`;

@@ -139,7 +139,7 @@ describe("PTY startup & mid-session prompt UI wiring", () => {
     }
   });
 
-  it("renders timeout card alert with collapsed Details, screen excerpt, and actions", async () => {
+  it("renders timeout card alert with screen excerpt facts and actions", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -163,11 +163,9 @@ describe("PTY startup & mid-session prompt UI wiring", () => {
       });
       const card = host.querySelector('[role="alert"]');
       expect(card).not.toBeNull();
-      const button = (name: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === name)!;
       expect(host.querySelector("pre")).toBeNull();
-      await act(async () => button("Details").click());
-      expect(host.querySelector("pre")?.textContent).toContain("Waiting for auth token...");
-      expect(host.querySelector("pre")?.textContent).toContain("pid 4821");
+      const facts = card!.querySelector('[title*="Waiting for auth token..."]')?.getAttribute("title");
+      expect(facts).toContain("pid 4821");
 
       await act(async () => {
         host.querySelector<HTMLButtonElement>('[data-testid="pty-timeout-open-terminal"]')?.click();

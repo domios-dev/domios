@@ -514,7 +514,7 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
     expect(workspaceAppsSelectionStore.get().activeAppPeerId).toBe(PEER_ID);
   });
 
-  it("renders a core app with a Core badge, searchable as core, and no Remove action", async () => {
+  it("renders a core app with a Built-in badge, searchable as core, and no Remove action", async () => {
     const coreSaved: SavedWorkspaceApp = {
       id: "core:canvas",
       slug: "canvas",
@@ -568,7 +568,7 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
     await renderTab();
     const card = host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
     expect(card?.getAttribute("data-app-core")).toBe("true");
-    expect(card?.querySelector('[data-testid="store-app-core-badge"]')?.textContent).toBe("Core");
+    expect(card?.querySelector('[data-testid="store-app-core-badge"]')?.textContent).toBe("Built-in");
 
     selectedId = coreSaved.id;
     await renderTab();
