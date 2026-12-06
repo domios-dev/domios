@@ -35,6 +35,26 @@ pub fn restore_attempt_binding_for_caller(
     caller: &AuthenticatedPlanCaller,
     now_ms: u64,
 ) -> Result<AttemptBindingRestoreResult, PlanError> {
+    restore_attempt_binding(service, target, caller, None, now_ms)
+}
+
+pub(super) fn restore_resumed_attempt_binding(
+    service: &ServiceContext,
+    target: AttemptBindingRestoreTarget<'_>,
+    caller: &AuthenticatedPlanCaller,
+    expected_old_nonce: &str,
+    now_ms: u64,
+) -> Result<AttemptBindingRestoreResult, PlanError> {
+    restore_attempt_binding(service, target, caller, Some(expected_old_nonce), now_ms)
+}
+
+fn restore_attempt_binding(
+    service: &ServiceContext,
+    target: AttemptBindingRestoreTarget<'_>,
+    caller: &AuthenticatedPlanCaller,
+    expected_old_nonce: Option<&str>,
+    now_ms: u64,
+) -> Result<AttemptBindingRestoreResult, PlanError> {
     let tab_id = caller
         .tab_id
         .as_deref()
@@ -54,6 +74,9 @@ pub fn restore_attempt_binding_for_caller(
     };
     let request =
         prepare_restoration(&service.plan_store, &tab, live_team, target, caller, now_ms)?;
+    if expected_old_nonce.is_some_and(|expected| request.expected_old_nonce != expected) {
+        return Err(Refusal::CurrentBindingRequired.refusal());
+    }
     let result = service
         .plan_store
         .restore_current_attempt_binding(request.clone(), now_ms)?;
@@ -179,12 +202,7 @@ fn prepare_restoration(
             digest: digest(current_nonce.as_bytes()),
         }
     } else {
-        prove_same_session_restoration(
-            &tab.prior_session_binding_nonces,
-            old_nonce,
-            current_nonce,
-            session_id,
-        )?
+        prove_authenticated_restoration(tab, old_nonce, current_nonce, session_id)?
     };
     let receipt = AttemptBindingRestorationReceipt {
         operation_id: uuid::Uuid::new_v4().to_string(),
@@ -238,7 +256,42 @@ fn same_restoration_authority(a: &Tab, b: &Tab) -> bool {
         && a.backing == b.backing
         && a.chat_view == b.chat_view
         && a.exit_suspected_at == b.exit_suspected_at
+        && a.task_binding == b.task_binding
+        && a.parent_tab_id == b.parent_tab_id
+        && a.lifecycle_epoch == b.lifecycle_epoch
+        && a.lifecycle_operation_id == b.lifecycle_operation_id
         && crate::service::plan_reconcile::tab_has_live_agent(b)
+}
+
+fn prove_authenticated_restoration(
+    tab: &Tab,
+    old_nonce: &str,
+    current_nonce: &str,
+    session_id: &str,
+) -> Result<SameSessionLineageProof, PlanError> {
+    let lineage = &tab.prior_session_binding_nonces;
+    let Some(marker) = lineage.last().filter(|entry| entry.nonce == current_nonce) else {
+        return prove_same_session_restoration(lineage, old_nonce, current_nonce, session_id);
+    };
+    if marker.session_id.is_some()
+        || marker.resume_target_session_id.as_deref() != Some(session_id)
+        || tab.agent_session_id.as_deref() != Some(session_id)
+        || tab.session_binding_nonce.as_deref() != Some(current_nonce)
+        || tab.reported_session_binding_nonce.as_deref() != Some(current_nonce)
+    {
+        return Err(Refusal::CurrentBindingRequired.refusal());
+    }
+    prove_same_session_restoration(
+        &lineage[..lineage.len() - 1],
+        old_nonce,
+        current_nonce,
+        session_id,
+    )?;
+    let bytes =
+        serde_json::to_vec(lineage).map_err(|_| Refusal::LineageEncodingFailed.refusal())?;
+    Ok(SameSessionLineageProof {
+        digest: digest(&bytes),
+    })
 }
 
 pub fn is_current_worker_role(tab: &Tab) -> bool {

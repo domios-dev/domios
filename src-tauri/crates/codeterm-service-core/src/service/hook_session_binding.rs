@@ -100,8 +100,15 @@ pub async fn finish_session_binding(
             let tab = tab_id.to_string();
             let session = sid.to_string();
             let nonce = nonce.to_string();
+            let provider = provider_id.to_string();
+            let attestation = claim.clone();
             tokio::task::spawn_blocking(move || {
-                service.carry_authorized_runtime_restart_binding(&tab, &session, &nonce)
+                if !service.carry_authorized_runtime_restart_binding(&tab, &session, &nonce)? {
+                    crate::service::worker_identity::resumed_binding::restore_attested_resume_attempt(
+                        &service, &tab, &provider, &session, &nonce, &attestation, epoch_ms(),
+                    ).map_err(crate::service::agent_runtime::plan_warning::PlanBindingFailure::from_plan_error)?;
+                }
+                Ok::<(), crate::service::agent_runtime::plan_warning::PlanBindingFailure>(())
             })
             .await
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
