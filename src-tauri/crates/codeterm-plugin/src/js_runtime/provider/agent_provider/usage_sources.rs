@@ -47,7 +47,6 @@ impl JsProvider {
                     session_id: source.session_id.filter(|id| !id.is_empty()),
                 })
                 .filter(|source| crate::provider_account::read_allowed(&source.path))
-                .filter(|source| crate::provider_account::read_allowed(&source.path))
                 .collect();
         }
         provider::usage_sources_from_session_file(self, cwd, session_id)
@@ -76,9 +75,16 @@ macro_rules! js_usage_contract {
             context: &crate::agent_runtime::RuntimeContext,
         ) -> crate::token_usage::UsageAccounting {
             if self.has_js("runtimeUsageAccounting") {
-                return self
-                    .try_call("runtimeUsageAccounting", &[json!(context)])
-                    .unwrap_or_default();
+                return crate::js_runtime::vm::call_runtime_hook(
+                    &self.vm,
+                    "runtimeUsageAccounting",
+                    &[json!(context)],
+                    std::time::Instant::now() + crate::agent_runtime::RUNTIME_HOOK_DEADLINE,
+                )
+                .unwrap_or_else(|failure| {
+                    log::debug!("[kpi] runtime accounting hook failed: {:?}", failure.code);
+                    crate::token_usage::UsageAccounting::default()
+                });
             }
             self.js_usage_accounting()
         }

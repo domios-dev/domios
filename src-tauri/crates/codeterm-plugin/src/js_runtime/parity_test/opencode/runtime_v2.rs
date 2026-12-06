@@ -302,6 +302,14 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
     .unwrap();
     context.claimed_sends[0].input.attachments =
         serde_json::from_value(json!([legacy["imageAttachment"]])).unwrap();
+    assert_eq!(
+        provider.usage_accounting(),
+        crate::token_usage::UsageAccounting::Transcript
+    );
+    assert_eq!(
+        provider.runtime_usage_accounting(&context),
+        crate::token_usage::UsageAccounting::Unreported
+    );
     initialize(&provider, &context, &fixture).await;
     let resume = RuntimeOperation::ResumeThread {
         thread_id: "ses_owned".into(),
@@ -321,6 +329,28 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
                 panic!("resume must verify the exact session and reapply settings and instructions")
             }
         }
+    }
+    assert_eq!(
+        provider.runtime_usage_accounting(&context),
+        crate::token_usage::UsageAccounting::RuntimeTurn
+    );
+    assert_eq!(
+        provider.usage_accounting(),
+        crate::token_usage::UsageAccounting::Transcript
+    );
+    for field in ["tab", "nonce", "epoch", "thread"] {
+        let mut stale = context.clone();
+        match field {
+            "tab" => stale.tab_id = "foreign-tab".into(),
+            "nonce" => stale.binding_nonce = "foreign-nonce".into(),
+            "epoch" => stale.epoch += 1,
+            _ => stale.thread_id = Some("foreign-session".into()),
+        }
+        assert_eq!(
+            provider.runtime_usage_accounting(&stale),
+            crate::token_usage::UsageAccounting::Unreported,
+            "{field}"
+        );
     }
     let submit = RuntimeOperation::SubmitTurn {
         thread_id: "ses_owned".into(),
