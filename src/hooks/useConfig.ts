@@ -85,6 +85,7 @@ export function defaultConfig(): AppConfig {
       reasoning_effort: null,
       enabled: true,
       agent_provider: "claude",
+      launch_profile: null,
       auto_restart: true,
       max_restart_attempts: 3,
       restart_delay_s: 60,

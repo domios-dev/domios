@@ -1636,6 +1636,12 @@
       "completionEvents": true
     },
     "hostApprovals": true,
+    "infrastructureProcesses": [
+      {
+        "executable": "opencode-pty",
+        "argsPrefix": ["daemon"]
+      }
+    ],
     "interrupt": {
       "beforeFirstTurn": true
     },
