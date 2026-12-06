@@ -243,28 +243,27 @@ pub(super) fn dispatch(
         "team.specialization.show" => {
             let team_id = get_string_param(params, "team_id")?;
             if let Some(role) = opt_string_param(params, "role") {
-                let detail = codeterm_orchestration::inspect_team_role_specialization(
-                    svc, &team_id, &role,
-                )
-                .map_err(|message| JsonRpcError {
-                    code: -32602,
-                    message,
-                    data: None,
-                })?;
+                let detail =
+                    codeterm_orchestration::inspect_team_role_specialization(svc, &team_id, &role)
+                        .map_err(|message| JsonRpcError {
+                            code: -32602,
+                            message,
+                            data: None,
+                        })?;
                 Ok(serde_json::json!({
                     "team_id": team_id,
                     "role": role,
                     "specialization": detail.map(|item| item.specialization),
                 }))
             } else {
-                let projection =
-                    codeterm_orchestration::inspect_team_specializations(svc, &team_id).map_err(
-                        |message| JsonRpcError {
-                            code: -32602,
-                            message,
-                            data: None,
-                        },
-                    )?;
+                let projection = codeterm_orchestration::inspect_team_specializations(
+                    svc, &team_id,
+                )
+                .map_err(|message| JsonRpcError {
+                    code: -32602,
+                    message,
+                    data: None,
+                })?;
                 Ok(serde_json::json!({
                     "team_id": team_id,
                     "managed_by": projection.managed_by,

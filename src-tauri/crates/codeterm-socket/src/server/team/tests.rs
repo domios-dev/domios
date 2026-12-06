@@ -100,7 +100,11 @@ fn team_show_and_specialization_verbs_surface_management_binding_and_revisions()
         &service,
     )
     .expect_err("worker cannot revise team specialization");
-    assert!(refused.message.contains("not authorized"), "{}", refused.message);
+    assert!(
+        refused.message.contains("not authorized"),
+        "{}",
+        refused.message
+    );
 
     let shown = dispatch(
         "team.show",

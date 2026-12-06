@@ -17,6 +17,7 @@ mod close;
 mod inbound;
 mod liveness;
 mod recovery;
+pub mod specialization;
 mod usage;
 pub(crate) use recovery::RuntimeExitHandling;
 mod runtime_liveness;
@@ -37,12 +38,13 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
 }
 
 fn has_system_prompt(config: &serde_json::Value) -> bool {
-    ["systemPrompt", "customPrompt"].iter().any(|key| {
-        config
-            .get(*key)
-            .and_then(|value| value.as_str())
-            .is_some_and(|prompt| !prompt.trim().is_empty())
-    })
+    config.get("specialization").is_some()
+        || ["systemPrompt", "customPrompt"].iter().any(|key| {
+            config
+                .get(*key)
+                .and_then(|value| value.as_str())
+                .is_some_and(|prompt| !prompt.trim().is_empty())
+        })
 }
 
 pub(crate) fn classify_chatbackend_instruction_delivery(
@@ -504,7 +506,17 @@ impl ServiceContext {
         tab_id: &str,
         config: serde_json::Value,
     ) -> Result<String, String> {
-        let workspace_id = self.workspace_id_for_tab(tab_id);
+        let (workspace_id, identity) = self.session_identity_for_tab(tab_id);
+        let specialization = specialization::resolve_session_specialization(
+            plugin_id,
+            &identity,
+            &config,
+            crate::service::team_roles::TeamRoleStore::global(),
+            self.try_ext::<codeterm_plugin::specializations::SpecializationRegistryHandle>()
+                .map(|handle| handle.as_ref()),
+            self.try_ext::<crate::agent_commands::AgentCommandRegistryHandle>()
+                .map(|handle| handle.as_ref()),
+        )?;
         let pad = self.ensure_agent_pad(tab_id)?;
         let pad_dir = pad.env_value();
         let provider = self.chatbackend_provider(plugin_id)?;
@@ -516,6 +528,7 @@ impl ServiceContext {
             config,
             provider.supports_session_config(),
         );
+        specialization::attach_open_session_context(&mut ctx, &identity, specialization.as_ref());
         ctx["bindingNonce"] = nonce.clone().into();
         let session_id = open_chatbackend_session(provider.as_ref(), ctx)?;
         self.ext::<Arc<TabReopenGuards>>().sessions.lock().insert(
@@ -525,14 +538,37 @@ impl ServiceContext {
         Ok(session_id)
     }
 
-    fn workspace_id_for_tab(&self, tab_id: &str) -> Option<String> {
-        let snapshot = self.mux.read().snapshot();
-        snapshot.workspaces.iter().find_map(|workspace| {
-            workspace
-                .tabs
-                .contains(&tab_id.to_string())
-                .then(|| workspace.id.clone())
-        })
+    fn session_identity_for_tab(
+        &self,
+        tab_id: &str,
+    ) -> (Option<String>, specialization::SessionIdentity) {
+        let mux = self.mux.read();
+        let workspace_id = mux.find_workspace_for_tab(tab_id);
+        let workspace_cwd = workspace_id
+            .as_deref()
+            .and_then(|id| mux.get_workspace(id))
+            .and_then(|ws| ws.cwd.clone());
+        let tab = mux.get_tab(tab_id);
+        let team_id = tab
+            .and_then(|tab| tab.team_id.clone())
+            .filter(|id| !id.is_empty());
+        let cwd = tab
+            .and_then(|tab| tab.cwd.clone().or_else(|| tab.provisioned_cwd.clone()))
+            .or(workspace_cwd)
+            .unwrap_or_default();
+        let role = tab
+            .and_then(|tab| tab.role_kind_id())
+            .filter(|role| !role.is_empty())
+            .map(str::to_string);
+        (
+            workspace_id,
+            specialization::SessionIdentity {
+                tab_id: tab_id.to_string(),
+                team_id,
+                cwd,
+                role,
+            },
+        )
     }
 
     pub fn chatbackend_reopen_if_restored(&self, tab_id: &str) -> Result<Option<String>, String> {

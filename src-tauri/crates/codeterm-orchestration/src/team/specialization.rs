@@ -48,11 +48,13 @@ pub fn inspect_team_role_specialization_with(
         return Err(format!("Team {team_id} not found"));
     }
     let specialization = store.role_specialization(team_id, role)?;
-    Ok(specialization.map(|specialization| TeamRoleSpecializationDetail {
-        team_id: team_id.to_string(),
-        role: role.to_string(),
-        specialization,
-    }))
+    Ok(
+        specialization.map(|specialization| TeamRoleSpecializationDetail {
+            team_id: team_id.to_string(),
+            role: role.to_string(),
+            specialization,
+        }),
+    )
 }
 
 fn verify_referenced_plugins(

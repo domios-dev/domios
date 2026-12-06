@@ -456,7 +456,10 @@ pub fn scrub_package(package: &mut Package, context: &ScrubContext) -> ScrubRepo
         scrubber.option(&mut role.instructions, &at);
         scrubber.option(&mut role.description, &at);
         if let Some(spec) = role.specialization.as_mut() {
-            scrubber.option(&mut spec.summary, &format!("the {name} specialization summary"));
+            scrubber.option(
+                &mut spec.summary,
+                &format!("the {name} specialization summary"),
+            );
         }
     }
     for file in document.files.iter_mut() {

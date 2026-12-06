@@ -745,7 +745,9 @@ fn distill_export_import_preserves_team_authored_and_plugin_bound_specialization
                 mode: SpecializationContextMode::Limited,
                 window_tokens: Some(12_000),
                 compact_threshold: None,
-                compact_instructions: Some("Keep active stem bus routing and mastering targets.".into()),
+                compact_instructions: Some(
+                    "Keep active stem bus routing and mastering targets.".into(),
+                ),
                 reserve_output_tokens: Some(1024),
                 keep_recent_turns: Some(4),
                 pinned_state: None,
@@ -801,7 +803,10 @@ fn distill_export_import_preserves_team_authored_and_plugin_bound_specialization
 
         let (imported, report) = super::check_import_report(&path).expect("re-imports");
         assert!(report.valid, "{:#?}", report.diagnostics);
-        let orch_role = imported.document.role("orchestrator").expect("orchestrator");
+        let orch_role = imported
+            .document
+            .role("orchestrator")
+            .expect("orchestrator");
         let orch_spec = orch_role.specialization.as_ref().expect("orch spec");
         assert_eq!(orch_spec.source, "team");
         assert_eq!(orch_spec.profile, "audio-producer");

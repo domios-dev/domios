@@ -110,8 +110,7 @@ pub(crate) fn build_revise_params<R: Read>(
             (path, text)
         };
         let parsed = codeterm_team_package::parse_specialization_text(&label, &text)?;
-        params["profile_data"] =
-            serde_json::to_value(parsed).map_err(|error| error.to_string())?;
+        params["profile_data"] = serde_json::to_value(parsed).map_err(|error| error.to_string())?;
     }
     Ok(params)
 }
@@ -149,7 +148,10 @@ fn print_human(value: &Value) {
         match value.get("specialization").filter(|spec| !spec.is_null()) {
             Some(spec) => {
                 let source = spec.get("source").and_then(Value::as_str).unwrap_or("?");
-                let profile = spec.get("profile_id").and_then(Value::as_str).unwrap_or("?");
+                let profile = spec
+                    .get("profile_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
                 let harness = spec.get("harness").and_then(Value::as_str).unwrap_or("?");
                 let rev = spec.get("revision").and_then(Value::as_u64).unwrap_or(0);
                 println!("Team {team_id} role `{role}`: {source} / {profile} (harness={harness}, rev={rev})");

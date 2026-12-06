@@ -79,7 +79,13 @@ pub struct SpecializationContextConfig {
 }
 
 fn normalized_f64_bits(value: Option<f64>) -> Option<u64> {
-    value.map(|n| if n == 0.0 { 0.0f64.to_bits() } else { n.to_bits() })
+    value.map(|n| {
+        if n == 0.0 {
+            0.0f64.to_bits()
+        } else {
+            n.to_bits()
+        }
+    })
 }
 
 impl PartialEq for SpecializationContextConfig {
@@ -173,10 +179,14 @@ fn validate_tool_list(label: &str, tools: &[String]) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for tool in tools {
         if !is_valid_specialization_tool(tool) {
-            return Err(format!("invalid specialization tools.{label} entry `{tool}`"));
+            return Err(format!(
+                "invalid specialization tools.{label} entry `{tool}`"
+            ));
         }
         if !seen.insert(tool.as_str()) {
-            return Err(format!("duplicate specialization tools.{label} entry `{tool}`"));
+            return Err(format!(
+                "duplicate specialization tools.{label} entry `{tool}`"
+            ));
         }
     }
     Ok(())
@@ -224,10 +234,7 @@ impl SpecializationProfile {
             ));
         }
         if !is_harness(&self.harness) {
-            return Err(format!(
-                "invalid specialization harness `{}`",
-                self.harness
-            ));
+            return Err(format!("invalid specialization harness `{}`", self.harness));
         }
         if let Some(display_name) = &self.display_name {
             let trimmed = display_name.trim();
@@ -323,9 +330,9 @@ pub fn is_specialization_id(id: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= MAX_SPECIALIZATION_ID_LEN
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'-' | b'_'))
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'-' | b'_')
+        })
         && !is_windows_reserved_name(id)
 }
 
@@ -367,15 +374,17 @@ fn is_verb_token(verb: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= 64
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'-' | b'_'))
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'-' | b'_')
+        })
 }
 
 pub fn is_valid_specialization_tool(entry: &str) -> bool {
     if entry.is_empty()
         || entry.len() > MAX_SPECIALIZATION_TOOL_LEN
-        || entry.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || entry
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
     {
         return false;
     }
@@ -389,9 +398,9 @@ pub fn is_valid_specialization_tool(entry: &str) -> bool {
         let bytes = entry.as_bytes();
         bytes.len() <= 64
             && bytes[0].is_ascii_alphanumeric()
-            && bytes.iter().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-' | b'.')
-            })
+            && bytes
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-' | b'.'))
     }
 }
 
@@ -439,7 +448,11 @@ fn parse_specialization_yaml(path: &str, text: &str) -> Result<SpecializationPro
             .unwrap_or_else(|| "invalid YAML".into());
         return Err(format!("invalid specialization YAML `{path}`: {message}"));
     };
-    if let Some(error) = sink.diagnostics.iter().find(|diagnostic| diagnostic.is_error()) {
+    if let Some(error) = sink
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.is_error())
+    {
         return Err(format!(
             "invalid specialization YAML `{path}`: {}",
             error.message

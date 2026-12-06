@@ -103,7 +103,10 @@ pub(super) fn validate_manifest_specializations(
     Ok(())
 }
 
-fn declared_verb_map(agent_verbs: &[String], read_only_verbs: &[String]) -> BTreeMap<String, (String, bool)> {
+fn declared_verb_map(
+    agent_verbs: &[String],
+    read_only_verbs: &[String],
+) -> BTreeMap<String, (String, bool)> {
     let mut verbs = BTreeMap::new();
     for usage in agent_verbs {
         let Some(name) = usage.split_whitespace().next() else {

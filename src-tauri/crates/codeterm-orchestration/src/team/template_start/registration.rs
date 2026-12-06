@@ -31,10 +31,11 @@ pub(crate) fn registrations_for(
             let files = role_file_refs(team_id, package, role);
             let specialization = role.specialization.as_ref().map(|spec| {
                 let profile_data = package.role_specialization_profile(name).ok().flatten();
-                let summary = spec
-                    .summary
-                    .clone()
-                    .or_else(|| profile_data.as_ref().and_then(|profile| profile.summary.clone()));
+                let summary = spec.summary.clone().or_else(|| {
+                    profile_data
+                        .as_ref()
+                        .and_then(|profile| profile.summary.clone())
+                });
                 RoleSpecializationBinding {
                     harness: spec.harness.clone(),
                     profile_id: spec.profile.clone(),

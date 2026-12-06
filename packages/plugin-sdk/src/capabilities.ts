@@ -11,6 +11,7 @@ export type PreTrustOutcome = import("./gen/PreTrustOutcome").PreTrustOutcome;
 import type { ChatMsg } from "./gen/ChatMsg";
 import type { ModelProviderConfig } from "./modelProviders";
 import type { ProviderAuthStatus,ProviderSessionObservations } from "./providerSignals";
+import type { SessionIdentity, SessionSpecialization } from "./specializations";
 
 /** Manifest spawn.turnEvidenceNormalization; applies symmetrically to exact user-turn matching. */
 export type TurnEvidenceNormalization = OptionalWireFields<import("./gen/TurnEvidenceNormalization").TurnEvidenceNormalization, "unwrapPastedContentWrapper" | "collapseHorizontalWhitespace" | "dropSupplementaryCharacters" | "dropLineBreaks">;
@@ -500,10 +501,15 @@ export type WatcherVerdict = OptionalWireFields<import("./gen/WatcherVerdict").W
 export interface ChatBackendOpenSessionCtx {
   tabId: string;
   bindingNonce?: string;
+  /** Host-owned identity facts for layer 1; never supplied from profile config. */
+  identity?: SessionIdentity;
+  /** Host-validated specialization descriptor for plugin or Team bindings; absent uses bundled selection. */
+  specialization?: SessionSpecialization;
   config: unknown;
   /** Opaque host-owned Domios context; keep separate from the replaceable custom section. */
   systemPrompt?: string;
   customPrompt?: string;
+  /** Explicit `ctx.promptMode` overrides `specialization.promptMode`, which overrides the profile default. */
   promptMode?: "normal" | "full_custom";
   preset?: string;
   model?: string;

@@ -665,11 +665,7 @@ impl Reader<'_> {
         }
     }
 
-    fn specialization(
-        &mut self,
-        node: &Node,
-        path: &str,
-    ) -> Option<crate::RoleSpecialization> {
+    fn specialization(&mut self, node: &Node, path: &str) -> Option<crate::RoleSpecialization> {
         let entries = self.map(node, path)?;
         let (mut harness, mut profile, mut source, mut summary, mut file) =
             (None, None, None, None, None);
@@ -685,9 +681,18 @@ impl Reader<'_> {
             }
         }
         for (field, present) in [
-            ("harness", entries.iter().any(|(key, _)| key.text == "harness")),
-            ("profile", entries.iter().any(|(key, _)| key.text == "profile")),
-            ("source", entries.iter().any(|(key, _)| key.text == "source")),
+            (
+                "harness",
+                entries.iter().any(|(key, _)| key.text == "harness"),
+            ),
+            (
+                "profile",
+                entries.iter().any(|(key, _)| key.text == "profile"),
+            ),
+            (
+                "source",
+                entries.iter().any(|(key, _)| key.text == "source"),
+            ),
         ] {
             if !present {
                 self.missing(path, node, field);

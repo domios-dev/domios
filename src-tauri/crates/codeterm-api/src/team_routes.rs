@@ -331,11 +331,17 @@ pub async fn revise_team_role_specialization(
     (StatusCode, String),
 > {
     let result = tokio::task::spawn_blocking(move || {
-        revise_specialization_adapter(&headers, team_id, role, body, |team_id, role, body, caller| {
-            codeterm_orchestration::revise_team_role_specialization(
-                &state.svc, &team_id, &role, body, &caller,
-            )
-        })
+        revise_specialization_adapter(
+            &headers,
+            team_id,
+            role,
+            body,
+            |team_id, role, body, caller| {
+                codeterm_orchestration::revise_team_role_specialization(
+                    &state.svc, &team_id, &role, body, &caller,
+                )
+            },
+        )
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;

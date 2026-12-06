@@ -60,7 +60,9 @@ fn role_from(
                         )),
                         content: None,
                     });
-                } else if let Some(existing) = files.iter_mut().find(|existing| existing.path == path) {
+                } else if let Some(existing) =
+                    files.iter_mut().find(|existing| existing.path == path)
+                {
                     existing.content = None;
                 }
                 entries.insert(path.clone(), json.into_bytes());

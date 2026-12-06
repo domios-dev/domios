@@ -284,8 +284,14 @@ fn team_show_renders_managed_by_and_role_specializations() {
         "Managed by: plugin:dwarf-fortress / fortress-overseer (harness=rotterdom, rev=2) — Directs labor and stockpiles."
     );
     assert_eq!(lines[1], "Role specializations:");
-    assert!(lines[2].contains("scout") && lines[2].contains("cavern-scout") && lines[2].contains("rev=1"));
-    assert!(team_specialization_lines(&json!({ "managed_by": null, "specializations": [] })).is_empty());
+    assert!(
+        lines[2].contains("scout")
+            && lines[2].contains("cavern-scout")
+            && lines[2].contains("rev=1")
+    );
+    assert!(
+        team_specialization_lines(&json!({ "managed_by": null, "specializations": [] })).is_empty()
+    );
 }
 
 #[test]
@@ -321,7 +327,9 @@ fn specialization_revise_params_parse_stdin_profile_and_reject_unknown_fields() 
         None,
         None,
         None,
-        &mut std::io::Cursor::new(r#"{"id":"audio-producer","harness":"rotterdom","permissions":{"network":true}}"#),
+        &mut std::io::Cursor::new(
+            r#"{"id":"audio-producer","harness":"rotterdom","permissions":{"network":true}}"#,
+        ),
     );
     assert!(bad.is_err());
 }
