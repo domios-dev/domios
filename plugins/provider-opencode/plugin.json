@@ -1,6 +1,6 @@
 {
   "id": "opencode",
-  "version": "1.14.45",
+  "version": "1.14.46",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "capabilities": {
@@ -314,6 +314,14 @@
         "completionEvents": true
       },
       "hostApprovals": true,
+      "infrastructureProcesses": [
+        {
+          "executable": "opencode-pty",
+          "argsPrefix": [
+            "daemon"
+          ]
+        }
+      ],
       "interrupt": {
         "beforeFirstTurn": true
       },
