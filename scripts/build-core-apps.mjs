@@ -7,6 +7,7 @@ import { build as viteBuild } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { syncBuildDirectory } from "./build-artifacts.cjs";
+import { checkCoreAppBudgets } from "./check-core-app-budgets.mjs";
 
 function runPnpm(dir, args) {
   const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
@@ -73,6 +74,31 @@ function discoverCoreApps(root) {
     .sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+function coreViteConfig(app, outDir, htmlTailwindRuntime, watch = false) {
+  return {
+    configFile: false,
+    root: app.dir,
+    base: "./",
+    define: { __CODETERM_HTML_TAILWIND_RUNTIME__: JSON.stringify(htmlTailwindRuntime) },
+    plugins: [react(), tailwindcss()],
+    build: { outDir, emptyOutDir: !watch, ...(watch ? { watch: {} } : {}) },
+    logLevel: "warn",
+  };
+}
+
+export async function watchCoreApp({ root = process.cwd(), slug } = {}) {
+  const app = discoverCoreApps(root).find(candidate => candidate.slug === slug);
+  if (!app) throw new Error(`Unknown core app: ${slug}`);
+  const require = createRequire(path.join(root, "package.json"));
+  const htmlTailwindRuntime = fs.readFileSync(require.resolve("@tailwindcss/browser"), "utf8");
+  const watcher = await viteBuild(coreViteConfig(app, path.join(app.dir, "dist"), htmlTailwindRuntime, true));
+  watcher.on("event", event => {
+    if (event.code === "ERROR") console.error(event.error);
+    if (event.code === "END") console.log(`updated core app ${slug} -> apps/${slug}/dist/`);
+  });
+  return watcher;
+}
+
 export async function buildCoreApps({ root = process.cwd() } = {}) {
   const apps = discoverCoreApps(root);
   const declared = JSON.parse(fs.readFileSync(path.join(root, "core-apps.json"), "utf8"));
@@ -89,20 +115,7 @@ export async function buildCoreApps({ root = process.cwd() } = {}) {
   for (const app of apps) {
     const staging = fs.mkdtempSync(path.join(cache, `codeterm-core-app-${app.slug}-`));
     try {
-      await viteBuild({
-        configFile: false,
-        root: app.dir,
-        base: "./",
-        define: {
-          __CODETERM_HTML_TAILWIND_RUNTIME__: JSON.stringify(htmlTailwindRuntime),
-        },
-        plugins: [react(), tailwindcss()],
-        build: {
-          outDir: staging,
-          emptyOutDir: true,
-        },
-        logLevel: "warn",
-      });
+      await viteBuild(coreViteConfig(app, staging, htmlTailwindRuntime));
       syncBuildDirectory(staging, path.join(app.dir, "dist"));
       console.log(`built core app ${app.slug} -> apps/${app.slug}/dist/`);
     } finally {
@@ -110,17 +123,23 @@ export async function buildCoreApps({ root = process.cwd() } = {}) {
     }
   }
   await buildStudios(root, declared.studios);
+  const budgets = JSON.parse(fs.readFileSync(path.join(root, "scripts/core-app-budgets.json"), "utf8"));
+  console.log(`Core app bundles: ${checkCoreAppBudgets(root, budgets)} bytes`);
   return 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  buildCoreApps().then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (error) => {
-      console.error(error);
-      process.exitCode = 1;
-    },
-  );
+  const args = process.argv.slice(2);
+  if (args[0] === "--watch" && args.length === 2) {
+    watchCoreApp({ slug: args[1] }).then(watcher => {
+      const stop = () => { void watcher.close().then(() => { process.exitCode = 0; }); };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    }, error => { console.error(error); process.exitCode = 1; });
+  } else if (args.length === 0) {
+    buildCoreApps().then(code => { process.exitCode = code; }, error => { console.error(error); process.exitCode = 1; });
+  } else {
+    console.error("Usage: node scripts/build-core-apps.mjs [--watch SLUG]");
+    process.exitCode = 1;
+  }
 }

@@ -48,11 +48,14 @@ impl ProviderUpdateHost for ServiceContext {
         idle::provider_busy(self, provider)
     }
 
-    fn completed(&self, provider: &str, summary: &str) {
+    fn completed(&self, provider: &str, success: bool, summary: &str) {
         self.ui.emit(
             "provider-cli-completed",
             serde_json::json!({
-                "provider": provider, "operation": "update", "summary": summary,
+                "provider": provider,
+                "operation": "update",
+                "success": success,
+                "summary": summary,
             }),
         );
     }

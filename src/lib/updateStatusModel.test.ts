@@ -66,6 +66,8 @@ const visibilityCases: [string, UpdateRow[], Partial<typeof idle>, boolean][] = 
   ["checking only", [], { checking: true }, false],
   ["completed", [{ ...interfaceRow, state: "completed" }], {}, false],
   ["unavailable channel", [{ ...interfaceRow, state: "last_known", channelError: "HTTP 504" }], {}, false],
+  ["non-applicable offer", [{ ...interfaceRow, canApply: false }], {}, false],
+  ["unknown-latest manual updater", [{ ...interfaceRow, group: "Providers", targetVersion: null, state: "last_known", canApply: true }], {}, false],
   ["available", [interfaceRow], {}, true],
   ["active item", [{ ...interfaceRow, state: "active" }], {}, true],
   ["update run", [], { busy: true }, true],

@@ -1440,6 +1440,10 @@
           "method": "POST",
           "path": "/session/{sessionID}/abort"
         },
+        "session.summarize": {
+          "method": "POST",
+          "path": "/session/{sessionID}/summarize"
+        },
         "permission.reply": {
           "method": "POST",
           "path": "/permission/{requestID}/reply"
@@ -1519,9 +1523,13 @@
               "method": "PUT",
               "path": "/api/experimental/session/{sessionID}/instructions/entries/{key}"
             },
-              "session.abort": {
+            "session.abort": {
               "method": "POST",
               "path": "/api/session/{sessionID}/interrupt"
+            },
+            "v2.session.compact": {
+              "method": "POST",
+              "path": "/api/session/{sessionID}/compact"
             },
             "v2.permission.reply": {
               "method": "POST",
@@ -1538,6 +1546,10 @@
             "v2.provider.list": {
               "method": "GET",
               "path": "/api/provider"
+            },
+            "v2.model.list": {
+              "method": "GET",
+              "path": "/api/model"
             }
           },
           "requestEvents": {
@@ -1587,7 +1599,8 @@
         "provider.list",
         "provider.auth",
         "v2.integration.list",
-        "v2.provider.list"
+        "v2.provider.list",
+        "v2.model.list"
       ],
       "openThread": [
         "session.create",
@@ -1622,6 +1635,8 @@
         "v2.form.reject"
       ],
       "control": [
+        "session.summarize",
+        "v2.session.compact",
         "provider.list",
         "provider.auth",
         "provider.authorize",

@@ -38,6 +38,9 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
   const snapshotHistory = snapshot?.history;
   const snapshotHistoryPages = snapshot?.historyPages;
   const snapshotHistoryError = snapshot?.historyError;
+  const snapshotAutoRestart = snapshot?.autoRestart;
+  const snapshotRestoreState = snapshot?.restoreState;
+  const snapshotStoreMismatch = snapshot?.storeMismatch;
   const pending = useRef(false);
   const publish = (state: AgentRuntimeState | null) => {
     current.current = { key, state, questions: current.current.key === key ? current.current.questions : snapshotQuestions };
@@ -49,13 +52,14 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
     const next = snapshotState !== undefined && snapshotEpoch !== undefined
       ? { controls:snapshotControls, authentication:snapshotAuthentication, state: snapshotState, epoch: snapshotEpoch, reason: snapshotReason, failureCode: snapshotFailureCode, auth:snapshotAuth, login:snapshotLogin, loginBinding:snapshotLoginBinding, loginCodeInput:snapshotLoginCodeInput, codeSubmission:snapshotCodeSubmission, preferredLoginMethod:snapshotPreferredLoginMethod, loginChoices:snapshotLoginChoices, loginMethods:snapshotLoginMethods, loginProviderName:snapshotLoginProviderName, loginTerminal:snapshotLoginTerminal, apiKeyMethods:snapshotApiKeyMethods,
         active_turn_started_at_ms: snapshotStartedAt, last_turn_duration_ms: snapshotDuration,
-        history: snapshotHistory, historyPages: snapshotHistoryPages, historyError: snapshotHistoryError } : null;
+        history: snapshotHistory, historyPages: snapshotHistoryPages, historyError: snapshotHistoryError,
+        autoRestart: snapshotAutoRestart, restoreState: snapshotRestoreState, storeMismatch: snapshotStoreMismatch } : null;
     const state = runtimeStateFromSnapshot(current.current.key === key ? current.current.state : null, next);
     if (state?.auth === "signedOut") clearResetCreditsForTab(tabId);
     if (current.current.key === key && current.current.state === state && current.current.questions === snapshotQuestions) return;
     current.current = { key, state, questions: snapshotQuestions };
     setRecord(current.current);
-  }, [key, snapshotControls, snapshotAuthentication, snapshotState, snapshotEpoch, snapshotReason, snapshotFailureCode, snapshotStartedAt, snapshotDuration, snapshotHistory, snapshotHistoryPages, snapshotHistoryError, snapshotQuestions, snapshotAuth, snapshotLogin, snapshotLoginBinding, snapshotLoginCodeInput, snapshotCodeSubmission, snapshotPreferredLoginMethod, snapshotLoginChoices, snapshotLoginMethods, snapshotLoginProviderName, snapshotLoginTerminal, snapshotApiKeyMethods, tabId]);
+  }, [key, snapshotControls, snapshotAuthentication, snapshotState, snapshotEpoch, snapshotReason, snapshotFailureCode, snapshotStartedAt, snapshotDuration, snapshotHistory, snapshotHistoryPages, snapshotHistoryError, snapshotAutoRestart, snapshotRestoreState, snapshotStoreMismatch, snapshotQuestions, snapshotAuth, snapshotLogin, snapshotLoginBinding, snapshotLoginCodeInput, snapshotCodeSubmission, snapshotPreferredLoginMethod, snapshotLoginChoices, snapshotLoginMethods, snapshotLoginProviderName, snapshotLoginTerminal, snapshotApiKeyMethods, tabId]);
 
   useEffect(() => {
     generation.current++;

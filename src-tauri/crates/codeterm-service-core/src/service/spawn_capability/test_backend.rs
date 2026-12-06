@@ -16,6 +16,10 @@ impl ChatBackendProvider for SpawnableTestBackend {
         true
     }
 
+    fn supports_session_config(&self) -> bool {
+        true
+    }
+
     fn open_session(&self, _: serde_json::Value) -> Result<String, ChatBackendError> {
         Ok("session".into())
     }
@@ -56,6 +60,9 @@ impl ChatBackendProvider for RuntimeTestBackend {
     fn spawnable(&self) -> bool {
         true
     }
+    fn supports_session_config(&self) -> bool {
+        self.0.supports_session_config()
+    }
     fn describe(&self) -> crate::agent::provider::ProviderDescriptor {
         let mut descriptor = self.0.describe();
         descriptor.agent_runtime = Some(codeterm_plugin::agent_runtime::AgentRuntimeCapability {
@@ -72,6 +79,7 @@ impl ChatBackendProvider for RuntimeTestBackend {
             host_approvals: false,
             service_tiers: Vec::new(),
             background_processes: false,
+            infrastructure_processes: Vec::new(),
             goals: None,
             thread_history: None,
             stored_history: false,

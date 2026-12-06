@@ -16,7 +16,7 @@ import { FolderRecoveryNotice } from "./TabFailureNotice";
 import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
 import { paneStateModel } from "../shared/paneStateModel";
-import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, formatStoreMismatchDetails, runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { tabFailure, tabLaunched } from "../../lib/tabFailure";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
@@ -24,7 +24,6 @@ import { chatLaunchFailureDescription } from "./chatSetupModel";
 import { LaunchProviderQuestion } from "./LaunchProviderQuestion";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { ModelUnavailableCard } from "./ModelUnavailableCard";
-import { AutoRestartNotice } from "./recovery/AutoRestartNotice";
 import {
   PtyStartupTimeoutCard,
   PtyStartupWaitingCard,
@@ -103,8 +102,45 @@ export function ChatSetupState({
   if (view.kind === "locked") {
     return lock ? <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} /> : null;
   }
-  const autoRestart = tab?.agent_runtime_state?.autoRestart;
-  if (autoRestart) return <AutoRestartNotice restart={autoRestart} />;
+  const restore = effectiveRestoreState(tab?.agent_runtime_state);
+  if (restore?.kind === "recovering") return null;
+  if (restore?.kind === "store_mismatch" && !legacyChat) {
+    const title = restore.missingModel
+      ? `Model ${restore.missingModel} unavailable in current store`
+      : "Session store unavailable";
+    const readOnly = isReadOnlyTab(tab);
+    return (
+      <RecoveryNotice
+        cause="runtime"
+        severity="red"
+        rank={4}
+        testId="chat-launch-failed"
+        busy={recovery.restarting || fresh.startingNewSession}
+        title={recovery.restarting ? "Retrying session restore…" : title}
+        detail={fresh.actionError ? "A new session didn't start. Try again." : recovery.error ? "Retry didn't work" : null}
+        details={[fresh.actionError, recovery.error, formatStoreMismatchDetails(restore)].filter(Boolean).join("\n\n")}
+        primary={readOnly ? undefined : { label: "Retry", ariaLabel: "Retry session restore", loading: recovery.restarting, run: () => { void recovery.restart(); } }}
+        secondary={readOnly ? undefined : freshSessionAction(fresh)}
+      />
+    );
+  }
+  if (restore?.kind === "budget_exhausted" && !legacyChat) {
+    const readOnly = isReadOnlyTab(tab);
+    return (
+      <RecoveryNotice
+        cause="runtime"
+        severity="red"
+        rank={4}
+        testId="chat-launch-failed"
+        busy={recovery.restarting || fresh.startingNewSession}
+        title={recovery.restarting ? "Retrying session restore…" : "Session recovery failed"}
+        detail={fresh.actionError ? "A new session didn't start. Try again." : recovery.error ? "Retry didn't work" : null}
+        details={[fresh.actionError, recovery.error, `Recovery stopped after ${restore.attempts} of ${restore.limit} attempts.`, restore.reason].filter(Boolean).join("\n\n")}
+        primary={readOnly ? undefined : { label: "Retry", ariaLabel: "Retry session restore", loading: recovery.restarting, run: () => { void recovery.restart(); } }}
+        secondary={readOnly ? undefined : freshSessionAction(fresh)}
+      />
+    );
+  }
   if (view.kind === "exited") {
     const unavailable = isReadOnlyTab(tab) || legacyChat;
     const exited = restartRecovery("Restart", { title: "The agent exited", detail: unavailable ? "Same-session recovery is unavailable for this chat backend." : "Restart to continue this session." }, recovery, fresh);
@@ -177,8 +213,8 @@ export function ChatSetupState({
   // The attach can report a missing conversation before the runtime state names it; both are the same one notice.
   const attachConversationMissing = view.kind === "attach_failed" && isMissingRuntimeConversation(view.reason);
   if (!legacyChat && (runtimeSessionUnavailable(tab?.agent_runtime_state) || startUnbound || attachConversationMissing)) {
-    const detail = (attachConversationMissing ? view.reason : tab?.agent_runtime_state?.reason) ?? "";
-    const conversationMissing = attachConversationMissing || tab?.agent_runtime_state?.failureCode === "thread_not_found";
+    const detail = (attachConversationMissing ? view.reason : restore?.kind === "gone" ? restore.reason : tab?.agent_runtime_state?.reason) ?? "";
+    const conversationMissing = attachConversationMissing || restore?.kind === "gone" || tab?.agent_runtime_state?.failureCode === "thread_not_found";
     const title = startUnbound ? "The agent could not start a session" : conversationMissing ? MISSING_CONVERSATION_TITLE : "The agent no longer has this session";
     // A failed start is the same problem, so it folds into this card: pressing the action again is the retry.
     return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="chat-launch-failed" busy={fresh.startingNewSession}

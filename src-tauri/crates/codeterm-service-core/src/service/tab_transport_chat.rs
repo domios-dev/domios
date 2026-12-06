@@ -14,8 +14,10 @@ use crate::chatbackend::ChatBackendProvider;
 use crate::multiplexer::commands::MuxState;
 mod activity;
 mod close;
+mod inbound;
 mod liveness;
 mod recovery;
+mod usage;
 pub(crate) use recovery::RuntimeExitHandling;
 mod runtime_liveness;
 
@@ -35,10 +37,12 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
 }
 
 fn has_system_prompt(config: &serde_json::Value) -> bool {
-    config
-        .get("systemPrompt")
-        .and_then(|value| value.as_str())
-        .is_some_and(|prompt| !prompt.trim().is_empty())
+    ["systemPrompt", "customPrompt"].iter().any(|key| {
+        config
+            .get(*key)
+            .and_then(|value| value.as_str())
+            .is_some_and(|prompt| !prompt.trim().is_empty())
+    })
 }
 
 pub(crate) fn classify_chatbackend_instruction_delivery(
@@ -272,12 +276,37 @@ where
     })
 }
 
+pub(crate) fn chatbackend_context_config(
+    mut config: serde_json::Value,
+    session_config: bool,
+) -> serde_json::Value {
+    if !config.is_object() {
+        config = serde_json::json!({});
+    }
+    if session_config
+        && config
+            .get("hostSystemPrompt")
+            .and_then(|value| value.as_str())
+            .is_none()
+    {
+        let host = super::orchestrator::compose_runtime_system_prompt(
+            &mut super::SpawnAgentParams::default(),
+        );
+        if let Some(host) = host {
+            config["hostSystemPrompt"] = host.into();
+        }
+    }
+    config
+}
+
 fn build_chatbackend_open_session_ctx(
     tab_id: &str,
     workspace_id: Option<&str>,
     pad_dir: Option<&str>,
     config: serde_json::Value,
+    session_config: bool,
 ) -> serde_json::Value {
+    let config = chatbackend_context_config(config, session_config);
     let mut ctx = serde_json::Map::new();
     ctx.insert(
         "tabId".into(),
@@ -295,7 +324,14 @@ fn build_chatbackend_open_session_ctx(
             serde_json::Value::String(pad_dir.to_string()),
         );
     }
-    for key in ["systemPrompt", "preset", "model", "mode"] {
+    let host = config
+        .get("hostSystemPrompt")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    if let Some(host) = host {
+        ctx.insert("systemPrompt".into(), host.into());
+    }
+    for key in ["customPrompt", "promptMode", "preset", "model", "mode"] {
         if let Some(value) = config.get(key).and_then(|v| v.as_str()) {
             ctx.insert(key.into(), serde_json::Value::String(value.to_string()));
         }
@@ -448,6 +484,7 @@ impl ServiceContext {
             None,
         );
         self.orchestration().bind_planner_session(tab_id)?;
+        self.wake_user_owner_on_state_change(tab_id);
         Ok(nonce)
     }
 
@@ -477,6 +514,7 @@ impl ServiceContext {
             workspace_id.as_deref(),
             Some(&pad_dir),
             config,
+            provider.supports_session_config(),
         );
         ctx["bindingNonce"] = nonce.clone().into();
         let session_id = open_chatbackend_session(provider.as_ref(), ctx)?;
@@ -584,11 +622,17 @@ impl ServiceContext {
             return Err("tab_busy_refused: chat backend binding changed".into());
         }
         let provider = &bound.provider;
-        if let Err(error) = bound.preflight(session_id) {
-            self.chatbackend_liveness_failure(plugin_id, session_id, bound, &error);
-            return Err(format!(
-                "tab_busy_refused: chat_backend_unavailable: {error}"
-            ));
+        match bound.preflight(session_id) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err("tab_busy_refused: chat_backend_turn_active: agent is running; message was not sent".into());
+            }
+            Err(error) => {
+                self.chatbackend_liveness_failure(plugin_id, session_id, bound, &error);
+                return Err(format!(
+                    "tab_busy_refused: chat_backend_unavailable: {error}"
+                ));
+            }
         }
         self.arm_chatbackend_turn_deadline(bound);
         if let Err(error) =
@@ -700,6 +744,7 @@ impl ServiceContext {
         cursor: Option<&str>,
     ) -> Result<StructuredChat, String> {
         let bound = self.chatbackend_bound_session(plugin_id, session_id)?;
+        let _poll = bound.poll_gate.lock();
         self.chatbackend_provider(plugin_id)?;
         let result = bound.current().and_then(|()| {
             bound
@@ -711,6 +756,9 @@ impl ServiceContext {
             Ok(delta) => {
                 bound.observe(&delta);
                 self.observe_chatbackend_activity(plugin_id, session_id, &bound, &delta);
+                if delta.done == Some(true) {
+                    self.record_chatbackend_completed_usage(plugin_id, session_id, &bound, &delta);
+                }
                 Ok(delta)
             }
             Err(error) => {
@@ -764,6 +812,12 @@ impl ServiceContext {
             .remove(&(plugin_id.into(), session_id.into()));
         if let Some(bound) = bound {
             bound.cancel();
+            let expiry = inbound::settlement::expire_queued(
+                self,
+                &bound.tab_id,
+                Some(&bound.binding_nonce),
+                "chat_backend_recipient_changed_before_write",
+            );
             let result = bound
                 .provider
                 .close_session(session_id)
@@ -771,7 +825,13 @@ impl ServiceContext {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                 plugin_id, session_id,
             );
-            result
+            match (expiry, result) {
+                (Err(expiry), Err(close)) => {
+                    Err(format!("{expiry}; session close failed: {close}"))
+                }
+                (Err(error), _) | (_, Err(error)) => Err(error),
+                _ => Ok(()),
+            }
         } else {
             super::tab_chat::chatbackend_history::ChatBackendHistory::release(
                 plugin_id, session_id,

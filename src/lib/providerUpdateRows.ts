@@ -5,6 +5,25 @@ type ProfileStatus = { id: string; installed: boolean | null; package_version?: 
 export type ProviderUpdateTarget = { provider: string; profile: string | null };
 export type ProviderUpdateRow = UpdateRow & { kind: "provider"; target: ProviderUpdateTarget; canApply: boolean };
 
+export type ProviderRunState =
+  | { id: string; provider: string; name: string; state: "active"; fromVersion: string; targetVersion: string | null }
+  | { id: string; provider: string; name: string; state: "completed"; fromVersion?: string; newVersion: string | null }
+  | { id: string; provider: string; name: string; state: "failed"; fromVersion?: string; targetVersion?: string | null; failureReason: string };
+
+export interface ProviderCliCompletionEvent {
+  provider?: string;
+  operation?: string;
+  success?: boolean;
+  old_version?: string | null;
+  new_version?: string | null;
+  status?: ProviderCliStatus | null;
+  summary?: string | null;
+}
+
+export function providerRowId(providerId: string, profile: string | null = null): string {
+  return JSON.stringify(["provider", providerId, profile]);
+}
+
 function compare(current: string, latest: string): number | null {
   const parse = (value: string) => {
     const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value);
@@ -30,33 +49,214 @@ function compare(current: string, latest: string): number | null {
 }
 
 export function unavailableProviderUpdateRow(providerId: string, name: string): ProviderUpdateRow {
-  return { id: JSON.stringify(["provider", providerId, null]), group: "Providers", name: `${name} CLI`,
-    currentVersion: "Unknown", targetVersion: null, state: "last_known", alreadyCurrent: false,
-    kind: "provider", target: { provider: providerId, profile: null }, canApply: false, lastKnown: "Update availability unknown" };
+  return {
+    id: providerRowId(providerId),
+    group: "Providers",
+    name: `${name} CLI`,
+    currentVersion: "Unknown",
+    targetVersion: null,
+    state: "last_known",
+    alreadyCurrent: false,
+    kind: "provider",
+    target: { provider: providerId, profile: null },
+    canApply: false,
+  };
 }
 
 export function providerUpdateRows(providerId: string, name: string, status: ProviderCliStatus): ProviderUpdateRow[] {
   const profiles = status.launch_profiles as ProfileStatus[] | undefined;
-  if (profiles) return profiles.filter(profile => profile.installed !== false).map<ProviderUpdateRow>(profile => {
-    const current = profile.package_version ?? null, latest = profile.latest_package_version ?? null;
-    const comparison = current !== null && latest !== null ? compare(current, latest) : null;
-    const offer = comparison === -1;
-    return { id: JSON.stringify(["provider", providerId, profile.id]), group: "Providers", name: `${name} / ${profile.id} ${current ? "pinned package" : "CLI"}`,
-      currentVersion: current ?? "Unknown", targetVersion: offer ? latest : null,
-      state: offer ? "available" : "last_known", alreadyCurrent: false, kind: "provider", target: { provider: providerId, profile: profile.id }, canApply: false,
-      lastKnown: offer ? "Pinned package update available; changing the pin requires a separate supported operation." : comparison === null ? "Update availability unknown" : "No newer pinned package release found" };
-  });
+  if (profiles) {
+    return profiles
+      .filter(profile => profile.installed !== false)
+      .map<ProviderUpdateRow>(profile => {
+        const current = profile.package_version ?? null;
+        const latest = profile.latest_package_version ?? null;
+        const offer = current !== null && latest !== null && compare(current, latest) === -1;
+        return {
+          id: providerRowId(providerId, profile.id),
+          group: "Providers",
+          name: `${name} / ${profile.id} ${current ? "pinned package" : "CLI"}`,
+          currentVersion: current ?? "Unknown",
+          targetVersion: offer ? latest : null,
+          state: "last_known",
+          alreadyCurrent: false,
+          kind: "provider",
+          target: { provider: providerId, profile: profile.id },
+          canApply: false,
+        };
+      });
+  }
   if (!status.required || status.installed === false) return [];
-  const answered = (status as ProviderCliStatus & { update_check_answered?: boolean | null }).update_check_answered;
-  if (status.installed !== true || answered !== true || !status.detected_version) return [{
-    id: JSON.stringify(["provider", providerId, null]), group: "Providers", name: `${name} CLI`,
-    currentVersion: status.detected_version ?? "Unknown", targetVersion: null, state: "last_known", alreadyCurrent: false,
-    kind: "provider", target: { provider: providerId, profile: null }, canApply: false, lastKnown: "Update availability unknown",
-  }];
-  if (!status.latest_version || compare(status.detected_version, status.latest_version) !== -1) return [];
-  const running = status.update_job?.state === "running";
-  const canApply = !running && Boolean((status as ProviderCliStatus & { update_action_supported?: boolean }).update_action_supported && status.updater);
-  return [{ id: JSON.stringify(["provider", providerId, null]), group: "Providers", name: `${name} CLI`, currentVersion: status.detected_version,
-    targetVersion: status.latest_version, state: running ? "active" : "available", alreadyCurrent: false, kind: "provider", target: { provider: providerId, profile: null }, canApply,
-    lastKnown: running ? status.update_job?.summary : canApply ? undefined : status.update_refusal ?? "Update through the provider’s supported installation method." }];
+  const id = providerRowId(providerId);
+  const rowName = `${name} CLI`;
+  const target: ProviderUpdateTarget = { provider: providerId, profile: null };
+  const current = status.detected_version ?? null;
+  const answered = status.update_check_answered === true;
+  const hasNewerTarget = status.installed === true
+    && answered
+    && current !== null
+    && Boolean(status.latest_version)
+    && compare(current, status.latest_version!) === -1;
+  const targetVersion = hasNewerTarget ? status.latest_version! : null;
+  const hasUpdater = Boolean(status.updater) && status.update_action_supported !== false;
+  const job = status.update_job ?? null;
+
+  if (job?.state === "running") {
+    return [{
+      id, group: "Providers", name: rowName,
+      currentVersion: current ?? "Unknown",
+      targetVersion,
+      state: "active",
+      alreadyCurrent: false,
+      kind: "provider",
+      target,
+      canApply: false,
+    }];
+  }
+  if (job?.state === "failed" && hasNewerTarget) {
+    return [{
+      id, group: "Providers", name: rowName,
+      currentVersion: current!,
+      targetVersion,
+      state: "failed",
+      alreadyCurrent: false,
+      kind: "provider",
+      target,
+      canApply: hasUpdater,
+      failureReason: job.summary?.trim() || "Update failed",
+    }];
+  }
+  if (hasNewerTarget) {
+    return [{
+      id, group: "Providers", name: rowName,
+      currentVersion: current!,
+      targetVersion,
+      state: hasUpdater ? "available" : "last_known",
+      alreadyCurrent: false,
+      kind: "provider",
+      target,
+      canApply: hasUpdater,
+    }];
+  }
+  if (status.installed !== true || !answered || !current) {
+    const canManualUpdate = status.installed === true
+      && Boolean(status.updater)
+      && status.update_action_supported === true;
+    return [{
+      id, group: "Providers", name: rowName,
+      currentVersion: current ?? "Unknown",
+      targetVersion: null,
+      state: "last_known",
+      alreadyCurrent: false,
+      kind: "provider",
+      target,
+      canApply: canManualUpdate,
+    }];
+  }
+  return [];
+}
+
+export function applyProviderRunStates(
+  rows: readonly ProviderUpdateRow[],
+  runs: Readonly<Record<string, ProviderRunState>>,
+): ProviderUpdateRow[] {
+  const seen = new Set<string>();
+  const merged = rows.map(row => {
+    if (row.target.profile !== null) return row;
+    const run = runs[row.target.provider];
+    if (!run) return row;
+    seen.add(row.target.provider);
+    if (run.state === "active") {
+      return {
+        ...row,
+        currentVersion: run.fromVersion || row.currentVersion,
+        targetVersion: run.targetVersion ?? row.targetVersion,
+        state: "active" as const,
+        alreadyCurrent: false,
+        canApply: false,
+        failureReason: undefined,
+      };
+    }
+    if (run.state === "failed") {
+      return {
+        ...row,
+        targetVersion: row.targetVersion ?? run.targetVersion ?? null,
+        state: "failed" as const,
+        alreadyCurrent: false,
+        canApply: row.canApply,
+        failureReason: run.failureReason,
+      };
+    }
+    if (row.state === "available" && row.targetVersion && row.targetVersion !== run.newVersion) {
+      return row;
+    }
+    const newVersion = run.newVersion ?? (row.currentVersion !== "Unknown" ? row.currentVersion : null);
+    if (run.fromVersion && newVersion && run.fromVersion !== newVersion) {
+      return {
+        ...row,
+        currentVersion: run.fromVersion,
+        targetVersion: newVersion,
+        state: "completed" as const,
+        alreadyCurrent: true,
+        canApply: false,
+        failureReason: undefined,
+      };
+    }
+    return {
+      ...row,
+      currentVersion: newVersion ?? row.currentVersion,
+      targetVersion: null,
+      state: "completed" as const,
+      alreadyCurrent: true,
+      canApply: false,
+      failureReason: undefined,
+    };
+  });
+
+  for (const run of Object.values(runs)) {
+    if (seen.has(run.provider)) continue;
+    if (run.state === "active") {
+      merged.push({
+        id: run.id,
+        group: "Providers",
+        name: run.name,
+        currentVersion: run.fromVersion,
+        targetVersion: run.targetVersion,
+        state: "active",
+        alreadyCurrent: false,
+        kind: "provider",
+        target: { provider: run.provider, profile: null },
+        canApply: false,
+      });
+    } else if (run.state === "completed") {
+      const showTransition = Boolean(run.fromVersion && run.newVersion && run.fromVersion !== run.newVersion);
+      merged.push({
+        id: run.id,
+        group: "Providers",
+        name: run.name,
+        currentVersion: showTransition ? run.fromVersion! : (run.newVersion ?? run.fromVersion ?? "Unknown"),
+        targetVersion: showTransition ? run.newVersion : null,
+        state: "completed",
+        alreadyCurrent: true,
+        kind: "provider",
+        target: { provider: run.provider, profile: null },
+        canApply: false,
+      });
+    } else {
+      merged.push({
+        id: run.id,
+        group: "Providers",
+        name: run.name,
+        currentVersion: run.fromVersion ?? "Unknown",
+        targetVersion: run.targetVersion ?? null,
+        state: "failed",
+        alreadyCurrent: false,
+        kind: "provider",
+        target: { provider: run.provider, profile: null },
+        canApply: false,
+        failureReason: run.failureReason,
+      });
+    }
+  }
+  return merged;
 }

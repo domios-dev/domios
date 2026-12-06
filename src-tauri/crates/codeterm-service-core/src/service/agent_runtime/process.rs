@@ -20,7 +20,7 @@ pub struct Process {
     turn_members: parking_lot::Mutex<Vec<super::process_boundary::Member>>,
     session_baseline: parking_lot::Mutex<HashSet<(u32, u128)>>,
     first_turn_started: AtomicBool,
-    pub(super) tracked_os_background: parking_lot::Mutex<HashMap<(u32, u128), Vec<(u32, u128)>>>,
+    pub(super) tracked_os_background: parking_lot::Mutex<super::background::TrackedOsBackground>,
     pub(super) background_changed: Arc<tokio::sync::Notify>,
     pub(super) background_operation: tokio::sync::Mutex<()>,
     boundary: Option<Arc<super::process_boundary::Boundary>>,
@@ -51,7 +51,7 @@ impl Process {
             pid: None,
             session_baseline: parking_lot::Mutex::new(HashSet::new()),
             first_turn_started: AtomicBool::new(false),
-            tracked_os_background: parking_lot::Mutex::new(HashMap::new()),
+            tracked_os_background: parking_lot::Mutex::new(Default::default()),
             background_changed: Arc::new(tokio::sync::Notify::new()),
             background_operation: Default::default(),
             turn_members: parking_lot::Mutex::new(Vec::new()),
@@ -381,11 +381,14 @@ pub(super) fn spawn(
         crate::service::windows_job::Job::contain(&child)
             .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?,
     );
-    let boundary = Arc::new(super::process_boundary::Boundary::new(
-        pid,
-        #[cfg(windows)]
-        job.clone(),
-    )?);
+    let boundary = Arc::new(
+        super::process_boundary::Boundary::new(
+            pid,
+            #[cfg(windows)]
+            job.clone(),
+        )?
+        .with_infrastructure_processes(cap.infrastructure_processes.clone()),
+    );
     #[cfg(windows)]
     crate::service::windows_job::resume(&child)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
@@ -528,7 +531,7 @@ pub(super) fn spawn(
         pid: Some(pid),
         session_baseline: parking_lot::Mutex::new(HashSet::new()),
         first_turn_started: AtomicBool::new(false),
-        tracked_os_background: parking_lot::Mutex::new(HashMap::new()),
+        tracked_os_background: parking_lot::Mutex::new(Default::default()),
         background_changed: Arc::new(tokio::sync::Notify::new()),
         background_operation: Default::default(),
         turn_members: parking_lot::Mutex::new(Vec::new()),

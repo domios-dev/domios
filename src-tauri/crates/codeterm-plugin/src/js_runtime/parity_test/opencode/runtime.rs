@@ -16,6 +16,7 @@ async fn initialize(provider: &dyn AgentProvider, context: &RuntimeContext, fixt
         json!({"healthy":true,"version":"fixture"}),
         fixture["providers"].clone(),
         fixture["auth"].clone(),
+        fixture["providers"].clone(),
     ] {
         let step = provider
             .runtime_response(
@@ -41,9 +42,13 @@ async fn initialize(provider: &dyn AgentProvider, context: &RuntimeContext, fixt
 
 #[tokio::test]
 async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
-    let fixture = fixture();
+    let mut fixture = fixture();
+    fixture["providers"]["all"][0]["models"] =
+        json!({"model":{"capabilities":{"input":{"image":false}}}});
     let provider = super::opencode();
     let mut context: RuntimeContext = serde_json::from_value(fixture["context"].clone()).unwrap();
+    context.claimed_sends[0].input.attachments =
+        serde_json::from_value(json!([fixture["imageAttachment"]])).unwrap();
     initialize(&provider, &context, &fixture).await;
     let resume = RuntimeOperation::ResumeThread {
         thread_id: "ses_owned".into(),
@@ -62,6 +67,10 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        provider.runtime_usage_accounting(&context),
+        crate::token_usage::UsageAccounting::Transcript
+    );
     let submit = RuntimeOperation::SubmitTurn {
         thread_id: "ses_owned".into(),
         active_turn_id: None,
@@ -74,6 +83,7 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         panic!("prompt must use the shared request action")
     };
     assert_eq!(call.method, "session.prompt");
+    assert_eq!(call.params["body"]["parts"].as_array().unwrap().len(), 1);
     let message = call.params["body"]["messageID"].as_str().unwrap();
     let frames: Vec<RuntimeFrame> =
         serde_json::from_str(&fixture["frames"].to_string().replace("@message", message)).unwrap();
@@ -98,7 +108,20 @@ async fn opencode_runtime_source_fixture_matches_native_quickjs_projection() {
         .iter()
         .map(|event| event["kind"].clone())
         .collect();
-    assert_eq!(json!(kinds), fixture["expectedKinds"]);
+    let mut expected = fixture["expectedKinds"].as_array().unwrap().clone();
+    expected.insert(2, json!("chatItem"));
+    assert_eq!(json!(kinds), json!(expected));
+    let users: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "chatItem" && event["item"]["type"] == "user")
+        .collect();
+    assert_eq!(users.len(), 1);
+    assert_eq!(
+        users[0]["item"]["attachments"][0]["id"],
+        fixture["imageAttachment"]["id"]
+    );
     assert_eq!(
         events
             .as_array()

@@ -896,6 +896,7 @@ fn format_early_exit(exit_code: Option<i32>, logs: &Arc<Mutex<LogRing>>) -> Stri
 pub fn start_admitted_backend_for_app(
     spec: &AppBackendSpec,
     source: &super::types::WorkspaceAppSource,
+    core: bool,
     app_id: &str,
     slug: Option<&str>,
     app_dir: Option<&Path>,
@@ -903,7 +904,7 @@ pub fn start_admitted_backend_for_app(
     data_dir: &Path,
 ) -> Result<(Arc<ManagedBackend>, PathBuf), WorkspaceAppError> {
     let mut resolved = spec.clone();
-    if super::node_runtime::is_node_core_backend(source, &spec.command) {
+    if super::node_runtime::is_node_core_backend(source, core, &spec.command) {
         let path = super::node_runtime::resolved_node()
             .map_err(WorkspaceAppError::BackendStartFailed)?
             .ok_or_else(|| WorkspaceAppError::BackendStartFailed("Node.js is missing".into()))?;

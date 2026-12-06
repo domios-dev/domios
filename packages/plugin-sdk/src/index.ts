@@ -1,3 +1,4 @@
+export type {InboundBoundary, InboundBoundaryIdentity, ConsumeInboundBoundary, InboundBoundaryReceipt} from "./chatBackend";
 export type { HostIo, HostIoFs, HostIoRequest, HostIoSteps } from "./io";
 export type { HostIoResult } from "./ioResults";
 // @codeterm/plugin-sdk — plugin contracts and pure recorded-diff mapping helpers.

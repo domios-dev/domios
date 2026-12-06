@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { composerPickerState, createApprovalLatch, recallPrompt, approvalActions, approvalHotkey, contextMeter, rememberPrompt, swapStash } from "./composerModels";
+import { composerPickerState, createApprovalLatch, recallPrompt, approvalActions, approvalHotkey, rememberPrompt, swapStash } from "./composerModels";
 import { modelSwitchLabel, supportsLiveModelSwitch } from "../../lib/modelSwitch";
 
 test("approval docking orders allow, always allow, then reject without changing response values or hotkeys", () => {
@@ -10,12 +10,6 @@ test("approval docking orders allow, always allow, then reject without changing 
   assert.equal(approvalHotkey(prompt, "Digit9"), undefined);
   assert.equal(approvalHotkey(prompt, "Numpad1"), undefined);
   assert.equal(approvalHotkey({ ...prompt, multi_select: true }, "Digit1"), undefined);
-});
-
-test("context requires real finite token counts and caps only the display percentage", () => {
-  for (const value of [null, {}, { used_tokens: 3 }, { used_tokens: -1, window_tokens: 10 }, { used_tokens: 4, window_tokens: 0 }, { used_tokens: Infinity, window_tokens: 10 }]) assert.equal(contextMeter(value), null);
-  assert.deepEqual(contextMeter({ used_tokens: 25, window_tokens: 100 }), { used: 25, window: 100, percent: 25 });
-  assert.deepEqual(contextMeter({ used_tokens: 120, window_tokens: 100 }), { used: 120, window: 100, percent: 100 });
 });
 
 test("recall retains distinct submitted prompts within a bounded stack", () => {

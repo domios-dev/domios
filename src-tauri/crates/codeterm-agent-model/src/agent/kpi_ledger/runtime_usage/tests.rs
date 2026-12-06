@@ -1,6 +1,82 @@
 use super::*;
 use crate::agent::kpi_ledger::TokenCounts;
 
+#[test]
+fn session_accounting_authority_survives_reload_and_later_source_discovery() {
+    let root = tempfile::tempdir().unwrap();
+    {
+        let ledger = KpiLedger::open(root.path()).unwrap();
+        assert!(ledger
+            .claim_usage_session_source(
+                "opencode",
+                "modern",
+                codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
+            )
+            .unwrap());
+        assert!(ledger
+            .claim_usage_session_source(
+                "opencode",
+                "legacy",
+                codeterm_plugin::token_usage::UsageAccounting::Transcript
+            )
+            .unwrap());
+    }
+    let ledger = KpiLedger::open(root.path()).unwrap();
+    assert!(!ledger
+        .claim_usage_session_source(
+            "opencode",
+            "modern",
+            codeterm_plugin::token_usage::UsageAccounting::Transcript
+        )
+        .unwrap());
+    assert!(!ledger
+        .claim_usage_session_source(
+            "opencode",
+            "legacy",
+            codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
+        )
+        .unwrap());
+    assert!(ledger
+        .claim_usage_session_source(
+            "other",
+            "modern",
+            codeterm_plugin::token_usage::UsageAccounting::Transcript
+        )
+        .unwrap());
+    assert!(ledger
+        .claim_usage_session_source(
+            "opencode",
+            "modern",
+            codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
+        )
+        .unwrap());
+}
+
+#[test]
+fn empty_old_scoped_cursor_cannot_claim_runtime_session_authority() {
+    let root = tempfile::tempdir().unwrap();
+    let ledger = KpiLedger::open(root.path()).unwrap();
+    let source = "legacy.db\u{1}exact-session";
+    ledger.remember_usage_provider(source, "opencode").unwrap();
+    ledger
+        .insert_usage_batch(&[], source, super::super::UsageCursorState::default())
+        .unwrap();
+    assert!(ledger
+        .claim_usage_session_source(
+            "opencode",
+            "exact-session",
+            codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
+        )
+        .unwrap());
+    assert!(!ledger
+        .claim_usage_session_source(
+            "opencode",
+            "exact-session",
+            codeterm_plugin::token_usage::UsageAccounting::Transcript
+        )
+        .unwrap());
+}
+
 fn usage(response: &str, input: u64) -> KpiEventInput {
     KpiEventInput {
         plan_id: Some("plan".into()),

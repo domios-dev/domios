@@ -1,0 +1,7 @@
+{
+  "identity": {"sessionId":"owned-session","bindingNonce":"owned-nonce","boundaryId":"native-boundary","run":1,"round":1,"kind":"domios_result","callId":"owned-call","resultId":"owned-result"},
+  "claims": [
+    {"sendId":"423e06e7-580f-4fa2-b4d3-50d44c052410","text":"opaque-input-a"},
+    {"sendId":"cf359221-e011-4c28-9a9f-f17bce3d0520","text":"opaque-input-b"}
+  ]
+}

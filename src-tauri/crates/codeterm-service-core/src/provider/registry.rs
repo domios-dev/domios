@@ -205,8 +205,6 @@ impl ProviderRegistry {
                 super::profile_updates::check_profiles(id, &capability, profiles);
             }
         } else if status.installed == Some(true) {
-            status.update_action_supported =
-                provider.provider_self_update_capability().is_some() && status.updater.is_some();
             let answer = provider
                 .supports_update_check()
                 .then(|| provider.check_for_update())
@@ -220,6 +218,28 @@ impl ProviderRegistry {
                 status.detected_version.as_deref(),
             )
             .map(|version| version.latest_version);
+            let compatibility = provider.cli_compatibility();
+            let self_update = provider.provider_self_update_capability().is_some();
+            status.update_action_supported = status.required
+                && status.update_refusal.is_none()
+                && match (status.updater.as_deref(), status.latest_version.as_deref()) {
+                    (Some(updater), Some(target)) => {
+                        crate::service::provider_update::compatible_command_for_target(
+                            updater,
+                            target,
+                            compatibility.as_ref(),
+                        )
+                        .is_ok()
+                    }
+                    (Some(updater), None) => {
+                        !self_update
+                            && !updater.contains("{version}")
+                            && compatibility.as_ref().is_none_or(|manifest| {
+                                manifest.validate().is_ok() && manifest.breaking.is_empty()
+                            })
+                    }
+                    (None, _) => false,
+                };
         }
         if !self
             .agents

@@ -16,6 +16,7 @@ use super::registry::{
 use super::types::{AppBackendRuntimeInfo, AppBackendStatus, WorkspaceAppSource};
 use super::validation::is_windows_reserved_name;
 use crate::config::{self, ConfigState};
+use crate::service::team_lifecycle_admission::AppRootEpoch;
 use crate::service::ServiceContext;
 
 mod fs_ops;
@@ -251,6 +252,22 @@ fn persist_apps_config(
     Ok(updated)
 }
 
+fn with_valid_root_cutover<T>(
+    svc: &ServiceContext,
+    epoch: &AppRootEpoch,
+    cutover: impl FnOnce() -> Result<T, AppsRootMoveError>,
+) -> Result<T, AppsRootMoveError> {
+    svc.with_app_root_write(|write| {
+        if !write.unchanged_since(epoch) {
+            return Err(AppsRootMoveError::VerificationFailed(
+                "Apps changed while the folder was being copied".into(),
+            ));
+        }
+        cutover()
+    })
+    .map_err(AppsRootMoveError::Io)?
+}
+
 fn emit_progress(svc: &ServiceContext, progress: &AppsRootMoveProgress) {
     if let Ok(value) = serde_json::to_value(progress) {
         svc.ui.emit(APPS_ROOT_MOVE_PROGRESS_EVENT, value);
@@ -356,9 +373,13 @@ impl WorkspaceAppsRegistry {
         Ok(())
     }
 
-    fn rebase_active_instances(&self, svc: &ServiceContext, old_root: &Path, new_root: &Path) {
+    fn rebase_active_instances(
+        &self,
+        old_root: &Path,
+        new_root: &Path,
+    ) -> Vec<(String, WorkspaceAppSource)> {
         let old_canonical = old_root.canonicalize().ok();
-        let updated_ids: Vec<(String, WorkspaceAppSource)> = {
+        {
             let mut guard = self.inner.lock();
             let mut changed = Vec::new();
             for (id, entry) in guard.active.iter_mut() {
@@ -409,10 +430,6 @@ impl WorkspaceAppsRegistry {
                 }
             }
             changed
-        };
-        for (id, source) in updated_ids {
-            self.sync_app_watch(svc, &id, &source);
-            self.persist_app(svc, &id);
         }
     }
 
@@ -546,6 +563,10 @@ impl WorkspaceAppsRegistry {
             ));
         }
         let _flag_guard = MoveFlagGuard(&self.move_in_progress);
+
+        let root_epoch = svc
+            .with_app_root_write(|write| write.epoch())
+            .map_err(AppsRootMoveError::Io)?;
 
         let current_paths = AppsPaths::from_service(svc);
         let default_root = current_paths.default_root().to_path_buf();
@@ -724,14 +745,23 @@ impl WorkspaceAppsRegistry {
         };
         let next_config_root = (!to_is_default).then(|| to_display.clone());
 
-        let updated_cfg = match persist_apps_config(svc, config_path, |cfg| {
-            cfg.apps.root = next_config_root.clone();
-            if let Some(prev) = next_previous.clone() {
-                cfg.apps.previous_root = Some(prev);
+        let switched = with_valid_root_cutover(svc, &root_epoch, || {
+            if !paths_equal(AppsPaths::from_service(svc).root(), &from) {
+                return Err(AppsRootMoveError::VerificationFailed(
+                    "Apps root changed while the folder was being copied".into(),
+                ));
             }
-            Ok(())
-        }) {
-            Ok(cfg) => cfg,
+            let cfg = persist_apps_config(svc, config_path, |cfg| {
+                cfg.apps.root = next_config_root.clone();
+                if let Some(prev) = next_previous.clone() {
+                    cfg.apps.previous_root = Some(prev);
+                }
+                Ok(())
+            })?;
+            Ok((cfg, self.rebase_active_instances(&from, &to)))
+        });
+        let (updated_cfg, rebased) = match switched {
+            Ok(result) => result,
             Err(err) => return Err(abort(aside, err)),
         };
 
@@ -741,7 +771,10 @@ impl WorkspaceAppsRegistry {
             kept::record_original(&from, &verified_sha256);
         }
 
-        self.rebase_active_instances(svc, &from, &to);
+        for (id, source) in rebased {
+            self.sync_app_watch(svc, &id, &source);
+            self.persist_app(svc, &id);
+        }
 
         emit_progress(
             svc,

@@ -1,7 +1,8 @@
 use super::super::records::{
     DeskAgentSessionIdentity, DeskSnapshot, DeskTab, DeskTeam, DeskWorkspace,
 };
-use super::super::{queries, retain_orphan_teams, DeskRepository};
+use super::super::{queries, reap_fence, retain_orphan_teams, DeskRepository};
+use super::super::{startup_reservation, DeskStartupReservation, DeskTeamLifecycle};
 use super::{
     insert_identity, insert_layout, insert_tab, insert_team, insert_workspace,
     renumber_ordered_rows_if_needed, OrderedTable,
@@ -98,7 +99,22 @@ impl DeskRepository {
         expected: Revision,
         omitted_tabs: HashSet<String>,
     ) -> Completion<Committed<()>> {
-        self.submit_delta_retaining_tabs(snapshot, expected, true, omitted_tabs)
+        self.submit_delta_retaining_tabs(snapshot, expected, true, omitted_tabs, None)
+    }
+
+    pub fn save_preserving_with_startup_reservation(
+        &self,
+        snapshot: DeskSnapshot,
+        expected: Revision,
+        reservation: DeskStartupReservation,
+    ) -> Completion<Committed<()>> {
+        self.submit_delta_retaining_tabs(
+            snapshot,
+            expected,
+            false,
+            HashSet::new(),
+            Some(reservation),
+        )
     }
 
     fn submit_delta(
@@ -107,7 +123,7 @@ impl DeskRepository {
         expected: Revision,
         reduce: bool,
     ) -> Completion<Committed<()>> {
-        self.submit_delta_retaining_tabs(snapshot, expected, reduce, HashSet::new())
+        self.submit_delta_retaining_tabs(snapshot, expected, reduce, HashSet::new(), None)
     }
 
     fn submit_delta_retaining_tabs(
@@ -116,6 +132,7 @@ impl DeskRepository {
         expected: Revision,
         reduce: bool,
         omitted_tabs: HashSet<String>,
+        reservation: Option<DeskStartupReservation>,
     ) -> Completion<Committed<()>> {
         let mut validated = match ValidatedInventory::new(snapshot) {
             Ok(validated) => validated,
@@ -125,8 +142,14 @@ impl DeskRepository {
             cost.saturating_add(tab_id.len())
         });
         validated.omitted_tabs = omitted_tabs;
+        if let Some(reservation) = reservation.as_ref() {
+            match reservation.validate() {
+                Ok(cost) => validated.cost = validated.cost.saturating_add(cost),
+                Err(error) => return Completion::settled(Err(error)),
+            }
+        }
         self.storage.submit_mutation(validated.cost, move |cx| {
-            apply_delta(cx, validated, expected, reduce)
+            apply_delta(cx, validated, expected, reduce, reservation)
         })
     }
 }
@@ -174,6 +197,7 @@ fn apply_delta(
     submitted: ValidatedInventory,
     expected: Revision,
     reduce: bool,
+    reservation: Option<DeskStartupReservation>,
 ) -> Result<(), StorageError> {
     let current = queries::load(cx.conn)?;
     expect_matches(
@@ -183,6 +207,25 @@ fn apply_delta(
     )?;
     let target = submitted.target(&current.snapshot, reduce)?;
     validate_references(&target)?;
+    reap_fence::reject_fenced_references(cx.conn, &target)?;
+    if let Some(reservation) = reservation.as_ref() {
+        if current
+            .snapshot
+            .teams
+            .iter()
+            .any(|team| team.id == reservation.team_id)
+            || !reservation.has_no_previous_members(&current.snapshot)
+            || !target.teams.iter().any(|team| {
+                team.id == reservation.team_id && team.lifecycle == DeskTeamLifecycle::Forming
+            })
+            || !reservation.matches_members(&target)
+        {
+            return Err(StorageError::invalid(
+                "startup Team reservation",
+                "requires a newly created forming Team with exactly the reserved members",
+            ));
+        }
+    }
 
     let initial_rows = cx.rows_written;
     let workspace_record_revisions = queries::load_workspace_record_revisions(cx.conn)?;
@@ -198,6 +241,9 @@ fn apply_delta(
         reduce,
     )?;
     apply_teams(cx, &current.snapshot, &current.team_revisions, &target)?;
+    if let Some(reservation) = reservation.as_ref() {
+        startup_reservation::insert(cx, reservation)?;
+    }
     apply_identities(cx, &current.snapshot, &identity_revisions, &target)?;
     let workspace_order_changed =
         apply_workspaces(cx, &current, &workspace_record_revisions, &target)?;

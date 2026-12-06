@@ -25,7 +25,7 @@ import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { ChatTabRecovery } from "./ChatTabRecovery";
 import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
-import { runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
 import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
 
@@ -380,7 +380,7 @@ function TabSessionChatBody({
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
   const chatChannelLoading = !firstTurnReady && !tabLock.locked && attachmentState !== "failed" && !runtimeFailed && (loading || recovering);
   const chatLoading = !showRemoteState && !remoteChatReconnecting && chatChannelLoading;
-  const restoreLoadRefused = runtimeSessionUnavailable(runtime.state);
+  const restoreLoadRefused = effectiveRestoreState(runtime.state) !== null || runtimeSessionUnavailable(runtime.state);
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
   const setupView = showRemoteState ? { kind: "none" as const } : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? { kind: "none" as const } : chatBodyView({

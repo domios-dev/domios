@@ -187,6 +187,14 @@ pub struct RuntimeProfileDetection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeInfrastructureProcess {
+    pub executable: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args_prefix: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentRuntimeCapability {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -224,6 +232,12 @@ pub struct AgentRuntimeCapability {
     pub service_tiers: Vec<super::RuntimeServiceTier>,
     #[serde(default)]
     pub background_processes: bool,
+    /// Late-start helper daemons spawned directly by the runtime itself (for example a PTY
+    /// service daemon). Matching direct runtime descendants are treated as transparent
+    /// infrastructure: excluded from user background work and protected from Stop while
+    /// preserving their own real user command descendants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub infrastructure_processes: Vec<RuntimeInfrastructureProcess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub goals: Option<RuntimeGoalCapability>,

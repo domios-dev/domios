@@ -1148,3 +1148,35 @@ fn a_vanished_failing_plugin_stops_being_recorded() {
         "a removed folder must not keep a failure record alive"
     );
 }
+#[test]
+fn invalid_channel_reload_suspends_core_shadowing_without_dropping_app_metadata() {
+    let caps = test_caps();
+    let app = crate::bundled_apps::PluginBundledAppDescriptor {
+        plugin_id: "studio".into(),
+        plugin_display_name: "Studio".into(),
+        plugin_version: "1.1.0".into(),
+        slug: "studio".into(),
+        title: "Studio".into(),
+        description: "Studio".into(),
+        icon: "film".into(),
+        dir: std::path::PathBuf::from("app"),
+        entry: "index.html".into(),
+        open_handles: vec![],
+        opens: vec![],
+        backend: None,
+        when: vec!["edit".into()],
+        cli: None,
+        skill: None,
+        embeds: vec![],
+        audience: None,
+        revision: 2,
+        content_revision: 10,
+        official_channel: true,
+    };
+    caps.bundled_apps.register("studio", Arc::new(vec![app]));
+    assert!(caps.suspend_invalid_channel_apps("studio"));
+    let after = caps.bundled_apps.get("studio").unwrap();
+    assert!(!after[0].official_channel);
+    assert_eq!(after[0].when, vec!["edit"]);
+    assert!(!caps.suspend_invalid_channel_apps("studio"));
+}

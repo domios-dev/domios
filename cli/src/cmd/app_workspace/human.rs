@@ -520,6 +520,21 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             lines
         }
         AppAction::Delete { slug, .. } => vec![format!("Deleted {slug}")],
+        AppAction::Source { .. } => {
+            let origin = value
+                .get("origin")
+                .and_then(Value::as_str)
+                .unwrap_or("released");
+            let version = value
+                .get("version")
+                .and_then(Value::as_str)
+                .map(|v| format!(" {v}"))
+                .unwrap_or_default();
+            vec![format!(
+                "{origin}{version}: {}",
+                value.get("source").unwrap_or(&Value::Null)
+            )]
+        }
         AppAction::Unfork { slug } => vec![format!("Unforked {slug}; the bundled app is back")],
         AppAction::Close { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);

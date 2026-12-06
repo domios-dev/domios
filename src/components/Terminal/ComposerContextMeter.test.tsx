@@ -11,10 +11,14 @@ test("the Context button reads the published window and returns focus on keyboar
   const root = createRoot(host);
   try {
     await act(async () => root.render(<ComposerContextMeter context={{ used_tokens: 20_000, window_tokens: 80_000 }} />));
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="context 25% of window"]')!;
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="context 25% used (20K of 80K)"]')!;
+    expect(trigger.textContent).toBe("25%");
+    const ring = trigger.querySelectorAll('svg[data-usage-context="true"] circle')[1]!;
+    expect(ring.getAttribute("stroke-dasharray")).toBe("25 100");
     await act(async () => trigger.click());
     const dialog = document.querySelector('[role="dialog"][aria-label="usage details"]')!;
-    expect(dialog.textContent).toContain("20K of 80K tokens");
+    expect(dialog.textContent).toContain("25%");
+    expect(dialog.textContent).toContain("20K of 80K used · 60K left");
     const close = dialog.querySelector("button")!;
     expect(document.activeElement).toBe(close);
     await act(async () => close.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));

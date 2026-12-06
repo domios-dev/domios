@@ -14,17 +14,31 @@ pub fn runtime_file_rules(root: &Path) -> io::Result<Option<Vec<String>>> {
     }
 }
 
+pub fn runtime_directory_explicit(relative: &str, rules: &[String]) -> bool {
+    let prefix = format!("{relative}/");
+    rules.iter().any(|rule| rule.starts_with(&prefix))
+}
+
 pub fn runtime_file_allowed(relative: &str, rules: &[String]) -> bool {
-    if relative.split('/').any(|part| {
-        part.starts_with('.')
-            || matches!(
-                part,
-                "src" | "tests" | "fixtures" | "node_modules" | "target"
-            )
-    }) || relative.contains(".test.")
-        || relative.ends_with(".ts")
-        || relative.ends_with(".tsx")
+    let parts: Vec<_> = relative.split('/').collect();
+    for (index, part) in parts.iter().enumerate() {
+        if part.starts_with('.') || matches!(*part, "tests" | "fixtures" | "target") {
+            return false;
+        }
+        if matches!(*part, "src" | "node_modules") {
+            let prefix = format!("{}/", parts[..=index].join("/"));
+            if !rules.iter().any(|rule| {
+                rule.starts_with(&prefix)
+                    && (relative == rule || (rule.ends_with('/') && relative.starts_with(rule)))
+            }) {
+                return false;
+            }
+        }
+    }
+    if relative.contains(".test.")
         || relative.ends_with(".map")
+        || ((relative.ends_with(".ts") || relative.ends_with(".tsx"))
+            && !(relative.starts_with("app/assets/") && rules.iter().any(|rule| rule == relative)))
     {
         return false;
     }
@@ -50,15 +64,18 @@ fn copy_directory(
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .map_err(io::Error::other)?
+            .to_string_lossy()
+            .replace('\\', "/");
         if name.starts_with('.')
-            || matches!(
-                name.as_ref(),
-                "node_modules" | "target" | "Thumbs.db" | "desktop.ini"
-            )
+            || matches!(name.as_ref(), "target" | "Thumbs.db" | "desktop.ini")
+            || (name == "node_modules" && !runtime_directory_explicit(&relative, rules))
         {
             continue;
         }
-        let path = entry.path();
         let kind = entry.file_type()?;
         if kind.is_symlink() {
             return Err(io::Error::other(format!(

@@ -70,7 +70,7 @@ afterEach(() => {
 const coreUnavailable = "Plugin channel unavailable: repository not found or not readable without access (github.com/rollacode/codeterm.git). Domios will retry.";
 const communityUnavailable = "Plugin channel unavailable: network unavailable (example.com/community.git). Domios will retry.";
 
-it("keeps an unreachable core channel silent and names its cause as a diagnostic", async () => {
+it("keeps an unreachable core channel silent with no panel disclosure", async () => {
   const core: UpdateAvailabilitySnapshot = { items: [
     { ...snapshot.items[0], latest: "1.0.0", state: "up_to_date" },
     { ...snapshot.items[3], id: "claude", installed: "1.14.14", latest: "1.14.4", reason: "local_ahead", channel: "codeterm-core" },
@@ -84,10 +84,8 @@ it("keeps an unreachable core channel silent and names its cause as a diagnostic
     expect(host.querySelector('button[aria-label^="Update "]:not([aria-label="Update all"])')).toBeNull();
     expect(host.querySelector('[aria-label="Installed plugin ahead of channel"]')).toBeNull();
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    const details = host.querySelector<HTMLDetailsElement>('details[aria-label="Update check details"]')!;
-    expect(details.open).toBe(false);
-    expect(details.textContent).toContain("codeterm-core plugin channel: repository not found");
-    const updateAll = [...host.querySelectorAll("button")].find(button => button.textContent === "Update all")!;
+    expect(host.querySelector("details")).toBeNull();
+    const updateAll = host.querySelector<HTMLButtonElement>('button[aria-label="Update all"]')!;
     expect(updateAll.disabled).toBe(true);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -106,15 +104,15 @@ it("keeps the trigger hidden and skips the toast when the app source fails", asy
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("wires local-ahead information for a non-core plugin without a failure badge", async () => {
+it("keeps local-ahead plugins quiet without a failure badge or panel text", async () => {
   const ahead: UpdateAvailabilitySnapshot = { items: [{ ...snapshot.items[1], id: "lark", installed: "2.0.0", latest: "1.0.0", state: "up_to_date", reason: "local_ahead" }], errors: {} };
   fake.check.mockResolvedValue(ahead);
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
     await act(async () => root.render(<UpdatePanelProvider><UpdateTrayWithActions /><UpdatePanel waves={false} /></UpdatePanelProvider>));
-    expect(host.querySelector('[role="status"][aria-label="Installed plugin ahead of channel"]')?.textContent)
-      .toBe(classifyUpdateStatus(ahead).information[0]);
+    expect(classifyUpdateStatus(ahead).information).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Update"]')).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -239,7 +237,7 @@ it.each([false, true])("shows the native refusal after applying when the Updates
     });
     await render();
     expect(host.querySelector('[data-testid="update-screen"]')).toBeNull();
-    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain("Update blocked by busy tabs");
+    expect(dialog()?.querySelector('[role="alert"]')?.getAttribute("aria-label")).toContain("Update blocked by busy tabs");
     const blocker = dialog()?.querySelector('[aria-label="Tabs blocking the update"]');
     expect(blocker?.textContent).toContain("Build");
     expect(blocker?.textContent).toContain("Project");
@@ -264,7 +262,7 @@ it("keeps a failed channel on its own row while Update all applies the healthy c
   try {
     await act(async () => root.render(<UpdatePanelProvider><UpdateTrayWithActions /><UpdatePanel waves={false} /></UpdatePanelProvider>));
     expect(host.querySelector('[aria-label="community plugin channel unavailable"]')).toBeNull();
-    expect(host.querySelector('details[aria-label="Update check details"]')?.textContent).toContain("network unavailable (example.com/community.git)");
+    expect(host.querySelector("details")).toBeNull();
     const failedApply = host.querySelector<HTMLButtonElement>('button[aria-label="Update lark"]')!;
     const healthyApply = host.querySelector<HTMLButtonElement>('button[aria-label="Update teams-client"]')!;
     expect(failedApply).toBeNull();
@@ -272,11 +270,10 @@ it("keeps a failed channel on its own row while Update all applies the healthy c
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Update"]')!;
     await act(async () => trigger.click());
     const panel = document.querySelector('[role="dialog"][aria-label="Updates"]')!;
-    const updateAll = [...panel.querySelectorAll("button")].find(button => button.textContent === "Update all")!;
+    const updateAll = panel.querySelector<HTMLButtonElement>('button[aria-label="Update all"]')!;
     await act(async () => updateAll.click());
     expect(fake.plugin).toHaveBeenCalledExactlyOnceWith({ kind: "update", pluginId: "teams-client" });
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(panel.textContent).toContain("community plugin channel: network unavailable");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -299,7 +296,6 @@ it("allows Update from a healthy channel while another channel is unavailable", 
     await act(async () => healthyApply.click());
     expect(fake.plugin).toHaveBeenCalledExactlyOnceWith({ kind: "update", pluginId: "teams-client" });
     expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(panel.textContent).toContain("community plugin channel: network unavailable");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -398,7 +394,7 @@ for (const origin of ["startup", "event"] as const) {
   });
 }
 
-it("keeps a failed explicit check neutral and shows a failed update through the model with collapsed diagnostics", async () => {
+it("keeps a failed explicit check quiet and shows a failed update through the error tooltip icon", async () => {
   fake.check.mockResolvedValue(snapshot);
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
@@ -406,29 +402,30 @@ it("keeps a failed explicit check neutral and shows a failed update through the 
     await act(async () => root.render(<UpdatePanelProvider><UpdateTrayWithActions /></UpdatePanelProvider>));
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Update"]')!.click());
     const dialog = document.querySelector('[role="dialog"][aria-label="Updates"]')!;
-    const button = (name: string) => [...dialog.querySelectorAll("button")].find(button => button.textContent === name)!;
+    const button = (name: string) => dialog.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
     const failure = new Error("InvalidJsonResponseError: /api/update/availability");
     fake.check.mockRejectedValue(failure);
     await act(async () => button("Check again").click());
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
-    expect(dialog.querySelector('[aria-label="Update check result"]')?.textContent).toBe("Couldn't check right now.");
+    expect(dialog.querySelector('[aria-label="Update check result"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Update"]')?.getAttribute("data-activity-state")).not.toBe("failed");
     expect(testActions.upsertToast).not.toHaveBeenCalled();
     fake.check.mockResolvedValue(snapshot);
     await act(async () => button("Check again").click());
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
-    expect(dialog.querySelector('[aria-label="Update check result"]')?.textContent).toContain("Check complete");
     expect(fake.install).not.toHaveBeenCalled();
     fake.check.mockRejectedValue(failure);
     await act(async () => button("Update all").click());
-    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
-    expect(dialog.querySelector("details")?.open).toBe(false);
-    expect(dialog.querySelector("pre")?.textContent).toBe(String(failure));
+    const alert = dialog.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(dialog.querySelector("details")).toBeNull();
+    expect(alert?.getAttribute("aria-label")).toContain(String(failure));
+    expect(alert?.getAttribute("title")).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 for (const kind of ["app", "plugin"] as const) {
-  it(`keeps a clicked ${kind} update failure visible through the model`, async () => {
+  it(`keeps a clicked ${kind} update failure visible via the error tooltip icon`, async () => {
     const item = snapshot.items.find(item => item.kind === kind)!;
     fake.check.mockResolvedValue({ items: kind === "app" ? [item] : [item, { ...snapshot.items[0], latest: "1.0.0", state: "up_to_date" }], errors: {} });
     const failure = new Error("opaque action refusal");
@@ -444,9 +441,11 @@ for (const kind of ["app", "plugin"] as const) {
       expect(apply).not.toBeNull();
       await act(async () => apply.click());
       expect(kind === "app" ? fake.install : fake.plugin).toHaveBeenCalledTimes(1);
-      expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
-      expect(dialog.querySelector("details")?.open).toBe(false);
-      expect(dialog.querySelector("pre")?.textContent).toBe(String(failure));
+      const alert = dialog.querySelector('[role="alert"]');
+      expect(alert).not.toBeNull();
+      expect(dialog.querySelector("details")).toBeNull();
+      expect(alert?.getAttribute("aria-label")).toContain(String(failure));
+      expect(alert?.getAttribute("title")).toBeNull();
     } finally { await act(async () => root.unmount()); host.remove(); }
   });
 }
@@ -476,7 +475,7 @@ it("hides the trigger when the last offer clears and keeps the completed outcome
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("keeps frontend release notes in Settings and sends the completion notice with the trigger hidden", async () => {
+it("sends the frontend completion toast with the trigger hidden and no panel clutter", async () => {
   fake.check.mockResolvedValue({ items: [], errors: {} });
   fake.summary = { releaseId: "frontend-v2.0.0", version: "2.0.0", notes: "Preserves drafts" };
   const host = document.createElement("div"); document.body.append(host);
@@ -484,7 +483,7 @@ it("keeps frontend release notes in Settings and sends the completion notice wit
   try {
     await act(async () => root.render(<UpdatePanelProvider><UpdateTrayWithActions /><UpdatePanel waves={false} /></UpdatePanelProvider>));
     expect(host.querySelector('button[aria-label="Update"]')).toBeNull();
-    expect(host.querySelector('[role="status"][aria-label="Interface updated"]')?.textContent).toContain("Preserves drafts");
+    expect(host.querySelector('[role="status"][aria-label="Interface updated"]')).toBeNull();
     expect(testActions.upsertToast).toHaveBeenCalledWith(expect.objectContaining({ id: "frontend-update-completed", body: "What’s new: Preserves drafts" }));
     expect(fake.install).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); }

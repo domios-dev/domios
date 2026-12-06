@@ -1034,7 +1034,7 @@ test("plugin-bundled app named like its plugin has no caption, hides Remove with
   }
 });
 
-test("core app shows Core badge, hides Remove with fork note, and launches into general scope", async () => {
+test("core app shows built-in badge, hides Remove with fork note, and launches into general scope", async () => {
   const coreAppsResponse = {
     active: [],
     saved: [
@@ -1062,7 +1062,7 @@ test("core app shows Core badge, hides Remove with fork note, and launches into 
     const card = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
     assert(card, "core app card should render");
     assert(card.getAttribute("data-app-core") === "true", "card should mark data-app-core=true");
-    assert(card.querySelector('[data-testid="store-app-core-badge"]')?.textContent === "Core", "Core badge missing");
+    assert(card.querySelector('[data-testid="store-app-core-badge"]')?.textContent === "Built-in", "Built-in badge missing");
 
     await act(async () => card.click());
     assert(view.host.querySelector('[data-testid="store-app-delete"]') === null, "Remove button must be hidden for core apps");
@@ -1083,6 +1083,26 @@ test("core app shows Core badge, hides Remove with fork note, and launches into 
       : launchCall.body ?? {}) as { slug?: string; scope?: { kind?: string } };
     assert(launchBody.slug === "canvas", `expected slug canvas, got ${launchBody.slug}`);
     assert(launchBody.scope?.kind === "general", `expected general scope, got ${JSON.stringify(launchBody.scope)}`);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("core app card shows the channel version", async () => {
+  const response = {
+    active: [],
+    saved: [{
+      id: "core:canvas", slug: "canvas", workspace_id: "general", scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }], core: true, bundled_by_plugin: "canvas-update",
+      channel_version: "2.1.0", title: "Canvas", description: "A board.", icon: "layout",
+      source: { kind: "dir", path: "/app", entry: "index.html" }, protocol_version: 1,
+      created_at: 0, updated_at: 0,
+    }],
+  } as unknown as typeof APPS_RESPONSE;
+  const view = await mountStore({ initialSection: "apps", appsResponse: response });
+  try {
+    const badge = view.host.querySelector('[data-testid="store-app-core-badge"]');
+    assert(badge?.textContent?.trim() === "Updated from channel 2.1.0", "channel version should appear on the card");
   } finally {
     await view.unmount();
   }

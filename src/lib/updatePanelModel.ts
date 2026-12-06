@@ -1,4 +1,3 @@
-import type { UpdateFailure } from "./updateStatusModel";
 import type { UpdateAvailabilityItem } from "./updateAvailability";
 
 export const UPDATE_INTENT_KEY = "codeterm.update-all.intent";
@@ -14,10 +13,8 @@ export interface UpdateItem {
   /** A version strictly newer than the current one, or null when nothing newer is known. */
   targetVersion: string | null;
   channel?: string;
-  /** The row's source failed its last check, so it cannot apply; shown only as `lastKnown`. */
+  /** The row's source failed its last check, so it cannot apply. */
   channelError?: string;
-  /** What the last successful check established, set while the row's source is unavailable. */
-  lastKnown?: string;
 }
 
 export function updateSourceMessage(error: string): string {
@@ -41,8 +38,9 @@ export function groupUpdates(items: readonly UpdateItem[]) {
 
 export interface UpdateIntent {
   appTarget: string | null;
-  stage: "app" | "plugins" | "interface";
+  stage: "app" | "plugins" | "providers" | "interface";
   pluginIds: string[];
+  providerIds?: string[];
   interfaceRequested: boolean;
 }
 
@@ -59,6 +57,7 @@ export function createUpdateIntent(items: readonly UpdateItem[]): UpdateIntent {
 export type UpdateStep =
   | { kind: "waitForApp" }
   | { kind: "plugin"; id: string }
+  | { kind: "provider"; id: string }
   | { kind: "interface" }
   | { kind: "complete" };
 
@@ -100,7 +99,7 @@ export function appIntentSatisfied(intent: UpdateIntent, hostVersion: string): b
 /** A restored app marker with nothing left to do once the running version reached its target. */
 export function appIntentFinished(intent: UpdateIntent, hostVersion: string): boolean {
   return intent.stage === "app" && appIntentSatisfied(intent, hostVersion)
-    && intent.pluginIds.length === 0 && !intent.interfaceRequested;
+    && intent.pluginIds.length === 0 && !(intent.providerIds?.length) && !intent.interfaceRequested;
 }
 
 function isNewerVersion(installed: string, target: string): boolean {
@@ -112,6 +111,8 @@ export function nextUpdateStep(intent: UpdateIntent, hostVersion: string, items:
   if (intent.stage === "app" && !appIntentSatisfied(intent, hostVersion)) return { kind: "waitForApp" };
   const plugin = items.find(item => item.group === "Plugins" && intent.pluginIds.includes(item.id));
   if (plugin) return { kind: "plugin", id: plugin.id };
+  const providerId = intent.providerIds?.find(id => items.some(item => item.group === "Providers" && item.id === id));
+  if (providerId) return { kind: "provider", id: providerId };
   if (intent.interfaceRequested && items.some(item => item.group === "Interface")) return { kind: "interface" };
   return { kind: "complete" };
 }
@@ -129,8 +130,9 @@ export function readUpdateIntent(value: string | null): UpdateIntent | null {
     if (typeof intent !== "object" || intent === null) return null;
     const record = intent as Record<string, unknown>;
     if ((record.appTarget !== null && typeof record.appTarget !== "string")
-      || !["app", "plugins", "interface"].includes(String(record.stage))
+      || !["app", "plugins", "providers", "interface"].includes(String(record.stage))
       || !Array.isArray(record.pluginIds) || !record.pluginIds.every(id => typeof id === "string")
+      || (record.providerIds !== undefined && (!Array.isArray(record.providerIds) || !record.providerIds.every(id => typeof id === "string")))
       || typeof record.interfaceRequested !== "boolean") return null;
     return record as unknown as UpdateIntent;
   } catch { return null; }
@@ -144,13 +146,6 @@ export function hasUpdateBadge(item: UpdateAvailabilityItem | undefined): boolea
   }
   return item?.state === "update_available" && item.compatible
     && item.installed !== null && item.latest !== null && isNewerVersion(item.installed, item.latest);
-}
-
-function lastKnownUpdateState(item: UpdateAvailabilityItem): string {
-  if (hasUpdateBadge(item)) return "Found at last check";
-  if (item.latest === null || item.reason === "not_checked") return "Not checked yet";
-  if (!item.compatible) return `${item.latest} is not compatible with this install`;
-  return "Up to date at last check";
 }
 
 export function updateableItems(
@@ -177,50 +172,31 @@ export function panelItems(
         targetVersion: hasUpdateBadge(item) ? item.latest : null,
         channel: item.channel ?? undefined,
         channelError,
-        lastKnown: channelError ? lastKnownUpdateState(item) : undefined,
       };
     });
 }
 
-export function availabilityIntent(items: readonly UpdateAvailabilityItem[]): UpdateIntent {
+export function availabilityIntent(items: readonly UpdateAvailabilityItem[], providerIds: readonly string[] = []): UpdateIntent {
   const intent = createUpdateIntent(panelItems(items));
   if (intent.appTarget) {
     intent.pluginIds = items.filter(item => item.kind === "plugin" && item.installed !== null
       && (hasUpdateBadge(item) || item.state === "incompatible")).map(item => item.id);
+  }
+  if (providerIds.length) {
+    intent.providerIds = [...providerIds];
+    if (!intent.appTarget && intent.pluginIds.length === 0) intent.stage = "providers";
   }
   return intent;
 }
 
 
 export type UpdateOutcome = "completed" | "failed";
-export type UpdateRow = UpdateItem & { state: UpdateOutcome | "active" | "queued" | "available" | "last_known"; alreadyCurrent: boolean };
-
-export interface UpdatePanelSummary {
-  tone: "red" | "accent" | "green" | "muted";
-  label: string;
-  sentence: string;
-}
-
-function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-
-export function summarizeUpdatePanel(rows: readonly UpdateRow[], { busy, failed, sourcesFailed = false }: { busy: boolean; failed: boolean; sourcesFailed?: boolean }): UpdatePanelSummary {
-  const available = rows.filter(row => !row.channelError && row.state === "available").length;
-  const completed = rows.filter(row => row.state === "completed").length;
-  if (busy) {
-    const run = rows.filter(row => row.state === "active" || row.state === "queued").length + completed;
-    return { tone: "accent", label: "Updating components",
-      sentence: run > 0 ? `Updating ${Math.min(completed + 1, run)} of ${run}` : "Updating components" };
-  }
-  if (failed) {
-    const attempted = rows.filter(row => row.state === "failed" && !row.channelError).length;
-    return { tone: "red", label: "Update failed", sentence: attempted ? `${count(attempted, "update")} failed` : "Update failed" };
-  }
-  if (available) return { tone: "accent", label: "Updates available", sentence: `${count(available, "update")} available` };
-  return { tone: completed ? "green" : "muted", label: "No applicable updates",
-    sentence: completed ? "Everything is updated" : sourcesFailed ? "No updates found" : "Everything is up to date" };
-}
+export type UpdateRow = UpdateItem & {
+  state: UpdateOutcome | "active" | "queued" | "available" | "last_known";
+  alreadyCurrent: boolean;
+  canApply?: boolean;
+  failureReason?: string;
+};
 
 export function targetInstalled(item: UpdateItem, snapshot: readonly UpdateAvailabilityItem[]): boolean {
   return item.targetVersion !== null && snapshot.some(current => current.id === item.id && current.installed === item.targetVersion);
@@ -237,8 +213,4 @@ export function updateRunRows(runItems: readonly UpdateItem[], items: readonly U
       : intent && (intent.pluginIds.includes(item.id) || (item.group === "Interface" && intent.interfaceRequested)) ? "queued" : "available");
     return { ...current, state, alreadyCurrent };
   });
-}
-
-export function appendUpdateFailure(history: readonly UpdateFailure[], failure: UpdateFailure): UpdateFailure[] {
-  return [...history.filter(previous => previous.message !== failure.message || previous.details !== failure.details), failure].slice(-10);
 }

@@ -8,6 +8,9 @@ pub(crate) struct BoundSession {
     pub(super) tab_id: String,
     pub(super) provider: Arc<dyn ChatBackendProvider>,
     pub(super) binding_nonce: String,
+    pub(super) usage_cursor: Mutex<super::usage::UsageCursor>,
+    pub(super) inbound: super::inbound::InboundControl,
+    pub(super) poll_gate: Mutex<()>,
     state: Mutex<Health>,
 }
 
@@ -28,6 +31,9 @@ impl BoundSession {
             tab_id,
             provider,
             binding_nonce,
+            usage_cursor: Mutex::new(Default::default()),
+            inbound: Default::default(),
+            poll_gate: Mutex::new(()),
             state: Mutex::new(Health::default()),
         }
     }
@@ -39,7 +45,7 @@ impl BoundSession {
         Ok(())
     }
 
-    pub(super) fn preflight(&self, session: &str) -> Result<(), String> {
+    pub(super) fn preflight(&self, session: &str) -> Result<bool, String> {
         self.current()?;
         let snapshot = self
             .provider
@@ -54,7 +60,7 @@ impl BoundSession {
                 .map(|message| message.id)
                 .collect();
         }
-        Ok(())
+        Ok(snapshot.done != Some(false))
     }
 
     fn arm(&self) -> Option<mpsc::Receiver<()>> {

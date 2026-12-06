@@ -217,6 +217,9 @@ impl AgentRuntimeCapability {
             return Err(RuntimeManifestError::InvalidMethods);
         }
         validate_command(&self.command)?;
+        if !valid_infrastructure_processes(&self.infrastructure_processes) {
+            return Err(RuntimeManifestError::InvalidCommand);
+        }
         if !crate::agent_runtime::limits_source::valid_registry_defaults(&self.registry_defaults) {
             return Err(RuntimeManifestError::InvalidProfile);
         }
@@ -428,6 +431,70 @@ fn valid_auth_env(
 
 #[cfg(test)]
 mod tests;
+
+fn valid_infrastructure_processes(
+    specs: &[crate::agent_runtime::RuntimeInfrastructureProcess],
+) -> bool {
+    if specs.len() > 16 {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    specs.iter().all(|spec| {
+        if spec.executable.is_empty()
+            || spec.executable.len() > 256
+            || spec
+                .executable
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '\\'))
+        {
+            return false;
+        }
+        let lower = spec.executable.to_ascii_lowercase();
+        let stem = lower
+            .strip_suffix(".exe")
+            .or_else(|| lower.strip_suffix(".cmd"))
+            .or_else(|| lower.strip_suffix(".bat"))
+            .unwrap_or(&lower);
+        if stem.is_empty()
+            || matches!(
+                stem,
+                "sh" | "bash"
+                    | "zsh"
+                    | "fish"
+                    | "dash"
+                    | "csh"
+                    | "tcsh"
+                    | "ksh"
+                    | "cmd"
+                    | "powershell"
+                    | "pwsh"
+                    | "node"
+                    | "npx"
+                    | "npm"
+                    | "pnpm"
+                    | "bun"
+                    | "bunx"
+                    | "deno"
+                    | "python"
+                    | "python3"
+                    | "py"
+                    | "ruby"
+                    | "perl"
+            )
+        {
+            return false;
+        }
+        if spec.args_prefix.len() > 16
+            || spec
+                .args_prefix
+                .iter()
+                .any(|arg| arg.is_empty() || arg.len() > 256 || arg.chars().any(char::is_control))
+        {
+            return false;
+        }
+        seen.insert((stem.to_owned(), spec.args_prefix.clone()))
+    })
+}
 
 fn validate_command(
     command: &crate::agent_runtime::AgentRuntimeCommand,

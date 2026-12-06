@@ -1,6 +1,122 @@
 use super::*;
 
 #[test]
+fn inbound_ports_negotiate_together_and_share_exact_native_js_receipt_identity() {
+    use crate::chatbackend_provider::inbound::*;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/chatbackend-inbound.json"
+    )))
+    .unwrap();
+    let identity: InboundBoundaryIdentity =
+        serde_json::from_value(fixture["identity"].clone()).unwrap();
+    assert!(identity.valid());
+    let source = format!(
+        r#"
+        const identity = {};
+        let receipt;
+        module.exports.default = {{
+            inboundBoundary(session) {{return {{...identity,state:'ready'}};}},
+            consumeInboundBoundary(session, request) {{
+                if (session !== identity.sessionId || request.bindingNonce !== identity.bindingNonce
+                    || request.boundaryId !== identity.boundaryId || request.run !== identity.run
+                    || request.round !== identity.round || request.kind !== identity.kind
+                    || request.callId !== identity.callId || request.resultId !== identity.resultId) throw new Error('foreign input');
+                receipt={{...identity,sendIds:request.claims.map(claim=>claim.sendId),state:request.claims.length?'consumed':'released'}};
+                return receipt;
+            }},
+            inboundBoundaryStatus(session, boundary) {{return receipt;}}
+        }};
+    "#,
+        fixture["identity"]
+    );
+    let backend = JsChatBackend::new(vm_with(&source), "opaque");
+    assert!(backend.supports_inbound_boundary());
+    let ready = backend.inbound_boundary("owned-session").unwrap().unwrap();
+    assert_eq!(ready.identity, identity);
+    assert!(backend.inbound_boundary("foreign-session").is_err());
+    let claims: Vec<InboundBoundaryClaim> =
+        serde_json::from_value(fixture["claims"].clone()).unwrap();
+    let mut empty_claim = claims[0].clone();
+    empty_claim.text.clear();
+    assert!(
+        matches!(backend.consume_inbound_boundary("owned-session", ConsumeInboundBoundary::new(&identity, vec![empty_claim])),
+        Err(ChatBackendError::Call(reason)) if reason == "empty inbound claim text")
+    );
+    let releasing = JsChatBackend::new(vm_with(&source), "opaque-release");
+    assert_eq!(
+        releasing
+            .consume_inbound_boundary(
+                "owned-session",
+                ConsumeInboundBoundary::new(&identity, vec![])
+            )
+            .unwrap()
+            .state,
+        InboundBoundaryState::Released
+    );
+    let ids = claims
+        .iter()
+        .map(|claim| claim.send_id.clone())
+        .collect::<Vec<_>>();
+    let receipt = backend
+        .consume_inbound_boundary(
+            "owned-session",
+            ConsumeInboundBoundary::new(&identity, claims),
+        )
+        .unwrap();
+    assert_eq!(receipt.identity, identity);
+    assert_eq!(receipt.send_ids, ids);
+    assert_eq!(receipt.state, InboundBoundaryState::Consumed);
+    assert_eq!(
+        backend
+            .inbound_boundary_status("owned-session", "native-boundary")
+            .unwrap()
+            .send_ids,
+        ids
+    );
+    assert!(backend
+        .inbound_boundary_status("owned-session", "foreign-boundary")
+        .is_err());
+    let partial = JsChatBackend::new(
+        vm_with("module.exports.default = {inboundBoundary(){return null;}};"),
+        "opaque",
+    );
+    assert!(!partial.supports_inbound_boundary());
+}
+
+#[test]
+fn completed_usage_is_optional_exact_session_scoped_and_fallible() {
+    let absent = JsChatBackend::new(vm_with("module.exports.default = {};"), "opaque");
+    assert!(!absent.supports_completed_usage());
+    let backend = JsChatBackend::new(
+        vm_with(
+            r#"module.exports.default = {
+        completedUsage(session) {
+            if (session !== 'owned') throw new Error('unknown session');
+            return [{response_id:'reply', timestamp:123, model:'actual', tokens:{input:12,uncached_input:8,output:4}}];
+        }
+    };"#,
+        ),
+        "opaque",
+    );
+    assert!(backend.supports_completed_usage());
+    let rows = backend.completed_usage("owned").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tokens.input, 12);
+    assert_eq!(rows[0].model.as_deref(), Some("actual"));
+    assert!(backend.completed_usage("foreign").is_err());
+    let malformed = JsChatBackend::new(
+        vm_with(
+            r#"module.exports.default = {
+        completedUsage() { return [{response_id:'reply',timestamp:123,tokens:{input:12,output:4}}]; }
+    };"#,
+        ),
+        "opaque",
+    );
+    assert!(malformed.completed_usage("owned").is_err());
+}
+
+#[test]
 fn open_and_send_children_receive_host_tab_credential_and_nonce() {
     use crate::host_traits::PluginHostCtx;
     use crate::js_runtime::host_compute::tests::AnalyticsHost;
@@ -544,6 +660,49 @@ fn session_info_missing_export_is_empty() {
     let vm = vm_with(r#"module.exports.default = { poll() { return []; } }"#);
     let b = JsChatBackend::new(vm, "local-shell");
     assert!(b.session_info("s").unwrap().model.is_none());
+}
+
+#[test]
+fn session_info_context_round_trips_and_filters_invalid_context() {
+    let vm = vm_with(
+        r#"module.exports.default = {
+             sessionInfo(sid) {
+               if (sid === "valid") {
+                 return {
+                   model: "qwen-35b",
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 114688, cost_usd: null, source: "rotterdom" }
+                 };
+               }
+               if (sid === "bad-threshold") {
+                 return {
+                   model: "qwen-35b",
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 0, cost_usd: null, source: "rotterdom" }
+                 };
+               }
+               return {
+                 model: "qwen-35b",
+                 context: { used_tokens: 10000001, window_tokens: 131072, cost_usd: null, source: "rotterdom" }
+               };
+             }
+           }"#,
+    );
+    let b = JsChatBackend::new(vm, "rotterdom");
+    let valid = b.session_info("valid").unwrap();
+    assert_eq!(valid.model.as_deref(), Some("qwen-35b"));
+    let ctx = valid.context.expect("valid context must round-trip");
+    assert_eq!(ctx.used_tokens, 12_000);
+    assert_eq!(ctx.window_tokens, 131_072);
+    assert_eq!(ctx.compaction_threshold_tokens, Some(114_688));
+    assert_eq!(ctx.source, "rotterdom");
+
+    for invalid_sid in ["bad-threshold", "bad-used"] {
+        let info = b.session_info(invalid_sid).unwrap();
+        assert_eq!(info.model.as_deref(), Some("qwen-35b"));
+        assert!(
+            info.context.is_none(),
+            "invalid context for {invalid_sid} must be filtered out"
+        );
+    }
 }
 
 #[test]

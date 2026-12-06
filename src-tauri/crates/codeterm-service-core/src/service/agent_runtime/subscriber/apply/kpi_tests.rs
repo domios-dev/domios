@@ -104,14 +104,50 @@ fn runtime_completion_ingests_provider_transcript_once_without_a_pty() {
 
 #[test]
 fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
-    for (mode, expected) in [("runtime_turn", 1), ("transcript", 0), ("unreported", 0)] {
-        let source = format!("module.exports = {{ usageAccounting() {{ return '{mode}'; }} }};");
-        let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
+    for (mode, bound_mode, expected) in [
+        ("runtime_turn", "runtime_turn", 1),
+        ("transcript", "transcript", 0),
+        ("unreported", "unreported", 0),
+        ("transcript", "runtime_turn", 1),
+        ("transcript", "unreported", 0),
+    ] {
         let directory = tempfile::tempdir().unwrap();
+        let shadow = directory.path().join("shadow.jsonl");
+        std::fs::write(&shadow, "{}\n").unwrap();
+        let source = format!("module.exports = {{ usageAccounting() {{ return '{mode}'; }}, runtimeUsageAccounting() {{ return '{bound_mode}'; }}, usageSources(cwd,sid) {{ return [{{path:{},sessionId:sid}}]; }}, parseUsageRecord() {{ return {{kind:'response',timestamp:123,response_id:'shadow',tokens:{{input:100,uncached_input:100,output:1}}}}; }} }};", serde_json::to_string(&shadow).unwrap());
+        let (mut fixture, tab, _peer, _cleanup) = runtime_fixture_with(&source);
         let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
         fixture.service.kpi = KpiRecorder::with_ledger(ledger.clone());
         let session = engine::for_tab(&tab).unwrap();
         let context = session.context.lock().clone();
+        if mode == "transcript" && bound_mode == "runtime_turn" {
+            let prefix = &tab[..8];
+            fixture.service.request_kpi_usage_ingest(prefix);
+            fixture.service.kpi.drain();
+            assert!(ledger.list_all().unwrap().is_empty());
+            let empty = directory.path().join("old-empty.jsonl");
+            std::fs::write(&empty, "").unwrap();
+            let source = format!(
+                "{}\u{1}{}",
+                empty.display(),
+                context.thread_id.as_deref().unwrap()
+            );
+            ledger
+                .remember_usage_provider(&source, &session.provider)
+                .unwrap();
+            ledger
+                .insert_usage_batch(
+                    &[],
+                    &source,
+                    crate::agent::kpi_ledger::UsageCursorState::default(),
+                )
+                .unwrap();
+            fixture
+                .service
+                .kpi
+                .set_provider_registry(fixture.service.agent_registry.clone());
+            fixture.service.kpi.rebuild_usage().unwrap();
+        }
         let event = |response| AgentRuntimeEvent::Usage {
             thread_id: context.thread_id.clone().unwrap(),
             usage: TokenUsage {
@@ -122,6 +158,7 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
                 cache_write_tokens: None,
                 used_tokens: None,
                 window_tokens: None,
+                compaction_threshold_tokens: None,
                 cost_micros: None,
             },
         };
@@ -176,6 +213,7 @@ fn non_mux_runtime_events_do_not_request_runtime_signal_emit() {
                 cache_write_tokens: None,
                 used_tokens: None,
                 window_tokens: None,
+                compaction_threshold_tokens: None,
                 cost_micros: None,
             },
         }],

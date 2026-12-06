@@ -693,6 +693,9 @@ pub struct TokenUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub window_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compaction_threshold_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -830,6 +833,13 @@ pub enum AgentRuntimeEvent {
         used_tokens: u64,
         #[serde(rename = "window_tokens")]
         window_tokens: u64,
+        #[serde(
+            rename = "compaction_threshold_tokens",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        compaction_threshold_tokens: Option<u64>,
         #[serde(
             rename = "cost_micros",
             default,

@@ -461,17 +461,21 @@ impl ServiceContext {
             self.emit_state_changed(MuxEmitCause::TabLifecycle);
         }
 
-        if let Some(launch) = launch.filter(|launch| launch.params.manager_bootstrap.is_some()) {
-            let mut params = launch.params.clone();
-            params.system_prompt = config["systemPrompt"].as_str().map(str::to_owned);
-            super::orchestrator::bind_manager_launch_identity(self, &tab_id, &mut params)
-                .inspect_err(|_| {
-                    if provisional.is_none() {
-                        self.rollback_provisional_tab(&ws_id, &tab_id);
-                    }
-                })?;
-            config["systemPrompt"] = serde_json::json!(params.system_prompt);
-        }
+        let native_system_prompt = runtime_launch::bind_launch_prompt_layers(
+            self,
+            &tab_id,
+            &mut config,
+            launch,
+            local_runtime,
+            self.chatbackend_registry
+                .get(&plugin_id)
+                .is_some_and(|backend| backend.supports_session_config()),
+        )
+        .inspect_err(|_| {
+            if provisional.is_none() {
+                self.rollback_provisional_tab(&ws_id, &tab_id);
+            }
+        })?;
         let history_meta = config.clone();
 
         if let Some(provisional) = &provisional {
@@ -549,6 +553,7 @@ impl ServiceContext {
                 workspace_id: ws_id,
                 config,
                 history_meta,
+                native_system_prompt,
                 regenerable_runtime_prompt: launch
                     .is_some_and(|launch| launch.params.regenerable_runtime_prompt),
                 runtime_fork,
@@ -602,6 +607,7 @@ impl ServiceContext {
             LaunchContext {
                 boundary: Some(&boundary),
                 cron_owner: owner.as_ref(),
+                native_system_prompt: metadata.params.system_prompt.as_deref(),
                 ..Default::default()
             },
         );

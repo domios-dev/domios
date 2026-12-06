@@ -240,6 +240,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
         | AppAction::OpenLink { .. }
+        | AppAction::Source { .. }
         | AppAction::Fork { .. }
         | AppAction::Unfork { .. }
         | AppAction::Export { .. }

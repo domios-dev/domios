@@ -47,6 +47,7 @@ pub enum UserDrain {
 
 type UserReadiness = super::supporter_tab_state::UserDeliveryReadiness;
 
+mod authority;
 mod continuity;
 mod drain;
 mod handoff;
@@ -168,68 +169,12 @@ impl super::ServiceContext {
             .is_some_and(|tab| tab.agent_type.is_some() || exited_chat_authority(tab).is_some())
     }
 
-    pub fn user_send_authority(&self, tab_id: &str) -> Result<UserSendAuthority, String> {
-        self.resolve_user_send_authority(tab_id, false, None)
-    }
-
-    pub(super) fn resolve_user_send_authority(
-        &self,
-        tab_id: &str,
-        allow_exited: bool,
-        expected: Option<&super::chat_send_transaction::ExpectedChatRecipient>,
-    ) -> Result<UserSendAuthority, String> {
-        let runtime = super::agent_runtime::requested_for_tab(self, tab_id);
-        let (pty_id, binding_nonce, provider_id, session_id, observed_session_id, prelaunch) = {
-            let mux = self.mux.read();
-            let tab = mux.get_tab(tab_id).ok_or("user send tab is absent")?;
-            if expected.is_some_and(|recipient| !recipient.matches(tab)) {
-                return Err("The message recipient changed while preparing the message.".into());
-            }
-            if allow_exited {
-                if let Some(authority) = exited_chat_authority(tab) {
-                    return Ok(authority);
-                }
-            }
-            if !runtime && !matches!(&tab.backing, crate::multiplexer::types::TabBacking::Pty) {
-                return Err("user send owner requires PTY backing".into());
-            }
-            let session_id = tab.agent_session_id.clone();
-            (
-                tab.pty_id.clone(),
-                tab.session_binding_nonce
-                    .clone()
-                    .ok_or("user send has no launch nonce")?,
-                tab.agent_type
-                    .clone()
-                    .ok_or("user send has no agent identity")?,
-                tab.launch_session_authenticated()
-                    .then(|| session_id.clone())
-                    .flatten(),
-                session_id,
-                (tab.pty_id.is_none() || tab.agent_booting) && is_prelaunch_stage(tab.boot_stage),
-            )
-        };
-        let pty_session_generation = pty_id.as_deref().and_then(|pty_id| {
-            self.pty
-                .lock()
-                .get_session(pty_id)
-                .map(|session| session.generation)
-        });
-        Ok(UserSendAuthority {
-            tab_id: tab_id.to_string(),
-            pty_id,
-            binding_nonce,
-            pty_session_generation,
-            provider_id,
-            session_id,
-            observed_session_id,
-            prelaunch,
-        })
-    }
-
     pub fn user_authority_is_ready(&self, authority: &UserSendAuthority) -> bool {
         if super::agent_runtime::requested_for_tab(self, &authority.tab_id) {
             return super::agent_runtime::user_delivery::is_ready(self, authority);
+        }
+        if self.tab_chat_backing(&authority.tab_id).is_some() {
+            return self.chatbackend_inbound_authority_is_current(authority);
         }
         let owner = self
             .pending_delivery_payloads
@@ -492,8 +437,22 @@ impl super::ServiceContext {
         tab: &crate::multiplexer::types::Tab,
         authority: &UserSendAuthority,
     ) -> bool {
-        matches!(&tab.backing, crate::multiplexer::types::TabBacking::Pty)
-            && tab.pty_id.as_deref() == authority.pty_id.as_deref()
+        let backing = match &tab.backing {
+            crate::multiplexer::types::TabBacking::Pty => {
+                tab.pty_id.as_deref() == authority.pty_id.as_deref()
+            }
+            crate::multiplexer::types::TabBacking::ChatBackend {
+                plugin_id,
+                session_id,
+            } => {
+                authority.pty_id.is_none()
+                    && plugin_id == &authority.provider_id
+                    && authority.session_id.as_ref() == Some(session_id)
+                    && authority.observed_session_id.as_ref() == Some(session_id)
+            }
+            _ => false,
+        };
+        backing
             && tab.session_binding_nonce.as_deref() == Some(authority.binding_nonce.as_str())
             && tab.agent_type.as_deref() == Some(authority.provider_id.as_str())
             && tab.agent_session_id.as_ref().is_none_or(|session| {
@@ -898,6 +857,11 @@ impl super::ServiceContext {
     }
 
     fn user_authority_matches_launch_current(&self, authority: &UserSendAuthority) -> bool {
+        if !super::agent_runtime::requested_for_tab(self, &authority.tab_id)
+            && self.tab_chat_backing(&authority.tab_id).is_some()
+        {
+            return self.chatbackend_inbound_authority_is_current(authority);
+        }
         let owner = self
             .pending_delivery_payloads
             .user_sends

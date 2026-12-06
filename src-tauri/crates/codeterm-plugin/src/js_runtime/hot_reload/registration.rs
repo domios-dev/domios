@@ -1,5 +1,22 @@
 use super::*;
 
+impl CapabilityRegistries {
+    pub(super) fn suspend_invalid_channel_apps(&self, id: &str) -> bool {
+        let Some(existing) = self.bundled_apps.get(id) else {
+            return false;
+        };
+        let mut apps = existing.as_ref().clone();
+        if !apps.iter().any(|app| app.official_channel) {
+            return false;
+        }
+        for app in &mut apps {
+            app.official_channel = false;
+        }
+        self.bundled_apps.register(id.to_string(), Arc::new(apps));
+        true
+    }
+}
+
 impl HotReloadRegistry {
     pub(super) fn register_loaded(
         &self,

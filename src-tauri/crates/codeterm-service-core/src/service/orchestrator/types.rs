@@ -96,6 +96,12 @@ pub struct SpawnResult {
     pub budget_notice: Option<crate::service::tab_budget::TabBudgetNotice>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ChatBackendPromptLayers {
+    pub host_system_prompt: Option<String>,
+    pub custom_prompt: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SpawnAgentParams {
     /// Host provenance is installed before launch and cannot come from wire input.
@@ -204,6 +210,8 @@ pub struct SpawnAgentParams {
     pub system_prompt: Option<String>,
     #[serde(skip)]
     pub regenerable_runtime_prompt: bool,
+    #[serde(skip)]
+    pub chatbackend_prompt_layers: Option<ChatBackendPromptLayers>,
     #[serde(default, skip)]
     pub manager_bootstrap: Option<crate::service::role_identity::ManagerBootstrapInputs>,
     pub preset: Option<String>,

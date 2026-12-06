@@ -377,3 +377,40 @@ fn launch_profile_client_capabilities_are_typed_and_strict() {
         assert!(PluginManifest::from_json_str(&invalid_raw.to_string()).is_err());
     }
 }
+
+#[test]
+fn infrastructure_processes_declaration_is_typed_bounded_and_rejects_generic_runners() {
+    let mut raw = manifest();
+    raw["capabilities"]["agentRuntime"]["infrastructureProcesses"] =
+        json!([{"executable":"runtime-pty","argsPrefix":["daemon"]}]);
+    let parsed = PluginManifest::from_json_str(&raw.to_string()).unwrap();
+    assert_eq!(parsed.validate_agent_runtime(), Ok(()));
+    assert_eq!(
+        parsed
+            .capabilities
+            .agent_runtime
+            .unwrap()
+            .infrastructure_processes,
+        vec![crate::agent_runtime::RuntimeInfrastructureProcess {
+            executable: "runtime-pty".into(),
+            args_prefix: vec!["daemon".into()],
+        }]
+    );
+    for invalid in [
+        json!([{"executable":"bash","argsPrefix":[]}]),
+        json!([{"executable":"PWSH.EXE","argsPrefix":["-NoProfile"]}]),
+        json!([{"executable":"node","argsPrefix":["daemon.js"]}]),
+        json!([{"executable":"python3","argsPrefix":["-m","pty"]}]),
+        json!([{"executable":"/usr/bin/runtime-pty","argsPrefix":["daemon"]}]),
+        json!([{"executable":"runtime-pty","argsPrefix":[""]}]),
+        json!([{"executable":"runtime-pty","argsPrefix":["daemon"],"unknown":true}]),
+        json!([
+            {"executable":"runtime-pty","argsPrefix":["daemon"]},
+            {"executable":"RUNTIME-PTY.EXE","argsPrefix":["daemon"]}
+        ]),
+    ] {
+        let mut invalid_raw = manifest();
+        invalid_raw["capabilities"]["agentRuntime"]["infrastructureProcesses"] = invalid;
+        assert!(PluginManifest::from_json_str(&invalid_raw.to_string()).is_err());
+    }
+}

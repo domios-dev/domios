@@ -35,14 +35,10 @@ export function recoveryQueue(entries: readonly RecoveryEntry[]): RecoveryEntry[
   const red = new Set(queue.filter(entry => entry.severity === "red").map(entry => entry.cause));
   return queue
     .filter(entry => !(entry.severity === "grey" && entry.explainedBy && red.has(entry.explainedBy)))
-    .sort((a, b) => Number(Boolean(b.busy)) - Number(Boolean(a.busy)) || WEIGHT[b.severity] - WEIGHT[a.severity] || b.seq - a.seq);
-}
-
-/** The shown cause stays put while it is queued and the owner chose it; otherwise the head of the queue shows. */
-export function shownRecovery(queue: readonly RecoveryEntry[], chosen: string | null): number {
-  if (queue[0]?.busy) return 0;
-  const index = queue.findIndex(entry => entry.cause === chosen);
-  return index < 0 ? 0 : index;
+    .sort((a, b) => Number(Boolean(b.busy)) - Number(Boolean(a.busy))
+      || WEIGHT[b.severity] - WEIGHT[a.severity]
+      || (b.rank ?? 0) - (a.rank ?? 0)
+      || b.seq - a.seq);
 }
 
 const SECRET_PATTERNS: readonly (readonly [RegExp, string])[] = [

@@ -1,3 +1,5 @@
+pub mod inbound;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,12 +22,15 @@ pub struct PresetInfo {
     pub description: Option<String>,
 }
 
-/// Live state of an open chatBackend session — currently just its model. `model: None` ⇒ the backend exposes no session model.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
+/// Live state of an open chatBackend session: its active model and optional context occupancy/window.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, ts_rs::TS)]
 pub struct ChatSessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context: Option<codeterm_types::agent::context::TurnContext>,
 }
 
 #[derive(Debug, serde::Deserialize, ts_rs::TS)]
@@ -149,6 +154,39 @@ pub trait ChatBackendProvider: Send + Sync {
     /// Open a session for a tab (`ctx` = `{ tabId, config, systemPrompt?, preset?, model? }`); returns the plugin-chosen session id.
     fn open_session(&self, ctx: serde_json::Value) -> Result<String, ChatBackendError>;
 
+    fn supports_inbound_boundary(&self) -> bool {
+        false
+    }
+
+    fn inbound_boundary(
+        &self,
+        _session_id: &str,
+    ) -> Result<Option<inbound::InboundBoundary>, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
+    fn consume_inbound_boundary(
+        &self,
+        _session_id: &str,
+        _request: inbound::ConsumeInboundBoundary,
+    ) -> Result<inbound::InboundBoundaryReceipt, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
+    fn inbound_boundary_status(
+        &self,
+        _session_id: &str,
+        _boundary_id: &str,
+    ) -> Result<inbound::InboundBoundaryReceipt, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
     /// Deliver one user turn to the session.
     fn send_message(&self, session_id: &str, text: &str) -> Result<(), ChatBackendError>;
 
@@ -187,6 +225,17 @@ pub trait ChatBackendProvider: Send + Sync {
         session_id: &str,
         cursor: Option<&str>,
     ) -> Result<StructuredChat, ChatBackendError>;
+
+    fn supports_completed_usage(&self) -> bool {
+        false
+    }
+
+    fn completed_usage(
+        &self,
+        _session_id: &str,
+    ) -> Result<Vec<crate::token_usage::CompletedUsage>, ChatBackendError> {
+        Ok(Vec::new())
+    }
 
     /// Tear down a session. Best-effort; called on tab close.
     fn close_session(&self, session_id: &str) -> Result<(), ChatBackendError>;

@@ -132,6 +132,15 @@ clean returns Done. The host owns pagination, exact root/descendant authority an
 termination verification. An acknowledgement never proves absence. No filesystem,
 network, subprocess or environment host function is added by this capability.
 
+`agentRuntime.infrastructureProcesses` declares bounded late-start helper daemons
+spawned directly by the runtime itself (`[{executable, argsPrefix?}]`, rejecting
+shells, generic script runners and paths). Core treats only matching direct runtime
+descendants (verified by live parent ancestry and exact `(pid, born)` incarnation) as
+transparent infrastructure: excluded from cancellable user background work and
+protected from Stop while preserving their own real user command descendants. No
+filesystem, network, subprocess or environment host function is added by this
+declaration.
+
 `agentRuntime.goals.actions` declares goal status reads and lifecycle controls.
 Include `read`; optional actions are `cancel`, `pause`, `resume`, and `complete`.
 The host issues `control` with action `goal` and value `{action: ...}`; a
