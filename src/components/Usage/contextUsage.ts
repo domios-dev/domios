@@ -120,8 +120,8 @@ function readContextFields(context: unknown, runtime: RuntimeUsageProjection | n
 
 /**
  * Shared context projection across every harness and surface.
- * Shows tokens remaining until compaction (or model window when no compaction threshold is reported),
- * computed from the last request's real occupancy. Unknown limits stay honest and never fabricate remaining tokens.
+ * Shows percentage of the compaction threshold (or model window when no compaction threshold is reported)
+ * currently used, computed from the last request's real occupancy. Unknown limits stay honest and never fabricate a percentage.
  */
 export function contextUsage(context: unknown, runtime: RuntimeUsageProjection | null | undefined): ContextUsage | null {
   const { used, window: rawWindow, compactionThreshold: rawThreshold } = readContextFields(context, runtime);
@@ -150,16 +150,16 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       const usedPercent = Math.min(100, (used * 100) / limit);
       const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
       const remainingText = `${formatCompactTokens(remaining)} left`;
-      const chipText = `${Math.round(remainingPercent)}%`;
+      const chipText = `${Math.round(usedPercent)}%`;
       const label = limitKind === "compaction" ? "Until compaction" : "Context window";
       const effectiveWindow = window!;
       const detailNote = limitKind === "compaction" && effectiveWindow > limit
-        ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used (${formatCompactTokens(effectiveWindow)} window)`
-        : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used`;
-      const tooltip = `${label} · ${remainingText} (${formatCompactTokens(used)} / ${formatCompactTokens(limit)} used)`;
+        ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText} (${formatCompactTokens(effectiveWindow)} window)`
+        : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText}`;
+      const tooltip = `${label} · ${chipText} used (${formatCompactTokens(used)} / ${formatCompactTokens(limit)} · ${remainingText})`;
       const ariaLabel = limitKind === "compaction"
-        ? `context ${remainingText} until compaction`
-        : `context ${remainingText} of ${formatCompactTokens(limit)}`;
+        ? `context ${chipText} used until compaction (${remainingText})`
+        : `context ${chipText} used of ${formatCompactTokens(limit)} (${remainingText})`;
       return {
         kind: "remaining",
         used,
@@ -172,7 +172,7 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
         remainingPercent,
         state: classify(usedPercent),
         chipText,
-        detailValue: remainingText,
+        detailValue: chipText,
         label,
         detailNote,
         tooltip,
@@ -245,7 +245,7 @@ export function contextMetricForGlyph(usage: ContextUsage): {
 } {
   return {
     key: "context",
-    pct: usage.remainingPercent,
+    pct: usage.usedPercent,
     text: usage.chipText,
     label: usage.label,
     tooltip: usage.tooltip,

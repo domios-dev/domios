@@ -55,7 +55,7 @@ export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: 
         <UsageGauge
           label={usage.label}
           variant="session"
-          pct={usage.remainingPercent}
+          pct={usage.usedPercent}
           valueText={usage.detailValue}
           resetsAt={null}
           state={usage.state}
