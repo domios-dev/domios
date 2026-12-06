@@ -94,6 +94,12 @@ export function Titlebar({
   }
   if (onToggleAnalytics) overflowActions.push({ label: "Analytics", checked: analyticsOpen, onClick: onToggleAnalytics });
   const buildLabel = developmentBuildLabel(__CODETERM_DEV__, __APP_VERSION__);
+  const hasToolsGroup = !narrow && Boolean(onOpenExtensions || onToggleAnalytics);
+  const showBellControl = Boolean(
+    showBell && onMarkNotificationRead && onMarkAllNotificationsRead && onDeleteNotification && onClearNotifications && onNavigateToast,
+  );
+  const showSettingsGroup = Boolean(onOpenSettings || (narrow && overflowActions.length > 0));
+  const hasRightGroup = showBellControl || showSettingsGroup;
 
   return (
     <FirstRunControls locked={locked}>
@@ -142,37 +148,44 @@ export function Titlebar({
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5 pr-1 sm:gap-1 sm:pr-1.5">
-        <div className="relative flex items-center">
-          {onDismissToast && <NotificationToastContainer toasts={toasts} onDismiss={onDismissToast} onMarkRead={onMarkNotificationRead} onNavigate={onNavigateToast} />}
-          {showBell && onMarkNotificationRead && onMarkAllNotificationsRead && onDeleteNotification && onClearNotifications && onNavigateToast && (
-            <NotificationBell
-              notifications={notifications}
-              loading={!notificationsLoaded}
-              onMarkRead={onMarkNotificationRead}
-              onMarkAllRead={onMarkAllNotificationsRead}
-              onDelete={onDeleteNotification}
-              onClearAll={onClearNotifications}
-              onNavigate={onNavigateToast}
-              onAnswer={onAnswerNotification}
-            />
-          )}
-        </div>
-        {!narrow && onToggleAnalytics && (
-          <AnalyticsTray ref={analyticsButtonRef} open={analyticsOpen} onToggle={onToggleAnalytics} />
-        )}
-        {!narrow && onOpenExtensions && <ExtensionsTray onOpen={onOpenExtensions} />}
-        <KeepAwakeTray />
         <RateUsTray locked={locked} />
-        {(onOpenSettings || (narrow && overflowActions.length > 0)) && (
+        <KeepAwakeTray />
+        {hasToolsGroup && (
           <>
             <span className={UI_TRAY_DIVIDER} aria-hidden />
-            <SettingsMenu
-              onOpenSection={onOpenSettings}
-              onOpenStore={!narrow && onOpenExtensions ? openStoreSection : undefined}
-              onToggleAnalytics={!narrow ? onToggleAnalytics : undefined}
-              overflowActions={narrow ? overflowActions : undefined}
-              triggerRef={narrow ? analyticsButtonRef : undefined}
-              afterGear={onOpenSettings ? <span data-first-run-allowed="true" style={{ display: "contents" }}><AccountTray locked={locked} onOpenPlans={() => { if (!locked) onOpenSettings("plans"); }} /></span> : undefined} />
+            {onOpenExtensions && <ExtensionsTray onOpen={onOpenExtensions} />}
+            {onToggleAnalytics && (
+              <AnalyticsTray ref={analyticsButtonRef} open={analyticsOpen} onToggle={onToggleAnalytics} />
+            )}
+          </>
+        )}
+        {(hasRightGroup || onDismissToast) && (
+          <>
+            {hasRightGroup && <span className={UI_TRAY_DIVIDER} aria-hidden />}
+            <div className="relative flex items-center gap-0.5 sm:gap-1">
+              {onDismissToast && <NotificationToastContainer toasts={toasts} onDismiss={onDismissToast} onMarkRead={onMarkNotificationRead} onNavigate={onNavigateToast} />}
+              {showBellControl && (
+                <NotificationBell
+                  notifications={notifications}
+                  loading={!notificationsLoaded}
+                  onMarkRead={onMarkNotificationRead!}
+                  onMarkAllRead={onMarkAllNotificationsRead!}
+                  onDelete={onDeleteNotification!}
+                  onClearAll={onClearNotifications!}
+                  onNavigate={onNavigateToast!}
+                  onAnswer={onAnswerNotification}
+                />
+              )}
+              {showSettingsGroup && (
+                <SettingsMenu
+                  onOpenSection={onOpenSettings}
+                  onOpenStore={!narrow && onOpenExtensions ? openStoreSection : undefined}
+                  onToggleAnalytics={!narrow ? onToggleAnalytics : undefined}
+                  overflowActions={narrow ? overflowActions : undefined}
+                  triggerRef={narrow ? analyticsButtonRef : undefined}
+                  afterGear={onOpenSettings ? <span data-first-run-allowed="true" style={{ display: "contents" }}><AccountTray locked={locked} onOpenPlans={() => { if (!locked) onOpenSettings("plans"); }} /></span> : undefined} />
+              )}
+            </div>
           </>
         )}
       </div>
