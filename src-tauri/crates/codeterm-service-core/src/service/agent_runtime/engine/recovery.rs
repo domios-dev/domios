@@ -34,7 +34,14 @@ impl Budget {
 pub(in crate::service::agent_runtime) fn transient(reason: &RuntimeFailure) -> bool {
     matches!(
         reason,
-        RuntimeFailure::Deadline | RuntimeFailure::OwnedCleanupPending(_)
+        RuntimeFailure::Deadline
+            | RuntimeFailure::OwnedCleanupPending(_)
+            | RuntimeFailure::PipeEof
+            | RuntimeFailure::PipeFailure { .. }
+            | RuntimeFailure::ProcessExited {
+                requested: false,
+                ..
+            }
     )
 }
 
@@ -43,6 +50,7 @@ pub(in crate::service::agent_runtime) struct Control {
     cancelled: watch::Sender<bool>,
     active: AtomicBool,
     terminal: Mutex<Option<RuntimeFailure>>,
+    exhausted: Mutex<Option<(u32, u32)>>,
 }
 
 impl Control {
@@ -61,10 +69,26 @@ impl Control {
 
     pub(in crate::service::agent_runtime) fn reset(&self) {
         self.terminal.lock().take();
+        self.exhausted.lock().take();
+    }
+
+    pub(super) fn exhausted_counts(&self) -> Option<(u32, u32)> {
+        *self.exhausted.lock()
     }
 
     pub(in crate::service::agent_runtime) fn observe(&self) -> watch::Receiver<bool> {
         self.cancelled.subscribe()
+    }
+}
+
+pub(super) fn apply_degraded(session: &Session, epoch: u64, reason: &RuntimeFailure) {
+    if let Some((attempts, limit)) = session.recovery.exhausted_counts() {
+        session
+            .state
+            .lock()
+            .degrade_budget_exhausted(epoch, attempts, limit, reason);
+    } else {
+        session.state.lock().degrade(epoch, reason);
     }
 }
 
@@ -153,20 +177,50 @@ pub(super) async fn ensure(
     let mut budget = Budget::default();
     let _active = Active(&session.recovery);
     let mut deadline = Instant::now() + ATTEMPT_TIMEOUT;
+    let trigger = if initial_failure.is_some() {
+        "provider_restart"
+    } else {
+        "runtime_start"
+    };
     let mut failure = initial_failure;
     let mut retrying = failure.is_some();
     loop {
         if let Some(reason) = failure.take() {
+            if let RuntimeFailure::ModelUnavailable { ref model, .. } = reason {
+                if resume.is_some() {
+                    if let Some(mismatch) =
+                        super::super::session_store::diagnose_model_unavailable_mismatch(
+                            svc,
+                            tab,
+                            &session.provider,
+                            model,
+                        )
+                    {
+                        return Err(mismatch);
+                    }
+                }
+            }
             let eligible = resume
                 .as_ref()
                 .is_some_and(|resume| resume.eligible(svc, tab, session));
             let Some(next_deadline) = budget.claim(Instant::now(), &reason, eligible) else {
                 if transient(&reason) && budget.attempts != 0 {
                     *session.recovery.terminal.lock() = Some(reason.clone());
+                    *session.recovery.exhausted.lock() =
+                        Some((u32::from(budget.attempts), u32::from(ATTEMPT_LIMIT)));
                 }
                 return Err(reason);
             };
             session.recovery.active.store(true, Ordering::Release);
+            let epoch = session.state.lock().epoch;
+            if session.state.lock().set_recovering(
+                epoch,
+                u32::from(budget.attempts),
+                u32::from(ATTEMPT_LIMIT),
+                trigger,
+            ) {
+                publish(svc, tab, session);
+            }
             retrying = true;
             deadline = next_deadline;
         }
@@ -262,7 +316,7 @@ pub(in crate::service::agent_runtime) fn after_idle_exit(
             if let Err(reason) = result {
                 if !matches!(reason, RuntimeFailure::Superseded) {
                     let epoch = session.context.lock().epoch;
-                    session.state.lock().degrade(epoch, &reason);
+                    apply_degraded(&session, epoch, &reason);
                     publish(&svc, tab, &session);
                     svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
                 }

@@ -27,7 +27,7 @@ export type RuntimePermissionDecision = import("./gen/RuntimePermissionDecision"
 export type RuntimePermission = Omit<import("./gen/RuntimePermission").RuntimePermission, "options"> & {options: Readonly<import("./gen/RuntimePermission").RuntimePermission["options"]>};
 export type TokenUsage = OptionalWireFields<import("./gen/TokenUsage").TokenUsage, "cost_micros" | "cache_read_tokens" | "cache_write_tokens" | "used_tokens" | "window_tokens">;
 export type OpenItem = import("./gen/OpenItem").OpenItem;
-export type RuntimeFailureCode = import("./gen/RuntimeFailureCode").RuntimeFailureCode;
+export type RuntimeFailureCode = import("./gen/RuntimeFailureCode").RuntimeFailureCode | "session_store_unavailable";
 export type RuntimeFailure = import("./gen/RuntimeFailure").RuntimeFailure;
 export type RuntimeClientBridges = import("./gen/RuntimeClientBridges").RuntimeClientBridges;
 export type RuntimeHostMcpHttp = Omit<import("./gen/RuntimeHostMcpHttp").RuntimeHostMcpHttp, "headers"> & { headers?: Readonly<Record<string, string>> };
@@ -65,12 +65,21 @@ export type HttpSseAgentRuntimeCapability = Omit<StdioAgentRuntimeCapability,"ru
   runtime:"http-sse";
   httpSse:NonNullable<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["httpSse"]>;
 };
-export type RuntimeStorePathKind = import("./gen/RuntimeStorePathKind").RuntimeStorePathKind;
-export type RuntimeStoreEnvironmentEntry = OptionalWireFields<import("./gen/RuntimeStoreEnvironmentEntry").RuntimeStoreEnvironmentEntry, "defaultPath" | "subdir" | "kind" | "required">;
-export type RuntimeLaunchProfile = Omit<OptionalWireFields<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile, "icon" | "iconSvg" | "registryId" | "iconUrl" | "env" | "storeEnvironment" | "hostWorkingDirectory" | "install" | "detection" | "secretEnv" | "authEnv" | "ownerConfigured" | "clientCapabilities" | "limitsSource" | "fullAccessMode" | "askScope">, "args" | "storeEnvironment"> & {args: Readonly<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile["args"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; limitMessage?: import("./limitMessage").RuntimeLimitMessage};
+export type RuntimeStorePathKind = "directory" | "file";
+export type RuntimeStoreRootRole = "data" | "config";
+export interface RuntimeStoreEnvironmentEntry {
+  variable: string;
+  role?: RuntimeStoreRootRole;
+  defaultPath?: string;
+  instanceSubdir?: string;
+  subdir?: string;
+  kind?: RuntimeStorePathKind;
+  required?: boolean;
+}
+export type RuntimeLaunchProfile = Omit<OptionalWireFields<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile, "icon" | "iconSvg" | "registryId" | "iconUrl" | "env" | "hostWorkingDirectory" | "install" | "detection" | "secretEnv" | "authEnv" | "ownerConfigured" | "clientCapabilities" | "limitsSource" | "fullAccessMode" | "askScope">, "args"> & {args: Readonly<import("./gen/RuntimeLaunchProfile").RuntimeLaunchProfile["args"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; limitMessage?: import("./limitMessage").RuntimeLimitMessage};
 /** `outsideWorkspace`: the agent confines its own work to the workspace and asks only to go beyond it. */
 export type RuntimeAskScope = import("./gen/RuntimeAskScope").RuntimeAskScope;
-export type StdioAgentRuntimeCapability = Omit<OptionalWireFields<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability, "hostMcp" | "envelope" | "interrupt" | "clientBridges" | "launchProfiles" | "registryDefaults" | "restrictedCli" | "runtimeModes" | "hostApprovals" | "serviceTiers" | "backgroundProcesses" | "goals" | "threadHistory" | "resetCreditsMinVersion" | "storedHistory" | "usage" | "login" | "inheritedEnvironmentExclusions" | "storeEnvironment" | "turnScopedRequests">, "runtimeModes" | "serviceTiers" | "inheritedEnvironmentExclusions" | "storeEnvironment" | "turnScopedRequests" | "notificationMethods"> & {runtimeModes?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["runtimeModes"]>; serviceTiers?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["serviceTiers"]>; inheritedEnvironmentExclusions?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["inheritedEnvironmentExclusions"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; turnScopedRequests?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["turnScopedRequests"]>; notificationMethods: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["notificationMethods"]>};
+export type StdioAgentRuntimeCapability = Omit<OptionalWireFields<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability, "hostMcp" | "envelope" | "interrupt" | "clientBridges" | "launchProfiles" | "registryDefaults" | "restrictedCli" | "runtimeModes" | "hostApprovals" | "serviceTiers" | "backgroundProcesses" | "goals" | "threadHistory" | "resetCreditsMinVersion" | "storedHistory" | "usage" | "login" | "inheritedEnvironmentExclusions" | "turnScopedRequests">, "runtimeModes" | "serviceTiers" | "inheritedEnvironmentExclusions" | "turnScopedRequests" | "notificationMethods"> & {runtimeModes?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["runtimeModes"]>; serviceTiers?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["serviceTiers"]>; inheritedEnvironmentExclusions?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["inheritedEnvironmentExclusions"]>; storeEnvironment?: readonly RuntimeStoreEnvironmentEntry[]; turnScopedRequests?: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["turnScopedRequests"]>; notificationMethods: Readonly<import("./gen/AgentRuntimeCapability").AgentRuntimeCapability["notificationMethods"]>};
 export interface AgentRuntime {
   runtimeStoredHistoryAvailable?(cwd:string, sessionId:string): boolean;
   runtimeStoredHistory?(sessionId:string, records:string): readonly ChatMsg[];

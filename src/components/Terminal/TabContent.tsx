@@ -9,7 +9,7 @@ import { dockedTabFailure, headerRestoreStageView, restoreActivityVisible, resto
 import { useCurrentTabUiMode } from "../../hooks/useCurrentTabUiMode";
 import { getClientTabUiMode, resolveInitialTabUiMode } from "../../lib/clientTabUiMode";
 import { hasExitedChatRecipient } from "../../lib/tabActivity";
-import { runtimeSessionUnavailable, runtimeStoreUnavailable } from "../../lib/agentRuntimeState";
+import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { useWakeOnOpen } from "./useWakeOnOpen";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { TerminalTab } from "./TerminalTab";
@@ -156,7 +156,7 @@ export function TabContent({
     </div>
   </TabWrapper>;
   const sleepingTranscript = (hasSleepingTranscript(tab) || hasCachedTranscript) && restore.phase !== "ready";
-  const loadRefused = runtimeSessionUnavailable(tab.agent_runtime_state) || runtimeStoreUnavailable(tab.agent_runtime_state);
+  const loadRefused = runtimeSessionUnavailable(tab.agent_runtime_state);
   const chatBacking = tab.backing?.kind === "chat_backend" ? tab.backing : null;
   const isChatBackend = chatBacking !== null || (!tab.pty_id && descriptor?.transport === "chat_backend");
   const chatCapable = hasExitedChatRecipient(tab)

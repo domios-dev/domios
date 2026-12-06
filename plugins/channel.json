@@ -13,13 +13,13 @@
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.90",
+      "version": "1.14.89",
       "minCodeterm": "1.24.0"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.46",
+      "version": "1.14.45",
       "minCodeterm": "1.24.0"
     },
     {
@@ -49,7 +49,7 @@
     {
       "id": "acp",
       "path": "provider-acp",
-      "version": "0.1.16",
+      "version": "0.1.15",
       "minCodeterm": "1.24.0"
     }
   ],

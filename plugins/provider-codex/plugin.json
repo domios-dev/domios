@@ -1,6 +1,6 @@
 {
   "id": "codex",
-  "version": "1.14.90",
+  "version": "1.14.89",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "accounts": {
@@ -94,12 +94,14 @@
       "storeEnvironment": [
         {
           "variable": "CODEX_HOME",
+          "role": "data",
           "defaultPath": "~/.codex",
           "kind": "directory",
           "required": true
         },
         {
           "variable": "CODEX_SQLITE_HOME",
+          "role": "data",
           "kind": "directory"
         }
       ],

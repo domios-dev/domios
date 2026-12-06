@@ -539,7 +539,7 @@ async fn ensure_scoped(
         if !matches!(reason, RuntimeFailure::Superseded) {
             launch::retire_refused_start(svc, &session, &reason).await;
             let epoch = session.state.lock().epoch;
-            session.state.lock().degrade(epoch, &reason);
+            recovery::apply_degraded(&session, epoch, &reason);
             publish(svc, tab, &session);
             super::lost_session::schedule(svc, &session, &reason);
         }

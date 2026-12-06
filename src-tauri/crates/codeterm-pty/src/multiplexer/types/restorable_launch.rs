@@ -129,9 +129,19 @@ pub struct RestorableLaunchParameters {
     pub session_store: Option<SessionStoreBinding>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStoreRootRole {
+    #[default]
+    Data,
+    Config,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStoreEntry {
     pub variable: String,
+    #[serde(default)]
+    pub role: SessionStoreRootRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

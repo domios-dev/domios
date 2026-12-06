@@ -77,7 +77,8 @@ function* readV2SessionContent(
       content?: Array<{ type?: unknown; text?: unknown }>;
     } | null;
     if (!parsed || typeof parsed !== "object") continue;
-    const ts = typeof rows[i].ts === "number" ? Math.floor(rows[i].ts / 1000) : null;
+    const rawTs = rows[i].ts;
+    const ts = typeof rawTs === "number" ? Math.floor(rawTs / 1000) : null;
     const role = rows[i].role === "user" ? "user" : "assistant";
     if (role === "user") {
       if (typeof parsed.text === "string" && parsed.text.trim()) {

@@ -1,6 +1,6 @@
 {
   "id": "opencode",
-  "version": "1.14.46",
+  "version": "1.14.45",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "capabilities": {
@@ -96,38 +96,50 @@
       "storeEnvironment": [
         {
           "variable": "OPENCODE_DB",
+          "role": "data",
           "kind": "file"
         },
         {
           "variable": "XDG_DATA_HOME",
+          "role": "data",
           "defaultPath": "~/.local/share",
+          "instanceSubdir": "data",
           "subdir": "opencode",
           "kind": "directory",
           "required": true
         },
         {
           "variable": "XDG_CONFIG_HOME",
+          "role": "config",
           "defaultPath": "~/.config",
+          "instanceSubdir": "config",
           "subdir": "opencode",
-          "kind": "directory"
+          "kind": "directory",
+          "required": true
         },
         {
           "variable": "OPENCODE_CONFIG_DIR",
+          "role": "config",
           "kind": "directory"
         },
         {
           "variable": "OPENCODE_CONFIG",
+          "role": "config",
           "kind": "file"
         },
         {
           "variable": "XDG_STATE_HOME",
+          "role": "data",
           "defaultPath": "~/.local/state",
+          "instanceSubdir": "state",
           "subdir": "opencode",
           "kind": "directory"
         },
         {
           "variable": "XDG_CACHE_HOME",
+          "role": "data",
           "defaultPath": "~/.cache",
+          "instanceSubdir": "cache",
           "subdir": "opencode",
           "kind": "directory"
         }

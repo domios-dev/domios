@@ -441,6 +441,11 @@ fn valid_store_environment(
                 return false;
             }
         }
+        if let Some(instance_subdir) = entry.instance_subdir.as_deref() {
+            if !valid_store_subdir(instance_subdir) {
+                return false;
+            }
+        }
         if let Some(subdir) = entry.subdir.as_deref() {
             if !valid_store_subdir(subdir) {
                 return false;

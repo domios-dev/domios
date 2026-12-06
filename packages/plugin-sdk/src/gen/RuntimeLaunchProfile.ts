@@ -6,9 +6,8 @@ import type { RuntimeProfileClientCapabilities } from "./RuntimeProfileClientCap
 import type { RuntimeProfileDetection } from "./RuntimeProfileDetection";
 import type { RuntimeProfileInstall } from "./RuntimeProfileInstall";
 import type { RuntimeProfileLimitsSource } from "./RuntimeProfileLimitsSource";
-import type { RuntimeStoreEnvironmentEntry } from "./RuntimeStoreEnvironmentEntry";
 
-export type RuntimeLaunchProfile = { icon?: string, iconSvg?: string, registryId?: string, iconUrl?: string, binary: string, args: Array<string>, env?: { [key in string]: string }, storeEnvironment?: Array<RuntimeStoreEnvironmentEntry>,
+export type RuntimeLaunchProfile = { icon?: string, iconSvg?: string, registryId?: string, iconUrl?: string, binary: string, args: Array<string>, env?: { [key in string]: string },
 /**
  * The agent process starts in a host-owned directory under the profile's data;
  * its sessions still open in the tab's working directory.

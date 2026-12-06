@@ -92,6 +92,9 @@ pub async fn retry(
     if !requested_for_tab(svc, tab) {
         return Err("Tab has no agent runtime capability".into());
     }
+    if let Some(existing) = engine::for_tab(tab) {
+        existing.recovery.reset();
+    }
     let refused = svc.mux.read().get_tab(tab).is_some_and(|target| {
         target.agent_runtime_state.as_ref().is_some_and(|state| {
             state["state"] == "degraded" && state["failureCode"] == "provider_refused"

@@ -30,13 +30,55 @@ pub struct ModelSwitchOptions {
     pub restart_resume: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeStoreRootRole {
+    #[default]
+    Data,
+    Config,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStoreMismatch {
     pub variable: String,
+    #[serde(default)]
+    pub role: RuntimeStoreRootRole,
     pub expected: String,
     pub actual: String,
     pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RuntimeRestoreState {
+    #[serde(rename_all = "camelCase")]
+    Recovering {
+        attempt: u32,
+        limit: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    StoreMismatch {
+        mismatches: Vec<RuntimeStoreMismatch>,
+        variable: String,
+        expected: String,
+        actual: String,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        missing_model: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Gone {
+        reason: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    BudgetExhausted {
+        attempts: u32,
+        limit: u32,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -83,9 +125,15 @@ pub enum RuntimeFailure {
     #[serde(rename_all = "camelCase")]
     SessionStoreUnavailable {
         variable: String,
+        #[serde(default)]
+        role: RuntimeStoreRootRole,
         expected: String,
         actual: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mismatches: Vec<RuntimeStoreMismatch>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        missing_model: Option<String>,
     },
     PrewriteRefused(String),
     WrittenAwaitingEvidence,
@@ -154,10 +202,37 @@ impl std::fmt::Display for RuntimeFailure {
                 expected,
                 actual,
                 reason,
-            } => write!(
-                formatter,
-                "Session store unavailable ({variable}): expected '{expected}', current environment points to '{actual}' ({reason})"
-            ),
+                mismatches,
+                missing_model,
+                ..
+            } => {
+                if let Some(model) = missing_model {
+                    write!(
+                        formatter,
+                        "Model '{model}' is unavailable because the recorded provider store changed: "
+                    )?;
+                } else {
+                    formatter.write_str("Session store unavailable: ")?;
+                }
+                if mismatches.len() > 1 {
+                    for (idx, item) in mismatches.iter().enumerate() {
+                        if idx > 0 {
+                            formatter.write_str("; ")?;
+                        }
+                        write!(
+                            formatter,
+                            "{} ({:?}): expected '{}', current '{}' ({})",
+                            item.variable, item.role, item.expected, item.actual, item.reason
+                        )?;
+                    }
+                    Ok(())
+                } else {
+                    write!(
+                        formatter,
+                        "({variable}): expected '{expected}', current environment points to '{actual}' ({reason})"
+                    )
+                }
+            }
             Self::PrewriteRefused(reason) => write!(formatter, "Input was not sent: {reason}"),
             Self::WrittenAwaitingEvidence => formatter.write_str("Input was written; awaiting own-session delivery evidence"),
             Self::Superseded => {
@@ -196,6 +271,12 @@ pub struct RuntimeState {
         skip_serializing_if = "Option::is_none"
     )]
     pub store_mismatch: Option<RuntimeStoreMismatch>,
+    #[serde(
+        default,
+        rename = "restoreState",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub restore_state: Option<RuntimeRestoreState>,
     pub epoch: u64,
     #[serde(
         default,
@@ -248,6 +329,12 @@ pub struct RuntimeSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pub store_mismatch: Option<RuntimeStoreMismatch>,
+    #[serde(
+        default,
+        rename = "restoreState",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub restore_state: Option<RuntimeRestoreState>,
     pub state: String,
     pub epoch: u64,
     #[serde(
@@ -325,15 +412,62 @@ fn store_mismatch_from(reason: &RuntimeFailure) -> Option<RuntimeStoreMismatch> 
     match reason {
         RuntimeFailure::SessionStoreUnavailable {
             variable,
+            role,
             expected,
             actual,
             reason,
-        } => Some(RuntimeStoreMismatch {
-            variable: variable.clone(),
-            expected: expected.clone(),
-            actual: actual.clone(),
-            reason: reason.clone(),
+            mismatches,
+            ..
+        } => mismatches.first().cloned().or_else(|| {
+            Some(RuntimeStoreMismatch {
+                variable: variable.clone(),
+                role: *role,
+                expected: expected.clone(),
+                actual: actual.clone(),
+                reason: reason.clone(),
+            })
         }),
+        _ => None,
+    }
+}
+
+fn restore_state_from(reason: &RuntimeFailure) -> Option<RuntimeRestoreState> {
+    match reason {
+        RuntimeFailure::SessionStoreUnavailable {
+            variable,
+            role,
+            expected,
+            actual,
+            reason,
+            mismatches,
+            missing_model,
+        } => {
+            let list = if mismatches.is_empty() {
+                vec![RuntimeStoreMismatch {
+                    variable: variable.clone(),
+                    role: *role,
+                    expected: expected.clone(),
+                    actual: actual.clone(),
+                    reason: reason.clone(),
+                }]
+            } else {
+                mismatches.clone()
+            };
+            let primary = &list[0];
+            Some(RuntimeRestoreState::StoreMismatch {
+                variable: primary.variable.clone(),
+                expected: primary.expected.clone(),
+                actual: primary.actual.clone(),
+                reason: primary.reason.clone(),
+                mismatches: list,
+                missing_model: missing_model.clone(),
+            })
+        }
+        RuntimeFailure::ConversationMissing | RuntimeFailure::SessionLoadRefused(_) => {
+            Some(RuntimeRestoreState::Gone {
+                reason: reason.to_string(),
+            })
+        }
         _ => None,
     }
 }
@@ -365,6 +499,11 @@ impl RuntimeState {
             } else {
                 None
             },
+            restore_state: if matches!(self.phase, RuntimePhase::Ready) {
+                None
+            } else {
+                self.restore_state.clone()
+            },
             binary_version: self.binary_version.clone(),
             agent_name: self.agent_name.clone(),
             icon_svg: self.icon_svg.clone(),
@@ -386,6 +525,7 @@ impl RuntimeState {
         Self {
             failure_code: None,
             store_mismatch: None,
+            restore_state: None,
             unavailable_models: Vec::new(),
             epoch: 0,
             binary_version: None,
@@ -468,11 +608,32 @@ impl RuntimeState {
         self.epoch = self.epoch.wrapping_add(1);
         self.failure_code = None;
         self.store_mismatch = None;
+        self.restore_state = None;
         self.phase = RuntimePhase::Loading;
         self.notice = None;
         self.access_failure = None;
         self.pending_load_notice = None;
         self.epoch
+    }
+    pub fn set_recovering(
+        &mut self,
+        epoch: u64,
+        attempt: u32,
+        limit: u32,
+        trigger: impl Into<String>,
+    ) -> bool {
+        if self.epoch != epoch {
+            return false;
+        }
+        self.failure_code = None;
+        self.store_mismatch = None;
+        self.restore_state = Some(RuntimeRestoreState::Recovering {
+            attempt,
+            limit,
+            trigger: Some(trigger.into()),
+        });
+        self.phase = RuntimePhase::Loading;
+        true
     }
     pub fn load(&mut self, epoch: u64, thread: &str) -> bool {
         if self.epoch != epoch
@@ -486,6 +647,7 @@ impl RuntimeState {
         self.thread_id = Some(thread.into());
         self.failure_code = None;
         self.store_mismatch = None;
+        self.restore_state = None;
         if self.access_failure.as_deref() == Some("neighbor_restore_grant_required") {
             self.access_failure = None;
         }
@@ -498,6 +660,7 @@ impl RuntimeState {
         }
         self.failure_code = reason.code();
         self.store_mismatch = store_mismatch_from(reason);
+        self.restore_state = restore_state_from(reason);
         self.phase = RuntimePhase::Unloaded {
             reason: Some(reason.to_string()),
         };
@@ -522,6 +685,7 @@ impl RuntimeState {
             code => code,
         };
         self.store_mismatch = store_mismatch_from(reason);
+        self.restore_state = restore_state_from(reason);
         self.phase = match reason {
             RuntimeFailure::SignInRequired => RuntimePhase::LoginPending,
             _ => {
@@ -531,6 +695,25 @@ impl RuntimeState {
                 }
             }
         };
+        true
+    }
+    pub fn degrade_budget_exhausted(
+        &mut self,
+        epoch: u64,
+        attempts: u32,
+        limit: u32,
+        reason: &RuntimeFailure,
+    ) -> bool {
+        if !self.degrade(epoch, reason) {
+            return false;
+        }
+        if self.restore_state.is_none() {
+            self.restore_state = Some(RuntimeRestoreState::BudgetExhausted {
+                attempts,
+                limit,
+                reason: reason.to_string(),
+            });
+        }
         true
     }
 }

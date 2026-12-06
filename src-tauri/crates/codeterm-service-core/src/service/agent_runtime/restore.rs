@@ -409,6 +409,44 @@ pub fn all(svc: &ServiceContext) {
     }
 }
 
+/// Event-driven silent recovery when a tab previously failed with a store mismatch
+/// and its recorded store roots have since become reachable (e.g. on tab focus/open).
+pub(crate) fn try_recover_if_store_reachable(svc: &ServiceContext, tab_id: &str) {
+    let eligible = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab_id).is_some_and(|tab| {
+            !tab.frozen
+                && tab.restorable_launch.session_store.is_some()
+                && tab.agent_runtime_state.as_ref().is_some_and(|state| {
+                    state["state"] == "degraded"
+                        && (state["failureCode"] == "session_store_unavailable"
+                            || state["restoreState"]["kind"] == "store_mismatch")
+                })
+        })
+    };
+    if !eligible || super::engine::recovering(tab_id) {
+        return;
+    }
+    let service = svc.clone();
+    let target = tab_id.to_owned();
+    crate::async_runtime::spawn(async move {
+        let check_svc = service.clone();
+        let check_tab = target.clone();
+        let reachable = crate::async_runtime::spawn_blocking(move || {
+            super::session_store::binding_is_reachable(&check_svc, &check_tab)
+        })
+        .await
+        .unwrap_or(false);
+        if !reachable {
+            return;
+        }
+        if let Some(existing) = super::engine::for_tab(&target) {
+            existing.recovery.reset();
+        }
+        let _ = super::engine::ensure(&service, &target).await;
+    });
+}
+
 #[cfg(test)]
 mod tests;
 

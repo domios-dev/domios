@@ -1,6 +1,6 @@
 {
   "id": "acp",
-  "version": "0.1.16",
+  "version": "0.1.15",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "ACP",
@@ -26,46 +26,57 @@
       "storeEnvironment": [
         {
           "variable": "XDG_DATA_HOME",
+          "role": "data",
           "kind": "directory"
         },
         {
           "variable": "XDG_CONFIG_HOME",
+          "role": "config",
           "kind": "directory"
         },
         {
           "variable": "XDG_STATE_HOME",
+          "role": "data",
           "kind": "directory"
         },
         {
           "variable": "CLAUDE_CONFIG_DIR",
+          "role": "config",
           "kind": "directory"
         },
         {
           "variable": "CODEX_HOME",
+          "role": "data",
           "kind": "directory"
         },
         {
           "variable": "CODEX_SQLITE_HOME",
+          "role": "data",
           "kind": "directory"
         },
         {
           "variable": "OPENCODE_DB",
+          "role": "data",
           "kind": "file"
         },
         {
           "variable": "OPENCODE_CONFIG_DIR",
+          "role": "config",
           "kind": "directory"
         },
         {
           "variable": "OPENCODE_CONFIG",
+          "role": "config",
           "kind": "file"
         },
         {
           "variable": "GEMINI_CLI_HOME",
+          "role": "data",
           "kind": "directory"
         },
         {
           "variable": "COPILOT_HOME",
+          "role": "data",
           "kind": "directory"
         }
       ],

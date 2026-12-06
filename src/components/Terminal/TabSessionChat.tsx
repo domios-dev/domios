@@ -25,9 +25,10 @@ import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { ChatTabRecovery } from "./ChatTabRecovery";
 import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
-import { runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation, runtimeStoreUnavailable } from "../../lib/agentRuntimeState";
+import { runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
 import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
+
 import { ThreadRevertConfirmation } from "./ThreadRevertConfirmation";
 import { forkableTurnEnds } from "./messageForkModel";
 import { AskRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
@@ -379,8 +380,7 @@ function TabSessionChatBody({
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
   const chatChannelLoading = !firstTurnReady && !tabLock.locked && attachmentState !== "failed" && !runtimeFailed && (loading || recovering);
   const chatLoading = !showRemoteState && !remoteChatReconnecting && chatChannelLoading;
-  const storeUnavailable = runtimeStoreUnavailable(runtime.state);
-  const restoreLoadRefused = runtimeSessionUnavailable(runtime.state) || storeUnavailable;
+  const restoreLoadRefused = runtimeSessionUnavailable(runtime.state);
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
   const setupView = showRemoteState ? { kind: "none" as const } : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? { kind: "none" as const } : chatBodyView({
@@ -916,7 +916,7 @@ function TabSessionChatBody({
           frozenRestore={frozenRestore}
           waitingMessages={heldMessagesForLaunch(deliverySends)}
           workspace={planNav.workspaces.find(workspace => workspace.id === workspaceId)}
-          tab={tab && runtime.state ? { ...tab, agent_runtime_state: runtime.state } : tab}
+          tab={tab}
           view={setupView}
           providerName={provider?.displayName ?? "the agent"}
           providerIconSvg={provider?.iconSvg}
@@ -1181,7 +1181,7 @@ function TabSessionChatBody({
           updateOptimistic={updateOptimistic}
           observeChatSendStatus={observeChatSendStatus}
           showComposerError={showComposerError}
-          sendUnavailableReason={remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? (storeUnavailable ? "Read-only history: restore the recorded session store to resume." : undefined)}
+          sendUnavailableReason={remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder}
         /></ComposerToolbarProvider>}
       </>
       )}

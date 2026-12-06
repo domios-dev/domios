@@ -1111,10 +1111,10 @@ fn restorable_launch_parameters_round_trip_in_snapshot() {
         structured_runtime_mode: Some("auto".into()),
         session_store: Some(crate::multiplexer::types::SessionStoreBinding {
             provider: "fixture".into(), profile: None,
-            entries: vec![crate::multiplexer::types::SessionStoreEntry {
-                variable: "XDG_DATA_HOME".into(), value: Some("/tmp/store-a".into()),
-                resolved_path: Some("/tmp/store-a/fixture".into()), existed_at_bind: true, required: true, is_file: false,
-            }],
+            entries: vec![
+                crate::multiplexer::types::SessionStoreEntry { variable: "XDG_DATA_HOME".into(), role: crate::multiplexer::types::SessionStoreRootRole::Data, value: Some("/tmp/store-a".into()), resolved_path: Some("/tmp/store-a/fixture".into()), existed_at_bind: true, required: true, is_file: false },
+                crate::multiplexer::types::SessionStoreEntry { variable: "XDG_CONFIG_HOME".into(), role: crate::multiplexer::types::SessionStoreRootRole::Config, value: Some("/tmp/store-a-cfg".into()), resolved_path: Some("/tmp/store-a-cfg/fixture".into()), existed_at_bind: true, required: true, is_file: false },
+            ],
         }),
         ..Default::default()
     };

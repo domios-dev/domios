@@ -13,7 +13,6 @@ import type { RuntimeLoginCapability } from "./RuntimeLoginCapability";
 import type { RuntimeModeDescriptor } from "./RuntimeModeDescriptor";
 import type { RuntimeRegistryDefaults } from "./RuntimeRegistryDefaults";
 import type { RuntimeServiceTier } from "./RuntimeServiceTier";
-import type { RuntimeStoreEnvironmentEntry } from "./RuntimeStoreEnvironmentEntry";
 import type { RuntimeThreadHistoryCapability } from "./RuntimeThreadHistoryCapability";
 
 export type AgentRuntimeCapability = { httpSse?: RuntimeHttpSse, localImagePaths?: boolean, hostMcp?: RuntimeHostMcpDeclaration, envelope?: AgentRuntimeEnvelope, interrupt?: RuntimeInterruptCapability, clientBridges?: RuntimeClientBridges, launchProfiles?: { [key in string]: RuntimeLaunchProfile },
@@ -25,4 +24,4 @@ registryDefaults?: { [key in string]: RuntimeRegistryDefaults }, restrictedCli?:
  * Agent permission requests carry declared option kinds, so the host answers them from the
  * launch policy and a full-access launch needs no command-line flag.
  */
-hostApprovals?: boolean, serviceTiers: Array<RuntimeServiceTier>, backgroundProcesses: boolean, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, storeEnvironment?: Array<RuntimeStoreEnvironmentEntry>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };
+hostApprovals?: boolean, serviceTiers: Array<RuntimeServiceTier>, backgroundProcesses: boolean, goals?: RuntimeGoalCapability, threadHistory?: RuntimeThreadHistoryCapability, storedHistory: boolean, usage: boolean, resetCreditsMinVersion?: string, runtime: AgentRuntimeProtocol, command: AgentRuntimeCommand, inheritedEnvironmentExclusions?: Array<string>, login?: RuntimeLoginCapability, turnScopedRequests?: Array<string>, requestMethods: { [key in string]: Array<string> }, notificationMethods: Array<string>, };

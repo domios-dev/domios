@@ -16,6 +16,7 @@ mod restorable_launch;
 pub use managed_tab::ManagedTab;
 pub use restorable_launch::{
     ExitedChatBinding, RuntimePromptSource, SessionStoreBinding, SessionStoreEntry,
+    SessionStoreRootRole,
 };
 mod turn_resume;
 pub use model_identity::{

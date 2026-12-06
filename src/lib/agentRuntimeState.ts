@@ -1,10 +1,42 @@
 import { describeError, isPendingRuntimeDeadline } from "./describeError";
-export interface RuntimeStoreMismatch {
+export type RuntimeStoreRootRole = "data" | "config";
+
+export interface RuntimeStoreRootMismatch {
   variable: string;
+  role: RuntimeStoreRootRole;
   expected: string;
   actual: string;
   reason: string;
 }
+
+export type RuntimeStoreMismatch = RuntimeStoreRootMismatch;
+
+export type RuntimeRestoreState =
+  | {
+      kind: "recovering";
+      attempt: number;
+      limit: number;
+      trigger?: string;
+    }
+  | {
+      kind: "store_mismatch";
+      mismatches: RuntimeStoreRootMismatch[];
+      variable: string;
+      expected: string;
+      actual: string;
+      reason: string;
+      missingModel?: string;
+    }
+  | {
+      kind: "gone";
+      reason: string;
+    }
+  | {
+      kind: "budget_exhausted";
+      attempts: number;
+      limit: number;
+      reason: string;
+    };
 
 export interface AgentRuntimeState {
   /** Set while Domios restarts this dead runtime by itself. */
@@ -45,7 +77,8 @@ export interface AgentRuntimeState {
   epoch: number;
   reason?: string | null;
   failureCode?: import("@codeterm/plugin-sdk").RuntimeFailureCode;
-  storeMismatch?: RuntimeStoreMismatch | null;
+  storeMismatch?: RuntimeStoreRootMismatch | null;
+  restoreState?: RuntimeRestoreState | null;
   unavailableModels?: string[];
   active_turn_started_at_ms?: number | null;
   last_turn_duration_ms?: number | null;
@@ -71,12 +104,19 @@ export type RuntimeHistoryState = "loading" | "complete" | "failed";
 
 /** The harness can no longer load this tab's conversation, so only a new one can continue; one notice owns it. */
 export function runtimeSessionUnavailable(state: AgentRuntimeState | null | undefined): boolean {
+  if (state?.restoreState?.kind === "gone") return true;
   return state?.state === "degraded" && (state.failureCode === "session_load_refused" || state.failureCode === "thread_not_found");
 }
 
 /** The session's recorded store path is missing or unreachable; history stays read-only and Retry resumes once restored. */
 export function runtimeStoreUnavailable(state: AgentRuntimeState | null | undefined): boolean {
+  if (state?.restoreState?.kind === "store_mismatch") return true;
   return state?.state === "degraded" && state.failureCode === "session_store_unavailable";
+}
+
+/** True while bounded silent event-driven recovery is active within its attempt budget. */
+export function runtimeRestoreRecovering(state: AgentRuntimeState | null | undefined): boolean {
+  return state?.restoreState?.kind === "recovering";
 }
 
 export function runtimeResponseDeadlinePending(
