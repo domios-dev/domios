@@ -34,6 +34,7 @@ pub(in crate::service_plan) struct TaskRowEdit {
     pub close_all_live: bool,
     pub created_tasks: Vec<Task>,
     pub removed_attempts: Vec<String>,
+    pub review_amendment: crate::service_plan::review_gate::ReviewAmendmentContext,
 }
 
 impl PlanDatabase {
@@ -221,6 +222,7 @@ pub(super) fn edit_task_rows<T>(
     let mode: crate::plan::PlanMode = serde_json::from_str(&mode_json).map_err(json_error)?;
     let original_mode = mode.clone();
     let owner = serde_json::from_str(&owner_json).map_err(json_error)?;
+    let review_amendment = read_review_amendment_context(tx, plan_id, &task)?;
     let mut edit = TaskRowEdit {
         task,
         mode,
@@ -241,6 +243,7 @@ pub(super) fn edit_task_rows<T>(
         close_all_live: false,
         created_tasks: Vec::new(),
         removed_attempts: Vec::new(),
+        review_amendment,
     };
     let result = change(&mut edit)?;
     super::dispatch_rows::finish(
@@ -394,4 +397,276 @@ pub(super) fn close_all_live(
         receipt.attempts += 1;
     }
     Ok(())
+}
+
+fn i64_to_u64(value: Option<i64>) -> Option<u64> {
+    value.and_then(|v| u64::try_from(v).ok())
+}
+
+pub(super) fn read_review_amendment_context(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task: &Task,
+) -> Result<crate::service_plan::review_gate::ReviewAmendmentContext, PlanError> {
+    if !crate::service_plan::review_gate::needs_amendment_check(task) {
+        return Ok(Default::default());
+    }
+    let (prev_bounce_at, Some(latest_bounce_at)) =
+        crate::service_plan::review_gate::bounce_timestamps(task)
+    else {
+        return Ok(Default::default());
+    };
+    let (owner_tab_id, planning_approval_at, gate_answer_at): (
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+    ) = tx
+        .query_row(
+            "SELECT
+                owner_tab_id,
+                (SELECT max(CAST(json_extract(entry.value, '$.at') AS INTEGER))
+                 FROM json_each(coalesce(json_extract(p.header_json, '$.planning_log'), '[]')) entry
+                 WHERE json_extract(entry.value, '$.to') = 'approved'
+                   AND json_extract(entry.value, '$.by.kind') = 'user'),
+                (SELECT max(CAST(json_extract(g.value, '$.answer.at') AS INTEGER))
+                 FROM json_each(coalesce(json_extract(p.header_json, '$.gates'), '[]')) g
+                 WHERE json_extract(g.value, '$.status') = 'answered'
+                   AND json_extract(g.value, '$.answer.at') IS NOT NULL
+                   AND (
+                       coalesce(json_array_length(g.value, '$.blocking_task_ids'), 0) = 0
+                       OR EXISTS (
+                           SELECT 1
+                           FROM json_each(coalesce(json_extract(g.value, '$.blocking_task_ids'), '[]')) b
+                           WHERE b.value = ?2
+                       )
+                   )
+                   AND (
+                       trim(coalesce(json_extract(g.value, '$.answer.by_tab_id'), '')) = ''
+                       OR (
+                           trim(coalesce(p.owner_tab_id, '')) <> ''
+                           AND trim(json_extract(g.value, '$.answer.by_tab_id')) = trim(p.owner_tab_id)
+                       )
+                   ))
+            FROM plans p
+            WHERE p.id = ?1",
+            params![plan_id, task.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(db_error)?;
+    let owner_tab = owner_tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|tab| !tab.is_empty());
+    let task_decision_at: Option<i64> = tx
+        .query_row(
+            "SELECT max(CAST(json_extract(row_json, '$.ts') AS INTEGER))
+             FROM plan_task_milestones
+             WHERE plan_id = ?1
+               AND task_id = ?2
+               AND json_extract(row_json, '$.kind') = 'decision'
+               AND substr(coalesce(json_extract(row_json, '$.text'), ''), 1, 13) <> 'paused: gate:'
+               AND (
+                   trim(coalesce(json_extract(row_json, '$.from.tab_id'), '')) = ''
+                   OR (?3 IS NOT NULL AND trim(json_extract(row_json, '$.from.tab_id')) = ?3)
+               )",
+            params![plan_id, task.id, owner_tab],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    let plan_decision_at: Option<i64> = tx
+        .query_row(
+            "SELECT max(CAST(json_extract(row_json, '$.ts') AS INTEGER))
+             FROM plan_strides
+             WHERE plan_id = ?1
+               AND json_extract(row_json, '$.kind') = 'decision'
+               AND substr(coalesce(json_extract(row_json, '$.text'), ''), 1, 13) <> 'unblocked by '
+               AND (
+                   coalesce(json_array_length(row_json, '$.links'), 0) = 0
+                   OR EXISTS (
+                       SELECT 1
+                       FROM json_each(coalesce(json_extract(row_json, '$.links'), '[]')) l
+                       WHERE l.value = ?2
+                   )
+               )
+               AND (
+                   trim(coalesce(json_extract(row_json, '$.from.tab_id'), '')) = ''
+                   OR (?3 IS NOT NULL AND trim(json_extract(row_json, '$.from.tab_id')) = ?3)
+               )",
+            params![plan_id, task.id, owner_tab],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    let latest_bounce_i64 = i64::try_from(latest_bounce_at).unwrap_or(i64::MAX);
+    let prev_bounce_i64 = prev_bounce_at.and_then(|v| i64::try_from(v).ok());
+    let prior_report_at: Option<i64> = tx
+        .query_row(
+            "SELECT max(CAST(json_extract(row_json, '$.ts') AS INTEGER))
+             FROM plan_task_milestones
+             WHERE plan_id = ?1
+               AND task_id = ?2
+               AND json_extract(row_json, '$.kind') = 'worker_report'
+               AND CAST(json_extract(row_json, '$.ts') AS INTEGER) <= ?3
+               AND (?4 IS NULL OR CAST(json_extract(row_json, '$.ts') AS INTEGER) > ?4)",
+            params![plan_id, task.id, latest_bounce_i64, prev_bounce_i64],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    let latest_owner_approval_at = [
+        i64_to_u64(planning_approval_at),
+        i64_to_u64(gate_answer_at),
+        i64_to_u64(task_decision_at),
+        i64_to_u64(plan_decision_at),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    Ok(crate::service_plan::review_gate::ReviewAmendmentContext {
+        latest_owner_approval_at,
+        prior_report_at: i64_to_u64(prior_report_at),
+    })
+}
+
+fn read_open_attempts(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task_id: &str,
+    receipt: &mut CommittedRows,
+) -> Result<Vec<(i64, TaskExecutionAttempt)>, PlanError> {
+    let mut statement = tx
+        .prepare_cached(
+            "SELECT position, row_json FROM plan_task_attempts
+             WHERE plan_id=?1 AND task_id=?2
+               AND json_extract(row_json,'$.closed_at') IS NULL
+             ORDER BY position",
+        )
+        .map_err(db_error)?;
+    let attempts = statement
+        .query_map(params![plan_id, task_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(db_error)?
+        .map(|row| {
+            let (position, json) = row.map_err(db_error)?;
+            receipt.decoded_bytes += json.len();
+            Ok((position, serde_json::from_str(&json).map_err(json_error)?))
+        })
+        .collect();
+    attempts
+}
+
+fn matching_open_review_attempt(
+    task: &Task,
+    attempts: &[(i64, TaskExecutionAttempt)],
+) -> Option<usize> {
+    let owner_epoch = task.interruption.owner_epoch;
+    let assigned_tab = task
+        .assigned_tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|tab| !tab.is_empty());
+    attempts.iter().rposition(|(_, attempt)| {
+        let matches_executor = if attempt.competition_group_id.is_some() {
+            attempt.winner
+        } else {
+            assigned_tab == Some(attempt.executor_tab_id.as_str())
+        };
+        matches_executor && (owner_epoch == 0 || attempt.interruption.owner_epoch == owner_epoch)
+    })
+}
+
+fn write_attempt_row(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task_id: &str,
+    position: i64,
+    attempt: &TaskExecutionAttempt,
+    receipt: &mut CommittedRows,
+) -> Result<(), PlanError> {
+    let json = encode(attempt, receipt)?;
+    tx.execute(
+        "UPDATE plan_task_attempts SET row_json=?4, content_hash=?5
+         WHERE plan_id=?1 AND task_id=?2 AND position=?3",
+        params![
+            plan_id,
+            task_id,
+            position,
+            json,
+            store_rows::row_hash(&json)
+        ],
+    )
+    .map_err(db_error)?;
+    receipt.attempts += 1;
+    receipt.tasks.insert(task_id.to_string());
+    Ok(())
+}
+
+/// Brings a task and its live attempt into the same review/continuation state
+/// that `ingest_bound_worker_report` produces when entering `in_review`.
+pub(super) fn enter_review_in_tx(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task: &mut Task,
+    amendment: &crate::service_plan::review_gate::ReviewAmendmentContext,
+    now_ms: u64,
+    receipt: &mut CommittedRows,
+) -> Result<(), PlanError> {
+    let mut open_attempts = read_open_attempts(tx, plan_id, &task.id, receipt)?;
+    if let Some(index) = matching_open_review_attempt(task, &open_attempts) {
+        let (position, attempt) = &mut open_attempts[index];
+        if crate::service_plan::review_gate::reset_attempt_completed_review_continuation(
+            attempt,
+            &mut task.status_label,
+        )? {
+            write_attempt_row(tx, plan_id, &task.id, *position, attempt, receipt)?;
+        }
+    }
+    if task.status_label.as_deref() == Some("review bounced") {
+        task.status_label = None;
+    }
+    crate::service_plan::review_gate::fix_oracle_and_consume_override_with_amendment(
+        task, amendment, now_ms,
+    );
+    task_fields::change_review_credit(tx, plan_id, -1, receipt)
+}
+
+/// Records a re-entered `worker_report` milestone onto the live open attempt
+/// when the task is `in_review`, matching `ingest_bound_worker_report` so
+/// bounce, hold, and accept see an identical attempt state.
+pub(super) fn record_reentry_worker_report_in_tx(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task: &Task,
+    text: &str,
+    from: &crate::plan::AgentRef,
+    now_ms: u64,
+    receipt: &mut CommittedRows,
+) -> Result<(), PlanError> {
+    let mut open_attempts = read_open_attempts(tx, plan_id, &task.id, receipt)?;
+    let Some(index) = matching_open_review_attempt(task, &open_attempts) else {
+        return Ok(());
+    };
+    let (position, attempt) = &mut open_attempts[index];
+    let reporter_tab = from
+        .tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|tab| !tab.is_empty() && *tab != "unknown");
+    let reporter_tab_id = reporter_tab
+        .filter(|tab| *tab != attempt.executor_tab_id.as_str())
+        .map(str::to_string);
+    attempt.report = Some(crate::plan::TaskExecutionReportSnapshot {
+        id: format!("report_{now_ms}"),
+        message: Some(text.to_string()),
+        status: Some("in_review".into()),
+        reporter_tab_id,
+        plan_skill_manifest: attempt.plan_skill_manifest.clone(),
+        loaded_plan_skills: attempt.loaded_plan_skills.clone(),
+        ..Default::default()
+    });
+    attempt.reported_at = Some(now_ms);
+    attempt.report_target_written_at = None;
+    if attempt.remote_dispatch_state.is_some() {
+        attempt.remote_dispatch_state = Some(crate::plan::RemoteDispatchState::Reported);
+    }
+    write_attempt_row(tx, plan_id, &task.id, *position, attempt, receipt)
 }

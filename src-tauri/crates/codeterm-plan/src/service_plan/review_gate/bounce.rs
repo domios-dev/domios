@@ -307,13 +307,21 @@ impl PlanStore {
             crate::service_plan::store_db::hot_write::TaskHistory::Review,
             now_ms,
             |edit| {
-                if matches!(
-                    edit.task.status,
-                    TaskStatus::InReview | TaskStatus::InProgress
-                ) && matches!(
-                    edit.task.status_label.as_deref(),
-                    Some("awaiting_continuation" | "bounce_continuation_failed" | "review bounced")
-                ) {
+                let replay_state = matches!(
+                    (&edit.task.status, edit.task.status_label.as_deref()),
+                    (
+                        TaskStatus::InReview,
+                        Some("awaiting_continuation" | "bounce_continuation_failed"),
+                    ) | (
+                        TaskStatus::InProgress,
+                        Some(
+                            "awaiting_continuation"
+                                | "bounce_continuation_failed"
+                                | "review bounced",
+                        ),
+                    )
+                );
+                if replay_state {
                     if let Some(attempt_index) = exact_review_continuation_attempt(&edit.task) {
                         let attempt = &edit.task.execution_attempts[attempt_index];
                         if attempt.continuation.review_round != Some(edit.task.review_round) {

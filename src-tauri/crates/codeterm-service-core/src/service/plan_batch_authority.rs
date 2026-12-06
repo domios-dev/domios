@@ -95,7 +95,7 @@ pub fn apply_batch_from_http(
 pub fn apply_batch_with_authority(
     store: &PlanStore,
     plan_id: &str,
-    request: BatchRequest,
+    mut request: BatchRequest,
     now_ms: u64,
     authority: BatchAuthority<'_>,
 ) -> Result<BatchResult, BatchWriteError> {
@@ -103,6 +103,9 @@ pub fn apply_batch_with_authority(
         BatchAuthority::Caller { tab_id } => {
             let tab_id = tab_id.map(str::trim).filter(|tab| !tab.is_empty());
             authorize_caller(store, plan_id, &request, tab_id)?;
+            if let Some(caller_tab) = tab_id {
+                stamp_non_owner_milestone_authors(store, plan_id, caller_tab, &mut request);
+            }
         }
         BatchAuthority::EstablishedUpstream { established_by } => log::debug!(
             "[plan/authority] batch write on {plan_id} authorized upstream by {established_by}"
@@ -111,6 +114,35 @@ pub fn apply_batch_with_authority(
     store
         .apply_batch(plan_id, request, now_ms)
         .map_err(BatchWriteError::Plan)
+}
+
+fn stamp_non_owner_milestone_authors(
+    store: &PlanStore,
+    plan_id: &str,
+    caller_tab: &str,
+    request: &mut BatchRequest,
+) {
+    if !request
+        .ops
+        .iter()
+        .any(|op| matches!(op, BatchOp::AddMilestone { .. }))
+    {
+        return;
+    }
+    let owner_tab = store
+        .owner_of(plan_id)
+        .and_then(|owner| owner.tab_id)
+        .map(|tab| tab.trim().to_string())
+        .filter(|tab| !tab.is_empty());
+    if owner_tab.as_deref() == Some(caller_tab) {
+        return;
+    }
+    for op in &mut request.ops {
+        if let BatchOp::AddMilestone { from, .. } = op {
+            let author = from.get_or_insert_with(Default::default);
+            author.tab_id = Some(caller_tab.to_string());
+        }
+    }
 }
 
 fn authorize_caller(

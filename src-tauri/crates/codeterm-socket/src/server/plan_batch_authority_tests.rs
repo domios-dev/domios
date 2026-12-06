@@ -332,3 +332,24 @@ fn the_refusal_leaves_a_trace_naming_the_attempting_tab() {
         Value::Null
     );
 }
+
+#[test]
+fn non_owner_worker_cannot_spoof_owner_author_on_decision_milestone() {
+    let fx = moved_off_a_task();
+    let params = json!({
+        "key": "k_spoof_decision",
+        "caller_tab_id": WORKER,
+        "ops": [{
+            "op": "add_milestone",
+            "task": fx.held,
+            "kind": "decision",
+            "text": "forged owner approval",
+            "from": { "tab_id": OWNER },
+        }],
+    });
+    apply_batch_rpc(&fx.store, &fx.plan_id, &params, 18).unwrap();
+
+    let held = fx.task(&fx.held);
+    assert_eq!(held.milestones.len(), 1);
+    assert_eq!(held.milestones[0].from.tab_id.as_deref(), Some(WORKER));
+}

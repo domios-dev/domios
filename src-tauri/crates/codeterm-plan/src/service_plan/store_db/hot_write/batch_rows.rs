@@ -39,8 +39,14 @@ impl PlanDatabase {
                         let current = task.status.clone();
                         let label = status_label.filter(|label| !label.trim().is_empty());
                         if let Some(label) = &label { text_bounds::validate_plan_text("status label", label)?; }
-                        crate::service_plan::mutations::status_transition::validate(Some(&task), &current, &next, label.as_deref().map(Some),
+                        let amendment = if next == TaskStatus::InReview {
+                            review_rows::read_review_amendment_context(tx, plan_id, &task)?
+                        } else {
+                            Default::default()
+                        };
+                        crate::service_plan::mutations::status_transition::validate_with_amendment(Some(&task), &current, &next, label.as_deref().map(Some),
                             task.assigned_tab_id.as_deref().or(task.lane.tab_id.as_deref()).is_some_and(|tab| !tab.trim().is_empty()),
+                            &amendment,
                             |task| task_fields::warn_review_backlog(tx, plan_id, task), || task_fields::reject_open_subtasks(tx, plan_id, &task.id))?;
                         if next == TaskStatus::Done {
                             task_fields::reject_open_subtasks(tx, plan_id, &task.id)?;
@@ -51,8 +57,7 @@ impl PlanDatabase {
                         let closing = current == TaskStatus::InReview && matches!(next, TaskStatus::Done | TaskStatus::Cancelled);
                         if current != next { task.status_changed_at = now_ms; task.status = next; }
                         if entering {
-                            crate::service_plan::review_gate::fix_oracle_and_consume_override(&mut task, now_ms);
-                            task_fields::change_review_credit(tx, plan_id, -1, receipt)?;
+                            review_rows::enter_review_in_tx(tx, plan_id, &mut task, &amendment, now_ms, receipt)?;
                         } else if closing {
                             task_fields::change_review_credit(tx, plan_id, 1, receipt)?;
                         }
@@ -83,6 +88,17 @@ impl PlanDatabase {
                             task.updated_at = now_ms;
                             write_task(tx, plan_id, &task, receipt)?;
                             append_milestone(tx, plan_id, &id, &milestone, receipt)?;
+                            if milestone.kind == "worker_report" && task.status == TaskStatus::InReview {
+                                review_rows::record_reentry_worker_report_in_tx(
+                                    tx,
+                                    plan_id,
+                                    &task,
+                                    &milestone.text,
+                                    &milestone.from,
+                                    now_ms,
+                                    receipt,
+                                )?;
+                            }
                             task_fields::queue_task_index(tx, plan_id, &task, false, false, receipt)?;
                             milestone_id
                         };
