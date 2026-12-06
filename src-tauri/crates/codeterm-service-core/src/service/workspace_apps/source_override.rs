@@ -1,15 +1,20 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(debug_assertions, test))]
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::paths::AppsPaths;
 use super::registry::WorkspaceAppsRegistry;
+#[cfg(debug_assertions)]
 use super::scope;
 use super::store;
 use super::types::{SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
-use super::validation::{resolve_safe_file, validate_slug};
+#[cfg(debug_assertions)]
+use super::validation::resolve_safe_file;
+use super::validation::validate_slug;
 use crate::service::tab_credentials::TabCaller;
 use crate::service::ServiceContext;
 
@@ -77,14 +82,32 @@ pub struct AppSourceRequest {
     pub released: bool,
 }
 
+#[cfg(any(debug_assertions, test))]
 pub(super) fn file(root: &Path) -> PathBuf {
     super::store::global_saved_apps_root(root).join(".source-overrides.json")
 }
 
+#[cfg(debug_assertions)]
 fn load(root: &Path) -> Result<BTreeMap<String, WorkspaceAppSource>, WorkspaceAppError> {
     match std::fs::read(file(root)) {
-        Ok(data) => serde_json::from_slice(&data)
-            .map_err(|e| WorkspaceAppError::Internal(format!("Invalid app source overrides: {e}"))),
+        Ok(data) => {
+            let entries: BTreeMap<String, WorkspaceAppSource> = serde_json::from_slice(&data)
+                .map_err(|e| {
+                    WorkspaceAppError::Internal(format!("Invalid app source overrides: {e}"))
+                })?;
+            entries
+                .into_iter()
+                .map(|(slug, source)| {
+                    validate_slug(&slug)?;
+                    let WorkspaceAppSource::Dir { path, entry } = source else {
+                        return Err(WorkspaceAppError::BadRequest(
+                            "App source directory is missing or invalid.".into(),
+                        ));
+                    };
+                    Ok((slug, resolve_dir(&path, &entry)?))
+                })
+                .collect()
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(e) => Err(WorkspaceAppError::Internal(format!(
             "Cannot read app source overrides: {e}"
@@ -92,7 +115,7 @@ fn load(root: &Path) -> Result<BTreeMap<String, WorkspaceAppSource>, WorkspaceAp
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 fn save(
     root: &Path,
     overrides: &BTreeMap<String, WorkspaceAppSource>,
@@ -103,6 +126,7 @@ fn save(
         .map_err(|e| WorkspaceAppError::Internal(format!("Cannot save app source: {e}")))
 }
 
+#[cfg(debug_assertions)]
 fn commit_source_map(
     registry: &WorkspaceAppsRegistry,
     svc: &ServiceContext,
@@ -144,6 +168,7 @@ fn commit_source_map(
     })
 }
 
+#[cfg(debug_assertions)]
 fn resolve_dir(raw: &str, entry: &str) -> Result<WorkspaceAppSource, WorkspaceAppError> {
     let invalid =
         || WorkspaceAppError::BadRequest("App source directory is missing or invalid.".into());
@@ -157,6 +182,7 @@ fn resolve_dir(raw: &str, entry: &str) -> Result<WorkspaceAppSource, WorkspaceAp
     })
 }
 
+#[cfg(debug_assertions)]
 pub(super) fn apply(root: &Path, app: &mut SavedWorkspaceApp) {
     if let Ok(overrides) = load(root) {
         if let Some(source) = overrides.get(&app.slug) {
@@ -164,6 +190,9 @@ pub(super) fn apply(root: &Path, app: &mut SavedWorkspaceApp) {
         }
     }
 }
+
+#[cfg(not(debug_assertions))]
+pub(super) fn apply(_root: &Path, _app: &mut SavedWorkspaceApp) {}
 
 fn authorize(dev: bool, changing: bool) -> Result<(), WorkspaceAppError> {
     if changing && !dev {
@@ -188,7 +217,13 @@ fn source_status(
     } else {
         "released"
     };
-    json!({ "slug": app.slug, "origin": origin, "source": source })
+    let mut result = json!({ "slug": app.slug, "origin": origin, "source": source });
+    if origin == "channel" {
+        if let Some(version) = &app.channel_version {
+            result["version"] = json!(version);
+        }
+    }
+    result
 }
 
 impl WorkspaceAppsRegistry {
@@ -201,6 +236,7 @@ impl WorkspaceAppsRegistry {
         self.source_inner(svc, actor, req, crate::paths::is_dev_instance(), || {})
     }
 
+    #[cfg(debug_assertions)]
     fn source_inner(
         &self,
         svc: &ServiceContext,
@@ -224,18 +260,7 @@ impl WorkspaceAppsRegistry {
             .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{}' not found.", req.slug)))?;
         let mut overrides = load(paths.root())?;
         if req.dir.is_none() && !req.released {
-            let mut result = source_status(&app, &overrides);
-            if result["origin"] == "channel" {
-                if let Some(desc) = super::plugin_apps::list_plugin_descriptors(svc)
-                    .into_iter()
-                    .find(|desc| {
-                        desc.slug == app.slug
-                            && Some(desc.plugin_id.as_str()) == app.bundled_by_plugin.as_deref()
-                    })
-                {
-                    result["version"] = json!(desc.plugin_version);
-                }
-            }
+            let result = source_status(&app, &overrides);
             return actor.admit(svc, || result);
         }
         let team_ids = scope::app_team_ids(svc, Some(&app), &app.scope)?;
@@ -292,6 +317,27 @@ impl WorkspaceAppsRegistry {
             .collect::<Vec<_>>();
         self.fan_out_upgrade_instances(svc, &app, &dir, &ids, None)?;
         let result = source_status(&app, &overrides);
+        actor.admit(svc, || result)
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn source_inner(
+        &self,
+        svc: &ServiceContext,
+        actor: &AppSourceActor,
+        req: AppSourceRequest,
+        _dev: bool,
+        _before_commit: impl FnOnce(),
+    ) -> Result<Value, WorkspaceAppError> {
+        validate_slug(&req.slug)?;
+        actor.admit(svc, || ())?;
+        authorize(false, req.dir.is_some() || req.released)?;
+        let _reservation = self.reserve_launch(&req.slug);
+        let paths = AppsPaths::from_service(svc);
+        let (_, app) = super::fork::find_bundled_or_fork(svc, &req.slug)
+            .or_else(|| store::load_saved_app_with_dir(paths.root(), &req.slug, None).ok())
+            .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{}' not found.", req.slug)))?;
+        let result = source_status(&app, &BTreeMap::new());
         actor.admit(svc, || result)
     }
 }

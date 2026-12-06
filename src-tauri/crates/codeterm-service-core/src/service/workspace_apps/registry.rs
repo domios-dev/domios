@@ -250,11 +250,7 @@ impl WorkspaceAppsRegistry {
                     .backend_runtime
                     .as_ref()
                     .and_then(|r| r.error.clone()),
-                entry
-                    .instance
-                    .forked_from
-                    .as_ref()
-                    .map(|fork| fork.slug.clone()),
+                core_apps::instance_core_backend(&entry.instance),
             )
         };
         let target = match backend {
@@ -1006,6 +1002,7 @@ impl WorkspaceAppsRegistry {
             super::node_runtime::launch_backend(
                 backend_spec.as_ref(),
                 &source,
+                saved.core,
                 &app_id,
                 &saved.slug,
                 app_dir_opt,

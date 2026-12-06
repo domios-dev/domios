@@ -153,6 +153,45 @@ fn core_apps_parse_defaults_metadata_and_serve_embedded_assets() {
 }
 
 #[test]
+fn canvas_core_backend_routes_for_directory_override_and_channel() {
+    let _guard = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
+    let (fixture, _, _, _) = setup_fixture_with_team();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let app = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "canvas".into(),
+                url: None,
+            },
+            0,
+        )
+        .unwrap();
+    for channel in [false, true] {
+        {
+            let mut active = registry.inner.lock();
+            let instance = &mut active.active.get_mut(&app.app_id).unwrap().instance;
+            instance.source = WorkspaceAppSource::Dir {
+                path: "payload".into(),
+                entry: "index.html".into(),
+            };
+            instance.bundled_by_plugin = channel.then(|| "canvas-channel".into());
+            instance.forked_from = None;
+            assert_eq!(instance_core_backend(instance).as_deref(), Some("canvas"));
+        }
+        let (source, _, upstream) = registry.resolve_content_target(&app.app_id).unwrap();
+        assert_eq!(
+            core_backend_slug(&source, upstream.as_deref()),
+            Some("canvas")
+        );
+    }
+}
+
+#[test]
 fn core_descriptor_validates_managed_backend_metadata() {
     static ENTRIES: &[DirEntry<'static>] = &[
         DirEntry::File(File::new("studio/index.html", b"studio")),

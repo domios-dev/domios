@@ -86,9 +86,10 @@ pub fn admission() -> Result<Option<NodeRuntimeRequirement>, String> {
 
 pub fn for_backend(
     source: &super::types::WorkspaceAppSource,
+    core: bool,
     spec: Option<&super::types::AppBackendSpec>,
 ) -> Result<Option<NodeRuntimeRequirement>, String> {
-    if spec.is_some_and(|spec| is_node_core_backend(source, &spec.command)) {
+    if spec.is_some_and(|spec| is_node_core_backend(source, core, &spec.command)) {
         admission()
     } else {
         Ok(None)
@@ -104,13 +105,14 @@ type LaunchedBackend = (
 pub(super) fn launch_backend(
     spec: Option<&super::types::AppBackendSpec>,
     source: &super::types::WorkspaceAppSource,
+    core: bool,
     app_id: &str,
     slug: &str,
     app_dir: Option<PathBuf>,
     data_dir: &std::path::Path,
 ) -> Result<LaunchedBackend, super::types::WorkspaceAppError> {
-    let requirement =
-        for_backend(source, spec).map_err(super::types::WorkspaceAppError::BackendStartFailed)?;
+    let requirement = for_backend(source, core, spec)
+        .map_err(super::types::WorkspaceAppError::BackendStartFailed)?;
     if let Some(requirement) = requirement {
         return Ok((None, app_dir, Some(runtime_info(requirement))));
     }
@@ -120,6 +122,7 @@ pub(super) fn launch_backend(
     let (backend, base) = super::backend::start_admitted_backend_for_app(
         spec,
         source,
+        core,
         app_id,
         Some(slug),
         app_dir.as_deref(),
@@ -140,8 +143,12 @@ pub fn runtime_info(requirement: NodeRuntimeRequirement) -> super::types::AppBac
     }
 }
 
-pub fn is_node_core_backend(source: &super::types::WorkspaceAppSource, command: &str) -> bool {
-    matches!(source, super::types::WorkspaceAppSource::Core { .. })
+pub fn is_node_core_backend(
+    source: &super::types::WorkspaceAppSource,
+    core: bool,
+    command: &str,
+) -> bool {
+    (core || matches!(source, super::types::WorkspaceAppSource::Core { .. }))
         && matches!(command, "node" | "node.exe")
 }
 

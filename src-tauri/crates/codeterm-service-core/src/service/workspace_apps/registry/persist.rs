@@ -799,9 +799,30 @@ impl WorkspaceAppsRegistry {
 
             let (source, serve_url, ephemeral_dir, app_dir_opt, fallback_base) = resolved_source;
 
+            let saved_meta = if row.saved {
+                row.slug.as_deref().and_then(|slug| {
+                    super::super::fork::find_bundled_or_fork(svc, slug)
+                        .map(|(_, saved)| saved)
+                        .or_else(|| {
+                            store::load_saved_app_by_slug(
+                                apps_root,
+                                slug,
+                                (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
+                            )
+                            .ok()
+                        })
+                })
+            } else {
+                None
+            };
+            let restored_core = saved_meta.as_ref().is_some_and(|meta| meta.core);
             let runtime_admission = decoded.backend_spec.as_ref().and_then(|spec| {
-                super::super::node_runtime::is_node_core_backend(&source, &spec.command)
-                    .then(super::super::node_runtime::admission)
+                super::super::node_runtime::is_node_core_backend(
+                    &source,
+                    restored_core,
+                    &spec.command,
+                )
+                .then(super::super::node_runtime::admission)
             });
             let (managed_backend, backend_runtime, resolved_base_dir) = if let Some(Ok(Some(
                 requirement,
@@ -831,6 +852,7 @@ impl WorkspaceAppsRegistry {
                 match super::super::backend::start_admitted_backend_for_app(
                     spec,
                     &source,
+                    restored_core,
                     &row.app_id,
                     row.slug.as_deref(),
                     app_dir_opt.as_deref(),
@@ -864,22 +886,6 @@ impl WorkspaceAppsRegistry {
                 (None, None, app_dir_opt.or(fallback_base))
             };
 
-            let saved_meta = if row.saved {
-                row.slug.as_deref().and_then(|slug| {
-                    super::super::fork::find_bundled_or_fork(svc, slug)
-                        .map(|(_, saved)| saved)
-                        .or_else(|| {
-                            store::load_saved_app_by_slug(
-                                apps_root,
-                                slug,
-                                (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
-                            )
-                            .ok()
-                        })
-                })
-            } else {
-                None
-            };
             let (core, audience, opens, embeds, when, cli, skill, forked_from) = match saved_meta {
                 Some(meta) => (
                     meta.core,

@@ -116,9 +116,12 @@ impl WorkspaceAppsRegistry {
                 | WorkspaceAppSource::Surface { .. } => None,
             };
 
-            let node_requirement =
-                super::node_runtime::for_backend(&saved_app.source, saved_app.backend.as_ref())
-                    .map_err(WorkspaceAppError::BackendStartFailed)?;
+            let node_requirement = super::node_runtime::for_backend(
+                &saved_app.source,
+                saved_app.core,
+                saved_app.backend.as_ref(),
+            )
+            .map_err(WorkspaceAppError::BackendStartFailed)?;
 
             let (old_backend, old_ephemeral, fallback_base, upgraded_snapshot) =
                 scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
@@ -210,6 +213,7 @@ impl WorkspaceAppsRegistry {
                 match start_admitted_backend_for_app(
                     spec,
                     &saved_app.source,
+                    saved_app.core,
                     id,
                     Some(&saved_app.slug),
                     base_dir.as_deref(),

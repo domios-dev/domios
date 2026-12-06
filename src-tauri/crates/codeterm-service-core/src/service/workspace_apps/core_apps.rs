@@ -375,7 +375,11 @@ pub fn core_backend_slug<'a>(
 pub(super) fn instance_core_backend(instance: &super::types::ActiveAppInstance) -> Option<String> {
     core_backend_slug(
         &instance.source,
-        instance.forked_from.as_ref().map(|fork| fork.slug.as_str()),
+        instance
+            .forked_from
+            .as_ref()
+            .map(|fork| fork.slug.as_str())
+            .or_else(|| instance.core.then_some(instance.slug.as_deref()).flatten()),
     )
     .map(str::to_owned)
 }

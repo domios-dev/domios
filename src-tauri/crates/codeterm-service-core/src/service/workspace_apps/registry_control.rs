@@ -434,7 +434,7 @@ impl WorkspaceAppsRegistry {
         let admission = scope::capture_active_app_admission(svc, &current)?;
 
         if current.backend.as_ref().is_some_and(|spec| {
-            super::node_runtime::is_node_core_backend(&current.source, &spec.command)
+            super::node_runtime::is_node_core_backend(&current.source, current.core, &spec.command)
         }) {
             if let Some(requirement) =
                 super::node_runtime::admission().map_err(WorkspaceAppError::BackendStartFailed)?
@@ -480,6 +480,7 @@ impl WorkspaceAppsRegistry {
             match super::backend::start_admitted_backend_for_app(
                 spec,
                 &current.source,
+                current.core,
                 app_id,
                 current.slug.as_deref(),
                 base_dir.as_deref(),

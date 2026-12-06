@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[cfg(debug_assertions)]
 fn invalid_source_leaves_persisted_override_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
     let valid = tmp.path().join("valid");
@@ -16,6 +17,70 @@ fn invalid_source_leaves_persisted_override_unchanged() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn persisted_overrides_reject_non_directory_or_invalid_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("payload");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "ok").unwrap();
+    for source in [
+        WorkspaceAppSource::Backend,
+        WorkspaceAppSource::Dir {
+            path: dir.to_string_lossy().into_owned(),
+            entry: "../escape".into(),
+        },
+    ] {
+        save(tmp.path(), &BTreeMap::from([("demo".into(), source)])).unwrap();
+        assert!(load(tmp.path()).is_err());
+    }
+}
+
+#[test]
+#[cfg(not(debug_assertions))]
+fn release_ignores_persisted_development_sources() {
+    let fixture = crate::service::test_fixture::ServiceFixture::new(
+        crate::multiplexer::state::MultiplexerState::empty(),
+    );
+    let svc = &fixture.service;
+    let paths = AppsPaths::from_service(svc);
+    let mut app = super::super::builtin_apps::find_builtin_app_by_slug(
+        svc,
+        super::super::builtin_apps::LIVE_TRANSCRIPT_SLUG,
+    )
+    .unwrap()
+    .0;
+    let original = app.source.clone();
+    let override_file = file(paths.root());
+    std::fs::create_dir_all(override_file.parent().unwrap()).unwrap();
+    std::fs::write(&override_file, b"not valid json").unwrap();
+    apply(paths.root(), &mut app);
+    assert_eq!(app.source, original);
+    let status = source_status(&app, &BTreeMap::new());
+    assert_ne!(status["origin"], "development");
+    assert!(authorize(false, true).is_err());
+}
+
+#[test]
+fn channel_status_includes_version_after_switching_back() {
+    let fixture = crate::service::test_fixture::ServiceFixture::new(
+        crate::multiplexer::state::MultiplexerState::empty(),
+    );
+    let svc = &fixture.service;
+    let mut app = super::super::builtin_apps::find_builtin_app_by_slug(
+        svc,
+        super::super::builtin_apps::LIVE_TRANSCRIPT_SLUG,
+    )
+    .unwrap()
+    .0;
+    app.core = true;
+    app.bundled_by_plugin = Some("channel".into());
+    app.channel_version = Some("1.2.3".into());
+    let status = source_status(&app, &BTreeMap::new());
+    assert_eq!(status["origin"], "channel");
+    assert_eq!(status["version"], "1.2.3");
+}
+
+#[test]
 fn source_changes_require_local_owner_and_dev() {
     assert!(authorize(true, true).is_ok());
     assert!(authorize(false, true).is_err());
@@ -23,6 +88,7 @@ fn source_changes_require_local_owner_and_dev() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn stale_source_map_is_refused_without_overwriting_newer_state() {
     let fixture = crate::service::test_fixture::ServiceFixture::new(
         crate::multiplexer::state::MultiplexerState::empty(),
@@ -37,7 +103,13 @@ fn stale_source_map_is_refused_without_overwriting_newer_state() {
     .0;
     let original = BTreeMap::new();
     let mut newer = BTreeMap::new();
-    newer.insert("other".into(), WorkspaceAppSource::Backend);
+    let other = fixture.temp.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("index.html"), "ok").unwrap();
+    newer.insert(
+        "other".into(),
+        resolve_dir(other.to_str().unwrap(), "index.html").unwrap(),
+    );
     save(paths.root(), &newer).unwrap();
     let team_ids = scope::app_team_ids(svc, Some(&app), &app.scope).unwrap();
     let identities = scope::capture_app_team_identities(svc, &team_ids).unwrap();
@@ -58,6 +130,7 @@ fn stale_source_map_is_refused_without_overwriting_newer_state() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn revoked_general_cannot_publish_or_upgrade_a_running_source() {
     use crate::multiplexer::state::MultiplexerState;
     use crate::service::test_fixture::ServiceFixture;
