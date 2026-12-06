@@ -218,6 +218,9 @@ pub(crate) async fn dispatch(
             Json(serde_json::json!({"error":{"code":-32003,"message":message}})),
         )
     })?;
+    let model_caller = caller
+        .clone()
+        .map(|caller| state.svc.model_provider_caller(caller));
     let author = codeterm_service_core::mem_ops::author::mem_author_for_rpc(
         &state.svc,
         caller.as_ref().map(|caller| caller.tab_id.as_str()),
@@ -242,7 +245,16 @@ pub(crate) async fn dispatch(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             origin.run(&svc, || {
                 codeterm_service_core::mem::store::with_authored_change(author, &actor, || {
-                    (bridge.dispatch_service_rpc)(&method, params, &svc)
+                    if method.starts_with("model_provider.") {
+                        (bridge.dispatch_model_provider_rpc)(
+                            &method,
+                            params,
+                            &svc,
+                            model_caller.as_ref(),
+                        )
+                    } else {
+                        (bridge.dispatch_service_rpc)(&method, params, &svc)
+                    }
                 })
             })
         }))

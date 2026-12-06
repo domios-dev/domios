@@ -124,6 +124,43 @@ pub struct RestorableLaunchParameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub selected_session_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub session_store: Option<SessionStoreBinding>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStoreRootRole {
+    #[default]
+    Data,
+    Config,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStoreEntry {
+    pub variable: String,
+    #[serde(default)]
+    pub role: SessionStoreRootRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existed_at_bind: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_file: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStoreBinding {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<SessionStoreEntry>,
 }
 
 /// The owner's per-tab answer to agent permission requests the host can answer.
@@ -174,6 +211,7 @@ impl RestorableLaunchParameters {
             && self.runtime_launch_options.is_none()
             && self.host_approval_choice.is_none()
             && self.selected_session_mode.is_none()
+            && self.session_store.is_none()
     }
 }
 

@@ -246,6 +246,7 @@ pub(crate) fn join_cli_words(value: Option<Vec<String>>) -> Option<String> {
 
 mod report_refusal;
 mod restart_render;
+mod sleep;
 use report_refusal::handle_report_refusal;
 use restart_render::{render_restart_success, restart_response_outcome};
 
@@ -896,19 +897,10 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
         }
         AgentAction::Compact { tab } => {
             let tab_id = resolve_tab(client, tab);
-            let cmd = "/compact\n";
-            match local_http
-                .post(format!("{}/api/tabs/{}/send", base, tab_id))
-                .json(&serde_json::json!({"text": cmd}))
-                .send()
-            {
-                Ok(_) => {
-                    println!("Sent /compact to {}", tab_id);
-                }
-                Err(e) => {
-                    crate::cmd::print::fail(1, e.to_string());
-                }
-            }
+            super::agent_runtime::handle_compact(&local_http, &base, json, &tab_id);
+        }
+        AgentAction::Sleep { tab } => {
+            sleep::handle(client, tab, json);
         }
         AgentAction::Restart {
             tab,
@@ -978,6 +970,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
             provider,
             model,
             launch_profile,
+            resume_session_id,
             reasoning_effort,
             force,
         } => {
@@ -990,6 +983,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
                     provider,
                     model,
                     launch_profile,
+                    resume_session_id,
                     reasoning_effort,
                     force,
                 },

@@ -9,7 +9,7 @@ import { formatCompact, formatCount, formatSharePct } from "../model/format";
 import { GROUP_BY_OPTIONS } from "../model/query";
 
 const HEADINGS: Record<AnalyticsGroupBy, string> = {
-  provider_model: "Provider and model",
+  provider_model: "Harness and model",
   workspace: "Workspace",
   team: "Team",
   plan: "Plan",

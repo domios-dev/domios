@@ -96,7 +96,7 @@ pub enum AppAction {
         #[arg(long)]
         all: bool,
     },
-    /// Search saved apps by title, triggers and description; run before building a new one
+    /// Search installed and official channel apps by title, triggers and description; run before building a new one
     Search {
         /// What the app should do, e.g. `drawing board`
         #[arg(value_name = "WORDS", required = true)]
@@ -262,6 +262,17 @@ pub enum AppAction {
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
     },
+    /// Show or change the local development source of an app
+    Source {
+        /// Workspace App slug
+        slug: String,
+        /// Directory containing the app payload
+        #[arg(long, conflicts_with = "released", value_name = "DIR")]
+        dir: Option<String>,
+        /// Return to the released source
+        #[arg(long)]
+        released: bool,
+    },
     /// Fork a core or plugin-bundled app into a local copy that replaces it everywhere (owner only; from an agent this asks the owner to approve)
     Fork {
         /// Bundled Workspace App slug to fork
@@ -320,19 +331,22 @@ pub enum AppAction {
         #[arg(long)]
         yes: bool,
     },
-    /// Install a saved Workspace App from the global catalog into a tab, team, or general scope
+    /// Install an official channel app in one step, or add a saved Workspace App into a tab, team, or general scope
     Install {
-        /// Saved Workspace App slug
+        /// Workspace App slug (installed catalog slug or official channel app slug)
         slug: String,
-        /// Target scope to install the app into (tab, team, or general)
+        /// Target scope to install the app into (tab, team, or general; defaults to general)
         #[arg(long, value_enum, value_name = "SCOPE")]
-        scope: AppScopeArg,
+        scope: Option<AppScopeArg>,
         /// Team ID when --scope team (defaults to the calling tab's team)
         #[arg(long, value_name = "TEAM_ID")]
         team: Option<String>,
         /// Tab ID when --scope tab (defaults to the calling tab)
         #[arg(long, value_name = "TAB_ID")]
         tab: Option<String>,
+        /// Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)
+        #[arg(long)]
+        yes: bool,
     },
     /// Save a running ephemeral Workspace App into the persistent global Apps catalog
     Save {

@@ -53,6 +53,8 @@ import {
 import "../Apps/appWindowMotion.css";
 import { WorkspacePaneState } from "../shared/FolderPaneState";
 import { TabContent } from "./TabContent";
+import { TabContentPortal } from "./TabContentPortal";
+import { TransientTabChatContext, type TransientChatMount } from "./transientTabChat";
 import { TabWindowContext, type TabWindowChromeState } from "./TabWindowChrome";
 import { resolveTabLayerVisibility } from "./tabWindowModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
@@ -74,6 +76,8 @@ const MountedTabContent = memo(function MountedTabContent({
   const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]));
   return <TabContent tab={tab} {...props} />;
 });
+
+const keepPortalOpen = () => {};
 
 export function shouldMountWorkspaceTab(input: {
   isActiveTab: boolean;
@@ -146,6 +150,7 @@ interface WorkspaceTabSurfaceItemProps {
   usageEnabledByProvider: Record<string, boolean | undefined>;
   api: ApiConfig;
   uiFontScale: number;
+  chatPortal?: TransientChatMount | null;
 }
 
 const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
@@ -171,8 +176,10 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
   usageEnabledByProvider,
   api,
   uiFontScale,
+  chatPortal,
 }: WorkspaceTabSurfaceItemProps) {
   const tabId = tab.id;
+  const inPortal = chatPortal != null;
   const key = surfaceKey(tabSurface(tabId));
   const surfaceNodeRef = useRef<HTMLDivElement | null>(null);
   const shell = useSurfaceHostShell();
@@ -403,6 +410,22 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
         ? "workspace-app-surface ct-tab-window-surface is-docked"
         : "absolute inset-0 flex flex-col";
 
+  const content = <MountedTabContent
+    tabId={tabId}
+    isFocused={inPortal || isFocused}
+    onFocusTab={inPortal ? keepPortalOpen : onFocusTab}
+    onPtySpawned={onPtySpawned}
+    theme={theme}
+    fontConfig={fontConfig}
+    terminalConfig={terminalConfig}
+    usageEnabledByProvider={usageEnabledByProvider}
+    api={api}
+    workspaceCwd={workspaceCwd}
+    workspaceId={workspaceId}
+    uiFontScale={uiFontScale}
+    isVisible={inPortal || visibility.isVisible}
+  />;
+
   return (
     <div
       ref={handleRef}
@@ -417,9 +440,10 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
       data-appearance-lab-chat={visibility.isVisible ? "" : undefined}
       data-motion={visibility.dataMotion}
       data-layer-hidden={visibility.dataLayerHidden}
-      inert={visibility.inert || undefined}
-      style={surfaceStyle}
+      inert={inPortal || visibility.inert || undefined}
+      style={inPortal ? { ...surfaceStyle, visibility: "hidden" } : surfaceStyle}
       onPointerDownCapture={() => {
+        if (inPortal) return;
         if (mode === "floating") {
           handleBringToFront();
         }
@@ -428,27 +452,15 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
         }
       }}
       onFocusCapture={() => {
-        if (!isFocused) {
+        if (!inPortal && !isFocused) {
           onFocusTab(tabId);
         }
       }}
     >
-      <TabWindowContext.Provider value={windowChrome}>
-        <MountedTabContent
-          tabId={tabId}
-          isFocused={isFocused}
-          onFocusTab={onFocusTab}
-          onPtySpawned={onPtySpawned}
-          theme={theme}
-          fontConfig={fontConfig}
-          terminalConfig={terminalConfig}
-          usageEnabledByProvider={usageEnabledByProvider}
-          api={api}
-          workspaceCwd={workspaceCwd}
-          workspaceId={workspaceId}
-          uiFontScale={uiFontScale}
-          isVisible={visibility.isVisible}
-        />
+      <TabWindowContext.Provider value={inPortal ? null : windowChrome}>
+        {chatPortal === undefined ? content : <TabContentPortal host={chatPortal?.host ?? null}>
+          <TransientTabChatContext.Provider value={chatPortal?.request ?? null}>{content}</TransientTabChatContext.Provider>
+        </TabContentPortal>}
       </TabWindowContext.Provider>
       {mode === "floating" && (
         <button
@@ -487,6 +499,8 @@ export interface WorkspaceTabLayerProps {
   usageEnabledByProvider: Record<string, boolean | undefined>;
   api: ApiConfig;
   uiFontScale: number;
+  portalTabId?: string;
+  chatPortal?: TransientChatMount | null;
 }
 
 const DEFAULT_TAB_FLOATING: FloatingWindowState = {
@@ -516,6 +530,8 @@ export function WorkspaceTabLayer({
   usageEnabledByProvider,
   api,
   uiFontScale,
+  portalTabId,
+  chatPortal = null,
 }: WorkspaceTabLayerProps) {
   const liveTranscript = useLiveTranscriptHost();
   const windowState = useSurfaceWindowState();
@@ -607,6 +623,7 @@ export function WorkspaceTabLayer({
                 usageEnabledByProvider={usageEnabledByProvider}
                 api={api}
                 uiFontScale={uiFontScale}
+                chatPortal={tabId === portalTabId ? chatPortal : undefined}
               />
             );
           })}

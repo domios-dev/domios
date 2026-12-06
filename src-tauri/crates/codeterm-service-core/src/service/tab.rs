@@ -29,6 +29,8 @@ pub use description::{
 pub const MAX_TAB_TITLE_CHARS: usize = 64;
 pub const TAB_TITLE_ERROR: &str =
     "tab title must be one word of at most 64 characters with no whitespace or control characters; put descriptive text in description";
+pub const MANUAL_TAB_TITLE_ERROR: &str =
+    "tab title must be nonempty, at most 64 characters, and contain no control characters or line breaks";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TabCloseCleanup {
@@ -47,6 +49,19 @@ pub fn validate_tab_title(title: &str) -> Result<(), String> {
         })
     {
         Err(TAB_TITLE_ERROR.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+pub fn validate_manual_tab_title(title: &str) -> Result<(), String> {
+    if title.trim().is_empty()
+        || title.chars().count() > MAX_TAB_TITLE_CHARS
+        || title
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
+    {
+        Err(MANUAL_TAB_TITLE_ERROR.to_string())
     } else {
         Ok(())
     }
@@ -486,7 +501,7 @@ impl ServiceContext {
     }
 
     pub fn rename_tab(&self, tab_id: &str, title: &str) -> Result<(), String> {
-        validate_tab_title(title)?;
+        validate_manual_tab_title(title)?;
         {
             let mux = self.mux.read();
             let tab = mux
@@ -579,15 +594,27 @@ impl ServiceContext {
 
     /// A tab someone opened wakes from lazy restore off the request path.
     pub(super) fn wake_opened_tab(&self, tab_id: &str) {
-        let target = {
+        let (resolved, eligible) = {
             let mux = self.mux.read();
-            mux.resolve_tab_id(tab_id).filter(|id| {
-                mux.get_tab(id)
-                    .is_some_and(super::lazy_restore::wake_on_open_eligible)
-            })
+            match mux.resolve_tab_id(tab_id) {
+                Some(id) => {
+                    let eligible = mux
+                        .get_tab(&id)
+                        .is_some_and(super::lazy_restore::wake_on_open_eligible);
+                    (Some(id), eligible)
+                }
+                None => (None, false),
+            }
         };
+        let wake_target = resolved.clone().filter(|id| {
+            eligible
+                || super::agent_lifecycle::sleep_transition::is_active(
+                    self.ext::<super::agent_lifecycle::RestartTracker>(),
+                    id,
+                )
+        });
         if let Some(target) =
-            target.filter(|id| !super::restore_admission::owns_startup_restore(self, id))
+            wake_target.filter(|id| !super::restore_admission::owns_startup_restore(self, id))
         {
             let service = self.clone();
             crate::async_runtime::spawn_blocking(move || {
@@ -595,6 +622,8 @@ impl ServiceContext {
                     log::warn!("[tab-focus] wake failed tab={target}: {reason}");
                 }
             });
+        } else if let Some(target) = resolved {
+            super::agent_runtime::restore::try_recover_if_store_reachable(self, &target);
         }
     }
 

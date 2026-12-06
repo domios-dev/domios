@@ -17,6 +17,7 @@ where
     R: Send + 'static,
 {
     let account = crate::provider_account::current();
+    let store_env = crate::provider_account::current_store_environment();
     let artifacts = codeterm_util::task_files::current_capture();
     tokio::task::spawn_blocking(move || {
         struct Restore(bool);
@@ -27,7 +28,9 @@ where
         }
         let _restore = Restore(BLOCKING_WORKER.with(|worker| worker.replace(true)));
         crate::provider_account::with_context(account, || {
-            codeterm_util::task_files::with_capture(artifacts, work)
+            crate::provider_account::with_store_environment(store_env, || {
+                codeterm_util::task_files::with_capture(artifacts, work)
+            })
         })
     })
 }

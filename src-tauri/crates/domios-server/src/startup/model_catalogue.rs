@@ -48,7 +48,15 @@ pub(crate) fn refresh_providers(registry: &agent::registry::AgentRegistry) {
     }
     codeterm_service_core::async_runtime::spawn(async move {
         for provider in providers {
-            let _ = agent::model_catalog::refresh_models(provider, false).await;
+            let overlay = codeterm_service_core::service::agent_runtime::session_store::default_overlay_for_adapter_async(
+                provider.clone(),
+            )
+            .await;
+            let _ = codeterm_plugin::provider_account::scope_store_environment(
+                overlay,
+                agent::model_catalog::refresh_models(provider, false),
+            )
+            .await;
         }
     });
 }

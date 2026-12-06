@@ -24,6 +24,7 @@ static BOARD_ENTRIES: &[DirEntry<'static>] = &[
             "icon": "layout",
             "when": ["draw a board"],
             "cli": { "command": "domios board" },
+            "version": "1.0.0",
             "revision": 2
         }"#,
     )),
@@ -33,6 +34,15 @@ static BOARD_ENTRIES: &[DirEntry<'static>] = &[
 
 static CORE_ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("board", BOARD_ENTRIES))]);
 static CORE_HASHES: &[(&str, &str)] = &[("board", "hash-v2")];
+static NEXT_BOARD_ENTRIES: &[DirEntry<'static>] = &[
+    DirEntry::File(File::new("board/domios-app.json", br#"{
+        "title":"Board", "description":"Newer board", "icon":"layout", "version":"1.2.0", "revision":1
+    }"#)),
+    DirEntry::File(File::new("board/index.html", b"<h1>Newer Board</h1>")),
+];
+static NEXT_CORE_ROOT: Dir<'static> =
+    Dir::new("", &[DirEntry::Dir(Dir::new("board", NEXT_BOARD_ENTRIES))]);
+static NEXT_CORE_HASHES: &[(&str, &str)] = &[("board", "hash-v3")];
 
 struct NoOtherQuestions;
 impl DaemonQuestionHandler for NoOtherQuestions {
@@ -97,6 +107,44 @@ fn owner_fork(svc: &ServiceContext, slug: &str) -> ForkWorkspaceAppResponse {
             0,
         )
         .expect("owner fork")
+}
+
+#[test]
+fn staged_fork_refuses_team_removed_before_promotion_and_keeps_data() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, _, team_id) = fixture();
+    let svc = &fixture.service;
+    let paths = AppsPaths::from_service(svc);
+    let team_scope = AppScope::Team {
+        team_id: team_id.clone(),
+    };
+    super::super::scope_visibility::add_scope_for_slug(paths.root(), "board", team_scope).unwrap();
+    let data = paths.apps_data_root().join("board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("keep.txt"), "preserve").unwrap();
+    let bundled = find_bundled(svc, "board").unwrap();
+    let result = create_shadow_fork_with_hook(svc, bundled, || {
+        svc.with_app_root_read(|| {
+            svc.with_team_lifecycle_admission(&[&team_id], || {
+                assert!(svc.mux.write().remove_team(&team_id).is_some());
+            })
+            .unwrap();
+        })
+        .unwrap();
+    });
+    assert!(matches!(result, Err(WorkspaceAppError::NotFound(_))));
+    assert!(!paths.saved_app_dir("board").unwrap().exists());
+    assert_eq!(
+        fs::read_to_string(data.join("keep.txt")).unwrap(),
+        "preserve"
+    );
+    assert!(fs::read_dir(paths.saved_apps_dir()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tmp-fork-")
+    }));
 }
 
 #[test]
@@ -347,6 +395,14 @@ fn plugin_fork_reports_upstream_updated_when_the_plugin_version_moves() {
                 open_handles: vec![],
                 opens: vec![],
                 backend: None,
+                when: vec![],
+                cli: None,
+                skill: None,
+                embeds: vec![],
+                audience: None,
+                revision: 1,
+                content_revision: 1,
+                official_channel: false,
             }]),
         );
     };
@@ -459,4 +515,179 @@ fn only_bundled_apps_fork_and_bundled_slugs_stay_protected_without_a_fork() {
         Err(WorkspaceAppError::AppIsCore { .. })
     ));
     assert!(core_apps::forbid_protected_mutation(svc, "board", "delete").is_err());
+}
+
+#[test]
+fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, _, team_id) = fixture();
+    let svc = &fixture.service;
+    let paths = AppsPaths::from_service(svc);
+    let mut existing = core_apps::find_core_app_by_slug(svc, "board").unwrap();
+    existing.core = false;
+    existing.id = "local-board".into();
+    existing.workspace_id = "existing-workspace".into();
+    existing.scope = AppScope::Team { team_id };
+    existing.installed_scopes = vec![existing.scope.clone()];
+    existing.source = WorkspaceAppSource::Dir {
+        path: "original-path".into(),
+        entry: "index.html".into(),
+    };
+    store::save_url_app(paths.root(), existing.clone()).unwrap();
+
+    let manifest = paths
+        .saved_app_dir("board")
+        .unwrap()
+        .join(store::MANIFEST_FILE);
+    let before = fs::read(&manifest).unwrap();
+    let data = paths.apps_data_root().join("board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("state.json"), "keep").unwrap();
+    let listed = catalog_entry(svc, "board");
+    assert_eq!(listed.id, existing.id);
+    assert_eq!(listed.workspace_id, existing.workspace_id);
+    assert_eq!(listed.scope, existing.scope);
+    assert_eq!(listed.installed_scopes, existing.installed_scopes);
+    assert_eq!(listed.source, existing.source);
+    let persisted = store::load_saved_app_by_slug(paths.root(), "board", None).unwrap();
+    assert!(persisted.forked_from.is_none());
+    assert_eq!(fs::read(&manifest).unwrap(), before);
+    assert_eq!(listed.forked_from.as_ref().unwrap().revision, 0);
+    assert_eq!(
+        find_bundled_or_fork(svc, "board").unwrap().1.scope,
+        existing.scope
+    );
+    svc.workspace_apps()
+        .unfork(
+            svc,
+            None,
+            UnforkWorkspaceAppRequest {
+                slug: "board".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
+}
+#[test]
+fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() {
+    let guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, _agent, _team) = fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let app = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "board".into(),
+                url: None,
+            },
+            0,
+        )
+        .unwrap();
+    let data = AppsPaths::from_service(svc).apps_data_root().join("board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("state.json"), "keep").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "channel").unwrap();
+    let mut desc = PluginBundledAppDescriptor {
+        plugin_id: "board-channel".into(),
+        plugin_display_name: "Board channel".into(),
+        plugin_version: "1.1.0".into(),
+        slug: "board".into(),
+        title: "Updated board".into(),
+        description: "Updated board".into(),
+        icon: "layout".into(),
+        dir: dir.path().to_path_buf(),
+        entry: "index.html".into(),
+        open_handles: vec![],
+        opens: vec![],
+        backend: None,
+        when: vec![],
+        cli: None,
+        skill: None,
+        embeds: vec![],
+        audience: None,
+        revision: 3,
+        content_revision: 10,
+        official_channel: false,
+    };
+    let plugins = svc.ext::<BundledAppRegistryHandle>();
+    plugins.register("board-channel", Arc::new(vec![desc.clone()]));
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    desc.official_channel = true;
+    desc.plugin_version = "1.0.0".into();
+    plugins.register("board-channel", Arc::new(vec![desc.clone()]));
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    desc.plugin_version = "1.1.0".into();
+    plugins.register("board-channel", Arc::new(vec![desc.clone()]));
+    registry.reconcile_plugin_bundled_apps(svc, "board-channel", false);
+    let selected = catalog_entry(svc, "board");
+    assert_eq!(selected.id, "core:board");
+    assert_eq!(selected.channel_version.as_deref(), Some("1.1.0"));
+    assert!(matches!(selected.source, WorkspaceAppSource::Dir { .. }));
+    let active = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let switched = active
+        .iter()
+        .find(|instance| instance.app_id == app.app_id)
+        .unwrap();
+    assert_eq!(switched.scope, app.scope);
+    assert_eq!(switched.bundled_by_plugin.as_deref(), Some("board-channel"));
+    drop(guard);
+    let _next_guard = core_apps::install_for_test(NEXT_CORE_HASHES, &NEXT_CORE_ROOT);
+    registry.reconcile_plugin_bundled_apps(svc, "board-channel", false);
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    let after_upgrade = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let after_upgrade = after_upgrade
+        .iter()
+        .find(|instance| instance.app_id == app.app_id)
+        .unwrap();
+    assert_eq!(after_upgrade.scope, app.scope);
+    assert!(matches!(
+        after_upgrade.source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
+    plugins.unregister("board-channel");
+    registry.reconcile_plugin_bundled_apps(svc, "board-channel", true);
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    let active = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let restored = active
+        .iter()
+        .find(|instance| instance.app_id == app.app_id)
+        .unwrap();
+    assert_eq!(restored.scope, app.scope);
+    assert!(matches!(restored.source, WorkspaceAppSource::Core { .. }));
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
+    desc.plugin_version = "1.3.0".into();
+    plugins.register("board-channel", Arc::new(vec![desc]));
+    let fork = owner_fork(svc, "board");
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Dir { .. }
+    ));
+    assert_eq!(catalog_entry(svc, "board").id, fork.saved_app.id);
 }

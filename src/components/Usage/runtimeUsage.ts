@@ -60,14 +60,6 @@ export function runtimeLimitsSnapshot(snapshot:UsageLatestView, reading:RuntimeU
     failure_reason:null,probe_command:null};
 }
 
-export function runtimeTokenLabel(reading:RuntimeUsageProjection): string {
-  const tokens = reading.token_usage?.value;
-  if (!tokens) return "—";
-  const total = tokens.input_tokens + tokens.output_tokens;
-  const cost = tokens.cost_micros == null ? "" : ` · $${(tokens.cost_micros / 1e6).toFixed(2)}`;
-  return `${total.toLocaleString("en-US")} tokens${cost}`;
-}
-
 export function runtimeTokenBreakdown(reading:RuntimeUsageProjection): string {
   const tokens = reading.token_usage?.value;
   if (!tokens) return "Session tokens not reported";

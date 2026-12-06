@@ -642,3 +642,54 @@ fn view_action_is_strictly_read_only_and_surfaces_calm_old_format_http_error() {
         .expect_err("422 old_format returns calm notice");
     assert_eq!(err.message, CANVAS_OLD_FORMAT_NOTICE);
 }
+
+#[test]
+fn view_exposes_saved_board_and_region_layout_with_override_state() {
+    let mut envelope = all_kinds_board();
+    let layout = json!({"sources":[{"label":"--line 1","line":1,"text":"H:|-[a]"}],"default_gap":24,"distribute_equal":false,"overridden":true});
+    envelope["board"]["layout"] = layout.clone();
+    envelope["board"]["regions"][0]["layout"] = layout.clone();
+    let rendered = render_board_view(&envelope, &ViewOptions::default()).unwrap();
+    assert_eq!(rendered.json["layout"], layout);
+    assert_eq!(rendered.json["regions"][0]["layout"]["overridden"], true);
+    assert!(rendered
+        .lines
+        .iter()
+        .any(|line| line.contains("saved layouts:") && line.contains("overridden")));
+    assert!(rendered.lines.len() <= ViewOptions::default().max_lines);
+}
+
+#[test]
+fn canvas_view_matches_shared_default_and_flow_geometry_fixture() {
+    let fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../src-tauri/crates/codeterm-service-core/src/service/workspace_apps/canvas_boards/layout_service/geometry_fixture.json"
+    )))
+    .expect("shared canvas geometry fixture");
+    let envelope = json!({
+        "id": "brd_geometry_fixture",
+        "scope": {"kind": "team", "team_id": "team_geometry"},
+        "revision": 0,
+        "board": fixture["board"],
+    });
+    let options = ViewOptions {
+        max_lines: 200,
+        ..ViewOptions::default()
+    };
+    let rendered = render_board_view(&envelope, &options).expect("render shared geometry board");
+    let items = rendered.json["items"].as_array().expect("view items");
+    let expected = fixture["expected"].as_array().expect("expected geometry");
+    assert_eq!(items.len(), expected.len());
+    for frame in expected {
+        let id = frame["id"].as_str().expect("fixture id");
+        let item = items
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("missing item {id}"));
+        assert_eq!(
+            item["bounds"],
+            json!({"x":frame["x"], "y":frame["y"], "w":frame["w"], "h":frame["h"]}),
+            "item {id}"
+        );
+    }
+}

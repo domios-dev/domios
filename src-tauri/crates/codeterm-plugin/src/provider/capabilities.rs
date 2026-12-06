@@ -88,48 +88,6 @@ pub struct SandboxedLinuxLaunchCapability {
     pub network_access_setting: String,
 }
 
-#[cfg(test)]
-mod paste_capability_tests {
-    use super::*;
-
-    #[test]
-    fn typed_follow_up_is_limited_to_valid_messages_above_the_threshold() {
-        let capability = PasteCapability {
-            supports_bracketed_paste: true,
-            multiline: None,
-            untrusted_above_lines: 4,
-            typed_follow_up: " ::marker::".into(),
-            paste_marker_when: PasteMarkerWhen::Always,
-            marks_routed_messages: true,
-        };
-
-        assert_eq!(capability.typed_follow_up_for("a\nb\nc"), None);
-        assert_eq!(capability.typed_follow_up_for("a\nb\nc\nd"), None);
-        assert_eq!(
-            capability.typed_follow_up_for("a\nb\nc\nd\ne"),
-            Some(" ::marker::")
-        );
-
-        let multiline = PasteCapability {
-            typed_follow_up: "marker\x1b[201~".into(),
-            ..capability
-        };
-        assert_eq!(multiline.typed_follow_up_for("a\nb\nc\nd\ne"), None);
-
-        let multiline_only = PasteCapability {
-            untrusted_above_lines: 0,
-            paste_marker_when: PasteMarkerWhen::Multiline,
-            typed_follow_up: " ::marker::".into(),
-            ..multiline
-        };
-        assert_eq!(multiline_only.typed_follow_up_for("single line"), None);
-        assert_eq!(
-            multiline_only.typed_follow_up_for("a\nb"),
-            Some(" ::marker::")
-        );
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelCatalogueAuthority {
@@ -143,6 +101,68 @@ impl Default for ModelCatalogueAuthority {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfigEnvironmentLookup {
+    Inherited(Option<std::ffi::OsString>),
+    AccountScoped {
+        selected: Option<Option<std::ffi::OsString>>,
+        inherited: Option<std::ffi::OsString>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ModelCatalogueConfigFileEnvironment {
+    pub variable: String,
+    #[serde(default)]
+    pub subdir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_file: Option<String>,
+}
+
+impl ModelCatalogueConfigFileEnvironment {
+    fn read_root(&self) -> crate::js_runtime::manifest::ReadRootEnvironment {
+        crate::js_runtime::manifest::ReadRootEnvironment {
+            variable: self.variable.clone(),
+            subdir: self.subdir.clone(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.read_root().validate()?;
+        if let Some(fallback) = &self.fallback_file {
+            if fallback.trim().is_empty() || fallback.contains('\0') {
+                return Err("model catalogue fallbackFile must be a non-empty path".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve_with(
+        &self,
+        lookup: ConfigEnvironmentLookup,
+        expand_home: impl Fn(&str) -> Option<std::path::PathBuf>,
+    ) -> Option<std::path::PathBuf> {
+        self.validate().ok()?;
+        let root = self.read_root();
+        match lookup {
+            ConfigEnvironmentLookup::Inherited(value) => root
+                .resolve(value)
+                .or_else(|| self.fallback_file.as_deref().and_then(expand_home)),
+            ConfigEnvironmentLookup::AccountScoped {
+                selected,
+                inherited,
+            } => {
+                if self.fallback_file.is_some() {
+                    selected.and_then(|value| root.resolve(value))
+                } else {
+                    root.resolve(selected.unwrap_or(inherited))
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, ts_rs::TS)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ModelCatalogueCapability {
@@ -151,7 +171,7 @@ pub struct ModelCatalogueCapability {
     /// Config files whose change voids a cached model snapshot (e.g. the
     /// provider's own model registry). Fingerprint-only, never a sandboxed read.
     pub config_files: Vec<String>,
-    pub config_file_environments: Vec<crate::js_runtime::manifest::ReadRootEnvironment>,
+    pub config_file_environments: Vec<ModelCatalogueConfigFileEnvironment>,
 }
 
 impl ModelCatalogueCapability {
@@ -179,14 +199,61 @@ impl ModelCatalogueCapability {
         &self,
         credential_files: Vec<std::path::PathBuf>,
     ) -> Vec<std::path::PathBuf> {
+        self.fingerprint_files_resolved(
+            credential_files,
+            |variable| {
+                let value = crate::provider_account::environment(variable);
+                if crate::provider_account::current().is_some() {
+                    if crate::provider_account::environment_is_selected(variable) {
+                        ConfigEnvironmentLookup::AccountScoped {
+                            selected: Some(value),
+                            inherited: None,
+                        }
+                    } else {
+                        ConfigEnvironmentLookup::AccountScoped {
+                            selected: None,
+                            inherited: value,
+                        }
+                    }
+                } else {
+                    ConfigEnvironmentLookup::Inherited(value)
+                }
+            },
+            crate::js_runtime::PluginManifest::expand_home,
+            || std::env::current_dir().ok(),
+        )
+    }
+
+    pub fn fingerprint_files_with(
+        &self,
+        credential_files: Vec<std::path::PathBuf>,
+        environment: impl Fn(&str) -> Option<std::ffi::OsString>,
+        expand_home: impl Fn(&str) -> Option<std::path::PathBuf>,
+        current_dir: impl Fn() -> Option<std::path::PathBuf>,
+    ) -> Vec<std::path::PathBuf> {
+        self.fingerprint_files_resolved(
+            credential_files,
+            |variable| ConfigEnvironmentLookup::Inherited(environment(variable)),
+            expand_home,
+            current_dir,
+        )
+    }
+
+    fn fingerprint_files_resolved(
+        &self,
+        credential_files: Vec<std::path::PathBuf>,
+        lookup_environment: impl Fn(&str) -> ConfigEnvironmentLookup,
+        expand_home: impl Fn(&str) -> Option<std::path::PathBuf>,
+        current_dir: impl Fn() -> Option<std::path::PathBuf>,
+    ) -> Vec<std::path::PathBuf> {
         let mut files = credential_files;
         files.extend(
             self.config_files
                 .iter()
-                .filter_map(|path| crate::js_runtime::PluginManifest::expand_home(path)),
+                .filter_map(|path| expand_home(path)),
         );
         files.extend(self.config_file_environments.iter().filter_map(|source| {
-            source.resolve(crate::provider_account::environment(&source.variable))
+            source.resolve_with(lookup_environment(&source.variable), &expand_home)
         }));
         files = files
             .into_iter()
@@ -194,7 +261,7 @@ impl ModelCatalogueCapability {
                 if path.is_absolute() {
                     Some(path)
                 } else {
-                    std::env::current_dir().ok().map(|cwd| cwd.join(path))
+                    current_dir().map(|cwd| cwd.join(path))
                 }
             })
             .collect();
@@ -203,6 +270,9 @@ impl ModelCatalogueCapability {
         files
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 /// How a running agent tab changes its model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, ts_rs::TS)]

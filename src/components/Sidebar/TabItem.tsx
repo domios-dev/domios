@@ -1,9 +1,11 @@
+import { createNoticePublisher } from "../../lib/notices";
+import { describeError } from "../../lib/describeError";
 import { idleBackgroundLabel, tabActivity, type TabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
 import { isUtilityShell, shellPurposeLabel } from "../../lib/shellCommandState";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Globe, SquareTerminal, TriangleAlert } from "lucide-react";
+import { Globe, SquareTerminal } from "lucide-react";
 import { surfaceBacking, tabRowLabel } from "../../lib/surfaceTab";
 import { SurfaceIcon } from "../Surface/surfaceIcon";
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
@@ -52,7 +54,7 @@ import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 import { sameRowTab } from "./tabRowEquality";
 import { useLiveRowTab } from "./useLiveRowTab";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
-import { MuxStateStoreContext } from "../../store/multiplexer/context";
+import { MultiplexerActionsContext, MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { useTabItemWindowSummary } from "../Apps/workspaceAppWindowStore";
 import {
@@ -297,6 +299,7 @@ function TabItemInner({
 }: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
   const tab = useLiveRowTab(rowTab);
   const focusedTabId = useOptionalFocusedTabId();
+  const muxActions = useContext(MultiplexerActionsContext);
   const tabWindowSummary = useTabItemWindowSummary(tab.id, focusedTabId);
   const tabWindowMode = tabWindowSummary.mode;
   const isActive = tabWindowSummary.focusedWindowed
@@ -460,7 +463,13 @@ function TabItemInner({
       },
       moveDocked: (direction) => moveDockedWorkspaceTab(tab.id, direction),
       split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
-    }).catch((error) => console.warn("Tab action failed:", error));
+    }).catch((error) => {
+      if ((action.type !== "compact" && action.type !== "sleep") || !muxActions) { console.warn("Tab action failed:", error); return; }
+      const operation = action.type === "sleep" ? "putting this tab to sleep" : "compacting this conversation";
+      const description = describeError(error, { operation });
+      createNoticePublisher({ upsertToast: muxActions.upsertToast })({ kind: "toast", id: `tab-${action.type}-failure-${tab.id}`,
+        title: description.title, detail: description.cause, severity: "Warning", tabId: tab.id, workspaceId });
+    });
   };
 
   const tabMenu = menuEntries.length > 0 || remote ? (
@@ -585,11 +594,21 @@ function TabItemInner({
         <span data-testid="tab-tab-icon" title={remote ? "" : undefined} className={`sidebar-tab-body__icon relative leading-none ${lockedDimClass(lock)}`}>
           {remote ? <RemoteTabIcon machine={remote}>
             {harnessIcon}
-            <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} remote />
+            {!restoreFailure.showFailureBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} remote />}
           </RemoteTabIcon> : <>
             {harnessIcon}
-            <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} />
+            {!restoreFailure.showFailureBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} />}
           </>}
+          {restoreFailure.showFailureBadge && (
+            <span
+              role="img"
+              aria-label={`${accessibleTitle} launch failed`}
+              title="Launch failed"
+              data-testid="tab-launch-failure-badge"
+              className="tab-attention-mark"
+              data-kind="failure"
+            />
+          )}
         </span>
         <span className="sidebar-tab-body__title flex min-w-0 items-center gap-1.5">
           <span
@@ -671,17 +690,6 @@ function TabItemInner({
         )}
       </div>
       </button>}
-      {restoreFailure.showFailureBadge && (
-        <span
-          role="img"
-          aria-label={`${accessibleTitle} launch failed`}
-          title="Launch failed"
-          data-testid="tab-launch-failure-badge"
-          className="shrink-0 text-[var(--ct-red,#f85149)]"
-        >
-          <TriangleAlert size={13} aria-hidden="true" />
-        </span>
-      )}
       {showActivityMarkers && !utilityShell && <span
         className="sr-only"
         role="status"
@@ -691,8 +699,9 @@ function TabItemInner({
       >
         {accessibleTitle} tab status {ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && !ptyPromptBadge && `, ${backgroundLabel}`}
       </span>}
+      {!touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
-        {checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
+        {touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
         {attachmentToggle && attachmentToggle.count > 0 && <AttachmentToggleButton toggle={attachmentToggle} />}
         {touchMode && tabMenu}
       </div>

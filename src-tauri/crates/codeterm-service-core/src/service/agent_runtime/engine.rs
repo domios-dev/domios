@@ -497,6 +497,7 @@ async fn ensure_scoped(
                     compaction: Mutex::new(Default::default()),
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
+                    pending_store_binding: Mutex::new(None),
                 })
             })
             .clone();
@@ -539,7 +540,7 @@ async fn ensure_scoped(
         if !matches!(reason, RuntimeFailure::Superseded) {
             launch::retire_refused_start(svc, &session, &reason).await;
             let epoch = session.state.lock().epoch;
-            session.state.lock().degrade(epoch, &reason);
+            recovery::apply_degraded(&session, epoch, &reason);
             publish(svc, tab, &session);
             super::lost_session::schedule(svc, &session, &reason);
         }
@@ -723,11 +724,11 @@ pub async fn ensure_locked(
             let scoped_reply = neighbor_reply.clone();
             let switch_launch =
                 crate::service::messenger::switch_handoff::launch_authority(svc, tab);
-            let (process, host_mcp, declared_bridges, stamp) =
+            let (process, host_mcp, declared_bridges, stamp, pending_store) =
                 codeterm_plugin::js_runtime::spawn_blocking(move || {
                     #[cfg(test)]
                     if let Some(factory) = owner.try_ext::<recovery::TestProcessFactory>() {
-                        return (factory.0)().map(|process| (process, None, None, None));
+                        return (factory.0)().map(|process| (process, None, None, None, None));
                     }
                     let nonce = launch_nonce;
                     let authority = LaunchAuthority::verify(
@@ -755,24 +756,19 @@ pub async fn ensure_locked(
                             reason: "Runtime cwd missing".into(),
                         })?;
                     resume::prepare_startup_credential(&owner, &context);
-                    let mut env =
-                        super::environment::compose(&owner, &target, &provider_id, &nonce)
-                            .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+                    let mut store = super::session_store::prepare_launch(
+                        &owner, &target, &provider_id, &nonce, &launch, spawn_invocation.as_deref(),
+                    )?;
+                    let mut env = super::environment::compose(&owner, &target, &provider_id, &nonce)
+                        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
                     env.extend(
-                        owner
-                            .model_provider_launch_env(&provider_id)
-                            .map_err(|error| RuntimeFailure::SpawnFailed {
-                                reason: error.to_string(),
-                            })?,
+                        store
+                            .scope_sync(|| owner.model_provider_launch_env(&provider_id))
+                            .map_err(|error| RuntimeFailure::SpawnFailed { reason: error.to_string() })?,
                     );
-                    super::environment::prepare_spawn(
-                        &owner,
-                        &target,
-                        &launch,
-                        &mut env,
-                        restricted_cli,
-                    )
-                    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+                    super::environment::prepare_spawn(&owner, &target, &launch, &mut env, restricted_cli)
+                        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+                    store.apply_to_env(&mut env);
                     if !super::authority::verifies(&owner, &target, &provider_id, &nonce)
                         || !launch.verifies(&owner, &target)
                     {
@@ -797,19 +793,13 @@ pub async fn ensure_locked(
                         &provider_id,
                         spawn_invocation.as_deref(),
                     );
-                    super::process::spawn(&launch, &cwd, env, &target).map(|process| {
-                        (
-                            Arc::new(process),
-                            host_mcp,
-                            launch.capability.client_bridges.clone(),
-                            stamp,
-                        )
-                    })
+                    let pending_store = store.take_pending_binding();
+                    super::process::spawn_with_env_removals(&launch, &cwd, env, store.removals(), &target).map(
+                        |process| (Arc::new(process), host_mcp, launch.capability.client_bridges.clone(), stamp, pending_store),
+                    )
                 })
                 .await
-                .map_err(|error| RuntimeFailure::SpawnFailed {
-                    reason: error.to_string(),
-                })??;
+                .map_err(|error| RuntimeFailure::SpawnFailed { reason: error.to_string() })??;
             if !session
                 .process
                 .install(process.clone(), |process| process.stop())
@@ -818,6 +808,7 @@ pub async fn ensure_locked(
                 return Err(RuntimeFailure::Superseded);
             }
             *session.credential_stamp.lock() = stamp;
+            *session.pending_store_binding.lock() = pending_store;
             session.context.lock().host_mcp = host_mcp;
             let bridge_context = session.context.lock().clone();
             let installed = codeterm_plugin::js_runtime::spawn_blocking(move || {
@@ -917,6 +908,7 @@ pub async fn ensure_locked(
             .is_none();
     super::model_unavailable::apply_remembered(svc, session, implicit).await?;
     let context = session.context.lock().clone();
+    let requested_settings = context.settings.clone();
     let operation = resume::load_operation(&context, &config, neighbor_reply, fork)?;
     let fallback = super::model_unavailable::Fallback::new(implicit);
     session.state.lock().pending_load_notice = None;
@@ -927,6 +919,7 @@ pub async fn ensure_locked(
         )
         .await?;
     let context = session.context.lock().clone();
+    let requested_settings = fallback.requested_settings(requested_settings, &context.settings);
     let (thread_id, settings, load_notice) = match (fork, result) {
         (
             Some((expected_source, expected_turn)),
@@ -968,7 +961,7 @@ pub async fn ensure_locked(
                 );
             }
             let notice =
-                validate_loaded_settings(&context.settings, &settings, |requested, reported| {
+                validate_loaded_settings(&requested_settings, &settings, |requested, reported| {
                     crate::service::session_model::session_model_matches(
                         &svc.agent_registry,
                         provider,
@@ -1006,7 +999,7 @@ pub async fn ensure_locked(
     )?;
     let settings = session.context.lock().settings.clone();
     super::projections::controls(svc, session, settings.clone());
-    super::selections::persist_loaded(svc, session, &context.settings, &settings)?;
+    super::selections::persist_loaded(svc, session, &requested_settings, &settings)?;
     super::full_access::finish_load(svc, session, load_notice);
     publish_controls(svc, tab, session);
     if let Err(reason) = super::controls::refresh_service_tiers(svc, session).await {
@@ -1016,24 +1009,11 @@ pub async fn ensure_locked(
     let target = tab.to_string();
     let thread = thread_id.clone();
     let nonce = session.context.lock().binding_nonce.clone();
+    let pending_store = session.pending_store_binding.lock().take();
     codeterm_plugin::js_runtime::spawn_blocking(move || {
+        super::session_store::finalize_bound_tab(&owner, &target, &nonce, pending_store);
         owner.finalize_runtime_worker_session(&target, &thread, &nonce)?;
-        let main = {
-            let mux = owner.mux.read();
-            mux.get_tab(&target).is_some_and(|tab| {
-                crate::service::general_agent::session_contract::owns_main(&mux, tab)
-            })
-        };
-        if main {
-            let provider = owner
-                .mux
-                .read()
-                .get_tab(&target)
-                .and_then(|tab| tab.agent_type.clone());
-            if let Some(provider) = provider {
-                crate::service::general_agent::persist_switched_session(&provider, &thread);
-            }
-        }
+        crate::service::general_agent::persist_switched_tab_session(&owner.mux, &target, &thread);
         Ok::<(), String>(())
     })
     .await
@@ -1161,6 +1141,7 @@ pub use binding::{conversation_unavailable, session_load_refused};
 
 pub(super) fn snapshot(session: &Session) -> model::RuntimeSnapshot {
     let mut snapshot = session.state.lock().snapshot();
+    recovery::overlay_snapshot(session, &mut snapshot);
     super::update::mask_recoverable_failure(
         &mut snapshot,
         session

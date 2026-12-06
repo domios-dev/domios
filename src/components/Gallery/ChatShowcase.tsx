@@ -884,7 +884,7 @@ export function ChatShowcase() {
 
                             {/* 4. Thinking & Tool Cards */}
                             <SectionHeader section={SHOWCASE_SECTIONS[3]} />
-                            <MessageBubble message={THINKING_SHORT_MESSAGE} />
+                            <MessageBubble message={THINKING_SHORT_MESSAGE} streaming />
                             <MessageBubble message={THINKING_LONG_MESSAGE} />
                             {toolTimeline.map((item) => {
                               const message = item.kind === "message" ? item.message : item.event.message;

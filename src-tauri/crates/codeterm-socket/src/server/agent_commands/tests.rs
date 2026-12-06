@@ -23,6 +23,9 @@ impl AgentCommandProvider for Fake {
         if verb == "boom" {
             return Err("plugin said no".into());
         }
+        if verb == "missing-browser" {
+            return Err("browser_runtime_missing: Ask the owner to install a browser.".into());
+        }
         Ok(codeterm_service_core::agent_commands::AgentCommandResult {
             result: format!("{session_id}|{verb}|{}", args.join(",")),
             catalogue_changed: verb == "refresh",
@@ -86,6 +89,14 @@ fn plugin_error_becomes_error_envelope_not_rpc_error() {
     let reg = reg_with("npc", true);
     let out = route(&reg, "plugin:npc.boom", &None, None).ok();
     assert_eq!(out, Some(serde_json::json!({ "error": "plugin said no" })));
+}
+
+#[test]
+fn missing_browser_refusal_keeps_code_and_remediation() {
+    let reg = reg_with("npc", true);
+    let out = route(&reg, "plugin:npc.missing-browser", &None, None).unwrap();
+    assert_eq!(out["code"], "browser_runtime_missing");
+    assert_eq!(out["remediation"], "Ask the owner to install a browser.");
 }
 
 #[test]

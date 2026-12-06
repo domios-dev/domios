@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { BusyState } from "../shared/BusyState";
 import { RotateCw, TriangleAlert, X } from "lucide-react";
-import { AttachmentCapsule, CapsulePreview, LocalArtifactScope, capsuleLabelParts } from "@codeterm/chat-ui";
+import { AttachmentCapsule, capsuleTitle, CapsulePreview, LocalArtifactScope, capsuleLabelParts } from "@codeterm/chat-ui";
 import {
   CAPSULE_GAP,
   CAPSULE_LEAD,
@@ -127,10 +127,9 @@ function PaintedCapsule({ span, capsule, hovered, upload }: { span: CapsuleSpan;
         : <TriangleAlert aria-hidden className="ct-capsule__icon" style={{ color: "var(--ct-error, #f85149)" }} />}</> : undefined}
       labelContent={<>
         {CAPSULE_LEAD}
-        {capsule?.displayName && /^[a-f\d]{16,}/i.test(name) ? <span className="relative">
-          <span aria-hidden className="invisible">{labelChars(name)}</span>
-          <span className="absolute inset-0 overflow-hidden text-ellipsis whitespace-nowrap">{capsule.displayName}</span>
-        </span> : labelChars(name)}
+        {/* The token keeps the textarea text's width (caret and selection stay true); the visible name is the
+            same small capsule text as in a sent message. */}
+        <span className="ct-capsule__fit" data-fit={capsuleTitle(capsule?.kind ?? "file", capsule?.displayName && /^[a-f\d]{16,}/i.test(name) ? capsule.displayName : name)}>{labelChars(name)}</span>
         {detail && <span className="ct-capsule__detail">{labelChars(detail)}</span>}
         {CAPSULE_TRAIL}
       </>}

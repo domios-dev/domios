@@ -76,6 +76,7 @@ fn token_only_reading_is_visible_without_fabricating_allowance() {
                 cache_write_tokens: None,
                 used_tokens: Some(15),
                 window_tokens: Some(100),
+                compaction_threshold_tokens: None,
             },
         }),
         rate_limits: None,
@@ -320,6 +321,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
         thread_id: "own-thread".into(),
         used_tokens: used,
         window_tokens: window,
+        compaction_threshold_tokens: None,
         cost_micros: cost,
     };
     crate::async_runtime::block_on(subscriber::publish_events(
@@ -374,6 +376,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
         cache_write_tokens: None,
         used_tokens: Some(6),
         window_tokens: Some(300),
+        compaction_threshold_tokens: Some(250),
     };
     usage(&fixture.service, &session, token_usage.clone(), 12);
     let current = fixture
@@ -387,6 +390,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
         .unwrap();
     assert_eq!(current.used_tokens, 6);
     assert_eq!(current.window_tokens, 300);
+    assert_eq!(current.compaction_threshold_tokens, Some(250));
     assert_eq!(current.cost_usd, Some(0.5));
     token_usage.used_tokens = None;
     token_usage.window_tokens = None;
@@ -423,6 +427,7 @@ fn context_reports_and_token_usage_project_only_observed_fill_and_cost() {
             thread_id: "foreign-thread".into(),
             used_tokens: 99,
             window_tokens: 100,
+            compaction_threshold_tokens: None,
             cost_micros: None,
         }],
         15,
@@ -466,7 +471,7 @@ fn runtime_context_requires_declared_usage_and_exact_current_binding() {
     let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();
     declare_usage(&fixture.service, &session.provider, false);
-    context(&fixture.service, &session, 5, 100, None);
+    context(&fixture.service, &session, 5, 100, None, None);
     assert!(fixture
         .service
         .mux
@@ -476,7 +481,7 @@ fn runtime_context_requires_declared_usage_and_exact_current_binding() {
         .context
         .is_none());
     declare_usage(&fixture.service, &session.provider, true);
-    context(&fixture.service, &session, 5, 100, None);
+    context(&fixture.service, &session, 5, 100, None, None);
     let original = fixture.service.mux.read().get_tab(&tab).unwrap().clone();
     assert_eq!(original.context.as_ref().unwrap().used_tokens, 5);
     for changed in [
@@ -509,16 +514,16 @@ fn runtime_context_requires_declared_usage_and_exact_current_binding() {
         },
     ] {
         *fixture.service.mux.write().get_tab_mut(&tab).unwrap() = changed;
-        context(&fixture.service, &session, 50, 100, Some(1_000_000));
+        context(&fixture.service, &session, 50, 100, None, Some(1_000_000));
         assert_eq!(
             fixture.service.mux.read().get_tab(&tab).unwrap().context,
             original.context
         );
     }
     *fixture.service.mux.write().get_tab_mut(&tab).unwrap() = original.clone();
-    context(&fixture.service, &session, 10_000_001, 100, None);
-    context(&fixture.service, &session, 5, 10_000_001, None);
-    context(&fixture.service, &session, 5, 100, Some(u64::MAX));
+    context(&fixture.service, &session, 10_000_001, 100, None, None);
+    context(&fixture.service, &session, 5, 10_000_001, None, None);
+    context(&fixture.service, &session, 5, 100, None, Some(u64::MAX));
     assert_eq!(
         fixture.service.mux.read().get_tab(&tab).unwrap().context,
         original.context
@@ -578,6 +583,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: Some(100),
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         10,
     );
@@ -593,6 +599,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: Some(100),
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         11,
     );
@@ -608,6 +615,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: None,
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         12,
     );
@@ -636,6 +644,7 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
             cache_write_tokens: None,
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         13,
     );
@@ -650,4 +659,61 @@ fn runtime_turn_usage_accumulates_distinct_responses_and_resets_on_thread_change
     assert_eq!(reset.cache_read_tokens, None);
     assert_eq!(reset.cache_write_tokens, None);
     assert_eq!(reset.cost_micros, None);
+}
+
+#[test]
+fn compaction_threshold_carries_only_for_omitted_or_identical_positive_window() {
+    let base = TokenUsage {
+        response_id: Some("turn-1".into()),
+        cost_micros: None,
+        input_tokens: 100,
+        output_tokens: 10,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+        used_tokens: Some(100),
+        window_tokens: Some(200_000),
+        compaction_threshold_tokens: Some(180_000),
+    };
+    let same_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: Some(200_000),
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    let omitted_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: None,
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    let unknown_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: Some(0),
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    let different_window = TokenUsage {
+        response_id: Some("turn-2".into()),
+        window_tokens: Some(128_000),
+        compaction_threshold_tokens: None,
+        ..base.clone()
+    };
+    for combine in [max_token_usage, sum_token_usage] {
+        assert_eq!(
+            combine(&base, &same_window).compaction_threshold_tokens,
+            Some(180_000)
+        );
+        assert_eq!(
+            combine(&base, &omitted_window).compaction_threshold_tokens,
+            Some(180_000)
+        );
+        assert_eq!(
+            combine(&base, &unknown_window).compaction_threshold_tokens,
+            None
+        );
+        assert_eq!(
+            combine(&base, &different_window).compaction_threshold_tokens,
+            None
+        );
+    }
 }

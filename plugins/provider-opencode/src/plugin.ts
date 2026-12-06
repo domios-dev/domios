@@ -1,7 +1,8 @@
 import { parseUsageRecord } from "./usageRecord";
+import { runtimeUsageAccounting } from "./runtimeState";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
 import { defineProviderIo, type IoExports } from "@codeterm/plugin-sdk";
-import { ioSqlite, ioResolve, type HostIoSteps } from "@codeterm/plugin-sdk";
+import { ioResolve, type HostIoSteps } from "@codeterm/plugin-sdk";
 import { updatePromptSafeChoice } from "../../provider-shared/updatePrompt";
 import { runPromptSteps } from "../../provider-shared/runPromptStep";
 import { classifiedTurnError, sessionObservations, turnError } from "./turnErrors";
@@ -16,7 +17,8 @@ import {cliGeneration, v2Arguments, v2ConfigCommand, type CliGeneration} from ".
 // OpenCode (sst/opencode) provider plugin (runtime logic, capability: agentProvider).
 // ProviderPlugin contract is the separate src/index.ts artifact the app imports.
 import type { FileDiff, HostOwnedCapabilities, LaunchParams, ModelInfo, ParsedPrompt, PluginModule, ResumeParams } from "@codeterm/plugin-sdk";
-import { lastPromptShape, parsePermissionPrompt, parseQuestionMenuPrompt, parseModalPickerPrompt, chunkHasQuestionMenuRow, findModalPickerTitle, isVerticalPrompt, verticalPromptHighlightIndex, discoverOpencodeModels, withOpencodeGroupUsage, normalizeSessionDirectory, parseStructuredCursor, opencodeDbPath, opencodeConfigPath, opencodeBindingPluginPath, opencodePluginEntry, opencodePluginEntryMatches, isCurrentOpencodeBindingPluginSource, ownsOpencodeBindingPluginSource, opencodeBindingPluginSource, opencodeSessionRecord, partToChatMsg, toolFileDiffs, scanMessagesForModel, scanSessionModel, scanMessagesForQualifiedModel, scanSessionDirectory, sessionModelIdentity, ASSISTANT_MESSAGE_MAX_BYTES, MESSAGE_ROLE_MAX_BYTES, safeJson, OpencodePart, OpencodeConfig, OpencodeSessionRow, ModelGroupUsage } from "./helpers";
+import { lastPromptShape, parsePermissionPrompt, parseQuestionMenuPrompt, parseModalPickerPrompt, chunkHasQuestionMenuRow, findModalPickerTitle, isVerticalPrompt, verticalPromptHighlightIndex, discoverOpencodeModels, withOpencodeGroupUsage, normalizeSessionDirectory, parseStructuredCursor, opencodeDbPath, opencodeConfigPath, opencodeBindingPluginPath, opencodePluginEntry, opencodePluginEntryMatches, isCurrentOpencodeBindingPluginSource, ownsOpencodeBindingPluginSource, opencodeBindingPluginSource, opencodeSessionRecord, partToChatMsg, toolFileDiffs, sessionModelIdentity, MESSAGE_ROLE_MAX_BYTES, safeJson, OpencodePart, OpencodeConfig, ModelGroupUsage } from "./helpers";
+import { detectRecentSessionIdInDb, enumerateSessionRowsInDb, findSessionRowInDb, readV2StructuredChatInDb, scanSessionDirectoryInDb, scanSessionMessageModelInDb, scanSessionModelInDb, sessionCreatedMsInDb, sessionExistsInDb } from "./sessionStore";
 import { readOpencodeSessionContent, SessionContentQuery, SessionContentReply } from "./sessionContent";
 
 const TITLE_RE = /opencode/i;
@@ -81,6 +83,7 @@ function withPadPermissionConfig(command: string, instructions?: string[], clean
 const plugin = {
   runtimePlan, runtimeResponse, runtimeReduce,
   usageAccounting: () => "transcript" as const,
+  runtimeUsageAccounting,
   parseUsageRecord,
   usageSqlQuery: (scoped: boolean) => `SELECT rowid, id, data FROM message WHERE rowid > ?1 AND rowid <= ?2 ${scoped ? "AND session_id = ?3 " : ""}ORDER BY rowid ASC`,
   ...runPromptSteps(() => host.agentRun),
@@ -293,47 +296,22 @@ const plugin = {
     const excludeList: string[] = Array.isArray(exclude)
       ? (exclude as unknown[]).filter((id): id is string => typeof id === "string")
       : (typeof exclude === "string" && exclude ? [exclude] : []);
-    const directoryAliases = targetDirectory.endsWith("/")
-      ? [targetDirectory, targetDirectory]
-      : [targetDirectory, targetDirectory + "/"];
-    const directoryExpression = host.platform() === "windows"
-      ? "lower(replace(directory, char(92), '/'))"
-      : "directory";
-    const excludeSql = excludeList.length
-      ? " AND id NOT IN (" + excludeList.map((_, index) => "?" + String(index + 4)).join(", ") + ")"
-      : "";
-    const rows = (yield* host.io.fs.sqliteQuery<{ id: string; directory?: string }>(db, "SELECT id, directory FROM session WHERE time_created > (strftime('%s','now') * 1000 - ?1) " +
-        "AND " + directoryExpression + " IN (?2, ?3)" + excludeSql +
-        " ORDER BY time_created DESC LIMIT 20", [windowMs, ...directoryAliases, ...excludeList]));
-    for (let i = 0; i < rows.length; i++) {
-      const id = rows[i].id;
-      if (typeof id !== "string" || !id.startsWith("ses_")) continue;
-      if (normalizeSessionDirectory(rows[i].directory) !== targetDirectory) continue;
-      if (excludeList.indexOf(id) !== -1) continue;
-      return id;
-    }
-    return null;
+    return yield* detectRecentSessionIdInDb(db, targetDirectory, windowMs, excludeList);
   },
 
   *enumerateSessions(): HostIoSteps<unknown[]> {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return [];
-    const rows = (yield* host.io.fs.sqliteQuery<{
-      id?: string;
-      directory?: string;
-      title?: string;
-      time_created?: number;
-      time_updated?: number;
-    }>(db, "SELECT id, directory, title, time_created, time_updated FROM session ORDER BY time_updated DESC", []));
-    return rows.filter((row) => typeof row.id === "string" && row.id.startsWith("ses_")).map((row) => opencodeSessionRecord(row, db));
+    const rows = yield* enumerateSessionRowsInDb(db);
+    return rows.map((row) => opencodeSessionRecord(row, db));
   },
 
   *findSession(sessionId: string): HostIoSteps<unknown | null> {
     if (typeof sessionId !== "string" || !sessionId.startsWith("ses_")) return null;
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return null;
-    const rows = (yield* host.io.fs.sqliteQuery<OpencodeSessionRow>(db, "SELECT id, directory, title, time_created, time_updated FROM session WHERE id = ?1 LIMIT 1", [sessionId]));
-    return rows.length > 0 && rows[0].id === sessionId ? opencodeSessionRecord(rows[0], db) : null;
+    const row = yield* findSessionRowInDb(db, sessionId);
+    return row ? opencodeSessionRecord(row, db) : null;
   },
 
   *readSessionContent(sessionId: string, query: SessionContentQuery): HostIoSteps<SessionContentReply | null> {
@@ -452,9 +430,7 @@ const plugin = {
   *sessionExists(_cwd: string, sessionId: string): HostIoSteps<boolean | null> {
     const db = opencodeDbPath();
     if (!db) return null;
-    const rows = (yield* host.io.fs.sqliteQueryNullable<{ id: string }>(db, "SELECT id FROM session WHERE id = ?1 LIMIT 1", [sessionId]));
-    if (!Array.isArray(rows)) return null;
-    return rows.some((row) => row?.id === sessionId);
+    return yield* sessionExistsInDb(db, sessionId);
   },
 
   // opencode keeps every session in one sqlite log, so the source carries the
@@ -462,6 +438,7 @@ const plugin = {
   *usageSources(_cwd: string, sessionId: string): HostIoSteps<{ path: string; sessionId?: string }[]> {
     const db = opencodeDbPath();
     if (!db || !sessionId || !(yield* host.io.fs.fileExists(db))) return [];
+    if ((yield* sessionExistsInDb(db, sessionId)) !== true) return [];
     return [{ path: db, sessionId }];
   },
 
@@ -469,10 +446,7 @@ const plugin = {
   *sessionCreatedMs(_cwd: string, sessionId: string): HostIoSteps<number | null> {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return null;
-    const rows = (yield* host.io.fs.sqliteQuery<{ time_created?: number }>(db, "SELECT time_created FROM session WHERE id = ?1 LIMIT 1", [sessionId]));
-    if (!rows.length) return null;
-    const tc = rows[0].time_created;
-    return typeof tc === "number" ? tc : null;
+    return yield* sessionCreatedMsInDb(db, sessionId);
   },
 
   detectActiveSession(_cwd: string, _currentSid?: string): string | null {
@@ -485,8 +459,7 @@ const plugin = {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return null;
     if (!sessionId) return null;
-    return (yield* scanMessagesForModel(db, "SELECT data FROM message WHERE session_id = ?1 AND octet_length(data) <= ?2 " +
-        "ORDER BY time_created DESC LIMIT 20", [sessionId, ASSISTANT_MESSAGE_MAX_BYTES])) ?? (yield* scanSessionModel(db, sessionId));
+    return (yield* scanSessionMessageModelInDb(db, sessionId)) ?? (yield* scanSessionModelInDb(db, sessionId));
   },
 
   structuredToolFileDiffs(part: unknown): FileDiff[] | null {
@@ -508,14 +481,27 @@ const plugin = {
     const [sinceMs, seenAtSinceMs] = parsedCursor;
     // Track `time_updated`, not `time_created`: a streamed part keeps its creation
     // instant while its text/output grows, so a creation window skips every update.
-    return (yield* ioSqlite<StructuredChatRow, unknown>(host.io.fs, db, "SELECT p.id AS id, p.time_created AS ts_created, p.time_updated AS ts_updated, p.data AS part, " +
-        "CASE WHEN octet_length(m.data) <= ?3 AND json_valid(m.data) THEN json_extract(m.data,'$.role') END AS role " +
-        " , NULL AS message FROM part p JOIN message m ON m.id = p.message_id " +
-        "WHERE p.session_id = ?1 AND m.session_id = ?1 AND p.time_updated >= ?2 " +
-        "UNION ALL SELECT 'error:' || id, time_created, time_updated, NULL, 'assistant', data " +
-        "FROM message WHERE session_id = ?1 AND time_updated >= ?2 AND octet_length(data) <= ?3 " +
-        "AND json_valid(data) AND json_extract(data, '$.role') = 'assistant' AND (json_extract(data, '$.error.name') IN ('APIError', 'ProviderAuthError') OR json_extract(data, '$.time.completed') IS NOT NULL) " +
-        "ORDER BY ts_updated ASC, id ASC", [sessionId, sinceMs, MESSAGE_ROLE_MAX_BYTES], (rows) => structuredChatFromRows(rows, sessionId, sinceMs, seenAtSinceMs)));
+    let v1Rows: StructuredChatRow[] | null = null;
+    try {
+      v1Rows = yield* host.io.fs.sqliteQueryNullable<StructuredChatRow>(db, "SELECT p.id AS id, p.time_created AS ts_created, p.time_updated AS ts_updated, p.data AS part, " +
+          "CASE WHEN octet_length(m.data) <= ?3 AND json_valid(m.data) THEN json_extract(m.data,'$.role') END AS role " +
+          " , NULL AS message FROM part p JOIN message m ON m.id = p.message_id " +
+          "WHERE p.session_id = ?1 AND m.session_id = ?1 AND p.time_updated >= ?2 " +
+          "UNION ALL SELECT 'error:' || id, time_created, time_updated, NULL, 'assistant', data " +
+          "FROM message WHERE session_id = ?1 AND time_updated >= ?2 AND octet_length(data) <= ?3 " +
+          "AND json_valid(data) AND json_extract(data, '$.role') = 'assistant' AND (json_extract(data, '$.error.name') IN ('APIError', 'ProviderAuthError') OR json_extract(data, '$.time.completed') IS NOT NULL) " +
+          "ORDER BY ts_updated ASC, id ASC", [sessionId, sinceMs, MESSAGE_ROLE_MAX_BYTES]);
+    } catch {
+      v1Rows = null;
+    }
+    if (v1Rows && v1Rows.length > 0) {
+      return structuredChatFromRows(v1Rows, sessionId, sinceMs, seenAtSinceMs);
+    }
+    const v2Result = yield* readV2StructuredChatInDb(db, sessionId, sinceMs, seenAtSinceMs);
+    if (v2Result && (v1Rows === null || v2Result.messages.length > 0 || v2Result.observations.length > 0)) {
+      return v2Result;
+    }
+    return structuredChatFromRows(v1Rows ?? [], sessionId, sinceMs, seenAtSinceMs);
   },
 } satisfies IoExports<PluginModule>;
 
@@ -558,7 +544,7 @@ function structuredChatFromRows(rows: StructuredChatRow[], sessionId: string, si
 function* resumeLaunchArgs(args: string[], sessionId: string): HostIoSteps<string[]> {
   const db = opencodeDbPath();
   const model = db && (yield* host.io.fs.fileExists(db))
-    ? (yield* scanMessagesForQualifiedModel(db, sessionId))
+    ? (yield* scanSessionMessageModelInDb(db, sessionId))
     : null;
   if (!model) return args.map(String);
   const modelIndex = args.findIndex((arg) => arg === "-m" || arg === "--model");
@@ -581,7 +567,7 @@ function* resumeLaunchArgs(args: string[], sessionId: string): HostIoSteps<strin
 function* resumeLaunch(sessionId: string, skipPermissions?: boolean,generation:CliGeneration=1): HostIoSteps<{ parts: string[]; directory: string | null }> {
   const platform = host.platform();
   const db = generation===1 ? opencodeDbPath() : null;
-  const directory = db && (yield* host.io.fs.fileExists(db)) ? (yield* scanSessionDirectory(db, sessionId)) : null;
+  const directory = db && (yield* host.io.fs.fileExists(db)) ? (yield* scanSessionDirectoryInDb(db, sessionId)) : null;
   const parts = ["opencode"];
   if (generation===2) parts.push("--standalone");
   if (directory) parts.push(host.shell.quoteFor(directory, platform));

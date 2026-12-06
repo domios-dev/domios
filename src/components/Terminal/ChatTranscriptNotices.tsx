@@ -1,8 +1,7 @@
 import type { Tab } from "../../lib/types";
-import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { TabFailure } from "../../lib/tabFailure";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
-import { AutoRestartNotice } from "./recovery/AutoRestartNotice";
 import { TabFailureNotice } from "./TabFailureNotice";
 import { RemoteChatNotice } from "./TranscriptNotice";
 import type { useRemoteChatNotice } from "./useRemoteChatNotice";
@@ -29,7 +28,9 @@ export function ChatTranscriptNotices({ tab, workspaceId, remote, retrySend, ret
     }}
     onOpenMesh={() => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "mesh" } }))}
   />;
-  if (runtime.state?.autoRestart) return <AutoRestartNotice restart={runtime.state.autoRestart} />;
+  const restore = effectiveRestoreState(runtime.state);
+  if (restore?.kind === "recovering") return null;
+  if (restore) return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;
   if (tab && launchedFailure) return <TabFailureNotice tab={tab} failure={launchedFailure} workspaceId={workspaceId}
     detail={tab.boot_failure_reason ?? runtime.state?.reason ?? null} />;
   return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;

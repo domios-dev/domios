@@ -133,8 +133,12 @@ it("replaces startup in one render with host cause and working terminal and rest
     expect(host.querySelectorAll('[data-testid="chat-launch-failed"]')).toHaveLength(1);
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(host.textContent).not.toMatch(/Starting…|Starting terminal|still pending/);
-    await act(async () => { [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Details")!.click(); });
-    expect(host.querySelector("pre")?.textContent).toBe(reason);
+    expect(host.querySelector("pre")).toBeNull();
+    const iconTrigger = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    expect(iconTrigger).toBeTruthy();
+    await act(async () => { iconTrigger!.focus(); });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(reason);
+    await act(async () => { iconTrigger!.blur(); });
     const question = "Opaque host-classified blocking question?";
     await render({ ...failed, pending_prompt_kind: "provider", pending_prompt: { question, options: [] } });
     expect(host.textContent).toContain(question);

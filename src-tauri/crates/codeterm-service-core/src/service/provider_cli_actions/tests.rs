@@ -64,6 +64,11 @@ fn no_cli_or_unsupported_os_refuses_before_launch() {
         operation_command(&status, CliOperation::Update, "linux").unwrap(),
         "opaque updater"
     );
+    status.update_refusal = Some("managed externally".into());
+    assert_eq!(
+        operation_command(&status, CliOperation::Update, "linux").unwrap_err(),
+        "managed externally"
+    );
 }
 #[test]
 fn result_never_confuses_dispatch_timeout_or_failure_with_success() {
@@ -212,4 +217,15 @@ fn install_prerequisites_refuse_only_proven_missing_unconditional_tools() {
         "linux"
     )
     .is_ok());
+}
+
+#[test]
+fn reserve_shares_active_provider_exclusion_with_background_updater() {
+    let id = format!("exclusion-{}", uuid::Uuid::new_v4().simple());
+    let permit = update::reserve(&id).unwrap();
+    assert!(crate::service::provider_update::reserve_active_update(&id).is_err());
+    drop(permit);
+    let bg = crate::service::provider_update::reserve_active_update(&id).unwrap();
+    assert!(update::reserve(&id).is_err());
+    drop(bg);
 }

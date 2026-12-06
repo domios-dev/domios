@@ -350,7 +350,7 @@ pub(super) fn start(
         let pre_session_id = if injection != crate::agent::provider::SessionIdInjection::None {
             let id = uuid::Uuid::new_v4().to_string();
             svc.set_agent_session_id(&tab_id, Some(id.clone()));
-            ownership.persist_session_id(provider_name, &id);
+            ownership.persist_session_id(provider_name, None, &id);
             log::info!(
                 "[general-agent] Pre-assigned session id {} for fresh launch",
                 id
@@ -554,7 +554,7 @@ pub(super) fn start(
         return;
     };
     if !use_resume {
-        ownership.persist_session_id(provider_name, &bound_session);
+        ownership.persist_session_id(provider_name, None, &bound_session);
         log::info!(
             "[general-agent] Persisted hook-bound session {}",
             bound_session

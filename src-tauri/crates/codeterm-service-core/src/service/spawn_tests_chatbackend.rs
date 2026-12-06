@@ -77,7 +77,7 @@ fn spawn_agent_params_for_registered_chatbackend_routes_to_chatbackend_config() 
             plugin_id, config, ..
         } => {
             assert_eq!(plugin_id, "local-shell");
-            assert_eq!(config["systemPrompt"], "You are terse.");
+            assert_eq!(config["customPrompt"], "You are terse.");
             assert_eq!(config["preset"], "ops");
             assert_eq!(config["model"], "qwen");
         }
@@ -98,7 +98,7 @@ fn chatbackend_session_config_carries_composed_manager_bootstrap() {
     }
     .compose();
     let config = chatbackend_spawn_config(Some(&content), None, None, None, None, None);
-    assert_eq!(config["systemPrompt"], content);
+    assert_eq!(config["customPrompt"], content);
 }
 
 #[test]

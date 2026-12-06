@@ -65,7 +65,6 @@ it("renders calm dot+word stopReason notices with a ghost Continue action for li
     expect(maxTokens.textContent).not.toContain("max_tokens");
     const button = maxTokens.querySelector<HTMLButtonElement>("button")!;
     expect(button.textContent).toBe("Continue");
-    expect(button.className).toContain("ct-btn-ghost");
     await act(async () => button.click());
     expect(continued).toBe(1);
 

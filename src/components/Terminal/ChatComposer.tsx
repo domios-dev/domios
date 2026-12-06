@@ -10,7 +10,8 @@ import { onResync } from "../../lib/resync";
 import { createDelayedMessageFeed } from "./delayedMessageFeed";
 import {ProviderCapabilityBadge} from "./ProviderCapabilityBadge";
 import { cachedSlashCommands, slashCommandsEqual } from "../../lib/providerCapabilities";
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { TransientTabChatContext } from "./transientTabChat";
 import { ComposerBubbleRow } from "./ComposerBubbles";
 import { ComposerDock } from "./ComposerDock";
 import { useComposerLayout } from "./useComposerLayout";
@@ -43,6 +44,8 @@ import { createPortal } from "react-dom";
 import { ComposerContextHeader } from "./ComposerContextHeader";
 import { DelayedMessageModal, type DelayedModalTarget } from "./DelayedMessageModal";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
+import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
+import { compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import {
@@ -250,6 +253,7 @@ function ChatComposerImpl({
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
   const sendPolicy = useStartupSend(tabId);
+  const compact = useContext(TransientTabChatContext) !== null;
   const secureInput = useTabSecureInput(tabId, isActive);
   const hasPendingSecureInputRef = useRef(false);
   hasPendingSecureInputRef.current = Boolean(secureInput.composerPlaceholder);
@@ -271,7 +275,7 @@ function ChatComposerImpl({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dictationDraft = useDictationDraft(persisted, persist, textareaRef, tabId, compositionGate);
   const { text: input, edit: setInput } = dictationDraft;
-  const mentionTokens = useComposerMentionTokens(input, setInput, textareaRef);
+  const mentionTokens = useComposerMentionTokens(input, setInput, textareaRef, tabId);
   const displayInput = mentionTokens.draft.text;
   useDictationSelection(dictationDraft, mentionTokens.draft);
   const dictationIdentity = useMuxSelector(useLatestCallback(state => {
@@ -279,7 +283,7 @@ function ChatComposerImpl({
     return JSON.stringify([relayTarget()?.id ?? null, tabId, tab?.pty_id, tab?.agent_session_id, tab?.session_binding_nonce]);
   }, [tabId]));
   const dictationUnavailable = remoteDictationUnavailable(tabId);
-  const dictation = useLiveDictation(tabId, dictationIdentity, isActive && !replacement && !liveLocked && !dictationUnavailable, {
+  const dictation = useLiveDictation(tabId, dictationIdentity, isActive && !compact && !replacement && !liveLocked && !dictationUnavailable, {
     prepare(session) {
       const editor = textareaRef.current;
       if (!editor || editor.value !== displayInput) return false;
@@ -365,6 +369,7 @@ function ChatComposerImpl({
     [showComposerError],
   );
   const provider = useAgentDescriptor(tabProvider);
+  const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
     keepTextInline: Boolean(tabProvider && !provider?.attachments?.filePaths), focusAttachments: !transcriptOwner });
@@ -410,9 +415,13 @@ function ChatComposerImpl({
     promptSuggestion.consumeOnInput();
     return capsules.insert(await classifyAttachmentPaths(paths));
   };
-  const commands = useMuxSelector(useLatestCallback(state => state.tabs[tabId]?.agent_runtime_state?.controls?.commands !== undefined
-    ? (state.tabs[tabId]?.agent_runtime_state?.controls?.commands ?? []).map(command => ({name:`/${command.name}`,description:command.description,argumentHint:command.argumentHint}))
-    : cachedSlashCommands(state.tabs[tabId]?.provider_signals?.capabilities ?? (state.tabs[tabId]?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined)), [tabId]), slashCommandsEqual);
+  const commands = useMuxSelector(useLatestCallback(state => {
+    const tab = state.tabs[tabId];
+    const base = tab?.agent_runtime_state?.controls?.commands !== undefined
+      ? (tab.agent_runtime_state.controls.commands ?? []).map(command => ({name:`/${command.name}`,description:command.description,argumentHint:command.argumentHint}))
+      : cachedSlashCommands(tab?.provider_signals?.capabilities ?? (tab?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined));
+    return runtimeSlashCommands(tab, provider, base);
+  }, [tabId, provider]), slashCommandsEqual);
   const firstLine = input.split("\n")[0] || "";
   const suggestions = useMemo(
     () => filterSlashCommands(firstLine, commands),
@@ -613,6 +622,27 @@ function ChatComposerImpl({
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted);
     if (tabProvider && attachmentError) { flagComposerError(attachmentError); return; }
+    const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
+      text,
+      hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
+      hasReply: quoted !== null,
+    });
+    if (compactAction.kind === "refused") { flagComposerError(compactAction.reason); return; }
+    if (compactAction.kind === "compact") {
+      const portable = capsules.toPortable(text);
+      setExpandedEditor(false);
+      setInput("");
+      if (textareaRef.current) textareaRef.current.value = "";
+      clearAttachments();
+      capsules.detach();
+      reply.clearIfSent(quoted);
+      setComposerInvalid(false);
+      recall.remember(portable);
+      try { await compactRuntime(tabId, compactAction.target); }
+      catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); }
+      finally { refocusComposer(); }
+      return;
+    }
     const registry = capsules.registryRef.current;
     const dupKey = JSON.stringify([text, allAttachments, recordedVoiceAttachments,
       capsulesInDraft(text, registry).map(({ kind, path, uploadId }) => [kind, path, uploadId]), quoted]);
@@ -794,6 +824,8 @@ function ChatComposerImpl({
 
   const composerActions = (
     <ComposerActions
+      compact={compact}
+      canAttach={!compact}
       expanded={expandedEditor}
       tabId={tabId}
       onAttach={(paths) => void attachInline(paths)}
@@ -1058,7 +1090,7 @@ function ChatComposerImpl({
             onAccept={acceptPromptSuggestion}
           />
         )}
-        <ComposerMentionHighlight draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
+        <ComposerMentionHighlight tabId={tabId} draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
       </ComposerCapsuleField>
     </ComposerActions>
   );
@@ -1106,7 +1138,7 @@ function ChatComposerImpl({
         );
       })()}
       <div className="mb-2 flex flex-wrap items-center gap-1 pl-8 empty:hidden">
-      <ProviderCapabilityBadge tabId={tabId} />
+      {!compact && <ProviderCapabilityBadge tabId={tabId} />}
       </div>
       {secureInput.dock}
       {promptDock}

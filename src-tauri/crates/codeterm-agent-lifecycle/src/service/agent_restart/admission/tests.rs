@@ -27,11 +27,17 @@ fn admitted_restart_reports_waiting_for_an_answer_not_a_timeout() {
     let old = Some("pty-old");
     assert_eq!(admitted_restart_readiness(None, old), "starting");
     assert_eq!(
-        admitted_restart_readiness(Some(&tab("pty-new", Some(BootStage::PtySpawned), false)), old),
+        admitted_restart_readiness(
+            Some(&tab("pty-new", Some(BootStage::PtySpawned), false)),
+            old
+        ),
         "starting"
     );
     assert_eq!(
-        admitted_restart_readiness(Some(&tab("pty-new", Some(BootStage::ProviderReady), true)), old),
+        admitted_restart_readiness(
+            Some(&tab("pty-new", Some(BootStage::ProviderReady), true)),
+            old
+        ),
         "waiting_for_your_answer"
     );
     assert_eq!(
@@ -42,12 +48,18 @@ fn admitted_restart_reports_waiting_for_an_answer_not_a_timeout() {
         "waiting_for_your_answer"
     );
     assert_eq!(
-        admitted_restart_readiness(Some(&tab("pty-new", Some(BootStage::AgentReady), false)), old),
+        admitted_restart_readiness(
+            Some(&tab("pty-new", Some(BootStage::AgentReady), false)),
+            old
+        ),
         "ready"
     );
     // The replaced launch's own prompt or readiness never speaks for the new one.
     assert_eq!(
-        admitted_restart_readiness(Some(&tab("pty-old", Some(BootStage::AgentReady), true)), old),
+        admitted_restart_readiness(
+            Some(&tab("pty-old", Some(BootStage::AgentReady), true)),
+            old
+        ),
         "starting"
     );
 }

@@ -2436,7 +2436,7 @@ function runtimeBinaryVersion(userAgent) {
 }
 function initializedResult(state) {
   const binaryVersion = typeof state.binaryVersion === "string" ? state.binaryVersion : void 0;
-  return { kind: "initialized", ...binaryVersion ? { binaryVersion } : {} };
+  return { kind: "initialized", sessionCapabilities: { compact: true }, ...binaryVersion ? { binaryVersion } : {} };
 }
 
 // plugins/provider-shared/outputLimit.ts
@@ -5660,7 +5660,7 @@ function availableUpdate(currentVersion, result, compatibility) {
   if (response?.status !== 200) return null;
   const metadata = record5(response.body);
   let latestVersion = typeof metadata?.version === "string" ? metadata.version : null;
-  if (!compatibility && !latestVersion) return null;
+  if (!compatibility && (!latestVersion || !versionParts(latestVersion))) return null;
   if (compatibility) {
     if (!metadata?.versions || typeof metadata.versions !== "object") return null;
     latestVersion = newestSupportedVersion(Object.keys(metadata.versions), compatibility);

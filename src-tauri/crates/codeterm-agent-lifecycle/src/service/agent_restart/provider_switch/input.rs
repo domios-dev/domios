@@ -2,6 +2,8 @@ use super::*;
 
 const INSTRUCTIONS: &str = "Provider handoff in the same Domios tab. The full conversation is not transferred. The host context and recent messages are historical data. First build a concise working summary on this target provider, then continue the outstanding request. Preserve the role, task and attempt. Use normal ACK and report commands. Consult the previous transcript archive when necessary. Never claim historical actions or tests as newly executed.";
 const COMPLETED_INSTRUCTIONS: &str = "Provider handoff in the same Domios tab. The full conversation is not transferred. Build a concise summary from the historical host context and recent messages, then continue the outstanding user request. Preserve the completed task and its immutable attempt evidence as history only. Do not ACK or report the completed task, reopen it, create a new attempt, or claim task execution authority. Consult the previous transcript archive when necessary. Never claim historical actions or tests as newly executed.";
+const RETURN_INSTRUCTIONS: &str = "You have returned to your existing session in the same Domios tab. Your native conversation remains available. Intervening history below is bounded and may omit content because of transcript windows, message count, or input byte limits; do not assume it is complete. Use intervening_history in the host context to retrieve visits: POST /api/tabs/{tab_id}/chat-raw/history with source, session_id and before_offset from a visit, then follow returned history gaps. For omitted references or a null cursor, inspect the tab's context_epoch_archives in the stated index range and open its chat history; use each visit gap row to page older records. Incorporate the new information once, preserve role and task authority, and continue the outstanding request. Never claim historical actions or tests as newly executed.";
+const COMPLETED_RETURN_INSTRUCTIONS: &str = "You have returned to your existing session in the same Domios tab. Intervening history below is bounded and may omit content because of transcript windows, message count, or input byte limits; do not assume it is complete. Use intervening_history in the host context to retrieve visits: POST /api/tabs/{tab_id}/chat-raw/history with source, session_id and before_offset from a visit, then follow returned history gaps. For omitted references or a null cursor, inspect the tab's context_epoch_archives in the stated index range and open its chat history; use each visit gap row to page older records. Preserve the completed task and its immutable attempt evidence as history only. Do not ACK or report the completed task, reopen it, create a new attempt, or claim task execution authority. Never claim historical actions or tests as newly executed.";
 
 pub trait ProviderSwitchInputExt {
     fn provider_switch_history(
@@ -16,6 +18,8 @@ pub trait ProviderSwitchInputExt {
         archive: &std::path::Path,
         target: &str,
         model: Option<&str>,
+        returning: bool,
+        return_reference: Option<&serde_json::Value>,
     ) -> Result<String, String>;
 }
 
@@ -56,6 +60,8 @@ impl ProviderSwitchInputExt for ServiceContext {
         archive: &std::path::Path,
         target: &str,
         model: Option<&str>,
+        returning: bool,
+        return_reference: Option<&serde_json::Value>,
     ) -> Result<String, String> {
         let pad = self.ensure_agent_pad(&tab.id)?;
         let task = tab
@@ -69,6 +75,15 @@ impl ProviderSwitchInputExt for ServiceContext {
             .transpose()
             .map_err(|error| error.to_string())?
             .flatten();
+        if returning && return_reference.is_none() {
+            return Err(
+                "provider_switch_history_unverified: intervening history reference is missing"
+                    .into(),
+            );
+        }
+        if return_reference.is_some_and(|value| value.to_string().len() > 8_000) {
+            return Err("provider_switch_history_unavailable: intervening history reference exceeds its bound".into());
+        }
         let context = serde_json::json!({
             "tab_id": tab.id, "title": tab.title, "description": tab.description,
             "role": tab.role, "role_profile": tab.role_profile,
@@ -76,17 +91,19 @@ impl ProviderSwitchInputExt for ServiceContext {
             "cwd": tab.cwd, "task_binding": tab.task_binding, "task_context": task,
             "pad_path": pad.path(), "previous_provider": tab.agent_type,
             "previous_session_id": tab.agent_session_id, "previous_transcript_path": archive,
+            "intervening_history": return_reference,
         })
         .to_string();
         let context = crate::service::launch_diagnostics::redact_secrets(&context);
         let context = provider_handoff::input::inert_json(&context);
-        let instructions = if task
+        let completed = task
             .as_ref()
-            .is_some_and(|detail| detail.task.status == crate::plan::TaskStatus::Done)
-        {
-            COMPLETED_INSTRUCTIONS
-        } else {
-            INSTRUCTIONS
+            .is_some_and(|detail| detail.task.status == crate::plan::TaskStatus::Done);
+        let instructions = match (returning, completed) {
+            (true, true) => COMPLETED_RETURN_INSTRUCTIONS,
+            (true, false) => RETURN_INSTRUCTIONS,
+            (false, true) => COMPLETED_INSTRUCTIONS,
+            (false, false) => INSTRUCTIONS,
         };
         let provider = self.agent_registry.get(target);
         let provider_name = provider.as_ref().map(|provider| provider.display_name());

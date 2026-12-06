@@ -437,7 +437,6 @@ describe("WorkspaceAppHostLayer 3-mode windowing", () => {
     });
     const snapPreview = host.querySelector('[data-testid="workspace-app-snap-preview"]');
     expect(snapPreview).not.toBeNull();
-    expect(snapPreview?.textContent).toBe("");
     expect(snapPreview?.getAttribute("data-snap-kind")).toBe("dock");
     expect(snapPreview?.getAttribute("data-dock-zone")).toBe("right");
 

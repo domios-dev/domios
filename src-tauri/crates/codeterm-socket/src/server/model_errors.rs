@@ -56,6 +56,11 @@ const MANAGER_ADMISSION_REFUSALS: [&str; 3] = [
 
 pub(super) fn spawn_rpc_error(message: String) -> JsonRpcError {
     let refusal = message.split_once(':').and_then(|(code, _)| {
+        if code == codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED {
+            return Some(
+                codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED,
+            );
+        }
         MANAGER_ADMISSION_REFUSALS
             .into_iter()
             .find(|known| *known == code)

@@ -11,6 +11,7 @@ export type PreTrustOutcome = import("./gen/PreTrustOutcome").PreTrustOutcome;
 import type { ChatMsg } from "./gen/ChatMsg";
 import type { ModelProviderConfig } from "./modelProviders";
 import type { ProviderAuthStatus,ProviderSessionObservations } from "./providerSignals";
+import type { SessionIdentity, SessionSpecialization } from "./specializations";
 
 /** Manifest spawn.turnEvidenceNormalization; applies symmetrically to exact user-turn matching. */
 export type TurnEvidenceNormalization = OptionalWireFields<import("./gen/TurnEvidenceNormalization").TurnEvidenceNormalization, "unwrapPastedContentWrapper" | "collapseHorizontalWhitespace" | "dropSupplementaryCharacters" | "dropLineBreaks">;
@@ -110,8 +111,16 @@ export type ParsedUsage =
   | {kind: "cumulative"; timestamp: number; total: CumulativeUsage; last: UsageTokens | null};
 export type UsageAccounting = "transcript" | "runtime_turn" | "unreported";
 
+export interface CompletedUsage {
+  response_id: string;
+  timestamp: number;
+  tokens: UsageTokens;
+  model?: string;
+}
+
 export interface AgentProvider {
   usageAccounting?(): UsageAccounting;
+  runtimeUsageAccounting?(context: import("./agentRuntime").RuntimeContext): UsageAccounting;
   usageSqlQuery?(scoped: boolean): string | null;
   parseUsageRecord?(record: unknown, now: number): ParsedUsage | null;
   sessionResume?(): SessionResumeCapability;
@@ -491,8 +500,17 @@ export type WatcherVerdict = OptionalWireFields<import("./gen/WatcherVerdict").W
 
 export interface ChatBackendOpenSessionCtx {
   tabId: string;
+  bindingNonce?: string;
+  /** Host-owned identity facts for layer 1; never supplied from profile config. */
+  identity?: SessionIdentity;
+  /** Host-validated specialization descriptor for plugin or Team bindings; absent uses bundled selection. */
+  specialization?: SessionSpecialization;
   config: unknown;
+  /** Opaque host-owned Domios context; keep separate from the replaceable custom section. */
   systemPrompt?: string;
+  customPrompt?: string;
+  /** Explicit `ctx.promptMode` overrides `specialization.promptMode`, which overrides the profile default. */
+  promptMode?: "normal" | "full_custom";
   preset?: string;
   model?: string;
   mode?: SessionMode;
@@ -511,7 +529,13 @@ export type AgentTaskResult = OptionalWireFields<import("./gen/AgentTaskResult")
 
 export type ChatBackendCloseReceipt = import("./gen/ChatBackendCloseReceipt").ChatBackendCloseReceipt;
 
+export type {InboundBoundary, InboundBoundaryIdentity, ConsumeInboundBoundary, InboundBoundaryReceipt} from "./chatBackend";
+
 export interface ChatBackend {
+  completedUsage?(sessionId: string): CompletedUsage[];
+  inboundBoundary?(sessionId: string): import("./chatBackend").InboundBoundary | null;
+  consumeInboundBoundary?(sessionId: string, request: import("./chatBackend").ConsumeInboundBoundary): import("./chatBackend").InboundBoundaryReceipt;
+  inboundBoundaryStatus?(sessionId: string, boundaryId: string): import("./chatBackend").InboundBoundaryReceipt;
   runAgentTask?(input: AgentTaskInput): AgentTaskResult;
   abortAgentTask?(runId: string): void;
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});

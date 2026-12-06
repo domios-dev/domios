@@ -45,7 +45,13 @@ pub fn upstream_moved(recorded: &AppForkProvenance, current: &BundledUpstream) -
         return current.revision > recorded.revision;
     }
     match (recorded.version.as_deref(), current.version.as_deref()) {
-        (Some(recorded), Some(current)) => recorded != current,
+        (Some(recorded), Some(current)) => match (
+            semver::Version::parse(recorded),
+            semver::Version::parse(current),
+        ) {
+            (Ok(recorded), Ok(current)) => current.cmp_precedence(&recorded).is_gt(),
+            _ => recorded != current,
+        },
         _ => false,
     }
 }
@@ -56,9 +62,15 @@ pub fn shadow(
     upstream: &BundledUpstream,
     mut fork: SavedWorkspaceApp,
 ) -> SavedWorkspaceApp {
-    fork.workspace_id = bundled.workspace_id.clone();
-    fork.scope = bundled.scope.clone();
-    fork.installed_scopes = bundled.installed_scopes.clone();
+    let migrated = fork
+        .forked_from
+        .as_ref()
+        .is_some_and(|p| p.revision == 0 && p.version.is_none());
+    if !migrated {
+        fork.workspace_id = bundled.workspace_id.clone();
+        fork.scope = bundled.scope.clone();
+        fork.installed_scopes = bundled.installed_scopes.clone();
+    }
     if let Some(recorded) = fork.forked_from.as_mut() {
         recorded.upstream_updated = upstream_moved(recorded, upstream);
     }

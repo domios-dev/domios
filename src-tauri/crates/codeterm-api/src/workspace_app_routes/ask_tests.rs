@@ -16,6 +16,44 @@ use crate::test_support::app_state;
 
 const OWNER_TOKEN: &str = "owner-secret-token";
 
+#[tokio::test]
+async fn browser_runtime_routes_require_owner_authority() {
+    let mut mux = MultiplexerState::empty();
+    let ws = mux.create_workspace("Primary".into(), None);
+    let tab_id = mux.create_tab(&ws.id).expect("tab");
+    mux.get_tab_mut(&tab_id).unwrap().session_binding_nonce = Some("nonce-1".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = app_state(&fixture);
+    state.config.lock().api.token = Some(OWNER_TOKEN.into());
+    let token = fixture
+        .service
+        .mint_tab_credential(&tab_id, "nonce-1")
+        .unwrap();
+    for (method, path) in [
+        (Method::GET, "/api/browser/runtime"),
+        (Method::POST, "/api/browser/runtime/choice"),
+        (Method::POST, "/api/browser/runtime/install"),
+        (Method::POST, "/api/browser/runtime/install/cancel"),
+        (Method::POST, "/api/browser/runtime/recheck"),
+    ] {
+        let (status, body) = send(&state, method, path, &token, None, json!({})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(body["error"], "owner_only");
+    }
+    let (status, body) = send(
+        &state,
+        Method::GET,
+        "/api/browser/runtime",
+        OWNER_TOKEN,
+        None,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["detected"].is_array());
+    assert!(body["bundled"]["install_supported"].is_boolean());
+}
+
 async fn send(
     state: &AppState,
     method: Method,

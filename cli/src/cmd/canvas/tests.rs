@@ -620,6 +620,71 @@ fn http_400_403_404_409_produce_single_sentence_errors_and_typed_json_envelopes(
 }
 
 #[test]
+fn layout_error_renders_affected_ids_and_positions_without_changing_json() {
+    let body = json!({
+        "error": "unsatisfiable",
+        "message": "required constraints conflict",
+        "positions": [
+            {"source": "rules.vfl", "line": 3, "column": 7},
+            {"source": "--line 2", "line": 1, "column": 4}
+        ],
+        "item_ids": ["note-2", "note-1"]
+    });
+    let original = format_canvas_http_error(400, &body.to_string(), Some("board"), None);
+    let mut out = Vec::new();
+    let mut stderr = Vec::new();
+    let human = prepare_canvas_error(false, original.clone());
+    write_cli_error(false, &human, &mut out, &mut stderr);
+    assert!(out.is_empty());
+    assert_eq!(String::from_utf8(stderr).unwrap(), "Error: required constraints conflict. (rules.vfl:3:7, --line 2:1:4) (items: note-2, note-1)\n");
+
+    let mut expected_json = Vec::new();
+    let mut stderr = Vec::new();
+    write_cli_error(true, &original, &mut expected_json, &mut stderr);
+    let mut actual_json = Vec::new();
+    write_cli_error(
+        true,
+        &prepare_canvas_error(true, original.clone()),
+        &mut actual_json,
+        &mut stderr,
+    );
+    assert!(stderr.is_empty());
+    assert_eq!(actual_json, expected_json);
+    let envelope: Value = serde_json::from_slice(&actual_json).unwrap();
+    assert_eq!(envelope["result"]["positions"], body["positions"]);
+    assert_eq!(envelope["result"]["item_ids"], body["item_ids"]);
+
+    let empty = format_canvas_http_error(
+        400,
+        r#"{"error":"unsatisfiable","message":"conflict","positions":[],"item_ids":[]}"#,
+        None,
+        None,
+    );
+    assert_eq!(prepare_canvas_error(false, empty).message, "conflict.");
+
+    let ids_only = format_canvas_http_error(
+        400,
+        r#"{"error":"unsatisfiable","message":"conflict","positions":[],"item_ids":["a"]}"#,
+        None,
+        None,
+    );
+    assert_eq!(
+        prepare_canvas_error(false, ids_only).message,
+        "conflict. (items: a)"
+    );
+    let positions_only = format_canvas_http_error(
+        400,
+        r#"{"error":"unsatisfiable","message":"conflict","positions":[{"source":"rules","line":1,"column":2}],"item_ids":[]}"#,
+        None,
+        None,
+    );
+    assert_eq!(
+        prepare_canvas_error(false, positions_only).message,
+        "conflict. (rules:1:2)"
+    );
+}
+
+#[test]
 fn cli_validation_rejects_missing_kind_payloads_and_bad_export_paths_in_one_sentence() {
     let api = MockApi::with_responses(vec![]);
     let missing_md = parse_canvas(&["domios", "canvas", "add", "brd_1", "--kind", "note"]);
@@ -813,4 +878,211 @@ fn app_docs_verb_parses_cleanly() {
         } => assert_eq!(slug, "canvas"),
         _ => panic!("expected Commands::App(AppAction::Docs)"),
     }
+}
+
+#[test]
+fn layout_sources_keep_interleaved_order_and_preview_service_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("layout.txt");
+    std::fs::write(&path, "V:|-[a]\n\nV:|-[b]\n").unwrap();
+    let path_text = path.to_str().unwrap();
+    let args = vec![
+        "domios",
+        "canvas",
+        "layout",
+        "brd_a1b2c3d4",
+        "--region",
+        "backend",
+        "--line",
+        "H:|-[a]",
+        "--file",
+        path_text,
+        "--line",
+        "H:|-[b]",
+        "--dry-run",
+        "--expect-rev",
+        "4",
+    ];
+    let action = parse_canvas(&args);
+    let before = sample_envelope(4, json!([]));
+    let after = sample_envelope(5, json!([]));
+    let api = MockApi::with_responses(vec![(
+        200,
+        json!({"id":"brd_a1b2c3d4", "scope":before["scope"], "revision":5, "before":before["board"], "board":after["board"], "ops":[]}),
+    )]);
+    let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    let result = layout::execute_layout(&api, &action, &argv).unwrap();
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/api/canvas/boards/brd_a1b2c3d4/layout");
+    assert_eq!(
+        requests[0].body.as_ref().unwrap()["sources"],
+        json!([
+            {"label":"--line 1","line":1,"text":"H:|-[a]"},
+            {"label":path_text,"line":1,"text":"V:|-[a]"},
+            {"label":path_text,"line":2,"text":""},
+            {"label":path_text,"line":3,"text":"V:|-[b]"},
+            {"label":"--line 2","line":1,"text":"H:|-[b]"}
+        ])
+    );
+    assert!(result["before_view"]["lines"].is_array());
+    assert!(result["after_view"]["lines"].is_array());
+    let human = render_human(&action, &result).join("\n");
+    assert!(
+        human.contains("BEFORE:") && human.contains("AFTER:") && human.contains("PROPOSED OPS:")
+    );
+}
+
+#[test]
+fn region_create_retries_only_revision_conflicts_and_preserves_placement() {
+    let action = parse_canvas(&[
+        "domios",
+        "canvas",
+        "region",
+        "brd_a1b2c3d4",
+        "--create",
+        "media",
+        "--place",
+        "right-of:design gap:80",
+    ]);
+    let api = MockApi::with_responses(vec![
+        (200, sample_envelope(4, json!([]))),
+        (
+            409,
+            json!({"error":"revision_conflict","current_revision":5}),
+        ),
+        (200, sample_envelope(5, json!([]))),
+        (
+            200,
+            json!({"id":"brd_a1b2c3d4","revision":6,"region":{"id":"media"}}),
+        ),
+    ]);
+    execute_board_action(&api, &action).unwrap();
+    let requests = api.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(
+        requests[1].body.as_ref().unwrap()["place"],
+        json!({"relation":"right_of","region_id":"design","gap":80.0})
+    );
+    assert_eq!(requests[1].body.as_ref().unwrap()["expected_revision"], 4);
+    assert_eq!(requests[3].body.as_ref().unwrap()["expected_revision"], 5);
+}
+
+#[test]
+fn baseline_set_and_clear_are_sent_in_the_same_item_operation() {
+    for (args, expected) in [
+        (
+            vec![
+                "domios",
+                "canvas",
+                "add",
+                "brd_a1b2c3d4",
+                "--kind",
+                "note",
+                "--markdown",
+                "text",
+                "--baseline",
+                "24",
+                "--revision",
+                "4",
+            ],
+            json!(24.0),
+        ),
+        (
+            vec![
+                "domios",
+                "canvas",
+                "move",
+                "brd_a1b2c3d4",
+                "note-1",
+                "--x",
+                "0",
+                "--y",
+                "0",
+                "--h",
+                "10",
+                "--clear-baseline",
+                "--revision",
+                "4",
+            ],
+            Value::Null,
+        ),
+        (
+            vec![
+                "domios",
+                "canvas",
+                "update",
+                "brd_a1b2c3d4",
+                "note-1",
+                "--baseline",
+                "12",
+                "--revision",
+                "4",
+            ],
+            json!(12.0),
+        ),
+    ] {
+        let action = parse_canvas(&args);
+        let api = MockApi::with_responses(vec![(200, sample_envelope(5, json!([])))]);
+        execute_board_action(&api, &action).unwrap();
+        let body = api.requests()[0].body.clone().unwrap();
+        let op = &body["ops"][0];
+        let actual = if op["op"] == "add_item" {
+            &op["item"]["baseline"]
+        } else {
+            &op["baseline"]
+        };
+        assert_eq!(actual, &expected);
+    }
+}
+
+#[test]
+fn layout_reapply_omits_saved_settings_and_preserves_positioned_errors() {
+    let args = vec![
+        "domios",
+        "canvas",
+        "layout",
+        "brd_a1b2c3d4",
+        "--region",
+        "backend",
+        "--reapply",
+        "--force",
+        "--expect-rev",
+        "4",
+    ];
+    let action = parse_canvas(&args);
+    let api = MockApi::with_responses(vec![(
+        422,
+        json!({"error":"ambiguous", "message":"Unresolved geometry", "positions":[{"source":"rules.vfl", "line":3, "column":7}], "item_ids":["note-1"]}),
+    )]);
+    let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    let error = layout::execute_layout(&api, &action, &argv).unwrap_err();
+    assert!(error.message.contains("rules.vfl:3:7"));
+    assert_eq!(error.data.unwrap()["item_ids"], json!(["note-1"]));
+    let body = api.requests()[0].body.clone().unwrap();
+    assert_eq!(body["reapply"], true);
+    assert_eq!(body["force"], true);
+    for key in ["sources", "frame", "default_gap", "distribute_equal"] {
+        assert!(body.get(key).is_none(), "unexpected reapply field {key}");
+    }
+}
+
+#[test]
+fn region_create_with_explicit_revision_never_retries_conflict() {
+    let action = parse_canvas(&[
+        "domios",
+        "canvas",
+        "region",
+        "brd_a1b2c3d4",
+        "--create",
+        "media",
+        "--revision",
+        "4",
+    ]);
+    let api = MockApi::with_responses(vec![(
+        409,
+        json!({"error":"revision_conflict", "current_revision":5}),
+    )]);
+    assert!(execute_board_action(&api, &action).is_err());
+    assert_eq!(api.requests().len(), 1);
 }

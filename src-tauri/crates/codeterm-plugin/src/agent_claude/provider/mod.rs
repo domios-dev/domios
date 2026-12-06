@@ -494,6 +494,9 @@ impl AgentProvider for ClaudeProvider {
         if let Some((prompt, _)) = first_run::parse(text) {
             return Some(prompt);
         }
+        if first_run::is_login_screen(text) {
+            return None;
+        }
         if let Some((prompt, _)) = external_imports::parse(text) {
             return Some(prompt);
         }
@@ -585,6 +588,9 @@ impl AgentProvider for ClaudeProvider {
     fn build_prompt_response(&self, option_index: usize, screen: &str) -> Vec<Vec<u8>> {
         if let Some(steps) = first_run::response(option_index, screen) {
             return steps;
+        }
+        if first_run::is_login_screen(screen) {
+            return Vec::new();
         }
         let trust_index = folder_trust::current_option_index(screen);
         let current = trust_index

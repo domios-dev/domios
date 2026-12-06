@@ -1081,7 +1081,7 @@
         },
         {
           "name": "compact",
-          "about": "Compact agent context (sends /compact to Claude)",
+          "about": "Request the bound provider's native context compaction; unsupported sessions refuse",
           "aliases": [],
           "args": [
             {
@@ -1660,6 +1660,24 @@
           "subcommands": []
         },
         {
+          "name": "sleep",
+          "about": "Put an idle agent tab to sleep, freeing its live process while preserving session history; open it or send to it to wake",
+          "aliases": [],
+          "args": [
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "spawn",
           "about": "Spawn a new agent; roleless unless --role is provided.",
           "aliases": [],
@@ -2154,6 +2172,16 @@
               "possible_values": [],
               "default": null,
               "help": null,
+              "aliases": []
+            },
+            {
+              "name": "session",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Resume a specific prior session owned by this tab",
               "aliases": []
             },
             {
@@ -2723,13 +2751,13 @@
         },
         {
           "name": "install",
-          "about": "Install a saved Workspace App from the global catalog into a tab, team, or general scope",
+          "about": "Install an official channel app in one step, or add a saved Workspace App into a tab, team, or general scope",
           "aliases": [],
           "args": [
             {
               "name": "scope",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "SCOPE",
               "possible_values": [
                 "tab",
@@ -2737,7 +2765,7 @@
                 "general"
               ],
               "default": null,
-              "help": "Target scope to install the app into (tab, team, or general)",
+              "help": "Target scope to install the app into (tab, team, or general; defaults to general)",
               "aliases": []
             },
             {
@@ -2747,7 +2775,7 @@
               "value_name": "SLUG",
               "possible_values": [],
               "default": null,
-              "help": "Saved Workspace App slug",
+              "help": "Workspace App slug (installed catalog slug or official channel app slug)",
               "aliases": []
             },
             {
@@ -2768,6 +2796,16 @@
               "possible_values": [],
               "default": null,
               "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "yes",
+              "positional": false,
+              "required": false,
+              "value_name": "YES",
+              "possible_values": [],
+              "default": null,
+              "help": "Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)",
               "aliases": []
             }
           ],
@@ -3526,7 +3564,7 @@
         },
         {
           "name": "search",
-          "about": "Search saved apps by title, triggers and description; run before building a new one",
+          "about": "Search installed and official channel apps by title, triggers and description; run before building a new one",
           "aliases": [],
           "args": [
             {
@@ -3537,6 +3575,44 @@
               "possible_values": [],
               "default": null,
               "help": "What the app should do, e.g. `drawing board`",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "source",
+          "about": "Show or change the local development source of an app",
+          "aliases": [],
+          "args": [
+            {
+              "name": "dir",
+              "positional": false,
+              "required": false,
+              "value_name": "DIR",
+              "possible_values": [],
+              "default": null,
+              "help": "Directory containing the app payload",
+              "aliases": []
+            },
+            {
+              "name": "released",
+              "positional": false,
+              "required": false,
+              "value_name": "RELEASED",
+              "possible_values": [],
+              "default": null,
+              "help": "Return to the released source",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Workspace App slug",
               "aliases": []
             }
           ],
@@ -4890,6 +4966,16 @@
               "aliases": []
             },
             {
+              "name": "baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Explicit text baseline offset in pixels from the top (note or text HTML)",
+              "aliases": []
+            },
+            {
               "name": "before",
               "positional": false,
               "required": false,
@@ -5289,6 +5375,136 @@
           "subcommands": []
         },
         {
+          "name": "layout",
+          "about": "Solve and apply item or board-region layout constraints atomically",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board",
+              "positional": false,
+              "required": false,
+              "value_name": "BOARD",
+              "possible_values": [],
+              "default": null,
+              "help": "Lay out regions at board scope",
+              "aliases": []
+            },
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "distribute",
+              "positional": false,
+              "required": false,
+              "value_name": "DISTRIBUTE",
+              "possible_values": [
+                "equal"
+              ],
+              "default": null,
+              "help": "Make inter-item gaps equal",
+              "aliases": []
+            },
+            {
+              "name": "dry-run",
+              "positional": false,
+              "required": false,
+              "value_name": "DRY_RUN",
+              "possible_values": [],
+              "default": null,
+              "help": "Preview before/after views and proposed operations without writing",
+              "aliases": []
+            },
+            {
+              "name": "expect-rev",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "file",
+              "positional": false,
+              "required": false,
+              "value_name": "PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "UTF-8 file of constraint lines; repeat and interleave with --line",
+              "aliases": []
+            },
+            {
+              "name": "force",
+              "positional": false,
+              "required": false,
+              "value_name": "FORCE",
+              "possible_values": [],
+              "default": null,
+              "help": "Reapply an overridden layout",
+              "aliases": []
+            },
+            {
+              "name": "frame",
+              "positional": false,
+              "required": false,
+              "value_name": "X,Y,W,H",
+              "possible_values": [],
+              "default": null,
+              "help": "Board layout frame X,Y,W,H",
+              "aliases": []
+            },
+            {
+              "name": "gap",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Default gap in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "line",
+              "positional": false,
+              "required": false,
+              "value_name": "VFL",
+              "possible_values": [],
+              "default": null,
+              "help": "Constraint line; repeat and interleave with --file",
+              "aliases": []
+            },
+            {
+              "name": "reapply",
+              "positional": false,
+              "required": false,
+              "value_name": "REAPPLY",
+              "possible_values": [],
+              "default": null,
+              "help": "Solve the saved layout again",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Lay out items in this region",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "list",
           "about": "List items and regions on a Canvas board",
           "aliases": [],
@@ -5322,6 +5538,16 @@
           "aliases": [],
           "args": [
             {
+              "name": "baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Replace the explicit text baseline offset in pixels",
+              "aliases": []
+            },
+            {
               "name": "board_id",
               "positional": true,
               "required": true,
@@ -5329,6 +5555,16 @@
               "possible_values": [],
               "default": null,
               "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "clear-baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "CLEAR_BASELINE",
+              "possible_values": [],
+              "default": null,
+              "help": "Clear the explicit text baseline",
               "aliases": []
             },
             {
@@ -5462,6 +5698,16 @@
               "aliases": []
             },
             {
+              "name": "create",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Create a new region with this name",
+              "aliases": []
+            },
+            {
               "name": "h",
               "positional": false,
               "required": false,
@@ -5482,6 +5728,16 @@
               "aliases": []
             },
             {
+              "name": "line",
+              "positional": false,
+              "required": false,
+              "value_name": "VFL",
+              "possible_values": [],
+              "default": null,
+              "help": "Place the new region using a VFL line",
+              "aliases": []
+            },
+            {
               "name": "name",
               "positional": false,
               "required": false,
@@ -5489,6 +5745,16 @@
               "possible_values": [],
               "default": null,
               "help": "Display name for your region (defaults to your tab title)",
+              "aliases": []
+            },
+            {
+              "name": "place",
+              "positional": false,
+              "required": false,
+              "value_name": "RELATION",
+              "possible_values": [],
+              "default": null,
+              "help": "Place the new region relative to an existing region",
               "aliases": []
             },
             {
@@ -5578,6 +5844,16 @@
           "aliases": [],
           "args": [
             {
+              "name": "baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Replace the explicit text baseline offset in pixels",
+              "aliases": []
+            },
+            {
               "name": "board_id",
               "positional": true,
               "required": true,
@@ -5585,6 +5861,16 @@
               "possible_values": [],
               "default": null,
               "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "clear-baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "CLEAR_BASELINE",
+              "possible_values": [],
+              "default": null,
+              "help": "Clear the explicit text baseline",
               "aliases": []
             },
             {
@@ -8474,6 +8760,16 @@
                   "aliases": []
                 },
                 {
+                  "name": "page",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "PAGE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Return a bounded page of lossless JSON path/value records (zero-based)",
+                  "aliases": []
+                },
+                {
                   "name": "sample",
                   "positional": false,
                   "required": false,
@@ -11285,7 +11581,7 @@
       "subcommands": [
         {
           "name": "add",
-          "about": "Add an endpoint; pipe the key on stdin. Omit --model to discover models",
+          "about": "Add an endpoint. Omit --secret for no auth; otherwise pipe the key on stdin",
           "aliases": [],
           "args": [
             {
@@ -11334,7 +11630,7 @@
             {
               "name": "secret",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "SECRET",
               "possible_values": [],
               "default": null,
@@ -17649,7 +17945,7 @@
                   "value_name": "PLAN_ID",
                   "possible_values": [],
                   "default": null,
-                  "help": null,
+                  "help": "Plan containing the task (first positional argument)",
                   "aliases": []
                 },
                 {
@@ -17669,7 +17965,7 @@
                   "value_name": "TASK_ID",
                   "possible_values": [],
                   "default": null,
-                  "help": null,
+                  "help": "Task to inspect (second positional argument)",
                   "aliases": []
                 }
               ],
@@ -23092,6 +23388,140 @@
           "subcommands": []
         },
         {
+          "name": "specialization",
+          "about": "Inspect or revise Team role harness specializations",
+          "aliases": [],
+          "args": [],
+          "subcommands": [
+            {
+              "name": "revise",
+              "about": "Bind or revise a Team role's harness specialization with monotonic revision audit",
+              "aliases": [],
+              "args": [
+                {
+                  "name": "expected-revision",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "EXPECTED_REVISION",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Expected current revision number (optimistic concurrency guard)",
+                  "aliases": []
+                },
+                {
+                  "name": "harness",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "HARNESS",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Target harness ID (e.g. rotterdom)",
+                  "aliases": []
+                },
+                {
+                  "name": "profile",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "PROFILE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Specialization profile ID",
+                  "aliases": []
+                },
+                {
+                  "name": "profile-file",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "PROFILE_FILE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "UTF-8 JSON or YAML specialization profile file (allowed only when `--source team`), or `-` for stdin",
+                  "aliases": []
+                },
+                {
+                  "name": "reason",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "REASON",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Owner-visible reason recorded in the revision audit log",
+                  "aliases": []
+                },
+                {
+                  "name": "role",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "ROLE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Registered Team role name (e.g. orchestrator)",
+                  "aliases": []
+                },
+                {
+                  "name": "source",
+                  "positional": false,
+                  "required": true,
+                  "value_name": "SOURCE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Provenance: `bundled`, `team`, or `plugin:<plugin-id>`",
+                  "aliases": []
+                },
+                {
+                  "name": "summary",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "SUMMARY",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Short human-readable summary shown in `domios team show`",
+                  "aliases": []
+                },
+                {
+                  "name": "team_id",
+                  "positional": true,
+                  "required": true,
+                  "value_name": "TEAM_ID",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Team ID",
+                  "aliases": []
+                }
+              ],
+              "subcommands": []
+            },
+            {
+              "name": "show",
+              "about": "Show a Team's role specialization bindings or one role's full definition and history",
+              "aliases": [],
+              "args": [
+                {
+                  "name": "role",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "ROLE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Optional role name to inspect full specialization definition and revision history",
+                  "aliases": []
+                },
+                {
+                  "name": "team_id",
+                  "positional": true,
+                  "required": true,
+                  "value_name": "TEAM_ID",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Team ID",
+                  "aliases": []
+                }
+              ],
+              "subcommands": []
+            }
+          ]
+        },
+        {
           "name": "template",
           "about": "Team templates: list, preview and start",
           "aliases": [],
@@ -23494,7 +23924,7 @@
               "value_name": "PATH",
               "possible_values": [],
               "default": null,
-              "help": "JSON array of {content,status,activeForm?,id?,link?,reason?}; omit id for new items; id addresses existing items only. activeForm defaults to content",
+              "help": "JSON array of {id?,content?,status,activeForm?,link?,reason?}; new items require content; id addresses existing items only",
               "aliases": []
             }
           ],

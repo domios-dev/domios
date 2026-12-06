@@ -1,4 +1,5 @@
 import { remoteMachineName } from "../../lib/remoteChatState";
+import { compactTarget, type CompactTarget } from "../../lib/runtimeDeclaredControls";
 import { tabActivity } from "../../lib/tabActivity";
 import { lockedView, type LockedView } from "../billing/freeLimitModel";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
@@ -82,7 +83,8 @@ export type TabMenuAction =
   | { type: "replaceOrchestrator"; view: OrchestratorRecoveryMenuView; providerId: string }
   | { type: "reconnect" }
   | { type: "restart" }
-  | { type: "compact"; command: string }
+  | { type: "sleep" }
+  | { type: "compact"; target: CompactTarget }
   | { type: "stop" }
   | { type: "fork" }
   | { type: "copySessionId"; sessionId: string }
@@ -111,6 +113,7 @@ export type TabMenuGlyph =
   | "provider"
   | "reconnect"
   | "restart"
+  | "sleep"
   | "compact"
   | "stop"
   | "autoConfirm"
@@ -294,6 +297,16 @@ function recoverySubmenu({ tab, descriptors, orchestrators }: TabMenuInput): Tab
   };
 }
 
+export function canSleepTab(tab: Tab, status: TabStatus | null): boolean {
+  if (tab.protected || tab.role_profile === "general_agent" || tab.frozen) return false;
+  if (tab.close_restore?.stopped || isReadOnlyTab(tab)) return false;
+  if (tab.tab_type !== "Terminal" || tab.backing?.kind === "surface") return false;
+  const isAgent = tab.agent_type != null || tab.backing?.kind === "chat_backend";
+  if (!isAgent) return false;
+  const activity = tabActivity(tab, status);
+  return activity.kind === "idle" && activity.backgroundTasks === 0;
+}
+
 function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMenuItemEntry[] {
   const reconnecting = input.busy?.reconnecting === true;
   const restarting = input.busy?.restarting === true;
@@ -324,18 +337,29 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       action: { type: "reconnect" },
     });
   }
-  // The harness's own context compaction, sent as its command, for agents whose harness has one.
-  const compactCommand = input.descriptor?.compact_command?.trim();
-  if (compactCommand && input.tab.agent_type && session.canRestart) {
+  if (canSleepTab(input.tab, input.status)) {
+    items.push({
+      kind: "item",
+      id: "sleep",
+      testId: "tab-menu-sleep",
+      label: TAB_SESSION_LABELS.sleep,
+      icon: "sleep",
+      title: "Put this idle agent to sleep to free memory; open it or send to it to wake",
+      disabled: busy,
+      action: { type: "sleep" },
+    });
+  }
+  const target = compactTarget(input.tab, input.descriptor);
+  if (input.tab.agent_type && session.canRestart) {
     items.push({
       kind: "item",
       id: "compact",
       testId: "tab-menu-compact",
       label: TAB_SESSION_LABELS.compact,
       icon: "compact",
-      title: "Compact this conversation's context to free room",
-      disabled: busy,
-      action: { type: "compact", command: compactCommand },
+      title: target ? "Compact this conversation's context to free room" : "Context compaction is unavailable for this session",
+      disabled: busy || input.tab.agent_state?.phase === "compacting" || !target,
+      action: target ? { type: "compact", target } : null,
     });
   }
   if (tabActivity(input.tab, input.status).canStop) {

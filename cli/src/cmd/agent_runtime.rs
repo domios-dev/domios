@@ -1,6 +1,59 @@
 use crate::args::agent_runtime::{AgentUsageAction, ChildHistoryArgs};
 use crate::local_api::{LocalApiClient, LocalApiError, LocalApiResponse};
 
+fn compact_request(
+    tab: &serde_json::Value,
+    operation_id: &str,
+) -> Result<serde_json::Value, &'static str> {
+    let session = tab["agent_session_id"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("Session unavailable")?;
+    let nonce = tab["session_binding_nonce"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("Binding unavailable")?;
+    if tab["reported_session_binding_nonce"].as_str() != Some(nonce) {
+        return Err("Compaction requires an authenticated session");
+    }
+    let runtime = tab
+        .pointer("/backing/kind")
+        .and_then(serde_json::Value::as_str)
+        == Some("chat_backend");
+    let epoch = if runtime {
+        Some(
+            tab.pointer("/agent_runtime_state/epoch")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or("Runtime unavailable")?,
+        )
+    } else {
+        None
+    };
+    Ok(
+        serde_json::json!({"action":"compact","threadId":session,"bindingNonce":nonce,"epoch":epoch,"operationId":operation_id}),
+    )
+}
+
+pub fn handle_compact(http: &LocalApiClient, base: &str, json: bool, tab: &str) {
+    let encoded = urlencoding::encode(tab);
+    let inspected = request_value(
+        http.get(format!("{base}/api/tabs/inspect?tab_ids={encoded}"))
+            .send(),
+    );
+    let target = inspected
+        .as_array()
+        .and_then(|tabs| tabs.first())
+        .unwrap_or_else(|| crate::cmd::print::fail(1, "tab inspect returned no tab"));
+    let request = compact_request(target, &uuid::Uuid::new_v4().to_string())
+        .unwrap_or_else(|reason| crate::cmd::print::fail(1, reason));
+    print_response(
+        http.post(format!("{base}/api/tabs/{encoded}/agent/runtime/controls"))
+            .json(&request)
+            .send(),
+        json,
+    );
+}
+
 pub fn handle_usage(http: &LocalApiClient, base: &str, json: bool, action: AgentUsageAction) {
     match action {
         AgentUsageAction::Read { tab } => {
@@ -146,6 +199,22 @@ fn print_value(value: serde_json::Value, json: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_requests_pin_the_inspected_session_nonce_and_epoch_without_prompt_text() {
+        let tab = serde_json::json!({"agent_session_id":"thread","session_binding_nonce":"nonce","reported_session_binding_nonce":"nonce",
+            "backing":{"kind":"chat_backend"},"agent_runtime_state":{"epoch":7}});
+        assert_eq!(
+            compact_request(&tab, "operation").unwrap(),
+            serde_json::json!({"action":"compact","threadId":"thread","bindingNonce":"nonce","epoch":7,"operationId":"operation"})
+        );
+        let mut stale = tab.clone();
+        stale["reported_session_binding_nonce"] = serde_json::json!("old");
+        assert!(compact_request(&stale, "operation").is_err());
+        let mut pty = tab;
+        pty["backing"] = serde_json::json!({"kind":"pty"});
+        assert!(compact_request(&pty, "operation").unwrap()["epoch"].is_null());
+    }
 
     #[test]
     fn closed_child_urls_encode_their_tab_ids() {

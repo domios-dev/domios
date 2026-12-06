@@ -14,6 +14,7 @@ pub struct SurfaceShutdown(mpsc::Receiver<ShutdownReport>);
 
 /// Starts closing every live surface runtime; safe on any thread, including a runtime worker.
 pub fn begin_surface_shutdown(svc: &ServiceState) -> SurfaceShutdown {
+    svc.browser_runtime_cancel();
     let runtimes = svc
         .ext::<std::sync::Arc<crate::service::surface::SurfaceRuntimeRegistry>>()
         .take_all();

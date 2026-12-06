@@ -22,6 +22,7 @@ mod close_busy;
 mod member_commit;
 pub use member_commit::commit_team_member_prepared;
 mod runtime_shutdown;
+pub mod specialization;
 mod storage_teardown;
 pub(crate) mod template_start;
 mod validation;
@@ -32,6 +33,11 @@ use close::close_team_with_state_change_using;
 pub use close::TeamCloseResult;
 use close::{
     commit_prepared_team_close, finish_team_lane_cleanup, prepare_team_close, team_close_lanes,
+};
+pub use specialization::{
+    inspect_team_role_specialization, inspect_team_role_specialization_with,
+    inspect_team_specializations, inspect_team_specializations_with,
+    revise_team_role_specialization, revise_team_role_specialization_with,
 };
 pub use validation::{validate_active_team_plan_bindings, validate_plan_team_binding};
 

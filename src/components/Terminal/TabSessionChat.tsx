@@ -16,6 +16,7 @@ import { chatLayoutTokens } from "./chatLayoutTokens";
 import { RuntimeQuestionCard } from "./RuntimeQuestionCard";
 import { ChatColumn } from "./ChatColumn";
 import { heldMessagesForLaunch } from "./chatSetupModel";
+import { transientChatRows, TransientTabChatContext, useTransientChatSend } from "./transientTabChat";
 import { useSessionIntent } from "./useComposerPresentation";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
 import { useRemoteChatNotice } from "./useRemoteChatNotice";
@@ -24,7 +25,7 @@ import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { ChatTabRecovery } from "./ChatTabRecovery";
 import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
-import { runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
 import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
 
@@ -40,7 +41,7 @@ import { createDocumentInventory } from "./chatDocuments";
 import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "../../lib/bridge";
 import {
   chatDaySeparators,
@@ -197,6 +198,7 @@ function TabSessionChatBody({
   }
 
   const touchMode = useTouchOptimizedUi();
+  const transientChat = useContext(TransientTabChatContext);
   const { sends: deliverySends, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
   const { expand: expandDeliveryTasks, plansSink: deliveryPlansSink } = useDsTasksExpander(tabId);
   const tabBlockHost = useTabChatBlockHost(tabId);
@@ -214,6 +216,7 @@ function TabSessionChatBody({
     sendsOfCurrentAttempt(deliverySends, tab?.pty_id, tab?.session_binding_nonce), [...hostStatuses.values()], queue,
   ), [deliverySends, hostStatuses, queue, tab?.pty_id, tab?.session_binding_nonce]);
   const remoteChat = useRemoteChatNotice(tabId, tab, deliverySends, remoteConnection);
+  const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const tabLock = useTabLock(tab);
   const readOnly = isInputBlockedTab(tab, tabLock);
   const conciergeHint = isConciergeTab(tab) && tab?.neighbor_authority;
@@ -315,6 +318,8 @@ function TabSessionChatBody({
       || descriptor?.transport === "pty" || descriptor?.agent_runtime?.turnScopedRequests?.includes("submitTurn") === true),
   });
   const transcriptTailId = allMessages[allMessages.length - 1]?.id;
+  useTransientChatSend(transientChat, isActive && showChatComposer && !readOnly && !remoteChat.sendUnavailableReason && !ptyComposerPlaceholder
+    && (snapshotReady || !agentSessionId || lazyFirstTurnComposerIsLive(tab)), tab, addOptimistic, observeChatSendStatus);
   useEffect(() => {
     if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
   }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId]);
@@ -375,7 +380,7 @@ function TabSessionChatBody({
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
   const chatChannelLoading = !firstTurnReady && !tabLock.locked && attachmentState !== "failed" && !runtimeFailed && (loading || recovering);
   const chatLoading = !showRemoteState && !remoteChatReconnecting && chatChannelLoading;
-  const restoreLoadRefused = runtimeSessionUnavailable(runtime.state);
+  const restoreLoadRefused = effectiveRestoreState(runtime.state) !== null || runtimeSessionUnavailable(runtime.state);
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
   const setupView = showRemoteState ? { kind: "none" as const } : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? { kind: "none" as const } : chatBodyView({
@@ -392,9 +397,9 @@ function TabSessionChatBody({
     locked: tabLock.locked,
   });
   const renderedEnrichedMessages = useMemo(
-    () => chatWindowRows(enrichedMessages.filter(({ msg }) => setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
-      : !isSessionIntentOnlyMessage(msg) && (showRemoteState || snapshotReady || !firstTurnReady || isLocalSendRow(msg, localFirstTurnSends)))),
-    [enrichedMessages, setupView.kind, snapshotReady, firstTurnReady, localFirstTurnSends, undelivered, showRemoteState],
+    () => transientChatRows(chatWindowRows(enrichedMessages.filter(({ msg }) => setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
+      : !isSessionIntentOnlyMessage(msg) && (showRemoteState || snapshotReady || !firstTurnReady || isLocalSendRow(msg, localFirstTurnSends)))), transientChat),
+    [enrichedMessages, setupView.kind, snapshotReady, firstTurnReady, localFirstTurnSends, undelivered, showRemoteState, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;
@@ -642,7 +647,7 @@ function TabSessionChatBody({
 
   // The rails are content, so they answer to the same authority the setup view
   // does: a body that still owns a loading or failed state emits no rail rows.
-  const railsVisible = chatRailsVisible(setupView);
+  const railsVisible = !transientChat && chatRailsVisible(setupView);
   const { reports: reportPlacement, asks: askPlacement } = useMemo(
     () => placeChatRails({
       visible: railsVisible,
@@ -906,7 +911,6 @@ function TabSessionChatBody({
     [allMessages, runtime.state?.state],
   );
 
-  const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const setupState = (<ChatSetupState
           visible={isActive}
           frozenRestore={frozenRestore}
@@ -967,6 +971,7 @@ function TabSessionChatBody({
       ref={chatRootRef}
       className="ct-chat-shell w-full h-full flex flex-col relative"
       data-testid="tab-session-chat"
+      data-transient-chat={transientChat ? "" : undefined}
       data-tab-id={tabId}
       data-snapshot-ready={snapshotReady}
       data-chat-ready={!showRemoteState && !tabLock.locked && (snapshotReady || firstTurnReady) && !chatChannelLoading && setupView.kind === "none"}
@@ -1101,7 +1106,7 @@ function TabSessionChatBody({
         onClear={messageSelection.clear}
       />
       {(showScrollDown || newerMessageCount > 0) && (
-        <div className="absolute right-4 z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
+        <div className="ct-scroll-latest-anchor absolute z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
         <ScrollToLatestButton
           testId="chat-scroll-bottom"
           gestureOwned={gestureOwned}

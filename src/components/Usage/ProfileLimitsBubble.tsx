@@ -5,11 +5,12 @@ import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { formatAge } from "../../lib/timeLabels";
 import { classify } from "../../types/usage";
 import type { ModelGroup } from "../../lib/types";
-import { contextMeter } from "../Terminal/composerModels";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { DropdownSelect } from "../shared/DropdownMenu";
 import { balanceFailure, balanceLabel, balanceNeedsRead, balanceReading } from "./balanceModel";
 import { ContextUsageBubble } from "./ContextUsageBubble";
-import { contextUsage, useClaimContext } from "./contextUsage";
+import { contextMetricForGlyph, contextUsage, contextUsageLabel, hasReportedContext, type ContextUsage } from "./contextUsage";
+import { ContextUsageSection } from "./ContextUsageDetail";
 import {
   activeQuotaReset,
   activeQuotaGroup,
@@ -25,23 +26,36 @@ import {
   type QuotaGroup,
   type QuotaResetReading,
 } from "./quotaModel";
-import { ownRuntimeUsage, runtimeTokenBreakdown, runtimeTokenLabel } from "./runtimeUsage";
+import { ownRuntimeUsage } from "./runtimeUsage";
 import { UsageGauge } from "./UsageGauge";
 import { UsageMetricGlyph } from "./UsageMetricGlyph";
 
-function LimitsPill({ label, text, tone, children }: { label: string; text: ReactNode; tone?: "quiet" | "warn" | "danger"; children: ReactNode }) {
+function LimitsPill({ title, label, text, tone, context, children }: {
+  title: string; label: string; text: ReactNode | ((tooltip: boolean) => ReactNode); tone?: "quiet" | "warn" | "danger"; context?: ContextUsage | null; children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
+  const pillContext = hasReportedContext(context) ? context : null;
+  const contextState = pillContext?.state ?? "neutral";
+  const pillTone = tone === "danger" || contextState === "danger" ? "danger" : tone === "warn" || contextState === "warn" ? "warn" : tone;
   return (
     <div className="ct-usage" style={{ position: "relative", display: "inline-flex" }}>
-      <button ref={anchor} type="button" aria-label={label} aria-expanded={open}
-        className={["ct-bar-pill ct-usage-bubble", tone ? `is-${tone}` : "", open ? "is-open" : ""].filter(Boolean).join(" ")}
+      <button ref={anchor} type="button" aria-label={pillContext ? `${contextUsageLabel(pillContext)}, ${label}` : label} aria-haspopup="dialog" aria-expanded={open}
+        className={["ct-bar-pill ct-usage-bubble", pillTone ? `is-${pillTone}` : "", open ? "is-open" : ""].filter(Boolean).join(" ")}
         onClick={(event) => { event.stopPropagation(); setOpen((value) => !value); }}>
-        {typeof text === "string" ? <span className="pct">{text}</span> : text}
+        {pillContext && <>
+          <UsageMetricGlyph metric={contextMetricForGlyph(pillContext)} state={contextState} separated={false} tooltip={!open} />
+          <span className="sep" />
+        </>}
+        {typeof text === "function" ? text(!open) : typeof text === "string" ? <span className="pct" title={label}>{text}</span> : text}
       </button>
       <AnchoredPopover open={open} anchor={anchor} placement="bottom-end" className="ct-usage" onClose={close}>
-        <div className="ct-usage-popover" role="dialog" aria-label="usage details">{children}</div>
+        <div className="ct-usage-popover" role="dialog" aria-label="usage details">
+          <div className="head"><span className="title">{title}</span></div>
+          {context && <ContextUsageSection usage={context} now={Date.now()} />}
+          {children}
+        </div>
       </AnchoredPopover>
     </div>
   );
@@ -58,27 +72,36 @@ export function useQuotaResetTick(resetsAt: number | null, now: number): void {
   }, [resetsAt, now]);
 }
 
-export function QuotaReadingPill({ reading, failure, capturedAt, onRefresh, modelId, modelGroups, reset }: {
+export function QuotaReadingPill({ reading, failure, capturedAt, onRefresh, modelId, modelGroups, reset, context }: {
   reading: QuotaReading; failure: string | null; capturedAt?: number; onRefresh?: () => void;
   modelId?: string | null; modelGroups?: ModelGroup[]; reset?: QuotaResetReading | null;
+  context?: ContextUsage | null;
 }) {
   const groups = quotaGroups(reading);
   const active = activeQuotaGroup(groups, modelId, modelGroups);
   const pill = quotaPill(active ? { ...reading, limits: active.limits } : reading, failure);
+  const sessionLimit = groups.length === 0 ? reading.limits.find(limit => /^(?:session|daily|5h|24h)(?: usage| limit)?$/i.test(limit.label)) : undefined;
+  const weeklyLimit = groups.length === 0 ? reading.limits.find(limit => /^weekly(?: usage| limit)?$/i.test(limit.label)) : undefined;
+  const metrics = active?.metrics.map(metric => ({ ...metric, label: metric.key === "session" ? "5-hour usage" : "Weekly usage" })) ?? [
+    ...(sessionLimit ? [{ key: "session" as const, pct: sessionLimit.usedPercent, label: sessionLimit.label }] : []),
+    ...(weeklyLimit ? [{ key: "weekly" as const, pct: weeklyLimit.usedPercent, label: weeklyLimit.label }] : []),
+  ];
   const state = groups.length && !active ? "neutral" : classify(pill.percent);
   const failureNote = failure ? `, last read failed: ${failure}` : "";
   const quotaLabel = active
     ? `${active.label} usage limits, ${active.metrics.map(metric => `${metric.key === "session" ? "5h" : "weekly"} ${Math.round(metric.pct)}% used`).join(", ")}${failureNote}`
-    : groups.length ? `Active model quota unavailable${failureNote}` : pill.label;
+    : groups.length ? `Active model quota unavailable${failureNote}`
+      : metrics.length ? `usage limits, ${metrics.map(metric => `${metric.label} ${Math.round(metric.pct)}% used`).join(", ")}${failureNote}`
+        : pill.label;
   const now = Date.now();
   const currentReset = reset && reset.resetsAt > now ? reset : null;
   useQuotaResetTick(currentReset?.resetsAt ?? null, now);
   const resetNote = currentReset ? `Profile quota resets in ${formatResetCountdown(currentReset.resetsAt, now)}.` : null;
   return (
-    <LimitsPill label={[quotaLabel, resetNote].filter(Boolean).join(". ")} text={active ? active.metrics.map((metric, index) => (
-      <UsageMetricGlyph key={metric.key} metric={metric} state={classify(metric.pct)} separated={index > 0} />
+    <LimitsPill title={reading.title} context={context} label={[quotaLabel, resetNote].filter(Boolean).join(". ")} text={metrics.length ? (tooltip) => metrics.map((metric, index) => (
+      <UsageMetricGlyph key={metric.key} metric={metric}
+        state={classify(metric.pct)} separated={index > 0} tooltip={tooltip} />
     )) : groups.length ? "—" : pill.text} tone={state === "neutral" ? (failure || currentReset ? "warn" : undefined) : state}>
-      <div className="head"><span className="title">{reading.title}</span></div>
       <QuotaReadingDetails key={active?.label} reading={reading} groups={groups} active={active} now={now} />
       {resetNote && <p className="ct-usage-detail">{resetNote} {currentReset?.reason}</p>}
       {failure ? <p className="ct-usage-detail">Last read failed: {failure}</p> : null}
@@ -97,29 +120,27 @@ function QuotaReadingDetails({ reading, groups, active, now }: {
   const selected = groups.find(group => group.label === selection);
   const limits = selected?.limits ?? reading.limits;
   const hasUngrouped = groups.reduce((count, group) => count + group.limits.length, 0) !== reading.limits.length;
-  return <>
+  return <section className="ct-usage-quota-limits" aria-label="Account limits">
     {(groups.length > 1 || (groups.length > 0 && hasUngrouped)) && (
-      <label className="ct-usage-detail flex items-center justify-between gap-2">Quota group
-        <select value={selected?.label ?? ""} onChange={event => setSelection(event.target.value)}>
-          <option value="">All limits</option>
-          {groups.map(group => <option key={group.label}>{group.label}</option>)}
-        </select>
-      </label>
+      <div className="ct-usage-quota-group">
+        <span aria-hidden="true">Quota group</span>
+        <DropdownSelect aria-label="Quota group" value={selected?.label ?? ""} onChange={setSelection}
+          options={[{ value: "", label: "All limits" }, ...groups.map(({ label }) => ({ value: label, label }))]} />
+      </div>
     )}
     {limits.map((limit, index) => (
       <UsageGauge key={`${limit.label}:${index}`} label={limit.label} variant={/ weekly$/i.test(limit.label) ? "weekly" : "session"}
         pct={limit.usedPercent} resetsAt={limit.resetsAt} state={classify(limit.usedPercent)} now={now} />
     ))}
-  </>;
+  </section>;
 }
 
-export function QuotaResetPill({ title, reset, note, now }: {
-  title: string; reset: QuotaResetReading; note?: string; now: number;
+export function QuotaResetPill({ title, reset, note, now, context }: {
+  title: string; reset: QuotaResetReading; note?: string; now: number; context?: ContextUsage | null;
 }) {
   const pill = quotaResetPill(reset, now);
   return (
-    <LimitsPill label={pill.label} text={pill.text} tone="warn">
-      <div className="head"><span className="title">{title}</span></div>
+    <LimitsPill title={title} context={context} label={pill.label} text={pill.text} tone="warn">
       <UsageGauge label="Quota limit" variant="session" pct={100} resetsAt={reset.resetsAt} state="danger" now={now} />
       {reset.reason ? <p className="ct-usage-detail">{reset.reason}</p> : null}
       {note ? <p className="ct-usage-detail ct-usage-detail--note">{note}</p> : null}
@@ -136,7 +157,7 @@ export function QuotaResetPill({ title, reset, note, now }: {
 export interface TabUsageSession { provider: string; accountId?: string | null; profileAccountId?: string | null; tabId: string; threadId?: string | null; context: unknown; label?: string; modelId?: string | null; modelGroups?: ModelGroup[] }
 
 /** Nothing readable for the account: pushed quota or observed reset when present, else the session's reported context or a dash that says why. */
-export function UnavailableLimitsBubble({ reason, session }: { reason: string; session?: TabUsageSession }) {
+export function UnavailableLimitsBubble({ reason, session, context }: { reason: string; session?: TabUsageSession; context?: unknown }) {
   const peerId = useUsageMachine();
   const { snapshot } = useUsageSnapshot({ provider: session?.provider ?? "", accountId: session?.accountId, enabled: session !== undefined });
   const { snapshot: profileSnapshot } = useUsageSnapshot({
@@ -150,33 +171,22 @@ export function UnavailableLimitsBubble({ reason, session }: { reason: string; s
   useQuotaResetTick(pushedQuota ? null : quotaReset?.resetsAt ?? null, now);
   const sourceTabId = peerId ? parseCompositeTabId(session?.tabId)?.remoteTabId : session?.tabId;
   const runtime = ownRuntimeUsage(snapshot, sourceTabId, session?.threadId);
-  const usage = session && !pushedQuota && !quotaReset ? contextUsage(session.context, runtime) : null;
-  useClaimContext(session?.tabId, usage !== null);
+  const usage = contextUsage(session?.context ?? context, runtime);
+  const title = session ? `${session.label ?? session.provider} usage` : "Usage details";
   if (pushedQuota) {
     return <QuotaReadingPill reading={pushedQuota} failure={null} capturedAt={profileSnapshot?.captured_at} modelId={session?.modelId}
-      modelGroups={session?.modelGroups} reset={quotaReset} />;
+      modelGroups={session?.modelGroups} reset={quotaReset} context={usage} />;
   }
   if (quotaReset) {
-    return <QuotaResetPill title={`${session?.label ?? session?.provider ?? "Account"} quota`} reset={quotaReset} note={reason} now={now} />;
+    return <QuotaResetPill title={`${session?.label ?? session?.provider ?? "Account"} quota`} reset={quotaReset} note={reason} now={now} context={usage} />;
   }
-  if (session && usage) {
-    return <ContextUsageBubble title={`${session.label ?? session.provider} usage`} usage={usage} reason={reason}
+  if (usage) {
+    return <ContextUsageBubble title={title} usage={usage} reason={reason}
       capturedAt={runtime?.token_usage?.captured_at ?? runtime?.captured_at ?? null} />;
-  }
-  if (session && runtime?.token_usage) {
-    const label = runtimeTokenLabel(runtime);
-    return (
-      <LimitsPill label={`usage ${label}`} text={label}>
-        <div className="head"><span className="title">{session.label ?? session.provider} usage</span></div>
-        <div role="status" className="ct-usage-detail">{runtimeTokenBreakdown(runtime)}</div>
-        <p className="ct-usage-detail">{reason}</p>
-      </LimitsPill>
-    );
   }
   const pill = unavailablePill(reason);
   return (
-    <LimitsPill label={pill.label} text={pill.text} tone="quiet">
-      <div className="head"><span className="title">Usage limits</span></div>
+    <LimitsPill title="Usage limits" label={pill.label} text={pill.text} tone="quiet">
       <p className="ct-usage-detail">{reason}</p>
     </LimitsPill>
   );
@@ -187,7 +197,7 @@ export function QuotaBubble({ provider, accountId, trackingEnabled, session }: {
   const peerId = useUsageMachine();
   const { snapshot, error, refresh, refetch } = useUsageSnapshot({ provider, accountId, enabled: trackingEnabled });
   const lastRequested = useRef<number | null>(null);
-  const reportedContext = contextMeter(session?.context)?.used ?? null;
+  const reportedContext = contextUsage(session?.context, null)?.used ?? null;
   useEffect(() => {
     if (!trackingEnabled || peerId || !quotaReadDue(lastRequested.current, Date.now())) return;
     lastRequested.current = Date.now();
@@ -199,18 +209,19 @@ export function QuotaBubble({ provider, accountId, trackingEnabled, session }: {
   useQuotaResetTick(reading ? null : quotaReset?.resetsAt ?? null, now);
   if (!trackingEnabled) return null;
   const failure = balanceFailure(snapshot, error, "Usage limits are unavailable");
+  const context = contextUsage(session?.context, null);
   if (reading) {
     return <QuotaReadingPill reading={reading} failure={failure} capturedAt={snapshot?.captured_at}
-      modelId={session?.modelId} modelGroups={session?.modelGroups} reset={quotaReset} onRefresh={() => void (peerId ? refetch() : refresh())} />;
+      modelId={session?.modelId} modelGroups={session?.modelGroups} reset={quotaReset} context={context} onRefresh={() => void (peerId ? refetch() : refresh())} />;
   }
   if (quotaReset) {
-    return <QuotaResetPill title={`${session?.label ?? provider} quota`} reset={quotaReset} note={failure ?? undefined} now={now} />;
+    return <QuotaResetPill title={`${session?.label ?? provider} quota`} reset={quotaReset} note={failure ?? undefined} now={now} context={context} />;
   }
-  return <UnavailableLimitsBubble reason={failure ?? (peerId ? "Usage is unavailable on this machine." : "Usage limits have not been read yet")} session={peerId ? undefined : session} />;
+  return <UnavailableLimitsBubble reason={failure ?? (peerId ? "Usage is unavailable on this machine." : "Usage limits have not been read yet")} session={peerId ? undefined : session} context={session?.context} />;
 }
 
 /** A balance the provider plugin reads for this profile; reads are requested, never polled. */
-export function BalanceBubble({ provider, accountId, trackingEnabled }: { provider: string; accountId: string; trackingEnabled: boolean }) {
+export function BalanceBubble({ provider, accountId, trackingEnabled, context }: { provider: string; accountId: string; trackingEnabled: boolean; context?: unknown }) {
   const peerId = useUsageMachine();
   const { snapshot, error, refresh, refetch } = useUsageSnapshot({ provider, accountId, enabled: trackingEnabled });
   const requested = useRef(false);
@@ -227,8 +238,7 @@ export function BalanceBubble({ provider, accountId, trackingEnabled }: { provid
   const staleCause = reading && failure ? `, last read failed: ${failure}` : "";
   const label = reading ? `balance ${text}${reading.available ? "" : ", insufficient"}${staleCause}` : failure ? `balance unavailable: ${failure}` : "balance not read yet";
   return (
-    <LimitsPill label={label} text={text} tone={failure || reading?.available === false ? "warn" : undefined}>
-      <div className="head"><span className="title">Account balance</span></div>
+    <LimitsPill title="Account balance" context={contextUsage(context, null)} label={label} text={text} tone={failure || reading?.available === false ? "warn" : undefined}>
       <p className="ct-usage-detail">{reading ? `${text}${reading.available ? "" : " — insufficient for new requests"}` : failure ?? "Reading the balance…"}</p>
       {reading && failure ? <p className="ct-usage-detail">Last read failed: {failure}</p> : null}
       <div className="ct-usage-foot">

@@ -282,6 +282,7 @@ impl ManagedBackend {
                         pid,
                         state: Mutex::new(AppBackendRuntimeInfo {
                             status: AppBackendStatus::Running,
+                            requirement: None,
                             port: Some(port),
                             exit_code: None,
                             error: None,
@@ -890,6 +891,26 @@ fn format_early_exit(exit_code: Option<i32>, logs: &Arc<Mutex<LogRing>>) -> Stri
         Some(tail) => format!("Managed backend {code_part}: {tail}"),
         None => format!("Managed backend {code_part}"),
     }
+}
+
+pub fn start_admitted_backend_for_app(
+    spec: &AppBackendSpec,
+    source: &super::types::WorkspaceAppSource,
+    core: bool,
+    app_id: &str,
+    slug: Option<&str>,
+    app_dir: Option<&Path>,
+    fallback_base: Option<&Path>,
+    data_dir: &Path,
+) -> Result<(Arc<ManagedBackend>, PathBuf), WorkspaceAppError> {
+    let mut resolved = spec.clone();
+    if super::node_runtime::is_node_core_backend(source, core, &spec.command) {
+        let path = super::node_runtime::resolved_node()
+            .map_err(WorkspaceAppError::BackendStartFailed)?
+            .ok_or_else(|| WorkspaceAppError::BackendStartFailed("Node.js is missing".into()))?;
+        resolved.command = path.to_string_lossy().into_owned();
+    }
+    start_backend_for_app(&resolved, app_id, slug, app_dir, fallback_base, data_dir)
 }
 
 pub fn start_backend_for_app(

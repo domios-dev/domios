@@ -219,6 +219,7 @@ pub fn build_surface_catalog(
             bundled_by_team: None,
             bundled_by_plugin: Some(input.plugin_id.clone()),
             bundled_by_plugin_name: Some(input.plugin_display_name.clone()),
+            channel_version: None,
             core: false,
             audience: None,
             title: input.decl.title.clone(),
@@ -269,6 +270,7 @@ pub fn build_surface_state_value(
     let (status_label, status_error) = match browser_status {
         BrowserStatus::Closed => ("closed", None),
         BrowserStatus::Running => ("running", None),
+        BrowserStatus::NeedsBrowser => ("needs_browser", None),
         BrowserStatus::Error(reason) => ("error", Some(reason)),
     };
     let mut payload = json!({

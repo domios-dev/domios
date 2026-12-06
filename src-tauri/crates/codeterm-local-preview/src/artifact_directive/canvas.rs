@@ -104,6 +104,75 @@ fn valid_author(value: &Value) -> bool {
     })
 }
 
+fn exact(value: f64) -> bool {
+    value.is_finite() && (value * 1024.0).fract() == 0.0
+}
+
+fn valid_layout(value: &Value) -> bool {
+    let Some(record) = value.as_object() else {
+        return false;
+    };
+    if !only(
+        record,
+        &[
+            "sources",
+            "frame",
+            "default_gap",
+            "distribute_equal",
+            "overridden",
+        ],
+    ) {
+        return false;
+    }
+    let Some(sources) = record.get("sources").and_then(Value::as_array) else {
+        return false;
+    };
+    if sources.is_empty()
+        || sources.len() > 64
+        || !sources.iter().all(|source| {
+            let Some(source) = source.as_object() else {
+                return false;
+            };
+            only(source, &["label", "line", "text"])
+                && source
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 1024)
+                && source
+                    .get("line")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|n| n > 0 && n <= 9_007_199_254_740_991)
+                && source
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.len() <= 8192)
+        })
+    {
+        return false;
+    }
+    let gap = record
+        .get("default_gap")
+        .and_then(Value::as_f64)
+        .is_some_and(|g| exact(g) && (0.0..=100_000.0).contains(&g));
+    let frame = record.get("frame").is_none_or(|frame| {
+        frame.as_object().is_some_and(|f| {
+            only(f, &["x", "y", "w", "h"])
+                && position(f.get("x"))
+                && position(f.get("y"))
+                && extent(f.get("w"))
+                && extent(f.get("h"))
+                && ["x", "y", "w", "h"]
+                    .iter()
+                    .all(|key| f.get(*key).and_then(Value::as_f64).is_some_and(exact))
+        })
+    });
+    gap && frame
+        && record
+            .get("distribute_equal")
+            .is_some_and(Value::is_boolean)
+        && record.get("overridden").is_some_and(Value::is_boolean)
+}
+
 fn valid_region(value: &Value, ids: &mut HashSet<String>) -> bool {
     let Some(record) = value.as_object() else {
         return false;
@@ -120,6 +189,7 @@ fn valid_region(value: &Value, ids: &mut HashSet<String>) -> bool {
             "w",
             "h",
             "color",
+            "layout",
         ],
     ) {
         return false;
@@ -149,7 +219,8 @@ fn valid_region(value: &Value, ids: &mut HashSet<String>) -> bool {
                 .is_some_and(|s| !s.trim().is_empty() && s.len() <= max)
         })
     };
-    optional_text("owner_tab_id", AUTHOR_LABEL_BYTES)
+    record.get("layout").is_none_or(valid_layout)
+        && optional_text("owner_tab_id", AUTHOR_LABEL_BYTES)
         && optional_text("owner_label", AUTHOR_LABEL_BYTES)
         && optional_text("color", COLOR_BYTES)
 }
@@ -217,9 +288,29 @@ fn item_paths(value: &Value, index: usize, ids: &mut HashSet<String>) -> Option<
         return Some(vec![before.to_string(), after.to_string()]);
     }
     let content = content_field(kind)?;
+    if let Some(baseline) = record.get("baseline") {
+        let valid = matches!(kind, "note" | "html")
+            && baseline
+                .as_f64()
+                .map(|b| {
+                    (
+                        b,
+                        record
+                            .get("h")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(if kind == "note" { 180.0 } else { 360.0 }),
+                    )
+                })
+                .is_some_and(|(b, h)| {
+                    b.is_finite() && b >= 0.0 && b <= h && (b * 1024.0).fract() == 0.0
+                });
+        if !valid {
+            return None;
+        }
+    }
     if !record
         .keys()
-        .all(|key| FRAME_FIELDS.contains(&key.as_str()) || key == content)
+        .all(|key| FRAME_FIELDS.contains(&key.as_str()) || key == content || key == "baseline")
     {
         return None;
     }
@@ -303,7 +394,10 @@ pub fn canvas_file_paths(text: &str) -> Option<Vec<String>> {
 
 fn canvas_value_paths(document: &Value) -> Option<Vec<String>> {
     let record = document.as_object()?;
-    if !only(record, &["title", "revision", "regions", "items", "views"])
+    if !only(
+        record,
+        &["title", "revision", "regions", "items", "views", "layout"],
+    ) || !record.get("layout").is_none_or(valid_layout)
         || !record.get("title").is_none_or(Value::is_string)
         || !record.get("revision").is_none_or(|v| v.as_u64().is_some())
     {

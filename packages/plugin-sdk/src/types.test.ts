@@ -405,3 +405,66 @@ function commandBodyConformance(ctx: AgentCommandCtx) {
   void [body, supplied, invalid];
 }
 void commandBodyConformance;
+
+
+const boundaryBackend: import("./index").ChatBackend = {
+  ...backend,
+  inboundBoundary: sessionId => ({sessionId,bindingNonce:"opaque-nonce",boundaryId:"opaque-boundary",run:1,round:0,kind:"idle",state:"ready"}),
+  consumeInboundBoundary: (sessionId, request) => {
+    const {claims,...identity} = request;
+    return {sessionId,...identity,sendIds:claims.map(claim=>claim.sendId),state:"consumed"};
+  },
+  inboundBoundaryStatus: (sessionId, boundaryId) => ({sessionId,bindingNonce:"opaque-nonce",boundaryId,run:1,round:0,kind:"idle",sendIds:[],state:"unknown"}),
+};
+void boundaryBackend.openSession({tabId:"opaque-tab",bindingNonce:"opaque-nonce",config:{},systemPrompt:"opaque-host",customPrompt:"opaque-custom",promptMode:"normal"});
+
+import type { SessionIdentity, SessionSpecialization } from "./specializations";
+const hostIdentity: SessionIdentity = {
+  tabId: "opaque-tab",
+  teamId: "team_alpha",
+  cwd: "/projects/demo",
+  role: "orchestrator",
+};
+const hostSpecialization: SessionSpecialization = {
+  id: "fortress-overseer",
+  harness: "rotterdom",
+  source: "plugin:dwarf-fortress",
+  revision: 2,
+  displayName: "Fortress Overseer",
+  summary: "Manages labor and stockpiles.",
+  basePrompt: "Direct the fortress.",
+  promptMode: "normal",
+  context: {
+    mode: "compact",
+    windowTokens: 16000,
+    compactThreshold: 0.75,
+    compactInstructions: "Preserve active stockpile counts.",
+    reserveOutputTokens: 2048,
+    keepRecentTurns: 6,
+    pinInitialUserTurn: true,
+  },
+  tools: {
+    policy: "exclusive",
+    allow: ["plugin:dwarf-fortress:status"],
+    deny: ["shell"],
+  },
+  pluginVerbs: [{ plugin: "dwarf-fortress", verb: "status", usage: "status [--json]", readOnly: true }],
+};
+void boundaryBackend.openSession({
+  tabId: "opaque-tab",
+  bindingNonce: "opaque-nonce",
+  identity: hostIdentity,
+  specialization: hostSpecialization,
+  config: {},
+  systemPrompt: "opaque-host",
+  customPrompt: "opaque-custom",
+  promptMode: "normal",
+});
+const invalidToolPolicy: SessionSpecialization = {
+  id: "bad",
+  harness: "rotterdom",
+  source: "team",
+  // @ts-expect-error tools.policy is a closed union ("default" | "exclusive")
+  tools: { policy: "allow_all", allow: [] },
+};
+void invalidToolPolicy;

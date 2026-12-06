@@ -1,6 +1,7 @@
 import { makeOrchestrator, makePlanner } from "../../lib/orchestratorOnboard";
 import { guardFreeLimit, openOnRefusal } from "../billing/freeLimitGate";
 import {invoke} from "../../lib/bridge";
+import { compactRuntime } from "../../lib/runtimeDeclaredControls";
 import { runPluginTabMenuItem } from "../../lib/pluginTabMenu";
 import { replaceOrchestrator } from "../Sidebar/orchestratorRecoveryMenu";
 import { switchTabModel } from "../Sidebar/tabModelMenu";
@@ -11,6 +12,7 @@ import {
   reconnectTabSession,
   restartTabSession,
   setTabPermissionAutoConfirm,
+  sleepTabSession,
   stopTabSession,
 } from "./tabSessionActions";
 import { closeTelegramThread, openTelegramThread } from "./telegramThreadActions";
@@ -80,10 +82,12 @@ export async function performTabMenuAction(
       return reconnectTabSession(tabId);
     case "restart":
       return restartTabSession(tabId);
+    case "sleep":
+      return sleepTabSession(tabId);
     case "stop":
       return stopTabSession(tabId);
     case "compact":
-      await invoke("chat_send_text", { tabId, text: action.command });
+      await compactRuntime(tabId, action.target);
       return;
     case "fork":
       await guardFreeLimit(["agent.tabs"], () => invoke("fork_agent_tab",{tabId}));

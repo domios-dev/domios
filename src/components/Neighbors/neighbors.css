@@ -817,6 +817,10 @@
   color: var(--ct-accent);
 }
 
+.neighbors-privacy span {
+  text-wrap: balance;
+}
+
 .neighbors-canvas {
   padding-bottom: 4.5rem;
 }

@@ -65,6 +65,7 @@ fn install_rpc() {
         dispatch_service_rpc: Box::new(|method, params, _| {
             Ok(json!({"method":method,"params":params}))
         }),
+        dispatch_model_provider_rpc: |_, _, _, _| Err(unavailable()),
         dispatch_mesh_rpc: Box::new(|method, params, _, peer| {
             Ok(json!({"method":method,"params":params,"peer":peer}))
         }),
@@ -949,4 +950,76 @@ async fn owner_and_agent_mesh_workflows_reach_the_same_registered_target_routes(
     }
     stop.send(()).unwrap();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn mesh_capabilities_requires_full_signed_peer_and_preserves_agent_identity() {
+    initialize();
+    install_rpc();
+    let (mux, _) = MultiplexerState::new();
+    let target_fixture = ServiceFixture::new(mux);
+    let (mux, _) = MultiplexerState::new();
+    let source_fixture = ServiceFixture::new(mux);
+    let target = state(&target_fixture, "target", 0);
+    let source = state(&source_fixture, "source", 0);
+    pair(&target, &source);
+    let app = routes::create_router_with_frontend(target.clone(), None);
+
+    for (kind, path) in [("owner", "/api/mesh/rpc"), ("agent", "/api/mesh/relay")] {
+        let token = if kind == "owner" {
+            source.mesh.lock().sign_request().unwrap()
+        } else {
+            signed_agent(&source, "source", "remote-agent")
+        };
+        let rpc = json!({
+            "method":"system.capabilities", "protocol_version":1,
+            "request_id":format!("capabilities-{kind}"),
+            "params":{"caller_tab_id":"target-private-tab"},
+        });
+        let body = if kind == "agent" {
+            json!({"method":"POST", "path":"/api/mesh/rpc", "body":rpc})
+        } else {
+            rpc
+        };
+        let (status, response) = request(app.clone(), &token, "POST", path, body).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let result = if kind == "agent" {
+            &response["data"]["result"]
+        } else {
+            &response["result"]
+        };
+        assert_eq!(result["method"], "system.capabilities", "{response}");
+        assert_eq!(result["peer"], "source", "{response}");
+        assert!(
+            result["params"].get("caller_tab_id").is_none(),
+            "{response}"
+        );
+    }
+
+    assert!(target
+        .mesh
+        .lock()
+        .set_peer_access("source", AccessLevel::ReadOnly));
+    let token = source.mesh.lock().sign_request().unwrap();
+    let (status, response) = request(app.clone(), &token, "POST", "/api/mesh/rpc", json!({
+        "method":"system.capabilities", "protocol_version":1, "request_id":"capabilities-read-only",
+    })).await;
+    assert!(
+        status == StatusCode::FORBIDDEN || response["error"]["code"] == -32003,
+        "{status}: {response}"
+    );
+    assert!(response.get("result").is_none(), "{response}");
+
+    let (mux, _) = MultiplexerState::new();
+    let stranger_fixture = ServiceFixture::new(mux);
+    let stranger = state(&stranger_fixture, "stranger", 0);
+    let token = stranger.mesh.lock().sign_request().unwrap();
+    let (status, response) = request(app, &token, "POST", "/api/mesh/rpc", json!({
+        "method":"system.capabilities", "protocol_version":1, "request_id":"capabilities-unpaired",
+    })).await;
+    assert!(
+        status == StatusCode::UNAUTHORIZED || response["error"]["code"] == -32003,
+        "{status}: {response}"
+    );
+    assert!(response.get("result").is_none(), "{response}");
 }

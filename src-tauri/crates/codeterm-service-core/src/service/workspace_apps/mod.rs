@@ -4,6 +4,7 @@ pub mod backend;
 pub mod builtin_apps;
 pub mod canvas_boards;
 pub mod capabilities;
+pub mod channel_apps;
 pub mod core_apps;
 pub mod core_prompt;
 pub mod deep_link;
@@ -12,6 +13,7 @@ pub mod drop_inbox;
 pub mod fork;
 pub mod inspect;
 pub mod mem_index;
+pub mod node_runtime;
 pub mod paths;
 mod placement;
 mod plugin_apps;
@@ -20,8 +22,11 @@ mod registry_control;
 mod registry_ops;
 pub mod reveal;
 pub mod root_move;
+pub mod runtime_install;
 pub mod scope;
 pub mod scope_visibility;
+mod source_override;
+pub use source_override::{AppSourceActor, AppSourceRequest};
 pub mod store;
 pub mod surface_apps;
 pub(crate) mod team_apps;
@@ -56,9 +61,10 @@ pub use root_move::{
     APPS_ROOT_MOVE_PROGRESS_EVENT,
 };
 pub use types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppDockZone, AppEmbedHeightSpec, AppEmbedSpec, AppForkProvenance, AppImportProvenance,
-    AppScope, AppUndockTarget, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus,
+    AppChannelCatalogState, AppChannelCatalogStatus, AppCliSpec, AppDockZone, AppEmbedHeightSpec,
+    AppEmbedSpec, AppForkProvenance, AppImportProvenance, AppScope, AppUndockTarget,
+    AvailableChannelApp, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
     DockWorkspaceAppRequest, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
     InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest,
     OpenAppLinkResponse, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,

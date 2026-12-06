@@ -308,5 +308,27 @@ fn canonical_access_allows_protected_ancestors_without_opening_protected_roots()
     assert_eq!(context.canonical_access(&usual), Some(false));
 }
 
+#[test]
+fn store_environment_scopes_lookup_below_account_invocation_context() {
+    let store = Arc::new(BTreeMap::from([
+        ("ACCOUNT_FIXTURE".into(), Some("store-value".into())),
+        ("STORE_ONLY_VAR".into(), Some("pinned-root".into())),
+        ("PATH".into(), None),
+    ]));
+    with_store_environment(Some(store.clone()), || {
+        assert!(environment_is_selected("STORE_ONLY_VAR"));
+        assert_eq!(environment("STORE_ONLY_VAR"), Some("pinned-root".into()));
+        assert_eq!(environment("ACCOUNT_FIXTURE"), Some("store-value".into()));
+        assert!(environment("PATH").is_none());
+        with_context(Some(context("acct")), || {
+            assert_eq!(environment("ACCOUNT_FIXTURE"), Some("acct".into()));
+            assert_eq!(environment("STORE_ONLY_VAR"), Some("pinned-root".into()));
+            assert!(environment("PATH").is_none());
+        });
+        assert_eq!(environment("ACCOUNT_FIXTURE"), Some("store-value".into()));
+    });
+    assert!(!environment_is_selected("STORE_ONLY_VAR"));
+}
+
 #[cfg(any(unix, windows))]
 mod redirected_shared_reads;

@@ -2,7 +2,7 @@ import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { DOMIOS_TEXT_MIME, formatAttachmentMarker, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { LocalArtifactScope, MessageBubble } from "@codeterm/chat-ui";
+import { ChatBlockHostProvider, LocalArtifactScope, MessageBubble, type ChatBlockHost, type ChatMentionValue } from "@codeterm/chat-ui";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
@@ -52,7 +52,7 @@ afterEach(async () => {
   try { window.localStorage.clear(); } catch { /* storage may be unavailable */ }
 });
 
-async function renderComposer(tabId: string) {
+async function renderComposer(tabId: string, mentions?: ChatBlockHost["mentions"]) {
   const calls: Call[] = [];
   __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
     calls.push({ command, args });
@@ -65,12 +65,12 @@ async function renderComposer(tabId: string) {
   const handlePasteEvent = vi.fn();
   host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => muxState(tabId))}>
+  await act(async () => root?.render(<ChatBlockHostProvider value={{ mentions }}><MuxStateStoreContext.Provider value={createMuxStateStore(() => muxState(tabId))}>
     <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}}
       removeAttachment={() => {}} clearAttachments={() => {}} handlePasteEvent={handlePasteEvent} onWillSendMessage={() => {}}
       addOptimistic={() => "optimistic"} updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={() => {}}
       inlineAttachmentSink={sink} />
-  </MuxStateStoreContext.Provider>));
+  </MuxStateStoreContext.Provider></ChatBlockHostProvider>));
   const textarea = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
   return { textarea, sink, calls, handlePasteEvent };
 }
@@ -114,6 +114,72 @@ async function sendAndRead(textarea: HTMLTextAreaElement, calls: Call[]) {
 }
 
 const mirror = () => document.querySelector('[data-testid="composer-capsule-mirror"]');
+
+const taskMarker = '<domios id="task_c3c9hm" plan="pl_7lsisa" type="task" />';
+function taskReferences() {
+  let value: ChatMentionValue | null = { kind: "task", id: "task_c3c9hm", title: "COD-42 Fix drafts", planId: "pl_7lsisa", targetId: "task_c3c9hm" };
+  const listeners = new Set<() => void>();
+  const read = vi.fn(() => value);
+  return {
+    host: { binding: { read, subscribe: (changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; }, refresh: () => {} }, open: vi.fn() },
+    read,
+    update(next: ChatMentionValue | null) { value = next; listeners.forEach(changed => changed()); },
+  };
+}
+
+it("pastes a task amid text as an atomic draft reference and sends its exact marker once", async () => {
+  const refs = taskReferences();
+  const { textarea, calls } = await renderComposer("draft-task", refs.host);
+  await setValue(textarea, "Before  after", 7);
+  await paste(textarea, `see ${taskMarker} now`);
+  expect(textarea.value).toBe("Before see @COD-42 Fix drafts now after");
+  const chip = host!.querySelector('[data-testid="chat-task-link"]');
+  expect(chip?.getAttribute("data-target-id")).toBe("task_c3c9hm");
+  expect(chip?.getAttribute("data-plan-id")).toBe("pl_7lsisa");
+  expect(refs.read).toHaveBeenCalledWith('["draft-task","task","task_c3c9hm"]');
+  textarea.setSelectionRange(11, 11);
+  await key(textarea, "ArrowRight");
+  expect(textarea.selectionStart).toBe(29);
+  await key(textarea, "ArrowLeft");
+  expect(textarea.selectionStart).toBe(11);
+  textarea.setSelectionRange(13, 16);
+  const copied = await copyFrom(textarea);
+  expect(copied.written[DOMIOS_TEXT_MIME]).toBe(taskMarker);
+  textarea.setSelectionRange(11, 11);
+  await key(textarea, "Delete");
+  expect(textarea.value).toBe("Before see  now after");
+  await paste(textarea, copied.written[DOMIOS_TEXT_MIME]);
+  expect(await sendAndRead(textarea, calls)).toEqual([`Before see ${taskMarker} now after`]);
+  expect(textarea.value).toBe("");
+});
+
+it("keeps selection and surrounding edits usable as task resolution loads, succeeds and disappears", async () => {
+  const refs = taskReferences();
+  refs.update({ kind: "task", id: "task_c3c9hm", title: "task_c3c9hm", state: "loading" });
+  const { textarea, calls } = await renderComposer("loading-task", refs.host);
+  await paste(textarea, `Before ${taskMarker} after`);
+  expect(host!.querySelector('[data-ref-kind="task"]')?.getAttribute("data-ref-state")).toBe("loading");
+  textarea.setSelectionRange(textarea.value.length - 6, textarea.value.length);
+  await act(async () => refs.update({ kind: "task", id: "task_c3c9hm", title: "COD-42 Fix drafts", planId: "pl_7lsisa", targetId: "task_c3c9hm" }));
+  expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe(" after");
+  expect(textarea.value).toBe("Before @COD-42 Fix drafts after");
+  await act(async () => refs.update(null));
+  expect(host!.querySelector('[data-ref-kind="task"]')?.getAttribute("data-ref-state")).toBe("missing");
+  expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe(" after");
+  await setValue(textarea, textarea.value.replace(" after", " later"));
+  expect(await sendAndRead(textarea, calls)).toEqual([`Before ${taskMarker} later`]);
+});
+
+it("projects a completed typed task marker and leaves the caret after the token", async () => {
+  const refs = taskReferences();
+  const { textarea, calls } = await renderComposer("typed-task", refs.host);
+  await setValue(textarea, `Before ${taskMarker.slice(0, -1)}`);
+  expect(host!.querySelector('[data-ref-kind="task"]')).toBeNull();
+  await setValue(textarea, `Before ${taskMarker}`);
+  expect(textarea.value).toBe("Before @COD-42 Fix drafts");
+  expect(textarea.selectionStart).toBe(textarea.value.length);
+  expect(await sendAndRead(textarea, calls)).toEqual([`Before ${taskMarker}`]);
+});
 function expectImageWithoutOrdinal() {
   const visible = (mirror()?.textContent ?? "").replace(/[⁠⁨⁩  \s]/g, "");
   expect(visible).toContain("image");

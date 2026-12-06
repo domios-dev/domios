@@ -10,9 +10,12 @@ fn first_run_prompt_and_response_native_js_parity() {
     let fixtures = workspace_plugins_root().join("provider-claude/tests/fixtures/first-run");
     for (file, count) in [
         ("theme.txt", 7),
+        ("theme-separated.txt", 7),
         ("login.txt", 3),
+        ("login-separated-wrapped.txt", 3),
         ("security.txt", 1),
         ("bypass.txt", 2),
+        ("bypass-separated.txt", 2),
     ] {
         let screen = std::fs::read_to_string(fixtures.join(file)).unwrap();
         let inactive = format!("{screen}\n❯ ready composer");
@@ -47,6 +50,76 @@ fn first_run_prompt_and_response_native_js_parity() {
             assert_eq!(expected.len(), index + 1);
         }
     }
+}
+
+#[test]
+fn first_run_login_separators_wrapping_and_focus_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let screen = std::fs::read_to_string(
+        workspace_plugins_root()
+            .join("provider-claude/tests/fixtures/first-run/login-separated-wrapped.txt"),
+    )
+    .unwrap();
+    let prompt = native.parse_prompt(&screen).unwrap();
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(
+        prompt.options[0].label,
+        "Claude account with subscription · Individual, Team, or Enterprise"
+    );
+    assert_eq!(Some(prompt), js.parse_prompt(&screen));
+    let focused = screen.replace("❯ 1.", "  1.").replace("  3.", "› 3.");
+    assert_eq!(
+        native.build_prompt_response(0, &focused),
+        vec![b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"\r".to_vec()]
+    );
+    assert_eq!(
+        native.build_prompt_response(0, &focused),
+        js.build_prompt_response(0, &focused)
+    );
+    for unknown in [
+        screen.replace("  2.", "❯ 2."),
+        screen.replace("  2.", "  4."),
+    ] {
+        assert_eq!(native.parse_prompt(&unknown), None);
+        assert_eq!(js.parse_prompt(&unknown), None);
+        assert!(native.build_prompt_response(0, &unknown).is_empty());
+        assert!(js.build_prompt_response(0, &unknown).is_empty());
+    }
+}
+
+#[test]
+fn first_run_theme_separator_focus_and_short_menu_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let screen = std::fs::read_to_string(
+        workspace_plugins_root()
+            .join("provider-claude/tests/fixtures/first-run/theme-separated.txt"),
+    )
+    .unwrap();
+    let focused = screen
+        .replace('\r', "")
+        .replace("❯ ✓ Auto", "    Auto")
+        .replace("    Light mode\n", "❯ ✓ Light mode\n");
+    assert_eq!(
+        native.build_prompt_response(0, &focused),
+        vec![b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"\r".to_vec()]
+    );
+    assert_eq!(
+        native.build_prompt_response(0, &focused),
+        js.build_prompt_response(0, &focused)
+    );
+    let short = screen
+        .lines()
+        .filter(|row| !row.contains("colorblind-friendly") && !row.contains("ANSI colors only"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(native.parse_prompt(&short).unwrap().options.len(), 3);
+    assert_eq!(native.parse_prompt(&short), js.parse_prompt(&short));
 }
 
 #[test]

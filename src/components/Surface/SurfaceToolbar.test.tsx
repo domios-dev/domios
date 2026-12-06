@@ -42,8 +42,9 @@ suite.test("every resolved item renders with its role, name and enabled state", 
   const items = resolveToolbar(BROWSER_SURFACE_CHROME, { interactive: false, picking: false, state });
   const { toolbar, unmount } = await renderToolbar(items);
   for (const item of items) {
-    const role = item.kind === "input" ? "textbox" : item.kind === "select" ? "combobox" : "button";
-    const control = getByRole(toolbar, role, item.label) as HTMLButtonElement;
+    const role = item.kind === "input" ? "textbox" : "button";
+    const label = item.kind === "select" ? `${item.label}: ${item.options.find(option => option.value === item.value)?.label}` : item.label;
+    const control = getByRole(toolbar, role, label) as HTMLButtonElement;
     assert.equal(control.disabled, item.disabled, `${item.id} disabled state follows the model`);
     if (item.kind === "toggle") assert.equal(control.getAttribute("aria-pressed"), String(item.pressed), `${item.id} pressed state`);
   }
@@ -55,7 +56,7 @@ suite.test("buttons and toggles fire their handler once", async () => {
   const { toolbar, calls, unmount } = await renderToolbar(items);
   await act(async () => getByRole(toolbar, "button", "Back").click());
   await act(async () => getByRole(toolbar, "button", "Open in browser").click());
-  await act(async () => getByRole(toolbar, "button", "Take control").click());
+  await act(async () => getByRole(toolbar, "button", "You're in control · Give back").click());
   await act(async () => {
     getByRole(toolbar, "button", "Snip and ask").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
   });
@@ -75,11 +76,8 @@ suite.test("address submits on Enter and the profile select reports its value", 
   await act(async () => { address.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
   assert.deepEqual(calls.submit, [["address", "example.com"]]);
 
-  const profile = getByRole(toolbar, "combobox", "Browser profile") as HTMLSelectElement;
-  await act(async () => {
-    setNativeValue(profile, "Work");
-    profile.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await act(async () => getByRole(toolbar, "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitemradio", "Work").click());
   assert.deepEqual(calls.select, [["profile", "Work"]]);
   await unmount();
 });

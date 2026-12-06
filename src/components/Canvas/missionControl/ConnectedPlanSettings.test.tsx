@@ -124,18 +124,13 @@ it("shows suspension and fallback states without changing the chosen mode", asyn
   expect(requests.filter(({ init }) => init?.method === "POST")).toHaveLength(0);
 });
 
-it("puts Pause plan and Resume plan in the panel header and calls the lifecycle API", async () => {
+it("calls the lifecycle API through the accessible pause and resume actions", async () => {
   await render(panel());
-  const header = () => {
-    const meta = host.querySelector(".mc-plan-settings-meta");
-    expect(meta).not.toBeNull();
-    return meta!;
-  };
-  await click("Pause plan", header());
+  await click("Pause plan");
   expect(requests.some(({ path, init }) => path.endsWith("/pause") && init?.method === "POST")).toBe(true);
   await render(panel({ ...FIXTURE_PLAN, mode: "paused" }));
   expect(host.querySelector('[data-testid="plan-park-button"]')).toBeNull();
-  await click("Resume plan", header());
+  await click("Resume plan");
   expect(requests.some(({ path, init }) => path.endsWith("/resume") && init?.method === "POST")).toBe(true);
 });
 

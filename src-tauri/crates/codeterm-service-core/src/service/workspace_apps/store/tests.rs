@@ -17,6 +17,7 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: false,
         audience: None,
         title: "Demo".into(),
@@ -40,6 +41,39 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
         created_at: 1,
         updated_at: 1,
     }
+}
+
+#[test]
+fn lifecycle_inventory_preserves_duplicate_slugs_and_rejects_unknown_state() {
+    let data = tempfile::tempdir().unwrap();
+    let global = data.path().join("apps").join("shared");
+    let legacy = data
+        .path()
+        .join("workspaces")
+        .join("ws_1")
+        .join("apps")
+        .join("shared");
+    fs::create_dir_all(&global).unwrap();
+    fs::create_dir_all(&legacy).unwrap();
+    let mut team_app = sample_manifest("shared");
+    team_app.scope = AppScope::Team {
+        team_id: "team_a".into(),
+    };
+    write_manifest(&global, &sample_manifest("shared")).unwrap();
+    write_manifest(&legacy, &team_app).unwrap();
+    let apps = inventory_saved_apps(data.path()).unwrap();
+    assert_eq!(apps.len(), 2);
+    assert!(apps.iter().any(|app| app.scope == team_app.scope));
+
+    team_app.scope = AppScope::Team {
+        team_id: String::new(),
+    };
+    write_manifest(&legacy, &team_app).unwrap();
+    assert!(inventory_saved_apps(data.path()).is_err());
+    fs::write(legacy.join(MANIFEST_FILE), "invalid").unwrap();
+    assert!(inventory_saved_apps(data.path()).is_err());
+    fs::remove_dir_all(data.path().join("workspaces")).unwrap();
+    assert!(inventory_saved_apps(data.path()).is_err());
 }
 
 #[test]
@@ -148,6 +182,117 @@ fn save_dir_app_with_hooks_triggers_on_commit_failed_when_commit_fails() {
         failed_cb.load(Ordering::SeqCst),
         "on_commit_failed must run when commit fails after before_commit"
     );
+}
+
+#[test]
+fn denied_staged_save_preserves_previous_app_and_cleans_staging() {
+    let data = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    fs::write(source.path().join("index.html"), "first").unwrap();
+    let (saved_dir, _) = save_dir_app(
+        data.path(),
+        source.path(),
+        "index.html",
+        sample_manifest("safe-app"),
+    )
+    .unwrap();
+    fs::write(source.path().join("index.html"), "second").unwrap();
+    let recovered = AtomicBool::new(false);
+    let result = save_dir_app_with_admission(
+        data.path(),
+        source.path(),
+        "index.html",
+        sample_manifest("safe-app"),
+        || {},
+        || recovered.store(true, Ordering::SeqCst),
+        |_| Err(WorkspaceAppError::Forbidden("Team removed".into())),
+    );
+    assert!(matches!(result, Err(WorkspaceAppError::Forbidden(_))));
+    assert!(recovered.load(Ordering::SeqCst));
+    assert_eq!(
+        fs::read_to_string(saved_dir.join("index.html")).unwrap(),
+        "first"
+    );
+    assert!(fs::read_dir(global_saved_apps_root(data.path()))
+        .unwrap()
+        .all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tmp-save-")
+        }));
+}
+
+#[test]
+fn staged_save_refuses_team_removed_before_commit() {
+    let data = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let mut mux = crate::multiplexer::state::MultiplexerState::empty();
+    let workspace = mux.create_workspace("Work".into(), None);
+    let team = codeterm_types::team::Team::new(&workspace.id, 1);
+    let team_id = team.id.clone();
+    mux.upsert_team(team);
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let scope = AppScope::Team {
+        team_id: team_id.clone(),
+    };
+    let identities =
+        super::super::scope::capture_app_team_identities(svc, &[team_id.clone()]).unwrap();
+    let mut manifest = sample_manifest("safe-app");
+    manifest.scope = scope.clone();
+    manifest.installed_scopes = vec![scope.clone()];
+    fs::write(source.path().join("index.html"), "first").unwrap();
+    let (saved_dir, _) =
+        save_dir_app(data.path(), source.path(), "index.html", manifest.clone()).unwrap();
+    fs::write(source.path().join("index.html"), "second").unwrap();
+    let result = save_dir_app_with_admission(
+        data.path(),
+        source.path(),
+        "index.html",
+        manifest,
+        || {
+            svc.with_app_root_read(|| {
+                svc.with_team_lifecycle_admission(&[&team_id], || {
+                    assert!(svc.mux.write().remove_team(&team_id).is_some());
+                })
+                .unwrap()
+            })
+            .unwrap();
+        },
+        || {},
+        |commit| {
+            super::super::scope::with_app_lifecycle_commit(
+                svc,
+                &identities,
+                None,
+                Some(&scope),
+                || commit(),
+            )
+        },
+    );
+    assert!(matches!(result, Err(WorkspaceAppError::NotFound(_))));
+    assert_eq!(
+        fs::read_to_string(saved_dir.join("index.html")).unwrap(),
+        "first"
+    );
+}
+
+#[test]
+fn saved_app_lookup_rejects_unreadable_or_incomplete_roots() {
+    let data = tempfile::tempdir().unwrap();
+    fs::write(data.path().join("workspaces"), "not a directory").unwrap();
+    assert!(matches!(
+        load_saved_app_by_slug(data.path(), "safe-app", None),
+        Err(WorkspaceAppError::Internal(_))
+    ));
+    fs::remove_file(data.path().join("workspaces")).unwrap();
+    fs::create_dir_all(global_saved_app_dir(data.path(), "safe-app").unwrap()).unwrap();
+    assert!(matches!(
+        load_saved_app_by_slug(data.path(), "safe-app", None),
+        Err(WorkspaceAppError::Internal(_))
+    ));
 }
 
 fn sample_backend_manifest(slug: &str) -> SavedWorkspaceApp {

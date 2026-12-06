@@ -390,7 +390,16 @@ pub fn refresh_agent_provider(provider: Arc<dyn AgentProvider>, force: bool) {
                 "[model_catalog] running provider discovery provider={} force={force}",
                 provider.id()
             );
-            let discovered = model_catalog::refresh_models(provider.clone(), force).await;
+            let overlay =
+                crate::service::agent_runtime::session_store::default_overlay_for_adapter_async(
+                    provider.clone(),
+                )
+                .await;
+            let discovered = codeterm_plugin::provider_account::scope_store_environment(
+                overlay,
+                model_catalog::refresh_models(provider.clone(), force),
+            )
+            .await;
             if discovered
                 .as_deref()
                 .is_some_and(|models| discovered_set_moved(provider.id(), models))

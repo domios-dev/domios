@@ -305,7 +305,7 @@ Run the manifest updater in a visible utility tab and report its result
 
 #### `domios agent compact`
 
-Compact agent context (sends /compact to Claude)
+Request the bound provider's native context compaction; unsupported sessions refuse
 
 - `--tab` — Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
 
@@ -410,6 +410,12 @@ Promote your own live roleless, team-less agent to Orchestrator (can spawn worke
 
 - `--tab` — Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
 
+#### `domios agent sleep`
+
+Put an idle agent tab to sleep, freeing its live process while preserving session history; open it or send to it to wake
+
+- `--tab` — Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)
+
 #### `domios agent spawn`
 
 Spawn a new agent; roleless unless --role is provided.
@@ -474,6 +480,7 @@ Continue this tab on another provider through a bounded handoff produced by the 
 - `--profile` — Launch profile declared by the target provider
 - `<provider>`
 - `--reasoning-effort`
+- `--session` — Resume a specific prior session owned by this tab
 - `--tab`
 
 #### `domios agent switch-provider-status`
@@ -619,12 +626,13 @@ Inspect a running Workspace App's live UI as a bounded accessibility outline (re
 
 #### `domios app install`
 
-Install a saved Workspace App from the global catalog into a tab, team, or general scope
+Install an official channel app in one step, or add a saved Workspace App into a tab, team, or general scope
 
-- `--scope` — Target scope to install the app into (tab, team, or general)
-- `<slug>` — Saved Workspace App slug
+- `--scope` — Target scope to install the app into (tab, team, or general; defaults to general)
+- `<slug>` — Workspace App slug (installed catalog slug or official channel app slug)
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--yes` — Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)
 
 #### `domios app launch`
 
@@ -750,9 +758,17 @@ Save a running ephemeral Workspace App into the persistent global Apps catalog
 
 #### `domios app search`
 
-Search saved apps by title, triggers and description; run before building a new one
+Search installed and official channel apps by title, triggers and description; run before building a new one
 
 - `<query>` — What the app should do, e.g. `drawing board`
+
+#### `domios app source`
+
+Show or change the local development source of an app
+
+- `--dir` — Directory containing the app payload
+- `--released` — Return to the released source
+- `<slug>` — Workspace App slug
 
 #### `domios app state`
 
@@ -1081,6 +1097,7 @@ Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls
 Add an item to a Canvas board through the revisioned ops API
 
 - `--after` — Absolute after-image path for compare items (requires --before)
+- `--baseline` — Explicit text baseline offset in pixels from the top (note or text HTML)
 - `--before` — Absolute before-image path for compare items (requires --after)
 - `<board_id>` — Target Canvas board ID
 - `--clip` — Optional initial animation clip name for model3d items
@@ -1145,6 +1162,23 @@ Focus the open canvas on a task, tab, or plan
 - `--tab`
 - `--task`
 
+#### `domios canvas layout`
+
+Solve and apply item or board-region layout constraints atomically
+
+- `--board` — Lay out regions at board scope
+- `<board_id>` — Target Canvas board ID
+- `--distribute` — Make inter-item gaps equal
+- `--dry-run` — Preview before/after views and proposed operations without writing
+- `--expect-rev` — Expected board revision (omit to fetch current revision first)
+- `--file` — UTF-8 file of constraint lines; repeat and interleave with --line
+- `--force` — Reapply an overridden layout
+- `--frame` — Board layout frame X,Y,W,H
+- `--gap` — Default gap in canvas pixels
+- `--line` — Constraint line; repeat and interleave with --file
+- `--reapply` — Solve the saved layout again
+- `--region` — Lay out items in this region
+
 #### `domios canvas list`
 
 List items and regions on a Canvas board
@@ -1156,7 +1190,9 @@ List items and regions on a Canvas board
 
 Move or resize an item on a Canvas board
 
+- `--baseline` — Replace the explicit text baseline offset in pixels
 - `<board_id>` — Target Canvas board ID
+- `--clear-baseline` — Clear the explicit text baseline
 - `--h` — Optional new height in canvas pixels
 - `<item_id>` — Target item ID
 - `--revision` — Expected board revision (omit to fetch current revision first)
@@ -1178,9 +1214,12 @@ Show a board in your existing Canvas app, launching one only if none runs in tha
 Claim or resize a named region you own; regions are how a board is grouped
 
 - `<board_id>` — Target Canvas board ID
+- `--create` — Create a new region with this name
 - `--h` — Region height in canvas pixels
 - `--id` — Existing region ID to resize or rename
+- `--line` — Place the new region using a VFL line
 - `--name` — Display name for your region (defaults to your tab title)
+- `--place` — Place the new region relative to an existing region
 - `--revision` — Optional optimistic-concurrency board revision check
 - `--w` — Region width in canvas pixels
 - `--x` — Region X coordinate in canvas pixels (omit to auto-place)
@@ -1198,7 +1237,9 @@ Remove an item from a Canvas board
 
 Update an item's title or content on a Canvas board
 
+- `--baseline` — Replace the explicit text baseline offset in pixels
 - `<board_id>` — Target Canvas board ID
+- `--clear-baseline` — Clear the explicit text baseline
 - `--html` — Updated sandboxed HTML body for html items
 - `<item_id>` — Target item ID
 - `--markdown` — Updated Markdown body for note items
@@ -1867,6 +1908,7 @@ Inspect a graph entity: properties_json + degree summary. Filling the gap that m
 List the top hub nodes by active degree (at or above threshold). Each hub returns its degree, relation_type distribution and `clusters`: inbound neighbours grouped by shared area, title keyword or kind, each with a `suggested_topic` and member ids ready for `introduce-topic`. The dreams anchor is reported under `excluded`, not as a hub
 
 - `--limit` — Return at most N hubs, highest degree first (default 5)
+- `--page` — Return a bounded page of lossless JSON path/value records (zero-based)
 - `--sample` — Per-hub raw neighbor sample with titles (default 0: clusters only)
 - `--threshold`
 
@@ -2497,7 +2539,7 @@ Configure model endpoints through the installed provider capability
 
 #### `domios model-provider add`
 
-Add an endpoint; pipe the key on stdin. Omit --model to discover models
+Add an endpoint. Omit --secret for no auth; otherwise pipe the key on stdin
 
 - `--base-url`
 - `--kind`
@@ -3779,9 +3821,9 @@ Remove a task from the plan, or --all to reset generated tasks
 Show one task in the plan with full detail (body, criteria, test_plan, correctness, executor_role, sections)
 
 - `--all` — With --siblings, include done/cancelled tasks
-- `<plan_id>`
+- `<plan_id>` — Plan containing the task (first positional argument)
 - `--siblings` — List sibling tasks (open-only unless --all)
-- `<task_id>`
+- `<task_id>` — Task to inspect (second positional argument)
 
 #### `domios plan task split`
 
@@ -4952,6 +4994,31 @@ Show one Team
 
 - `<team_id>` — Team ID
 
+#### `domios team specialization`
+
+Inspect or revise Team role harness specializations
+
+#### `domios team specialization revise`
+
+Bind or revise a Team role's harness specialization with monotonic revision audit
+
+- `--expected-revision` — Expected current revision number (optimistic concurrency guard)
+- `--harness` — Target harness ID (e.g. rotterdom)
+- `--profile` — Specialization profile ID
+- `--profile-file` — UTF-8 JSON or YAML specialization profile file (allowed only when `--source team`), or `-` for stdin
+- `--reason` — Owner-visible reason recorded in the revision audit log
+- `--role` — Registered Team role name (e.g. orchestrator)
+- `--source` — Provenance: `bundled`, `team`, or `plugin:<plugin-id>`
+- `--summary` — Short human-readable summary shown in `domios team show`
+- `<team_id>` — Team ID
+
+#### `domios team specialization show`
+
+Show a Team's role specialization bindings or one role's full definition and history
+
+- `--role` — Optional role name to inspect full specialization definition and revision history
+- `<team_id>` — Team ID
+
 #### `domios team template`
 
 Team templates: list, preview and start
@@ -5059,7 +5126,7 @@ Share this tab's checklist with its parent; work may continue immediately
 
 Declare this tab's whole checklist: created on first write, then reconciled; locked items stay
 
-- `--from-pad` — JSON array of {content,status,activeForm?,id?,link?,reason?}; omit id for new items; id addresses existing items only. activeForm defaults to content
+- `--from-pad` — JSON array of {id?,content?,status,activeForm?,link?,reason?}; new items require content; id addresses existing items only
 
 #### `domios trace`
 

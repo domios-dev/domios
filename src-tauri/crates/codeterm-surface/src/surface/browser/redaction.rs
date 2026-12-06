@@ -84,6 +84,9 @@ fn outcome_with(
 fn event_with(mut event: SurfaceEvent, sanitize: &impl Fn(&str) -> String) -> SurfaceEvent {
     match &mut event {
         SurfaceEvent::State(state) => {
+            if let Some(requirement) = &mut state.needs_browser {
+                requirement.custom_path = requirement.custom_path.as_deref().map(sanitize);
+            }
             for field in [
                 &mut state.url,
                 &mut state.title,

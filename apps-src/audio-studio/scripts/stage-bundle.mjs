@@ -96,6 +96,7 @@ function copyDirDeterministic(srcDir, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
   const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (/\.map$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name) || ['__tests__', 'test', 'tests', '__mocks__'].includes(entry.name)) continue;
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     const stat = fs.statSync(srcPath);

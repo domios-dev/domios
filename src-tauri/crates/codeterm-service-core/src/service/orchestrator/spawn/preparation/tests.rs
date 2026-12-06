@@ -68,5 +68,5 @@ fn bound_planner_chat_bootstrap_preserves_task_overlay_and_peer() {
         None,
         None,
     );
-    assert_eq!(config["systemPrompt"], prompt);
+    assert_eq!(config["customPrompt"], prompt);
 }

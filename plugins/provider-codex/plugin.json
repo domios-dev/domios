@@ -1,7 +1,7 @@
 {
   "id": "codex",
-  "version": "1.14.87",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.89",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -90,6 +90,20 @@
       "inheritedEnvironmentExclusions": [
         "CODEX_THREAD_ID",
         "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+      ],
+      "storeEnvironment": [
+        {
+          "variable": "CODEX_HOME",
+          "role": "data",
+          "defaultPath": "~/.codex",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "CODEX_SQLITE_HOME",
+          "role": "data",
+          "kind": "directory"
+        }
       ],
       "requestMethods": {
         "initialize": [
@@ -617,13 +631,11 @@
   "modelCatalogue": {
     "authority": "authoritative",
     "liveDiscoveryRequired": true,
-    "configFiles": [
-      "~/.codex/models_cache.json"
-    ],
     "configFileEnvironments": [
       {
         "variable": "CODEX_HOME",
-        "subdir": "models_cache.json"
+        "subdir": "models_cache.json",
+        "fallbackFile": "~/.codex/models_cache.json"
       }
     ]
   },

@@ -4,13 +4,14 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
   Info,
+  BookOpen,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
 import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
@@ -30,6 +31,7 @@ import { NeighborOriginHeader } from "./codeterm/NeighborOriginHeader";
 import { CompactMessageContent } from "./codeterm/CompactMessageContent";
 import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
+import { SystemInboundRow } from "./SystemInboundRow";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
 import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
@@ -243,6 +245,25 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const structuredInbound = structuredInboundFromMessage(message);
     const effectiveOrigin = origin ?? structuredInbound?.origin;
     const inboundKind = structuredInbound?.kind;
+    const guideQuestion = !effectiveOrigin && !message.inboundKind && !attachments?.length
+      ? guideQuestionLabel(message.content) : null;
+
+    if (guideQuestion) {
+      return (
+        <div className="mb-3 w-full min-w-0">
+          <div className="ct-card ct-card--static mx-auto w-fit max-w-full" role="group" aria-label="Question from the Guide">
+            <div className="ct-card__head gap-2.5">
+              <span className="ct-card__icon size-[24px]!"><BookOpen size={14} aria-hidden="true" /></span>
+              <div className="min-w-0">
+                <div className="ct-card__meta">Question from the Guide</div>
+                <div className={`${userText} ${TEXT_WRAP_CLASS}`}>{guideQuestion}</div>
+              </div>
+            </div>
+          </div>
+          {userFooter}
+        </div>
+      );
+    }
 
     if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "provider-handoff") {
       const provider = message.routing?.label ?? message.fromLabel;
@@ -263,23 +284,35 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
-    if (effectiveOrigin?.kind === "system_prompt" || effectiveOrigin?.kind === "system") {
-      const prompt = effectiveOrigin.kind === "system_prompt";
-      const curatorStarted = !prompt && effectiveOrigin.context
-        ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
-      const reminder = prompt ? null : readableSystemReminder(message.content);
+    if (effectiveOrigin?.kind === "system_prompt") {
       return (
         <ChatNoticeCard
-          testId={prompt ? "chat-system-prompt-card" : "chat-system-event"}
-          role={prompt ? undefined : "status"}
-          tone={prompt ? "var(--ct-green)" : undefined}
+          testId="chat-system-prompt-card"
+          tone="var(--ct-green)"
           icon={<Info size={14} strokeWidth={2} aria-hidden="true" />}
-          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : prompt ? "System prompt" : systemOriginLabel(effectiveOrigin.context)}
-          subtitle={prompt ? "This is the shell system prompt." : reminder?.title}
+          title="System prompt"
+          subtitle="This is the shell system prompt."
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
-          status={prompt ? undefined : noticeStatus}
+        >
+          <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
+        </ChatNoticeCard>
+      );
+    }
+
+    if (effectiveOrigin?.kind === "system") {
+      const curatorStarted = effectiveOrigin.context
+        ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
+      const reminder = readableSystemReminder(message.content);
+      return (
+        <SystemInboundRow
+          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : systemOriginLabel(effectiveOrigin.context)}
+          subtitle={reminder?.title}
+          expanded={expanded}
+          onToggle={() => setExpandedPersistent(!expanded)}
+          bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
+          status={noticeStatus}
         >
           {reminder && reminder.sections.some((section) => section.taskStrides)
             ? reminder.sections.map((section, index) => section.taskStrides
@@ -305,7 +338,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             : reminder
               ? <CompactMessageContent text={reminder.text} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
               : <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />}
-        </ChatNoticeCard>
+        </SystemInboundRow>
       );
     }
 
@@ -835,7 +868,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   if (message.type === "thinking") {
     return (
       <div className="mb-1.5 w-full min-w-0">
-        <ThoughtLine text={message.content} expanded={expanded} onToggle={setExpandedPersistent} />
+        <ThoughtLine text={message.content} streaming={streaming} expanded={expanded} onToggle={setExpandedPersistent} />
       </div>
     );
   }

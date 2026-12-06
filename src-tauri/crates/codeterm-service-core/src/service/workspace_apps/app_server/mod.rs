@@ -65,6 +65,7 @@ pub enum AppServerTarget {
         slug: String,
         entry: String,
         scope: AppScope,
+        backend: Option<BackendProxyTarget>,
     },
 }
 
@@ -302,7 +303,34 @@ async fn serve_asset(
             }
         },
         AppServerTarget::Builtin { id } => serve_builtin_content(&id, Some(&rel_path), method),
-        AppServerTarget::Core { slug, entry, .. } => {
+        AppServerTarget::Core {
+            slug,
+            entry,
+            backend,
+            ..
+        } => {
+            match backend {
+                Some(BackendProxyTarget::Running { port, mount })
+                    if matches_backend_mount(&rel_path, &mount) =>
+                {
+                    return proxy_managed_backend(
+                        port,
+                        Some(&rel_path),
+                        uri.query(),
+                        method,
+                        headers,
+                        body,
+                        false,
+                    )
+                    .await;
+                }
+                Some(BackendProxyTarget::Unavailable { mount, error })
+                    if matches_backend_mount(&rel_path, &mount) =>
+                {
+                    return backend_unavailable_response(error.as_deref());
+                }
+                _ => {}
+            }
             serve_core_content(&slug, &entry, Some(&rel_path), method)
         }
     }

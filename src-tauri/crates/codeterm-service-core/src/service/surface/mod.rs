@@ -87,6 +87,7 @@ impl ServiceContext {
         Some(match self.browser_tab_status(tab)? {
             BrowserStatus::Closed => ("closed", None),
             BrowserStatus::Running => ("running", None),
+            BrowserStatus::NeedsBrowser => ("needs_browser", None),
             BrowserStatus::Error(reason) => ("error", Some(reason)),
         })
     }

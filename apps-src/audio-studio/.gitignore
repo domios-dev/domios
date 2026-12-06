@@ -11,3 +11,4 @@ projects/*/cache/
 renders/
 .aus-context.json
 docs/review/music-demo/audio/
+core-dist/

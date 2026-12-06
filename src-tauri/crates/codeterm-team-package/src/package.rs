@@ -92,6 +92,34 @@ impl Package {
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
     }
 
+    pub fn role_specialization_profile(
+        &self,
+        name: &str,
+    ) -> Result<Option<crate::SpecializationProfile>, String> {
+        let Some(role) = self.document.role(name) else {
+            return Ok(None);
+        };
+        let Some(spec) = &role.specialization else {
+            return Ok(None);
+        };
+        let Some(path) = spec.file.as_deref() else {
+            return Ok(None);
+        };
+        let bytes = self
+            .file_bytes(path)
+            .ok_or_else(|| format!("specialization file `{path}` is missing from package"))?;
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| format!("specialization file `{path}` must be UTF-8"))?;
+        let profile = crate::parse_specialization_text(path, text)?;
+        if profile.id != spec.profile || profile.harness != spec.harness {
+            return Err(format!(
+                "specialization file `{path}` declares {}:{} but role `{name}` binds {}:{}",
+                profile.harness, profile.id, spec.harness, spec.profile
+            ));
+        }
+        Ok(Some(profile))
+    }
+
     /// The name roles use for a skill: the inline name, or the SKILL.md frontmatter `name`.
     pub fn skill_name(&self, skill: &PackageSkill) -> Option<String> {
         match skill {
@@ -374,6 +402,62 @@ fn references(
     for (name, role) in document.roles() {
         if let Some(path) = &role.instructions_file {
             resolver.require(sink, path, &format!("roles.{name}.instructions_file"), true);
+        }
+        if let Some(spec) = &role.specialization {
+            if let Some(path) = &spec.file {
+                let at = format!("roles.{name}.specialization.file");
+                let inline = document
+                    .files
+                    .iter()
+                    .find(|file| &file.path == path)
+                    .and_then(|file| file.content.as_deref());
+                let bytes = match inline {
+                    Some(content) => Some(content.as_bytes()),
+                    None => files.get(path).map(Vec::as_slice),
+                };
+                if let Some(bytes) = bytes {
+                    match std::str::from_utf8(bytes) {
+                        Err(_) => sink.error(
+                            DiagnosticCode::NotUtf8,
+                            &at,
+                            locations.at(&at),
+                            format!("`{path}` must be UTF-8 text"),
+                        ),
+                        Ok(text) => match crate::parse_specialization_text(path, text) {
+                            Err(error) => sink.error(
+                                DiagnosticCode::InvalidValue,
+                                &at,
+                                locations.at(&at),
+                                error,
+                            ),
+                            Ok(profile) => {
+                                if profile.id != spec.profile {
+                                    sink.error(
+                                        DiagnosticCode::InvalidValue,
+                                        &at,
+                                        locations.at(&at),
+                                        format!(
+                                            "specialization file `{path}` declares id `{}`, expected `{}`",
+                                            profile.id, spec.profile
+                                        ),
+                                    );
+                                }
+                                if profile.harness != spec.harness {
+                                    sink.error(
+                                        DiagnosticCode::InvalidValue,
+                                        &at,
+                                        locations.at(&at),
+                                        format!(
+                                            "specialization file `{path}` declares harness `{}`, expected `{}`",
+                                            profile.harness, spec.harness
+                                        ),
+                                    );
+                                }
+                            }
+                        },
+                    }
+                }
+            }
         }
     }
     let mut skill_names = BTreeSet::new();

@@ -99,6 +99,7 @@ import { wallpaperRenderStyle } from "./lib/chatWallpaper";
 import { appearanceLookKey, appearanceLookStyle } from "./lib/appearance";
 import { OPEN_APPEARANCE, type OpenAppearance } from "./lib/appearanceClient";
 import { generalAgentTab } from "./lib/generalAgent";
+import type { TransientChatMount } from "./components/Terminal/transientTabChat";
 import { useAppearanceLabSession } from "./components/Settings/AppearanceLabSession";
 import { AppearanceLabHost } from "./components/Settings/AppearanceLabHost";
 import { fontSizeToUiFontScale } from "./lib/uiFontScale";
@@ -477,7 +478,7 @@ function AppInner() {
       } else if (panel?.startsWith("settings:") && isSettingsLinkId(panel.slice("settings:".length))) {
         openSettings(panel.slice("settings:".length) as SettingsLinkId);
       } else if (panel === "mesh") {
-        setMeshTabRequest((prev) => ({ tab: detail?.meshTab === "network" ? "network" : "inventory", newMachine: detail?.newMachine === true, cloudTopUp: detail?.cloudTopUp === true, seq: (prev?.seq ?? 0) + 1 }));
+        setMeshTabRequest((prev) => ({ tab: detail?.meshTab === "activity" ? "activity" : "inventory", newMachine: detail?.newMachine === true, cloudTopUp: detail?.cloudTopUp === true, seq: (prev?.seq ?? 0) + 1 }));
         setMeshOpen(true);
         closeSidebarOnMobile();
       } else if (panel === "neighbors") {
@@ -660,6 +661,8 @@ function AppInner() {
     cronSelectionStore.close(); workspaceAppsSelectionStore.close();
     setMainView("workspace"); closeSidebarOnMobile();
   }, [closeSidebarOnMobile, closeWorkspaceMap]);
+  const [guideChatMount, setGuideChatMount] = useState<TransientChatMount | null>(null);
+  const generalChat = generalAgentTab(state);
   useEffect(() => {
     if (mainView !== "workspace") setWorkspaceMapWorkspaceId(null);
     if (mainView !== "workspace" || cronSelection) setAutomationWorkspaceId(null);
@@ -960,6 +963,14 @@ function AppInner() {
                 config={config}
                 onUpdateConfig={updateConfig}
                 onClose={closeSettingsView}
+                generalChat={generalChat ? {
+                  tabId: generalChat.tabId,
+                  mount: setGuideChatMount,
+                  open: () => {
+                    setActiveTab(generalChat.workspaceId, generalChat.tabId);
+                    handleNavigateToTab();
+                  },
+                } : undefined}
                 initialSection={settingsVisit?.section}
                 guideRequest={settingsVisit?.guide}
                 onOpenAppearance={enterLab}
@@ -1119,6 +1130,8 @@ function AppInner() {
               focusedTabId={state.focused_tab_id}
               prewarmTabIds={prewarmTabIds}
               workspaceViewActive={mainView === "workspace" && !pluginViewId}
+              portalTabId={generalChat?.tabId}
+              chatPortal={mainView === "settings" ? guideChatMount : null}
               workspaceCanvasVisible={workspaceCanvasVisible}
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
               onFocusTab={setFocusedTab}

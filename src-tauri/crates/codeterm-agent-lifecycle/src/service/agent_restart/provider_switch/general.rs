@@ -10,6 +10,7 @@ pub trait GeneralProviderSwitchExt {
         &self,
         tab: &Tab,
         provider: &str,
+        launch_profile: Option<&str>,
         launch: &RestorableLaunchParameters,
         session: &str,
     ) -> Result<(), String>;
@@ -17,6 +18,7 @@ pub trait GeneralProviderSwitchExt {
         &self,
         tab: &Tab,
         provider: &str,
+        launch_profile: Option<&str>,
         launch: &RestorableLaunchParameters,
         save: impl FnOnce(
             &parking_lot::Mutex<crate::config::schema::AppConfig>,
@@ -52,17 +54,23 @@ impl GeneralProviderSwitchExt for ServiceContext {
         &self,
         tab: &Tab,
         provider: &str,
+        launch_profile: Option<&str>,
         launch: &RestorableLaunchParameters,
         session: &str,
     ) -> Result<(), String> {
         self.persist_general_provider_switch_with(
             tab,
             provider,
+            launch_profile,
             launch,
             crate::config::save_config_and_apply,
         )?;
         if crate::service::general_agent::session_contract::owns_main(&self.mux.read(), tab) {
-            crate::service::general_agent::persist_switched_session(provider, session);
+            crate::service::general_agent::persist_switched_session(
+                provider,
+                launch_profile,
+                session,
+            );
         }
         Ok(())
     }
@@ -71,6 +79,7 @@ impl GeneralProviderSwitchExt for ServiceContext {
         &self,
         tab: &Tab,
         provider: &str,
+        launch_profile: Option<&str>,
         launch: &RestorableLaunchParameters,
         save: impl FnOnce(
             &parking_lot::Mutex<crate::config::schema::AppConfig>,
@@ -84,6 +93,10 @@ impl GeneralProviderSwitchExt for ServiceContext {
         let current = config.lock();
         let mut next = current.clone();
         next.general_agent.agent_provider = provider.into();
+        next.general_agent.launch_profile = launch_profile
+            .map(str::trim)
+            .filter(|profile| !profile.is_empty())
+            .map(str::to_owned);
         next.general_agent.model = launch.model.clone();
         next.general_agent.reasoning_effort = launch.resolved_reasoning_effort.clone();
         drop(current);

@@ -45,8 +45,17 @@ export function applyDelay(left: Float64Array, right: Float64Array, sampleRate: 
 }
 /** Carries the envelope between blocks without changing the sample math. */
 export function applyDuckBlock(target: Float64Array, source: Float64Array, sampleRate: number, depth: number, releaseMs: number, env = 0): number {
+  // One-pole follower with a 2 ms attack, mirroring applyMasterPump. Following the raw
+  // source sample step-for-step passed kick transients straight into the gain, so ducked
+  // lanes clicked on every beat whenever the target signal was at high amplitude.
+  const attack=Math.exp(-1/(2*.001*sampleRate));
   const release=Math.exp(-1/Math.max(1,releaseMs*sampleRate/1000)), amount=clamp(depth,0,1);
-  for(let i=0;i<target.length;i++){ const s=Math.abs(source[i]||0); env=s>env?s:env*release; target[i]*=1-amount*clamp(env,0,1); }
+  for(let i=0;i<target.length;i++){
+    const s=Math.abs(source[i]||0);
+    const coeff=s>env?attack:release;
+    env=coeff*env+(1-coeff)*s;
+    target[i]*=1-amount*clamp(env,0,1);
+  }
   return env;
 }
 export function applyDuck(target: Float64Array, source: Float64Array, sampleRate: number, depth: number, releaseMs: number): Float64Array {

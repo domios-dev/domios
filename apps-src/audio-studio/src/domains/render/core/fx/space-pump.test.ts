@@ -25,10 +25,16 @@ describe('space and pump DSP', () => {
     const firstEcho=out.right.findIndex((sample)=>sample!==0);
     expect(out.right[12000]).toBeGreaterThan(0); expect(Math.abs(firstEcho-12000)).toBeLessThanOrEqual(1);
   });
-  it('ducks at the source envelope, narrows stereo and keeps processing deterministic', () => {
-    const target = new Float64Array(512).fill(1), source = new Float64Array(512); source.fill(1, 0, 64);
+  it('ducks with a smoothed attack and release, narrows stereo and keeps processing deterministic', () => {
+    const target = new Float64Array(9600).fill(1), source = new Float64Array(9600); source.fill(1, 0, 4800);
     const ducked = applyDuck(target, source, 48000, 0.7, 100);
-    expect(ducked[8]).toBeCloseTo(0.3,5);
+    // 2 ms one-pole attack at 48 kHz: the first sample is barely ducked (a raw transient
+    // step never reaches the gain), the envelope settles near full duck, then releases.
+    const a = Math.exp(-1 / 96);
+    expect(ducked[0]).toBeCloseTo(1 - 0.7 * (1 - a), 5);
+    expect(ducked[8]).toBeCloseTo(1 - 0.7 * (1 - a ** 9), 5);
+    expect(ducked[480]).toBeCloseTo(1 - 0.7 * (1 - a ** 481), 5);
+    expect(ducked[9599]).toBeGreaterThan(ducked[480]);
     const l = new Float64Array([1,1]), r = new Float64Array([-1,1]);
     const mono = applyWidth(l,r,0); expect(mono.left[0]).toBe(mono.right[0]);
     const lowL=new Float64Array(4800), lowR=new Float64Array(4800);

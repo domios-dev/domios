@@ -36,7 +36,7 @@ it("the detail owns its header and returns to Inspect without leaving Memory", a
     await act(async () => root.render(<MemoryPanel api={api} onClose={onClose} onOpenAgentsSettings={() => {}} initialState={{ activeTab: "inspect", inspectView: "list", selectedId: null, feedVisible: false, workerPanelVisible: false }} />));
     expect(host.querySelector('[role="tablist"][aria-label="Memory sections"]')).not.toBeNull();
     await act(async () => host.querySelector<HTMLElement>('[data-testid="memory-list-item"] > div')!.click());
-    expect(host.querySelector('[role="tablist"][aria-label="Memory sections"]')).toBeNull();
+    expect(host.querySelector('[role="tablist"][aria-label="Memory sections"]')?.closest('[inert]')).not.toBeNull();
     expect(host.querySelector('[data-testid="memory-inspect-view-toggle"]')).toBeNull();
     expect(host.querySelector('[data-testid="memory-list-search"]')).toBeNull();
     const back = host.querySelector<HTMLButtonElement>('button[aria-label="Back to Memory Inspect"]');

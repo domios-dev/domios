@@ -17,7 +17,8 @@ function pattern(template: string, model: string, effort = "", displayName?: str
 }
 
 const modelScreen = fixture("model-picker.txt");
-const modelPicker = commands.model.picker;
+const modelPicker = JSON.parse(fixture("picker-declaration.json"));
+assert.equal(commands.model.picker, undefined);
 for (const file of [
   "live-2.1.318-picker.txt",
   "live-2.1.327-picker.txt",
@@ -57,7 +58,8 @@ assert.equal(
   pattern(modelPicker.screenRegex, "sonnet").test(currentPicker.split("  s to use this session only")[0]),
   false,
 );
-assert.equal(commands.model.command, "/model");
+assert.equal(commands.model.command.replace("{model}", "sonnet"), "/model sonnet");
+assert.equal(commands.model.command.replace("{model}", "opus[1m]"), "/model opus[1m]");
 assert.equal(modelPicker.responseKey, "s");
 assert.ok(pattern(modelPicker.screenRegex, "opus").test(modelScreen));
 assert.equal(pattern(modelPicker.selectedRegex, "opus").exec(modelScreen)?.groups?.position, "4");
@@ -132,7 +134,7 @@ for (const output of [
 }
 assert.equal(pattern(commands.effort.confirmation, "opus", "high")
   .test(fixture("effort-direct-confirmation.txt").split("\n").find(line => line.startsWith("Set effort level to medium"))!), false);
-console.log("Live declarations preserve session-only model selection and direct target effort.");
+console.log("Live declarations carry the selected model and target effort.");
 
 const busyPicker = fixture("model-picker-with-composer.txt");
 assert.ok(pattern(modelPicker.screenRegex, "sonnet").test(busyPicker));

@@ -105,6 +105,8 @@ impl ServiceContext {
                     return Err("chat backend adapter changed during close".into());
                 }
                 sessions.remove(&key);
+                drop(sessions);
+                super::inbound::settlement::expire_queued(self, tab_id, Some(&bound.binding_nonce), "chat_backend_recipient_changed_before_write")?;
             }
             {
                 let mut starts = guards.turn_starts.lock();

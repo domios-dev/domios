@@ -40,11 +40,6 @@ impl super::super::ServiceContext {
     }
 
     pub(crate) fn restore_durable_user_statuses(&self, tab_id: &str) -> Result<(), String> {
-        if self.tab_chat_backing(tab_id).is_some()
-            && !super::super::agent_runtime::requested_for_tab(self, tab_id)
-        {
-            return Ok(());
-        }
         self.bind_user_send_owner();
         let store = &self.pending_delivery_payloads.user_sends;
         for receipt in store.receipts(tab_id)? {

@@ -42,7 +42,9 @@ pub use spawn::{
 };
 pub use types::RemoteTaskBinding;
 pub use types::TaskLaunchAuthority;
-pub use types::{BatchOp, SpawnAgentParams, SpawnIdentityProvenance, SpawnResult};
+pub use types::{
+    BatchOp, ChatBackendPromptLayers, SpawnAgentParams, SpawnIdentityProvenance, SpawnResult,
+};
 
 #[cfg(test)]
 mod tests;

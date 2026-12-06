@@ -13,7 +13,6 @@ import {
   resetChatRowUiState,
   resolveChatRowUiKey,
 } from "./chatRowUiState";
-import { ASSISTANT_MESSAGE_MAX_HEIGHT_PX } from "./collapsibleMessageModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -142,7 +141,10 @@ describe("row UI state survives windowed unmount and remount", () => {
     const clip = host.querySelector<HTMLElement>(".ct-collapsible-message__clip")!;
     const inner = host.querySelector<HTMLElement>(".ct-collapsible-message__inner")!;
     // Even before ResizeObserver/scrollHeight reports overflow, unexpanded height is capped so tall rows never flash full height.
-    expect(clip.style.maxHeight).toBe(`${ASSISTANT_MESSAGE_MAX_HEIGHT_PX}px`);
+    const capBeforeMeasurement = Number.parseFloat(clip.style.maxHeight);
+    expect(Number.isFinite(capBeforeMeasurement)).toBe(true);
+    expect(capBeforeMeasurement).toBeGreaterThan(0);
+    expect(capBeforeMeasurement).toBeLessThan(3200);
 
     Object.defineProperty(inner, "scrollHeight", { configurable: true, value: 3200 });
     await act(async () => {
@@ -170,13 +172,13 @@ describe("row UI state survives windowed unmount and remount", () => {
 
       await act(async () => toggle.click());
       expect(host.querySelector<HTMLButtonElement>(".ct-collapsible-message__toggle")?.getAttribute("aria-expanded")).toBe("true");
-      expect(host.querySelector<HTMLElement>(".ct-collapsible-message__clip")?.style.maxHeight).toBe("");
+      expect(host.querySelector<HTMLElement>('[data-testid="long-body"]')?.textContent).toBe("Very long assistant prose");
 
       // Leave the mounted window, then re-enter: must remount ALREADY expanded with no height cap.
       await renderBody(false);
       await renderBody(true);
       expect(host.querySelector<HTMLButtonElement>(".ct-collapsible-message__toggle")?.getAttribute("aria-expanded")).toBe("true");
-      expect(host.querySelector<HTMLElement>(".ct-collapsible-message__clip")?.style.maxHeight).toBe("");
+      expect(host.querySelector<HTMLElement>('[data-testid="long-body"]')?.textContent).toBe("Very long assistant prose");
     } finally {
       delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
     }

@@ -64,6 +64,7 @@ fn desk() -> Desk {
     let tab = mux.get_tab_mut(&worker).unwrap();
     tab.agent_type = Some(provider.clone());
     tab.agent_session_id = Some(session.clone());
+    tab.restorable_launch.captured = true;
     tab.parent_tab_id = Some(parent.clone());
     tab.team_id = Some("team-a".into());
     let fixture = ServiceFixture::new(mux);
@@ -219,6 +220,10 @@ fn mesh_and_remote_callers_never_read_a_closed_tab() {
         provider: "provider".into(),
         session_id: "session".into(),
         cwd: String::new(),
+        provenance_captured: true,
+        account_id: None,
+        account_namespace: None,
+        launch_profile: None,
         chat_backend: false,
         parent_tab_id: Some("parent".into()),
         team_id: Some("team".into()),

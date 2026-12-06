@@ -18,7 +18,9 @@ import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { AppIcon } from "./appIcons";
 import { buildRunningAppMenuItems, stopSidebarMenuEvent } from "./sidebarAppMenu";
-import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
+import { useWorkspaceAppWindowMode, useWorkspaceAppWindowState } from "./workspaceAppWindowStore";
+import { appSurface, surfaceKey, type SurfaceWindowState } from "./surfaceWindowModel";
+import { splitKeys } from "./splitTreeModel";
 import "./appWindowMotion.css";
 import "./workspaceApps.css";
 
@@ -50,6 +52,9 @@ export function WorkspaceAppAttachmentRow({
   const rowRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const windowMode = useWorkspaceAppWindowMode(app.app_id);
+  // A chip lights for its app wherever the app is on screen: the main view, a split or docked pane, or a window.
+  const windows = useWorkspaceAppWindowState();
+  const onScreen = isActive || appOnScreen(windows, app.app_id);
   const pending = useWorkspaceAppsPending();
   const stopping = pending.stoppingAppIds.has(app.app_id);
   const rowState = stopping ? "stopping" : "running";
@@ -92,9 +97,9 @@ export function WorkspaceAppAttachmentRow({
       style={{ paddingLeft: insetPx }}
       className={`sidebar-tab sidebar-tab--attachment workspace-app-attachment-row group flex items-center justify-between cursor-pointer transition-colors relative ${
         touchMode ? "sidebar-tab-touch is-touch min-h-9 pr-2 py-1" : "min-h-7 pr-4 py-0.5"
-      } ${isActive ? "is-active text-[var(--ct-fg)]" : "sidebar-tab-dimmed"}${menuOpen ? " is-menu-open" : ""}`}
+      } ${onScreen ? "is-active text-[var(--ct-fg)]" : "sidebar-tab-dimmed"}${menuOpen ? " is-menu-open" : ""}`}
     >
-      {isActive && <ActiveTabPill />}
+      {onScreen && <ActiveTabPill />}
       <button
         type="button"
         aria-current={isActive ? "page" : undefined}
@@ -226,4 +231,14 @@ export function WorkspaceAppAttachmentRow({
       {row}
     </SortableRow>
   );
+}
+
+/** Whether an app shows outside the main view: in a split pane, a visible docked pane, a floating or own window. */
+export function appOnScreen(state: SurfaceWindowState, appId: string): boolean {
+  const key = surfaceKey(appSurface(appId));
+  const entry = state.entries[key];
+  if (entry?.mode === "floating" || entry?.mode === "detached") return true;
+  if (splitKeys(state.zones.split).includes(key)) return true;
+  return Object.entries(state.zones).some(([zone, value]) => zone !== "split" && "order" in value
+    && value.order.includes(key) && !value.hidden.includes(key));
 }

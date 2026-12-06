@@ -43,13 +43,21 @@ async function mount(node: React.ReactElement) {
 test("a remounted transcript renders the same markdown from the render cache", async () => {
   setupDom();
   const text = "# Title\n\nSome **bold** text with `code` and a [link](https://example.com).\n\n- one\n- two";
+  const semanticContent = (host: HTMLElement) => ({
+    text: host.textContent,
+    headings: [...host.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((node) => node.textContent),
+    emphasis: [...host.querySelectorAll("strong, em")].map((node) => node.textContent),
+    code: [...host.querySelectorAll("code")].map((node) => node.textContent),
+    links: [...host.querySelectorAll("a")].map((node) => [node.textContent, node.getAttribute("href")]),
+    listItems: [...host.querySelectorAll("li")].map((node) => node.textContent),
+  });
   const first = await mount(<RichMarkdown text={text} />);
-  const html = first.host.innerHTML;
-  assert.match(html, /<strong>bold<\/strong>/);
+  const firstContent = semanticContent(first.host);
+  assert.deepEqual(firstContent.emphasis, ["bold"]);
   await first.unmount();
 
   const second = await mount(<RichMarkdown text={text} />);
-  assert.equal(second.host.innerHTML, html);
+  assert.deepEqual(semanticContent(second.host), firstContent);
   await second.unmount();
 });
 

@@ -60,6 +60,7 @@ pub(super) fn into_params(
         reasoning_effort: body.reasoning_effort,
         system_prompt: body.system_prompt,
         regenerable_runtime_prompt: false,
+        chatbackend_prompt_layers: None,
         preset: body.preset,
         execution_mode: body.execution_mode,
         launch_profile: body.launch_profile,

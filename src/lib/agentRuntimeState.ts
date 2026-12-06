@@ -1,7 +1,53 @@
 import { describeError, isPendingRuntimeDeadline } from "./describeError";
+
+export type RuntimeStoreRootRole = "data" | "config";
+
+export interface RuntimeStoreRootMismatch {
+  variable: string;
+  role: RuntimeStoreRootRole;
+  expected: string;
+  actual: string;
+  reason: string;
+}
+
+export type RuntimeRestoreState =
+  | {
+      kind: "recovering";
+      attempt: number;
+      limit: number;
+      trigger?: string;
+    }
+  | {
+      kind: "store_mismatch";
+      /** All mismatched roots (data and/or config); always non-empty. */
+      mismatches: RuntimeStoreRootMismatch[];
+      /** Primary mismatch summary (same as mismatches[0]) for compact display. */
+      variable: string;
+      expected: string;
+      actual: string;
+      reason: string;
+      /** Set when a model/provider is missing because the config root changed. */
+      missingModel?: string;
+    }
+  | {
+      kind: "gone";
+      /** Proven unrecoverable: session confirmed absent from recorded store or load refused. */
+      reason: string;
+    }
+  | {
+      kind: "budget_exhausted";
+      attempts: number;
+      limit: number;
+      reason: string;
+    };
+
 export interface AgentRuntimeState {
   /** Set while Domios restarts this dead runtime by itself. */
   autoRestart?: { attempt: number; limit: number };
+  /** Single authoritative restore state per tab; cleared when state === "loaded". */
+  restoreState?: RuntimeRestoreState | null;
+  /** Mirrors restoreState.mismatches[0] when restoreState.kind === "store_mismatch". */
+  storeMismatch?: RuntimeStoreRootMismatch | null;
   agentName?: string;
   iconSvg?: string;
   binaryVersion?: string;
@@ -44,7 +90,7 @@ export interface AgentRuntimeState {
   history?: RuntimeHistoryState;
   historyPages?: number;
   historyError?: string;
-  sessionCapabilities?: { fork?: boolean; list?: boolean; close?: boolean };
+  sessionCapabilities?: { compact?: boolean; compactCommand?: string; fork?: boolean; list?: boolean; close?: boolean };
   pendingPromptDetail?: {
     requestId?: string;
     fileDiffs?: readonly import("@codeterm/chat-core").FileDiff[];
@@ -61,8 +107,38 @@ export function withoutLiveBackgroundProcesses<T extends { agent_runtime_state?:
 
 export type RuntimeHistoryState = "loading" | "complete" | "failed";
 
+/** Single typed restore state for a runtime; falls back to legacy autoRestart / storeMismatch fields. */
+export function effectiveRestoreState(state: AgentRuntimeState | null | undefined): RuntimeRestoreState | null {
+  if (!state || state.state === "loaded") return null;
+  if (state.restoreState) return state.restoreState;
+  if (state.autoRestart) {
+    return { kind: "recovering", attempt: state.autoRestart.attempt, limit: state.autoRestart.limit };
+  }
+  if (state.storeMismatch) {
+    return { kind: "store_mismatch", mismatches: [state.storeMismatch], ...state.storeMismatch };
+  }
+  return null;
+}
+
+export function formatStoreMismatchDetails(restore: Extract<RuntimeRestoreState, { kind: "store_mismatch" }>): string {
+  const roots = restore.mismatches.length > 0 ? restore.mismatches : [{
+    variable: restore.variable,
+    role: "data" as const,
+    expected: restore.expected,
+    actual: restore.actual,
+    reason: restore.reason,
+  }];
+  const lines = roots.map(
+    (entry) => `${entry.variable} (${entry.role}): expected ${entry.expected}, actual ${entry.actual}${entry.reason ? ` — ${entry.reason}` : ""}`,
+  );
+  if (restore.missingModel) lines.unshift(`Missing model: ${restore.missingModel}`);
+  return lines.join("\n");
+}
+
 /** The harness can no longer load this tab's conversation, so only a new one can continue; one notice owns it. */
 export function runtimeSessionUnavailable(state: AgentRuntimeState | null | undefined): boolean {
+  const restore = effectiveRestoreState(state);
+  if (restore) return restore.kind === "gone";
   return state?.state === "degraded" && (state.failureCode === "session_load_refused" || state.failureCode === "thread_not_found");
 }
 
@@ -114,6 +190,8 @@ export function runtimeStateFromSnapshot(
   if (next.state === "loaded" || next.state === "loginPending") {
     const loaded = { ...next };
     delete loaded.reason;
+    delete loaded.restoreState;
+    delete loaded.storeMismatch;
     return loaded;
   }
   if (next.state === "loading") return { ...next, reason: next.reason ?? current?.reason };
@@ -142,7 +220,7 @@ export function runtimeRetryFailed(current: AgentRuntimeState | null, reason: st
 }
 
 export function runtimeStatusPresentation(state: AgentRuntimeState | null, startupOwned = false) {
-  if (runtimeSessionUnavailable(state)) return null;
+  if (effectiveRestoreState(state) !== null || runtimeSessionUnavailable(state)) return null;
   if (state?.state === "loginPending") return { severity: "action_needed" as const,
     label: "Sign-in required", reason: "Sign in to continue.", details: null, canRetry: true };
   if (runtimeResponseDeadlinePending(state)) {

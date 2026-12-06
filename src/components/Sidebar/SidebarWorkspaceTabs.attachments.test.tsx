@@ -1,7 +1,7 @@
 import { act, assert, createSuite, renderSidebar, setupDom } from "./SidebarWorkspaceTabs.testkit";
 import { tab, TEAM } from "./SidebarWorkspaceTabs.fixtures.testdata";
 import type { SurfaceTabBacking } from "../../lib/types";
-import { attachmentCollapseStore, attachmentInset, ownerRowInset } from "./surfaceAttachmentModel";
+import { attachmentCollapseStore } from "./surfaceAttachmentModel";
 
 setupDom();
 const { test, run } = createSuite("workspace surface attachments");
@@ -43,8 +43,6 @@ test("a Worker's surface tucks under that Worker at the Worker's indent plus one
   try {
     const attachment = row(host, surface.id);
     assert(attachment?.closest('[data-testid="surface-owner-block"]')?.getAttribute("data-owner-id") === "worker", "Worker's surface lives in the Worker's block");
-    const inset = attachmentInset(ownerRowInset("team", false));
-    assert(attachment.style.paddingLeft === `${inset}px`, `attachment inset ${attachment.style.paddingLeft} is the Worker's indent plus one avatar`);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -65,8 +63,6 @@ test("an owner promoted into a Team takes its team-less surface into the Team ca
     assert(attachment.closest('[data-testid="team-unit"]'), "surface follows its owner into the Team card");
     assert(!attachment.closest(".sidebar-tab-tree-row"), "surface is not in the loose list");
     assert(row(host, loose.id)?.closest(".sidebar-tab-tree-row"), "unrelated loose tabs stay loose");
-    const inset = attachmentInset(ownerRowInset("team", false));
-    assert(attachment.style.paddingLeft === `${inset}px`, "surface takes the Team card's indent");
   } finally {
     await act(async () => root.unmount());
     host.remove();

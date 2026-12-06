@@ -576,10 +576,17 @@ impl ServiceContext {
         requested: Option<String>,
     ) -> Result<(String, Option<String>), String> {
         let mux = self.mux.read();
+        let explicit_workspace = requested.is_some();
         let id = requested
             .or_else(|| mux.get_active_workspace().map(|w| w.id.clone()))
             .or_else(|| mux.list_workspaces().first().map(|w| w.id.clone()))
             .ok_or("No workspace found")?;
+        super::general_agent::refuse_agent_spawn_in_protected_general_workspace(
+            &mux,
+            &id,
+            super::general_agent::GeneralWorkspaceAgentAdmission::Forbidden,
+            explicit_workspace,
+        )?;
         let cwd = mux.get_workspace(&id).and_then(|ws| ws.cwd.clone());
         Ok((id, cwd))
     }

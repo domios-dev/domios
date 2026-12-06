@@ -25,10 +25,12 @@ describe("capabilities HTTP transport", () => {
     await transport.provider_cli_status({ providerId: "fixture" });
     await transport.provider_cli_status({ providerId: "fixture", refresh: false });
     await transport.provider_cli_status({ providerId: "fixture", refresh: true });
+    await transport.provider_cli_status({ providerId: "fixture", updates: true });
     expect(calls).toEqual([
       ["GET", "/api/agents/providers/fixture/cli", undefined],
       ["GET", "/api/agents/providers/fixture/cli", undefined],
       ["GET", "/api/agents/providers/fixture/cli?refresh=true", undefined],
+      ["GET", "/api/agents/providers/fixture/cli?updates=true", undefined],
     ]);
   });
 

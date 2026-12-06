@@ -1,6 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 
+use super::geometry::{default_item_size, effective_height};
 use super::regions::{
     auto_place_item_in_region, auto_place_region, generate_region_id, validate_region_bounds,
     DEFAULT_REGION_H, DEFAULT_REGION_W,
@@ -111,6 +112,8 @@ pub enum CanvasBoardOp {
         meta: Option<Option<String>>,
         #[serde(default, deserialize_with = "deserialize_double_option")]
         region: Option<Option<String>>,
+        #[serde(default, deserialize_with = "deserialize_double_option")]
+        baseline: Option<Option<f64>>,
     },
     MoveItem {
         id: String,
@@ -124,6 +127,8 @@ pub enum CanvasBoardOp {
         h: Option<Option<f64>>,
         #[serde(default, deserialize_with = "deserialize_double_option")]
         region: Option<Option<String>>,
+        #[serde(default, deserialize_with = "deserialize_double_option")]
+        baseline: Option<Option<f64>>,
     },
     RemoveItem {
         id: String,
@@ -187,7 +192,7 @@ fn item_denied(
     }
 }
 
-fn check_region_write_authority(
+pub(super) fn check_region_write_authority(
     caller: &CanvasCaller,
     region: &CanvasRegion,
 ) -> Result<(), CanvasBoardError> {
@@ -203,7 +208,7 @@ fn check_region_write_authority(
     }
 }
 
-fn check_item_write_authority(
+pub(super) fn check_item_write_authority(
     doc: &CanvasBoardDocument,
     caller: &CanvasCaller,
     item: &Value,
@@ -269,6 +274,7 @@ fn ensure_agent_region<'a>(
         w: DEFAULT_REGION_W,
         h: DEFAULT_REGION_H,
         color: None,
+        layout: None,
     });
     Ok(doc.regions.last().expect("pushed region"))
 }
@@ -292,13 +298,21 @@ fn find_region<'a>(
     })
 }
 
+pub(super) fn item_id_at(item: &Value, index: usize) -> String {
+    item.get("id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("item-{}", index + 1))
+}
+
 fn next_item_id(items: &[Value], prefix: &str) -> String {
     let mut n = 1usize;
     loop {
         let candidate = format!("{prefix}-{n}");
         if !items
             .iter()
-            .any(|item| item.get("id").and_then(Value::as_str) == Some(candidate.as_str()))
+            .enumerate()
+            .any(|(index, item)| item_id_at(item, index) == candidate)
         {
             return candidate;
         }
@@ -306,19 +320,45 @@ fn next_item_id(items: &[Value], prefix: &str) -> String {
     }
 }
 
-fn default_item_size(kind: &str) -> (f64, f64) {
-    match kind {
-        "image" => (480.0, 320.0),
-        "html" => (480.0, 360.0),
-        "page" => (640.0, 480.0),
-        "document" => (480.0, 400.0),
-        "note" => (320.0, 180.0),
-        "audio" => (420.0, 110.0),
-        "video" => (520.0, 340.0),
-        "model3d" => (480.0, 360.0),
-        "compare" => (520.0, 360.0),
-        _ => (320.0, 200.0),
+fn set_baseline(obj: &mut Map<String, Value>, baseline: &Option<Option<f64>>) {
+    match baseline {
+        Some(Some(value)) => {
+            obj.insert("baseline".into(), json!(value));
+        }
+        Some(None) => {
+            obj.remove("baseline");
+        }
+        None => {}
     }
+}
+
+fn validate_baselines(doc: &CanvasBoardDocument) -> Result<(), CanvasBoardError> {
+    for item in &doc.items {
+        let Some(value) = item.get("baseline") else {
+            continue;
+        };
+        let valid_kind = matches!(
+            item.get("kind").and_then(Value::as_str),
+            Some("note" | "html")
+        );
+        let valid = value
+            .as_f64()
+            .map(|baseline| (baseline, effective_height(item)))
+            .is_some_and(|(baseline, height)| {
+                baseline.is_finite()
+                    && height.is_finite()
+                    && baseline >= 0.0
+                    && baseline <= height
+                    && (baseline * 1024.0).fract() == 0.0
+            });
+        if !valid_kind || !valid {
+            return Err(CanvasBoardError::BadRequest(
+                "Baseline must be a 1/1024 px-exact note or html offset within the item height"
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn apply_single_op(
@@ -360,7 +400,8 @@ fn apply_single_op(
             if doc
                 .items
                 .iter()
-                .any(|existing| existing.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .any(|(index, existing)| item_id_at(existing, index) == id)
             {
                 return Err(CanvasBoardError::BadRequest(format!(
                     "Item id '{id}' already exists on this board"
@@ -422,11 +463,13 @@ fn apply_single_op(
             label,
             meta,
             region,
+            baseline,
         } => {
             let idx = doc
                 .items
                 .iter()
-                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .position(|(index, item)| item_id_at(item, index) == *id)
                 .ok_or_else(|| CanvasBoardError::NotFound(format!("Item '{id}' not found")))?;
             check_item_write_authority(doc, caller, &doc.items[idx], id)?;
             if let Some(Some(new_region_id)) = region {
@@ -501,6 +544,7 @@ fn apply_single_op(
                     }
                 }
             }
+            set_baseline(obj, baseline);
             if let Some(opt_region) = region {
                 match opt_region {
                     Some(rid) => {
@@ -520,11 +564,13 @@ fn apply_single_op(
             w,
             h,
             region,
+            baseline,
         } => {
             let idx = doc
                 .items
                 .iter()
-                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .position(|(index, item)| item_id_at(item, index) == *id)
                 .ok_or_else(|| CanvasBoardError::NotFound(format!("Item '{id}' not found")))?;
             check_item_write_authority(doc, caller, &doc.items[idx], id)?;
             if let Some(Some(new_region_id)) = region {
@@ -554,6 +600,7 @@ fn apply_single_op(
                     }
                 }
             }
+            set_baseline(obj, baseline);
             if let Some(opt_region) = region {
                 match opt_region {
                     Some(rid) => {
@@ -570,7 +617,8 @@ fn apply_single_op(
             let idx = doc
                 .items
                 .iter()
-                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .position(|(index, item)| item_id_at(item, index) == *id)
                 .ok_or_else(|| CanvasBoardError::NotFound(format!("Item '{id}' not found")))?;
             check_item_write_authority(doc, caller, &doc.items[idx], id)?;
             doc.items.remove(idx);
@@ -620,6 +668,7 @@ fn apply_single_op(
                 w: region.w,
                 h: region.h,
                 color: region.color.clone(),
+                layout: None,
             });
             Ok(())
         }
@@ -681,9 +730,93 @@ pub fn apply_ops_to_document(
     }
     let mut next = current.clone();
     for op in ops {
+        let owner = matches!(caller, CanvasCaller::Owner);
+        let old_item = if owner {
+            match op {
+                CanvasBoardOp::MoveItem { id, .. } => next
+                    .items
+                    .iter()
+                    .enumerate()
+                    .find(|(index, i)| item_id_at(i, *index) == *id)
+                    .map(|(_, i)| {
+                        (
+                            ["x", "y", "w", "h", "region"].map(|key| i.get(key).cloned()),
+                            i.get("region").and_then(Value::as_str).map(str::to_owned),
+                        )
+                    }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let old_region = if owner {
+            match op {
+                CanvasBoardOp::UpsertRegion { region } => next
+                    .regions
+                    .iter()
+                    .find(|r| r.id == region.id)
+                    .map(|r| (r.x, r.y, r.w, r.h)),
+                _ => None,
+            }
+        } else {
+            None
+        };
         apply_single_op(&mut next, caller, op)?;
+        validate_baselines(&next)?;
+        if owner {
+            match op {
+                CanvasBoardOp::MoveItem { id, .. } => {
+                    let new = next
+                        .items
+                        .iter()
+                        .enumerate()
+                        .find(|(index, i)| item_id_at(i, *index) == *id)
+                        .map(|(_, i)| i);
+                    if let (Some((old_fields, old_region_id)), Some(item)) = (old_item, new) {
+                        let new_fields =
+                            ["x", "y", "w", "h", "region"].map(|key| item.get(key).cloned());
+                        let new_region_id = item
+                            .get("region")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if old_fields != new_fields {
+                            for region in &mut next.regions {
+                                if old_region_id.as_deref() == Some(region.id.as_str())
+                                    || new_region_id.as_deref() == Some(region.id.as_str())
+                                {
+                                    if let Some(layout) = &mut region.layout {
+                                        layout.overridden = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                CanvasBoardOp::UpsertRegion { region } => {
+                    let after = next
+                        .regions
+                        .iter()
+                        .find(|r| r.id == region.id)
+                        .map(|r| (r.x, r.y, r.w, r.h));
+                    if old_region != after {
+                        if let Some(layout) = &mut next.layout {
+                            layout.overridden = true;
+                        }
+                    }
+                }
+                CanvasBoardOp::RemoveRegion { .. } => {
+                    if let Some(layout) = &mut next.layout {
+                        layout.overridden = true;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    next.revision = current.revision.saturating_add(1);
+    next.revision = current
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| CanvasBoardError::BadRequest("Board revision exhausted".into()))?;
     Ok(next)
 }
 
@@ -778,11 +911,20 @@ pub fn claim_region_on_document(
             w,
             h,
             color: req.color,
+            layout: None,
         };
         next.regions.push(created.clone());
         created
     };
 
-    next.revision = current.revision.saturating_add(1);
+    if matches!(caller, CanvasCaller::Owner) && current.regions != next.regions {
+        if let Some(layout) = &mut next.layout {
+            layout.overridden = true;
+        }
+    }
+    next.revision = current
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| CanvasBoardError::BadRequest("Board revision exhausted".into()))?;
     Ok((next, region))
 }

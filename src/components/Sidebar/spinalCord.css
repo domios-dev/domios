@@ -449,7 +449,8 @@
   gap: 0;
   padding: 0 7px;
   border: 0;
-  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  /* At rest just the glyph; the round fill appears on hover, focus or while open. */
+  background: transparent;
   color: color-mix(in srgb, var(--ct-fg) 80%, transparent);
   font-size: 12px;
 }
@@ -458,7 +459,7 @@
   background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
   color: var(--ct-fg);
 }
-.sidebar-footer .ct-spinal-btn[data-connected] {
+.sidebar-footer .ct-spinal-btn[data-connected]:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: color-mix(in srgb, var(--ct-green) 12%, transparent);
 }
 .sidebar-footer .ct-spinal-btn[aria-expanded="true"] { gap: 6px; padding: 0 10px 0 8px; }

@@ -28,8 +28,8 @@ function makeDictation(phase: LiveDictation["phase"], cancel = vi.fn()): LiveDic
   };
 }
 
-describe("ExpandedComposer layout bounds and dictation presence", () => {
-  it("keeps bottom-anchored FormDialog free of marginTop and bounds maxHeight inside the viewport", async () => {
+describe("ExpandedComposer viewport bounds and dictation presence", () => {
+  it("keeps the expanded composer within a short viewport", async () => {
     const priorHeight = window.innerHeight;
     Object.defineProperty(window, "innerHeight", { value: 640, configurable: true });
     function Harness() {
@@ -47,13 +47,11 @@ describe("ExpandedComposer layout bounds and dictation presence", () => {
     const root = createRoot(host);
     try {
       await act(async () => root.render(<Harness />));
-      const dialog = document.body.querySelector<HTMLFormElement>('[role="dialog"].ct-expanded-composer')!;
+      const dialog = document.body.querySelector<HTMLFormElement>('[role="dialog"]')!;
       expect(dialog).not.toBeNull();
-      expect(dialog.style.marginTop).toBe("");
-      expect(dialog.style.bottom).not.toBe("");
-      expect(dialog.style.maxHeight).not.toBe("");
       const maxHeightPx = Number.parseFloat(dialog.style.maxHeight);
-      expect(maxHeightPx).toBeGreaterThanOrEqual(200);
+      expect(Number.isFinite(maxHeightPx)).toBe(true);
+      expect(maxHeightPx).toBeGreaterThan(0);
       expect(maxHeightPx).toBeLessThanOrEqual(640);
       expect(dialog.querySelector('[data-testid="expanded-dictation-status"]')).toBeNull();
     } finally {

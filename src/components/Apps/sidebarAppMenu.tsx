@@ -281,7 +281,8 @@ export function buildRunningAppMenuItems({
   const effectiveScope = scope ?? resolveAppScope(app);
   const isSurface = isSurfaceWorkspaceApp(app);
   const removeLabel = sidebarScopeRemoveLabel(effectiveScope);
-  const canRemove = Boolean(
+  const removeRunningTeamApp = effectiveScope.kind === "team";
+  const canRemove = removeRunningTeamApp || Boolean(
     removeLabel &&
       app.slug &&
       canRemoveAppFromScope({
@@ -296,14 +297,15 @@ export function buildRunningAppMenuItems({
       }),
   );
   const removeItem: DropdownMenuEntry | null =
-    canRemove && removeLabel && app.slug
+    canRemove && removeLabel
       ? {
           label: removeLabel,
           icon: <EyeOff size={12} strokeWidth={1.8} aria-hidden="true" />,
           "data-testid": "app-menu-remove",
           onClick: () => {
             if (onRemove) onRemove();
-            else void removeSidebarAppFromScope(app.slug!, effectiveScope, app.title);
+            else if (removeRunningTeamApp) void stopSidebarWorkspaceApp(app.app_id, app.title, normalizedPeerId);
+            else if (app.slug) void removeSidebarAppFromScope(app.slug, effectiveScope, app.title);
           },
         }
       : null;

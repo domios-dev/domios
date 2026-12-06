@@ -511,7 +511,11 @@ fn manager_launch_config_uses_committed_team_after_placement() {
     );
     let (handle, launch) = fixture.service.stage_chatbackend_spawn(spec, true).unwrap();
     assert_eq!(handle.tab_id, owner);
-    let prompt = launch.config["systemPrompt"].as_str().unwrap();
+    let prompt = format!(
+        "{}\n\n{}",
+        launch.config["hostSystemPrompt"].as_str().unwrap(),
+        launch.config["customPrompt"].as_str().unwrap_or_default()
+    );
     assert!(prompt.contains(&team_id));
     assert!(!prompt.contains("opaque-stale-team"));
     assert!(!prompt.contains("opaque-stale-name"));
@@ -1073,3 +1077,26 @@ fn selected_profile_survives_spawn_routing_and_saved_tab_config() {
         "selected-profile"
     );
 }
+
+#[test]
+fn tick_publishes_incremental_same_message_and_suppresses_duplicate_final() {
+    let mut partial = delta(1, Some("cursor"));
+    partial.done = Some(false);
+    partial.messages[0].kind = "assistant".into();
+    partial.messages[0].content = "first".into();
+    let first = plan_poll_tick(&partial, None, POLL_IDLE_MS, None);
+    assert!(first.emit);
+    let mut final_delta = partial.clone();
+    final_delta.done = Some(true);
+    final_delta.messages[0].content = "first second".into();
+    let final_tick = plan_poll_tick(&final_delta, first.cursor, first.delay_ms, first.signature);
+    assert!(final_tick.emit);
+    let duplicate = plan_poll_tick(
+        &final_delta,
+        final_tick.cursor,
+        final_tick.delay_ms,
+        final_tick.signature,
+    );
+    assert!(!duplicate.emit);
+}
+mod prompt_layers;

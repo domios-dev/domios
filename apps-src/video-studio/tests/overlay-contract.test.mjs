@@ -249,11 +249,18 @@ describe('HTML Overlay Layer Contract, Starters, Ops & Alpha Export', () => {
   });
 
   it('validates all 3 bundled starters (deterministic + zero-network + safe areas) and exports <=320x180 alpha overlay with zero libass', async () => {
-    // Confirm exporter.mjs contains ZERO libass / subtitles= burn-in filters
-    const exporterSource = await fsp.readFile(path.resolve(process.cwd(), 'server', 'exporter.mjs'), 'utf8');
-    expect(exporterSource).not.toMatch(/libass/i);
-    expect(exporterSource).not.toMatch(/subtitles\s*=/i);
-    expect(exporterSource).not.toMatch(/buildSubtitleForceStyle/);
+    const exporterDir = path.resolve(process.cwd(), 'server', 'exporter');
+    const modulePaths = (await fsp.readdir(exporterDir, { recursive: true }))
+      .filter((name) => name.endsWith('.mjs'))
+      .map((name) => path.join(exporterDir, name));
+    expect(modulePaths.length).toBeGreaterThan(0);
+    const exporterPaths = [path.resolve(process.cwd(), 'server', 'exporter.mjs'), ...modulePaths];
+    for (const exporterPath of exporterPaths) {
+      const exporterSource = await fsp.readFile(exporterPath, 'utf8');
+      expect(exporterSource).not.toMatch(/libass/i);
+      expect(exporterSource).not.toMatch(/subtitles\s*=/i);
+      expect(exporterSource).not.toMatch(/buildSubtitleForceStyle/);
+    }
 
     // List bundled starters
     const startersRes = await fetch(`${srv.origin}/api/overlays/starters`);

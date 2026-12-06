@@ -44,6 +44,7 @@ pub struct SpawnError {
 #[derive(Debug)]
 pub enum SpawnFailure {
     Setup(String),
+    ExecutableUnavailable(String),
     #[cfg(windows)]
     JobContainment(String),
     ExitedBeforeDevTools {
@@ -63,12 +64,33 @@ impl SpawnError {
             process_may_be_running: false,
         }
     }
+
+    fn from_spawn_error(binary: &Path, error: std::io::Error) -> Self {
+        let detail = format!("browser spawn failed ({}): {error}", binary.display());
+        let cause = if matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        ) {
+            SpawnFailure::ExecutableUnavailable(detail)
+        } else {
+            SpawnFailure::Setup(detail)
+        };
+        Self {
+            cause,
+            process_may_be_running: false,
+        }
+    }
+
+    pub fn executable_unavailable(&self) -> bool {
+        matches!(&self.cause, SpawnFailure::ExecutableUnavailable(_))
+    }
 }
 
 impl std::fmt::Display for SpawnError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.cause {
             SpawnFailure::Setup(detail) => f.write_str(detail),
+            SpawnFailure::ExecutableUnavailable(detail) => f.write_str(detail),
             #[cfg(windows)]
             SpawnFailure::JobContainment(detail) => write!(
                 f,
@@ -190,12 +212,9 @@ impl BrowserProcess {
         // Watching starts before launch so the port file cannot be published unseen.
         let port = startup::watch_port_file(args, deadline);
         let started = Instant::now();
-        let mut child = command.spawn().map_err(|error| {
-            SpawnError::before_launch(format!(
-                "browser spawn failed ({}): {error}",
-                binary.display()
-            ))
-        })?;
+        let mut child = command
+            .spawn()
+            .map_err(|error| SpawnError::from_spawn_error(binary, error))?;
         #[cfg(windows)]
         let tree = match codeterm_util::windows_job::Job::attach(&child) {
             Ok(tree) => tree,

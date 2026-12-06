@@ -1040,11 +1040,33 @@ export function* scanSessionModel(db: string, sessionId: string): HostIoSteps<st
 
 export function sessionModelIdentity(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
-  const message = value as { role?: string; providerID?: unknown; modelID?: unknown };
-  if (message.role !== "assistant" || typeof message.modelID !== "string") return null;
-  const provider = typeof message.providerID === "string" ? message.providerID.trim() : "";
-  const model = message.modelID.trim();
-  if (!model) return null;
-  if (isModelId(model)) return model;
-  return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  const message = value as {
+    role?: string;
+    type?: string;
+    providerID?: unknown;
+    modelID?: unknown;
+    model?: { providerID?: unknown; id?: unknown; modelID?: unknown };
+  };
+  if (message.role === "assistant" && typeof message.modelID === "string") {
+    const provider = typeof message.providerID === "string" ? message.providerID.trim() : "";
+    const model = message.modelID.trim();
+    if (!model) return null;
+    if (isModelId(model)) return model;
+    return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  }
+  const nested = message.model && typeof message.model === "object" ? message.model : null;
+  const isAssistant = message.role === "assistant" || message.type === "assistant";
+  if (isAssistant && nested) {
+    const rawModel = typeof nested.id === "string"
+      ? nested.id
+      : typeof nested.modelID === "string"
+        ? nested.modelID
+        : "";
+    const model = rawModel.trim();
+    if (!model) return null;
+    if (isModelId(model)) return model;
+    const provider = typeof nested.providerID === "string" ? nested.providerID.trim() : "";
+    return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  }
+  return null;
 }

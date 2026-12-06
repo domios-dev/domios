@@ -144,6 +144,38 @@ pub(super) fn dispatch(
             })
         }
 
+        "tab.sleep" => {
+            use codeterm_service_core::service::TabSleepError;
+            let tab_id = get_string_param(params, "tab_id")?;
+            let outcome = svc.sleep_tab(&tab_id).map_err(|error| {
+                let code = match &error {
+                    TabSleepError::NotFound(_)
+                    | TabSleepError::Protected(_)
+                    | TabSleepError::NotAgent(_) => -32602,
+                    TabSleepError::AlreadyAsleep(_)
+                    | TabSleepError::Busy(_)
+                    | TabSleepError::Conflict(_) => -32000,
+                    TabSleepError::Internal(_) => -32603,
+                };
+                let data_code = match &error {
+                    TabSleepError::NotFound(_) => "not_found",
+                    _ => error.code(),
+                };
+                JsonRpcError {
+                    code,
+                    message: error.to_string(),
+                    data: Some(serde_json::json!({ "code": data_code })),
+                }
+            })?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "tab_id": outcome.tab_id,
+                "slept_at_ms": outcome.slept_at_ms,
+                "session_id": outcome.session_id,
+                "frozen": outcome.frozen,
+            }))
+        }
+
         "tab.agent_pad" => {
             let tab_id = get_string_param(params, "tab_id")?;
             if mux.read().get_tab(&tab_id).is_none() {
@@ -404,6 +436,43 @@ pub(super) fn dispatch(
                 ));
             }
             let writes_pty = svc.as_ref().tab_chat_backing(&resolved_target).is_none();
+            if !writes_pty
+                && enter
+                && local
+                && system_context.is_none()
+                && attachments.is_empty()
+                && codeterm_service_core::service::agent_runtime::compact::matches_command(
+                    svc.as_ref(),
+                    &resolved_target,
+                    &raw_text,
+                )
+            {
+                let result = codeterm_service_core::async_runtime::block_on(
+                    codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
+                        svc.as_ref(),
+                        &resolved_target,
+                        source_tab.as_deref(),
+                    ),
+                );
+                return Ok(match result {
+                    Ok(value) => serde_json::json!({
+                        "ok": true,
+                        "delivery": "sent",
+                        "action": "compact",
+                        "status": value.get("status").cloned().unwrap_or_else(|| serde_json::json!("requested")),
+                    }),
+                    Err(detail) => local_send_response(
+                        Err(
+                            codeterm_service_core::service::delivery_error::DeliveryError::TabBusyRefused {
+                                tab: resolved_target,
+                                detail,
+                            },
+                        ),
+                        false,
+                        None,
+                    ),
+                });
+            }
             let target_has_agent = mux
                 .read()
                 .get_tab(&resolved_target)

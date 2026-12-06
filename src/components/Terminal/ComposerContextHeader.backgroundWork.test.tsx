@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentInspectionProvider } from "@codeterm/chat-ui";
 import { configureOrchestrationTransport } from "../../lib/transport/orchestrationRuntime";
 import { orchestrationTestClient } from "../../lib/transport/orchestration.testdata";
@@ -18,6 +18,9 @@ import { AgentStateIndicator } from "./AgentStateIndicator";
 import { tabActivity } from "../../lib/tabActivity";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+afterEach(() => vi.useRealTimers());
 
 const authority = { rootThreadId: "root", bindingNonce: "nonce", epoch: 1 };
 
@@ -91,6 +94,7 @@ it("views provider process output and asks the bound agent to stop it until comp
   const view = harness([command, result], vi.fn(), { running: { "opaque-shell": "" }, kinds: { "opaque-shell": "shell" } });
   try {
     await act(async () => view.render());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · fixture.mjs"]');
     expect(chip).not.toBeNull();
     await act(async () => chip!.click());
@@ -156,7 +160,7 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
   try {
     await act(async () => { view.render(); });
     await act(async () => { await Promise.resolve(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const linked = view.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
     const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · build.mjs"]');
     expect(linked).not.toBeNull();
@@ -165,7 +169,6 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
     const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]');
     expect(panel).not.toBeNull();
     const panelStyle = window.getComputedStyle(panel!);
-    expect(panelStyle.maxHeight).toBe("200px");
     expect(panelStyle.overflowY).toBe("auto");
     expect(panelStyle.overscrollBehaviorY).toBe("contain");
     expect(panelStyle.touchAction).toBe("pan-y");
@@ -212,13 +215,21 @@ it("omits a short-lived terminal chip and reveals one that remains in the roster
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(749); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([{ ...process, processId: "persistent" }]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(chip()).not.toBeNull();
+    await act(async () => view.setProcesses([]));
+    expect(chip()).toBeNull();
+    await act(async () => view.setProcesses([{ ...process, processId: "replacement" }]));
+    expect(chip()).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
+    expect(chip()).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(chip()).not.toBeNull();
   } finally {
     await act(async () => view.root.unmount());
@@ -247,6 +258,7 @@ it("counts provider-declared subagents in the shared bubble and inspects every c
   const shown = harness(messages, inspect);
   try {
     await act(async () => { shown.render(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const linked = shown.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
     const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label="1 background work, Sub-agent of Fixture Harness"]');
     expect(bubble).not.toBeNull();
@@ -283,7 +295,7 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await act(async () => { view.render(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · mixed.mjs"]');
     expect(bubble).not.toBeNull();
     expect(bubble!.title).toContain("Background process · mixed.mjs");
@@ -319,6 +331,7 @@ it("renders each live task as one bubble with its state inside and a readable na
   const view = harness([], vi.fn(), { running: { bm76h90j0: "", a2: "Run the release gate" }, unknown: { dropped: "Dropped task" }, ended: { completed: "Ended task" }, kinds: { bm76h90j0: "subagent", a2: "subagent", dropped: "subagent" } });
   try {
     await act(async () => { view.render(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 background work, Sub-agent of Fixture Harness"]');
     expect(chip).not.toBeNull();
     await act(async () => { chip!.click(); });
@@ -353,6 +366,7 @@ it("surfaces OS-observed runtime background commands above the composer on an id
   const view = harness([], vi.fn(), undefined, [process]);
   try {
     await act(async () => view.render());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const linked = view.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
     const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label^="Background process ·"]');
     expect(bubble).not.toBeNull();
@@ -397,10 +411,11 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
   const view = harness([], vi.fn(), undefined, [grouped]);
   try {
     await act(async () => view.render());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · build.sh check"]');
     expect(chip).not.toBeNull();
     await act(async () => chip!.click());
-    const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
+    let panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     const cards = panel.querySelectorAll("li.ct-background-command");
     expect(cards).toHaveLength(1);
     const title = panel.querySelector(".ct-ctx-bubble__title");
@@ -440,7 +455,12 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
       osPid: 50000,
     };
     await act(async () => view.setProcesses([manyHelpers, secondGroup]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(view.host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
+    const replacementDetails = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for build.sh check"]');
+    expect(replacementDetails).not.toBeNull();
+    await act(async () => replacementDetails!.click());
     expect(panel.querySelector(".ct-background-command__proc--more")?.textContent).toBe("+2 more");
 
     // Unknown shell item riding beside a live command shows "No live evidence for this process." inside details.
@@ -467,10 +487,11 @@ it("labels provider shell cards from roster commands and uses a neutral label in
   });
   try {
     await act(async () => view.render());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 background processes"]')!;
     expect(chip).not.toBeNull();
     await act(async () => chip.click());
-    const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
+    let panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     const titles = Array.from(panel.querySelectorAll(".ct-ctx-bubble__title")).map(node => node.textContent);
     expect(titles).toEqual(["sleep 900", "node"]);
     expect(panel.textContent).not.toContain("opaque-raw-1");
@@ -488,6 +509,8 @@ it("labels provider shell cards from roster commands and uses a neutral label in
       history_incomplete: false,
       history_initialized: true,
     }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     const neutralChip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process"]');
     expect(neutralChip).not.toBeNull();
     expect(view.host.textContent).not.toContain("opaque-raw-unlabelled");

@@ -36,28 +36,24 @@ function readExpanded(name: GroupName): boolean {
   catch { return false; }
 }
 
-const FOLD_KEY = "codeterm.sidebar.general-inventory-open";
+const SELECTED_TILE_KEY = "codeterm.sidebar.general-selected-tile";
+const LEGACY_TILE_KEYS = [
+  ["apps", "codeterm.sidebar.general-apps-open"],
+  ["jobs", "codeterm.sidebar.general-jobs-open"],
+  ["services", "codeterm.sidebar.general-services-open"],
+  ["utilities", "codeterm.sidebar.general-inventory-open"],
+] as const;
+type InventoryTile = typeof LEGACY_TILE_KEYS[number][0];
 
-function readFoldOpen(): boolean {
-  try { return localStorage.getItem(FOLD_KEY) === "true"; }
-  catch { return false; }
-}
-
-const APPS_KEY = "codeterm.sidebar.general-apps-open";
-
-function readOpen(key: string): boolean {
-  try { return localStorage.getItem(key) === "true"; }
-  catch { return false; }
-}
-
-function writeOpen(key: string, open: boolean) {
-  try { localStorage.setItem(key, String(open)); }
-  catch { /* Storage can be unavailable in a private viewer. */ }
-}
-
-function writeFoldOpen(open: boolean) {
-  try { localStorage.setItem(FOLD_KEY, String(open)); }
-  catch { /* Storage can be unavailable in a private viewer. */ }
+function readSelectedTile(): InventoryTile | null {
+  try {
+    const saved = localStorage.getItem(SELECTED_TILE_KEY);
+    return LEGACY_TILE_KEYS.find(([tile, legacyKey]) =>
+      saved === null ? localStorage.getItem(legacyKey) === "true" : tile === saved,
+    )?.[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function InventoryGroup({ name, count, working = 0, attention, children, touchMode, onShowAll }: { onShowAll?: () => void; name: GroupName; count: number; working?: number; attention?: GroupAttention | null; children: ReactNode; touchMode: boolean }) {
@@ -102,7 +98,7 @@ export interface GeneralInventoryAppsProp {
   allActive?: readonly ActiveAppInstance[];
 }
 
-export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onShowServices, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
+export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onShowServices: _onShowServices, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
   inventory: MeshDataResult;
   jobs: readonly MergedJob[];
   apps?: GeneralInventoryAppsProp;
@@ -111,8 +107,13 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   onJobsChanged?: () => void;
 }) {
   const [drawer, setDrawer] = useState<DrawerState>(null);
-  const [foldOpen, setFoldOpen] = useState(readFoldOpen);
-  const [appsOpen, setAppsOpen] = useState(() => readOpen(APPS_KEY));
+  const [selectedTile, setSelectedTile] = useState(readSelectedTile);
+  const toggleTile = (tile: InventoryTile) => {
+    const next = selectedTile === tile ? null : tile;
+    setSelectedTile(next);
+    try { localStorage.setItem(SELECTED_TILE_KEY, next ?? ""); }
+    catch { /* Storage can be unavailable in a private viewer. */ }
+  };
   const appCount = apps?.active.length ?? 0;
   const foldId = useId();
   const sections = generalInventorySections({ resources: inventory.services, loading: inventory.loading, error: inventory.error }, inventory.thisMachine.name);
@@ -160,9 +161,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
           onRenameTab={(tabId, title) => onRenameTab(shell.workspace.id, tabId, title)} />
       </li>)}
   </>;
-  const groups = <>
-    {appsSection}
-    <InventoryGroup name="Jobs" count={localJobs.length} working={localJobs.filter(isJobRunning).length} touchMode={touchMode} onShowAll={onShowAllJobs}>
+  const jobRows = <>
       {localJobs.map((job) => <li key={`${job.kind}:${mergedJobId(job)}`}>
         {job.kind === "cron" ? <SidebarCronRow job={job.cron} tabs={tabs} onDeleted={onJobsChanged} />
           : <SidebarResourceRow name={job.title} state={jobStateLabel(job.state)} icon={<Clock3 size={11} aria-hidden="true" />}
@@ -171,6 +170,11 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
               items={[{ label: "System job cannot be changed", disabled: true, title: "System job cannot be changed" }]}
               trigger={<RowMenuButton label={`Job actions for ${job.title}`} title="Job actions" />} />} />}
       </li>)}
+  </>;
+  const groups = <>
+    {appsSection}
+    <InventoryGroup name="Jobs" count={localJobs.length} working={localJobs.filter(isJobRunning).length} touchMode={touchMode} onShowAll={onShowAllJobs}>
+      {jobRows}
     </InventoryGroup>
     <InventoryGroup name="Services" count={sections.services.rows.length} working={sections.services.rows.filter(row => row.state === "running").length} touchMode={touchMode}>{resourceRows(sections.services.rows)}</InventoryGroup>
     <InventoryGroup name="Utility shells" count={shells.length} working={shells.filter(shell => tabActivity(shell.tab, rowState?.tabStatuses[shell.tab.id]).active).length}
@@ -178,27 +182,23 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       {shellRows}
     </InventoryGroup>
   </>;
-  // Folded under the General agent, the machine's inventory is a row of small tiles: Jobs and Services open their
-  // full views in the main area; Utilities are terminals, so they open in place as ordinary rows.
-  const tiles = [
-    { key: "jobs", label: "Jobs", icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, onOpen: onShowAllJobs },
-    { key: "services", label: "Services", icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, onOpen: onShowServices },
-  ].filter((tile) => tile.count > 0);
+  const tiles = ([
+    { key: "apps", label: "Apps", icon: <AppWindow size={12} aria-hidden="true" />, count: appCount, testId: "general-tile-apps" },
+    { key: "jobs", label: "Jobs", icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, testId: "general-tile-jobs" },
+    { key: "services", label: "Services", icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, testId: "general-tile-services" },
+    { key: "utilities", label: "Utilities", icon: <SquareTerminal size={12} aria-hidden="true" />, count: shells.length, testId: "general-inventory-fold" },
+  ] as const).filter((tile) => tile.count > 0);
   return <div className="min-w-0">
     {folded ? <div className="sidebar-general-fold min-w-0">
-      {(tiles.length > 0 || shells.length > 0 || appCount > 0) && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
-        {appCount > 0 && <button type="button" data-testid="general-tile-apps" className="sidebar-general-tile" aria-expanded={appsOpen}
-          title={`Apps: ${appCount}`} aria-label={`Apps, ${appCount}`}
-          onClick={() => setAppsOpen((open) => { writeOpen(APPS_KEY, !open); return !open; })}><AppWindow size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{appCount}</span></button>}
-        {tiles.map((tile) => <button key={tile.key} type="button" data-testid={`general-tile-${tile.key}`} className="sidebar-general-tile"
-          disabled={!tile.onOpen} onClick={tile.onOpen} title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
-        {shells.length > 0 && <button type="button" data-testid="general-inventory-fold" className="sidebar-general-tile" aria-expanded={foldOpen} aria-controls={foldId}
-          title={`Utilities: ${shells.length}`} aria-label={`Utilities, ${shells.length}`}
-          onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}><SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{shells.length}</span></button>}
+      {tiles.length > 0 && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
+        {tiles.map((tile) => <button key={tile.key} type="button" data-testid={tile.testId} className="sidebar-general-tile"
+          aria-expanded={selectedTile === tile.key} aria-controls={`${foldId}-${tile.key}`} onClick={() => toggleTile(tile.key)}
+          title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
       </div>}
-      {/* The apps open in place as chips, like the utilities below them. */}
-      <div className="sidebar-general-apps" hidden={!appsOpen}>{appsSection}</div>
-      <ul id={foldId} aria-label="Utility shells" hidden={!foldOpen} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
+      <div id={`${foldId}-apps`} className="sidebar-general-apps" hidden={selectedTile !== "apps"}>{appsSection}</div>
+      <ul id={`${foldId}-jobs`} aria-label="Jobs" hidden={selectedTile !== "jobs"} className="sidebar-team-member-list min-w-0">{jobRows}</ul>
+      <ul id={`${foldId}-services`} aria-label="Services" hidden={selectedTile !== "services"} className="sidebar-team-member-list min-w-0">{resourceRows(sections.services.rows)}</ul>
+      <ul id={`${foldId}-utilities`} aria-label="Utility shells" hidden={selectedTile !== "utilities"} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
     </div> : groups}
     {drawer && createPortal(<div className="[&_[role=dialog]]:max-w-[calc(100vw-2rem)]"><ServiceDrawer state={drawer} services={inventory.services} peers={inventory.peers} thisMachineName={inventory.thisMachine.name} thisMachineIp={inventory.thisMachine.ip} onClose={() => setDrawer(null)} onActionDone={inventory.refresh} /></div>, document.body)}
   </div>;

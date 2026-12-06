@@ -123,6 +123,7 @@ export function ExtensionsView({
 
   const [config, setConfig] = useState<AppConfigShape | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [appsChannelNotice, setAppsChannelNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [addChannelOpen, setAddChannelOpen] = useState(false);
   const [pluginSettings, setPluginSettings] = useState<{ pluginId: string; values: PluginSettings } | null>(null);
@@ -485,7 +486,28 @@ export function ExtensionsView({
       return;
     }
     if (section === "apps") {
-      void appsData.refresh();
+      if (storePeerId) {
+        void appsData.refresh();
+        return;
+      }
+      setBusy("refresh-apps-channel");
+      setAppsChannelNotice(null);
+      void runPluginSnapshotAction({ kind: "refresh-channel", channel: "codeterm-plugins" })
+        .then(() => {
+          setAppsChannelNotice(null);
+        })
+        .catch(() => {
+          const hasCached = (appsData.response.available?.length ?? 0) > 0;
+          setAppsChannelNotice(
+            hasCached
+              ? "Offline — showing cached official apps."
+              : "Offline — official app catalog could not be refreshed.",
+          );
+        })
+        .finally(() => {
+          void appsData.refresh();
+          setBusy(null);
+        });
       return;
     }
     void appsData.refresh();
@@ -507,7 +529,7 @@ export function ExtensionsView({
   const refreshBusy =
     section === "plugins"
       ? busy === "refresh-channel" || snapshotState.refreshing
-      : appsData.loading;
+      : busy === "refresh-apps-channel" || appsData.loading;
 
   return (
     <div
@@ -783,6 +805,7 @@ export function ExtensionsView({
                 importPickerRef={appImportPickerRef}
                 importDropHandlerRef={appImportDropRef}
                 hideInlineImportButton
+                channelRefreshNotice={appsChannelNotice}
               />
             )}
 

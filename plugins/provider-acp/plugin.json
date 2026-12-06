@@ -1,7 +1,7 @@
 {
   "id": "acp",
-  "version": "0.1.13",
-  "minCodeterm": "1.19.2",
+  "version": "0.1.15",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "ACP",
   "description": "Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.",
@@ -23,6 +23,63 @@
         "binary": "acp-agent",
         "args": []
       },
+      "storeEnvironment": [
+        {
+          "variable": "XDG_DATA_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_CONFIG_HOME",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_STATE_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "CLAUDE_CONFIG_DIR",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "CODEX_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "CODEX_SQLITE_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_DB",
+          "role": "data",
+          "kind": "file"
+        },
+        {
+          "variable": "OPENCODE_CONFIG_DIR",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG",
+          "role": "config",
+          "kind": "file"
+        },
+        {
+          "variable": "GEMINI_CLI_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "COPILOT_HOME",
+          "role": "data",
+          "kind": "directory"
+        }
+      ],
       "launchProfiles": {
         "antigravity": {
           "binary": "agy",
@@ -186,6 +243,7 @@
           "session/cancel"
         ],
         "control": [
+          "session/prompt",
           "initialize",
           "authenticate",
           "session/set_mode",

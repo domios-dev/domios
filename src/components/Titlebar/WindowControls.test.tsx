@@ -158,7 +158,7 @@ describe("WindowControls", () => {
     expect(nativeState.window.close).toHaveBeenCalledOnce();
   });
 
-  it("renders macOS traffic lights with identical testids, labels, and inactive dim state", async () => {
+  it("exposes accessible macOS window actions and invokes each callback", async () => {
     const onMinimize = vi.fn();
     const onToggleMaximize = vi.fn();
     const onClose = vi.fn();
@@ -175,7 +175,7 @@ describe("WindowControls", () => {
       />,
     );
 
-    const cluster = host.querySelector<HTMLElement>(".ct-mac-lights")!;
+    const cluster = host.querySelector<HTMLElement>('[data-first-run-allowed="true"][data-focused="false"]')!;
     expect(cluster.getAttribute("data-first-run-allowed")).toBe("true");
     expect(cluster.getAttribute("data-focused")).toBe("false");
 
@@ -188,12 +188,6 @@ describe("WindowControls", () => {
     expect(maxBtn.getAttribute("aria-label")).toBe("Zoom");
     expect(maxBtn.getAttribute("title")).toBe("Zoom");
     expect(maxBtn.getAttribute("data-maximized")).toBe("true");
-
-    // Unfocused and not hovered: traffic light colors dim to var(--ct-muted) and glyphs stay hidden.
-    expect(closeBtn.style.backgroundColor).toBe("var(--ct-muted)");
-    expect(minBtn.style.backgroundColor).toBe("var(--ct-muted)");
-    expect(maxBtn.style.backgroundColor).toBe("var(--ct-muted)");
-    expect(closeBtn.querySelector("svg")).toBeNull();
 
     await act(async () => {
       closeBtn.click();

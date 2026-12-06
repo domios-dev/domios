@@ -27,7 +27,8 @@ pub use orchestrator_onboard::{
     maybe_deliver_orchestrator_promotion_onboarding,
 };
 pub use team::{
-    add_team_member, adopt_agent_for_team, adopt_plan_for_team, resume_team_plan,
+    add_team_member, adopt_agent_for_team, adopt_plan_for_team, inspect_team_role_specialization,
+    inspect_team_specializations, resume_team_plan, revise_team_role_specialization,
     team_member_brief, transfer_team_plan, unarchive_team_plan, validate_active_team_plan_bindings,
     validate_plan_team_binding, AddTeamMemberParams, AddTeamMemberResult, CartographerAttachLocks,
     OrchestratorAttachLocks, TeamCloseResult, TeamExt,

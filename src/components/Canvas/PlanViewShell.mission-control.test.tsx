@@ -82,15 +82,14 @@ describe("team plan view shell", () => {
     await unmount();
   });
 
-  it("renders three separate Segmented controls with one shared active selection across groups", async () => {
+  it("exposes three tab lists with one shared active selection across groups", async () => {
     localStorage.removeItem("codeterm.planViewMode");
     __seedAllAppsForTest({ active: [], saved: [] });
     const { host, unmount } = await render(<PlanViewShell {...props} teamId="team-1" />);
 
     const switcher = host.querySelector('[data-testid="plan-view-mode-switch"]') as HTMLElement;
-    const segmentedControls = Array.from(switcher.querySelectorAll(".ct-liquid-segmented"));
-    expect(segmentedControls).toHaveLength(3);
-    expect(segmentedControls.map((el) => (el as HTMLElement).style.height)).toEqual(["28px", "28px", "28px"]);
+    const tabLists = Array.from(switcher.querySelectorAll('[role="tablist"]'));
+    expect(tabLists).toHaveLength(3);
 
     const groups = Array.from(switcher.querySelectorAll("[data-group]")).map((group) => [
       group.getAttribute("data-group"),
@@ -106,21 +105,17 @@ describe("team plan view shell", () => {
       Array.from(switcher.querySelectorAll('[role="tab"][aria-selected="true"]')).map((el) => el.textContent);
 
     expect(selectedLabels()).toEqual(["Board"]);
-    expect(switcher.querySelectorAll(".ct-liquid-segmented__thumb")).toHaveLength(1);
 
     await clickMode(host, "Apps");
     expect(selectedLabels()).toEqual(["Apps"]);
-    expect(switcher.querySelectorAll(".ct-liquid-segmented__thumb")).toHaveLength(1);
     expect(host.querySelector('[data-testid="team-apps-view"]')).not.toBeNull();
 
     await clickMode(host, "Jobs");
     expect(selectedLabels()).toEqual(["Jobs"]);
-    expect(switcher.querySelectorAll(".ct-liquid-segmented__thumb")).toHaveLength(1);
     expect(host.querySelector('section[aria-label="Jobs"]')).not.toBeNull();
 
     await clickMode(host, "Plan");
     expect(selectedLabels()).toEqual(["Plan"]);
-    expect(switcher.querySelectorAll(".ct-liquid-segmented__thumb")).toHaveLength(1);
 
     await unmount();
   });

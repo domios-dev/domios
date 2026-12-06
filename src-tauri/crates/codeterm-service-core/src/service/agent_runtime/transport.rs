@@ -216,7 +216,7 @@ fn turn_input(text: &str) -> TurnInput {
     }
 }
 
-pub(super) fn runtime_input(
+pub(in crate::service) fn runtime_input(
     classified: &crate::service::messenger::AgentInput,
 ) -> Result<TurnInput, RuntimeFailure> {
     use crate::service::messenger::{AgentInput, InputProvenance};
@@ -286,10 +286,22 @@ pub(crate) async fn submit_loaded(
     send_id: &str,
     mut classified: crate::service::messenger::AgentInput,
 ) -> Result<(), DeliveryError> {
+    super::turn_requests::late::prepare_admission(session);
     let context = session.context.lock().clone();
     let tab = context.tab_id.as_str();
     let input =
         bound_turn_input(&mut classified, &context).map_err(|reason| before_write(tab, reason))?;
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
+        && input.attachments.is_empty()
+        && super::compact::matches_command(svc, tab, &input.text)
+    {
+        return Err(DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail: format!(
+                "{REJECTED_BEFORE_WRITE}: Context compaction must use the runtime compact control action"
+            ),
+        });
+    }
     let _update_input =
         svc.admit_update_input(tab)
             .map_err(|detail| DeliveryError::TabBusyRefused {
@@ -442,8 +454,14 @@ pub(crate) async fn submit_loaded(
             send_id,
             turn_id,
         }) if thread_id == thread && send_id == pending.send_id => {
-            let joined_turn = turn_id.clone().filter(|_| joins_turn);
-            if turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref() {
+            let asynchronous_input =
+                joins_turn && super::turn_requests::completes_with_events(session);
+            let joined_turn = turn_id
+                .clone()
+                .filter(|_| joins_turn && !asynchronous_input);
+            if !asynchronous_input
+                && (turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref())
+            {
                 svc.arm_runtime_turn_start(
                     session,
                     context.clone(),
@@ -452,7 +470,7 @@ pub(crate) async fn submit_loaded(
                     turn_id.clone(),
                 );
             }
-            if let Some(turn) = turn_id {
+            if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
                 if current.epoch == context.epoch
                     && session.completions.lock().permits_receipt(
@@ -593,6 +611,7 @@ pub(crate) struct LaunchContext<'a> {
     pub(crate) cron_owner: Option<&'a crate::agent::run_watcher::runtime_runs::CronRunAuthority>,
     pub(crate) require_signed_in: bool,
     pub(crate) regenerable_runtime_prompt: bool,
+    pub(crate) native_system_prompt: Option<&'a str>,
 }
 
 pub fn is_sign_in_required_launch_error(error: &str) -> bool {
@@ -610,10 +629,20 @@ pub(crate) fn launch_with_context(
         cron_owner,
         require_signed_in,
         regenerable_runtime_prompt,
+        native_system_prompt,
     }: LaunchContext<'_>,
 ) -> Result<(), String> {
     use crate::multiplexer::types::RuntimePromptSource;
 
+    let mut config = config;
+    if let Some(prompt) = native_system_prompt {
+        config["systemPrompt"] = Value::String(prompt.into());
+    }
+    if let Some(config) = config.as_object_mut() {
+        for field in ["hostSystemPrompt", "customPrompt", "promptMode"] {
+            config.remove(field);
+        }
+    }
     let prompt_source = config["systemPrompt"]
         .as_str()
         .filter(|_| regenerable_runtime_prompt)
@@ -803,7 +832,15 @@ fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript
                 .with_provider(&provider, |adapter| adapter.agent_runtime())
                 .flatten()?;
             match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(rows) => rows?,
+                Ok(Some(rows)) => rows,
+                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return None,
+                    Err(error) => {
+                        log::warn!("[chat-attach] tab={tab} fallback transcript unreadable: {error}");
+                        return None;
+                    }
+                },
                 Err(error) => {
                     log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
                     return None;

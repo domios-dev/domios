@@ -1,23 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyPatches, enablePatches } from 'immer';
 import { flushSync } from 'react-dom';
 
-enablePatches();
-import {
-  IconDownload,
-  IconLayoutSidebarLeftCollapse,
-  IconLayoutSidebarRightCollapse,
-  IconLayoutBottombarCollapse,
-  IconPlayerPause,
-  IconPlayerPlay,
-  IconPlayerStop,
-  IconRepeat,
-  IconX,
-} from '@tabler/icons-react';
-import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { Actor, PanelDef, PanelProps, ProjectDoc, RenderManifest, StudioEvent } from '../shared/contract';
-import { AbSegment } from './AbSegment';
-import { formatRelativeTime } from '../shared/change-display.mjs';
+import { AppShellView } from './AppShellView';
+import { useAppTransport } from './useAppTransport';
 import { apiGet, apiUrl, createUiApi, getProject, listProjects, type ProjectSummary } from './api';
 import {
   hasDomiosOpenApp,
@@ -29,40 +16,30 @@ import {
   subscribeOpenProject,
   type DomiosTheme,
 } from './domios';
-import { ExportSheet, RevealPathButton } from './ExportSheet';
 import {
   formatActorName,
   formatBarRange,
   formatLegacyChangeSentence,
   formatLoopChip,
-  trackVocabulary,
 } from './format';
 import { subscribeProjectEvents, syncKnownChanges, type ChangeEntry, type SaveRenderStatus } from './live';
 import { discoverPanels, getPanelsForRegion } from './panels';
-import { ProjectSwitcher } from './ProjectSwitcher';
 import { useSelection } from './selection';
 import { WebAudioEngine } from './transport/audio-engine';
 import { subscribeCueHandle, type AgentCuePayload } from './transport/cue';
-import { InspectorSection } from './transport/InspectorSection';
 import { handleGlobalKeyDown, isEditableTarget } from './transport/keyboard';
-import { useListeningStore } from './transport/listening-store';
 import {
   beatsToSec,
   createInitialTransportState,
   formatBarBeat,
   formatTimecode,
-  getListeningRevision,
-  hasActiveMonitor,
-  isLaneAudible,
-  reduceTransport,
-  secToBeats,
   syncProjectToTransport,
-  toPlayheadDetail,
-  totalBeatsOf,
   type LoopRange,
   type TransportCommand,
   type TransportState,
 } from './transport/transport-state';
+
+enablePatches();
 
 interface ProjectInfoSummary {
   revision?: number;
@@ -167,11 +144,6 @@ export interface AppProps {
   audioEngine?: WebAudioEngine;
 }
 
-function renderPanel(panel: PanelDef, props: PanelProps) {
-  const Component = panel.component as React.ComponentType<PanelProps>;
-  return <Component key={panel.id} {...props} />;
-}
-
 function parseRightTabParam(tab: string | null): RightPanelTab | null {
   if (!tab) return null;
   const lower = tab.toLowerCase();
@@ -181,7 +153,7 @@ function parseRightTabParam(tab: string | null): RightPanelTab | null {
   return null;
 }
 
-export function App({ panels: customPanels, audioEngine: injectedEngine }: AppProps = {}) {
+export function useAppShell({ panels: customPanels, audioEngine: injectedEngine }: AppProps = {}) {
   const panels = useMemo(() => customPanels ?? discoverPanels(), [customPanels]);
   const leftPanels = useMemo(() => getPanelsForRegion(panels, 'left'), [panels]);
   const centreTopPanels = useMemo(() => getPanelsForRegion(panels, 'centre-top'), [panels]);
@@ -248,9 +220,8 @@ export function App({ panels: customPanels, audioEngine: injectedEngine }: AppPr
         else if (currentDoc?.instruments.some((item) => item.id === selected.targetId)) setActiveBottomTab('instrument');
         else if (currentDoc?.patterns.some((item) => item.id === selected.targetId)) setActiveBottomTab('piano-roll');
       }
-      setVisiblePanels((current) => ({ ...current, right: true, bottom: true }));
     }
-  }), [setVisiblePanels]);
+  }), []);
   useEffect(() => {
     const importSample = () => {
       flushSync(() => setVisiblePanels((current) => ({ ...current, left: true })));
@@ -424,384 +395,12 @@ export function App({ panels: customPanels, audioEngine: injectedEngine }: AppPr
     });
   }, [doc, liveTheme, readHostThemeSnapshot]);
 
-  // Sync listening store + emit aus:playhead whenever transport state updates
-  const commitTransportState = useCallback((next: TransportState) => {
-    transportRef.current = next;
-    setTransport(next);
-    useListeningStore.getState().sync({
-      revision: next.revision,
-      playing: next.playing && next.source === 'project',
-      monitor: next.monitor,
-      ab: next.ab,
-      loop: next.loop,
-      focusedLaneId: next.focusedLaneId,
-    });
-    window.dispatchEvent(new CustomEvent('aus:playhead', { detail: toPlayheadDetail(next) }));
-  }, []);
-
-  const stopRaf = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-  }, []);
-
-  const startRaf = useCallback(() => {
-    stopRaf();
-    const tick = () => {
-      const cur = transportRef.current;
-      if (!cur.playing) {
-        rafRef.current = null;
-        return;
-      }
-      if (engine.isPlaying()) {
-        const posSec = engine.getCurrentPositionSec();
-        if (cur.source === 'audition') {
-          const next: TransportState = { ...cur, auditionSec: posSec };
-          transportRef.current = next;
-          setTransport(next);
-          window.dispatchEvent(new CustomEvent('aus:playhead', { detail: toPlayheadDetail(next) }));
-        } else {
-          const nextBeat = secToBeats(posSec, cur.tempo);
-          const next: TransportState = { ...cur, beat: nextBeat };
-          transportRef.current = next;
-          setTransport(next);
-          window.dispatchEvent(new CustomEvent('aus:playhead', { detail: toPlayheadDetail(next) }));
-        }
-      }
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-  }, [engine, stopRaf]);
-
-  const mixUrlFor = useCallback((slug: string, rev: number): string => {
-    const manifest = renderedManifestsRef.current.find((m) => m.revision === rev);
-    if (manifest) {
-      return apiUrl(`projects/${encodeURIComponent(slug)}/renders/${rev}/mix.wav`);
-    }
-    return apiUrl(`projects/${encodeURIComponent(slug)}/mix.wav?rev=${rev}`);
-  }, []);
-
-  const stemUrlFor = useCallback((slug: string, rev: number, stemName: string): string => {
-    return apiUrl(`projects/${encodeURIComponent(slug)}/renders/${rev}/stems/${encodeURIComponent(stemName)}.wav`);
-  }, []);
-
-  // Load list of rendered revisions for A/B & stems
-  const refreshRenderedManifests = useCallback(
-    async (slugToLoad: string) => {
-      try {
-        const res = await uiApi.get<{ renders?: RenderManifest[]; questionRevisions?: number[] }>(
-          `projects/${encodeURIComponent(slugToLoad)}/renders`,
-        );
-        if (activeSlugRef.current !== slugToLoad) return [];
-        const list = Array.isArray(res?.renders) ? [...res.renders].sort((a, b) => b.revision - a.revision) : [];
-        setRenderedManifests(list);
-        renderedManifestsRef.current = list;
-        const questionRevisions = new Set(res?.questionRevisions ?? []);
-        const music = list.filter(manifest => !questionRevisions.has(manifest.revision));
-        setMusicManifests(music);
-        musicManifestsRef.current = music;
-
-        // Decode the newest mix off the Play gesture. If the owner is already
-        // listening, move to it only after decode completes; the current source
-        // remains audible while a render is still being produced/decoded.
-        const newest = list[0];
-        if (newest) {
-          const newestUrl = apiUrl(`projects/${encodeURIComponent(slugToLoad)}/renders/${newest.revision}/mix.wav`);
-          engine.prepareStream(newestUrl);
-          void engine.preload(newestUrl).then(async (buffer) => {
-            if (!buffer || activeSlugRef.current !== slugToLoad) return;
-            if (renderedManifestsRef.current[0]?.revision !== newest.revision) return;
-            const playing = transportRef.current;
-            if (!playing.playing || playing.source !== 'project' || hasActiveMonitor(playing.monitor)) return;
-            if (engine.getActiveUrls().includes(newestUrl)) return;
-            const switched = await engine.switchMixCrossfade({
-              url: newestUrl,
-              fallbackOffsetSec: beatsToSec(playing.beat, playing.tempo),
-              loopOn: Boolean(playing.loop?.on),
-              loopStartSec: playing.loop ? beatsToSec(playing.loop.startBeat, playing.tempo) : 0,
-              loopEndSec: playing.loop
-                ? beatsToSec(playing.loop.endBeat, playing.tempo)
-                : beatsToSec(totalBeatsOf(playing.bars, playing.tempo.sig), playing.tempo),
-            });
-            if (switched && activeSlugRef.current === slugToLoad && renderedManifestsRef.current[0]?.revision === newest.revision) {
-              setUpdatedMixRevision(newest.revision);
-              startRaf();
-            }
-          });
-        }
-
-        // Preload top two renders for gapless A/B and initialize A/B defaults when >= 2 renders exist
-        if (music.length >= 2) {
-          const curAb = transportRef.current.ab;
-          if (curAb.revA !== music[1].revision || curAb.revB !== music[0].revision) {
-            const nextState: TransportState = {
-              ...transportRef.current,
-              ab: {
-                enabled: false,
-                active: 'A',
-                revA: music[1].revision,
-                revB: music[0].revision,
-              },
-            };
-            commitTransportState(nextState);
-          }
-          engine.prepareStream(apiUrl(`projects/${encodeURIComponent(slugToLoad)}/renders/${music[0].revision}/mix.wav`));
-          engine.prepareStream(apiUrl(`projects/${encodeURIComponent(slugToLoad)}/renders/${music[1].revision}/mix.wav`));
-        }
-        return list;
-      } catch {
-        if (activeSlugRef.current !== slugToLoad) return [];
-        setRenderedManifests([]);
-        renderedManifestsRef.current = [];
-        setMusicManifests([]);
-        musicManifestsRef.current = [];
-        return [];
-      }
-    },
-    [commitTransportState, engine, startRaf, uiApi],
-  );
-
-  // Ensure stems are rendered for the active revision when monitor solo/mute is engaged
-  const ensureRenderedStems = useCallback(
-    async (slug: string, rev: number): Promise<RenderManifest | null> => {
-      const existing = renderedManifestsRef.current.find((m) => m.revision === rev);
-      if (existing && existing.stems.length > 0) return existing;
-
-      setMonitorError('');
-      setRenderingStems(true);
-      useListeningStore.getState().sync({ renderingStems: true });
-      try {
-        if (!existing && rev === docRef.current?.revision) {
-          await uiApi.post(`projects/${encodeURIComponent(slug)}/render`, { wait: true, by: 'monitor' });
-        }
-        const res = await uiApi.post<{ render?: RenderManifest }>(`projects/${encodeURIComponent(slug)}/renders/${rev}/stems`, {});
-        const list = await refreshRenderedManifests(slug);
-        const result = res?.render ?? list.find((m) => m.revision === rev) ?? null;
-        if (!result?.stems.length) throw new Error('No monitor stems are available.');
-        return result;
-      } catch (error) {
-        if (activeSlugRef.current === slug) setMonitorError(error instanceof Error ? error.message : 'Could not prepare monitor audio');
-        return null;
-      } finally {
-        setRenderingStems(false);
-        useListeningStore.getState().sync({ renderingStems: false });
-      }
-    },
-    [refreshRenderedManifests, uiApi],
-  );
-
-  const startProjectAudio = useCallback(
-    async (state: TransportState, offsetBeat: number, gaplessSwitch = false) => {
-      const slug = activeSlugRef.current;
-      const currentDoc = docRef.current;
-      if (!slug || !currentDoc) return;
-
-      const offsetSec = beatsToSec(offsetBeat, state.tempo);
-      const loopOn = Boolean(state.loop?.on);
-      const loopStartSec = state.loop ? beatsToSec(state.loop.startBeat, state.tempo) : 0;
-      const loopEndSec = state.loop
-        ? beatsToSec(state.loop.endBeat, state.tempo)
-        : beatsToSec(totalBeatsOf(state.bars, state.tempo.sig), state.tempo);
-
-      const onEnded = () => {
-        const latest = transportRef.current;
-        if (latest.playing && latest.source === 'project') {
-          stopRaf();
-          commitTransportState({ ...latest, playing: false });
-        }
-      };
-
-      const targetRev = getListeningRevision(state);
-
-      if (hasActiveMonitor(state.monitor) && currentDoc.lanes.length > 0) {
-        const manifest = await ensureRenderedStems(slug, targetRev);
-        if (!manifest || manifest.stems.length === 0) {
-          stopRaf();
-          commitTransportState({ ...transportRef.current, playing: false });
-          return;
-        }
-        const stems = currentDoc.lanes.map((lane) => {
-          const entry = manifest.stems.find((s) => s.lane === lane.id || s.name === lane.stem);
-          const stemName = entry?.name ?? lane.stem;
-          return {
-            laneId: lane.id,
-            url: stemUrlFor(slug, manifest.revision, stemName),
-            audible: isLaneAudible(lane.id, state.monitor),
-          };
-        });
-        const ok = await engine.startStems({
-          stems,
-          offsetSec,
-          loopOn,
-          loopStartSec,
-          loopEndSec,
-          onEnded,
-        });
-        if (ok) startRaf();
-        else {
-          if (activeSlugRef.current === slug) setMonitorError('The monitor audio could not be played.');
-          stopRaf();
-          commitTransportState({ ...transportRef.current, playing: false });
-        }
-        return;
-      }
-
-      let url = mixUrlFor(slug, targetRev);
-      // Revision churn can race autosave while a newer WAV is still decoding.
-      // Start from an already decoded revision immediately; the newest revision
-      // is swapped in by refreshRenderedManifests when its decode completes.
-      if (!engine.hasCached(url) && !state.ab.enabled) {
-        const warm = renderedManifestsRef.current.find((manifest) =>
-          engine.hasCached(mixUrlFor(slug, manifest.revision)),
-        );
-        if (warm) url = mixUrlFor(slug, warm.revision);
-      }
-      const ok = gaplessSwitch
-        ? await engine.switchMixGapless({
-            url,
-            fallbackOffsetSec: offsetSec,
-            loopOn,
-            loopStartSec,
-            loopEndSec,
-            onEnded,
-          })
-        : await engine.startMix({
-            url,
-            offsetSec,
-            loopOn,
-            loopStartSec,
-            loopEndSec,
-            onEnded,
-          });
-      if (ok) {
-        startRaf();
-      } else {
-        stopRaf();
-        commitTransportState({ ...transportRef.current, playing: false });
-      }
-    },
-    [commitTransportState, engine, ensureRenderedStems, mixUrlFor, startRaf, stemUrlFor, stopRaf],
-  );
-
-  // Execute a transport command through the pure state machine + thin Web Audio adapter
-  const executeTransportCommand = useCallback(
-    (cmd: TransportCommand) => {
-      const prev = transportRef.current;
-      let syncedPrev = prev;
-      if (prev.playing && prev.source === 'project' && engine.isPlaying()) {
-        const liveBeat = secToBeats(engine.getCurrentPositionSec(), prev.tempo);
-        syncedPrev = { ...prev, beat: liveBeat };
-      }
-
-      const { state: next, effect } = reduceTransport(syncedPrev, cmd);
-      commitTransportState(next);
-
-      if (effect.type === 'stop-audio') {
-        stopRaf();
-        engine.stop();
-        return;
-      }
-
-      if (effect.type === 'play-project') {
-        const requestId = ++playRequestRef.current;
-        setPlayLoading(true);
-        // Resume synchronously from the gesture before any asynchronous decode can begin.
-        void engine.ensureResumed();
-        void startProjectAudio(next, effect.offsetBeat, false).finally(() => {
-          if (playRequestRef.current === requestId) setPlayLoading(false);
-        });
-        return;
-      }
-
-      if (effect.type === 'update-loop') {
-        const loopOn = Boolean(next.loop?.on);
-        const startSec = next.loop ? beatsToSec(next.loop.startBeat, next.tempo) : 0;
-        const endSec = next.loop
-          ? beatsToSec(next.loop.endBeat, next.tempo)
-          : beatsToSec(totalBeatsOf(next.bars, next.tempo.sig), next.tempo);
-        engine.updateLoop(loopOn, startSec, endSec);
-        return;
-      }
-
-      if (effect.type === 'switch-ab') {
-        void startProjectAudio(next, next.beat, true);
-        return;
-      }
-
-      if (effect.type === 'update-monitor') {
-        const slug = activeSlugRef.current;
-        const currentDoc = docRef.current;
-        if (!slug || !currentDoc) return;
-
-        // Preload stems eagerly whenever monitor is turned on (never wait for Play!)
-        if (hasActiveMonitor(next.monitor)) {
-          const targetRev = getListeningRevision(next);
-          const existing = renderedManifestsRef.current.find((m) => m.revision === targetRev);
-          if (existing && existing.stems.length > 0) {
-            void engine.preloadMany(
-              existing.stems.map((s) => stemUrlFor(slug, existing.revision, s.name)),
-            );
-          } else {
-            void ensureRenderedStems(slug, targetRev);
-          }
-        }
-
-        if (next.playing && next.source === 'project') {
-          if (hasActiveMonitor(next.monitor) && engine.getMode() === 'stems') {
-            const audibleMap: Record<string, boolean> = {};
-            for (const lane of currentDoc.lanes) {
-              audibleMap[lane.id] = isLaneAudible(lane.id, next.monitor);
-            }
-            engine.updateStemGains(audibleMap);
-          } else {
-            void startProjectAudio(next, next.beat, false);
-          }
-        }
-        return;
-      }
-
-      if (effect.type === 'play-audition') {
-        const slug = activeSlugRef.current;
-        if (!slug) return;
-        const url = apiUrl(`projects/${encodeURIComponent(slug)}/samples/${encodeURIComponent(effect.audition.sampleId)}/audio`);
-        void engine
-          .startAudition({
-            url,
-            startSec: effect.audition.startSec,
-            endSec: effect.audition.endSec,
-            loop: effect.audition.loop,
-            onEnded: () => {
-              const cur = transportRef.current;
-              if (cur.source === 'audition') {
-                stopRaf();
-                commitTransportState({
-                  ...cur,
-                  playing: false,
-                  source: 'project',
-                  audition: null,
-                  auditionSec: 0,
-                });
-              }
-            },
-          })
-          .then((ok) => {
-            if (ok) startRaf();
-            else {
-              stopRaf();
-              commitTransportState({
-                ...transportRef.current,
-                playing: false,
-                source: 'project',
-                audition: null,
-                auditionSec: 0,
-              });
-            }
-          });
-      }
-    },
-    [commitTransportState, engine, ensureRenderedStems, startProjectAudio, startRaf, stemUrlFor, stopRaf],
-  );
+  const { commitTransportState, stopRaf, refreshRenderedManifests, ensureRenderedStems, executeTransportCommand } = useAppTransport({
+  engine, transportRef, setTransport, rafRef, renderedManifestsRef, uiApi,
+  activeSlugRef, setRenderedManifests, setMusicManifests, musicManifestsRef,
+  setUpdatedMixRevision, setMonitorError, setRenderingStems, docRef,
+  playRequestRef, setPlayLoading,
+  });
 
   // Warm & resume AudioContext on first user interaction so Play/Space has zero resume delay
   useEffect(() => {
@@ -1166,9 +765,6 @@ export function App({ panels: customPanels, audioEngine: injectedEngine }: AppPr
     const selector = `[data-agent-id="${CSS.escape ? CSS.escape(targetAgentId) : targetAgentId.replace(/"/g, '\\"')}"]`;
     const el = document.querySelector(selector);
     if (!el) {
-      if (doc.samples.some((item) => item.id === pendingTarget) || doc.instruments.some((item) => item.id === pendingTarget) || doc.patterns.some((item) => item.id === pendingTarget)) {
-        setVisiblePanels((current) => current.left ? current : { ...current, left: true });
-      }
       const preferredTab = /^n\d+$/.test(pendingTarget)
         ? 'piano-roll'
         : /^ana\d+$/.test(pendingTarget)
@@ -1444,7 +1040,7 @@ export function App({ panels: customPanels, audioEngine: injectedEngine }: AppPr
     }
   };
 
-  const handlePlayCue = () => {
+  const handleJumpToCue = () => {
     if (!agentCue) return;
     if (agentCue.loop) {
       executeTransportCommand({
@@ -1453,7 +1049,6 @@ export function App({ panels: customPanels, audioEngine: injectedEngine }: AppPr
       });
     }
     executeTransportCommand({ cmd: 'seek', beat: agentCue.startBeat });
-    executeTransportCommand({ cmd: 'play' });
   };
 
   const handleOpenVideoProject = async (videoProjectSlug: string) => {
@@ -1518,524 +1113,77 @@ export function App({ panels: customPanels, audioEngine: injectedEngine }: AppPr
   const canPlayProject = mixAvailable || renderedManifests.length > 0;
   const arrangerDefaultHeightPx = doc ? computeArrangerDefaultHeightPx(doc) : ARRANGER_MIN_HEIGHT_PX;
 
-  return (
-    <div
-      className="relative flex h-full w-full flex-col overflow-hidden"
-      data-aus-playing={isPlayingProject ? 'true' : 'false'}
-    >
-      {/* Single 40px top bar in Video Studio shell order */}
-      <header
-        data-testid="studio-topbar" data-agent-id="app-header"
-        className="aus-titlebar relative z-[101] flex shrink-0 flex-nowrap items-center justify-between gap-2 px-3 text-xs"
-      >
-        {/* Left: Project switcher */}
-        <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-2">
-          <ProjectSwitcher
-            projects={projects}
-            activeSlug={activeSlug}
-            activeTitle={doc?.title}
-            onOpen={refreshProjects}
-            onSelectProject={(slug) => requestProjectSwitch(slug)}
-          />
-          {pendingProjectSwitch && (
-            <button
-              type="button"
-              className="aus-surface aus-muted inline-flex h-7 items-center rounded-md border px-2 text-[11px] whitespace-nowrap"
-              disabled={transport.playing && transport.source === 'project'}
-              aria-label={`${pendingProjectSwitch.agent ? 'Agent opened' : 'Project selected'} ${projects.find((p) => p.slug === pendingProjectSwitch.project)?.title ?? pendingProjectSwitch.project} · Switch`}
-              style={{ borderColor: 'var(--ct-border-subtle, var(--ct-border))' }}
-              onClick={() => {
-                setActiveSlug(pendingProjectSwitch.project);
-                setPendingTarget(pendingProjectSwitch.target ?? null);
-                setPendingProjectSwitch(null);
-              }}
-            >
-              {pendingProjectSwitch.agent ? 'Agent opened' : 'Project selected'} {projects.find((p) => p.slug === pendingProjectSwitch.project)?.title ?? pendingProjectSwitch.project} · Switch
-            </button>
-          )}
-        </div>
+  return {
+    leftPanels,
+    centreTopPanels,
+    centreBottomPanels,
+    projects,
+    activeSlug,
+    setActiveSlug,
+    projectStateReady,
+    doc,
+    visiblePanels,
+    togglePanel,
+    selection,
+    loading,
+    error,
+    setActiveBottomTab,
+    rightTab,
+    setRightTab,
+    changedIds,
+    setHoveredChangeIds,
+    changes,
+    undoingEntryId,
+    undoErrorByEntry,
+    saveStatus,
+    setPendingTarget,
+    transport,
+    renderingStems,
+    renderError,
+    monitorError,
+    videoLinks,
+    unavailableVideoProjects,
+    renderedManifests,
+    musicManifests,
+    latestMixPath,
+    latestMixRevision,
+    updatedMixRevision,
+    exportSheetOpen,
+    setExportSheetOpen,
+    agentCue,
+    setAgentCue,
+    pendingProjectSwitch,
+    setPendingProjectSwitch,
+    playLoading,
+    engine,
+    transportRef,
+    activeSlugRef,
+    requestProjectSwitch,
+    refreshProjects,
+    handleLoopToggle,
+    handlePlayAbSide,
+    handleExportSubmit,
+    handleListenBeforeAfter,
+    handleUndoEntry,
+    handleJumpToCue,
+    handleOpenVideoProject,
+    handleRenderProject,
+    panelProps,
+    selectedBottomPanel,
+    isPlayingProject,
+    playheadBarBeat,
+    playheadSecText,
+    loopOn,
+    loopRangeText,
+    loopChipText,
+    canPlayProject,
+    arrangerDefaultHeightPx,
+    ensureRenderedStems,
+    executeTransportCommand
+  };
+}
 
-        {/* Centre: Transport (Play/Pause, Stop, Loop, timecode, Loop chip) */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5" role="group" aria-label="Transport" data-agent-id="transport">
-          <button
-            type="button"
-            className={`aus-btn ${isPlayingProject ? 'aus-btn-active' : 'aus-btn-ghost'}`}
-            disabled={!canPlayProject || !doc}
-            title={!doc ? 'No project' : canPlayProject ? 'Play or pause preview mix (Space)' : 'Render engine not available'}
-            aria-label={playLoading ? 'Loading' : isPlayingProject ? 'Pause' : 'Play'}
-            aria-pressed={isPlayingProject}
-            onClick={() => executeTransportCommand({ cmd: 'toggle' })}
-          >
-            {playLoading ? (
-              <span>Loading…</span>
-            ) : isPlayingProject ? (
-              <IconPlayerPause size={13} stroke={1.75} aria-hidden="true" />
-            ) : (
-              <IconPlayerPlay size={13} stroke={1.75} aria-hidden="true" />
-            )}
-            {!playLoading && <span>{isPlayingProject ? 'Pause' : 'Play'}</span>}
-          </button>
-
-          <button
-            type="button"
-            className="aus-btn aus-btn-ghost"
-            disabled={!canPlayProject || !doc}
-            title="Stop and return to loop start or beginning (Enter)"
-            aria-label="Stop"
-            onClick={() => executeTransportCommand({ cmd: 'stop' })}
-          >
-            <IconPlayerStop size={13} stroke={1.75} aria-hidden="true" />
-            <span>Stop</span>
-          </button>
-
-          <button
-            type="button"
-            className={`aus-btn ${loopOn ? 'aus-btn-active' : 'aus-btn-ghost'}`}
-            disabled={!canPlayProject || !doc}
-            title={!doc ? 'No project' : canPlayProject ? 'Toggle loop playback (L)' : 'Render engine not available'}
-            aria-label="Loop"
-            aria-pressed={loopOn}
-            onClick={handleLoopToggle}
-          >
-            <IconRepeat size={13} stroke={1.75} aria-hidden="true" />
-            <span>Loop</span>
-          </button>
-
-          {/* Time readout: bar:beat + m:ss.mmm */}
-          <div
-            role="status"
-            aria-label="Playhead position"
-            aria-valuenow={playheadBarBeat as unknown as number}
-            aria-valuetext={playheadBarBeat}
-            data-testid="transport-readout"
-            className="aus-surface aus-border aus-mono inline-flex h-7 items-center gap-2 rounded-md border px-2 text-xs whitespace-nowrap"
-          >
-            <span data-testid="readout-bar-beat">{playheadBarBeat}</span>
-            <span className="aus-muted" data-testid="readout-timecode">
-              {playheadSecText}
-            </span>
-          </div>
-          {updatedMixRevision !== null && (
-            <span className="aus-muted text-[10px] whitespace-nowrap" role="status" aria-label={`Updated revision ${updatedMixRevision}`}>
-              Updated · rev {updatedMixRevision}
-            </span>
-          )}
-
-          {loopRangeText && loopChipText && (
-            <span
-              role="status"
-              aria-label="Loop range"
-              aria-valuenow={loopChipText as unknown as number}
-              aria-valuetext={loopChipText}
-              data-testid="transport-loop-readout"
-              className="aus-chip-accent inline-flex h-7 items-center rounded-md border px-2 text-[11px] whitespace-nowrap"
-            >
-              <span data-testid="transport-loop-label">Loop</span>
-              <span className="aus-muted whitespace-pre" aria-hidden="true">{' · '}</span>
-              <span className="aus-mono" data-testid="transport-loop-value">
-                {loopRangeText}
-              </span>
-            </span>
-          )}
-
-          <div className="aus-transport-status">
-            {renderError || monitorError ? (
-              <div role="alert" className="aus-status aus-transport-error">
-                <span className="aus-dot aus-dot-error" aria-hidden="true" />
-                <span>{renderError ? "Couldn't render the mix." : "Couldn't prepare playback audio."}</span>
-                <button type="button" className="aus-btn aus-btn-quiet" onClick={() => {
-                  if (renderError) void handleRenderProject();
-                  else { const slug = activeSlugRef.current; if (slug) void ensureRenderedStems(slug, getListeningRevision(transportRef.current)); }
-                }}>Retry</button>
-                <details className="aus-error-details"><summary>Details</summary><div>{renderError || monitorError}</div></details>
-              </div>
-            ) : renderingStems ? (
-              <span role="status" className="aus-status"><span className="aus-dot aus-dot-rendering" aria-hidden="true" />Preparing monitor audio…</span>
-            ) : doc && doc.clips.length > 0 && !canPlayProject ? (
-              <span className="aus-muted text-xs whitespace-nowrap">Not rendered yet ·{' '}<button type="button" className="underline" onClick={() => void handleRenderProject()}>Render</button></span>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Right: A/B segment, ● Saved · rev N, Approve (→ ● Approved), Keyboard icon, Export (sole filled primary) */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-2">
-          {([
-            ['left', 'Library', '1', IconLayoutSidebarLeftCollapse],
-            ['right', 'Inspector', '2', IconLayoutSidebarRightCollapse],
-            ['bottom', 'Editor', '3', IconLayoutBottombarCollapse],
-          ] as const).map(([panel, label, shortcut, Icon]) => (
-            <button key={panel} type="button" className={`aus-btn aus-btn-icon ${visiblePanels[panel] ? 'aus-btn-active' : 'aus-btn-ghost'}`}
-              aria-label={`${visiblePanels[panel] ? 'Hide' : 'Show'} ${label.toLowerCase()} · Alt+${shortcut}`} aria-pressed={visiblePanels[panel]} title={`${visiblePanels[panel] ? 'Hide' : 'Show'} ${label.toLowerCase()} · Alt+${shortcut}`}
-              onClick={() => togglePanel(panel)}><Icon size={15} stroke={1.75} aria-hidden="true" /></button>
-          ))}
-          <AbSegment
-            ab={transport.ab}
-            playing={transport.playing}
-            source={transport.source}
-            currentRevision={doc?.revision ?? transport.revision}
-            manifests={musicManifests}
-            onPlaySide={handlePlayAbSide}
-          />
-
-          {doc && saveStatus.label && !renderError && (
-            <div
-              className="aus-status"
-              role="status"
-              aria-label="Save and render status"
-              data-testid="save-status"
-            >
-              <span className={`aus-dot aus-dot-${saveStatus.kind}`} aria-hidden="true" />
-              <span>{saveStatus.label}</span>
-            </div>
-          )}
-
-          <div className="aus-export-control">
-          <button
-            type="button"
-            className={`aus-btn ${doc && doc.clips.length > 0 ? 'aus-btn-primary' : 'aus-btn-ghost'}`}
-            aria-disabled={!doc || doc.clips.length === 0}
-            aria-describedby={!doc || doc.clips.length === 0 ? 'export-disabled-reason' : undefined}
-            data-testid="export-btn"
-            onClick={() => { if (doc && doc.clips.length > 0) setExportSheetOpen(true); }}
-          >
-            <IconDownload size={13} stroke={1.75} aria-hidden="true" />
-            <span>Export</span>
-          </button>
-          {(!doc || doc.clips.length === 0) && <span id="export-disabled-reason" role="tooltip" className="aus-export-tooltip">Nothing to export yet</span>}
-          </div>
-        </div>
-      </header>
-
-
-
-      {/* Dismissible agent cue chip (CONTRACT §14.5) — never auto-plays; uses outline button so Export is sole primary */}
-      {agentCue && (
-        <div
-          role="region"
-          aria-label="Agent cue"
-          data-testid="agent-cue-chip"
-          className="aus-surface aus-border flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-xs"
-        >
-          <div className="flex items-center gap-2">
-            <span className="aus-dot aus-dot-rendering" aria-hidden="true" />
-            <span>
-              Agent cue: {formatBarRange({ tempo: doc?.tempo ?? transport.tempo }, agentCue.startBeat, agentCue.endBeat)}
-              {agentCue.loop ? ' (loop)' : ''}
-              {agentCue.note ? ` — ${agentCue.note}` : ''}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className="aus-btn aus-btn-quiet"
-              style={{ height: '24px', padding: '0 8px' }}
-              aria-label="Play agent cue"
-              onClick={handlePlayCue}
-            >
-              <IconPlayerPlay size={12} aria-hidden="true" />
-              <span>Play</span>
-            </button>
-            <button
-              type="button"
-              className="aus-btn aus-btn-ghost"
-              style={{ height: '24px', padding: '0 8px' }}
-              aria-label="Dismiss agent cue"
-              onClick={() => setAgentCue(null)}
-            >
-              <IconX size={12} aria-hidden="true" />
-              <span>Dismiss</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      <main className="flex-1 min-h-0 overflow-hidden">
-        {(loading || !projectStateReady) && !doc ? (
-          <div className="flex h-full items-center justify-center text-sm aus-muted">Loading project…</div>
-        ) : error && !doc ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-            <p className="text-sm font-medium">Could not open project</p>
-            <p className="aus-muted text-xs">{error}</p>
-          </div>
-        ) : activeSlug && !panelProps ? (
-          <div className="flex h-full items-center justify-center text-sm aus-muted">Loading project…</div>
-        ) : !panelProps ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-            <p className="text-sm font-medium">{projects.length === 0 ? 'No projects yet' : 'Select a project to begin'}</p>
-            <p className="aus-muted text-xs">
-              {projects.length === 0 ? 'Ask an agent: aus project new <name>' : 'Choose a project from the switcher.'}
-            </p>
-          </div>
-        ) : (
-          <Group orientation="horizontal" className="h-full w-full">
-            {visiblePanels.left && <>
-            <Panel defaultSize={240} minSize={180} maxSize={360} className="aus-surface overflow-hidden">
-              <aside data-agent-id="library" aria-label="Project library" className="h-full overflow-hidden">
-                {leftPanels.map((p) => renderPanel(p, panelProps))}
-              </aside>
-            </Panel>
-
-            <Separator className="aus-separator aus-separator-h" />
-            </>}
-
-            <Panel minSize="40%" className="overflow-hidden">
-              <Group key={`centre-split-${panelProps.slug}`} orientation="vertical" className="h-full w-full">
-                <Panel
-                  defaultSize={arrangerDefaultHeightPx}
-                  minSize={ARRANGER_MIN_HEIGHT_PX}
-                  maxSize={visiblePanels.bottom ? '75%' : undefined}
-                  className="overflow-hidden"
-                >
-                  <section aria-label="Arrangement area" className="relative h-full overflow-hidden">
-                    {centreTopPanels.length > 0 ? (
-                      centreTopPanels.map((p) => renderPanel(p, panelProps))
-                    ) : (
-                      <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
-                        <p className="text-sm font-medium">{panelProps.doc.title}</p>
-                        <p className="aus-muted text-xs">
-                          Arranger view will appear here when the arrangement domain is loaded.
-                        </p>
-                      </div>
-                    )}
-                  </section>
-                </Panel>
-
-                {visiblePanels.bottom && <>
-                <Separator
-                  className="aus-separator aus-separator-v"
-                  data-testid="centre-split-divider"
-                />
-
-                <Panel minSize={180} className="aus-surface flex flex-col overflow-hidden">
-                  <div className="aus-panel-header">
-                    <div
-                      role="tablist"
-                      aria-label="Editor tabs"
-                      className="aus-segmented"
-                      style={{ height: '24px', padding: '1px' }}
-                    >
-                      {centreBottomPanels.map((tab) => {
-                        const active = selectedBottomPanel?.id === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            className={`aus-segmented-btn${active ? ' is-selected' : ''}`}
-                            style={{ height: '20px', padding: '0 8px', fontSize: '11px' }}
-                            onClick={() => setActiveBottomTab(tab.id)}
-                          >
-                            {tab.title}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="flex-1 min-h-0 overflow-hidden">
-                    {selectedBottomPanel && renderPanel(selectedBottomPanel, panelProps)}
-                  </div>
-                </Panel>
-                </>}
-              </Group>
-            </Panel>
-
-            {visiblePanels.right && <>
-            <Separator className="aus-separator aus-separator-h" />
-
-            {/* Right Region: Video Studio-style tabbed panel (Inspector | Changes) */}
-            <Panel defaultSize={300} minSize={250} maxSize={420} className="aus-panel overflow-hidden">
-              <aside
-                aria-label="Review and changes"
-                data-testid="right-panel"
-                className="flex h-full flex-col overflow-hidden"
-              >
-                <div className="aus-panel-header">
-                  <div
-                    className="aus-segmented"
-                    role="tablist"
-                    aria-label="Right panel tabs"
-                    data-testid="right-panel-tablist"
-                    style={{ height: '24px', padding: '1px' }}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={rightTab === 'inspector'}
-                      data-testid="right-tab-inspector"
-                      className={`aus-segmented-btn${rightTab === 'inspector' ? ' is-selected' : ''}`}
-                      style={{ height: '20px', padding: '0 8px', fontSize: '11px' }}
-                      onClick={() => setRightTab('inspector')}
-                    >
-                      <span>Inspector</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={rightTab === 'changes'}
-                      data-testid="right-tab-changes"
-                      className={`aus-segmented-btn${rightTab === 'changes' ? ' is-selected' : ''}`}
-                      style={{ height: '20px', padding: '0 8px', fontSize: '11px' }}
-                      onClick={() => setRightTab('changes')}
-                    >
-                      <span>Changes</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-hidden">
-                  {rightTab === 'inspector' && (
-                    <div
-                      role="tabpanel"
-                      aria-label="Inspector"
-                      data-agent-id="inspector"
-                      data-testid="right-panel-inspector"
-                      className="h-full overflow-y-auto p-3"
-                    >
-                      <InspectorSection doc={panelProps.doc} api={panelProps.api} />
-                      {!selection && videoLinks.map((link) => (
-                        <div key={`${link.videoProjectSlug}:${link.revision}`} className="mt-3 border-t pt-2.5 text-xs aus-border">
-                          <p>Used in Video Studio: {link.videoProjectTitle}, rev {link.revision}</p>
-                          {unavailableVideoProjects.has(link.videoProjectSlug)
-                            ? <p role="status" className="aus-muted">Video Studio isn't available here</p>
-                            : window.domios?.openApp && <button type="button" className="aus-text-link" onClick={() => void handleOpenVideoProject(link.videoProjectSlug)}>Open in Video Studio</button>}
-                        </div>
-                      ))}
-                      {!selection && (latestMixRevision !== null || renderedManifests[0]) && (
-                        <div data-testid="render-mix-line" className="mt-3 border-t pt-2.5 text-xs aus-border">
-                          <p>Latest render rev {renderedManifests[0]?.revision ?? latestMixRevision} · mix.wav</p>
-                          {latestMixPath && <RevealPathButton filePath={latestMixPath} testId="render-reveal-btn" compact />}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {rightTab === 'changes' && (
-                    <section
-                      role="tabpanel"
-                      aria-label="Changes"
-                      data-testid="right-panel-changes" data-agent-id="changes"
-                      className="h-full overflow-y-auto p-3 text-xs"
-                    >
-                      {changes.length === 0 ? (
-                        <p className="aus-muted">Agent edits appear here live without moving your view.</p>
-                      ) : (
-                        <ol className="flex flex-col gap-2">
-                          {changes.map((ch) => {
-                            const revBefore = Math.max(0, ...changes.filter(entry => entry.revision < ch.revision).map(entry => entry.revision));
-                            const abMatchesEntry =
-                              transport.ab.enabled &&
-                              transport.ab.revA === revBefore &&
-                              transport.ab.revB === ch.revision;
-                            const isAskEntry = isAskChangeEntry(ch);
-                            const isOwnerEntry = ch.actorKind === 'owner';
-                            const undoError = undoErrorByEntry[ch.id];
-                            return (
-                              <li
-                                key={ch.id}
-                                data-entry-id={ch.id} data-agent-id={`change:${ch.id}`}
-                                className="rounded-md border p-2.5 aus-border"
-                                style={{ background: 'var(--ct-surface)' }}
-                                onMouseEnter={() => setHoveredChangeIds(new Set(ch.changedIds))}
-                                onMouseLeave={() => setHoveredChangeIds(new Set())}
-                              >
-                                <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
-                                  <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="change-meta">
-                                    <span
-                                      className="aus-dot aus-dot-idle"
-                                      data-testid="change-actor-dot"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="truncate" style={{ color: 'var(--ct-fg)' }}>
-                                      {ch.actor}
-                                    </span>
-                                    <span className="aus-muted" aria-hidden="true">
-                                      ·
-                                    </span>
-                                    <span className="aus-muted aus-mono shrink-0">rev {ch.revision}</span>
-                                    <span className="aus-muted" aria-hidden="true">·</span>
-                                    <span className="font-medium" data-testid="change-summary">{trackVocabulary(ch.summary)}</span>
-                                  </span>
-                                  {ch.at && <span className="aus-muted aus-mono shrink-0">{formatRelativeTime(ch.at)}</span>}
-                                </div>
-                                {!isAskEntry && (
-                                  <div className="mt-2 flex items-center justify-between gap-2">
-                                    <div
-                                      className="aus-segmented"
-                                      role="group"
-                                      aria-label="Listen before and after"
-                                      data-testid="change-listen-segment"
-                                      style={{ height: '24px', padding: '1px' }}
-                                    >
-                                      <button
-                                        type="button"
-                                        className={`aus-segmented-btn${
-                                          abMatchesEntry && transport.ab.active === 'A' ? ' is-selected' : ''
-                                        }`}
-                                        style={{ height: '20px', padding: '0 8px', fontSize: '11px' }}
-                                        aria-label={`Listen before ${ch.id}`}
-                                        onClick={() => handleListenBeforeAfter(ch, 'A')}
-                                      >
-                                        Before
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className={`aus-segmented-btn${
-                                          abMatchesEntry && transport.ab.active === 'B' ? ' is-selected' : ''
-                                        }`}
-                                        style={{ height: '20px', padding: '0 8px', fontSize: '11px' }}
-                                        aria-label={`Listen after ${ch.id}`}
-                                        onClick={() => handleListenBeforeAfter(ch, 'B')}
-                                      >
-                                        After
-                                      </button>
-                                    </div>
-                                    {isOwnerEntry ? (
-                                      <button
-                                        type="button"
-                                        className="aus-text-link"
-                                        aria-label={`Undo ${ch.id}`}
-                                        data-testid="change-undo-link"
-                                        disabled={undoingEntryId === ch.id}
-                                        onClick={() => void handleUndoEntry(ch)}
-                                      >
-                                        Undo
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                )}
-                                {undoError && (
-                                  <p
-                                    role="alert"
-                                    className="mt-1.5 text-[11px]"
-                                    style={{ color: 'var(--ct-err)' }}
-                                  >
-                                    {undoError}
-                                  </p>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ol>
-                      )}
-                    </section>
-                  )}
-                </div>
-              </aside>
-            </Panel>
-            </>}
-          </Group>
-        )}
-      </main>
-
-      <ExportSheet
-        open={exportSheetOpen}
-        doc={doc}
-        latestRender={renderedManifests[0] ?? null}
-        onClose={() => setExportSheetOpen(false)}
-        onExport={handleExportSubmit}
-      />
-    </div>
-  );
+export function App(props: AppProps = {}) {
+  return <AppShellView {...useAppShell(props)} />;
 }
 export default App;

@@ -86,7 +86,14 @@ function assertSingleInputSurface(r: any, kind: string, name: string) {
 
 const plugin = loadClaude();
 
-for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt", 1], ["bypass.txt", 2]] as const) {
+for (const name of ["completed-background-shell.txt", "active-foreground-background-shell.txt"]) {
+  const result = classify(plugin, fixture(name));
+  eq(result?.state, "working", `${name}: provider hook leaves display classification to the detector`);
+  eq(result?.confidence, 0, `${name}: provider hook cannot promote display to working`);
+  assert(!result?.action, `${name}: provider hook has no action`);
+}
+
+for (const [file, count] of [["theme.txt", 7], ["theme-separated.txt", 7], ["login.txt", 3], ["login-separated-wrapped.txt", 3], ["security.txt", 1], ["bypass.txt", 2], ["bypass-separated.txt", 2]] as const) {
   const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", file), "utf8");
   const prompt = plugin.parsePrompt(screen);
   eq(prompt?.options?.length, count, `${file} exposes the captured choices`);
@@ -95,6 +102,34 @@ for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt"
   }
   assert(["clarifying_question", "waiting_on_auth"].includes(classify(plugin, screen)?.state), `${file} surfaces input`);
   eq(plugin.parsePrompt(`${screen}\n❯ ready composer`), null, `${file} history is not an active prompt`);
+}
+
+{
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", "login-separated-wrapped.txt"), "utf8");
+  eq(plugin.parsePrompt(screen)?.options, [
+    ["Claude account with subscription · Individual, Team, or Enterprise", "1"],
+    ["Anthropic Console account · API usage billing", "2"],
+    ["3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI", "3"],
+  ], "login continuations belong to choices rather than extra rows");
+  const focused = screen.replace("❯ 1.", "  1.").replace("  3.", "› 3.");
+  eq(plugin.buildPromptResponse(0, focused), ["G1tB", "G1tB", "DQ=="], "login navigates from the third choice across blank and wrapped rows");
+  for (const [invalid, label] of [
+    [screen.replace("  2.", "❯ 2."), "ambiguous login focus"],
+    [screen.replace("  2.", "  4."), "out-of-order login numbering"],
+  ]) {
+    eq(plugin.parsePrompt(invalid), null, `${label} remains unknown`);
+    eq(plugin.buildPromptResponse(0, invalid), [], `${label} cannot use generic answer keys`);
+  }
+  eq(classify(plugin, screen)?.state, "waiting_on_auth", "separated login is an auth surface");
+  assertSingleInputSurface(classify(plugin, screen), "auth_prompt", "separated login never chooses a method automatically");
+}
+
+{
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", "theme-separated.txt"), "utf8");
+  const focused = screen.replace("❯ ✓ Auto", "    Auto").replace(/    Light mode\r?\n/, "❯ ✓ Light mode\n");
+  eq(plugin.buildPromptResponse(0, focused), ["G1tB", "G1tB", "DQ=="], "theme response follows current focus after blank separator");
+  const short = screen.split(/\r?\n/).filter(row => !row.includes("colorblind-friendly") && !row.includes("ANSI colors only")).join("\n");
+  eq(plugin.parsePrompt(short)?.options.length, 3, "theme choices are bounded by the menu rather than seven rows");
 }
 
 {

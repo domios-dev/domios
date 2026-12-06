@@ -236,13 +236,26 @@ export interface AppBackendSpec {
   startup_timeout_ms?: number | null;
 }
 
-export type AppBackendStatus = "starting" | "running" | "exited" | "failed";
+/** `needs_runtime`: the backend cannot start until a system runtime (Node.js) is installed; see `requirement`. */
+export type AppBackendStatus = "starting" | "running" | "exited" | "failed" | "needs_runtime";
+
+/** What a backend needs from the system before it can start. */
+export interface AppRuntimeRequirement {
+  runtime: "node";
+  /** The floor, e.g. "22.14.0". */
+  min_version: string;
+  /** The version found when it is too old; null when the runtime is missing. */
+  found_version?: string | null;
+  /** False when this platform has no automatic install path: only the manual route is offered. */
+  install_supported: boolean;
+}
 
 export interface AppBackendRuntimeInfo {
   status: AppBackendStatus;
   port?: number | null;
   exit_code?: number | null;
   error?: string | null;
+  requirement?: AppRuntimeRequirement | null;
 }
 
 export interface SavedWorkspaceApp {
@@ -308,9 +321,39 @@ export interface ActiveAppInstance {
   created_at: number;
 }
 
+export type AppChannelCatalogState = "ready" | "stale" | "offline" | "missing";
+
+export interface AppChannelCatalogStatus {
+  channel: string;
+  state: AppChannelCatalogState;
+  message?: string | null;
+  updated_at_ms?: number | null;
+}
+
+export interface AvailableChannelApp {
+  slug: string;
+  title: string;
+  description: string;
+  icon: string;
+  channel: string;
+  plugin_id: string;
+  version?: string | null;
+  when?: string[];
+  opens?: string[];
+  audience?: CoreAppAudience | null;
+  has_backend: boolean;
+  backend_command?: string | null;
+  sensitive_permissions?: string[];
+  compatible: boolean;
+  blocked_reason?: string | null;
+  install: string;
+}
+
 export interface WorkspaceAppsListResponse {
   active: ActiveAppInstance[];
   saved: SavedWorkspaceApp[];
+  available?: AvailableChannelApp[];
+  channel_status?: AppChannelCatalogStatus | null;
 }
 
 export interface ListAppsFilter {
@@ -543,7 +586,11 @@ export interface WorkspaceAppsClient {
   list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
   open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
   launch(slug: string, scope?: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
-  install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
+  install(
+    slug: string,
+    scope?: AppScope,
+    options?: { acceptConsent?: boolean },
+  ): Promise<SavedWorkspaceApp | void>;
   uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
   ask?(appId: string, req: AskWorkspaceAppRequest): Promise<AskWorkspaceAppResponse>;

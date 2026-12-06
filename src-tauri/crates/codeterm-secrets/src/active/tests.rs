@@ -23,6 +23,7 @@ fn registries(registry: Arc<SecretRegistry>) -> CapabilityRegistries {
         tab_menu: Arc::new(codeterm_plugin::tab_menu::TabMenuRegistry::new()),
         surfaces: Arc::new(codeterm_plugin::surfaces::SurfaceRegistry::new()),
         bundled_apps: Arc::new(codeterm_plugin::bundled_apps::BundledAppRegistry::new()),
+        specializations: Arc::new(codeterm_plugin::specializations::SpecializationRegistry::new()),
         plugin_input: Arc::new(codeterm_plugin::plugin_input::PluginInputRegistry::new()),
         secret: Some(Arc::new(crate::js_backend::AppSecretBackendRegistrar::new(
             registry,

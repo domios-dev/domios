@@ -102,9 +102,9 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
             "model provider secrets and configuration are local-only; run on the target machine",
         ),
         Commands::RestApi { .. } => socket_unsupported("REST listener recovery is local-only; run it on the target machine"),
-        Commands::Capabilities => {
-            socket_unsupported("capabilities is socket-only; run it on the target machine")
-        }
+        Commands::Capabilities => socket_rpc_relayed(
+            "capabilities is relayed through mesh RPC",
+        ),
         Commands::Pad { .. } => {
             socket_unsupported("pad is caller-local and cannot target a mesh peer")
         }
@@ -240,6 +240,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
         | AppAction::OpenLink { .. }
+        | AppAction::Source { .. }
         | AppAction::Fork { .. }
         | AppAction::Unfork { .. }
         | AppAction::Export { .. }
@@ -288,7 +289,8 @@ fn team_transport(action: &TeamAction) -> Transport {
         | TeamAction::Export(_)
         | TeamAction::Import(_)
         | TeamAction::Recall(_)
-        | TeamAction::DeleteTemplate(_) => socket_rpc_relayed(TEAM_LOCAL_ONLY),
+        | TeamAction::DeleteTemplate(_)
+        | TeamAction::Specialization { .. } => socket_rpc_relayed(TEAM_LOCAL_ONLY),
     }
 }
 

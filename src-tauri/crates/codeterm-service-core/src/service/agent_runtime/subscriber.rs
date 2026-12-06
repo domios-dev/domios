@@ -276,6 +276,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                         RuntimeFailure::SignInRequired
                             | RuntimeFailure::ConversationMissing
                             | RuntimeFailure::SessionLoadRefused(_)
+                            | RuntimeFailure::SessionStoreUnavailable { .. }
                             | RuntimeFailure::ModelUnavailable { .. }
                             | RuntimeFailure::Refused(_)
                             | RuntimeFailure::SpawnFailed { .. }

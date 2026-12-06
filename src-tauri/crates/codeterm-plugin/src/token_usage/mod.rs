@@ -92,6 +92,16 @@ pub enum UsageAccounting {
     Unreported,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletedUsage {
+    pub response_id: String,
+    pub timestamp: u64,
+    pub tokens: TokenCounts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
 pub fn parse_archive_record(value: &Value) -> Result<Option<ParsedUsage>, String> {
     if value.get("usage_contract").and_then(Value::as_u64) != Some(1) {
         return Ok(None);

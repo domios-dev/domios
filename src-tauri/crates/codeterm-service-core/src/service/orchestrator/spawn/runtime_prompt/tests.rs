@@ -260,7 +260,7 @@ fn runtime_planner_spawn_config_carries_assignment_and_plan_identity() {
     let crate::service::spawn::TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("runtime route absent");
     };
-    let prompt = config["systemPrompt"].as_str().unwrap();
+    let prompt = config["hostSystemPrompt"].as_str().unwrap();
     assert_eq!(prompt.matches(ASSIGNMENT).count(), 1);
     assert!(prompt.contains(&plan.id));
     assert!(prompt.contains("opaque-team"));
@@ -451,4 +451,65 @@ fn runtime_prompt_filters_core_apps_by_manager_vs_worker_audience() {
     let worker_prompt = compose_runtime_system_prompt(&mut worker_params).unwrap();
     assert!(!worker_prompt.contains("rt-mgr"));
     assert!(worker_prompt.contains("rt-all"));
+}
+
+#[test]
+fn manager_binding_rewrites_full_and_host_only_layers_from_one_original_identity() {
+    let (fixture, plan, _, owner) = crate::service::plan_authority::test_fixture::fixture();
+    let tab = owner.tab_id.as_deref().unwrap();
+    let mut params = SpawnAgentParams {
+        role: Some("Manager".into()),
+        role_profile: Some("planner".into()),
+        system_prompt: Some("opaque-custom-739".into()),
+        manager_bootstrap: Some(crate::service::role_identity::ManagerBootstrapInputs {
+            role: "Orchestrator".into(),
+            role_kind: "orchestrator".into(),
+            team_id: "old-team-19".into(),
+            team_name: "old-name-71".into(),
+            plan_id: plan,
+            project: "opaque-project".into(),
+            coordination: None,
+        }),
+        ..Default::default()
+    };
+    params.system_prompt = compose_runtime_system_prompt(&mut params);
+    let previous = params.manager_bootstrap.as_ref().unwrap().compose();
+    let full = params.system_prompt.clone().unwrap();
+    let host = params
+        .chatbackend_prompt_layers
+        .as_ref()
+        .unwrap()
+        .host_system_prompt
+        .clone()
+        .unwrap();
+    bind_manager_launch_identity(&fixture.service, tab, &mut params).unwrap();
+    let current = params.manager_bootstrap.as_ref().unwrap().compose();
+    assert_ne!(previous, current);
+    assert_eq!(
+        params.manager_bootstrap.as_ref().unwrap().team_id,
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(tab)
+            .unwrap()
+            .team_id
+            .as_deref()
+            .unwrap()
+    );
+    assert_eq!(
+        params.system_prompt.as_deref(),
+        Some(full.replacen(&previous, &current, 1).as_str())
+    );
+    let layers = params.chatbackend_prompt_layers.as_ref().unwrap();
+    assert_eq!(
+        layers.host_system_prompt.as_deref(),
+        Some(host.replacen(&previous, &current, 1).as_str())
+    );
+    assert_eq!(layers.custom_prompt.as_deref(), Some("opaque-custom-739"));
+    assert!(!layers
+        .host_system_prompt
+        .as_ref()
+        .unwrap()
+        .contains("opaque-custom-739"));
 }

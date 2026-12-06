@@ -5,6 +5,7 @@ import {historyRows} from "./runtimeProjection";
 import {answerPlan} from "./runtimeRequests";
 import {binding, claimed, loaded} from "./runtimeState";
 import {v2Plan, v2Response} from "./runtimeV2";
+import {attachmentIndexes, capabilitiesPlan, capabilitiesResponse, imageOnlyRefusal} from "./runtimeAttachments";
 export {runtimeReduce} from "./runtimeReduce";
 
 function directory(value:string):string { return value.replace(/\\/g,"/").replace(/\/$/,""); }
@@ -43,10 +44,14 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
       own(ctx,state.sessionId);
       if (op.activeTurnId) fail("provider_refused","OpenCode does not accept concurrent prompt turns");
       if (state.sends.some(send=>send.sendId === op.sendId)) fail("provider_refused","Prompt handoff already planned; replay refused");
+      if (op.settings.model !== state.settings.model) return {action:{kind:"refused",reason:"OpenCode model changes require restarting the same session"},state:null};
+      const indexes=attachmentIndexes(ctx,op.settings.model,op.input.attachments);
+      const refusal=imageOnlyRefusal(indexes,op.input.attachments,op.input.text);
+      if (refusal) return refusal;
       const messageId=messageIdentity(op.sendId,Date.now(),++state.counter), model=modelParts(op.settings.model);
-      claimed(ctx,{sendId:op.sendId,messageId,turnId:messageId});
+      claimed(ctx,{sendId:op.sendId,messageId,turnId:messageId,attachmentIndexes:indexes});
       const plan=request("session.prompt",{path:{sessionID:op.threadId},body:{messageID:messageId,
-        parts:[{type:"text",text:op.input.text},...op.input.attachments.map(attachment=>({type:"file",mime:attachment.mimeType,url:attachmentUrl(attachment)}))],
+        parts:[{type:"text",text:op.input.text},...indexes.map(index=>op.input.attachments[index]).map(attachment=>({type:"file",mime:attachment.mimeType,url:attachmentUrl(attachment)}))],
         ...(model ? {model} : {}),...(op.settings.effort ? {variant:op.settings.effort} : {}),...(state.instructions ? {system:state.instructions} : {}),
         tools:{...(ctx.hostOwned?.questions ? {question:false} : {}),...(ctx.hostOwned?.todos ? {todoread:false,todowrite:false} : {})}}}, {stage:"session.prompt",messageId});
       if (plan.action.kind === "request") plan.action.call.target={threadId:op.threadId,turnId:messageId};
@@ -54,6 +59,17 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "answer": return answerPlan(ctx,op);
     case "control": {
+      if (op.action === "getSession") {
+        const sessionID=text(object(op.value).sessionId);
+        if (!sessionID) fail("invalid_schema","OpenCode session lookup requires a sessionId");
+        return request("session.get",{path:{sessionID}},{stage:"getSession",sessionID});
+      }
+      if (op.action === "compact") {
+        const threadId=own(ctx,op.threadId);
+        const model=modelParts(ctx.settings.model ?? state.settings.model);
+        if (!model) fail("unsupported","OpenCode compaction requires the session's qualified model");
+        return request("session.summarize",{path:{sessionID:threadId},body:{...model,auto:false}});
+      }
       if (op.action === "auth") return request("provider.list",providerListParams, {stage:"authProviders"});
       if (op.action === "login") return loginPlan(ctx,op);
       fail("unsupported",`OpenCode runtime control ${op.action} is unsupported`);
@@ -63,6 +79,7 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
 }
 export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue, reply:RpcReply):RuntimeStep {
   const state=object(raw);
+  if (op.kind === "initialize" && state.stage === "modelCapabilities") return capabilitiesResponse(ctx,state,reply);
   if (op.kind === "interrupt" && reply.kind === "success") {
     const body=object(reply.value).body;
     const protocol=binding(ctx).protocol;
@@ -83,6 +100,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
   }
   if (binding(ctx).protocol === "v2") return v2Response(ctx,op,state,reply);
   if (reply.kind === "error") {
+    if (op.kind === "control" && op.action === "getSession" && reply.error.code === 404) return {kind:"complete",result:{kind:"sessionsListed",sessions:[]}};
     if (op.kind === "control" && op.action === "login" && text(object(op.value).loginId)) return done([{kind:"authLogin",login:{status:"failed",loginId:String(object(op.value).loginId),error:`Sign-in request was refused (${reply.error.code})`}}]);
     if (op.kind === "resumeThread" && reply.error.code === 404) return {kind:"refused",reason:{code:"thread_not_found",message:"The exact OpenCode session was not found"},beforeAcceptance:false};
     return httpRefused(reply.error);
@@ -101,7 +119,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
       if (state.stage === "initializeProviders") return next("provider.auth",{}, {stage:"initializeMethods",version:state.version,providers:providerSummary(body)});
       if (state.stage !== "initializeMethods") return refused("Unexpected initialization response");
       binding(ctx).methods=methods(ctx,state.providers,body);
-      return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false},events:authEvents(ctx,state.providers,body)};
+      return capabilitiesPlan(ctx,state.version,authEvents(ctx,state.providers,body));
     }
     case "openThread": case "resumeThread": {
       const id=session(ctx,body,op.kind === "resumeThread" ? op.threadId : undefined);
@@ -123,6 +141,13 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     }
     case "answer": return done();
     case "control": {
+      if (op.action === "getSession") {
+        const value=object(body), id=text(value.id), cwd=text(value.directory);
+        if (!id || id !== text(state.sessionID) || !cwd) return {kind:"complete",result:{kind:"sessionsListed",sessions:[]}};
+        const title=text(value.title), updated=object(value.time).updated;
+        return {kind:"complete",result:{kind:"sessionsListed",sessions:[{sessionId:id,cwd,...(title ? {title} : {}),...(typeof updated === "number" ? {updatedAt:String(updated)} : {})}]}};
+      }
+      if (op.action === "compact") return body === true ? done() : refused("OpenCode did not acknowledge the compaction request; do not replay");
       if (op.action === "login") return loginResponse(ctx,op,state,body);
       if (op.action === "auth") {
         if (state.stage === "authProviders") return next("provider.auth",{}, {stage:"authMethods",providers:providerSummary(body)});

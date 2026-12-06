@@ -12,6 +12,9 @@ import {
   type TabMenuSurface,
 } from "./tabMenuModel";
 import type { TelegramThreadMenuState } from "./telegramThreadActions";
+import { __setInvokeForTest } from "../../lib/bridge";
+import { performTabMenuAction } from "./tabMenuActions";
+import { compactTarget, resolveComposerCompactCommand, runtimeCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 
 const SURFACES: TabMenuSurface[] = ["sidebar", "header"];
 
@@ -130,6 +133,8 @@ describe("tab menu model", () => {
       "make-planner",
       "provider",
       "restart",
+      "sleep",
+      "compact",
       "auto-confirm",
       "plugins",
       "live-transcript",
@@ -315,4 +320,139 @@ for (const surface of SURFACES) {
     }
   });
 }
+it("native compact uses one exact-session control and never sends chat text", async () => {
+  const native = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compact: true } } });
+  const entries = buildTabMenu(input("header", { tab: native, descriptor: { ...CURRENT, compact_command: "/compact" } }));
+  const compact = entries.find(entry => entry.kind === "item" && entry.id === "compact");
+  if (compact?.kind !== "item" || compact.action?.type !== "compact") throw new Error("Native compact action missing");
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true, status: "requested" } as T;
+  });
+  try { await performTabMenuAction(native.id, compact.action); } finally { __setInvokeForTest(null); }
+  expect(calls.length).toBe(1);
+  expect(calls[0].command).toBe("agent_runtime_controls");
+  const request = calls[0].args?.request as Record<string, unknown>;
+  expect({ ...request, operationId: "operation" }).toEqual({ action: "compact", threadId: "own", bindingNonce: "nonce", epoch: 7, operationId: "operation" });
+  expect(typeof request.operationId).toBe("string");
+  expect(compactTarget({ ...native, reported_session_binding_nonce: "old" }, CURRENT)).toBe(null);
+  expect(compactTarget({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, { ...CURRENT, compact_command: "/compact" })).toBe(null);
+});
+
+it("advertised compaction follows the exact session command and PTY declarations remain available", () => {
+  const native = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compactCommand: "compact" }, controls: { commands: [{ name: "other", description: "" }] } } });
+  expect(compactTarget(native, CURRENT)).toBe(null);
+  const advertised = { ...native, agent_runtime_state: { ...native.agent_runtime_state!, controls: { commands: [{ name: "compact", description: "" }] } } };
+  expect(compactTarget(advertised, CURRENT)).toEqual({ threadId: "own", bindingNonce: "nonce", epoch: 7 });
+  expect(compactTarget(tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" }), { ...CURRENT, compact_command: "/declared" })).toEqual({ threadId: "own", bindingNonce: "nonce" });
+});
+
+it("capability-driven composer /compact routes to runtime control, advertises slash suggestion, and refuses truthfully without plain prompt fallback", () => {
+  const native = tab({
+    agent_session_id: "own",
+    session_binding_nonce: "nonce",
+    reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compact: true } },
+  });
+  const descriptor = { ...CURRENT, compact_command: "/compact" };
+  expect(runtimeCompactCommand(native, descriptor)).toBe("/compact");
+  expect(runtimeSlashCommands(native, descriptor, [])).toEqual([
+    { name: "/compact", description: "Compact the conversation context" },
+  ]);
+  expect(resolveComposerCompactCommand(native, descriptor, { text: " /COMPACT ", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
+  });
+  // Custom declared compact_command works without provider-ID checks.
+  const custom = { ...CURRENT, compact_command: "/compress" };
+  expect(resolveComposerCompactCommand(native, custom, { text: "/compress", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
+  });
+  expect(resolveComposerCompactCommand(native, custom, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  // Ordinary prose, attachments, or replies never hijack into compact.
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "explain /compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: true, hasReply: false })).toEqual({ kind: "none" });
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: false, hasReply: true })).toEqual({ kind: "none" });
+  // Already compacting or unloaded/unsupported runtimes refuse truthfully rather than falling through to chat text.
+  expect(resolveComposerCompactCommand({ ...native, agent_state: { state: "working", phase: "compacting" } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Context compaction is already in progress.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loading", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Runtime session is not ready for compaction.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Native context compaction is unsupported by this runtime.",
+  });
+  // PTY tabs keep sending /compact through PTY input.
+  const ptyTab = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" });
+  expect(runtimeCompactCommand(ptyTab, descriptor)).toBe(null);
+  expect(resolveComposerCompactCommand(ptyTab, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+});
+
+it("offers Sleep for eligible awake idle agent tabs and invokes sleep_tab", async () => {
+  const idleAgent = tab({
+    agent_type: "fixture-provider",
+    agent_session_id: "sess-1",
+    session_binding_nonce: "nonce-1",
+    reported_session_binding_nonce: "nonce-1",
+    boot_stage: "agent_ready",
+    frozen: false,
+    protected: false,
+  });
+  const entries = buildTabMenu(input("sidebar", { tab: idleAgent, status: "Idle" }));
+  const sleep = entries.find((entry) => entry.kind === "item" && entry.id === "sleep");
+  if (sleep?.kind !== "item" || sleep.action?.type !== "sleep") {
+    throw new Error("Expected Sleep menu item");
+  }
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true } as T;
+  });
+  try {
+    await performTabMenuAction(idleAgent.id, sleep.action);
+  } finally {
+    __setInvokeForTest(null);
+  }
+  expect(calls).toEqual([{ command: "sleep_tab", args: { tabId: idleAgent.id } }]);
+});
+
+it("omits Sleep for working, waiting, frozen, protected, general, utility, booting, and surface tabs", () => {
+  const base = {
+    agent_type: "fixture-provider",
+    agent_session_id: "sess-1",
+    session_binding_nonce: "nonce-1",
+    reported_session_binding_nonce: "nonce-1",
+    boot_stage: "agent_ready" as const,
+    frozen: false,
+    protected: false,
+  };
+  const cases: Array<[string, Partial<Tab>, "Idle" | "Working" | "Waiting"]> = [
+    ["working", base, "Working"],
+    ["waiting", base, "Waiting"],
+    ["frozen", { ...base, frozen: true }, "Idle"],
+    ["protected", { ...base, protected: true }, "Idle"],
+    ["general", { ...base, role: "Manager", role_profile: "general_agent" }, "Idle"],
+    ["utility shell", { agent_type: null, backing: { kind: "pty" } }, "Idle"],
+    ["surface", { backing: { kind: "surface", plugin_id: "browser", surface_id: "view", instance_id: "i1" } }, "Idle"],
+    ["booting", { ...base, agent_booting: true, boot_stage: "agent_launching" }, "Idle"],
+  ];
+  for (const [label, overrides, status] of cases) {
+    const entries = buildTabMenu(input("sidebar", { tab: tab(overrides), status }));
+    if (entries.some((entry) => entry.id === "sleep")) {
+      throw new Error(`sleep should be hidden for ${label}`);
+    }
+  }
+});
+
 finish();

@@ -90,6 +90,7 @@ pub struct ValidationReport {
     /// What actually serves launch/resume: "JS export", "manifest template", or "none".
     pub launch_source: &'static str,
     pub resume_source: &'static str,
+    pub specializations: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -181,6 +182,11 @@ fn build_report(manifest: &PluginManifest, provider: &JsProvider) -> ValidationR
             );
         }
     }
+    let specializations = manifest
+        .resolved_specializations
+        .iter()
+        .map(|spec| format!("{}:{}", spec.profile.harness, spec.profile.id))
+        .collect();
     ValidationReport {
         id: manifest.id.clone(),
         version: manifest.version.clone(),
@@ -188,6 +194,7 @@ fn build_report(manifest: &PluginManifest, provider: &JsProvider) -> ValidationR
         exports,
         launch_source,
         resume_source,
+        specializations,
         warnings,
     }
 }
@@ -239,6 +246,12 @@ impl ValidationReport {
         out.push_str(&format!("capabilities: {}\n", self.capabilities.join(", ")));
         out.push_str(&format!("launch: {}\n", self.launch_source));
         out.push_str(&format!("resume: {}\n", self.resume_source));
+        if !self.specializations.is_empty() {
+            out.push_str(&format!(
+                "specializations: {}\n",
+                self.specializations.join(", ")
+            ));
+        }
         if !self.exports.is_empty() {
             out.push_str("agentProvider exports:\n");
             for (name, found, fallback) in &self.exports {
@@ -278,6 +291,7 @@ impl ValidationReport {
             "load": "ok",
             "capabilities": self.capabilities,
             "commandSources": { "launch": self.launch_source, "resume": self.resume_source },
+            "specializations": self.specializations,
             "exports": { "js": js, "fallback": fallback },
             "warnings": self.warnings,
         })
@@ -557,5 +571,61 @@ mod tests {
         );
         let report = validate_dir(&dir).expect("graph-node plugin passes");
         assert_eq!(report.capabilities, vec!["graphNodes"]);
+    }
+
+    #[test]
+    fn plugin_validate_checks_confined_specializations_and_refuses_escape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("df-plugin");
+        write(
+            &dir.join("plugin.json"),
+            r#"{
+                "id": "dwarf-fortress",
+                "version": "0.1.0",
+                "displayName": "Dwarf Fortress",
+                "hostApi": 2,
+                "hostIoJobs": true,
+                "capabilities": {},
+                "permissions": { "agent_commands": true },
+                "agentVerbs": ["status"],
+                "specializations": [{
+                    "id": "overseer",
+                    "harness": "rotterdom",
+                    "file": "specializations/overseer.json"
+                }],
+                "entry": "plugin.js"
+            }"#,
+        );
+        write(
+            &dir.join("specializations/overseer.json"),
+            r#"{
+                "id": "overseer",
+                "harness": "rotterdom",
+                "tools": { "policy": "exclusive", "allow": ["plugin:dwarf-fortress:status"] }
+            }"#,
+        );
+        write(&dir.join("plugin.js"), "module.exports.default = {};");
+        let report = validate_dir(&dir).expect("valid plugin specialization passes");
+        assert_eq!(report.specializations, vec!["rotterdom:overseer"]);
+
+        write(
+            &dir.join("plugin.json"),
+            r#"{
+                "id": "dwarf-fortress",
+                "version": "0.1.0",
+                "displayName": "Dwarf Fortress",
+                "hostApi": 2,
+                "hostIoJobs": true,
+                "capabilities": {},
+                "specializations": [{
+                    "id": "overseer",
+                    "harness": "rotterdom",
+                    "file": "../escape.json"
+                }],
+                "entry": "plugin.js"
+            }"#,
+        );
+        let err = validate_dir(&dir).expect_err("path escape must fail validate");
+        assert!(err.starts_with("manifest:"), "{err}");
     }
 }

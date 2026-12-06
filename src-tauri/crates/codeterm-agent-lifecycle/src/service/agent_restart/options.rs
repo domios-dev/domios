@@ -22,8 +22,6 @@ impl RestartOptionsExt for ServiceContext {
         if let Some(refusal) = self.tab_write_lock(tab_id) {
             return Err(AgentRestartError::BadRequest(refusal.to_string()).into());
         }
-        self.thaw_tab_for_restart(tab_id)
-            .map_err(AgentRestartError::BadRequest)?;
         let RestartOptions {
             force,
             grace_secs,
@@ -49,6 +47,37 @@ impl RestartOptionsExt for ServiceContext {
                 .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
             (resolved, tab.agent_type.clone(), tab.backing.clone())
         };
+        if matches!(
+            &backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { .. }
+        ) && !current_provider.as_deref().is_some_and(|provider| {
+            crate::service::agent_runtime::engine::requested(self, provider)
+        }) {
+            return Err(AgentRestartError::BadRequest(
+                "This chat backend does not declare same-session restart support".into(),
+            )
+            .into());
+        }
+        self.thaw_tab_for_restart(tab_id)
+            .map_err(AgentRestartError::BadRequest)?;
+        let (current_provider, backing) = {
+            let mux = self.mux.read();
+            let tab = mux
+                .get_tab(&resolved)
+                .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
+            (tab.agent_type.clone(), tab.backing.clone())
+        };
+        if matches!(
+            &backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { .. }
+        ) && !current_provider.as_deref().is_some_and(|provider| {
+            crate::service::agent_runtime::engine::requested(self, provider)
+        }) {
+            return Err(AgentRestartError::BadRequest(
+                "This chat backend does not declare same-session restart support".into(),
+            )
+            .into());
+        }
         if let Some(account) = account_restart.as_ref() {
             if fresh || handoff_history || target_provider.is_some() {
                 return Err(AgentRestartError::BadRequest(

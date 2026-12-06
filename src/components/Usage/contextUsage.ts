@@ -1,7 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
-import type { RuntimeUsageProjection, UsageSnapshot } from "../../types/usage";
-import { contextMeter } from "../Terminal/composerModels";
+import { classify, type RuntimeUsageProjection, type UsageSnapshot, type UsageState } from "../../types/usage";
 import { runtimeTokenBreakdown } from "./runtimeUsage";
+
+const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+export function formatCompactTokens(tokens: number): string {
+  return compactTokens.format(tokens);
+}
 
 export interface ContextTokenDetails {
   input: number;
@@ -10,43 +14,81 @@ export interface ContextTokenDetails {
   cacheWrite: number;
 }
 
-export interface ContextUsage {
-  used: number;
-  window: number;
-  percent: number;
-  /** Session tokens the harness reported for this tab, when it reports them. */
-  sessionTokens: number | null;
-  tokenBreakdown: string | null;
-  tokenDetails?: ContextTokenDetails | null;
+export interface SessionUsageSummary {
+  /** Cumulative session tokens (input + output) reported across the session, when available. */
+  tokens: number | null;
+  details: ContextTokenDetails | null;
+  breakdown: string | null;
   costMicros: number | null;
 }
 
-/** Whether a usage reading has quota windows or spend to show; without them the bubble shows the context fill instead. */
+interface ContextUsageBase {
+  state: UsageState;
+  chipText: string;
+  detailValue: string;
+  label: string;
+  detailNote: string;
+  tooltip: string;
+  ariaLabel: string;
+  session: SessionUsageSummary;
+}
+
+export type ContextUsage =
+  | (ContextUsageBase & {
+      kind: "remaining";
+      used: number;
+      window: number;
+      compactionThreshold: number | null;
+      limit: number;
+      limitKind: "compaction" | "window";
+      remaining: number;
+      usedPercent: number;
+      remainingPercent: number;
+    })
+  | (ContextUsageBase & {
+      kind: "occupancy_only";
+      used: number;
+      window: null;
+      compactionThreshold: null;
+      limit: null;
+      limitKind: null;
+      remaining: null;
+      usedPercent: null;
+      remainingPercent: null;
+      state: "neutral";
+    })
+  | (ContextUsageBase & {
+      kind: "unknown";
+      used: null;
+      window: null;
+      compactionThreshold: null;
+      limit: null;
+      limitKind: null;
+      remaining: null;
+      usedPercent: null;
+      remainingPercent: null;
+      state: "neutral";
+    });
+
+/** Whether a usage reading has quota windows or spend to show; without them the bubble shows context alone. */
 export function hasQuota(snapshot: UsageSnapshot | null | undefined): boolean {
   return Boolean(snapshot && (snapshot.session_pct != null || snapshot.weekly_pct != null
     || snapshot.spend_cents != null || snapshot.spend_remaining_cents != null));
 }
 
-/**
- * The context-window fill a harness reported for a tab (`tab.context`: used_tokens / window_tokens), with its session
- * tokens and cost when reported. Nothing reported, nothing returned: the bubble never invents numbers.
- */
-export function contextUsage(context: unknown, runtime: RuntimeUsageProjection | null | undefined): ContextUsage | null {
-  const meter = contextMeter(context);
-  if (!meter) return null;
-  const tokens = runtime?.token_usage?.value;
-  return {
-    ...meter,
-    sessionTokens: tokens ? tokens.input_tokens + tokens.output_tokens : null,
-    tokenBreakdown: tokens && runtime ? runtimeTokenBreakdown(runtime) : null,
-    tokenDetails: tokens ? {
-      input: tokens.input_tokens ?? 0,
-      output: tokens.output_tokens ?? 0,
-      cacheRead: tokens.cache_read_tokens ?? 0,
-      cacheWrite: tokens.cache_write_tokens ?? 0,
-    } : null,
-    costMicros: tokens?.cost_micros ?? contextCostMicros(context),
-  };
+/** Whether the projection carries observed context occupancy/remaining to display beside account quota. */
+export function hasReportedContext(
+  usage: ContextUsage | null | undefined,
+): usage is Extract<ContextUsage, { kind: "remaining" | "occupancy_only" }> {
+  return usage != null && usage.kind !== "unknown";
+}
+
+function nonNegativeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function positiveInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value > 0 ? value : null;
 }
 
 function contextCostMicros(context: unknown): number | null {
@@ -54,25 +96,156 @@ function contextCostMicros(context: unknown): number | null {
   return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 1e6) : null;
 }
 
+function readContextFields(context: unknown, runtime: RuntimeUsageProjection | null | undefined): {
+  used: number | null;
+  window: number | null;
+  compactionThreshold: number | null;
+} {
+  const raw = context && typeof context === "object" ? (context as Record<string, unknown>) : null;
+  const runtimeTokens = runtime?.token_usage?.value;
+  const rawUsed = raw ? nonNegativeInt(raw.used_tokens) : null;
+  const rawWindow = raw ? nonNegativeInt(raw.window_tokens) : null;
+  const rawThreshold = raw ? positiveInt(raw.compaction_threshold_tokens) : null;
+  if (rawUsed != null && rawWindow != null) {
+    return { used: rawUsed, window: rawWindow, compactionThreshold: rawThreshold };
+  }
+  const rtUsed = nonNegativeInt(runtimeTokens?.used_tokens);
+  const rtWindow = nonNegativeInt(runtimeTokens?.window_tokens);
+  const rtThreshold = positiveInt(runtimeTokens?.compaction_threshold_tokens);
+  if (rtUsed != null && rtWindow != null) {
+    return { used: rtUsed, window: rtWindow, compactionThreshold: rtThreshold };
+  }
+  return { used: null, window: null, compactionThreshold: null };
+}
+
+/**
+ * Shared context projection across every harness and surface.
+ * Shows percentage of the compaction threshold (or model window when no compaction threshold is reported)
+ * currently used, computed from the last request's real occupancy. Unknown limits stay honest and never fabricate a percentage.
+ */
+export function contextUsage(context: unknown, runtime: RuntimeUsageProjection | null | undefined): ContextUsage | null {
+  const { used, window: rawWindow, compactionThreshold: rawThreshold } = readContextFields(context, runtime);
+  const tokens = runtime?.token_usage?.value;
+  const session: SessionUsageSummary = {
+    tokens: tokens ? tokens.input_tokens + tokens.output_tokens : null,
+    details: tokens ? {
+      input: tokens.input_tokens ?? 0,
+      output: tokens.output_tokens ?? 0,
+      cacheRead: tokens.cache_read_tokens ?? 0,
+      cacheWrite: tokens.cache_write_tokens ?? 0,
+    } : null,
+    breakdown: tokens && runtime ? runtimeTokenBreakdown(runtime) : null,
+    costMicros: tokens?.cost_micros ?? contextCostMicros(context),
+  };
+
+  if (used != null) {
+    const window = rawWindow != null && rawWindow > 0 ? rawWindow : null;
+    const compactionThreshold = window != null && rawThreshold != null
+      ? Math.min(rawThreshold, window)
+      : null;
+    const limit = compactionThreshold ?? window;
+    if (limit != null && limit > 0) {
+      const limitKind: "compaction" | "window" = compactionThreshold != null ? "compaction" : "window";
+      const remaining = Math.max(0, limit - used);
+      const usedPercent = Math.min(100, (used * 100) / limit);
+      const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
+      const remainingText = `${formatCompactTokens(remaining)} left`;
+      const chipText = `${Math.round(usedPercent)}%`;
+      const label = "Context";
+      const effectiveWindow = window!;
+      const detailNote = limitKind === "compaction" && effectiveWindow > limit
+        ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText} (${formatCompactTokens(effectiveWindow)} window)`
+        : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used · ${remainingText}`;
+      const tooltip = `${label} · ${chipText} used (${formatCompactTokens(used)} / ${formatCompactTokens(limit)})`;
+      const ariaLabel = `context ${chipText} used (${formatCompactTokens(used)} of ${formatCompactTokens(limit)})`;
+      return {
+        kind: "remaining",
+        used,
+        window: effectiveWindow,
+        compactionThreshold,
+        limit,
+        limitKind,
+        remaining,
+        usedPercent,
+        remainingPercent,
+        state: classify(usedPercent),
+        chipText,
+        detailValue: chipText,
+        label,
+        detailNote,
+        tooltip,
+        ariaLabel,
+        session,
+      };
+    }
+
+    const usedText = formatCompactTokens(used);
+    return {
+      kind: "occupancy_only",
+      used,
+      window: null,
+      compactionThreshold: null,
+      limit: null,
+      limitKind: null,
+      remaining: null,
+      usedPercent: null,
+      remainingPercent: null,
+      state: "neutral",
+      chipText: usedText,
+      detailValue: `${usedText} used`,
+      label: "Context",
+      detailNote: "Limit unknown",
+      tooltip: `Context · ${usedText} used (limit unknown)`,
+      ariaLabel: `context ${usedText} used, limit unknown`,
+      session,
+    };
+  }
+
+  if (session.tokens != null || session.costMicros != null) {
+    return {
+      kind: "unknown",
+      used: null,
+      window: null,
+      compactionThreshold: null,
+      limit: null,
+      limitKind: null,
+      remaining: null,
+      usedPercent: null,
+      remainingPercent: null,
+      state: "neutral",
+      chipText: "—",
+      detailValue: "—",
+      label: "Context",
+      detailNote: "Limit unknown",
+      tooltip: "Context · limit unknown",
+      ariaLabel: "context limit unknown",
+      session,
+    };
+  }
+
+  return null;
+}
+
 export function formatCostMicros(micros: number): string {
   return `$${(micros / 1e6).toFixed(2)}`;
 }
 
-// The usage bubble that shows a tab's context fill claims it, so the separate context meter does not repeat it.
-const claimed = new Set<string>();
-const listeners = new Set<() => void>();
-const notify = () => listeners.forEach((listener) => listener());
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
-export function useClaimContext(tabId: string | undefined, active: boolean): void {
-  useEffect(() => {
-    if (!tabId || !active) return;
-    claimed.add(tabId);
-    notify();
-    return () => { claimed.delete(tabId); notify(); };
-  }, [tabId, active]);
+export function contextUsageLabel(usage: ContextUsage): string {
+  return usage.ariaLabel;
 }
 
-export function useContextClaimed(tabId: string): boolean {
-  return useSyncExternalStore(subscribe, () => claimed.has(tabId), () => false);
+export function contextMetricForGlyph(usage: ContextUsage): {
+  key: "context";
+  pct: number | null;
+  text: string;
+  label: string;
+  tooltip: string;
+} {
+  return {
+    key: "context",
+    pct: usage.usedPercent,
+    text: usage.chipText,
+    label: usage.label,
+    tooltip: usage.tooltip,
+  };
 }

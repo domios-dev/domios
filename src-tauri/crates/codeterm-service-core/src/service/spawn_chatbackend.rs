@@ -261,19 +261,8 @@ impl ServiceContext {
             );
         }
 
-        let (ws_id, ws_cwd) = {
-            let mux = self.mux.read();
-            let id = crate::service::spawn::resolve_spawn_workspace_id(
-                spec.workspace_id.clone(),
-                spec.parent_tab_id.as_deref(),
-                spec.creator_tab_id.as_deref(),
-                |pid| mux.find_workspace_for_tab(pid),
-                mux.get_active_workspace().map(|w| w.id.clone()),
-                mux.list_workspaces().first().map(|w| w.id.clone()),
-            )?;
-            let cwd = mux.get_workspace(&id).and_then(|ws| ws.cwd.clone());
-            (id, cwd)
-        };
+        let resolved_ws = self.resolve_guarded_agent_workspace_for_spec(&spec)?;
+        let (ws_id, ws_cwd) = (resolved_ws.id, resolved_ws.cwd);
         let (resolved_cwd, warning) = if local_runtime {
             Self::resolve_agent_cwd(&spec.cwd, &ws_cwd)
         } else {
@@ -461,17 +450,21 @@ impl ServiceContext {
             self.emit_state_changed(MuxEmitCause::TabLifecycle);
         }
 
-        if let Some(launch) = launch.filter(|launch| launch.params.manager_bootstrap.is_some()) {
-            let mut params = launch.params.clone();
-            params.system_prompt = config["systemPrompt"].as_str().map(str::to_owned);
-            super::orchestrator::bind_manager_launch_identity(self, &tab_id, &mut params)
-                .inspect_err(|_| {
-                    if provisional.is_none() {
-                        self.rollback_provisional_tab(&ws_id, &tab_id);
-                    }
-                })?;
-            config["systemPrompt"] = serde_json::json!(params.system_prompt);
-        }
+        let native_system_prompt = runtime_launch::bind_launch_prompt_layers(
+            self,
+            &tab_id,
+            &mut config,
+            launch,
+            local_runtime,
+            self.chatbackend_registry
+                .get(&plugin_id)
+                .is_some_and(|backend| backend.supports_session_config()),
+        )
+        .inspect_err(|_| {
+            if provisional.is_none() {
+                self.rollback_provisional_tab(&ws_id, &tab_id);
+            }
+        })?;
         let history_meta = config.clone();
 
         if let Some(provisional) = &provisional {
@@ -549,6 +542,7 @@ impl ServiceContext {
                 workspace_id: ws_id,
                 config,
                 history_meta,
+                native_system_prompt,
                 regenerable_runtime_prompt: launch
                     .is_some_and(|launch| launch.params.regenerable_runtime_prompt),
                 runtime_fork,
@@ -602,6 +596,7 @@ impl ServiceContext {
             LaunchContext {
                 boundary: Some(&boundary),
                 cron_owner: owner.as_ref(),
+                native_system_prompt: metadata.params.system_prompt.as_deref(),
                 ..Default::default()
             },
         );

@@ -391,10 +391,29 @@ async fn apply_config_patch(
         }
     }
     codeterm_service_core::config::sanitize_plugin_settings(&mut new_cfg);
-    if new_cfg.general_agent.agent_provider != cfg.general_agent.agent_provider {
+    let general_provider_changed =
+        new_cfg.general_agent.agent_provider != cfg.general_agent.agent_provider;
+    let general_profile_changed =
+        new_cfg.general_agent.launch_profile != cfg.general_agent.launch_profile;
+    if general_provider_changed || general_profile_changed {
+        if general_provider_changed && !general_profile_changed {
+            let declares_launch_profiles = state
+                .svc
+                .agent_registry
+                .with_provider(&new_cfg.general_agent.agent_provider, |provider| {
+                    provider
+                        .agent_runtime()
+                        .is_some_and(|runtime| runtime.launch_profiles.is_some())
+                })
+                .unwrap_or(false);
+            if !declares_launch_profiles {
+                new_cfg.general_agent.launch_profile = None;
+            }
+        }
         codeterm_service_core::service::general_agent::validate_general_agent_provider(
             &state.svc.agent_registry,
             &new_cfg.general_agent.agent_provider,
+            new_cfg.general_agent.launch_profile.as_deref(),
         )
         .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
     }

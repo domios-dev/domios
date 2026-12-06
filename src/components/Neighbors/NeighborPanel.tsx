@@ -42,7 +42,7 @@ export function ConciergeRecoveryNotice({ status, friendName, onSetUpWithGeneral
 export function NeighborPrivacyNote({ className = "" }: { className?: string }) {
   return <p className={`neighbor-privacy ${className}`.trim()}>
     <Lock size={11} aria-hidden="true" />
-    <span>End-to-end encrypted. Messages are deleted from our servers once delivered; your history lives only on your machines.</span>
+    <span>End-to-end encrypted. Server copies are deleted after delivery. History stays on your machines.</span>
   </p>;
 }
 

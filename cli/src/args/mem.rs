@@ -812,6 +812,9 @@ pub enum MemGraphAction {
         /// Per-hub raw neighbor sample with titles (default 0: clusters only).
         #[arg(long, default_value_t = 0)]
         sample: u32,
+        /// Return a bounded page of lossless JSON path/value records (zero-based).
+        #[arg(long)]
+        page: Option<usize>,
     },
     /// List connected components of size <= max-size — disconnected
     /// "islands" the Dreamer should bridge or delete. Returns component

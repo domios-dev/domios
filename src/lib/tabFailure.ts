@@ -1,4 +1,4 @@
-import type { AgentRuntimeState } from "./agentRuntimeState";
+import { effectiveRestoreState, type AgentRuntimeState } from "./agentRuntimeState";
 import type { ErrorDescription } from "./describeError";
 import type { BootStage, Tab, TabStatus } from "./types";
 
@@ -19,6 +19,8 @@ export interface TabFailureFacts {
   launched: boolean;
   /** A chat runtime has no thread to resume before its first session, so only a new session can recover it. */
   chatBacked?: boolean;
+  /** Whether the selected provider declares managed runtime recovery; undefined means unknown. */
+  runtimeDeclared?: boolean;
 }
 
 type TabSessionFacts = Pick<Partial<Tab>, "session_bound" | "agent_session_id" | "backing" | "boot_stage">;
@@ -37,13 +39,22 @@ const ENDED: TabFailure = { kind: "ended", label: "Ended", recovery: null };
 const LAUNCH_FAILED: TabFailure = { kind: "launch_failed", label: "Launch failed", recovery: "restart" };
 const START_UNBOUND: TabFailure = { ...LAUNCH_FAILED, recovery: "start_new_session" };
 const SESSION_UNAVAILABLE: TabFailure = { kind: "session_unavailable", label: "Session unavailable", recovery: "start_new_session" };
+const STORE_MISMATCH: TabFailure = { kind: "runtime_needs_recovery", label: "Store mismatch", recovery: "restart" };
+const RECOVERY_EXHAUSTED: TabFailure = { kind: "runtime_needs_recovery", label: "Recovery failed", recovery: "restart" };
 const RUNTIME_NEEDS_RECOVERY: TabFailure = { kind: "runtime_needs_recovery", label: "Runtime needs recovery", recovery: "restart" };
 const RUNTIME_STOPPED: TabFailure = { kind: "runtime_stopped", label: "Runtime stopped", recovery: "restart" };
+const LEGACY_CHAT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", recovery: null };
+const LEGACY_CHAT_LAUNCH: TabFailure = { kind: "launch_failed", label: "Launch failed", recovery: null };
 const AGENT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", recovery: "restart" };
 
 /** The one mapping from a failed tab's facts to its name and recovery; the failure code decides, never a reason's wording. */
-export function tabFailure({ status, bootStage, runtime, launched, chatBacked }: TabFailureFacts): TabFailure {
+export function tabFailure({ status, bootStage, runtime, launched, chatBacked, runtimeDeclared }: TabFailureFacts): TabFailure {
   if (status === "Dead") return ENDED;
+  if (chatBacked && (runtimeDeclared === false || (runtimeDeclared === undefined && !runtime))) return launched ? LEGACY_CHAT_ERROR : LEGACY_CHAT_LAUNCH;
+  const restore = effectiveRestoreState(runtime);
+  if (restore?.kind === "store_mismatch") return STORE_MISMATCH;
+  if (restore?.kind === "budget_exhausted") return RECOVERY_EXHAUSTED;
+  if (restore?.kind === "gone") return SESSION_UNAVAILABLE;
   if (runtime?.state === "degraded" && (runtime.failureCode === "session_load_refused" || runtime.failureCode === "thread_not_found")) return SESSION_UNAVAILABLE;
   if (runtime?.state === "degraded" && runtime.failureCode === "runtime_start_unbound") return START_UNBOUND;
   if (!launched) return chatBacked ? START_UNBOUND : LAUNCH_FAILED;

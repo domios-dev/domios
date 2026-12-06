@@ -449,3 +449,37 @@ async fn peer_cron_topic_follows_read_cron_grant_and_strips_body() {
     assert_eq!(frames[1]["event_type"], "cron-run-finished");
     assert_eq!(frames[1]["data"], serde_json::json!({}));
 }
+
+#[test]
+fn runtime_install_peer_event_requires_full_access_and_projects_contract() {
+    let event = SystemEvent::Generic {
+        event_type: "app-runtime-install".into(),
+        data: serde_json::json!({ "operation_id": "operation", "runtime": "node", "phase": "failed", "error": "failed", "secret": "omit" }),
+    };
+    assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
+    assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| false));
+    let (name, payload) = peer_rail_frame(&event).unwrap();
+    assert_eq!(name, "app-runtime-install");
+    assert_eq!(payload["operation_id"], "operation");
+    assert_eq!(payload["phase"], "failed");
+    assert!(payload.get("secret").is_none());
+    let invalid = SystemEvent::Generic {
+        event_type: "app-runtime-install".into(),
+        data: serde_json::json!({ "operation_id": "operation", "runtime": "other", "phase": "completed" }),
+    };
+    assert!(peer_rail_frame(&invalid).is_none());
+}
+
+#[test]
+fn browser_install_peer_event_is_owner_scoped_and_filtered() {
+    let event = SystemEvent::Generic {
+        event_type: "browser-runtime-install".into(),
+        data: serde_json::json!({"operation_id":"operation", "phase":"failed", "error":"retry", "secret":"omit"}),
+    };
+    assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
+    assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| false));
+    let (name, payload) = peer_rail_frame(&event).unwrap();
+    assert_eq!(name, "browser-runtime-install");
+    assert_eq!(payload["phase"], "failed");
+    assert!(payload.get("secret").is_none());
+}

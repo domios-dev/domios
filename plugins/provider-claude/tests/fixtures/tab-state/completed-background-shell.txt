@@ -1,0 +1,11 @@
+● Opaque completed response.
+
+✻ Cogitated for 1s · done 12:58 · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage
+
+  ● main
+  ◯ general-purpose  waiting on 1 shell · Opaque task · since 4:08

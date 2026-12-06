@@ -46,12 +46,7 @@ fn provider_command_for_reseed(
     };
     svc.agent_registry
         .with_provider(&provider_id, |provider| {
-            if mode == "compact" {
-                provider.compact_command()
-            } else {
-                provider.fresh_context_command()
-            }
-            .map(str::to_string)
+            provider.fresh_context_command().map(str::to_string)
         })
         .flatten()
         .ok_or_else(|| JsonRpcError {
@@ -126,6 +121,13 @@ pub(super) fn dispatch(
                     message: format!("invalid handoff reseed params: {e}"),
                     data: None,
                 })?;
+            if request.mode == "compact" {
+                return Err(JsonRpcError {
+                    code: -32602,
+                    message: "Automatic compact reseed is unavailable without native completion evidence; save the handoff and use domios agent compact".into(),
+                    data: None,
+                });
+            }
             let command = provider_command_for_reseed(svc, &request.tab_id, &request.mode)?;
             let detail = store
                 .show_handoff(&id, request.selector.as_deref())

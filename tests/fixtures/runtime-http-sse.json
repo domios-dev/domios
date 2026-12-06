@@ -1360,6 +1360,57 @@
         "--port={httpPort}"
       ]
     },
+    "storeEnvironment": [
+      {
+        "variable": "OPENCODE_DB",
+        "role": "data",
+        "kind": "file"
+      },
+      {
+        "variable": "XDG_DATA_HOME",
+        "role": "data",
+        "defaultPath": "~/.local/share",
+        "instanceSubdir": "data",
+        "subdir": "opencode",
+        "kind": "directory",
+        "required": true
+      },
+      {
+        "variable": "XDG_CONFIG_HOME",
+        "role": "config",
+        "defaultPath": "~/.config",
+        "instanceSubdir": "config",
+        "subdir": "opencode",
+        "kind": "directory",
+        "required": true
+      },
+      {
+        "variable": "OPENCODE_CONFIG_DIR",
+        "role": "config",
+        "kind": "directory"
+      },
+      {
+        "variable": "OPENCODE_CONFIG",
+        "role": "config",
+        "kind": "file"
+      },
+      {
+        "variable": "XDG_STATE_HOME",
+        "role": "data",
+        "defaultPath": "~/.local/state",
+        "instanceSubdir": "state",
+        "subdir": "opencode",
+        "kind": "directory"
+      },
+      {
+        "variable": "XDG_CACHE_HOME",
+        "role": "data",
+        "defaultPath": "~/.cache",
+        "instanceSubdir": "cache",
+        "subdir": "opencode",
+        "kind": "directory"
+      }
+    ],
     "httpSse": {
       "readinessPrefix": "opencode server listening on ",
       "passwordEnv": "OPENCODE_SERVER_PASSWORD",
@@ -1440,6 +1491,10 @@
           "method": "POST",
           "path": "/session/{sessionID}/abort"
         },
+        "session.summarize": {
+          "method": "POST",
+          "path": "/session/{sessionID}/summarize"
+        },
         "permission.reply": {
           "method": "POST",
           "path": "/permission/{requestID}/reply"
@@ -1519,9 +1574,13 @@
               "method": "PUT",
               "path": "/api/experimental/session/{sessionID}/instructions/entries/{key}"
             },
-              "session.abort": {
+            "session.abort": {
               "method": "POST",
               "path": "/api/session/{sessionID}/interrupt"
+            },
+            "v2.session.compact": {
+              "method": "POST",
+              "path": "/api/session/{sessionID}/compact"
             },
             "v2.permission.reply": {
               "method": "POST",
@@ -1538,6 +1597,10 @@
             "v2.provider.list": {
               "method": "GET",
               "path": "/api/provider"
+            },
+            "v2.model.list": {
+              "method": "GET",
+              "path": "/api/model"
             }
           },
           "requestEvents": {
@@ -1587,7 +1650,8 @@
         "provider.list",
         "provider.auth",
         "v2.integration.list",
-        "v2.provider.list"
+        "v2.provider.list",
+        "v2.model.list"
       ],
       "openThread": [
         "session.create",
@@ -1622,6 +1686,10 @@
         "v2.form.reject"
       ],
       "control": [
+        "session.get",
+        "v2.session.get",
+        "session.summarize",
+        "v2.session.compact",
         "provider.list",
         "provider.auth",
         "provider.authorize",

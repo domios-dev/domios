@@ -16,7 +16,38 @@ the former product directory has no special mapping. Filesystem grants still app
 The SDK package name and `CODETERM_*` host environment variables remain the
 public technical contract; they do not select a legacy data root.
 
+## Local usage accounting
+
+`usageAccounting()` selects transcript, completed runtime response, or unreported
+accounting. A runtime adapter may override it with the pure
+`runtimeUsageAccounting(context)` hook when its authenticated session protocol owns
+the choice. Unknown protocol or binding evidence returns `unreported`; an absent
+file alone never establishes runtime authority. Transcript source discovery must
+identify the exact applicable session. The local ledger retains that session's
+accounting authority across reloads and later source discovery.
+
+A chat backend may expose the read-only `completedUsage(sessionId)` hook. It returns
+at most 1024 `CompletedUsage` records from that exact session, containing stable
+response identities, actual token counters, completion timestamps in epoch seconds,
+and the model used for each response when available. Persist this metadata before
+publishing completion. Do not return incomplete requests, conversation payloads,
+or a token split inferred from a total. Return all retained completed records;
+the host deduplicates them through the local runtime usage archive.
+
+Completed polls trigger metadata reads once per observed transcript cursor.
+Failed metadata reads leave Chat success and the accounting read cursor intact;
+the next idle poll can retry. Providers without the hook incur no metadata call.
+These hooks add no host I/O, network, SQLite, or environment authority.
+
 ## Host I/O jobs
+
+HTTP/SSE GET request parameters may use `responseFields` to keep named top-level
+response fields and selected object members of their array entries. Members may
+be bare keys or JSON Pointers into objects (at most eight segments and 4096 bytes).
+Pointers preserve their object structure and use `~0`/`~1` escaping. Existing
+transport and runtime byte limits still apply. This lets a provider select the
+exact model's capability without marshalling unrelated catalogue metadata into
+QuickJS; it grants no new origin, filesystem, SQLite or environment access.
 
 Every plugin must declare `hostIoJobs: true`; Domios 1.20.0 refuses false or
 omitted declarations before evaluating the bundle. `hostApi` remains 2. Plugins use
@@ -54,6 +85,10 @@ helpers remain synchronous, including `host.fs.expandHome` and `host.expandHome`
 The `host.fs` namespace exposes only that pure path helper. `host.io.fs` provides generator equivalents for
 filesystem operations; `host.io.exec` and `host.io.fetch` await their existing
 host-owned process/network jobs. Pure provider exports need no generator.
+HTTP streaming jobs honor an explicit `timeoutMs` up to 600000 ms; ordinary
+fetch requests remain capped at 30000 ms. Both default to 5000 ms, and a
+physical decision deadline can shorten either bound. A timeout never permits
+replaying a request whose delivery is uncertain.
 Foreground exec captures at most 131072 bytes per stdout/stderr stream. An
 oversized stream returns `error: "output_too_large: ..."`, `truncated: true`,
 and `outputTooLarge: {stream, limitBytes, actualBytes}` alongside the exit code
@@ -324,6 +359,19 @@ export default plugin;
 `localRecordingTrigger.button` supplies the selected interface/collection, report schema, approved singleton button usages, press usage and duplicate window. Native adapters validate that declared shape instead of branching on manufacturer identity. A missing native mapping remains unavailable.
 
 
+## Context compaction
+
+An initialized runtime may declare `sessionCapabilities.compact: true` for its
+native `control` action `compact`. Alternatively, `compactCommand` names the
+exact command that must also occur in that bound session's advertised commands.
+The provider validates that advertisement again before invoking the protocol
+command; it must not prepend bootstrap instructions or substitute a summary prompt.
+Core routes neither option through ordinary Chat sends. Unsupported sessions refuse.
+An operation acknowledgement means requested; native stream events establish
+compacting, completion or failure. Completed records retain their native identities
+when projected from history. Host context reinjection runs only where its native
+operation is declared; providers otherwise retain their own session instructions.
+
 ## Turn-scoped runtime requests
 
 A stdio provider can declare `agentRuntime.turnScopedRequests: ["submitTurn"]`
@@ -337,6 +385,17 @@ its `initialized` result. The host then submits during that turn with
 and answers in its own reply. Return a `refused` step with `beforeAcceptance: true`
 only when the agent proved it did not take the input; the host holds it for the
 next prompt. Any other failure stays uncertain and is never resent.
+
+For an HTTP/SSE provider with `completionEvents: true`, a joined request's reply
+acknowledges admission only. Original execution completion retires the live
+request, including a lost reply. Up to eight late write witnesses and their
+claims remain available for exact provider evidence; eviction leaves the
+original input uncertain and never replays it. This bounded retention cannot
+consume live request admission. This input request never owns foreground
+activity, completion or cancellation of that execution. A reducer must prove
+actual consumption, not queue admission, and attribute it to the execution whose
+authenticated event ordering contains it. A successor execution receives its own
+turn identity; ambiguous consumption remains unconfirmed and never replays.
 
 The write receipt releases the submit gate with a written/awaiting-evidence
 outcome, displayed as `submit_unconfirmed`; it does not invent delivery. The first
@@ -389,3 +448,44 @@ Providers declaring remote or stored history keep their existing history path.
 Fallback transcript I/O failures log once per session and operation, then allow
 runtime startup and turn settlement to continue. Binding changes still supersede
 a restore.
+
+
+### Persisted ChatBackend input boundaries
+
+A backend implements all three optional synchronous ports to support durable
+follow-ups: `inboundBoundary(sessionId)`, `consumeInboundBoundary(sessionId,
+request)` and `inboundBoundaryStatus(sessionId, boundaryId)`. Missing any port
+leaves this capability disabled. The host retains the actual opening adapter and
+validates its own tab/session/nonce before invoking it.
+
+A ready boundary identifies the session, binding nonce, boundary ID, target run,
+round and kind. `domios_result` additionally identifies a genuine completed own
+native Domios call and its persisted result row; it pauses before the next model
+request, after every sibling call has a matched terminal result. The host also
+observes the exact call/result rows (`toolId` and result row ID). Prose and
+ordinary file/shell results are not this boundary. `idle` names a fresh target run
+(first run is 1, round is 0); consumption there never claims to join the prior run.
+
+The consume request repeats the identity plus ordered `{sendId,text}` claims.
+Persist the original IDs, their user-context append and the immutable receipt
+atomically before returning `consumed`, publishing user rows with those original
+IDs, or advancing the next model step. An empty native batch returns `released`
+and resumes; an empty idle batch does not advance a run. Repeated IDs with
+changed input are refused before acceptance. The host sends claimed text once.
+`refused_before_acceptance` must repeat the exact boundary identity and may return
+either an empty `sendIds` array or the exact requested IDs in order. Other IDs do
+not establish a zero-write refusal.
+Exceptions after a save attempt remain uncertain. A status read carries only
+boundary identity and must not replay text. Only an exact persisted receipt can
+confirm consumption; admission, enqueue success and model prose cannot. Host
+claims and receipt metadata are bounded independently of live prompt admission.
+This port accepts bounded plain text; attachments, captures and prepared body
+leases require another supported input surface.
+
+Opening context keeps layers explicit: `ctx.systemPrompt` is the opaque
+host-owned Domios context; `ctx.customPrompt` is the replaceable custom section.
+ChatBackend config producers use `hostSystemPrompt` and `customPrompt`, never
+`config.systemPrompt`. An explicit `promptMode` may select `normal` or
+`full_custom`; it never broadens tool policy or daemon authority. The harness owns
+its base identity/tool/policy layer and its one ordered composer. Native runtime
+instruction bytes remain a separate host contract.

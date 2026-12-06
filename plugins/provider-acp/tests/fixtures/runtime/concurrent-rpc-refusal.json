@@ -150,7 +150,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -667,7 +670,8 @@
             "binaryVersion": "0.0.1",
             "sessionCapabilities": {
               "list": true,
-              "close": true
+              "close": true,
+              "compactCommand": "compact"
             }
           },
           "events": [

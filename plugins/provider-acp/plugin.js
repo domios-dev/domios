@@ -1516,6 +1516,7 @@ function initial(ctx, raw, cursor) {
     evidenced: [...state.evidenced],
     compacted: [...state.compacted],
     seenItems: [...state.seenItems],
+    ...state.compactionStatuses ? { compactionStatuses: Object.assign(/* @__PURE__ */ Object.create(null), state.compactionStatuses) } : {},
     ...state.chunk ? { chunk: { ...state.chunk } } : {},
     ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
   };
@@ -1739,6 +1740,34 @@ function submittedRow(state, events, submitted, evidenced) {
   }
 }
 var MODE_MARKER = /^\[MODE_UPDATE\] ([A-Za-z][\w-]*)$/;
+function compactionUpdate(state, events, update) {
+  const id = validToolCallId(update.compactionId ?? update.messageId ?? update.id);
+  const status = update.status;
+  if (!id || !["in_progress", "started", "completed", "failed", "cancelled"].includes(String(status))) return;
+  const previous = state.compactionStatuses?.[id];
+  if (state.compacted.includes(id) || previous && !["in_progress", "started"].includes(previous)) return;
+  if (status === "in_progress" || status === "started") {
+    if (state.compacting === id) return;
+    state.compacting = id;
+    if (!state.loading) events.push({ kind: "turnState", threadId: state.sessionId, state: "working", detail: "compacting" });
+    return;
+  }
+  const active = state.compacting === id;
+  if (active) delete state.compacting;
+  const statuses = state.compactionStatuses ?? (state.compactionStatuses = /* @__PURE__ */ Object.create(null));
+  statuses[id] = String(status);
+  let retainedBytes = 2, retained = 0;
+  for (const key of Object.keys(statuses).reverse()) {
+    const bytes = utf8Length(JSON.stringify(key)) + utf8Length(JSON.stringify(statuses[key])) + 2;
+    if (++retained > 32 || retainedBytes + bytes > 8192) delete statuses[key];
+    else retainedBytes += bytes;
+  }
+  if (status === "completed") {
+    state.compacted.push(id);
+    events.push({ kind: "contextCompacted", threadId: state.sessionId, itemId: id });
+    if (active && !state.loading) events.push({ kind: "turnState", threadId: state.sessionId, state: "idle" });
+  } else if (!state.loading) events.push({ kind: "turnState", threadId: state.sessionId, state: "idle", detail: status === "cancelled" ? "interrupted" : "failed" });
+}
 function sessionUpdate(raw) {
   const update = object(raw);
   const content = object(update.content);
@@ -1914,13 +1943,9 @@ ${body2}`;
             state.lastTitle = title;
             events.push({ kind: "sessionTitle", threadId: ctx.threadId, title });
           }
-          const compaction = object(object(update._meta).compaction);
+          const compaction = object(object(update._meta)["opencode/compaction"]);
           if (!Object.keys(compaction).length) continue;
-          const id = text(compaction.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
-          if (!state.compacted.includes(id)) {
-            state.compacted.push(id);
-            events.push({ kind: "contextCompacted", threadId: ctx.threadId, itemId: id });
-          }
+          compactionUpdate(state, events, compaction);
         }
       } else if (kind === "usage_update" || kind === "turn_completed" || kind === "quota_update") {
         const mapped = contextUsage(ctx.threadId, update);
@@ -1939,12 +1964,10 @@ ${body2}`;
             if (rateLimits.length) events.push({ kind: "rateLimits", threadId: ctx.threadId, rateLimits });
           }
         }
-      } else if (kind === "compaction_update" || kind === "compaction_summary_chunk") {
-        const id = text(update.id) ?? `${ctx.threadId}:compaction:${state.turn}`;
-        if (!state.compacted.includes(id)) {
-          state.compacted.push(id);
-          events.push({ kind: "contextCompacted", threadId: ctx.threadId, itemId: id });
-        }
+      } else if (kind === "compaction_update") {
+        compactionUpdate(state, events, update);
+      } else if (kind === "compaction_summary_chunk") {
+        continue;
       } else if (kind === "agent_notice") {
         if (typeof update.message === "string" && update.message.length)
           events.push({ kind: "notice", threadId: ctx.threadId, message: update.message.slice(0, 4096) });
@@ -2583,7 +2606,7 @@ function refuseThread(op, state, code, message) {
   return refused(code, message);
 }
 function clientCapabilities(ctx) {
-  return { fs: { readTextFile: ctx.clientBridges?.fsRead === true, writeTextFile: ctx.clientBridges?.fsWrite === true }, terminal: ctx.clientBridges?.terminal === true };
+  return { fs: { readTextFile: ctx.clientBridges?.fsRead === true, writeTextFile: ctx.clientBridges?.fsWrite === true }, terminal: ctx.clientBridges?.terminal === true, session: { compaction: {} } };
 }
 function sessionRequest(ctx, capabilities, method, sessionId, forceStdio = false) {
   const { servers: mcpServers, transport } = selectHostMcpServers(ctx, capabilities, forceStdio);
@@ -2598,11 +2621,12 @@ function attachmentFileName(rawPath) {
 function sessionCapabilitiesSummary(raw) {
   const session = object4(object4(raw).sessionCapabilities);
   const summary = {
+    compactCommand: "compact",
     ...record(session.fork) ? { fork: true } : {},
     ...record(session.list) ? { list: true } : {},
     ...record(session.close) ? { close: true } : {}
   };
-  return Object.keys(summary).length ? summary : void 0;
+  return summary;
 }
 function normalizeSessionCwd(rawPath) {
   let normalized = rawPath.trim().replace(/\\/g, "/");
@@ -2678,6 +2702,14 @@ function runtimePlan(ctx, op) {
   }
   const state = negotiated(ctx);
   if (!state) return refusePlan("ACP initialization is required for this runtime epoch");
+  if (op.kind === "control" && op.action === "compact") {
+    const sessionId = ownSession(ctx, state);
+    if (!state.settings?.commands?.some((command) => command.name === "compact")) return refusePlan("Compaction was not advertised by this session");
+    if (state.inFlight || ctx.activeTurnId) return refusePlan("Compaction requires an idle ACP session");
+    state.nativeCompaction = true;
+    state.cursor.loading = false;
+    return request(methods.prompt, { sessionId, prompt: [{ type: "text", text: "/compact" }] });
+  }
   if (op.kind === "control" && op.action === "auth") {
     return request(methods.initialize, { protocolVersion, clientCapabilities: clientCapabilities(ctx), clientInfo: { name: "domios", title: "Domios", version: ctx.hostVersion } });
   }
@@ -2762,6 +2794,9 @@ function runtimePlan(ctx, op) {
     }
     case "submitTurn": {
       const sessionId = ownSession(ctx, state);
+      if (op.activeTurnId && (!state.steering || !state.inFlight || op.activeTurnId !== `${sessionId}:turn:${state.cursor.prompt}`))
+        return refusePlan("ACP steering requires this runtime's advertised running prompt");
+      state.nativeCompaction = false;
       const slash = op.input.text.match(/^\/([^\s]+)(?:\s|$)/);
       if (slash && !state.settings?.commands?.some((command) => command.name === slash[1]))
         return refusePlan("Command was not advertised by this session");
@@ -2890,6 +2925,17 @@ function runtimeResponse(ctx, op, raw, reply) {
   if (reply.kind === "error") {
     const sessionOperation = op.kind === "openThread" && method === methods.newSession || op.kind === "forkThread" && method === methods.fork || op.kind === "resumeThread" && (method === methods.load || method === methods.resume);
     const state2 = negotiated(ctx);
+    if (op.kind === "control" && op.action === "compact") {
+      if (state2) {
+        state2.nativeCompaction = false;
+        state2.instructions = state2.sessionInstructions;
+        if (reply.error.code === -32e3) {
+          state2.authenticated = false;
+          state2.required = true;
+        }
+      }
+      return { kind: "refused", reason: { code: reply.error.code === -32e3 ? "authentication_required" : "provider_refused", message: reply.error.message }, beforeAcceptance: false };
+    }
     if (state2 && op.kind === "submitTurn" && method === methods.prompt) {
       const turn = object4(raw).prompt;
       state2.queued = state2.queued?.filter((queued) => queued.prompt !== turn || queued.sendId !== op.sendId);
@@ -2982,6 +3028,7 @@ function runtimeResponse(ctx, op, raw, reply) {
       sessionId: prior?.sessionId,
       sessionActive: prior?.sessionActive,
       instructions: prior?.instructions,
+      sessionInstructions: prior?.sessionInstructions,
       cursor: prior?.cursor ?? { replay: 0, prompt: 0, loading: false },
       inFlight: prior?.inFlight ?? false,
       promptOrdinal: prior?.promptOrdinal,
@@ -3000,6 +3047,12 @@ function runtimeResponse(ctx, op, raw, reply) {
   }
   const state = negotiated(ctx);
   if (!state) return refused("provider_refused", "ACP initialization is required for this runtime epoch");
+  if (op.kind === "control" && op.action === "compact" && method === methods.prompt) {
+    ownSession(ctx, state);
+    if (typeof value.stopReason !== "string") return refused("protocol_error", "ACP command response is missing stopReason; do not replay");
+    state.instructions = state.sessionInstructions;
+    return { kind: "complete", result: { kind: "done" }, events: [] };
+  }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && ["session/set_config_option", "session/set_model"].includes(String(method))) {
     if (!state.sessionActive || !state.sessionId || op.kind === "resumeThread" && state.sessionId !== op.threadId)
       return refused("binding_mismatch", "ACP session is not active in this runtime");
@@ -3030,6 +3083,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     state.sessionId = sessionId;
     state.sessionActive = true;
     state.instructions = op.instructions;
+    state.sessionInstructions = op.instructions;
     state.cursor.loading = op.kind === "resumeThread";
     state.settings = { commands: [], configOptions: [], modes: [], ...sessionSettings(value) };
     state.modelStateId = sessionModel(value.models, configOptions(value.configOptions))?.id;
@@ -3114,8 +3168,9 @@ function runtimeReduce(ctx, raw, frames) {
     const witness = window?.turnRequests?.find((request2) => request2.sendId === state.promptSend?.sendId);
     const sequence = window?.frameSequences?.[index];
     const attributable = !window || witness?.written === true && witness.afterSequence !== void 0 && sequence !== void 0 && sequence > witness.afterSequence;
-    const updateKind = sessionUpdate(object4(frame.params).update).sessionUpdate;
-    if ((ctx.restoredRowOrdinal ?? 0) > 0 && (state.cursor.loading || !attributable) && [
+    const update = sessionUpdate(object4(frame.params).update), updateKind = update.sessionUpdate;
+    const liveCompaction = !state.cursor.loading && (["compaction_update", "compaction_summary_chunk"].includes(String(updateKind)) || updateKind === "session_info_update" && Object.keys(object4(object4(update._meta)["opencode/compaction"])).length > 0);
+    if ((ctx.restoredRowOrdinal ?? 0) > 0 && (state.cursor.loading || !attributable) && !liveCompaction && [
       "user_message_chunk",
       "agent_message_chunk",
       "agent_thought_chunk",
@@ -3131,6 +3186,7 @@ function runtimeReduce(ctx, raw, frames) {
       loading: state.cursor.loading || object4(projection).loading === true,
       unattributed: true
     };
+    if (liveCompaction) cursor.loading = false;
     if (!attributable && projection === null)
       projection = { ...object4(reduceStream(ctx, null, [], cursor).state), turn: 0 };
     const frameContext = !window ? ctx : { ...ctx, claimedSends: ctx.claimedSends.filter((claim2) => window.turnRequests?.some((request2) => request2.sendId === claim2.sendId && request2.written === true && request2.afterSequence !== void 0 && sequence !== void 0 && sequence > request2.afterSequence)) };
@@ -3140,6 +3196,7 @@ function runtimeReduce(ctx, raw, frames) {
     events.push(...reduced.events);
   }
   const reduction = { state: projection, events };
+  if (state.nativeCompaction && events.some((event) => event.kind === "contextCompacted" || event.kind === "turnState" && (event.detail === "failed" || event.detail === "interrupted"))) state.nativeCompaction = false;
   for (const event of reduction.events) if (event.kind === "controlsConfirmed") {
     applySettings(state, event.settings, true);
   }

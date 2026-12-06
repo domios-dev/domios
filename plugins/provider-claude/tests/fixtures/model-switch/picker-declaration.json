@@ -1,0 +1,10 @@
+{
+  "screenRegex": "(?m)^\\s*Select model\\s*$[\\s\\S]*^\\s*(?:Enter to set as default · s to use this session only|(?:←/→ to adjust · )?s to use this session only · (?:/ to search · )?Enter to (?:save|confirm)) · Esc to cancel[^\\S\\r\\n]*\\r?$",
+  "selectedRegex": "(?m)^\\s*[❯>]\\s*(?P<position>\\d+)\\.\\s+[^\\r\\n]+\\r?$",
+  "targetRegex": "(?im)^\\s*(?:[❯>]\\s*)?(?P<position>\\d+)\\.\\s+(?P<label>{display_name}|{model})(?:\\s*[✓✔√])?(?:\\s{2,}[^\\r\\n]*|\\s*·[^\\r\\n]*|\\s*)\\r?$",
+  "position": "number",
+  "previousKey": "\u001b[A",
+  "nextKey": "\u001b[B",
+  "responseKey": "s",
+  "cancelKey": "\u001b"
+}

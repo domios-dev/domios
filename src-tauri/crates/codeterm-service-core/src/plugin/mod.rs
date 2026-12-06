@@ -22,6 +22,7 @@ pub use codeterm_plugin::plugin_manager;
 pub use codeterm_plugin::prompt;
 pub use codeterm_plugin::provider;
 pub use codeterm_plugin::rich_to_chat;
+pub use codeterm_plugin::specializations;
 pub use codeterm_plugin::structured_prompt;
 pub use codeterm_plugin::system_plugins;
 pub use codeterm_plugin::tab_menu;

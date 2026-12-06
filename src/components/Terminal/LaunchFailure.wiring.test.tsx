@@ -36,11 +36,12 @@ async function main() {
     assert.ok(document.activeElement === focusedBefore, "the non-modal recovery card never steals focus");
     assert.equal(choose.disabled, false, "primary recovery action is reachable and enabled");
     assert(host.querySelector('textarea[aria-label="Message"]'));
-    const details = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details");
-    assert.equal(details?.getAttribute("aria-expanded"), "false", "technical details start collapsed");
-    assert.ok(!host.querySelector("pre"));
-    await act(async () => { details!.click(); });
-    assert.ok(host.querySelector("pre")?.textContent?.includes("opaque-folder-error"), "Details discloses the raw cause");
+    assert.ok(!host.querySelector("pre"), "technical details never render inline");
+    const iconTrigger = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    assert(iconTrigger, "status icon tooltip trigger exists");
+    await act(async () => { iconTrigger.focus(); });
+    assert.ok(document.querySelector('[role="tooltip"]')?.textContent?.includes("opaque-folder-error"), "tooltip discloses the raw cause");
+    await act(async () => { iconTrigger.blur(); });
     await act(async () => { root.render(render({ ...tab, boot_stage: "agent_ready" })); });
     assert(host.querySelector('textarea[aria-label="Message"]'));
   } finally {

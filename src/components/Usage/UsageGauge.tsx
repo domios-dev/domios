@@ -30,8 +30,10 @@ export interface GaugeMarker {
 interface UsageGaugeProps {
   label: string;
   variant: "session" | "weekly";
-  /** Shown in the reset slot instead of a reset time, e.g. a context gauge's "41.2k of 200k tokens". */
+  /** Shown in the reset slot instead of a reset time, e.g. a context gauge's "84K of 200K used". */
   note?: string;
+  /** Overrides the right-aligned primary value text (defaults to rounded percentage or "—"). */
+  valueText?: string;
   pct: number | null;
   resetsAt: number | null;
   state: "neutral" | "warn" | "danger";
@@ -50,13 +52,15 @@ export function UsageGauge({
   now,
   showIntroHint = false,
   note,
+  valueText,
 }: UsageGaugeProps) {
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const projectionLabels = markers.some((marker) => marker.posPct <= 100) || (showIntroHint && markers.length > 0);
   return (
     <div className={`ct-usage-gauge ${variant} ${state}`}>
       <span className="label">{label}</span>
-      <span className="pct">{pct == null ? "—" : `${Math.round(pct)}%`}</span>
-      <div className="bar-wrap">
+      <span className="pct">{valueText ?? (pct == null ? "—" : `${Math.round(pct)}%`)}</span>
+      <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
         <div className="bar">
           <div className="fill" style={{ width: `${width}%` }} />
         </div>

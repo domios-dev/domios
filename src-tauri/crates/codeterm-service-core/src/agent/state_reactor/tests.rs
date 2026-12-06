@@ -35,6 +35,44 @@ fn non_prompt_line_composers_never_consult_display_hook() {
 }
 
 #[test]
+fn completed_foreground_with_background_roster_keeps_detector_idle() {
+    use crate::agent::classify_input::{ClassifyInputBuilder, ClassifyParts, StatusBarRows};
+    use crate::agent::offline_state_classifier::{
+        classify_state, StatusElapsedProgress, TabVerdict, TimelineState,
+    };
+    use crate::agent::{provider::AgentProvider, signal_extractor::Motion};
+    let provider = codeterm_plugin::agent_claude::ClaudeProvider;
+    let text = include_str!(
+        "../../../../../../plugins/provider-claude/tests/fixtures/tab-state/completed-background-shell.txt"
+    );
+    let rows: Vec<String> = text.lines().map(str::to_string).collect();
+    let input = ClassifyInputBuilder::for_rows(StatusBarRows::fixture(provider.status_bar_rows()))
+        .build(ClassifyParts {
+            picker_question: None,
+            screen_lines: &rows,
+            tail: text,
+            byte_idle_ms: 0,
+            semantic_idle_ms: 0,
+            motion: Motion::Still,
+            cursor_hidden: false,
+            composer_ready: true,
+            status_elapsed: StatusElapsedProgress::NONE,
+        });
+    let verdict = classify_state(
+        &input,
+        TabVerdict {
+            state: TimelineState::Working,
+            subtype: None,
+        },
+    );
+    let display =
+        display_verdict_for_composer(provider.composer_cursor_position(), verdict, || {
+            panic!("the provider display hook does not own bottom-region completion")
+        });
+    assert_eq!(display.state, TimelineState::Idle);
+}
+
+#[test]
 fn plugin_working_verdict_updates_display_without_action() {
     use crate::agent::offline_state_classifier::{TabVerdict, TimelineState};
     let idle = TabVerdict {
@@ -160,6 +198,89 @@ fn reactor_test_prompt() -> PendingPrompt {
         submit_available: Some(false),
         selected_values: None,
     }
+}
+
+#[test]
+fn surface_only_first_run_prompt_reaches_chat_without_a_key_footer() {
+    let prompt = reactor_test_prompt();
+    let screen = "opaque question token?\n❯ opaque option alpha\n  opaque option beta\n╌╌╌╌╌";
+    let (fixture, service, tab_id, _) = classified_prompt_fixture(screen, prompt.clone());
+    assert!(!has_structural_prompt_evidence(screen, &prompt));
+    for state in [TabState::ClarifyingQuestion, TabState::WaitingOnAuth] {
+        let verdict = classification(
+            state,
+            1.0,
+            Some(TabStateAction {
+                keys: None,
+                delayed_resume: None,
+                surface: Some(Surface {
+                    kind: "opaque".into(),
+                    payload: serde_json::Value::Null,
+                }),
+            }),
+        );
+        assert!(route_classified_prompt(
+            &service,
+            &tab_id,
+            "structural-fixture",
+            screen,
+            Some(&verdict),
+            true,
+            true
+        ));
+        assert_pending_prompt_without_owner_notice(
+            &fixture,
+            &tab_id,
+            &prompt,
+            codeterm_types::pty::PromptKind::Provider,
+        );
+    }
+}
+
+#[test]
+fn classified_unknown_first_run_question_publishes_terminal_fallback() {
+    let prompt = reactor_test_prompt();
+    let screen = "opaque unparsed prompt";
+    let (fixture, service, tab_id, _) = classified_prompt_fixture(screen, prompt);
+    fixture.service.agent_registry.register_provider(Box::new(
+        MockProvider::new("unknown-fixture").with_tab_state(classification(
+            TabState::ClarifyingQuestion,
+            1.0,
+            None,
+        )),
+    ));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_type = Some("unknown-fixture".into());
+    assert!(route_classified_prompt(
+        &service,
+        &tab_id,
+        "unknown-fixture",
+        screen,
+        Some(&classification(TabState::ClarifyingQuestion, 1.0, None)),
+        true,
+        true
+    ));
+    let pending = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .pending_prompt
+        .clone()
+        .unwrap();
+    assert!(pending.options.is_empty());
+    assert_pending_prompt_without_owner_notice(
+        &fixture,
+        &tab_id,
+        &pending,
+        codeterm_types::pty::PromptKind::Provider,
+    );
 }
 
 #[test]

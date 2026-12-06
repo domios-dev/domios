@@ -49,6 +49,7 @@ fn fixture() -> (
     let request = FreshGeneralSessionRequest {
         workspace_id: Some(crate::service::general_agent::general_workspace_id(&mux).unwrap()),
         provider_id: Some(config.agent_provider.clone()),
+        launch_profile: None,
         _cwd: None,
         role: crate::service::general_agent::GENERAL_AGENT_KIND.into(),
         intent: "fresh_general".into(),

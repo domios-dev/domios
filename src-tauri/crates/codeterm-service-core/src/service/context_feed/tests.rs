@@ -5,6 +5,7 @@ fn usage(used: u64, window: u64) -> TurnContext {
     TurnContext {
         used_tokens: used,
         window_tokens: window,
+        compaction_threshold_tokens: None,
         cost_usd: None,
         source: "claude-jsonl".into(),
     }
@@ -36,6 +37,7 @@ fn claude_signals_compaction_resets_context_and_preserves_known_window_and_cost(
     let previous = TurnContext {
         used_tokens: 170000,
         window_tokens: 1000000,
+        compaction_threshold_tokens: None,
         cost_usd: Some(1.5),
         source: "claude-statusline".into(),
     };

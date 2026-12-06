@@ -11,6 +11,7 @@ fn app(slug: &str, source: WorkspaceAppSource) -> SavedWorkspaceApp {
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: false,
         audience: None,
         title: slug.into(),
@@ -196,4 +197,31 @@ fn consent_gate_admits_the_owner_and_turns_agent_forks_into_a_bound_owner_questi
     assert_eq!(parse_fork_request("role-sync:canvas:tab-7"), None);
     assert_eq!(parse_fork_request("app-fork:canvas"), None);
     assert_eq!(parse_fork_request("app-fork:canvas:tab:7"), None);
+}
+
+#[test]
+fn migrated_core_fork_retains_its_local_scope_and_workspace() {
+    let bundled = core("canvas");
+    let mut existing = local("canvas");
+    existing.scope = AppScope::Team {
+        team_id: "old-team".into(),
+    };
+    existing.installed_scopes = vec![existing.scope.clone()];
+    existing.forked_from = Some(
+        BundledUpstream {
+            slug: "canvas".into(),
+            revision: 0,
+            version: None,
+        }
+        .provenance(),
+    );
+    let merged = merge_catalog(
+        vec![(bundled, Some(upstream("canvas", 2, "hash")))],
+        vec![existing.clone()],
+    );
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].workspace_id, existing.workspace_id);
+    assert_eq!(merged[0].scope, existing.scope);
+    assert_eq!(merged[0].installed_scopes, existing.installed_scopes);
+    assert_eq!(merged[0].source, existing.source);
 }

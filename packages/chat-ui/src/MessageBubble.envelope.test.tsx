@@ -315,3 +315,56 @@ test("deferred parsePending user rows render a neutral skeleton without raw mark
     host.remove();
   }
 });
+
+test("system-context inbound frames render as collapsed quiet rows that expand independently", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const cases = [
+    { id: "digest-1", context: "inbound-digest", body: "Opaque held digest payload alpha" },
+    { id: "custom-2", context: "opaque-context", body: "Opaque system payload beta" },
+  ];
+  const entries = cases.flatMap(({ id, context, body }) => {
+    const wire = `<domios from="system" context="${context}">${body}</domios>`;
+    const segments: MessageSegment[] = [{
+      type: "frame",
+      kind: "system",
+      from: "system",
+      attrs: { from: "system", context },
+      body,
+      tip: null,
+    }];
+    return enrichTimelineItems([{ kind: "message", message: { id, type: "user", content: wire, segments } }], new WeakMap());
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<>{entries.map((entry) => <MessageBubble key={entry.msg.id} message={entry.msg} origin={entry.origin} />)}</>));
+    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"]'));
+    expect(rows).toHaveLength(2);
+    expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
+    expect(host.querySelector(".ct-card")).toBeNull();
+    expect(host.querySelector('button[aria-label^="Open full screen:"]')).toBeNull();
+    expect(host.textContent).not.toContain("<domios");
+
+    const toggles = rows.map((row) => row.querySelector<HTMLButtonElement>("button[aria-expanded]")!);
+    expect(toggles.map((button) => button.textContent)).toEqual(["System · inbound-digest", "System · opaque-context"]);
+    expect(toggles.map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+    expect(host.textContent).not.toContain("Opaque system payload beta");
+
+    await act(async () => toggles[0].click());
+    expect(toggles[0].getAttribute("aria-expanded")).toBe("true");
+    expect(toggles[1].getAttribute("aria-expanded")).toBe("false");
+    const regionId = toggles[0].getAttribute("aria-controls");
+    expect(regionId).toBeTruthy();
+    expect(host.querySelector(`#${CSS.escape(regionId!)}`)?.textContent).toContain("Opaque held digest payload alpha");
+    expect(host.textContent).not.toContain("Opaque system payload beta");
+
+    await act(async () => toggles[0].click());
+    expect(toggles[0].getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

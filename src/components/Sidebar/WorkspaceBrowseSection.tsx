@@ -16,7 +16,8 @@ import { remoteTeamIdentity, remoteTeamName } from "./remoteOwnership";
 import { remoteTeamMenuActions } from "./remoteSidebarActionsModel";
 import { remoteTeamKey, type RemoteTeamCloseTarget } from "./useRemoteTeamClose";
 import { selectRemoteTeamPlanProjection } from "./teamTaskStatus";
-import { partitionTeamMembers, type TeamTabMember } from "./workspaceTeamModel";
+import { partitionSleepingWorkers, partitionTeamMembers, type TeamTabMember } from "./workspaceTeamModel";
+import { groupAttention, tabAttention } from "./tabAttention";
 import { countWorkingTabs } from "./tabStatuses";
 import { planSidePanelStore } from "../Canvas/planSidePanelStore";
 import { openWorkspacePlanCanvas, resolveRemoteTeamEffortAction } from "../Canvas/workspacePlanEntry";
@@ -228,6 +229,15 @@ export function WorkspaceBrowseSection({
       });
       const name = remoteTeamName(key, team?.name, foreign?.title, remoteProjection.plan?.title, planTitles?.get(key), workspace.name);
       const { managers, workers, agents, terminals } = partitionTeamMembers(members);
+      const { awakeWorkers, sleepingWorkers } = partitionSleepingWorkers(workers);
+      const remoteAttention = Object.fromEntries(
+        members.map(({ tab }) => [tab.id, tabAttention(tab, statuses[tab.id], [])]),
+      );
+      const sectionAttention = (items: readonly TeamTabMember[]) => groupAttention(
+        items.map((member) => member.tab.id),
+        remoteAttention,
+        (tabId) => selected === tabId,
+      );
       const teamMenu = remoteTeamMenuActions({
         hasTeam: Boolean(team),
         ownedByPeer: Boolean(team && !foreign),
@@ -318,13 +328,22 @@ export function WorkspaceBrowseSection({
           closeTeamDisabledReason={teamMenu.closeTeam.visible && teamMenu.closeTeam.disabled ? teamMenu.closeTeam.reason : null}
           closing={Boolean(team && closingTeamKeys?.has(remoteTeamKey(peerId, team.id)))}
           managers={section(managers)} managerCount={managers.length} workingManagerCount={working(managers)}
-          workers={section(workers)} workerCount={workers.length} workingWorkerCount={working(workers)}
+          workers={section(awakeWorkers)} workerCount={workers.length} workingWorkerCount={working(awakeWorkers)}
+          sleepingWorkers={sleepingWorkers.length > 0 ? section(sleepingWorkers) : undefined}
+          sleepingWorkerCount={sleepingWorkers.length}
           agents={section(agents)} agentCount={agents.length} workingAgentCount={working(agents)}
           terminals={section(terminals)} terminalCount={terminals.length}
           workingTerminalCount={working(terminals)}
           cronCount={teamCrons.length}
           workingCronCount={teamCrons.filter(entry => entry.running).length}
           crons={teamCrons.map(renderRemoteCronRow)}
+          attention={{
+            managers: sectionAttention(managers),
+            workers: sectionAttention(workers),
+            sleepingWorkers: sectionAttention(sleepingWorkers),
+            agents: sectionAttention(agents),
+            utilities: sectionAttention(terminals),
+          }}
           providers={[]} />
       </Fragment>;
     })}

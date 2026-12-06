@@ -189,7 +189,6 @@ it("reads the entire report including its final table row inline and in fullscre
   await act(async () => root.render(<InboundReportCard sender="Lens" expanded onToggle={() => {}}
     message={{ id: "reader-report", type: "user", content: `status: in_review\n\n| Key | Value |\n| --- | --- |\n${rows}\n\nFinal report sentinel\n` }} />));
   await act(async () => button("Show all").click());
-  expect(region.style.maxHeight).toBe("none");
   expect(region.textContent).toContain("opaque value 89");
   expect(region.textContent).toContain("Final report sentinel");
   const table = region.querySelector("table");

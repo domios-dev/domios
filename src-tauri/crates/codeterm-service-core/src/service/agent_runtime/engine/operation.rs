@@ -474,7 +474,8 @@ async fn run_inner(
                 handed_off.store(true, Ordering::Release);
                 #[cfg(debug_assertions)]
                 submit_stages(&format!("rpc_dispatch:{}", call.method));
-                if !super::super::turn_requests::call_joins_turn(operation, call)
+                if (!super::super::turn_requests::call_joins_turn(operation, call)
+                    || super::super::turn_requests::completes_with_events(session))
                     && capability
                         .turn_scoped_requests
                         .iter()

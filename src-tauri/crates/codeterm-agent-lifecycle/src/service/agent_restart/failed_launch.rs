@@ -205,10 +205,24 @@ impl FailedLaunchExt for ServiceContext {
                 Err(_) => None,
             };
             if let Some(session_id) = selected.as_deref() {
-                let owner = super::exit_recovery::recovery_provider(
-                    &self.agent_registry,
-                    tab.cwd.as_deref(),
-                    session_id,
+                let store_overlay =
+                    crate::service::agent_runtime::session_store::overlay_for_binding(
+                        tab.restorable_launch.session_store.as_ref(),
+                    )
+                    .or_else(|| {
+                        crate::service::agent_runtime::session_store::default_overlay_for_provider(
+                            self, provider,
+                        )
+                    });
+                let owner = codeterm_plugin::provider_account::with_store_environment(
+                    store_overlay,
+                    || {
+                        super::exit_recovery::recovery_provider(
+                            &self.agent_registry,
+                            tab.cwd.as_deref(),
+                            session_id,
+                        )
+                    },
                 )?;
                 if owner != provider {
                     return Err(AgentRestartError::BadRequest(

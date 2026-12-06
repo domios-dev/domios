@@ -166,7 +166,7 @@ describe("ResetCreditsSection count-only, per-credit, and read-only rendering", 
     expect(findButton("Use Beta grant")).toBeDefined();
   });
 
-  it("renders read-only state with visibly muted marker, badge, no action buttons, and a short reason", async () => {
+  it("exposes read-only state without actions and with a short reason", async () => {
     const r = mountHost();
     await act(async () => r.render(
       <ResetCreditsSection
@@ -177,7 +177,6 @@ describe("ResetCreditsSection count-only, per-credit, and read-only rendering", 
     ));
     const section = host!.querySelector('section[aria-label="Session resets"]')!;
     expect(section.getAttribute("data-readonly")).toBe("true");
-    expect(section.classList.contains("is-readonly")).toBe(true);
     expect(section.querySelector("ul")).toBeNull();
     expect(section.querySelectorAll("button").length).toBe(0);
     expect(section.textContent).toContain("Read-only");

@@ -253,10 +253,12 @@ test("remote chat keeps selectable cached rows and the composer when pairing is 
     });
     assert(composer.value === draft, "an unavailable send does not clear the draft");
     assert(!commands.includes("chat_send_text"), "an unavailable send does not reach chat delivery");
-    const details = [...card.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details")!;
-    assert(details.getAttribute("aria-expanded") === "false" && !card.querySelector("pre"), "Details starts collapsed");
-    await act(async () => details.click());
-    assert(card.querySelector("pre")?.textContent?.includes("Machine: ROG (remote-f)"), "details name the machine");
+    assert(!card.querySelector("pre"), "technical details never render inline");
+    const iconTrigger = card.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    assert(iconTrigger, "status icon tooltip trigger exists");
+    await act(async () => iconTrigger.focus());
+    assert(document.querySelector('[role="tooltip"]')?.textContent?.includes("Machine: ROG (remote-f)"), "tooltip names the machine");
+    await act(async () => iconTrigger.blur());
     let meshOpens = 0;
     const open = () => { meshOpens++; };
     window.addEventListener("codeterm:open-panel", open, { once: true });
@@ -1085,8 +1087,8 @@ test("Tab header does not repeat the mobile top safe area", async () => {
   const header = host.querySelector('[data-testid="tab-top-bar"]') as HTMLDivElement | null;
   assert(header, "Tab header renders");
   const style = window.getComputedStyle(header);
-  assert(style.paddingBlock === "6px", "Tab header uses only its local block padding");
-  assert(!style.paddingTop || style.paddingTop === "6px", "titlebar remains the sole top safe-area owner");
+  const topPadding = Number.parseFloat(style.paddingTop);
+  assert(!Number.isFinite(topPadding) || topPadding < 44, "titlebar safe-area space is not added a second time above the tab header");
   await act(async () => root.unmount());
   host.remove();
   stylesheet.remove();

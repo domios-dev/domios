@@ -115,9 +115,13 @@ test("confirmation reads first new assistant model in the claimed SQLite session
   const context = {
     host: { platform: () => "linux", envGet: () => null, expandHome: (p: string) => p,
       fs: withAsyncSqlite({ fileExists: () => true, sqliteQuery: (_path: string, sql: string, args: unknown[]) => {
-        const statement = db.prepare(sql);
-        statement.setAllowBareNamedParameters(true);
-        return statement.all(Object.fromEntries(args.map((value, index) => [String(index + 1), value])));
+        try {
+          const statement = db.prepare(sql);
+          statement.setAllowBareNamedParameters(true);
+          return statement.all(Object.fromEntries(args.map((value, index) => [String(index + 1), value])));
+        } catch {
+          return null as unknown as unknown[];
+        }
       } }),
     },
     module: { exports: {} as { default?: {
@@ -143,15 +147,19 @@ test("confirmation reads first new assistant model in the claimed SQLite session
 });
 
 test("captured SQLite stores render owned text and tool history through the built reader", () => {
-  for (const version of ["1.18.35", "1.19.0"]) {
+  for (const version of ["1.18.35", "1.19.0", "2.3.0"]) {
     const db = new DatabaseSync(":memory:");
     db.exec(fs.readFileSync(new URL(`./fixtures/sqlite-${version}.sql`, import.meta.url), "utf8"));
     const context = {
       host: { platform: () => "linux", envGet: () => null, expandHome: (p: string) => p,
         fs: withAsyncSqlite({ fileExists: () => true, sqliteQuery: (_path: string, sql: string, args: unknown[]) => {
-          const statement = db.prepare(sql);
-          statement.setAllowBareNamedParameters(true);
-          return statement.all(Object.fromEntries(args.map((value, index) => [String(index + 1), value])));
+          try {
+            const statement = db.prepare(sql);
+            statement.setAllowBareNamedParameters(true);
+            return statement.all(Object.fromEntries(args.map((value, index) => [String(index + 1), value])));
+          } catch {
+            return null as unknown as unknown[];
+          }
         } }),
       },
       module: { exports: {} as { default?: {

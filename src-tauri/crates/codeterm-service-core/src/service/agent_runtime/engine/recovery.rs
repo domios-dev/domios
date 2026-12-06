@@ -34,7 +34,14 @@ impl Budget {
 pub(in crate::service::agent_runtime) fn transient(reason: &RuntimeFailure) -> bool {
     matches!(
         reason,
-        RuntimeFailure::Deadline | RuntimeFailure::OwnedCleanupPending(_)
+        RuntimeFailure::Deadline
+            | RuntimeFailure::OwnedCleanupPending(_)
+            | RuntimeFailure::PipeEof
+            | RuntimeFailure::PipeFailure { .. }
+            | RuntimeFailure::ProcessExited {
+                requested: false,
+                ..
+            }
     )
 }
 
@@ -43,6 +50,8 @@ pub(in crate::service::agent_runtime) struct Control {
     cancelled: watch::Sender<bool>,
     active: AtomicBool,
     terminal: Mutex<Option<RuntimeFailure>>,
+    exhausted: Mutex<Option<(u32, u32)>>,
+    recovering: Mutex<Option<model::RuntimeRestoreState>>,
 }
 
 impl Control {
@@ -61,10 +70,38 @@ impl Control {
 
     pub(in crate::service::agent_runtime) fn reset(&self) {
         self.terminal.lock().take();
+        self.exhausted.lock().take();
+        self.recovering.lock().take();
+    }
+
+    pub(super) fn exhausted_counts(&self) -> Option<(u32, u32)> {
+        *self.exhausted.lock()
+    }
+
+    pub(super) fn recovering_state(&self) -> Option<model::RuntimeRestoreState> {
+        self.recovering.lock().clone()
     }
 
     pub(in crate::service::agent_runtime) fn observe(&self) -> watch::Receiver<bool> {
         self.cancelled.subscribe()
+    }
+}
+
+pub(super) fn overlay_snapshot(session: &Session, snapshot: &mut model::RuntimeSnapshot) {
+    if snapshot.state == "loading" && snapshot.restore_state.is_none() {
+        snapshot.restore_state = session.recovery.recovering_state();
+    }
+}
+
+pub(super) fn apply_degraded(session: &Session, epoch: u64, reason: &RuntimeFailure) {
+    session.recovery.recovering.lock().take();
+    if let Some((attempts, limit)) = session.recovery.exhausted_counts() {
+        session
+            .state
+            .lock()
+            .degrade_budget_exhausted(epoch, attempts, limit, reason);
+    } else {
+        session.state.lock().degrade(epoch, reason);
     }
 }
 
@@ -73,6 +110,7 @@ struct Active<'a>(&'a Control);
 impl Drop for Active<'_> {
     fn drop(&mut self) {
         self.0.active.store(false, Ordering::Release);
+        self.0.recovering.lock().take();
     }
 }
 
@@ -153,20 +191,65 @@ pub(super) async fn ensure(
     let mut budget = Budget::default();
     let _active = Active(&session.recovery);
     let mut deadline = Instant::now() + ATTEMPT_TIMEOUT;
+    let trigger = if initial_failure.is_some() {
+        "provider_restart"
+    } else {
+        "runtime_start"
+    };
     let mut failure = initial_failure;
     let mut retrying = failure.is_some();
     loop {
         if let Some(reason) = failure.take() {
+            if let RuntimeFailure::ModelUnavailable { ref model, .. } = reason {
+                if resume.is_some() {
+                    let diag_svc = svc.clone();
+                    let diag_tab = tab.to_owned();
+                    let diag_provider = session.provider.clone();
+                    let diag_model = model.clone();
+                    if let Ok(Some(mismatch)) = codeterm_plugin::js_runtime::spawn_blocking(
+                        move || {
+                            super::super::session_store::diagnose_model_unavailable_mismatch(
+                                &diag_svc,
+                                &diag_tab,
+                                &diag_provider,
+                                &diag_model,
+                            )
+                        },
+                    )
+                    .await
+                    {
+                        return Err(mismatch);
+                    }
+                }
+            }
             let eligible = resume
                 .as_ref()
                 .is_some_and(|resume| resume.eligible(svc, tab, session));
             let Some(next_deadline) = budget.claim(Instant::now(), &reason, eligible) else {
+                session.recovery.recovering.lock().take();
                 if transient(&reason) && budget.attempts != 0 {
                     *session.recovery.terminal.lock() = Some(reason.clone());
+                    *session.recovery.exhausted.lock() =
+                        Some((u32::from(budget.attempts), u32::from(ATTEMPT_LIMIT)));
                 }
                 return Err(reason);
             };
             session.recovery.active.store(true, Ordering::Release);
+            let recovering_state = model::RuntimeRestoreState::Recovering {
+                attempt: u32::from(budget.attempts),
+                limit: u32::from(ATTEMPT_LIMIT),
+                trigger: Some(trigger.to_owned()),
+            };
+            *session.recovery.recovering.lock() = Some(recovering_state);
+            let epoch = session.state.lock().epoch;
+            if session.state.lock().set_recovering(
+                epoch,
+                u32::from(budget.attempts),
+                u32::from(ATTEMPT_LIMIT),
+                trigger,
+            ) {
+                publish(svc, tab, session);
+            }
             retrying = true;
             deadline = next_deadline;
         }
@@ -186,7 +269,14 @@ pub(super) async fn ensure(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            ensure_locked(svc, tab, &session.provider, config, session, fork, retrying).await
+            let requested = config["switchExactResume"].as_str();
+            if requested.is_some_and(|expected| {
+                session.context.lock().thread_id.as_deref() != Some(expected)
+            }) {
+                return Err(RuntimeFailure::Superseded);
+            }
+            let exact = retrying || requested.is_some();
+            ensure_locked(svc, tab, &session.provider, config, session, fork, exact).await
         };
         let bounded = tokio::time::timeout_at(deadline, attempt);
         let result = if retrying {
@@ -255,7 +345,7 @@ pub(in crate::service::agent_runtime) fn after_idle_exit(
             if let Err(reason) = result {
                 if !matches!(reason, RuntimeFailure::Superseded) {
                     let epoch = session.context.lock().epoch;
-                    session.state.lock().degrade(epoch, &reason);
+                    apply_degraded(&session, epoch, &reason);
                     publish(&svc, tab, &session);
                     svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
                 }

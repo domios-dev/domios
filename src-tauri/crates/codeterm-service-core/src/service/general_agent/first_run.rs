@@ -196,10 +196,11 @@ pub fn complete_first_run_core(
     config: &crate::config::ConfigState,
     provider_id: &str,
 ) -> Result<(), String> {
-    super::validate_general_agent_provider(&svc.agent_registry, provider_id)?;
+    super::validate_general_agent_provider(&svc.agent_registry, provider_id, None)?;
     let (default_chat_view, general_name, mem, mux, pty, screen_state) = {
         let mut snapshot = config.lock().clone();
         snapshot.general_agent.agent_provider = provider_id.to_string();
+        snapshot.general_agent.launch_profile = None;
         snapshot.general_agent.first_run_complete = true;
         let default_chat_view =
             default_chat_view_for_provider(&snapshot, &svc.agent_registry, provider_id);

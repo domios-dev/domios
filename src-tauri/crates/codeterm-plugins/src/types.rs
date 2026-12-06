@@ -58,7 +58,8 @@ pub(crate) fn validate_identifier(value: &str, domain: &str) -> Result<(), Strin
 }
 
 pub(super) const SYSTEM_CHANNEL_NAME: &str = "codeterm-core";
-pub(super) const DEFAULT_PLUGIN_CHANNEL_NAME: &str = "codeterm-plugins";
+pub const OFFICIAL_PLUGIN_CHANNEL_NAME: &str = "codeterm-plugins";
+pub(super) const DEFAULT_PLUGIN_CHANNEL_NAME: &str = OFFICIAL_PLUGIN_CHANNEL_NAME;
 // Public release assets published only from verified plugin release tags, so every
 // install reads it without a GitHub identity. Override via CODETERM_SYSTEM_PLUGIN_CHANNEL_URL.
 pub(super) const DEFAULT_SYSTEM_CHANNEL_URL: &str =
@@ -130,25 +131,55 @@ pub(super) struct PluginManifest {
     pub(super) requires_reload: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct ChannelManifest {
-    pub(super) name: String,
-    pub(super) plugins: Vec<ChannelPlugin>,
-    #[serde(default)]
-    pub(super) retired: Vec<String>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelAppEntry {
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    #[serde(default, alias = "has_backend")]
+    pub has_backend: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub(super) struct ChannelPlugin {
-    pub(super) id: String,
+pub struct ChannelManifest {
+    pub name: String,
+    pub plugins: Vec<ChannelPlugin>,
     #[serde(default)]
-    pub(super) version: Option<String>,
+    pub retired: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChannelPlugin {
+    pub id: String,
     #[serde(default)]
-    pub(super) path: Option<String>,
+    pub version: Option<String>,
     #[serde(default)]
-    pub(super) source: Option<serde_json::Value>,
+    pub path: Option<String>,
+    #[serde(default)]
+    pub source: Option<serde_json::Value>,
     #[serde(default, rename = "minCodeterm")]
-    pub(super) min_codeterm: Option<String>,
+    pub min_codeterm: Option<String>,
+    #[serde(default)]
+    pub apps: Vec<ChannelAppEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedChannelSnapshot {
+    pub channel_dir: std::path::PathBuf,
+    pub has_cache: bool,
+    pub unreadable: bool,
+    pub updated_at_ms: Option<u64>,
+    pub manifest: Option<ChannelManifest>,
+    pub last_refresh_failed: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
