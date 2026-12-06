@@ -11,7 +11,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { describeError } from "../../lib/describeError";
 import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type AnimationEvent as ReactAnimationEvent, type ReactNode, type RefObject } from "react";
-import { ChevronLeft, ChevronRight, ClipboardList, Clock3, LogOut, PackagePlus, Pencil, SquareTerminal, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, ClipboardList, Clock3, LogOut, Moon, PackagePlus, Pencil, SquareTerminal, UserPlus } from "lucide-react";
 import { SaveTemplateDialog } from "../TeamTemplates/SaveTemplateDialog";
 import { TemplateExportDialog } from "../TeamTemplates/TemplateExportDialog";
 import { templateTitle, type TemplateSummary } from "../../lib/teamTemplates/startModel";
@@ -20,6 +20,7 @@ import type { TeamCloseInventory, TeamMemberRole } from "../../lib/teamActions";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { groupOptionsByLabel } from "../../lib/optionGroups";
 
+import { SidebarDisclosure } from "./SidebarDisclosure";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { mergeGroupAttention, type GroupAttention } from "./tabAttention";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
@@ -452,6 +453,8 @@ export interface TeamUnitProps {
   managerCount: number;
   workers: ReactNode;
   workerCount: number;
+  sleepingWorkers?: ReactNode;
+  sleepingWorkerCount?: number;
   workingWorkerCount: number;
   workingManagerCount?: number;
   workingAgentCount?: number;
@@ -478,7 +481,7 @@ export interface TeamUnitProps {
   attention?: Partial<Record<TeamMemberSection, GroupAttention | null>>;
 }
 
-export type TeamMemberSection = "managers" | "workers" | "agents" | "utilities";
+export type TeamMemberSection = "managers" | "workers" | "sleepingWorkers" | "agents" | "utilities";
 
 export interface TeamEffortTarget {
   teamId: string;
@@ -500,6 +503,8 @@ export function TeamUnit({
   managerCount,
   workers,
   workerCount,
+  sleepingWorkers,
+  sleepingWorkerCount = 0,
   workingWorkerCount,
   workingManagerCount = 0,
   workingAgentCount = 0,
@@ -533,6 +538,7 @@ export function TeamUnit({
   const [managersExpanded, setManagersExpanded] = useState(initialDisclosure.managersExpanded);
   const [agentsExpanded, setAgentsExpanded] = useState(initialDisclosure.agentsExpanded);
   const [workersExpanded, setWorkersExpanded] = useState(initialDisclosure.workersExpanded);
+  const [sleepingWorkersExpanded, setSleepingWorkersExpanded] = useState(initialDisclosure.sleepingWorkersExpanded);
   const [terminalsExpanded, setTerminalsExpanded] = useState(initialDisclosure.terminalsExpanded);
   const [cronsExpanded, setCronsExpanded] = useState(initialDisclosure.cronsExpanded);
   const [menuDismissed, setMenuDismissed] = useState(false);
@@ -543,6 +549,7 @@ export function TeamUnit({
   const teamTabCount = managerCount + workerCount + agentCount + terminalCount;
   const teamAttention = expanded ? null
     : mergeGroupAttention([attention.managers, attention.workers, attention.agents, attention.utilities]);
+  const hiddenSleepingAttention = sleepingWorkersExpanded ? null : attention.sleepingWorkers ?? null;
   const displayTitle = team.remote_peer_id
     ? remoteTeamName(team.id, team.name, plan?.title, workspaceName) ?? "Remote workspace"
     : plan?.title.trim() || team.name?.trim() || "Team";
@@ -581,6 +588,14 @@ export function TeamUnit({
     setWorkersExpanded((current) => {
       const next = !current;
       persistTeamDisclosureState(team.id, { workersExpanded: next });
+      return next;
+    });
+  };
+
+  const toggleSleepingWorkersExpanded = () => {
+    setSleepingWorkersExpanded((current) => {
+      const next = !current;
+      persistTeamDisclosureState(team.id, { sleepingWorkersExpanded: next });
       return next;
     });
   };
@@ -828,7 +843,41 @@ export function TeamUnit({
             >
               <SidebarSectionHeader kind="workers" count={workerCount} working={workingWorkerCount} expanded={workersExpanded} attention={attention.workers} data-testid="workers-collapse-toggle" onClick={toggleWorkersExpanded} />
               {workersExpanded ? (
-                <div className="sidebar-team-member-list">{workers}</div>
+                <div className="sidebar-team-member-list">
+                  {workers}
+                  {sleepingWorkerCount > 0 && (
+                    <div
+                      role="group"
+                      aria-label={`${displayTitle} sleeping workers`}
+                      data-testid="sleeping-workers-section"
+                      className="sidebar-team-sleeping-workers"
+                    >
+                      <SidebarDisclosure
+                        data-testid="sleeping-workers-collapse-toggle"
+                        expanded={sleepingWorkersExpanded}
+                        aria-label={`Sleeping (${sleepingWorkerCount})${hiddenSleepingAttention ? `, ${hiddenSleepingAttention.count} needs attention` : ""}`}
+                        className="sidebar-team-workers-toggle sidebar-team-sleeping-toggle"
+                        onClick={toggleSleepingWorkersExpanded}
+                      >
+                        <Moon size={11} strokeWidth={1.7} aria-hidden="true" className="shrink-0 opacity-75" />
+                        <span>{`Sleeping (${sleepingWorkerCount})`}</span>
+                        {hiddenSleepingAttention && (
+                          <span
+                            data-testid="sleeping-workers-attention-mark"
+                            className="tab-attention-mark sidebar-section-attention-mark"
+                            data-kind={hiddenSleepingAttention.level}
+                            aria-hidden
+                          />
+                        )}
+                      </SidebarDisclosure>
+                      {sleepingWorkersExpanded && (
+                        <div data-testid="sleeping-workers-list" className="sidebar-team-member-list">
+                          {sleepingWorkers}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               ) : closing ? (
                 <div data-testid="workers-collapse-summary" className="sidebar-team-workers-summary">
                   {closing && <span role="status" aria-label={`Closing ${displayTitle}`} aria-busy="true">Closing…</span>}

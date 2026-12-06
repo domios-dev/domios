@@ -62,6 +62,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         provider_registry_install: (a: Args) => clientFor(a).json("POST", `/api/agents/providers/${enc(s(a, "providerId"))}/registry/install`, {id: s(a, "id")}, {timeoutMs: null}),
         provider_remove_profile: (a: Args) => clientFor(a).json("DELETE", `/api/agents/providers/${enc(s(a, "providerId"))}/profiles/${enc(s(a, "name"))}`),
         wake_tab: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/wake`),
+        sleep_tab: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/sleep`),
         mux_get_state: (a: Args = {}) => clientFor(a).json<MultiplexerState>("GET", "/api/mux/state").then(hydrateMuxSnapshot),
         agent_runtime_child_authority: async (a: Args) => {
             const state = hydrateMuxSnapshot(await clientFor(a).json<MultiplexerState>("GET", "/api/mux/state"));
@@ -258,7 +259,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 throw new Error("Remote tab owner mismatch");
             }
             const suffix = s(a, "suffix");
-            if (["/focus", "/select", "/agent/restart", "/close"].includes(suffix.split("?")[0])) {
+            if (["/focus", "/select", "/agent/restart", "/sleep", "/close"].includes(suffix.split("?")[0])) {
                 remotePtyIds.invalidate(ordinary);
             }
             const remoteTab = identity.remoteTabId;

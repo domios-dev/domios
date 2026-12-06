@@ -246,3 +246,70 @@ fn tab_send_text_dispatch_returns_written_recipient_pad_file() {
     let path = std::path::PathBuf::from(value["pad_file"].as_str().unwrap());
     assert_eq!(std::fs::read(path).unwrap(), body.as_bytes());
 }
+
+#[test]
+fn tab_sleep_rpc_freezes_idle_agent_and_refuses_ineligible_tabs() {
+    use codeterm_service_core::multiplexer::{state::MultiplexerState, types::AgentRole};
+    use codeterm_service_core::service::test_fixture::ServiceFixture;
+
+    let (mut mux, main_id) = MultiplexerState::new();
+    let ws = mux.get_active_workspace().unwrap().id.clone();
+    let worker_id = mux.create_tab(&ws).unwrap();
+    let shell_id = mux.create_tab(&ws).unwrap();
+    {
+        let main = mux.get_tab_mut(&main_id).unwrap();
+        main.protected = true;
+        main.agent_type = Some("fixture".into());
+
+        let worker = mux.get_tab_mut(&worker_id).unwrap();
+        worker.protected = false;
+        worker.role = Some(AgentRole::Worker);
+        worker.agent_type = Some("fixture".into());
+        worker.agent_session_id = Some("sess-rpc".into());
+        worker.session_binding_nonce = Some("nonce-rpc".into());
+        worker.pty_id = Some("pty-rpc".into());
+        worker.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+    }
+    let fixture = ServiceFixture::new(mux);
+    let svc = std::sync::Arc::new(fixture.service.clone());
+
+    let res = super::dispatch(
+        "tab.sleep",
+        &Some(serde_json::json!({ "tab_id": worker_id })),
+        &svc.mux,
+        &svc,
+    )
+    .unwrap();
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["tab_id"], worker_id);
+    assert_eq!(res["frozen"], true);
+    assert_eq!(res["session_id"], "sess-rpc");
+    assert!(svc.mux.read().get_tab(&worker_id).unwrap().frozen);
+
+    let already = super::dispatch(
+        "tab.sleep",
+        &Some(serde_json::json!({ "tab_id": worker_id })),
+        &svc.mux,
+        &svc,
+    )
+    .unwrap_err();
+    assert_eq!(already.data.unwrap()["code"], "already_asleep");
+
+    let protected = super::dispatch(
+        "tab.sleep",
+        &Some(serde_json::json!({ "tab_id": main_id })),
+        &svc.mux,
+        &svc,
+    )
+    .unwrap_err();
+    assert_eq!(protected.data.unwrap()["code"], "protected_tab");
+
+    let non_agent = super::dispatch(
+        "tab.sleep",
+        &Some(serde_json::json!({ "tab_id": shell_id })),
+        &svc.mux,
+        &svc,
+    )
+    .unwrap_err();
+    assert_eq!(non_agent.data.unwrap()["code"], "not_agent_tab");
+}

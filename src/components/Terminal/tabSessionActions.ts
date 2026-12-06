@@ -6,6 +6,7 @@ export const TAB_SESSION_LABELS = {
   reconnect: "Reconnect",
   reconnecting: "Reconnecting…",
   restart: "Restart",
+  sleep: "Sleep",
   compact: "Compact",
   restarting: "Restarting…",
   stop: "Stop agent",
@@ -50,6 +51,10 @@ export async function reconnectTabSession(tabId: string): Promise<void> {
 
 export async function restartTabSession(tabId: string): Promise<void> {
   await invoke("restart_agent_tab", { tabId });
+}
+
+export async function sleepTabSession(tabId: string): Promise<void> {
+  await invoke("sleep_tab", { tabId });
 }
 
 export async function stopTabSession(tabId: string): Promise<void> {

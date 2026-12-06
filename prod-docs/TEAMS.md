@@ -81,6 +81,7 @@ Sync changes only instructions, atomically saves them and then refreshes the cac
 
 - **Managers** are started by the Orchestrator with `domios agent spawn --role <name>`: built-in or custom, one live instance per name per Team (a second is refused with `team_role_already_live`). A manager is a Team member parented to the Orchestrator and never takes a task binding.
 - **Workers** are dispatched with `domios plan task dispatch <plan> <task> --role <name>`. Team-registered Workers and builtin worker, qa, reviewer and release_manager are accepted. Manager and unknown names refuse before spawning. Without `--role` dispatch uses `worker` only when the Team lists it.
+- **Sleeping idle Workers**: while a finished idle Worker waits for a later merge or QA wave, the Orchestrator puts it to sleep with `domios agent sleep --tab <id>` to free its live process and fold it into the Team Workers' collapsed `Sleeping` area while preserving its session history, lane, and bindings. Opening the tab or sending to it with `domios send` wakes it automatically into the same session if QA bounces a defect; once merged and verified, close the Worker permanently.
 - **Authority** follows the built-in manager names only: `orchestrator`, `planner`, `cartographer` and `curator` of kind manager keep their Domios duties. A custom manager has none: it cannot spawn, approve or edit plans, accept or release tasks, or staff the Team. It advises, does what the Orchestrator asks, and asks the Orchestrator for anything else. Package text never grants authority.
 
 ## Peer Mains
@@ -148,4 +149,4 @@ See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backe
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 16 -->
+<!-- revision: 17 -->

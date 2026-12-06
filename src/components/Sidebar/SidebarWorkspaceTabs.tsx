@@ -57,6 +57,7 @@ import {
   effectiveTeamId,
   visibleWorkspaceTabs,
   groupWorkspaceTeamMembers,
+  partitionSleepingWorkers,
   partitionTeamMembers,
   type TeamTabMember,
 } from "./workspaceTeamModel";
@@ -473,11 +474,13 @@ export function SidebarWorkspaceTabs({
 
     const members = (membersByTeam.get(teamId) ?? []).filter((member) => !attachedIds.has(member.tab.id));
     const { managers, terminals, workers, agents } = partitionTeamMembers(members);
+    const { awakeWorkers, sleepingWorkers } = partitionSleepingWorkers(workers);
     const managerItems = managers.map((member) => `${TAB_PREFIX}${member.tab.id}`);
-    const workerItems = workers.map((member) => `${TAB_PREFIX}${member.tab.id}`);
+    const awakeWorkerItems = awakeWorkers.map((member) => `${TAB_PREFIX}${member.tab.id}`);
+    const sleepingWorkerItems = sleepingWorkers.map((member) => `${TAB_PREFIX}${member.tab.id}`);
     const agentItems = agents.map((member) => `${TAB_PREFIX}${member.tab.id}`);
     const terminalItems = terminals.map((member) => `${TAB_PREFIX}${member.tab.id}`);
-    const workingLocal = countWorkingTabs(workers.map((member) => member.tab), tabStatuses);
+    const workingLocal = countWorkingTabs(awakeWorkers.map((member) => member.tab), tabStatuses);
     const team = teamById.get(teamId) ?? remoteTeams.get(teamId) ?? {
       id: teamId,
       name: null,
@@ -567,10 +570,18 @@ export function SidebarWorkspaceTabs({
         workingWorkerCount={workingLocal}
         workers={
           <>
-            <SortableContext items={workerItems} strategy={verticalListSortingStrategy}>
-              {workers.map((member) => renderMemberRow(member, { teamId, index: 1 }))}
+            <SortableContext items={awakeWorkerItems} strategy={verticalListSortingStrategy}>
+              {awakeWorkers.map((member) => renderMemberRow(member, { teamId, index: 1 }))}
             </SortableContext>
           </>
+        }
+        sleepingWorkerCount={sleepingWorkers.length}
+        sleepingWorkers={
+          sleepingWorkers.length > 0 ? (
+            <SortableContext items={sleepingWorkerItems} strategy={verticalListSortingStrategy}>
+              {sleepingWorkers.map((member) => renderMemberRow(member, { teamId, index: 1 }))}
+            </SortableContext>
+          ) : undefined
         }
         agentCount={agents.length}
         agents={
@@ -607,6 +618,7 @@ export function SidebarWorkspaceTabs({
         attention={{
           managers: sectionAttention(managers),
           workers: sectionAttention(workers),
+          sleepingWorkers: sectionAttention(sleepingWorkers),
           agents: sectionAttention(agents),
           utilities: sectionAttention(terminals),
         }}
