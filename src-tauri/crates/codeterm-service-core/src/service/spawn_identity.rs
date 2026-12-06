@@ -73,6 +73,20 @@ pub(crate) fn spawn_caller_tab_id<'a>(
     )
 }
 
+/// Same caller-tab resolution for any `SpawnTabSpec`, covering both PTY
+/// `Agent` specs and `ChatBackend` specs created from `SpawnAgentParams`.
+pub(crate) fn spec_caller_tab_id(spec: &SpawnTabSpec) -> Option<&str> {
+    let spawner = match &spec.command {
+        super::TabCommand::Agent(agent) => agent.spawned_by_tab_id.as_deref(),
+        super::TabCommand::ChatBackend { .. } => spec
+            .chatbackend_launch
+            .as_deref()
+            .and_then(|launch| launch.agent.spawned_by_tab_id.as_deref()),
+        super::TabCommand::Shell => None,
+    };
+    first_live_tab_id(spawner, spec.creator_tab_id.as_deref())
+}
+
 /// Same lineage as `spawn_caller_tab_id`, for the orchestrator-side spawn params.
 /// Both shapes must agree or the workspace picked for the lane, the persona
 /// reservation, and the tab itself would drift apart.

@@ -83,6 +83,7 @@ impl From<String> for SpawnRejection {
                 "launch_profile_required"
                     | "unknown_launch_profile"
                     | "launch_profile_not_installed"
+                    | codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED
             ) {
                 return Self::new(StatusCode::UNPROCESSABLE_ENTITY, code, message.clone());
             }

@@ -33,6 +33,16 @@ fn sandbox_spawn_refusal_preserves_typed_rpc_code_and_human_message() {
 }
 
 #[test]
+fn general_workspace_agent_refusal_is_invalid_arguments_with_typed_code() {
+    let code = codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED;
+    let message = format!("{code}: pass a project --workspace <id>");
+    let error = spawn_rpc_error(message.clone());
+    assert_eq!(error.code, -32602);
+    assert_eq!(error.message, message);
+    assert_eq!(error.data.unwrap()["code"], code);
+}
+
+#[test]
 fn manager_admission_refusals_are_invalid_arguments_with_their_typed_code() {
     for code in MANAGER_ADMISSION_REFUSALS {
         let error = spawn_rpc_error(format!("{code}: opaque reason"));

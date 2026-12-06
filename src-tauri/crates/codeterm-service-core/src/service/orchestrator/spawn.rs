@@ -72,6 +72,7 @@ impl ServiceContext {
             .inherit_neighbor_agent_spawn_sync(&mut params)?;
         self.validate_remote_spawn(&params)?;
         crate::service::execution_sandbox::enforce_delegation_ceiling(self, &params, None)?;
+        self.validate_agent_spawn_workspace(&params)?;
         params.title = spawn_title::normalize_agent_title(params.title.take());
         spawn_title::validate_agent_tab_title(
             params.title.as_deref(),

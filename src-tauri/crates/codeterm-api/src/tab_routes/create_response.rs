@@ -4,6 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED;
 use codeterm_service_core::service::UTILITY_TEAM_REFUSAL;
 
 use super::{create_shell_tab, AppState, CreateShellTabBody};
@@ -17,7 +18,7 @@ pub async fn create_shell_tab_response(
         Ok(value) => value.into_response(),
         Err((status, detail)) => {
             if let Some((code, message)) = detail.split_once(": ") {
-                if code == UTILITY_TEAM_REFUSAL {
+                if matches!(code, UTILITY_TEAM_REFUSED | GENERAL_WORKSPACE_AGENT_REFUSED) {
                     return (
                         status,
                         Json(serde_json::json!({ "code": code, "message": message })),
@@ -39,10 +40,16 @@ pub(super) fn create_shell_error_status(error: &str) -> StatusCode {
                 | "neighbor_paused"
                 | "tab_requests_not_allowed"
                 | "neighbor_machine_access_unsupported"
-                | UTILITY_TEAM_REFUSAL
+                | UTILITY_TEAM_REFUSED
         )
     }) {
         return StatusCode::FORBIDDEN;
+    }
+    if error
+        .split_once(':')
+        .is_some_and(|(code, _)| code == GENERAL_WORKSPACE_AGENT_REFUSED)
+    {
+        return StatusCode::UNPROCESSABLE_ENTITY;
     }
     if error.starts_with("utility_tab_limit:") {
         StatusCode::CONFLICT
@@ -50,5 +57,19 @@ pub(super) fn create_shell_error_status(error: &str) -> StatusCode {
         StatusCode::BAD_REQUEST
     } else {
         StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn general_workspace_agent_refusal_maps_to_422() {
+        let message = format!("{GENERAL_WORKSPACE_AGENT_REFUSED}: pass a project --workspace <id>");
+        assert_eq!(
+            create_shell_error_status(&message),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
     }
 }

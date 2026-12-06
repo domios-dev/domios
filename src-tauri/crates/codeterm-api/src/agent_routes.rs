@@ -339,6 +339,10 @@ async fn spawn_agent_recorded(
             .as_deref(),
     )
     .map_err(|message| SpawnRejection::new(StatusCode::FORBIDDEN, "sandbox_ceiling", message))?;
+    state
+        .svc
+        .validate_agent_spawn_workspace(&params)
+        .map_err(SpawnRejection::from)?;
     let cwd_params = params.clone();
     spawn_rejection::validate_spawn_cwd(
         &state.svc,

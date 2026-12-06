@@ -261,19 +261,8 @@ impl ServiceContext {
             );
         }
 
-        let (ws_id, ws_cwd) = {
-            let mux = self.mux.read();
-            let id = crate::service::spawn::resolve_spawn_workspace_id(
-                spec.workspace_id.clone(),
-                spec.parent_tab_id.as_deref(),
-                spec.creator_tab_id.as_deref(),
-                |pid| mux.find_workspace_for_tab(pid),
-                mux.get_active_workspace().map(|w| w.id.clone()),
-                mux.list_workspaces().first().map(|w| w.id.clone()),
-            )?;
-            let cwd = mux.get_workspace(&id).and_then(|ws| ws.cwd.clone());
-            (id, cwd)
-        };
+        let resolved_ws = self.resolve_guarded_agent_workspace_for_spec(&spec)?;
+        let (ws_id, ws_cwd) = (resolved_ws.id, resolved_ws.cwd);
         let (resolved_cwd, warning) = if local_runtime {
             Self::resolve_agent_cwd(&spec.cwd, &ws_cwd)
         } else {

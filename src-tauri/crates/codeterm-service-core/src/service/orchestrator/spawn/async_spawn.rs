@@ -26,15 +26,39 @@ impl ServiceContext {
 
     pub async fn spawn_agent_with_state_change(
         &self,
+        params: SpawnAgentParams,
+        ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+        emit_state_change: bool,
+    ) -> Result<SpawnResult, String> {
+        self.spawn_agent_with_state_change_and_admission(params, ready_tx, emit_state_change, false)
+            .await
+    }
+
+    pub(crate) async fn spawn_ai_helper_agent(
+        &self,
+        params: SpawnAgentParams,
+    ) -> Result<SpawnResult, String> {
+        self.spawn_agent_with_state_change_and_admission(params, None, true, true)
+            .await
+    }
+
+    async fn spawn_agent_with_state_change_and_admission(
+        &self,
         mut params: SpawnAgentParams,
         ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
         emit_state_change: bool,
+        ai_helper: bool,
     ) -> Result<SpawnResult, String> {
         self.neighbors()
             .inherit_neighbor_agent_spawn(&mut params)
             .await?;
         self.validate_remote_spawn(&params)?;
         crate::service::execution_sandbox::enforce_delegation_ceiling(self, &params, None)?;
+        let general_admission =
+            crate::service::general_agent::general_workspace_admission_for_params(
+                &params, ai_helper,
+            );
+        self.validate_agent_spawn_workspace_with_admission(&params, general_admission)?;
         params.title = spawn_title::normalize_agent_title(params.title.take());
         spawn_title::validate_agent_tab_title(
             params.title.as_deref(),
@@ -121,10 +145,17 @@ impl ServiceContext {
                 let role_profile = params.role_profile.clone();
                 let model = params.model.clone();
                 let bind_params = params.clone();
-                let spec = crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(
-                    self.chatbackend_registry.as_ref(),
-                    params,
-                );
+                let mut spec =
+                    crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(
+                        self.chatbackend_registry.as_ref(),
+                        params,
+                    );
+                if ai_helper {
+                    if let Some(agent) = spec.agent_launch_mut() {
+                        agent.launch_purpose =
+                            crate::service::unattended_launch::LaunchPurpose::AiHelper;
+                    }
+                }
                 let svc = self.clone();
                 let handle = codeterm_plugin::js_runtime::spawn_blocking(move || {
                     svc.spawn_tab_with_ready_and_state_change(spec, ready_tx, emit_state_change)
@@ -213,21 +244,10 @@ impl ServiceContext {
                 params.reasoning_effort.as_deref(),
             )?;
             // 1. Find workspace — explicit workspace_id wins over the parent's workspace.
-            let (ws_id, ws_cwd, ws_provisioned_cwd) = {
-                let mux = self.mux.read();
-                let id = crate::service::spawn::resolve_spawn_workspace_id(
-                    params.workspace_id.clone(),
-                    params.parent_tab_id.as_deref(),
-                    crate::service::spawn::params_caller_tab_id(&params),
-                    |pid| mux.find_workspace_for_tab(pid),
-                    mux.get_active_workspace().map(|w| w.id.clone()),
-                    mux.list_workspaces().first().map(|w| w.id.clone()),
-                )?;
-                let workspace = mux.get_workspace(&id);
-                let cwd = workspace.and_then(|ws| ws.cwd.clone());
-                let provisioned_cwd = workspace.and_then(|ws| ws.provisioned_cwd.clone());
-                (id, cwd, provisioned_cwd)
-            };
+            let resolved_ws =
+                self.resolve_guarded_agent_workspace_for_params(&params, general_admission)?;
+            let (ws_id, ws_cwd, ws_provisioned_cwd) =
+                (resolved_ws.id, resolved_ws.cwd, resolved_ws.provisioned_cwd);
 
             let (resolved_cwd, cwd_warning) = Self::resolve_agent_cwd(&params.cwd, &ws_cwd);
             let warning = crate::service::spawn::merge_spawn_warnings(
