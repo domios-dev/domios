@@ -244,10 +244,7 @@ impl KpiLedger {
         let user_version = Self::user_version(conn)?;
         Self::migrate(conn, user_version)?;
         conn.execute_batch("CREATE TABLE IF NOT EXISTS kpi_usage_source_owners (source_key TEXT PRIMARY KEY, provider TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS kpi_runtime_usage (response_key TEXT PRIMARY KEY, event_json TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS kpi_usage_session_sources (
-                provider TEXT NOT NULL, session_id TEXT NOT NULL, source TEXT NOT NULL,
-                PRIMARY KEY (provider, session_id));")?;
+            CREATE TABLE IF NOT EXISTS kpi_runtime_usage (response_key TEXT PRIMARY KEY, event_json TEXT NOT NULL);")?;
         Ok(())
     }
 

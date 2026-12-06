@@ -234,26 +234,9 @@ impl ServiceContext {
         if !self.kpi.is_enabled() {
             return;
         }
-        let owns_session = {
-            let mux = self.mux.read();
-            mux.get_tab(tab_id).is_some_and(|tab| {
-                tab.agent_type.as_deref() == Some(provider_id)
-                    && tab.agent_session_id.as_deref() == Some(thread_id)
-            })
-        };
-        if !owns_session {
-            return;
-        }
-        let context = super::agent_runtime::engine::for_tab(tab_id)
-            .filter(|session| session.provider == provider_id)
-            .map(|session| session.context.lock().clone())
-            .filter(|context| context.thread_id.as_deref() == Some(thread_id));
         let accounting = self
             .agent_registry
-            .with_provider(provider_id, |p| match &context {
-                Some(context) => p.runtime_usage_accounting(context),
-                None => p.usage_accounting(),
-            });
+            .with_provider(provider_id, |p| p.usage_accounting());
         if accounting != Some(UsageAccounting::RuntimeTurn) {
             return;
         }
@@ -277,22 +260,22 @@ impl ServiceContext {
             output: usage.output_tokens,
         };
         let identity = serde_json::json!([provider_id, thread_id, response]);
-        self.kpi.record_session_runtime_usage(
-            attribution.token_event_at(tokens, at_ms / 1000, format!("usage:runtime:{identity}")),
-            thread_id,
-        );
+        self.kpi.record_runtime_usage(attribution.token_event_at(
+            tokens,
+            at_ms / 1000,
+            format!("usage:runtime:{identity}"),
+        ));
     }
 
     /// An unresolvable source used to return `None` without a trace, so a tab whose
     /// session was never bound recorded nothing and said nothing. Name the missing
     /// input instead: silence here reads exactly like a tab that spent nothing.
     fn tab_usage_sources(&self, tab_id: &str) -> Option<Vec<UsageSource>> {
-        let (resolved, agent_type, cwd, session_id) = {
+        let (agent_type, cwd, session_id) = {
             let mux = self.mux.read();
             let resolved = mux.resolve_tab_id(tab_id)?;
             let tab = mux.get_tab(&resolved)?;
             (
-                resolved,
                 tab.agent_type.clone(),
                 tab.cwd.clone(),
                 tab.agent_session_id.clone(),
@@ -309,17 +292,11 @@ impl ServiceContext {
             return None;
         }
         let (agent_type, cwd, session_id) = (agent_type?, cwd?, session_id?);
-        let runtime_context = super::agent_runtime::engine::for_tab(&resolved)
-            .filter(|session| session.provider == agent_type)
-            .map(|session| session.context.lock().clone())
-            .filter(|context| context.thread_id.as_deref() == Some(session_id.as_str()));
         // Every source is keyed off the tab's own session id, never a sibling's.
         let Some(sources) = self.agent_registry.with_provider(&agent_type, |provider| {
-            let accounting = match &runtime_context {
-                Some(context) => provider.runtime_usage_accounting(context),
-                None => provider.usage_accounting(),
-            };
-            if accounting != codeterm_plugin::token_usage::UsageAccounting::Transcript {
+            if provider.usage_accounting()
+                != codeterm_plugin::token_usage::UsageAccounting::Transcript
+            {
                 return Vec::new();
             }
             provider.usage_sources(&cwd, &session_id)

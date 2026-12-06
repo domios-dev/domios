@@ -16,29 +16,6 @@ the former product directory has no special mapping. Filesystem grants still app
 The SDK package name and `CODETERM_*` host environment variables remain the
 public technical contract; they do not select a legacy data root.
 
-## Local usage accounting
-
-`usageAccounting()` selects transcript, completed runtime response, or unreported
-accounting. A runtime adapter may override it with the pure
-`runtimeUsageAccounting(context)` hook when its authenticated session protocol owns
-the choice. Unknown protocol or binding evidence returns `unreported`; an absent
-file alone never establishes runtime authority. Transcript source discovery must
-identify the exact applicable session. The local ledger retains that session's
-accounting authority across reloads and later source discovery.
-
-A chat backend may expose the read-only `completedUsage(sessionId)` hook. It returns
-at most 1024 `CompletedUsage` records from that exact session, containing stable
-response identities, actual token counters, completion timestamps in epoch seconds,
-and the model used for each response when available. Persist this metadata before
-publishing completion. Do not return incomplete requests, conversation payloads,
-or a token split inferred from a total. Return all retained completed records;
-the host deduplicates them through the local runtime usage archive.
-
-Completed polls trigger metadata reads once per observed transcript cursor.
-Failed metadata reads leave Chat success and the accounting read cursor intact;
-the next idle poll can retry. Providers without the hook incur no metadata call.
-These hooks add no host I/O, network, SQLite, or environment authority.
-
 ## Host I/O jobs
 
 HTTP/SSE GET request parameters may use `responseFields` to keep named top-level

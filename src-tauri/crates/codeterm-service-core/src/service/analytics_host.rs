@@ -88,12 +88,6 @@ impl ServiceContext {
                 directory.providers.insert(provider, name);
             }
         }
-        for provider in self.chatbackend_registry.active() {
-            directory
-                .providers
-                .entry(provider.id().to_owned())
-                .or_insert_with(|| provider.display_name().to_owned());
-        }
         Ok(directory)
     }
 

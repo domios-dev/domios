@@ -409,26 +409,6 @@ impl ChatBackendProvider for JsChatBackend {
         })
     }
 
-    fn supports_completed_usage(&self) -> bool {
-        super::vm::has_method(&self.vm, "completedUsage")
-    }
-
-    fn completed_usage(
-        &self,
-        session_id: &str,
-    ) -> Result<Vec<crate::token_usage::CompletedUsage>, ChatBackendError> {
-        let _guard = self.exec_env_scope(session_id);
-        let rows: Vec<crate::token_usage::CompletedUsage> =
-            call_json(&self.vm, "completedUsage", &[json!(session_id)])
-                .map_err(|e| map_err("completedUsage", e))?;
-        if rows.len() > 1024 {
-            return Err(ChatBackendError::Call(
-                "completed usage exceeds response limit".into(),
-            ));
-        }
-        Ok(rows)
-    }
-
     fn close_session(&self, session_id: &str) -> Result<(), ChatBackendError> {
         let _guard = self.exec_env_scope(session_id);
         // Optional export; a missing `closeSession` is not an error.

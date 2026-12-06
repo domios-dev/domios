@@ -110,16 +110,8 @@ export type ParsedUsage =
   | {kind: "cumulative"; timestamp: number; total: CumulativeUsage; last: UsageTokens | null};
 export type UsageAccounting = "transcript" | "runtime_turn" | "unreported";
 
-export interface CompletedUsage {
-  response_id: string;
-  timestamp: number;
-  tokens: UsageTokens;
-  model?: string;
-}
-
 export interface AgentProvider {
   usageAccounting?(): UsageAccounting;
-  runtimeUsageAccounting?(context: import("./agentRuntime").RuntimeContext): UsageAccounting;
   usageSqlQuery?(scoped: boolean): string | null;
   parseUsageRecord?(record: unknown, now: number): ParsedUsage | null;
   sessionResume?(): SessionResumeCapability;
@@ -520,7 +512,6 @@ export type AgentTaskResult = OptionalWireFields<import("./gen/AgentTaskResult")
 export type ChatBackendCloseReceipt = import("./gen/ChatBackendCloseReceipt").ChatBackendCloseReceipt;
 
 export interface ChatBackend {
-  completedUsage?(sessionId: string): CompletedUsage[];
   runAgentTask?(input: AgentTaskInput): AgentTaskResult;
   abortAgentTask?(runId: string): void;
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});

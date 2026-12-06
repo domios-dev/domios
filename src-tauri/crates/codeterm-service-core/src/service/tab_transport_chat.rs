@@ -16,7 +16,6 @@ mod activity;
 mod close;
 mod liveness;
 mod recovery;
-mod usage;
 pub(crate) use recovery::RuntimeExitHandling;
 mod runtime_liveness;
 
@@ -718,9 +717,6 @@ impl ServiceContext {
             Ok(delta) => {
                 bound.observe(&delta);
                 self.observe_chatbackend_activity(plugin_id, session_id, &bound, &delta);
-                if delta.done == Some(true) {
-                    self.record_chatbackend_completed_usage(plugin_id, session_id, &bound, &delta);
-                }
                 Ok(delta)
             }
             Err(error) => {

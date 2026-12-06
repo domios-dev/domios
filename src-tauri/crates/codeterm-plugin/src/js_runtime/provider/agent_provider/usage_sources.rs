@@ -71,18 +71,6 @@ macro_rules! js_usage_contract {
             self.js_usage_accounting()
         }
 
-        fn runtime_usage_accounting(
-            &self,
-            context: &crate::agent_runtime::RuntimeContext,
-        ) -> crate::token_usage::UsageAccounting {
-            if self.has_js("runtimeUsageAccounting") {
-                return self
-                    .try_call("runtimeUsageAccounting", &[json!(context)])
-                    .unwrap_or_default();
-            }
-            self.js_usage_accounting()
-        }
-
         fn parse_usage_record(
             &self,
             record: &serde_json::Value,

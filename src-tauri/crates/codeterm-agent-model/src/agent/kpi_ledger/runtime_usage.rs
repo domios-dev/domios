@@ -1,63 +1,7 @@
 use super::{KpiEventInput, KpiEventKind, KpiLedger, UsageRebuildOutcome};
-use codeterm_plugin::token_usage::UsageAccounting;
 use rusqlite::{params, OptionalExtension};
 
 impl KpiLedger {
-    pub fn usage_session_source(
-        &self,
-        provider: &str,
-        session_id: &str,
-    ) -> Result<Option<UsageAccounting>, String> {
-        let held: Option<String> = self.conn.lock().query_row(
-            "SELECT source FROM kpi_usage_session_sources WHERE provider = ?1 AND session_id = ?2",
-            params![provider, session_id], |r| r.get(0),
-        ).optional().map_err(|e| e.to_string())?;
-        held.map(|source| match source.as_str() {
-            "transcript" => Ok(UsageAccounting::Transcript),
-            "runtime_turn" => Ok(UsageAccounting::RuntimeTurn),
-            _ => Err("unrecognized usage session authority".into()),
-        })
-        .transpose()
-    }
-
-    pub fn claim_usage_session_source(
-        &self,
-        provider: &str,
-        session_id: &str,
-        source: UsageAccounting,
-    ) -> Result<bool, String> {
-        let source = match source {
-            UsageAccounting::Transcript => "transcript",
-            UsageAccounting::RuntimeTurn => "runtime_turn",
-            UsageAccounting::Unreported => {
-                return Err("unreported usage has no accounting authority".into())
-            }
-        };
-        if provider.is_empty() || session_id.is_empty() {
-            return Err("usage source requires a provider, session and accounting mode".into());
-        }
-        let mut conn = self.conn.lock();
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let held: Option<String> = tx.query_row(
-            "SELECT source FROM kpi_usage_session_sources WHERE provider = ?1 AND session_id = ?2",
-            params![provider, session_id], |r| r.get(0),
-        ).optional().map_err(|e| e.to_string())?;
-        if let Some(held) = held {
-            return Ok(held == source);
-        }
-        tx.execute(
-            "INSERT INTO kpi_usage_session_sources (provider, session_id, source) VALUES (?1, ?2, ?3)
-             ON CONFLICT(provider, session_id) DO NOTHING",
-            params![provider, session_id, source],
-        ).map_err(|e| e.to_string())?;
-        let held: String = tx.query_row(
-            "SELECT source FROM kpi_usage_session_sources WHERE provider = ?1 AND session_id = ?2",
-            params![provider, session_id], |r| r.get(0),
-        ).map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(held == source)
-    }
-
     pub fn remember_usage_provider(&self, source: &str, provider: &str) -> Result<(), String> {
         let source = super::normalize_usage_source_key(source);
         let mut conn = self.conn.lock();
