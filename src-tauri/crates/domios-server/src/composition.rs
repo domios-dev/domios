@@ -127,6 +127,7 @@ pub(crate) fn compose_observed(
         event_source: event_source_registry.clone(),
         glance: glance_registry.clone(),
         bubble: bubble_registry.clone(),
+        titlebar_tray: Arc::new(codeterm_plugin::titlebar_tray::TitlebarTrayRegistry::new()),
         view: view_registry.clone(),
         chatbackend: chatbackend_registry.clone(),
         chat_preprocessor: chat_preprocessor_registry.clone(),

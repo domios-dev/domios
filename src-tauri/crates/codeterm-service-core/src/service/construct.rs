@@ -221,6 +221,9 @@ pub fn build_service_context(
     );
     extensions.insert::<crate::glance::GlanceRegistryHandle>(glance_registry.clone());
     extensions.insert::<crate::bubble::BubbleRegistryHandle>(bubble_registry.clone());
+    extensions.insert::<codeterm_plugin::titlebar_tray::TitlebarTrayRegistryHandle>(
+        cap_registries.titlebar_tray.clone(),
+    );
     extensions.insert::<crate::repowatch::RepoWatchRegistryHandle>(repo_watch);
     extensions.insert::<crate::view_host::ViewRegistryHandle>(view_registry.clone());
     extensions.insert::<Arc<crate::service::tab_transport_chat::TabReopenGuards>>(Arc::new(

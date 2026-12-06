@@ -5,6 +5,7 @@ import { HamburgerIcon } from "../Icons";
 import { IS_WEB } from "../../lib/webApi";
 import { UI_TRAY_DIVIDER } from "../shared/design";
 import { KeepAwakeTray } from "./KeepAwakeTray";
+import { PluginTray } from "./PluginTray";
 import { ExtensionsTray } from "./ExtensionsTray";
 import { AnalyticsTray } from "./AnalyticsTray";
 import { AccountTray } from "./AccountTray";
@@ -149,6 +150,7 @@ export function Titlebar({
 
       <div className="ml-auto flex shrink-0 items-center gap-0.5 pr-1 sm:gap-1 sm:pr-1.5">
         <RateUsTray locked={locked} />
+        <PluginTray locked={locked} />
         <KeepAwakeTray />
         {hasToolsGroup && (
           <>

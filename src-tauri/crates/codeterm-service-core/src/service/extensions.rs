@@ -188,6 +188,7 @@ fn required() -> Vec<(TypeId, &'static str)> {
         key::<codeterm_plugin::graph_events::SubscriptionTable>(),
         key::<crate::glance::GlanceRegistryHandle>(),
         key::<crate::bubble::BubbleRegistryHandle>(),
+        key::<codeterm_plugin::titlebar_tray::TitlebarTrayRegistryHandle>(),
         key::<crate::repowatch::RepoWatchRegistryHandle>(),
         key::<crate::view_host::ViewRegistryHandle>(),
         key::<Arc<crate::service::tab_transport_chat::TabReopenGuards>>(),

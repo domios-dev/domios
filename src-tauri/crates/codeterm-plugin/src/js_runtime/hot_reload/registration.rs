@@ -28,6 +28,7 @@ impl CapabilityRegistries {
         }
         self.glance.unregister(id);
         self.bubble.unregister(id);
+        self.titlebar_tray.unregister(id);
         self.view.unregister(id);
         self.chat_preprocessor.unregister(id);
         self.agent_command.unregister(id);
@@ -123,6 +124,7 @@ impl HotReloadRegistry {
             provider.ensure_integration_on_startup(api_port);
         }
         let had_tab_menu = self.caps.tab_menu.contains(&id);
+        let had_titlebar_tray = self.caps.titlebar_tray.contains(&id);
         let had_agent_commands = self.caps.agent_command.contains(&id);
         let had_bundled_apps = self.caps.bundled_apps.contains(&id);
         let core = super::super::loader::is_core_plugin(provider.manifest(), provider.trust());
@@ -140,6 +142,9 @@ impl HotReloadRegistry {
         self.notify_event_sources_changed();
         if had_tab_menu || self.caps.tab_menu.contains(&id) {
             self.emit_tab_menu_changed();
+        }
+        if had_titlebar_tray || self.caps.titlebar_tray.contains(&id) {
+            self.emit_titlebar_tray_changed();
         }
         if had_agent_commands || self.caps.agent_command.contains(&id) {
             self.emit_agent_commands_changed();

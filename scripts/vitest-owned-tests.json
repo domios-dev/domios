@@ -17,6 +17,7 @@
   "src/hooks/terminal/rendererOutputFlow.test.ts",
   "src/components/Terminal/ChatSetupState.launchFailure.test.tsx",
   "src/components/Titlebar/KeepAwakeTray.test.tsx",
+  "src/components/Titlebar/PluginTray.test.tsx",
   "packages/chat-core/src/airTranscript.test.ts",
   "src/components/Terminal/ChatComposer.images.test.tsx",
   "src/components/Terminal/useChatSession.air.test.tsx",

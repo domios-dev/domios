@@ -50,6 +50,7 @@ pub struct CapabilityRegistries {
     pub event_source: Arc<crate::event_source::EventSourceRegistry>,
     pub glance: crate::glance::GlanceRegistryHandle,
     pub bubble: crate::bubble::BubbleRegistryHandle,
+    pub titlebar_tray: crate::titlebar_tray::TitlebarTrayRegistryHandle,
     pub view: crate::view_host::ViewRegistryHandle,
     pub chatbackend: crate::chatbackend_provider::ChatBackendRegistryHandle,
     pub chat_preprocessor: crate::chatpreprocessor::ChatPreprocessorRegistryHandle,
@@ -199,6 +200,15 @@ impl CapabilityRegistries {
             self.bubble.register(
                 id.clone(),
                 Arc::new(super::JsBubbleProvider::new(vm.clone(), id.clone())),
+            );
+        }
+        if caps.titlebar_tray.enabled() {
+            self.titlebar_tray.register(
+                id.clone(),
+                Arc::new(super::JsTitlebarTrayProvider::from_manifest(
+                    vm.clone(),
+                    manifest,
+                )),
             );
         }
         if caps.view
@@ -698,6 +708,13 @@ impl HotReloadRegistry {
         }
     }
 
+    fn emit_titlebar_tray_changed(&self) {
+        let svc = self.service.lock().clone().and_then(|w| w.upgrade());
+        if let Some(svc) = svc {
+            svc.contributions_changed(crate::titlebar_tray::TITLEBAR_TRAY_CONTRIBUTION_KIND);
+        }
+    }
+
     fn emit_agent_commands_changed(&self) {
         let svc = self.service.lock().clone().and_then(|w| w.upgrade());
         if let Some(svc) = svc {
@@ -852,6 +869,7 @@ impl HotReloadRegistry {
         };
         let mut provider_changed = false;
         let mut tab_menu_changed = false;
+        let mut titlebar_tray_changed = false;
         let mut agent_commands_changed = false;
         let mut removed_bundled_app_plugins: Vec<String> = Vec::new();
         let event_sources_changed = !removed.is_empty();
@@ -860,6 +878,7 @@ impl HotReloadRegistry {
             provider_changed |= self.registrar.unregister_provider(&id);
             provider_changed |= self.caps.chatbackend.contains(&id);
             tab_menu_changed |= self.caps.tab_menu.contains(&id);
+            titlebar_tray_changed |= self.caps.titlebar_tray.contains(&id);
             agent_commands_changed |= self.caps.agent_command.contains(&id);
             if self.caps.bundled_apps.contains(&id) {
                 removed_bundled_app_plugins.push(id.clone());
@@ -878,6 +897,9 @@ impl HotReloadRegistry {
         }
         if tab_menu_changed {
             self.emit_tab_menu_changed();
+        }
+        if titlebar_tray_changed {
+            self.emit_titlebar_tray_changed();
         }
         if agent_commands_changed {
             self.emit_agent_commands_changed();

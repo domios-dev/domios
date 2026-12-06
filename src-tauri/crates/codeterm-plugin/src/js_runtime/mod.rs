@@ -30,6 +30,7 @@ mod plugin_input;
 mod plugin_lifecycle;
 mod provider;
 mod provider_observation;
+mod titlebar_tray;
 pub(crate) mod toolcall_parse;
 mod transcriber;
 mod view;
@@ -57,6 +58,7 @@ pub use host_exec::{
     close_plugin_execs, disabled_plugin_ids, shutdown_all as shutdown_plugin_execs,
 };
 pub use plugin_input::JsPluginInputHandler;
+pub use titlebar_tray::JsTitlebarTrayProvider;
 pub use transcriber::JsTranscriber;
 pub use view::JsViewProvider;
 pub use webhook::JsWebhookReceiver;
@@ -96,9 +98,9 @@ pub use manifest::{
     PluginSpecializationManifest, RuleConfig, SerdeHookEventBinding, SerdeModelInfo,
     SerdeProviderReadinessStrategy, SerdeReadinessStrategy, SerdeSessionIdInjection,
     SerdeTaskDelivery, SerdeVerifySubmit, SessionsConfig, SkillsConfig, SpawnConfig, TabMenuAction,
-    TabMenuItem, TrustGrantConfig, UsageConfig, VerifiedPluginVerb, ViewHostAction, ViewInputs,
-    WebhookReceiverCap, WebhookReceiverKind, LAUNCH_TEMPLATE_PLACEHOLDERS,
-    MAX_PLUGIN_SPECIALIZATIONS, RESUME_TEMPLATE_PLACEHOLDERS,
+    TabMenuItem, TitlebarTrayCap, TitlebarTrayConfig, TrustGrantConfig, UsageConfig,
+    VerifiedPluginVerb, ViewHostAction, ViewInputs, WebhookReceiverCap, WebhookReceiverKind,
+    LAUNCH_TEMPLATE_PLACEHOLDERS, MAX_PLUGIN_SPECIALIZATIONS, RESUME_TEMPLATE_PLACEHOLDERS,
 };
 use vm::call_json_strict;
 pub use vm::{call_json, has_method, spawn_blocking, PluginVm, VmError, ASYNC_JOB_TIMEOUT_ERROR};
@@ -115,6 +117,7 @@ pub fn export_protocol_contracts(config: &ts_rs::Config) -> Result<(), Box<dyn s
     host_exec::export_protocol_contracts(config)?;
     host_net::export_protocol_contracts(config)?;
     converter::export_protocol_contracts(config)?;
+    titlebar_tray::export_protocol_contracts(config)?;
     transcriber::export_protocol_contracts(config)?;
     Ok(())
 }
