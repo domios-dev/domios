@@ -66,6 +66,10 @@ fn default_manifest_revision() -> u64 {
     1
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppForkProvenance {
     pub slug: String,
@@ -89,10 +93,20 @@ pub struct CapabilityAppEntry {
     pub slug: String,
     pub title: String,
     pub description: String,
+    #[serde(default = "default_true")]
+    pub installed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub core: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<CoreAppAudience>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_backend: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive_permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -110,7 +124,57 @@ pub struct CapabilityAppEntry {
     pub fork_hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<AppForkProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
     pub launch: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppChannelCatalogState {
+    Ready,
+    Stale,
+    Offline,
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppChannelCatalogStatus {
+    pub channel: String,
+    pub state: AppChannelCatalogState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvailableChannelApp {
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub icon: String,
+    pub channel: String,
+    pub plugin_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<CoreAppAudience>,
+    #[serde(default)]
+    pub has_backend: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive_permissions: Vec<String>,
+    #[serde(default = "default_true")]
+    pub compatible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+    pub install: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +374,10 @@ pub struct ActiveAppInstance {
 pub struct WorkspaceAppsSnapshot {
     pub active: Vec<ActiveAppInstance>,
     pub saved: Vec<SavedWorkspaceApp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available: Vec<AvailableChannelApp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_status: Option<AppChannelCatalogStatus>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -454,10 +522,13 @@ pub struct SaveWorkspaceAppRequest {
     pub watch_path: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct InstallWorkspaceAppRequest {
     pub slug: String,
-    pub scope: AppScope,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub accept_consent: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

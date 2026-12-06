@@ -710,9 +710,10 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
             Some(&s.tab_b1),
             InstallWorkspaceAppRequest {
                 slug: "office-bundle".into(),
-                scope: AppScope::Team {
+                scope: Some(AppScope::Team {
                     team_id: s.team_b.clone(),
-                },
+                }),
+                accept_consent: false,
             },
         )
         .expect("team b installs bundled app");

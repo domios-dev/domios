@@ -193,6 +193,12 @@ fn install_summary_lines(value: &Value) -> Vec<String> {
     if let Some(team) = str_field(value, "bundled_by_team") {
         lines.push(format!("bundled_by_team: {team}"));
     }
+    if let Some(plugin) = str_field(value, "bundled_by_plugin") {
+        lines.push(format!("bundled_by_plugin: {plugin}"));
+        if let Some(slug) = str_field(value, "slug") {
+            lines.push(format!("launch: domios app open {slug}"));
+        }
+    }
     lines
 }
 

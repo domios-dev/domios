@@ -373,17 +373,21 @@ pub(super) fn dispatch(
             if mesh_caller {
                 methods.retain(|method| *method == "system.capabilities");
             }
-            let apps = if mesh_caller {
-                svc.workspace_apps().mesh_capabilities_projection(svc)
+            let (apps, app_channel_status) = if mesh_caller {
+                (svc.workspace_apps().mesh_capabilities_projection(svc), None)
             } else {
                 svc.workspace_apps()
-                    .capabilities_projection(svc, caller_tab_id.as_deref())
+                    .capabilities_projection_with_channel_status(svc, caller_tab_id.as_deref())
             };
-            return Ok(serde_json::json!({
+            let mut payload = serde_json::json!({
                 "methods": methods,
                 "plugins": plugins,
                 "apps": apps,
-            }));
+            });
+            if let Some(status) = app_channel_status {
+                payload["app_channel_status"] = serde_json::json!(status);
+            }
+            return Ok(payload);
         }
         "mesh.status" => {
             let mesh = svc.ext::<codeterm_service_core::MeshStateHandle>();

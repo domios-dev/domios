@@ -210,7 +210,8 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
             None,
             InstallWorkspaceAppRequest {
                 slug: "bitwarden".into(),
-                scope: AppScope::General,
+                scope: Some(AppScope::General),
+                accept_consent: false,
             },
         )
         .expect("owner re-adds bitwarden to general");

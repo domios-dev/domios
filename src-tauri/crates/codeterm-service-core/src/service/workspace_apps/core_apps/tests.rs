@@ -452,7 +452,8 @@ fn core_apps_refuse_in_place_mutations_and_serve_their_skill_doc() {
             None,
             InstallWorkspaceAppRequest {
                 slug: "canvas".into(),
-                scope: AppScope::General,
+                scope: Some(AppScope::General),
+                accept_consent: false,
             },
         )
         .expect("owner re-adds canvas to general");

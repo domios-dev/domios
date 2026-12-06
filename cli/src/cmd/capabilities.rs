@@ -156,6 +156,52 @@ fn render_apps(value: &Value) -> String {
             .get("skill")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
+        let installed = app
+            .get("installed")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if !installed {
+            let has_backend = app
+                .get("has_backend")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let has_sensitive_permissions = app
+                .get("sensitive_permissions")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty());
+            let default_install = if has_backend || has_sensitive_permissions {
+                format!("domios app install {slug} --yes")
+            } else {
+                format!("domios app install {slug}")
+            };
+            let install = app
+                .get("install")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&default_install);
+            let note = if has_backend {
+                "official channel, backend requires owner consent"
+            } else if has_sensitive_permissions {
+                "official channel, requires owner consent"
+            } else {
+                "official channel"
+            };
+            let mut line = format!("app {slug} ({title})");
+            if let Some(desc) = description {
+                line.push_str(&format!(" — {desc}"));
+            }
+            line.push_str(&format!("  not installed ({note})"));
+            if !when.is_empty() {
+                line.push_str(&format!("  when: {}", when.join(" | ")));
+            }
+            if !opens.is_empty() {
+                line.push_str(&format!("  opens: {}", opens.join(", ")));
+            }
+            line.push_str(&format!("  [install: `{install}`]\n"));
+            out.push_str(&line);
+            continue;
+        }
+
         let editable = app.get("editable").and_then(Value::as_bool).unwrap_or(true);
         let is_core = app.get("core").and_then(Value::as_bool).unwrap_or(false);
         let fork_hint = app
@@ -227,6 +273,21 @@ fn render_apps(value: &Value) -> String {
         }
         line.push_str(&format!("  [launch: `{launch}`]\n"));
         out.push_str(&line);
+    }
+    if let Some(status) = value.get("app_channel_status").filter(|v| v.is_object()) {
+        let state = status
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("offline");
+        if state != "ready" {
+            if let Some(msg) = status
+                .get("message")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                out.push_str(&format!("apps channel ({state}): {msg}\n"));
+            }
+        }
     }
     out
 }
@@ -383,5 +444,49 @@ mod tests {
             .find(|line| line.starts_with("app canvas (Canvas)"))
             .expect("core app line");
         assert!(core_line.contains("core (fork to modify: `domios app fork canvas`)"));
+    }
+
+    #[test]
+    fn capabilities_render_uninstalled_official_apps_on_one_line_and_calm_channel_status() {
+        let out = render(&json!({
+            "methods": ["system.identify"],
+            "plugins": [],
+            "apps": [
+                {
+                    "slug": "studio-fixture",
+                    "title": "Studio Fixture",
+                    "description": "Edit media projects",
+                    "installed": false,
+                    "channel": "codeterm-plugins",
+                    "plugin_id": "studio-fixture",
+                    "has_backend": true,
+                    "when": ["edit media"],
+                    "opens": ["media-project"],
+                    "installed_scopes": [],
+                    "running": [],
+                    "editable": false,
+                    "install": "domios app install studio-fixture --yes",
+                    "launch": ""
+                }
+            ],
+            "app_channel_status": {
+                "channel": "codeterm-plugins",
+                "state": "offline",
+                "message": "Offline — showing cached official apps."
+            }
+        }));
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("app studio-fixture (Studio Fixture)"))
+            .expect("uninstalled official app line");
+        assert!(line.contains("not installed (official channel, backend requires owner consent)"));
+        assert!(line.contains("when: edit media"));
+        assert!(line.contains("opens: media-project"));
+        assert!(line.contains("[install: `domios app install studio-fixture --yes`]"));
+        assert_eq!(
+            out.lines().filter(|l| l.contains("studio-fixture")).count(),
+            1
+        );
+        assert!(out.contains("apps channel (offline): Offline — showing cached official apps."));
     }
 }

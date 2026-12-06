@@ -367,12 +367,28 @@ impl WorkspaceAppsRegistry {
             }
         }
 
-        let saved = core_apps::collect_all_saved_apps(svc)
+        let all_saved = core_apps::collect_all_saved_apps(svc);
+        let is_unfiltered = filter.workspace_id.is_none()
+            && filter.scope.is_none()
+            && filter.team_id.is_none()
+            && filter.tab_id.is_none();
+        let (available, channel_status) = if is_unfiltered {
+            let listing = super::channel_apps::list_official_channel_apps(svc, &all_saved);
+            (listing.available, Some(listing.status))
+        } else {
+            (Vec::new(), None)
+        };
+        let saved = all_saved
             .into_iter()
             .filter(|app| scope::matches_saved_filter(app, filter))
             .collect();
 
-        Ok(WorkspaceAppsSnapshot { active, saved })
+        Ok(WorkspaceAppsSnapshot {
+            active,
+            saved,
+            available,
+            channel_status,
+        })
     }
 
     pub fn list_for_caller(

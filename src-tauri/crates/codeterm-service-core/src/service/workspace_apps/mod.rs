@@ -4,6 +4,7 @@ pub mod backend;
 pub mod builtin_apps;
 pub mod canvas_boards;
 pub mod capabilities;
+pub mod channel_apps;
 pub mod core_apps;
 pub mod core_prompt;
 pub mod deep_link;
@@ -60,9 +61,10 @@ pub use root_move::{
     APPS_ROOT_MOVE_PROGRESS_EVENT,
 };
 pub use types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppDockZone, AppEmbedHeightSpec, AppEmbedSpec, AppForkProvenance, AppImportProvenance,
-    AppScope, AppUndockTarget, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus,
+    AppChannelCatalogState, AppChannelCatalogStatus, AppCliSpec, AppDockZone, AppEmbedHeightSpec,
+    AppEmbedSpec, AppForkProvenance, AppImportProvenance, AppScope, AppUndockTarget,
+    AvailableChannelApp, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
     DockWorkspaceAppRequest, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
     InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest,
     OpenAppLinkResponse, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,

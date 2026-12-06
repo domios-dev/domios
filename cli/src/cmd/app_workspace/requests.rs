@@ -494,16 +494,22 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             scope,
             team,
             tab,
+            yes,
         } => {
-            let scope_json = build_scope_json(Some(*scope), team.as_deref(), tab.as_deref())?
-                .expect("explicit scope always resolves");
+            let scope_json = build_scope_json(*scope, team.as_deref(), tab.as_deref())?;
+            let mut body = json!({
+                "slug": slug,
+            });
+            if let Some(scope_val) = scope_json {
+                body["scope"] = scope_val;
+            }
+            if *yes {
+                body["accept_consent"] = json!(true);
+            }
             Ok(AppRequest {
                 method: "POST",
                 path: "/api/apps/install".to_string(),
-                body: Some(json!({
-                    "slug": slug,
-                    "scope": scope_json,
-                })),
+                body: Some(body),
             })
         }
         AppAction::Save {

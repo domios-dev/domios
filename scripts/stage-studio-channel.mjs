@@ -75,7 +75,17 @@ function stageStudio(output, { slug, payload, app, packageJson }) {
   for (const relative of [`app/${bundledApp.entry}`, "app/SKILL.md", ...backend.args.map(arg => `app/${arg}`)]) {
     if (!included.has(relative)) throw new Error(`${slug}: channel runtime excludes ${relative}`);
   }
-  return { id: slug, path: slug, version: packageJson.version, minCodeterm: minimumHost };
+  const channelApp = {
+    slug,
+    title: app.title,
+    description: app.description,
+    icon: app.icon,
+    when: app.when ?? [],
+    ...(app.opens?.length ? { opens: app.opens } : {}),
+    ...(app.audience ? { audience: app.audience } : {}),
+    hasBackend: Boolean(backend),
+  };
+  return { id: slug, path: slug, version: packageJson.version, minCodeterm: minimumHost, apps: [channelApp] };
 }
 
 const output = process.argv[2];

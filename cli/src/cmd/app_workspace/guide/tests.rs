@@ -32,3 +32,44 @@ fn only_unsaved_apps_get_a_save_next_step() {
     assert!(next.expect("next").contains("app save app_1"));
     assert!(location(&instance(true)).expect("location").1.is_none());
 }
+
+#[test]
+fn search_includes_uninstalled_official_channel_apps_and_calm_channel_status() {
+    let catalog = json!({
+        "saved": [],
+        "available": [
+            {
+                "slug": "media-deck",
+                "title": "Media Deck",
+                "description": "Edit audio and video timelines",
+                "channel": "codeterm-plugins",
+                "plugin_id": "media-deck",
+                "when": ["edit video"],
+                "has_backend": true,
+                "compatible": true,
+                "install": "domios app install media-deck --yes"
+            }
+        ],
+        "channel_status": {
+            "channel": "codeterm-plugins",
+            "state": "offline",
+            "message": "Offline — showing cached official apps."
+        }
+    });
+    let found = search(&catalog, "edit video");
+    assert_eq!(found["matches"][0]["slug"], "media-deck");
+    assert_eq!(found["matches"][0]["installed"], false);
+    assert_eq!(
+        found["matches"][0]["install"],
+        "domios app install media-deck --yes"
+    );
+    assert_eq!(found["channel_status"]["state"], "offline");
+
+    let lines = search_lines(&found);
+    assert!(lines[0].contains("not installed"));
+    assert!(lines[0].contains("owner consent"));
+    assert!(lines[0].contains("domios app install media-deck --yes"));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("Offline — showing cached official apps.")));
+}
