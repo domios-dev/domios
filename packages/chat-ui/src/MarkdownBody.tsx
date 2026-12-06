@@ -70,6 +70,12 @@ function wrapsCodeElement(node: unknown): boolean {
   return children.some((child) => child.type === "element" && child.tagName === "code");
 }
 
+function hasYoutubeNode(node: unknown): boolean {
+  const children = (node as { children?: Array<{ type?: string; properties?: Record<string, unknown>; children?: unknown[] }> } | undefined)?.children;
+  if (!children) return false;
+  return children.some((child) => (child.type === "element" && child.properties?.["data-youtube"] !== undefined) || hasYoutubeNode(child));
+}
+
 function isBlockCodeNode(node: unknown): boolean {
   if (!node || typeof node !== "object" || !("position" in node)) return false;
   const position = (node as { position?: { start?: { line?: number }; end?: { line?: number } } }).position;
@@ -282,9 +288,11 @@ function MarkdownProse({
         h6: ({ node: _node, ...props }) => (
           <h6 className="text-xs font-semibold mt-1 mb-0.5" style={{ color: "var(--ct-muted-fg)" }} {...props} />
         ),
-        p: ({ node: _node, children, ...props }) => inlineParagraphs
+        p: ({ node, children, ...props }) => inlineParagraphs
           ? <span className={`whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</span>
-          : <p className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</p>,
+          : hasYoutubeNode(node)
+            ? <div className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</div>
+            : <p className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</p>,
         ul: ({ node: _node, ...props }) => <ul className="my-1.5 list-disc pl-5 marker:text-[var(--ct-muted-fg)]" {...props} />,
         ol: ({ node, ...props }) => {
           const count = node?.children.filter((child) => child.type === "element" && child.tagName === "li").length ?? 0;

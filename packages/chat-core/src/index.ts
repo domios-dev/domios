@@ -292,6 +292,16 @@ export {
   type ProviderErrorRemediation,
 } from "./providerErrorRemediation";
 export {
+  formatYoutubeTimestamp,
+  hasYoutubeMarkers,
+  splitYoutubeMarkers,
+  youtubeEmbedUrl,
+  youtubeMarkers,
+  youtubeThumbnailUrl,
+  youtubeWatchUrl,
+  type YoutubeMarker,
+} from "./youtubeMarker";
+export {
   APP_AREA_QUESTION_CONTEXT,
   buildAppAreaQuestionCardModel,
   composeAppAreaQuestionBody,

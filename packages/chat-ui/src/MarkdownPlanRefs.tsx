@@ -1,9 +1,11 @@
 import React, { useContext } from "react";
+import { splitYoutubeMarkers, youtubeMarkers, type YoutubeMarker } from "@codeterm/chat-core";
 import { MentionChip, PlanReference, type OpenPlan, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { canonicalMentions } from "./codeterm/canonicalMentions";
 import { referenceMarkers } from "./codeterm/referenceMarkers";
 import { linkifyPlanRefs } from "./codeterm/planRefs";
 import { splitAttachedPunctuation } from "./codeterm/attachedPunctuation";
+import { YoutubeEmbedCard } from "./YoutubeEmbedCard";
 
 export interface MarkdownPlanLinks {
   onOpenPlan?: OpenPlan;
@@ -28,7 +30,10 @@ export function remarkReferenceMarkers() {
     if (child.type !== "html" || !child.value || !/<\/?domios(?=$|[\s/>])/i.test(child.value)) return [walk(child)];
     // `<domios ...>` is never allowed HTML: lifting both valid and malformed tags to text lets rehypePlanRefs
     // render valid chips while incomplete or malformed tags stay inert instead of being stripped by rehype-sanitize.
-    const ranges: Array<[number, number]> = referenceMarkers(child.value).map((marker) => [marker.start, marker.end]);
+    const ranges: Array<[number, number]> = [
+      ...referenceMarkers(child.value).map((marker): [number, number] => [marker.start, marker.end]),
+      ...youtubeMarkers(child.value).map((marker): [number, number] => [marker.start, marker.end]),
+    ];
     for (const match of child.value.matchAll(DOMIOS_HTML_TAG)) {
       const start = match.index!;
       const end = start + match[0].length;
@@ -72,6 +77,13 @@ export function rehypePlanRefs() {
     nodes.push({ type: "text", value: text.slice(cursor) });
     return nodes;
   }
+  function youtubeAndMentionNodes(text: string): HastNode[] {
+    return splitYoutubeMarkers(text).flatMap((segment): HastNode[] =>
+      segment.kind === "youtube"
+        ? [{ type: "element", tagName: "span", properties: { "data-youtube": JSON.stringify(segment.marker) }, children: [{ type: "text", value: segment.marker.text }] }]
+        : mentionNodes(segment.value),
+    );
+  }
   function isRef(node: HastNode | undefined): boolean {
     return node?.type === "element" && (node.properties?.["data-mention"] !== undefined || node.properties?.["data-plan-id"] !== undefined);
   }
@@ -95,7 +107,7 @@ export function rehypePlanRefs() {
         return [child];
       }
       return keepPunctuationAttached(linkifyPlanRefs(child.value).flatMap((segment): HastNode | HastNode[] => segment.kind === "text"
-        ? mentionNodes(segment.value)
+        ? youtubeAndMentionNodes(segment.value)
         : { type: "element", tagName: "span", properties: { "data-plan-id": segment.planId, "data-target-id": segment.targetId, "data-target-kind": segment.targetKind }, children: [{ type: "text", value: segment.value }] }));
     });
   }
@@ -104,6 +116,8 @@ export function rehypePlanRefs() {
 
 export function MarkdownPlanRef({ node, children, ...props }: React.ComponentProps<"span"> & { node?: { properties?: Record<string, unknown> } }) {
   const links = useContext(MarkdownPlanLinksContext);
+  const youtube = node?.properties?.["data-youtube"];
+  if (typeof youtube === "string") return <YoutubeEmbedCard marker={JSON.parse(youtube) as YoutubeMarker} />;
   const mention = node?.properties?.["data-mention"];
   if (typeof mention === "string") return <MentionChip mention={JSON.parse(mention)} />;
   const planId = node?.properties?.["data-plan-id"];
