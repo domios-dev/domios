@@ -139,6 +139,31 @@ To ship an interactive UI or dashboard inside a Team template:
 
 See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backend contract, and TEAM-FORMAT (linked above) for the `x-domios.apps` package schema.
 
+## Harness specializations
+
+A Team role (such as `orchestrator` or a specialist Worker) can bind a declarative harness specialization from Rotterdom's bundled profiles (`bundled`), another installed plugin (`plugin:<plugin-id>`), or a Team-authored definition (`team`) persisted in the Team's `roles.json` and preserved across `domios team distill`, `export`, and `import`.
+
+1. **Inspect available profiles and Team bindings:**
+   ```
+   domios plugin rotterdom profile list
+   domios plugin rotterdom profile show <profile>
+   domios team show <team-id>
+   domios team specialization show <team-id> --role orchestrator
+   ```
+   `domios team show` surfaces which plugin or Team specialization manages the Team (`source`, `profile`, `revision`, and `summary`).
+2. **Author or revise a Team role specialization:**
+   Write a JSON or YAML specialization profile (`id`, `harness`, optional `displayName`, `summary`, `basePrompt`, `promptMode: normal|full_custom`, `context` with `mode: compact|limited` and optional `compactInstructions`, and `tools` with `policy: default|exclusive`, `allow`, and `deny`) and apply it with monotonic revision auditing:
+   ```
+   domios team specialization revise <team-id> --role orchestrator --harness rotterdom --profile <profile-id> --source team --profile-file <path> --reason "<why>"
+   ```
+   Use `--expected-revision <n>` to guard against concurrent edits, or omit `--profile-file` when binding `--source bundled` or `--source plugin:<plugin-id>`. Revisions require local owner or same-Team manager authority, never broaden host or plugin grants, and take effect on the next fresh session.
+3. **Spawn a specialized Rotterdom lead or Worker:**
+   ```
+   domios agent spawn rotterdom --role orchestrator --workspace <workspace-id> --description "<activity>"
+   domios agent spawn rotterdom --role worker --parent-tab <parent-tab-id> --preset <profile-id> --description "<activity>"
+   ```
+   With `tools.policy: "exclusive"`, only the listed built-in, Domios, `plugin:<id>:<verb>`, `blueprint:<ref>`, or `mcp:<name>` tools are offered (`deny` always wins). A specialized Team lead can spawn helpers through `agent_spawn` when its `exclusive` allowlist permits it and its Domios role allows spawning. Unknown profiles or ungranted plugins fail closed.
+
 ## Move templates
 
 - `domios team export <name>[@version] --format yaml|team|folder [--out <path>]` writes a builtin or saved template through the same exporter.
@@ -148,4 +173,4 @@ See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backe
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 16 -->
+<!-- revision: 17 -->

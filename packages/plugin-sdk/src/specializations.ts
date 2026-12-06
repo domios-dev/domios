@@ -18,6 +18,8 @@ export interface SpecializationContext {
   windowTokens?: number;
   /** Finite ratio strictly in (0, 1). */
   compactThreshold?: number;
+  /** Optional compaction focus/preservation guidance (<= 4096 bytes); omitted uses standard compaction. */
+  compactInstructions?: string;
   reserveOutputTokens?: number;
   keepRecentTurns?: number;
   pinnedState?: string;

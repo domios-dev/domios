@@ -17,6 +17,7 @@ fn team_profile(id: &str, summary: &str, base_prompt: &str) -> SpecializationPro
             mode: SpecializationContextMode::Limited,
             window_tokens: Some(12_000),
             compact_threshold: None,
+            compact_instructions: None,
             reserve_output_tokens: Some(1024),
             keep_recent_turns: Some(4),
             pinned_state: None,

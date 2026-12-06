@@ -13,6 +13,7 @@ use crate::Limits;
 pub const MAX_SPECIALIZATION_FILE_BYTES: usize = 64 * 1024;
 pub const MAX_SPECIALIZATION_BASE_PROMPT_BYTES: usize = 32 * 1024;
 pub const MAX_SPECIALIZATION_PINNED_STATE_BYTES: usize = 16 * 1024;
+pub const MAX_SPECIALIZATION_COMPACT_INSTRUCTIONS_BYTES: usize = 4096;
 pub const MAX_SPECIALIZATION_SUMMARY_CHARS: usize = 240;
 pub const MAX_SPECIALIZATION_DISPLAY_NAME_CHARS: usize = 120;
 pub const MAX_SPECIALIZATION_TOOLS: usize = 64;
@@ -62,6 +63,9 @@ pub struct SpecializationContextConfig {
     pub compact_threshold: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub compact_instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub reserve_output_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -84,6 +88,7 @@ impl PartialEq for SpecializationContextConfig {
             && self.window_tokens == other.window_tokens
             && normalized_f64_bits(self.compact_threshold)
                 == normalized_f64_bits(other.compact_threshold)
+            && self.compact_instructions == other.compact_instructions
             && self.reserve_output_tokens == other.reserve_output_tokens
             && self.keep_recent_turns == other.keep_recent_turns
             && self.pinned_state == other.pinned_state
@@ -108,6 +113,16 @@ impl SpecializationContextConfig {
                     "specialization context.compactThreshold must be a finite ratio strictly in (0, 1)"
                         .into(),
                 );
+            }
+        }
+        if let Some(instructions) = &self.compact_instructions {
+            if instructions.trim().is_empty()
+                || instructions.len() > MAX_SPECIALIZATION_COMPACT_INSTRUCTIONS_BYTES
+                || instructions.contains('\0')
+            {
+                return Err(format!(
+                    "specialization context.compactInstructions must be non-empty, NUL-free, and at most {MAX_SPECIALIZATION_COMPACT_INSTRUCTIONS_BYTES} bytes"
+                ));
             }
         }
         if let (Some(reserve), Some(window)) = (self.reserve_output_tokens, self.window_tokens) {

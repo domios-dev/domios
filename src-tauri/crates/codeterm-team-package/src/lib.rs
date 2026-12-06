@@ -32,7 +32,7 @@ pub use specialization::{
     validate_specialization_summary, RoleSpecialization, SpecializationContextConfig,
     SpecializationContextMode, SpecializationProfile, SpecializationPromptMode,
     SpecializationSource, SpecializationToolPolicy, SpecializationToolsConfig,
-    MAX_SPECIALIZATION_FILE_BYTES,
+    MAX_SPECIALIZATION_COMPACT_INSTRUCTIONS_BYTES, MAX_SPECIALIZATION_FILE_BYTES,
 };
 pub use validate::{
     is_harness, is_model_id, is_package_name, is_role_name, is_semver, schedule_window,

@@ -208,6 +208,7 @@ context:
   mode: compact
   windowTokens: 16000
   compactThreshold: 0.75
+  compactInstructions: Preserve active stockpile counts and dwarf labor assignments.
   reserveOutputTokens: 2048
   keepRecentTurns: 6
 tools:
@@ -223,9 +224,26 @@ tools:
     let profile = parse_specialization_text("specializations/overseer.yaml", yaml)
         .expect("valid yaml specialization");
     assert_eq!(
+        profile
+            .context
+            .as_ref()
+            .and_then(|ctx| ctx.compact_instructions.as_deref()),
+        Some("Preserve active stockpile counts and dwarf labor assignments.")
+    );
+    assert_eq!(
         profile.referenced_plugin_verbs(),
         vec![("dwarf-fortress", "status")]
     );
+    let oversized_compact = format!(
+        r#"{{"id":"ok","harness":"rotterdom","context":{{"mode":"compact","compactInstructions":"{}"}}}}"#,
+        "c".repeat(specialization::MAX_SPECIALIZATION_COMPACT_INSTRUCTIONS_BYTES + 1)
+    );
+    assert!(parse_specialization_text("bad-compact.json", &oversized_compact).is_err());
+    assert!(parse_specialization_text(
+        "blank-compact.json",
+        r#"{"id":"ok","harness":"rotterdom","context":{"mode":"compact","compactInstructions":"   "}}"#
+    )
+    .is_err());
     assert!(parse_specialization_text(
         "bad-ratio.json",
         r#"{"id":"ok","harness":"rotterdom","context":{"mode":"compact","compactThreshold":1.2}}"#

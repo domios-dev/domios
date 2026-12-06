@@ -745,6 +745,7 @@ fn distill_export_import_preserves_team_authored_and_plugin_bound_specialization
                 mode: SpecializationContextMode::Limited,
                 window_tokens: Some(12_000),
                 compact_threshold: None,
+                compact_instructions: Some("Keep active stem bus routing and mastering targets.".into()),
                 reserve_output_tokens: Some(1024),
                 keep_recent_turns: Some(4),
                 pinned_state: None,
