@@ -1,3 +1,5 @@
+pub mod inbound;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -151,6 +153,39 @@ pub trait ChatBackendProvider: Send + Sync {
 
     /// Open a session for a tab (`ctx` = `{ tabId, config, systemPrompt?, preset?, model? }`); returns the plugin-chosen session id.
     fn open_session(&self, ctx: serde_json::Value) -> Result<String, ChatBackendError>;
+
+    fn supports_inbound_boundary(&self) -> bool {
+        false
+    }
+
+    fn inbound_boundary(
+        &self,
+        _session_id: &str,
+    ) -> Result<Option<inbound::InboundBoundary>, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
+    fn consume_inbound_boundary(
+        &self,
+        _session_id: &str,
+        _request: inbound::ConsumeInboundBoundary,
+    ) -> Result<inbound::InboundBoundaryReceipt, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
+    fn inbound_boundary_status(
+        &self,
+        _session_id: &str,
+        _boundary_id: &str,
+    ) -> Result<inbound::InboundBoundaryReceipt, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
 
     /// Deliver one user turn to the session.
     fn send_message(&self, session_id: &str, text: &str) -> Result<(), ChatBackendError>;

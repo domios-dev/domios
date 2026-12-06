@@ -448,3 +448,44 @@ Providers declaring remote or stored history keep their existing history path.
 Fallback transcript I/O failures log once per session and operation, then allow
 runtime startup and turn settlement to continue. Binding changes still supersede
 a restore.
+
+
+### Persisted ChatBackend input boundaries
+
+A backend implements all three optional synchronous ports to support durable
+follow-ups: `inboundBoundary(sessionId)`, `consumeInboundBoundary(sessionId,
+request)` and `inboundBoundaryStatus(sessionId, boundaryId)`. Missing any port
+leaves this capability disabled. The host retains the actual opening adapter and
+validates its own tab/session/nonce before invoking it.
+
+A ready boundary identifies the session, binding nonce, boundary ID, target run,
+round and kind. `domios_result` additionally identifies a genuine completed own
+native Domios call and its persisted result row; it pauses before the next model
+request, after every sibling call has a matched terminal result. The host also
+observes the exact call/result rows (`toolId` and result row ID). Prose and
+ordinary file/shell results are not this boundary. `idle` names a fresh target run
+(first run is 1, round is 0); consumption there never claims to join the prior run.
+
+The consume request repeats the identity plus ordered `{sendId,text}` claims.
+Persist the original IDs, their user-context append and the immutable receipt
+atomically before returning `consumed`, publishing user rows with those original
+IDs, or advancing the next model step. An empty native batch returns `released`
+and resumes; an empty idle batch does not advance a run. Repeated IDs with
+changed input are refused before acceptance. The host sends claimed text once.
+`refused_before_acceptance` must repeat the exact boundary identity and may return
+either an empty `sendIds` array or the exact requested IDs in order. Other IDs do
+not establish a zero-write refusal.
+Exceptions after a save attempt remain uncertain. A status read carries only
+boundary identity and must not replay text. Only an exact persisted receipt can
+confirm consumption; admission, enqueue success and model prose cannot. Host
+claims and receipt metadata are bounded independently of live prompt admission.
+This port accepts bounded plain text; attachments, captures and prepared body
+leases require another supported input surface.
+
+Opening context keeps layers explicit: `ctx.systemPrompt` is the opaque
+host-owned Domios context; `ctx.customPrompt` is the replaceable custom section.
+ChatBackend config producers use `hostSystemPrompt` and `customPrompt`, never
+`config.systemPrompt`. An explicit `promptMode` may select `normal` or
+`full_custom`; it never broadens tool policy or daemon authority. The harness owns
+its base identity/tool/policy layer and its one ordered composer. Native runtime
+instruction bytes remain a separate host contract.

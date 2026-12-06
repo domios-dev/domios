@@ -405,3 +405,15 @@ function commandBodyConformance(ctx: AgentCommandCtx) {
   void [body, supplied, invalid];
 }
 void commandBodyConformance;
+
+
+const boundaryBackend: import("./index").ChatBackend = {
+  ...backend,
+  inboundBoundary: sessionId => ({sessionId,bindingNonce:"opaque-nonce",boundaryId:"opaque-boundary",run:1,round:0,kind:"idle",state:"ready"}),
+  consumeInboundBoundary: (sessionId, request) => {
+    const {claims,...identity} = request;
+    return {sessionId,...identity,sendIds:claims.map(claim=>claim.sendId),state:"consumed"};
+  },
+  inboundBoundaryStatus: (sessionId, boundaryId) => ({sessionId,bindingNonce:"opaque-nonce",boundaryId,run:1,round:0,kind:"idle",sendIds:[],state:"unknown"}),
+};
+void boundaryBackend.openSession({tabId:"opaque-tab",bindingNonce:"opaque-nonce",config:{},systemPrompt:"opaque-host",customPrompt:"opaque-custom",promptMode:"normal"});

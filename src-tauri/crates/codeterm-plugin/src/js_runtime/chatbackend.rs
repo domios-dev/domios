@@ -12,12 +12,23 @@ use serde_json::json;
 
 use super::vm::{call_json, PluginVm, VmError};
 use super::PluginManifest;
+use crate::chatbackend_provider::inbound::{MAX_INBOUND_BYTES, MAX_INBOUND_CLAIMS};
 use crate::chatbackend_provider::{
     ChatBackendError, ChatBackendProvider, ChatSessionInfo, HostTurn, PresetInfo,
     CONTEXT_OWNER_UNSUPPORTED,
 };
 use crate::provider::{ContextOwner, ModelCatalogueCapability, ModelInfo};
 use codeterm_types::agent::chat_types::{ChatMsg, StructuredChat};
+
+fn inbound_boundary_ports(vm: &Arc<PluginVm>) -> bool {
+    [
+        "inboundBoundary",
+        "consumeInboundBoundary",
+        "inboundBoundaryStatus",
+    ]
+    .iter()
+    .all(|method| super::vm::has_method(vm, method))
+}
 
 pub struct JsChatBackend {
     vm: Arc<PluginVm>,
@@ -29,6 +40,7 @@ pub struct JsChatBackend {
     spawnable: bool,
     watcher_capable: bool,
     session_config: bool,
+    inbound_boundary: bool,
     context_owner: ContextOwner,
     agent_tasks: bool,
     general_agent_offer_when_absent: bool,
@@ -42,6 +54,7 @@ pub struct JsChatBackend {
 impl JsChatBackend {
     pub fn new(vm: Arc<PluginVm>, id: impl Into<String>) -> Self {
         let id = id.into();
+        let inbound_boundary = inbound_boundary_ports(&vm);
         Self {
             vm,
             display_name: id.clone(),
@@ -51,6 +64,7 @@ impl JsChatBackend {
             spawnable: false,
             watcher_capable: false,
             session_config: false,
+            inbound_boundary,
             context_owner: ContextOwner::Plugin,
             agent_tasks: false,
             general_agent_offer_when_absent: false,
@@ -63,6 +77,7 @@ impl JsChatBackend {
     }
 
     pub fn from_manifest(vm: Arc<PluginVm>, manifest: &PluginManifest) -> Self {
+        let inbound_boundary = inbound_boundary_ports(&vm);
         Self {
             vm,
             id: manifest.id.clone(),
@@ -72,6 +87,7 @@ impl JsChatBackend {
             spawnable: manifest.capabilities.chat_backend_spawnable(),
             watcher_capable: manifest.capabilities.chat_backend_watcher_capable(),
             session_config: manifest.capabilities.chat_backend.session_config(),
+            inbound_boundary,
             context_owner: manifest.capabilities.chat_backend.context_owner(),
             agent_tasks: manifest.capabilities.chat_backend.agent_tasks,
             general_agent_offer_when_absent: manifest.general_agent_offer_when_absent,
@@ -343,6 +359,93 @@ impl ChatBackendProvider for JsChatBackend {
         call_json::<serde_json::Value>(&self.vm, "sendMessage", &[json!(session_id), json!(text)])
             .map_err(|e| map_err("sendMessage", e))?;
         Ok(())
+    }
+
+    fn supports_inbound_boundary(&self) -> bool {
+        self.inbound_boundary
+    }
+
+    fn inbound_boundary(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<crate::chatbackend_provider::inbound::InboundBoundary>, ChatBackendError>
+    {
+        let _guard = self.exec_env_scope(session_id);
+        let boundary: Option<crate::chatbackend_provider::inbound::InboundBoundary> =
+            call_json(&self.vm, "inboundBoundary", &[json!(session_id)])
+                .map_err(|error| map_err("inboundBoundary", error))?;
+        if boundary.as_ref().is_some_and(|boundary| {
+            !boundary.identity.valid() || boundary.identity.session_id != session_id
+        }) {
+            return Err(ChatBackendError::Call(
+                "foreign or invalid inbound boundary".into(),
+            ));
+        }
+        Ok(boundary)
+    }
+
+    fn consume_inbound_boundary(
+        &self,
+        session_id: &str,
+        request: crate::chatbackend_provider::inbound::ConsumeInboundBoundary,
+    ) -> Result<crate::chatbackend_provider::inbound::InboundBoundaryReceipt, ChatBackendError>
+    {
+        if request.claims.iter().any(|claim| claim.text.is_empty()) {
+            return Err(ChatBackendError::Call("empty inbound claim text".into()));
+        }
+        if request.claims.len() > MAX_INBOUND_CLAIMS
+            || request
+                .claims
+                .iter()
+                .map(|claim| claim.text.len())
+                .sum::<usize>()
+                > MAX_INBOUND_BYTES
+        {
+            return Err(ChatBackendError::Call(
+                "inbound claim limit exceeded".into(),
+            ));
+        }
+        let _guard = self.exec_env_scope(session_id);
+        let receipt: crate::chatbackend_provider::inbound::InboundBoundaryReceipt = call_json(
+            &self.vm,
+            "consumeInboundBoundary",
+            &[json!(session_id), json!(request)],
+        )
+        .map_err(|error| map_err("consumeInboundBoundary", error))?;
+        if !receipt.identity.valid()
+            || receipt.identity.session_id != session_id
+            || receipt.send_ids.len() > MAX_INBOUND_CLAIMS
+        {
+            return Err(ChatBackendError::Call(
+                "foreign or invalid inbound receipt".into(),
+            ));
+        }
+        Ok(receipt)
+    }
+
+    fn inbound_boundary_status(
+        &self,
+        session_id: &str,
+        boundary_id: &str,
+    ) -> Result<crate::chatbackend_provider::inbound::InboundBoundaryReceipt, ChatBackendError>
+    {
+        let _guard = self.exec_env_scope(session_id);
+        let receipt: crate::chatbackend_provider::inbound::InboundBoundaryReceipt = call_json(
+            &self.vm,
+            "inboundBoundaryStatus",
+            &[json!(session_id), json!(boundary_id)],
+        )
+        .map_err(|error| map_err("inboundBoundaryStatus", error))?;
+        if !receipt.identity.valid()
+            || receipt.identity.session_id != session_id
+            || receipt.identity.boundary_id != boundary_id
+            || receipt.send_ids.len() > MAX_INBOUND_CLAIMS
+        {
+            return Err(ChatBackendError::Call(
+                "foreign or invalid inbound status".into(),
+            ));
+        }
+        Ok(receipt)
     }
 
     fn context_owner(&self) -> ContextOwner {

@@ -14,6 +14,9 @@ impl super::super::ServiceContext {
         if super::super::agent_runtime::requested_for_tab(self, tab_id) {
             return super::super::agent_runtime::user_delivery::drain(self, tab_id);
         }
+        if self.tab_chat_backing(tab_id).is_some() {
+            return self.drain_chatbackend_inbound(tab_id);
+        }
         let owner = self.pending_delivery_payloads.user_sends.tab(tab_id);
         let _drain = owner.pty_drain.lock();
         if self

@@ -101,7 +101,7 @@ fn emit_status(svc: &ServiceContext, status: impl serde::Serialize) {
     );
 }
 
-fn hand_off(
+pub(in crate::service) fn hand_off(
     svc: &ServiceContext,
     tab: &str,
     record: &UserSendRecord,
@@ -135,7 +135,7 @@ fn hand_off(
 }
 
 /// Settles a handed-off send whose writer was reached: it can no longer return to the queue.
-fn retire_claim(svc: &ServiceContext, tab: &str, record: &UserSendRecord) {
+pub(in crate::service) fn retire_claim(svc: &ServiceContext, tab: &str, record: &UserSendRecord) {
     let store = &svc.pending_delivery_payloads.user_sends;
     if let Err(reason) = store
         .finish_handoff(record, false)
@@ -148,7 +148,7 @@ fn retire_claim(svc: &ServiceContext, tab: &str, record: &UserSendRecord) {
     }
 }
 
-fn persist_outcome(svc: &ServiceContext, send_id: &str) {
+pub(in crate::service) fn persist_outcome(svc: &ServiceContext, send_id: &str) {
     let Some(status) = svc.chat_send_ledger.status(send_id) else {
         return;
     };
@@ -465,7 +465,7 @@ fn release_tool_claim(svc: &ServiceContext, tab: &str, claim: &ToolClaim) {
     svc.wake_user_owner_on_state_change(tab);
 }
 
-fn release_handoff(
+pub(in crate::service) fn release_handoff(
     svc: &ServiceContext,
     tab: &str,
     store: &crate::service::pending_delivery_payloads::user_sends::UserSendStore,
@@ -510,18 +510,17 @@ pub(super) fn settle_abandoned_tool_claims(svc: &ServiceContext, tab: &str) {
         let Some(list) = claims.get_mut(tab) else {
             return;
         };
-        for claim in list
-            .iter_mut()
-            .filter(|claim| {
-                !claim.settled
-                    && !running.as_ref().is_some_and(|(epoch, nonce, thread, turn)| {
+        for claim in list.iter_mut().filter(|claim| {
+            !claim.settled
+                && !running
+                    .as_ref()
+                    .is_some_and(|(epoch, nonce, thread, turn)| {
                         *epoch == claim.epoch
                             && nonce == &claim.nonce
                             && thread.as_deref() == Some(claim.thread.as_str())
                             && turn.as_deref() == Some(claim.turn.as_str())
                     })
-            })
-        {
+        }) {
             claim.settled = true;
             abandoned.extend(claim.records.iter().cloned());
         }

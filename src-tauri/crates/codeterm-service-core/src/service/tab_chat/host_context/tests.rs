@@ -94,7 +94,7 @@ fn entry(id: &str, kind: &str, content: &str) -> ChatMsg {
 /// poll-side mirror writes them.
 fn seed_mirror(path: &Path, brief: &str, groups: usize) {
     let mut history = chatbackend_history::ChatBackendHistory::open_at(path.to_path_buf());
-    history.ensure_meta(&serde_json::json!({ "systemPrompt": brief }));
+    history.ensure_meta(&serde_json::json!({ "hostSystemPrompt": brief }));
     let mut messages = Vec::new();
     for index in 0..groups {
         messages.push(entry(&format!("user-{index}"), "user", "ask"));

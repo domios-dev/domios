@@ -74,7 +74,7 @@ fn spawn_routing_cron_chat_backend_reaches_the_chat_runtime_with_the_job_brief()
             plugin_id, config, ..
         } => {
             assert_eq!(plugin_id, "gamma-shell");
-            let brief = config["systemPrompt"]
+            let brief = config["hostSystemPrompt"]
                 .as_str()
                 .expect("the job brief must reach the chat runtime");
             assert!(
@@ -160,7 +160,7 @@ fn runtime_cron_carries_launch_identity_and_keeps_one_initial_task() {
     let TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("runtime")
     };
-    let prompt = config["systemPrompt"].as_str().unwrap();
+    let prompt = config["hostSystemPrompt"].as_str().unwrap();
     assert_eq!(prompt.matches(TASK).count(), 1);
     assert!(prompt.contains(crate::service::orchestrator::ROLE_AUTHORITY));
     assert_eq!(config["effort"], "opaque-effort");

@@ -499,8 +499,12 @@ export type WatcherVerdict = OptionalWireFields<import("./gen/WatcherVerdict").W
 
 export interface ChatBackendOpenSessionCtx {
   tabId: string;
+  bindingNonce?: string;
   config: unknown;
+  /** Opaque host-owned Domios context; keep separate from the replaceable custom section. */
   systemPrompt?: string;
+  customPrompt?: string;
+  promptMode?: "normal" | "full_custom";
   preset?: string;
   model?: string;
   mode?: SessionMode;
@@ -519,8 +523,13 @@ export type AgentTaskResult = OptionalWireFields<import("./gen/AgentTaskResult")
 
 export type ChatBackendCloseReceipt = import("./gen/ChatBackendCloseReceipt").ChatBackendCloseReceipt;
 
+export type {InboundBoundary, InboundBoundaryIdentity, ConsumeInboundBoundary, InboundBoundaryReceipt} from "./chatBackend";
+
 export interface ChatBackend {
   completedUsage?(sessionId: string): CompletedUsage[];
+  inboundBoundary?(sessionId: string): import("./chatBackend").InboundBoundary | null;
+  consumeInboundBoundary?(sessionId: string, request: import("./chatBackend").ConsumeInboundBoundary): import("./chatBackend").InboundBoundaryReceipt;
+  inboundBoundaryStatus?(sessionId: string, boundaryId: string): import("./chatBackend").InboundBoundaryReceipt;
   runAgentTask?(input: AgentTaskInput): AgentTaskResult;
   abortAgentTask?(runId: string): void;
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});

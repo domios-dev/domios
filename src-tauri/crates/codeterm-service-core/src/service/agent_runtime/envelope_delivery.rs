@@ -40,7 +40,7 @@ pub(super) fn send(
             .status(&id)
             .ok_or("Durable runtime envelope receipt unavailable")?;
         if status.state == ChatSendState::Pending {
-            super::user_delivery::drain(svc, tab)?;
+            svc.drain_user_owner(tab)?;
         }
         let status = svc
             .chat_send_ledger
@@ -50,7 +50,8 @@ pub(super) fn send(
         return outcome(status);
     }
     // During automatic recovery the envelope is held for the relaunch, not refused by the transient degrade.
-    if !svc.runtime_recovery_owns_sends(tab)
+    if !svc.chatbackend_inbound_supported(tab)
+        && !svc.runtime_recovery_owns_sends(tab)
         && super::user_delivery::ready_session(svc, tab).is_none()
     {
         crate::async_runtime::block_on(super::engine::ensure(svc, tab))
@@ -72,6 +73,11 @@ pub(super) fn send(
         return outcome(status);
     }
     let store = &svc.pending_delivery_payloads.user_sends;
+    svc.require_chatbackend_inbound_input(
+        tab,
+        &crate::service::messenger::AgentInput::Framed(frame.clone()),
+        false,
+    )?;
     let record = store.admit_runtime_envelope(&reservation, input, observer, frame.provenance())?;
     let status = svc.chat_send_ledger.admit_user(&record);
     let status = svc
@@ -87,7 +93,7 @@ pub(super) fn send(
         serde_json::to_value(&status).unwrap_or_default(),
     );
     drop(reservation);
-    super::user_delivery::drain(svc, tab)?;
+    svc.drain_user_owner(tab)?;
     let status = svc
         .chat_send_ledger
         .status(&record.send_id)
