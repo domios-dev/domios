@@ -762,8 +762,8 @@
 /* General's apps open in place as chips: no section header of their own, their list always shown. */
 .sidebar-general-apps[hidden] { display: none; }
 .sidebar-general-apps .scoped-apps-section > .sidebar-team-workers-toggle { display: none; }
-.sidebar-general-apps .scoped-apps-list[hidden] { display: flex !important; }
-.sidebar-general-apps .scoped-apps-list { padding-left: 14px; }
+.sidebar-general-apps .scoped-apps-list[hidden] { display: flex !important; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sidebar-general-apps .scoped-apps-list.scoped-apps-list:not([data-touch-mode="true"] *) { padding-left: 14px; }
 
 /* Team cards: a lighter fill, closer to the panel, so a card reads as a soft grouping rather than a painted box. */
 .sidebar-team-unit.sidebar-team-unit {

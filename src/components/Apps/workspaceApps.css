@@ -1062,68 +1062,108 @@
   background: transparent;
 }
 
-/* Desktop app rows share the agent rows' geometry: the icon starts on the titles' left line, the state ends on
-   the glyph lane's right line, and on hover the state gives way to the row kebab in that same lane. */
-.scoped-app-row:not(.is-touch) {
-  position: relative;
-  margin: 0 0 1px;
-  border-radius: 8px;
-}
-.scoped-app-row:not(.is-touch) .scoped-app-row-main {
-  padding: 4px 6px 4px 12px;
-}
-.scoped-app-row:not(.is-touch) .scoped-app-running {
-  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
-}
-.scoped-app-row:not(.is-touch) .scoped-app-row-menu {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  padding-right: 0;
-  transform: translateY(-50%);
-}
-.scoped-app-row:not(.is-touch):hover .scoped-app-running,
-.scoped-app-row:not(.is-touch).is-menu-open .scoped-app-running,
-.scoped-app-row:not(.is-touch):has(:focus-visible) .scoped-app-running {
-  opacity: 0;
-}
-/* A team's apps read as chips too: one wrapping line of capsules on the rows' text line; the running state is a
-   green dot inside the chip, and the menu stays on hover at the chip's end. */
-.scoped-apps-list:not([data-touch-mode="true"] *) {
+/* Team and General apps share the exact compact wrapped chip presentation used by tab-bound apps
+   (see surfaceTether.css): one wrapping row of capsules with icon + name + running green dot, and
+   the menu button fading in over the trailing edge on hover/focus without stretching width. */
+.sidebar-team-member-list.scoped-apps-list:not([hidden]):not([data-touch-mode="true"] *),
+.scoped-apps-list.scoped-apps-list:not([hidden]):not([data-touch-mode="true"] *) {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  padding: 2px 12px 8px 18px;
+  padding: 3px 12px 8px 18px;
 }
-.scoped-apps-list:not([data-touch-mode="true"] *) > * { display: contents; }
-.scoped-app-row:not(.is-touch) {
+.scoped-apps-list:not([data-touch-mode="true"] *) > *,
+.scoped-apps-list:not([data-touch-mode="true"] *) > * > div {
+  display: block;
   flex: 0 1 auto;
   min-width: 0;
-  min-height: 24px;
+  max-width: 100%;
+}
+.scoped-app-row:not(.is-touch) {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  height: 23px;
+  min-height: 23px;
   margin: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
+  color: var(--ct-fg);
 }
 .scoped-app-row:not(.is-touch):hover,
-.scoped-app-row:not(.is-touch).is-menu-open { background: color-mix(in srgb, var(--ct-fg) 11%, transparent); }
-.scoped-app-row:not(.is-touch).is-active { background: color-mix(in srgb, var(--ct-accent) 16%, transparent); }
-.scoped-app-row:not(.is-touch) .scoped-app-row-main {
-  min-height: 24px;
-  gap: 6px;
-  padding: 2px 10px 2px 6px;
+.scoped-app-row:not(.is-touch).is-menu-open {
+  background: color-mix(in srgb, var(--ct-accent) 18%, transparent);
 }
-.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { width: 14px; height: 14px; background: transparent; }
-.scoped-app-row:not(.is-touch) .scoped-app-title { flex: 0 1 auto; max-width: 140px; font-size: 12px; color: var(--ct-muted-fg); }
-.scoped-app-row:not(.is-touch):hover .scoped-app-title { color: var(--ct-fg); }
-.scoped-app-row:not(.is-touch) .scoped-app-running { margin-left: 0; font-size: 0; gap: 0; opacity: 1 !important; }
-.scoped-app-row:not(.is-touch) .scoped-app-row-main { padding-right: 32px; }
+.scoped-app-row:not(.is-touch).is-active {
+  background: color-mix(in srgb, var(--ct-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent);
+}
+.scoped-app-row:not(.is-touch) .scoped-app-row-main {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  gap: 5px;
+  padding: 0 10px 0 7px;
+  border-radius: 999px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile {
+  width: 13px;
+  height: 13px;
+  background: transparent;
+  color: var(--ct-accent);
+}
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile svg {
+  width: 12px;
+  height: 12px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-title {
+  flex: 0 1 auto;
+  max-width: 140px;
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1;
+  color: var(--ct-fg);
+}
+.scoped-app-row:not(.is-touch)[data-state="stopped"] .scoped-app-title {
+  color: color-mix(in srgb, var(--ct-fg) 80%, var(--ct-muted-fg));
+}
+.scoped-app-row:not(.is-touch) .scoped-app-running {
+  margin-left: 0;
+  font-size: 0;
+  gap: 0;
+  opacity: 1;
+}
 .scoped-app-row:not(.is-touch) .scoped-app-row-trailing {
   position: absolute;
   top: 50%;
-  right: 6px;
+  right: 3px;
   z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-accent) 22%, var(--ct-bg));
   transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.scoped-app-row:not(.is-touch):is(:hover, :focus-within, .is-menu-open) .scoped-app-row-trailing,
+.scoped-app-row:not(.is-touch) .scoped-app-row-trailing:has([aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .scoped-app-row:not(.is-touch) .scoped-app-row-trailing {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .scoped-app-row:not(.is-touch) .scoped-app-row-menu {
   position: static;
@@ -1132,11 +1172,8 @@
   opacity: 1;
   transform: none;
 }
-.scoped-apps-list:not([data-touch-mode="true"] *) > * {
-  display: block;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
+.scoped-app-row:not(.is-touch) .scoped-app-row-menu button {
+  height: 18px;
 }
 
 /* Drop targets inside a team card keep the card's breathing room: the hint is inset from the card edges with the
@@ -1192,16 +1229,6 @@
 .sidebar-team-unit[data-dnd-app-drop-target="true"] .workspace-apps-owner-drop-hint {
   color: var(--ct-accent);
 }
-/* Same life for chips in an Apps list. */
-.scoped-app-row:not(.is-touch) .scoped-app-title { color: color-mix(in srgb, var(--ct-fg) 86%, var(--ct-bg)); }
-.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: color-mix(in srgb, var(--ct-fg) 72%, var(--ct-bg)); }
-.scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); }
-.scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-accent) 12%, transparent); }
-.scoped-app-row:not(.is-touch):hover { background: color-mix(in srgb, var(--ct-accent) 18%, transparent); }
-.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: var(--ct-accent); }
-.scoped-app-row:not(.is-touch) .scoped-app-title { color: var(--ct-fg); }
-.scoped-app-row:not(.is-touch), .scoped-app-row:not(.is-touch) .scoped-app-row-main { min-height: 22px; }
-.scoped-app-row:not(.is-touch) .scoped-app-title { font-size: 11px; }
 /* The refresh icon turns while the app reloads. */
 .workspace-app-ico-btn[data-busy="true"] svg { animation: ct-spin 0.8s linear infinite; }
 @keyframes ct-spin { to { transform: rotate(360deg); } }
