@@ -404,7 +404,8 @@ pub(super) fn dispatch(
                 ));
             }
             let writes_pty = svc.as_ref().tab_chat_backing(&resolved_target).is_none();
-            if enter
+            if !writes_pty
+                && enter
                 && local
                 && system_context.is_none()
                 && attachments.is_empty()
@@ -418,6 +419,7 @@ pub(super) fn dispatch(
                     codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
                         svc.as_ref(),
                         &resolved_target,
+                        source_tab.as_deref(),
                     ),
                 );
                 return Ok(match result {
@@ -426,7 +428,6 @@ pub(super) fn dispatch(
                         "delivery": "sent",
                         "action": "compact",
                         "status": value.get("status").cloned().unwrap_or_else(|| serde_json::json!("requested")),
-                        "bytes_written": false,
                     }),
                     Err(detail) => local_send_response(
                         Err(

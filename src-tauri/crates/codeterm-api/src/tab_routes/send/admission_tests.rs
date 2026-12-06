@@ -302,6 +302,7 @@ module.exports = {
     assert_eq!(body["delivery"], "sent");
     assert_eq!(body["action"], "compact");
     assert_eq!(body["status"], "requested");
+    assert!(body.get("bytes_written").is_none());
 
     // When compaction is not advertised/supported, refusal surfaces truthfully and never sends a user prompt.
     session.state.lock().session_capabilities =

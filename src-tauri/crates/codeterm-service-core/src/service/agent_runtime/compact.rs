@@ -37,7 +37,7 @@ fn normalize_slash_command(raw: &str) -> Option<String> {
 /// Declared slash command that triggers native compaction for a runtime tab, if any.
 /// PTY tabs keep sending their compact command as PTY input.
 pub fn declared_command(svc: &ServiceContext, tab: &str) -> Option<String> {
-    if !super::requested_for_tab(svc, tab) {
+    if svc.tab_chat_backing(tab).is_none() || !super::requested_for_tab(svc, tab) {
         return None;
     }
     let provider = svc
@@ -77,8 +77,12 @@ pub fn matches_command(svc: &ServiceContext, tab: &str, text: &str) -> bool {
 }
 
 /// Execute native runtime compaction against the tab's currently authenticated session binding.
-pub async fn operate_current_runtime(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
-    svc.require_managed_send_allowed(tab, None)?;
+pub async fn operate_current_runtime(
+    svc: &ServiceContext,
+    tab: &str,
+    source_tab: Option<&str>,
+) -> Result<Value, String> {
+    svc.require_managed_send_allowed(tab, source_tab)?;
     let (thread_id, binding_nonce) = {
         let mux = svc.mux.read();
         let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
@@ -100,9 +104,10 @@ pub async fn operate_current_runtime(svc: &ServiceContext, tab: &str) -> Result<
     let epoch = engine::for_tab(tab)
         .map(|session| session.context.lock().epoch)
         .ok_or("Runtime unavailable")?;
-    operate(
+    operate_with_source(
         svc,
         tab,
+        source_tab,
         Request {
             action: Action::Compact,
             thread_id,
@@ -115,7 +120,16 @@ pub async fn operate_current_runtime(svc: &ServiceContext, tab: &str) -> Result<
 }
 
 pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
-    svc.require_managed_send_allowed(tab, None)?;
+    operate_with_source(svc, tab, None, request).await
+}
+
+async fn operate_with_source(
+    svc: &ServiceContext,
+    tab: &str,
+    source_tab: Option<&str>,
+    request: Request,
+) -> Result<Value, String> {
+    svc.require_managed_send_allowed(tab, source_tab)?;
     uuid::Uuid::parse_str(&request.operation_id)
         .map_err(|_| "Compaction requires an operation UUID")?;
     let backing = {

@@ -1031,7 +1031,8 @@ pub async fn send_text(
     }
 
     let raw_text = body.text.unwrap_or_default();
-    if body.source_peer.is_none()
+    if transport == TabInputTransport::ChatBackend
+        && body.source_peer.is_none()
         && body.system_context.is_none()
         && body.pad_attachments.is_empty()
         && codeterm_service_core::service::agent_runtime::compact::matches_command(
@@ -1040,7 +1041,9 @@ pub async fn send_text(
     {
         let result =
             codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
-                &state.svc, &tab_id,
+                &state.svc,
+                &tab_id,
+                body.source_tab.as_deref(),
             )
             .await
             .map_err(|detail| {
@@ -1055,7 +1058,6 @@ pub async fn send_text(
             "delivery": "sent",
             "action": "compact",
             "status": result.get("status").cloned().unwrap_or_else(|| serde_json::json!("requested")),
-            "bytes_written": false,
         })));
     }
     let mut envelope = source_envelope.unwrap_or_default();

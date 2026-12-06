@@ -175,8 +175,44 @@ async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal
         let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
         peer.get_mut().write_all(response.as_bytes()).await.unwrap();
     };
-    let (result, ()) = tokio::join!(operate_current_runtime(&fixture.service, &tab), receive);
+    let (result, ()) = tokio::join!(
+        operate_current_runtime(&fixture.service, &tab, None),
+        receive
+    );
     assert_eq!(result.unwrap()["status"], "requested");
+
+    // Managed tab: unattributed source_tab is refused, authorized agent source_tab succeeds.
+    let manager_tab = {
+        let mut mux = fixture.service.mux.write();
+        let workspace = mux.find_workspace_for_tab(&tab).unwrap();
+        let manager = mux.create_tab(&workspace).unwrap();
+        mux.get_tab_mut(&manager).unwrap().agent_type = Some(session.provider.clone());
+        mux.get_tab_mut(&tab).unwrap().managed = Some(crate::multiplexer::types::ManagedTab {
+            manager_tab_id: manager.clone(),
+            manager_name: "Manager".into(),
+            manager_closed: false,
+        });
+        manager
+    };
+    assert!(operate_current_runtime(&fixture.service, &tab, None)
+        .await
+        .unwrap_err()
+        .contains("managed by Manager"));
+    let receive_managed = async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let call: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(call["method"], "fixture/control");
+        assert_eq!(call["params"]["action"], "compact");
+        let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+    };
+    let (managed_result, ()) = tokio::join!(
+        operate_current_runtime(&fixture.service, &tab, Some(manager_tab.as_str())),
+        receive_managed
+    );
+    assert_eq!(managed_result.unwrap()["status"], "requested");
+    fixture.service.mux.write().get_tab_mut(&tab).unwrap().managed = None;
 
     let process = session.process.lock().clone().unwrap();
     let refusal = crate::service::agent_runtime::transport::submit_loaded(
@@ -200,6 +236,12 @@ async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal
         Some("/compress")
     );
     assert!(matches_command(&fixture.service, &tab, "/compress"));
+    assert!(!matches_command(&fixture.service, &tab, "/compact"));
+
+    // PTY backing for a runtime-capable provider must NOT be intercepted by runtime compact routing.
+    fixture.service.mux.write().get_tab_mut(&tab).unwrap().backing = TabBacking::Pty;
+    assert_eq!(declared_command(&fixture.service, &tab), None);
+    assert!(!matches_command(&fixture.service, &tab, "/compress"));
     assert!(!matches_command(&fixture.service, &tab, "/compact"));
 
     let mut extra = String::new();
