@@ -38,7 +38,7 @@ export function ThoughtLine({ text, expanded, onToggle, label = "Thinking", test
   const caption = <span className="ct-thought-caption inline-flex items-center gap-2 text-[11px] leading-[16px]" data-streaming={streaming || undefined}>
     <span className="ct-thought-label">{label}</span>
     {streaming && <span role="status" aria-label="Receiving thoughts">
-      <span className="activity-dots ct-phase-dots activity-dots--medium activity-dots--accent activity-dots--streaming activity-dots--active" aria-hidden="true"><i /><i /><i /></span>
+      <span className="activity-dots ct-phase-dots activity-dots--small activity-dots--streaming activity-dots--active" aria-hidden="true"><i /><i /><i /></span>
     </span>}
   </span>;
   return <ExpandableReader label={label} enabled={canExpand} openerPlacement="header">{(fullscreen, opener) => <div data-testid={testId} className="min-w-0 py-1">
