@@ -89,6 +89,7 @@ impl ServiceContext {
                 .ok_or("Planner requires --plan <id>")?;
             params.parent_tab_id = Some(self.resolve_planner_parent_for_spawn(plan_id)?);
         }
+        self.validate_agent_spawn_workspace(&params)?;
         let admission = self.admit_spawn_role(&mut params)?;
         let (mut params, invocation, _account_reservation) =
             crate::service::provider_accounts::spawn_params(self, params)?;

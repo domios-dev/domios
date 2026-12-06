@@ -25,6 +25,7 @@ pub mod provider_choice;
 pub(crate) mod recovery;
 mod recovery_episode;
 pub mod session_contract;
+pub mod spawn_guard;
 mod state;
 pub mod team_membership;
 mod watchdog;
@@ -68,6 +69,11 @@ pub use lifecycle::{
     start_general_agent, start_general_agent_prepared, validate_general_agent_tab_retry,
 };
 pub use provider_choice::validate_general_agent_provider;
+pub use spawn_guard::{
+    general_workspace_admission_for_params, general_workspace_admission_for_spec,
+    refuse_agent_spawn_in_protected_general_workspace, GeneralWorkspaceAgentAdmission,
+    GENERAL_WORKSPACE_AGENT_REFUSED,
+};
 pub use team_membership::{
     refuse_general_agent_team_membership, refuse_parenting_under_general_agent, shape_for_tab,
 };

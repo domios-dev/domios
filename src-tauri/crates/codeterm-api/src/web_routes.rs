@@ -1063,7 +1063,16 @@ pub async fn open_chat_backend_tab(
         })
     })
     .await
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    .map_err(|e| {
+        let status = if e.starts_with(
+            codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED,
+        ) {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        (status, e)
+    })?;
     Ok(Json(serde_json::json!({ "tab_id": handle.tab_id })))
 }
 
