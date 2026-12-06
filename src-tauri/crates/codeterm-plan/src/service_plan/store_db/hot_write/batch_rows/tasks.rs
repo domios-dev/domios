@@ -1,12 +1,14 @@
 use super::*;
 use crate::plan::{IdentityProvenance, TaskPriority};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn upsert(
     tx: &Transaction<'_>,
     plan_id: &str,
     op: BatchOp,
     result: &mut BatchResult,
     keys: &mut std::vec::IntoIter<String>,
+    entered_review: &mut BTreeSet<String>,
     now_ms: u64,
     receipt: &mut CommittedRows,
 ) -> Result<(), PlanError> {
@@ -46,6 +48,8 @@ pub(super) fn upsert(
     let created = existing.is_none();
     let id = if let Some(id) = existing {
         let close_all = status.as_deref() == Some("done");
+        let entering_review = status.as_deref() == Some("in_review")
+            && read_task(tx, plan_id, &id, receipt)?.status != TaskStatus::InReview;
         task_fields::apply(
             tx,
             plan_id,
@@ -65,6 +69,9 @@ pub(super) fn upsert(
             now_ms,
             receipt,
         )?;
+        if entering_review {
+            entered_review.insert(id.clone());
+        }
         if close_all {
             review_rows::close_all_live(tx, plan_id, &id, now_ms, receipt)?;
         }

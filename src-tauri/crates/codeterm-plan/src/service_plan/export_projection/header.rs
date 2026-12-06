@@ -72,5 +72,7 @@ pub(in crate::service_plan) struct PlanDocumentHeader {
     #[serde(default)]
     pub regression_gate_overrides: Vec<RegressionGateOverride>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_amendment_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orphaned: Option<PlanOrphan>,
 }

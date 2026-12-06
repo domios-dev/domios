@@ -343,10 +343,55 @@ impl fmt::Display for PlanError {
                 task_status_label,
                 continuation_state,
                 attempt_closed,
-            } => write!(
-                f,
-                "review continuation delivery refused for task '{task_id}' attempt '{attempt_id}': expected epoch {expected_epoch}, actual epoch {actual_epoch:?}; task state status={task_status}, label={task_status_label:?}; continuation state={continuation_state:?}; attempt closed={attempt_closed:?}"
-            ),
+            } => {
+                let mut mismatches = Vec::new();
+                if attempt_closed.is_none() && actual_epoch.is_none() {
+                    mismatches.push(format!(
+                        "attempt not found (bounce expected epoch {expected_epoch})"
+                    ));
+                } else {
+                    if *attempt_closed == Some(true) {
+                        mismatches.push("attempt is closed".into());
+                    }
+                    match actual_epoch {
+                        Some(actual) if actual != expected_epoch => mismatches.push(format!(
+                            "epoch is {actual}, bounce expected {expected_epoch}"
+                        )),
+                        None => mismatches.push(format!(
+                            "attempt has no continuation epoch, bounce expected {expected_epoch}"
+                        )),
+                        _ => {}
+                    }
+                    if continuation_state.as_deref() != Some("awaiting_continuation") {
+                        let actual = continuation_state.as_deref().unwrap_or("unset");
+                        mismatches.push(format!(
+                            "continuation state is '{actual}' (expected 'awaiting_continuation')"
+                        ));
+                    }
+                    if task_status.as_str() != "InReview" {
+                        mismatches.push(format!(
+                            "task status is '{task_status}' (expected 'InReview')"
+                        ));
+                    }
+                    if task_status_label.as_deref() != Some("awaiting_continuation") {
+                        let actual = task_status_label.as_deref().unwrap_or("unset");
+                        mismatches.push(format!(
+                            "task status_label is '{actual}' (expected 'awaiting_continuation')"
+                        ));
+                    }
+                }
+                let detail = if mismatches.is_empty() {
+                    format!(
+                        "epoch {expected_epoch}, task status={task_status}, label={task_status_label:?}, continuation state={continuation_state:?}"
+                    )
+                } else {
+                    mismatches.join("; ")
+                };
+                write!(
+                    f,
+                    "review continuation delivery refused for task '{task_id}' attempt '{attempt_id}': {detail}"
+                )
+            }
             PlanError::GateNotFound => write!(f, "decision gate not found"),
             PlanError::GateAlreadyAnswered => {
                 write!(f, "gate is already answered; answers are immutable")
