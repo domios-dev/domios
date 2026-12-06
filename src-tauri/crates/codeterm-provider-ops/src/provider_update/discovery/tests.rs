@@ -86,7 +86,7 @@ impl ProviderUpdateHost for Host {
     fn provider_busy(&self, _: &str) -> bool {
         panic!("discovery does not wait on turns")
     }
-    fn completed(&self, _: &str, _: &str) {
+    fn completed(&self, _: &str, _: bool, _: &str) {
         panic!("discovery cannot install")
     }
     fn availability_changed(&self, provider: &str) {

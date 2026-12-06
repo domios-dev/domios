@@ -1,30 +1,16 @@
 use codeterm_plugin::provider_cli::ProviderCliUpdateJob;
 use parking_lot::Mutex;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     LazyLock,
 };
 
-static ACTIVE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+pub use crate::service::provider_update::reserve_active_update as reserve;
+
 static JOBS: LazyLock<Mutex<HashMap<String, ProviderCliUpdateJob>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static REVISION: AtomicU64 = AtomicU64::new(0);
-
-pub struct Permit(String);
-
-impl Drop for Permit {
-    fn drop(&mut self) {
-        ACTIVE.lock().remove(&self.0);
-    }
-}
-
-pub fn reserve(provider: &str) -> Result<Permit, String> {
-    if !ACTIVE.lock().insert(provider.to_owned()) {
-        return Err("A CLI update is already running for this provider".into());
-    }
-    Ok(Permit(provider.to_owned()))
-}
 
 pub fn record(provider: &str, job: ProviderCliUpdateJob) {
     JOBS.lock().insert(provider.to_owned(), job);
