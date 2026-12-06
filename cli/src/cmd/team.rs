@@ -6,6 +6,7 @@ use crate::client::{RpcClient, SocketCallError};
 pub mod channel;
 pub mod check;
 pub mod exchange;
+pub mod specialization;
 pub mod template_start;
 
 pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction) {
@@ -55,6 +56,10 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
         }
         TeamAction::DeleteTemplate(args) => {
             exchange::delete(client, json_output, args);
+            return;
+        }
+        TeamAction::Specialization { action } => {
+            specialization::handle(client, json_output, action);
             return;
         }
         other => other,
@@ -131,7 +136,8 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
         | TeamAction::Export(_)
         | TeamAction::Import(_)
         | TeamAction::Recall(_)
-        | TeamAction::DeleteTemplate(_) => {
+        | TeamAction::DeleteTemplate(_)
+        | TeamAction::Specialization { .. } => {
             unreachable!("these verbs return before the socket verbs")
         }
         TeamAction::Check { .. } => unreachable!("team check runs before socket discovery"),
@@ -394,6 +400,9 @@ fn print_human(value: &Value) {
     }
     if let Some(team) = value.get("team") {
         print_team(team);
+        for line in team_specialization_lines(value) {
+            println!("{line}");
+        }
         if let Some(inventory) = value.get("inventory") {
             print_close_inventory(inventory);
         }
@@ -615,6 +624,56 @@ fn team_member_role_label(member: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("-")
         .to_string()
+}
+
+pub(crate) fn team_specialization_lines(value: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(lead) = value.get("managed_by").filter(|item| item.is_object()) {
+        let source = lead.get("source").and_then(Value::as_str).unwrap_or("?");
+        let profile = lead.get("profile").and_then(Value::as_str).unwrap_or("?");
+        let harness = lead.get("harness").and_then(Value::as_str).unwrap_or("?");
+        let rev = lead.get("revision").and_then(Value::as_u64).unwrap_or(0);
+        let summary = lead
+            .get("summary")
+            .and_then(Value::as_str)
+            .map(|text| format!(" — {text}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "Managed by: {source} / {profile} (harness={harness}, rev={rev}){summary}"
+        ));
+    }
+    let others: Vec<&Value> = value
+        .get("specializations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            value
+                .get("managed_by")
+                .and_then(|lead| lead.get("role"))
+                .and_then(Value::as_str)
+                != item.get("role").and_then(Value::as_str)
+        })
+        .collect();
+    if !others.is_empty() {
+        lines.push("Role specializations:".into());
+        for item in others {
+            let role = item.get("role").and_then(Value::as_str).unwrap_or("?");
+            let source = item.get("source").and_then(Value::as_str).unwrap_or("?");
+            let profile = item.get("profile").and_then(Value::as_str).unwrap_or("?");
+            let harness = item.get("harness").and_then(Value::as_str).unwrap_or("?");
+            let rev = item.get("revision").and_then(Value::as_u64).unwrap_or(0);
+            let summary = item
+                .get("summary")
+                .and_then(Value::as_str)
+                .map(|text| format!("\t{text}"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  {role}\t{source}\t{profile}\tharness={harness}\trev={rev}{summary}"
+            ));
+        }
+    }
+    lines
 }
 
 fn print_team(team: &Value) {

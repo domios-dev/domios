@@ -248,3 +248,80 @@ fn trailing_colon_with_no_model_falls_back_to_provider_only() {
         ("claude".to_string(), None)
     );
 }
+
+#[test]
+fn team_show_renders_managed_by_and_role_specializations() {
+    let lines = team_specialization_lines(&json!({
+        "managed_by": {
+            "role": "orchestrator",
+            "harness": "rotterdom",
+            "profile": "fortress-overseer",
+            "source": "plugin:dwarf-fortress",
+            "revision": 2,
+            "summary": "Directs labor and stockpiles."
+        },
+        "specializations": [
+            {
+                "role": "orchestrator",
+                "harness": "rotterdom",
+                "profile": "fortress-overseer",
+                "source": "plugin:dwarf-fortress",
+                "revision": 2,
+                "summary": "Directs labor and stockpiles."
+            },
+            {
+                "role": "scout",
+                "harness": "rotterdom",
+                "profile": "cavern-scout",
+                "source": "team",
+                "revision": 1,
+                "summary": "Monitors cavern breaches."
+            }
+        ]
+    }));
+    assert_eq!(
+        lines[0],
+        "Managed by: plugin:dwarf-fortress / fortress-overseer (harness=rotterdom, rev=2) — Directs labor and stockpiles."
+    );
+    assert_eq!(lines[1], "Role specializations:");
+    assert!(lines[2].contains("scout") && lines[2].contains("cavern-scout") && lines[2].contains("rev=1"));
+    assert!(team_specialization_lines(&json!({ "managed_by": null, "specializations": [] })).is_empty());
+}
+
+#[test]
+fn specialization_revise_params_parse_stdin_profile_and_reject_unknown_fields() {
+    let valid_json = r#"{"id":"audio-producer","harness":"rotterdom","tools":{"policy":"exclusive","allow":["mcp:daw"]}}"#;
+    let params = specialization::build_revise_params(
+        "team_1".into(),
+        "orchestrator".into(),
+        "rotterdom".into(),
+        "audio-producer".into(),
+        "team".into(),
+        Some("Audio lead".into()),
+        Some("-".into()),
+        Some(1),
+        Some("Tighten tools".into()),
+        Some("tab_mgr"),
+        &mut std::io::Cursor::new(valid_json),
+    )
+    .expect("valid profile parses");
+    assert_eq!(params["profile_data"]["id"], "audio-producer");
+    assert_eq!(params["profile_data"]["tools"]["policy"], "exclusive");
+    assert_eq!(params["expected_revision"], 1);
+    assert_eq!(params["caller_tab_id"], "tab_mgr");
+
+    let bad = specialization::build_revise_params(
+        "team_1".into(),
+        "orchestrator".into(),
+        "rotterdom".into(),
+        "audio-producer".into(),
+        "team".into(),
+        None,
+        Some("-".into()),
+        None,
+        None,
+        None,
+        &mut std::io::Cursor::new(r#"{"id":"audio-producer","harness":"rotterdom","permissions":{"network":true}}"#),
+    );
+    assert!(bad.is_err());
+}

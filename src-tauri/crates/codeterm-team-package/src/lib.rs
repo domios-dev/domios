@@ -12,6 +12,7 @@ mod payload;
 pub mod safe_extract;
 mod scalar;
 mod serialize;
+pub mod specialization;
 mod validate;
 mod yaml;
 
@@ -25,6 +26,14 @@ pub use package::{
     frontmatter_name, Checked, Package, PackageFormat,
 };
 pub use payload::{is_executable, payload_items, PayloadKind, TemplatePayloadItem};
+pub use specialization::{
+    has_specialization_extension, is_specialization_id, is_valid_specialization_tool,
+    parse_plugin_verb_tool, parse_specialization_source, parse_specialization_text,
+    validate_specialization_summary, RoleSpecialization, SpecializationContextConfig,
+    SpecializationContextMode, SpecializationProfile, SpecializationPromptMode,
+    SpecializationSource, SpecializationToolPolicy, SpecializationToolsConfig,
+    MAX_SPECIALIZATION_FILE_BYTES,
+};
 pub use validate::{
     is_harness, is_model_id, is_package_name, is_role_name, is_semver, schedule_window,
 };

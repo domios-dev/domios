@@ -252,6 +252,9 @@ pub fn build_service_context(
     extensions.insert::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(
         cap_registries.bundled_apps.clone(),
     );
+    extensions.insert::<codeterm_plugin::specializations::SpecializationRegistryHandle>(
+        cap_registries.specializations.clone(),
+    );
     extensions.insert::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(
         cap_registries.plugin_input.clone(),
     );

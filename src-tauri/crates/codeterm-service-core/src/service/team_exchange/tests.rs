@@ -449,6 +449,7 @@ fn registration(kind: RoleKind, name: &str, model: Option<ModelPreference>) -> R
             description: Some("Brief".into()),
         }],
         skills: Vec::new(),
+        specialization: None,
         registered_at: 1,
     }
 }
@@ -714,6 +715,117 @@ fn import_report_retains_the_checked_package_format() {
         let (_, report) = super::check_import_report(&path).unwrap();
         assert!(report.valid);
         assert_eq!(report.format, format);
+    }
+}
+
+#[test]
+fn distill_export_import_preserves_team_authored_and_plugin_bound_specializations() {
+    use codeterm_team_package::specialization::{
+        SpecializationContextConfig, SpecializationContextMode, SpecializationProfile,
+        SpecializationPromptMode, SpecializationToolPolicy, SpecializationToolsConfig,
+    };
+    use codeterm_types::team::role_registration::RoleSpecializationBinding;
+
+    let mut orchestrator = registration(RoleKind::Manager, "orchestrator", None);
+    orchestrator.files.clear();
+    orchestrator.specialization = Some(RoleSpecializationBinding {
+        harness: "rotterdom".into(),
+        profile_id: "audio-producer".into(),
+        source: "team".into(),
+        revision: 3,
+        summary: Some("Audio mixing coordinator.".into()),
+        profile_data: Some(SpecializationProfile {
+            id: "audio-producer".into(),
+            harness: "rotterdom".into(),
+            display_name: Some("Audio Producer".into()),
+            summary: Some("Audio mixing coordinator.".into()),
+            base_prompt: Some("Mix stems using approved tools.".into()),
+            prompt_mode: Some(SpecializationPromptMode::Normal),
+            context: Some(SpecializationContextConfig {
+                mode: SpecializationContextMode::Limited,
+                window_tokens: Some(12_000),
+                compact_threshold: None,
+                reserve_output_tokens: Some(1024),
+                keep_recent_turns: Some(4),
+                pinned_state: None,
+                pin_initial_user_turn: Some(true),
+            }),
+            tools: Some(SpecializationToolsConfig {
+                policy: SpecializationToolPolicy::Exclusive,
+                allow: vec!["mcp:daw-control".into()],
+                deny: vec!["shell".into()],
+            }),
+        }),
+        updated_at: Some(42),
+        updated_by: Some("owner".into()),
+        history: Vec::new(),
+    });
+
+    let mut scout = registration(RoleKind::Worker, "scout", None);
+    scout.files.clear();
+    scout.specialization = Some(RoleSpecializationBinding {
+        harness: "rotterdom".into(),
+        profile_id: "fortress-scout".into(),
+        source: "plugin:dwarf-fortress".into(),
+        revision: 1,
+        summary: Some("Reads fortress status.".into()),
+        profile_data: None,
+        updated_at: Some(42),
+        updated_by: Some("owner".into()),
+        history: Vec::new(),
+    });
+
+    let baked = bake(
+        &distill_request(None),
+        &[orchestrator, scout],
+        default_package().expect("default package"),
+        Collected::default(),
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    for (format, filename) in [
+        (PackageFormat::Yaml, "audio.team.yaml"),
+        (PackageFormat::Team, "audio.team"),
+        (PackageFormat::Folder, "audio"),
+    ] {
+        let path = dir.path().join(filename);
+        let exported = run_pipeline(
+            baked.clone(),
+            &ScrubContext::default(),
+            format,
+            Some(path.clone()),
+        )
+        .expect("specialized package exports");
+        assert!(exported.check.valid, "{:#?}", exported.check.diagnostics);
+
+        let (imported, report) = super::check_import_report(&path).expect("re-imports");
+        assert!(report.valid, "{:#?}", report.diagnostics);
+        let orch_role = imported.document.role("orchestrator").expect("orchestrator");
+        let orch_spec = orch_role.specialization.as_ref().expect("orch spec");
+        assert_eq!(orch_spec.source, "team");
+        assert_eq!(orch_spec.profile, "audio-producer");
+        assert_eq!(
+            orch_spec.file.as_deref(),
+            Some("specializations/orchestrator.json")
+        );
+        let imported_profile = imported
+            .role_specialization_profile("orchestrator")
+            .expect("profile loads")
+            .expect("profile present");
+        assert_eq!(imported_profile.id, "audio-producer");
+        assert_eq!(
+            imported_profile.tools.as_ref().map(|tools| tools.policy),
+            Some(SpecializationToolPolicy::Exclusive)
+        );
+        let scout_spec = imported
+            .document
+            .role("scout")
+            .expect("scout")
+            .specialization
+            .as_ref()
+            .expect("scout spec");
+        assert_eq!(scout_spec.source, "plugin:dwarf-fortress");
+        assert_eq!(scout_spec.file, None);
     }
 }
 

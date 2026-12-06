@@ -81,6 +81,22 @@ fn used_by(package: &Package, name: &str, pick: fn(&TeamRole) -> &[String]) -> V
         .collect()
 }
 
+fn file_used_by(package: &Package, path: &str) -> Vec<String> {
+    package
+        .document
+        .roles()
+        .filter(|(_, role)| {
+            role.files.iter().any(|entry| entry == path)
+                || role
+                    .specialization
+                    .as_ref()
+                    .and_then(|spec| spec.file.as_deref())
+                    == Some(path)
+        })
+        .map(|(role, _)| role.to_string())
+        .collect()
+}
+
 /// The payload list a preview shows, in document order with stable ids.
 pub fn payload_items(package: &Package) -> Vec<TemplatePayloadItem> {
     let document = &package.document;
@@ -94,7 +110,7 @@ pub fn payload_items(package: &Package) -> Vec<TemplatePayloadItem> {
             label: file.path.clone(),
             description: file.description.clone(),
             executable,
-            used_by: used_by(package, &file.path, |role| role.files.as_slice()),
+            used_by: file_used_by(package, &file.path),
             script_path: executable.then(|| file.path.clone()),
             memory_kind: None,
         }

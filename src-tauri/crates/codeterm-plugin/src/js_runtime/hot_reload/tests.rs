@@ -63,6 +63,7 @@ pub(super) fn test_caps() -> CapabilityRegistries {
         tab_menu: Arc::new(crate::tab_menu::TabMenuRegistry::new()),
         surfaces: Arc::new(crate::surfaces::SurfaceRegistry::new()),
         bundled_apps: Arc::new(crate::bundled_apps::BundledAppRegistry::new()),
+        specializations: Arc::new(crate::specializations::SpecializationRegistry::new()),
         plugin_input: Arc::new(crate::plugin_input::PluginInputRegistry::new()),
         secret: None,
     };

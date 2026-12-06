@@ -750,3 +750,118 @@ async fn http_team_add_keeps_typed_spawn_target_refusals() {
     assert_eq!(error.body["error"]["code"], "execution_sandbox_unsupported");
     assert_eq!(error.body["error"]["message"], "opaque confinement refusal");
 }
+
+#[test]
+fn http_specialization_revision_enforces_team_manager_authority_and_conflict_status() {
+    use codeterm_service_core::service::team_roles::{
+        SpecializationRevisionRequest, TeamRoleStore,
+    };
+
+    let (mut mux, team_id, orchestrator, worker) = team_members();
+    let workspace_id = mux.find_workspace_for_tab(&worker).unwrap();
+    let foreign = mux.create_tab(&workspace_id).unwrap();
+    let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = TeamRoleStore::new(store_dir.path());
+
+    let request = |summary: &str, expected_revision: Option<u64>| SpecializationRevisionRequest {
+        harness: "rotterdom".into(),
+        profile_id: "audio-lead".into(),
+        source: "team".into(),
+        summary: Some(summary.into()),
+        profile_data: None,
+        expected_revision,
+        reason: Some("Tune workflow".into()),
+    };
+
+    let rev1 = revise_specialization_adapter(
+        &crate::auth::ActorHeaders::for_owner_test(HeaderMap::new()),
+        team_id.clone(),
+        "orchestrator".into(),
+        request("Owner initial binding", Some(0)),
+        |team_id, role, body, caller| {
+            codeterm_orchestration::team::revise_team_role_specialization_with(
+                &fixture.service,
+                &store,
+                &team_id,
+                &role,
+                body,
+                &caller,
+                100,
+            )
+        },
+    )
+    .expect("owner is authorized");
+    assert_eq!(rev1.specialization.revision, 1);
+
+    let mut mgr_headers = HeaderMap::new();
+    mgr_headers.insert("X-CodeTerm-Tab-Id", orchestrator.parse().unwrap());
+    let rev2 = revise_specialization_adapter(
+        &crate::auth::ActorHeaders::for_owner_test(mgr_headers.clone()),
+        team_id.clone(),
+        "orchestrator".into(),
+        request("Manager refined binding", Some(1)),
+        |team_id, role, body, caller| {
+            codeterm_orchestration::team::revise_team_role_specialization_with(
+                &fixture.service,
+                &store,
+                &team_id,
+                &role,
+                body,
+                &caller,
+                200,
+            )
+        },
+    )
+    .expect("team orchestrator is authorized");
+    assert_eq!(rev2.specialization.revision, 2);
+    let expected_actor = format!("tab:{orchestrator}");
+    assert_eq!(
+        rev2.specialization.updated_by.as_deref(),
+        Some(expected_actor.as_str())
+    );
+
+    let conflict = revise_specialization_adapter(
+        &crate::auth::ActorHeaders::for_owner_test(mgr_headers),
+        team_id.clone(),
+        "orchestrator".into(),
+        request("Stale update", Some(1)),
+        |team_id, role, body, caller| {
+            codeterm_orchestration::team::revise_team_role_specialization_with(
+                &fixture.service,
+                &store,
+                &team_id,
+                &role,
+                body,
+                &caller,
+                250,
+            )
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.0, StatusCode::CONFLICT);
+
+    for unauthorized_tab in [worker, foreign] {
+        let mut headers = HeaderMap::new();
+        headers.insert("X-CodeTerm-Tab-Id", unauthorized_tab.parse().unwrap());
+        let err = revise_specialization_adapter(
+            &crate::auth::ActorHeaders::for_owner_test(headers),
+            team_id.clone(),
+            "orchestrator".into(),
+            request("Unauthorized attempt", None),
+            |team_id, role, body, caller| {
+                codeterm_orchestration::team::revise_team_role_specialization_with(
+                    &fixture.service,
+                    &store,
+                    &team_id,
+                    &role,
+                    body,
+                    &caller,
+                    300,
+                )
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+    }
+}

@@ -800,6 +800,16 @@ pub fn import_dompl_with_ledger(
                     false,
                 );
             }
+            if !installed_manifest.resolved_specializations.is_empty() {
+                if let Some(specs) =
+                    svc.try_ext::<codeterm_plugin::specializations::SpecializationRegistryHandle>()
+                {
+                    specs.register(
+                        installed_manifest.id.clone(),
+                        Arc::new(installed_manifest.resolved_specializations.clone()),
+                    );
+                }
+            }
         }
     }
 

@@ -77,7 +77,11 @@ pub(super) fn dispatch(
             let mut inventory = svc
                 .team_member_inventory(&team_id)
                 .map_err(super::remote_team_rpc::error)?;
+            let projection = codeterm_service_core::service::team_roles::TeamRoleStore::global()
+                .specialization_projection(&team_id);
             inventory["team"] = serde_json::json!(team);
+            inventory["managed_by"] = serde_json::json!(projection.managed_by);
+            inventory["specializations"] = serde_json::json!(projection.roles);
             Ok(inventory)
         }
         "team.rename" => {
@@ -235,6 +239,74 @@ pub(super) fn dispatch(
                 data: None,
             })?;
             Ok(serde_json::json!({ "team_id": team_id, "tab_id": tab_id, "team": team }))
+        }
+        "team.specialization.show" => {
+            let team_id = get_string_param(params, "team_id")?;
+            if let Some(role) = opt_string_param(params, "role") {
+                let detail = codeterm_orchestration::inspect_team_role_specialization(
+                    svc, &team_id, &role,
+                )
+                .map_err(|message| JsonRpcError {
+                    code: -32602,
+                    message,
+                    data: None,
+                })?;
+                Ok(serde_json::json!({
+                    "team_id": team_id,
+                    "role": role,
+                    "specialization": detail.map(|item| item.specialization),
+                }))
+            } else {
+                let projection =
+                    codeterm_orchestration::inspect_team_specializations(svc, &team_id).map_err(
+                        |message| JsonRpcError {
+                            code: -32602,
+                            message,
+                            data: None,
+                        },
+                    )?;
+                Ok(serde_json::json!({
+                    "team_id": team_id,
+                    "managed_by": projection.managed_by,
+                    "specializations": projection.roles,
+                }))
+            }
+        }
+        "team.specialization.revise" => {
+            let team_id = get_string_param(params, "team_id")?;
+            let role = get_string_param(params, "role")?;
+            let caller_tab_id = opt_string_param(params, "caller_tab_id");
+            let mut body = params.clone().unwrap_or_else(|| serde_json::json!({}));
+            if let Some(object) = body.as_object_mut() {
+                object.remove("team_id");
+                object.remove("role");
+                object.remove("caller_tab_id");
+            }
+            let request: codeterm_service_core::service::team_roles::SpecializationRevisionRequest =
+                serde_json::from_value(body).map_err(|error| JsonRpcError {
+                    code: -32602,
+                    message: format!("invalid specialization revision request: {error}"),
+                    data: None,
+                })?;
+            let result = codeterm_orchestration::revise_team_role_specialization(
+                svc,
+                &team_id,
+                &role,
+                request,
+                &codeterm_service_core::service::TeamMutationCaller::from_tab(
+                    caller_tab_id.as_deref(),
+                ),
+            )
+            .map_err(|message| JsonRpcError {
+                code: -32602,
+                message,
+                data: None,
+            })?;
+            serde_json::to_value(result).map_err(|error| JsonRpcError {
+                code: -32603,
+                message: error.to_string(),
+                data: None,
+            })
         }
         _ => Err(JsonRpcError {
             code: -32601,

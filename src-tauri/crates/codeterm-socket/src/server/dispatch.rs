@@ -157,6 +157,8 @@ pub(super) fn dispatch(
                 "team.adopt_agent",
                 "team.release_member",
                 "team.add_member",
+                "team.specialization.show",
+                "team.specialization.revise",
                 "team.channel",
                 "team.template.list",
                 "team.template.preview",

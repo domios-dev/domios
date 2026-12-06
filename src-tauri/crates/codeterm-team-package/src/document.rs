@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::specialization::RoleSpecialization;
 use crate::OrderedMap;
 
 /// One Agentic Team Protocol package document: the typed form of `team.yaml`, in protocol field order.
@@ -331,6 +332,8 @@ pub struct TeamRole {
     pub model: Option<ModelPreference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specialization: Option<RoleSpecialization>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -389,6 +392,7 @@ impl TeamRole {
             start: None,
             model: None,
             reasoning: None,
+            specialization: None,
             skills: Vec::new(),
             tools: Vec::new(),
             files: Vec::new(),

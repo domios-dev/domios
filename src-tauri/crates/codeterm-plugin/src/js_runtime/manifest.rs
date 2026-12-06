@@ -16,6 +16,7 @@ mod config;
 mod graph_nodes;
 mod methods;
 mod read_root;
+mod specializations;
 mod surfaces;
 mod tab_menu;
 mod view_host_actions;
@@ -58,6 +59,10 @@ pub use graph_nodes::{
 };
 pub use methods::manifest_settings_sections;
 pub use read_root::ReadRootEnvironment;
+pub use specializations::{
+    PluginSpecializationDescriptor, PluginSpecializationManifest, VerifiedPluginVerb,
+    MAX_PLUGIN_SPECIALIZATIONS,
+};
 pub use surfaces::{SurfaceDecl, SurfaceRenderer, SurfaceRestore};
 pub use tab_menu::{TabMenuAction, TabMenuItem, MAX_TAB_MENU_ITEMS};
 pub use view_host_actions::{ViewHostAction, ViewInputs, MAX_VIEW_INPUT_FILES};
@@ -260,6 +265,14 @@ pub struct PluginManifest {
     /// Filesystem-resolved bundled Workspace App descriptors, populated by `PluginManifest::load`.
     #[serde(skip)]
     pub resolved_apps: Vec<PluginBundledAppDescriptor>,
+
+    /// Read-only harness specializations bundled inside the plugin directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub specializations: Vec<PluginSpecializationManifest>,
+
+    /// Filesystem-resolved specialization descriptors, populated by `PluginManifest::load`.
+    #[serde(skip)]
+    pub resolved_specializations: Vec<PluginSpecializationDescriptor>,
 }
 
 impl PluginManifest {

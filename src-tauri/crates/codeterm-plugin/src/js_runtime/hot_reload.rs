@@ -59,6 +59,7 @@ pub struct CapabilityRegistries {
     pub tab_menu: crate::tab_menu::TabMenuRegistryHandle,
     pub surfaces: crate::surfaces::SurfaceRegistryHandle,
     pub bundled_apps: crate::bundled_apps::BundledAppRegistryHandle,
+    pub specializations: crate::specializations::SpecializationRegistryHandle,
     pub plugin_input: crate::plugin_input::PluginInputRegistryHandle,
     pub secret: Option<Arc<dyn SecretBackendRegistrar>>,
 }
@@ -265,6 +266,12 @@ impl CapabilityRegistries {
             self.bundled_apps
                 .register(id.clone(), Arc::new(manifest.resolved_apps.clone()));
         }
+        crate::specializations::register_plugin_specializations(
+            &self.specializations,
+            &id,
+            &manifest.resolved_specializations,
+            vm.agent_commands_allowed(),
+        );
         self.plugin_input.register(
             id.clone(),
             Arc::new(super::JsPluginInputHandler::new(
@@ -326,6 +333,7 @@ impl CapabilityRegistries {
         self.tab_menu.unregister(id);
         self.surfaces.unregister(id);
         self.bundled_apps.unregister(id);
+        self.specializations.unregister(id);
         self.plugin_input.unregister(id);
     }
 }
