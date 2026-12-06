@@ -408,3 +408,108 @@ async fn legitimate_general_occupants_remain_admitted_and_intact() {
             .is_some_and(|ws| ws.protected));
     }
 }
+
+#[test]
+fn planner_spawn_from_main_with_plan_resolves_plan_owner_workspace_instead_of_general() {
+    let env = setup_general_and_project();
+    let orch_tab_id = {
+        let mut mux = env.fixture.service.mux.write();
+        let tab_id = mux.create_tab(&env.project_ws_id).unwrap();
+        mux.set_tab_role_kind(
+            &tab_id,
+            crate::multiplexer::types::AgentRole::Manager,
+            Some("orchestrator"),
+            None,
+        )
+        .unwrap();
+        tab_id
+    };
+    let mut plan = crate::plan::Plan::new(
+        "planner-plan".into(),
+        env.existing_cwd.clone(),
+        crate::plan::OrchestratorRef::from_tab(&orch_tab_id),
+    );
+    env.fixture.service.plan_store.save(&mut plan, 1).unwrap();
+
+    let params = SpawnAgentParams {
+        agent: Some("opaque-provider".into()),
+        role: Some("planner".into()),
+        plan_id: Some(plan.id.clone()),
+        spawned_by_tab_id: Some(env.main_tab_id.clone()),
+        cwd: Some(env.existing_cwd.clone()),
+        ..Default::default()
+    };
+
+    // Early validation defers until Planner parent resolution binds the plan's workspace.
+    assert!(env
+        .fixture
+        .service
+        .validate_agent_spawn_workspace(&params)
+        .is_ok());
+
+    let spawned = env.fixture.service.spawn_agent_sync(params.clone()).expect(
+        "Planner spawned from Main with --plan should resolve to the plan's project workspace",
+    );
+    assert_eq!(
+        env.fixture
+            .service
+            .mux
+            .read()
+            .find_workspace_for_tab(&spawned.tab_id)
+            .as_deref(),
+        Some(env.project_ws_id.as_str())
+    );
+    env.fixture.service.close_tab(&spawned.tab_id).unwrap();
+
+    // Explicit --workspace <general-ws-id> for a Planner is still refused immediately.
+    let explicit_general = SpawnAgentParams {
+        workspace_id: Some(env.general_ws_id.clone()),
+        ..params
+    };
+    let err = env
+        .fixture
+        .service
+        .validate_agent_spawn_workspace(&explicit_general)
+        .expect_err("explicit General workspace for Planner must still refuse");
+    assert_general_workspace_refusal(&err);
+}
+
+#[test]
+fn atomic_spawn_refuses_protected_general_workspace_both_explicit_and_fallback() {
+    let env = setup_general_and_project();
+    env.fixture
+        .service
+        .mux
+        .write()
+        .set_active_workspace(&env.general_ws_id)
+        .unwrap();
+    let tabs_before = env.fixture.service.mux.read().snapshot().tabs.len();
+
+    let explicit_err = env
+        .fixture
+        .service
+        .spawn_tab_atomic(crate::service::transport::AtomicSpawnParams {
+            agent_id: "opaque-provider".into(),
+            workspace_id: Some(env.general_ws_id.clone()),
+            cwd: Some(env.existing_cwd.clone()),
+            ..Default::default()
+        })
+        .expect_err("spawn_tab_atomic with explicit General workspace must refuse");
+    assert_general_workspace_refusal(&explicit_err);
+
+    let fallback_err = env
+        .fixture
+        .service
+        .spawn_tab_atomic(crate::service::transport::AtomicSpawnParams {
+            agent_id: "opaque-provider".into(),
+            cwd: Some(env.existing_cwd.clone()),
+            ..Default::default()
+        })
+        .expect_err("spawn_tab_atomic falling back to General workspace must refuse");
+    assert_general_workspace_refusal(&fallback_err);
+
+    assert_eq!(
+        env.fixture.service.mux.read().snapshot().tabs.len(),
+        tabs_before
+    );
+}

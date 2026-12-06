@@ -18,7 +18,7 @@ pub async fn create_shell_tab_response(
         Ok(value) => value.into_response(),
         Err((status, detail)) => {
             if let Some((code, message)) = detail.split_once(": ") {
-                if matches!(code, UTILITY_TEAM_REFUSED | GENERAL_WORKSPACE_AGENT_REFUSED) {
+                if matches!(code, UTILITY_TEAM_REFUSAL | GENERAL_WORKSPACE_AGENT_REFUSED) {
                     return (
                         status,
                         Json(serde_json::json!({ "code": code, "message": message })),
@@ -40,7 +40,7 @@ pub(super) fn create_shell_error_status(error: &str) -> StatusCode {
                 | "neighbor_paused"
                 | "tab_requests_not_allowed"
                 | "neighbor_machine_access_unsupported"
-                | UTILITY_TEAM_REFUSED
+                | UTILITY_TEAM_REFUSAL
         )
     }) {
         return StatusCode::FORBIDDEN;
@@ -65,11 +65,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn general_workspace_agent_refusal_maps_to_422() {
-        let message = format!("{GENERAL_WORKSPACE_AGENT_REFUSED}: pass a project --workspace <id>");
+    fn general_workspace_agent_refusal_maps_to_422_and_utility_team_to_403() {
+        let general_message =
+            format!("{GENERAL_WORKSPACE_AGENT_REFUSED}: pass a project --workspace <id>");
         assert_eq!(
-            create_shell_error_status(&message),
+            create_shell_error_status(&general_message),
             StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let team_message = format!("{UTILITY_TEAM_REFUSAL}: wrong team");
+        assert_eq!(
+            create_shell_error_status(&team_message),
+            StatusCode::FORBIDDEN
         );
     }
 }

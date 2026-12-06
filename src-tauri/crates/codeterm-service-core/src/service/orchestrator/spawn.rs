@@ -72,7 +72,6 @@ impl ServiceContext {
             .inherit_neighbor_agent_spawn_sync(&mut params)?;
         self.validate_remote_spawn(&params)?;
         crate::service::execution_sandbox::enforce_delegation_ceiling(self, &params, None)?;
-        self.validate_agent_spawn_workspace(&params)?;
         params.title = spawn_title::normalize_agent_title(params.title.take());
         spawn_title::validate_agent_tab_title(
             params.title.as_deref(),
@@ -90,6 +89,7 @@ impl ServiceContext {
                 .ok_or("Planner requires --plan <id>")?;
             params.parent_tab_id = Some(self.resolve_planner_parent_for_spawn(plan_id)?);
         }
+        self.validate_agent_spawn_workspace(&params)?;
         let admission = self.admit_spawn_role(&mut params)?;
         let (mut params, invocation, _account_reservation) =
             crate::service::provider_accounts::spawn_params(self, params)?;

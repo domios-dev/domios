@@ -125,9 +125,25 @@ pub fn refuse_agent_spawn_in_protected_general_workspace(
     ))
 }
 
+fn defers_workspace_to_planner_plan(params: &SpawnAgentParams) -> bool {
+    let is_planner = params.role_profile.as_deref()
+        == Some(codeterm_types::agent::role_kind::builtins::PLANNER)
+        || params.role.as_deref().is_some_and(|role| {
+            role.trim()
+                .eq_ignore_ascii_case(codeterm_types::agent::role_kind::builtins::PLANNER)
+        });
+    is_planner
+        && params.workspace_id.is_none()
+        && params.parent_tab_id.is_none()
+        && params
+            .plan_id
+            .as_deref()
+            .is_some_and(|plan_id| !plan_id.trim().is_empty())
+}
+
 impl ServiceContext {
     /// Early check for REST/RPC/service callers before preflight or account reservation.
-    /// Defers missing-workspace errors to the workspace resolution step.
+    /// Defers missing-workspace errors and plan-resolved Planner spawns to post-resolution checks.
     pub fn validate_agent_spawn_workspace(&self, params: &SpawnAgentParams) -> Result<(), String> {
         self.validate_agent_spawn_workspace_with_admission(
             params,
@@ -140,6 +156,9 @@ impl ServiceContext {
         params: &SpawnAgentParams,
         admission: GeneralWorkspaceAgentAdmission,
     ) -> Result<(), String> {
+        if defers_workspace_to_planner_plan(params) {
+            return Ok(());
+        }
         let mux = self.mux.read();
         let Ok(ws_id) = resolve_spawn_workspace_id(
             params.workspace_id.clone(),
