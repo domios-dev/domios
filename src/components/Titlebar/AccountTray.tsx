@@ -18,6 +18,7 @@ import { SelfSessionSignOut } from "./SelfSessionSignOut";
 import { SESSION_REVOKED_MESSAGE } from "../Settings/accountModel";
 import { AccountAvatar } from "./AccountAvatar";
 import { AccountSignInCard } from "./AccountSignInCard";
+import { Button } from "../shared/Button";
 import { FIRST_RUN_DISABLED_REASON } from "../../lib/firstRunGate";
 import { plansAction } from "../billing/purchaseSwitch";
 import { useMultiplexer } from "../../store/multiplexer/context";
@@ -117,10 +118,15 @@ export function AccountTray({ onOpenPlans, locked = false }: { onOpenPlans: () =
   if (locked) community.items = community.items.map((item) => ({ ...item, disabled: true, title: FIRST_RUN_DISABLED_REASON }));
   items.push({separator:true,key:"community"},community);
   const signedOutHeader = <>
-    {signedOutNotice && <p role="status" className="px-3 py-2 text-xs">{signedOutNotice}</p>}
-    {account.model.kind === "error" && account.model.failure && !account.signingIn && <div role="alert" className="px-3 py-2 text-xs">
-      <p>{account.model.message}</p>
-      <button type="button" onClick={() => void startSignIn(retryHint ?? ACCOUNT_ENTRY_OPTIONS[0].hint)}>Retry</button>
+    {/* A short, human note that wraps inside the menu; the technical detail stays in its tooltip. */}
+    {signedOutNotice && <p role="status" title={signedOutNotice} className="m-0 max-w-[17rem] px-3 pb-1.5 pt-2 text-[12px] leading-[1.45] text-[var(--ct-muted-fg)]">
+      {account.model.kind === "signed_out" && !account.model.sessionRevoked
+        ? "This Domios build uses a different account server. Sign in again to continue."
+        : signedOutNotice}
+    </p>}
+    {account.model.kind === "error" && account.model.failure && !account.signingIn && <div role="alert" className="flex max-w-[17rem] flex-col items-start gap-2 px-3 pb-1.5 pt-2 text-[12px] leading-[1.45]">
+      <p className="m-0 text-[var(--ct-red)]">{account.model.message}</p>
+      <Button type="button" variant="outline" size="compact" onClick={() => void startSignIn(retryHint ?? ACCOUNT_ENTRY_OPTIONS[0].hint)}>Retry</Button>
     </div>}
     {join.view && join.value && <div className="px-3 py-2 text-xs">
       <MachineJoinPreview name={join.view.name} value={join.value} onChange={join.setDraft} />

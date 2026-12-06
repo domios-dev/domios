@@ -124,7 +124,7 @@ it("shows a target-mismatch sign-in as signed out with its reason and a sign-in 
     expect(button?.getAttribute("aria-label")).toBe("Account");
     await act(async () => button!.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter",bubbles:true})));
     const notices = Array.from(document.querySelectorAll<HTMLElement>('[role="status"]'));
-    expect(notices.some(notice => notice.textContent === "opaque-mismatch-reason")).toBe(true);
+    expect(notices.some(notice => notice.title === "opaque-mismatch-reason" && /Sign in again/.test(notice.textContent ?? ""))).toBe(true);
     const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     expect(items.some(item => item.textContent === "Sign in")).toBe(true);
   } finally { await act(async () => root.unmount()); host.remove(); state.targetMismatch = null; }
