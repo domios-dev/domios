@@ -45,3 +45,6 @@
   .ct-thought-caption[data-streaming] .ct-thought-label { animation: none; background: none; color: var(--ct-fg); }
   .ct-thought-body[data-streaming]::before { animation: none; background: color-mix(in srgb, var(--ct-fg) 40%, transparent); }
 }
+
+/* The thought's dots are the smallest of the family: a whisper beside the label. */
+.ct-thought-caption .activity-dots { gap: 2px; transform: scale(0.75); transform-origin: left center; }
