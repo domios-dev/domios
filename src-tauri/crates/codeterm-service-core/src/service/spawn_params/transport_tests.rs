@@ -440,3 +440,50 @@ fn single_binary_runtime_preflights_declared_install_dirs_and_recovers_without_r
     );
     let _ = std::fs::remove_dir_all(&install_dir);
 }
+
+#[test]
+fn non_session_config_spawn_only_opens_without_requested_instructions() {
+    for (role, task, custom) in [
+        (None, None, None),
+        (Some("Orchestrator"), None, None),
+        (None, Some("opaque-task-73"), None),
+        (None, None, Some("opaque-custom-98")),
+    ] {
+        let requested = role.is_some() || task.is_some() || custom.is_some();
+        let (mux, tab) = MultiplexerState::new();
+        let fixture = ServiceFixture::new(mux);
+        let registry = &fixture.service.chatbackend_registry;
+        let provider = "shell-transport-fixture";
+        registry.register(provider, std::sync::Arc::new(ShellFixture));
+        let mut params = SpawnAgentParams {
+            agent: Some(provider.into()),
+            role: role.map(str::to_owned),
+            task: task.map(str::to_owned),
+            system_prompt: custom.map(str::to_owned),
+            ..Default::default()
+        };
+        crate::service::orchestrator::move_chatbackend_task_to_system_prompt(
+            registry,
+            provider,
+            &mut params,
+        );
+        let spec = crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(
+            registry, params,
+        );
+        let crate::service::spawn::TabCommand::ChatBackend { config, .. } = spec.command else {
+            panic!("chat backend")
+        };
+        assert!(config.get("hostSystemPrompt").is_none());
+        assert_eq!(config.get("customPrompt").is_some(), requested);
+        let result = fixture
+            .service
+            .chatbackend_open_session(provider, &tab, config);
+        if requested {
+            assert!(result
+                .unwrap_err()
+                .contains("chat_backend_session_config_required"));
+        } else {
+            assert_eq!(result.unwrap(), "session");
+        }
+    }
+}

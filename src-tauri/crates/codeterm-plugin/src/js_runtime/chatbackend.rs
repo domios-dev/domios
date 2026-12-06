@@ -388,6 +388,9 @@ impl ChatBackendProvider for JsChatBackend {
         request: crate::chatbackend_provider::inbound::ConsumeInboundBoundary,
     ) -> Result<crate::chatbackend_provider::inbound::InboundBoundaryReceipt, ChatBackendError>
     {
+        if request.claims.iter().any(|claim| claim.text.is_empty()) {
+            return Err(ChatBackendError::Call("empty inbound claim text".into()));
+        }
         if request.claims.len() > MAX_INBOUND_CLAIMS
             || request
                 .claims

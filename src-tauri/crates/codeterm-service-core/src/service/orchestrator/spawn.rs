@@ -364,21 +364,29 @@ pub fn move_chatbackend_task_to_system_prompt(
         params.system_prompt = compose_runtime_system_prompt(params);
         return;
     }
-    let spawnable = chatbackends
+    let Some(backend) = chatbackends
         .get(agent)
-        .map(|backend| backend.spawnable())
-        .unwrap_or(false);
-    if !spawnable {
+        .filter(|backend| backend.spawnable())
+    else {
         return;
-    }
+    };
+    let session_config = backend.supports_session_config();
     let custom_prompt = params.system_prompt.clone();
-    let mut host_params = params.clone();
-    host_params.system_prompt = None;
-    let host_system_prompt = compose_runtime_system_prompt(&mut host_params);
+    let host_system_prompt = if session_config {
+        let mut host_params = params.clone();
+        host_params.system_prompt = None;
+        compose_runtime_system_prompt(&mut host_params)
+    } else {
+        None
+    };
     params.system_prompt = compose_chatbackend_system_prompt(params);
     params.chatbackend_prompt_layers = Some(super::types::ChatBackendPromptLayers {
         host_system_prompt,
-        custom_prompt,
+        custom_prompt: if session_config {
+            custom_prompt
+        } else {
+            params.system_prompt.clone()
+        },
     });
 }
 

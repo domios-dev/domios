@@ -618,6 +618,8 @@ fn slash_neighbor_and_live_transcript_inputs_keep_their_ids_through_idle_consump
 fn unsupported_input_is_refused_before_queue_admission() {
     let (fixture, tab, _, backend) = fixture();
     for text in [
+        String::new(),
+        "\u{1b}[31m\u{1b}[0m".into(),
         "x".repeat(MAX_INBOUND_BYTES + 1),
         r#"<domios type="attachment" kind="image" path="C:/opaque.png"/>"#.into(),
     ] {
@@ -688,5 +690,87 @@ fn rebind_expires_old_never_written_input_before_busy_or_failed_metadata() {
             .unwrap()
             .is_empty());
         assert_eq!(backend.state.lock().invocations, 0);
+    }
+}
+
+#[test]
+fn refused_queue_append_preserves_the_deliverable_original() {
+    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+    for typed_follow_up in [false, true] {
+        let (fixture, tab, session, backend) = fixture();
+        let original = if typed_follow_up {
+            "opaque-original".into()
+        } else {
+            "x".repeat(MAX_INBOUND_BYTES - 2)
+        };
+        let reservation = fixture
+            .service
+            .reserve_user_send(&tab, Some("edit-token".into()))
+            .unwrap();
+        let send_id = reservation.send_id.clone();
+        fixture
+            .service
+            .prepare_and_admit_user_send(reservation, HumanInput::composer(&original), false)
+            .unwrap();
+        await_owner_idle(&fixture, &tab);
+        if typed_follow_up {
+            let manifest = PluginManifest::from_json_str(
+                &serde_json::json!({
+                    "id":"boundary-fixture", "version":"1.0.0", "displayName":"Boundary Fixture",
+                    "spawn":{"paste":{"untrustedAboveLines":0,"typedFollowUp":"opaque-typed-tail"}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let vm = Arc::new(
+                PluginVm::from_source("boundary-fixture", "module.exports.default={};".into())
+                    .unwrap(),
+            );
+            fixture
+                .service
+                .agent_registry
+                .register_provider(Box::new(JsProvider::new(manifest, vm)));
+        }
+        let queue =
+            serde_json::to_value(fixture.service.composer_send_queue(&tab).unwrap()).unwrap();
+        let mut action = queue["items"][0].clone();
+        action["action"] = "append".into();
+        action["text"] = "opaque-addition".into();
+        let error = fixture
+            .service
+            .change_composer_send_queue(&tab, serde_json::from_value(action).unwrap())
+            .err()
+            .expect("unsupported addition refused");
+        assert_eq!(
+            error,
+            "chat_backend_inbound_plain_text_required_before_admission"
+        );
+        let store = &fixture.service.pending_delivery_payloads.user_sends;
+        let retained = store.queued(&tab).unwrap();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].send_id, send_id);
+        assert!(retained[0].typed_follow_up.is_none());
+        assert_eq!(store.prepared(&retained[0]).unwrap(), original);
+        let unchanged =
+            serde_json::to_value(fixture.service.composer_send_queue(&tab).unwrap()).unwrap();
+        assert_eq!(unchanged["items"][0], queue["items"][0]);
+        {
+            let mut state = backend.state.lock();
+            state.boundary = Some(idle(&session, "boundary-nonce", 2));
+            state.done = true;
+        }
+        poll(&fixture, &tab, &session);
+        assert_eq!(backend.state.lock().consumed[0].claims[0].send_id, send_id);
+        assert_eq!(backend.state.lock().consumed[0].claims[0].text, original);
+        assert_eq!(
+            fixture
+                .service
+                .chat_send_ledger
+                .status(&send_id)
+                .unwrap()
+                .state,
+            ChatSendState::Sent
+        );
+        assert_eq!(backend.state.lock().invocations, 1);
     }
 }

@@ -19,7 +19,9 @@ pub(super) mod settlement;
 const RETAINED_BOUNDARIES: usize = 8;
 
 fn plain_text(input: &crate::service::messenger::AgentInput) -> bool {
-    input.text().len() <= MAX_INBOUND_BYTES
+    let text = input.text();
+    !text.is_empty()
+        && text.len() <= MAX_INBOUND_BYTES
         && crate::service::agent_runtime::transport::runtime_input(input)
             .is_ok_and(|input| input.attachments.is_empty())
 }

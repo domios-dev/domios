@@ -22,7 +22,7 @@ fn inbound_ports_negotiate_together_and_share_exact_native_js_receipt_identity()
                     || request.boundaryId !== identity.boundaryId || request.run !== identity.run
                     || request.round !== identity.round || request.kind !== identity.kind
                     || request.callId !== identity.callId || request.resultId !== identity.resultId) throw new Error('foreign input');
-                receipt={{...identity,sendIds:request.claims.map(claim=>claim.sendId),state:'consumed'}};
+                receipt={{...identity,sendIds:request.claims.map(claim=>claim.sendId),state:request.claims.length?'consumed':'released'}};
                 return receipt;
             }},
             inboundBoundaryStatus(session, boundary) {{return receipt;}}
@@ -37,6 +37,23 @@ fn inbound_ports_negotiate_together_and_share_exact_native_js_receipt_identity()
     assert!(backend.inbound_boundary("foreign-session").is_err());
     let claims: Vec<InboundBoundaryClaim> =
         serde_json::from_value(fixture["claims"].clone()).unwrap();
+    let mut empty_claim = claims[0].clone();
+    empty_claim.text.clear();
+    assert!(
+        matches!(backend.consume_inbound_boundary("owned-session", ConsumeInboundBoundary::new(&identity, vec![empty_claim])),
+        Err(ChatBackendError::Call(reason)) if reason == "empty inbound claim text")
+    );
+    let releasing = JsChatBackend::new(vm_with(&source), "opaque-release");
+    assert_eq!(
+        releasing
+            .consume_inbound_boundary(
+                "owned-session",
+                ConsumeInboundBoundary::new(&identity, vec![])
+            )
+            .unwrap()
+            .state,
+        InboundBoundaryState::Released
+    );
     let ids = claims
         .iter()
         .map(|claim| claim.send_id.clone())
