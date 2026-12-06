@@ -985,6 +985,12 @@ mod worker_spawn_tests {
         let prompt = actual.system_prompt.take().unwrap();
         assert_eq!(prompt.matches("opaque-task").count(), 1);
         assert!(prompt.contains(crate::service::orchestrator::ROLE_AUTHORITY));
+        let layers = actual.chatbackend_prompt_layers.take().unwrap();
+        assert_eq!(layers.custom_prompt, None);
+        assert!(layers
+            .host_system_prompt
+            .unwrap()
+            .contains(crate::service::orchestrator::ROLE_AUTHORITY));
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         assert_eq!(metadata.agent.worker_id.as_deref(), Some("worker-exact"));
         assert_eq!(metadata.agent.spawned_by.as_deref(), Some("plugin-exact"));

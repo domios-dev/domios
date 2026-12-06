@@ -920,7 +920,7 @@ pub(crate) fn execute_board_action(
                 && !*clear_baseline
             {
                 return Err(invalid_arg(
-                    "Specify at least one update, including --baseline or --clear-baseline.",
+                    "Specify at least one of --title, --markdown, --html, --src, --baseline, or --clear-baseline.",
                 ));
             }
             if let Some(path) = src.as_deref() {

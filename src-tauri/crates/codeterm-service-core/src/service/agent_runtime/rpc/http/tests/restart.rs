@@ -170,7 +170,7 @@ async fn http_restart_events_preserve_selected_mapper_and_admit_same_session_mod
                         completed = true;
                         match result {
                             RuntimeResult::Initialized { .. } => {
-                                assert_eq!(method, "v2.integration.list")
+                                assert_eq!(method, "v2.model.list")
                             }
                             RuntimeResult::ThreadLoaded {
                                 thread_id,

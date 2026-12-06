@@ -100,6 +100,16 @@ async fn account_login_start_returns_before_credential_save_and_publishes_settle
             assert_eq!(status.identity.unwrap().uid, "local-dev-user");
             assert!(credentials.token.lock().await.is_some());
         }
+        // Post-sign-in billing and mesh setup still writes installation state into the fixture dir.
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            service
+                .extensions
+                .get_or_init(LoginSettlement::default)
+                .join(),
+        )
+        .await
+        .expect("sign-in settlement finishes before teardown");
     }
 }
 

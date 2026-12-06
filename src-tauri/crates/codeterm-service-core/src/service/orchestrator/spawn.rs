@@ -373,6 +373,12 @@ pub fn move_chatbackend_task_to_system_prompt(
     };
     let session_config = backend.supports_session_config();
     let custom_prompt = params.system_prompt.clone();
+    // Default onboarding is not a request: a backend without session config still opens bare.
+    let requested = custom_prompt.is_some()
+        || params.task.is_some()
+        || params.role.is_some()
+        || params.role_profile.is_some()
+        || params.manager_bootstrap.is_some();
     let host_system_prompt = if session_config {
         let mut host_params = params.clone();
         host_params.system_prompt = None;
@@ -386,7 +392,7 @@ pub fn move_chatbackend_task_to_system_prompt(
         custom_prompt: if session_config {
             custom_prompt
         } else {
-            params.system_prompt.clone()
+            params.system_prompt.clone().filter(|_| requested)
         },
     });
 }

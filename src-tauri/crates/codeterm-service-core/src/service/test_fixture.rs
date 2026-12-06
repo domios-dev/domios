@@ -862,6 +862,22 @@ impl Drop for ServiceFixture {
             reaper.reap_in_background();
         }
         self.service.revoke_all_tab_credentials();
+        // A detached cron-run-end thread still archives runs and writes logs into the dir.
+        let cron_ends_idle = self
+            .service
+            .run_watcher
+            .wait_for_cron_end_threads(std::time::Duration::from_secs(5));
+        if !std::thread::panicking() {
+            assert!(cron_ends_idle, "fixture cron-run-end threads finish");
+        }
+        let detections_idle = self
+            .service
+            .extensions
+            .get_or_init(super::launch_session_detection::in_flight::LaunchDetections::default)
+            .wait_idle(std::time::Duration::from_secs(5));
+        if !std::thread::panicking() {
+            assert!(detections_idle, "fixture launch session detections finish");
+        }
         // Background settlement may still be writing delivery state; wait it out, then refuse more.
         let payloads = &self.service.pending_delivery_payloads;
         let deadline = std::time::Duration::from_secs(5);
