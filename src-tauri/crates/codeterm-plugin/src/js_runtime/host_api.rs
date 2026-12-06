@@ -346,7 +346,19 @@ impl PluginSandbox {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(bin);
-        self.exec_allow.iter().any(|b| b == bin || b == basename)
+        self.exec_allow.iter().any(|allowed| {
+            if allowed == bin || allowed == basename {
+                return true;
+            }
+            #[cfg(windows)]
+            if std::path::Path::new(allowed).extension().is_none() {
+                if let Some((stem, extension)) = basename.rsplit_once('.') {
+                    return extension.eq_ignore_ascii_case("exe")
+                        && allowed.eq_ignore_ascii_case(stem);
+                }
+            }
+            false
+        })
     }
 
     /// May the plugin reach `host` (host or `host:port`) via `host.fetch`?

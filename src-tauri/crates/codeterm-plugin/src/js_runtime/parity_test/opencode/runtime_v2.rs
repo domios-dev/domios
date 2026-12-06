@@ -288,7 +288,7 @@ async fn history_and_active(
     (items, events.unwrap_or_default())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
     let mut fixture = fixture();
     fixture["models"] =
