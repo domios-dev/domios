@@ -239,5 +239,12 @@ import { appendUpdateFailure } from "./updatePanelModel";
   assert.equal(summarizeUpdatePanel(rows, { busy: false, failed: false }).tone, "green");
   assert.equal(summarizeUpdatePanel(updateRunRows(offered, offered, [plugin], null, null, { plugin: "failed" }),
     { busy: false, failed: true }).tone, "red");
+  const providerItem: UpdateItem = { id: '["provider","grok",null]', group: "Providers", name: "Grok CLI", currentVersion: "1.0.70", targetVersion: "1.0.105" };
+  const withProviders = availabilityIntent([plugin], [providerItem.id]);
+  assert.deepEqual(withProviders.providerIds, [providerItem.id]);
+  assert.deepEqual(nextUpdateStep({ ...withProviders, pluginIds: [] }, "1.0.0", [providerItem]), { kind: "provider", id: providerItem.id });
+  assert.equal(appIntentFinished({ appTarget: "2.0.0", stage: "app", pluginIds: [], providerIds: [providerItem.id], interfaceRequested: false }, "2.0.0"), false);
+  const nonApplicable: UpdateRow = { ...providerItem, state: "available", alreadyCurrent: false, canApply: false };
+  assert.equal(summarizeUpdatePanel([nonApplicable], { busy: false, failed: false }).label, "No applicable updates");
 }
 console.log("Superseded failure headers and deduplicated bounded history: 7 assertions passed");

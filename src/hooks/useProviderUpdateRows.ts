@@ -1,17 +1,79 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen } from "../lib/bridge";
 import type { ProviderCliStatus } from "../lib/providerCli";
-import { providerUpdateRows, unavailableProviderUpdateRow, type ProviderUpdateRow } from "../lib/providerUpdateRows";
+import {
+  applyProviderRunStates,
+  providerRowId,
+  providerUpdateRows,
+  unavailableProviderUpdateRow,
+  type ProviderCliCompletionEvent,
+  type ProviderRunState,
+  type ProviderUpdateRow,
+} from "../lib/providerUpdateRows";
 
 type Provider = { id: string; display_name: string };
+type ProviderRowSeed = Pick<ProviderUpdateRow, "id" | "name" | "currentVersion" | "targetVersion" | "target">;
 
 export function useProviderUpdateRows() {
-  const [rows, setRows] = useState<ProviderUpdateRow[]>([]);
+  const [discovered, setDiscovered] = useState<ProviderUpdateRow[]>([]);
+  const [runs, setRuns] = useState<Record<string, ProviderRunState>>({});
   const [failed, setFailed] = useState(false);
+  const discoveredRef = useRef<ProviderUpdateRow[]>([]);
+  discoveredRef.current = discovered;
+  const runsRef = useRef<Record<string, ProviderRunState>>({});
+  runsRef.current = runs;
   const generation = useRef(0);
   const mounted = useRef(false);
   const pending = useRef(false);
   const inFlight = useRef<Promise<ProviderUpdateRow[]> | null>(null);
+
+  const markStarted = useCallback((row: ProviderRowSeed) => {
+    setRuns(previous => {
+      const next: Record<string, ProviderRunState> = {
+        ...previous,
+        [row.target.provider]: {
+          id: row.id,
+          provider: row.target.provider,
+          name: row.name,
+          state: "active",
+          fromVersion: row.currentVersion,
+          targetVersion: row.targetVersion,
+        },
+      };
+      runsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const markFailed = useCallback((row: ProviderRowSeed, reason: string) => {
+    setRuns(previous => {
+      const next: Record<string, ProviderRunState> = {
+        ...previous,
+        [row.target.provider]: {
+          id: row.id,
+          provider: row.target.provider,
+          name: row.name,
+          state: "failed",
+          fromVersion: row.currentVersion,
+          targetVersion: row.targetVersion,
+          failureReason: reason.trim() || "Update failed",
+        },
+      };
+      runsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const clearOutcomes = useCallback(() => {
+    setRuns(previous => {
+      const activeOnly: Record<string, ProviderRunState> = {};
+      for (const [key, value] of Object.entries(previous)) {
+        if (value.state === "active") activeOnly[key] = value;
+      }
+      runsRef.current = activeOnly;
+      return activeOnly;
+    });
+  }, []);
 
   const refresh = useCallback((): Promise<ProviderUpdateRow[]> => {
     pending.current = true;
@@ -43,14 +105,15 @@ export function useProviderUpdateRows() {
               failure = new Error("Provider update discovery superseded");
               continue;
             }
-            result = next;
+            discoveredRef.current = next;
+            result = applyProviderRunStates(next, runsRef.current);
             failure = null;
-            setRows(next);
+            setDiscovered(next);
             setFailed(sourceFailed);
           } catch {
             if (generation.current === request && mounted.current) {
               setFailed(true);
-              setRows(previous => previous.map(row => ({ ...row, state: "last_known", canApply: false, lastKnown: "Update availability unknown" })));
+              setDiscovered(previous => previous.map(row => ({ ...row, state: "last_known", canApply: false, lastKnown: undefined })));
             }
             failure = new Error("Provider update discovery unavailable");
           }
@@ -71,14 +134,100 @@ export function useProviderUpdateRows() {
     let active = true;
     const stops: (() => void)[] = [];
     void refresh().catch(() => {});
-    for (const event of ["provider-cli-started", "provider-cli-completed", "provider-cli-update-available"]) {
-      void listen(event, () => { void refresh().catch(() => {}); }).then(stop => { if (active) stops.push(stop); else stop(); }).catch(() => {});
-    }
-    const reset = () => { generation.current++; pending.current = false; setRows([]); setFailed(true); };
+
+    const subscribe = <T,>(event: string, handler: (payload: T) => void) => {
+      void listen<T>(event, evt => { handler(evt?.payload as T); })
+        .then(stop => { if (active) stops.push(stop); else stop(); })
+        .catch(() => {});
+    };
+
+    subscribe<{ provider?: string } | undefined>("provider-cli-started", payload => {
+      const providerId = payload?.provider;
+      if (providerId) {
+        setRuns(previous => {
+          const existing = discoveredRef.current.find(row => row.target.provider === providerId && row.target.profile === null);
+          const prior = previous[providerId];
+          const next: Record<string, ProviderRunState> = {
+            ...previous,
+            [providerId]: {
+              id: existing?.id ?? prior?.id ?? providerRowId(providerId),
+              provider: providerId,
+              name: existing?.name ?? prior?.name ?? `${providerId} CLI`,
+              state: "active",
+              fromVersion: existing?.currentVersion ?? prior?.fromVersion ?? "Unknown",
+              targetVersion: existing?.targetVersion ?? (prior && "targetVersion" in prior ? prior.targetVersion ?? null : null),
+            },
+          };
+          runsRef.current = next;
+          return next;
+        });
+      }
+      void refresh().catch(() => {});
+    });
+
+    subscribe<ProviderCliCompletionEvent | undefined>("provider-cli-completed", payload => {
+      const providerId = payload?.provider;
+      if (providerId && (payload.operation === undefined || payload.operation === "update")) {
+        setRuns(previous => {
+          const existing = discoveredRef.current.find(row => row.target.provider === providerId && row.target.profile === null);
+          const prior = previous[providerId];
+          const id = existing?.id ?? prior?.id ?? providerRowId(providerId);
+          const name = existing?.name ?? prior?.name ?? `${payload.status?.display_name ?? providerId} CLI`;
+          const fromVersion = payload.old_version ?? prior?.fromVersion ?? existing?.currentVersion;
+          const targetVersion = existing?.targetVersion ?? (prior && "targetVersion" in prior ? prior.targetVersion ?? null : null);
+          const entry: ProviderRunState = payload.success === false
+            ? {
+                id,
+                provider: providerId,
+                name,
+                state: "failed",
+                fromVersion,
+                targetVersion,
+                failureReason: payload.summary?.trim() || "Update failed",
+              }
+            : {
+                id,
+                provider: providerId,
+                name,
+                state: "completed",
+                fromVersion,
+                newVersion: payload.new_version ?? payload.status?.detected_version ?? null,
+              };
+          const next = { ...previous, [providerId]: entry };
+          runsRef.current = next;
+          return next;
+        });
+      }
+      void refresh().catch(() => {});
+    });
+
+    subscribe<unknown>("provider-cli-update-available", () => {
+      void refresh().catch(() => {});
+    });
+
+    const reset = () => {
+      generation.current++;
+      pending.current = false;
+      discoveredRef.current = [];
+      runsRef.current = {};
+      setDiscovered([]);
+      setRuns({});
+      setFailed(true);
+    };
     const rebind = () => { void refresh().catch(() => {}); };
     window.addEventListener("codeterm-peer-switch-reset", reset);
     window.addEventListener("codeterm-peer-switch-rebind", rebind);
-    return () => { active = false; mounted.current = false; generation.current++; pending.current = false; stops.forEach(stop => stop()); window.removeEventListener("codeterm-peer-switch-reset", reset); window.removeEventListener("codeterm-peer-switch-rebind", rebind); };
+    return () => {
+      active = false;
+      mounted.current = false;
+      generation.current++;
+      pending.current = false;
+      stops.forEach(stop => stop());
+      window.removeEventListener("codeterm-peer-switch-reset", reset);
+      window.removeEventListener("codeterm-peer-switch-rebind", rebind);
+    };
   }, [refresh]);
-  return { rows, refresh, failed };
+
+  const rows = applyProviderRunStates(discovered, runs);
+  return { rows, refresh, failed, markStarted, markFailed, clearOutcomes };
 }

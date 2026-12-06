@@ -157,8 +157,9 @@ pub fn launch_with_dispatch(
         .provider_arc(provider)
         .and_then(|p| p.provider_self_update_capability())
         .is_some();
-    let explicit_update = matches!(operation, CliOperation::Update) && self_update;
-    let permit = if explicit_update {
+    let is_update = matches!(operation, CliOperation::Update);
+    let explicit_update = is_update && self_update;
+    let permit = if is_update {
         Some(update::reserve(provider)?)
     } else {
         None
@@ -255,10 +256,11 @@ pub fn launch_with_dispatch(
     };
     let service = svc.clone();
     let version_path = status.resolved_path.clone();
+    let initial_version = status.detected_version.clone();
     let monitor_tab = tab_id.clone();
     let monitor_pty = svc.resolve_pty_id(&tab_id).ok();
     let provider = provider.to_owned();
-    if explicit_update {
+    if is_update {
         update::record(
             &provider,
             codeterm_plugin::provider_cli::ProviderCliUpdateJob {
@@ -284,8 +286,11 @@ pub fn launch_with_dispatch(
                 let _ = service.close_tab_with_reason(&monitor_tab, crate::multiplexer::types::TabCloseReason::SpawnRollback);
             }
             crate::agent::model_catalog::invalidate(&provider);
-            let old_version = target.as_ref().map(|v| v.current_version.clone());
-            let status = super::provider_cli::provider_cli_status_with_refresh(
+            let old_version = target
+                .as_ref()
+                .map(|v| v.current_version.clone())
+                .or(initial_version);
+            let mut status = super::provider_cli::provider_cli_status_with_refresh(
                 &service.provider_registry,
                 &provider,
                 platform,
@@ -294,7 +299,17 @@ pub fn launch_with_dispatch(
             .ok();
             // An update may install a copy that now wins on PATH; verify the binary resolved after it, not before.
             let verified_path = status.as_ref().and_then(|s| s.resolved_path.clone()).or(version_path);
-            let new_version = if explicit_update { verified_path.as_deref().and_then(|path| codeterm_plugin::provider_version::refresh(path).version) } else { None };
+            let new_version = if is_update {
+                verified_path
+                    .as_deref()
+                    .and_then(|path| codeterm_plugin::provider_version::refresh(path).version)
+                    .or_else(|| status.as_ref().and_then(|s| s.detected_version.clone()))
+            } else {
+                None
+            };
+            if let (Some(s), Some(version)) = (status.as_mut(), new_version.as_deref()) {
+                s.detected_version = Some(version.to_owned());
+            }
             let success = if explicit_update {
                 update::verified(completion.and_then(ExecCompletion::exit_code), target.as_ref().map(|v| v.latest_version.as_str()), new_version.as_deref())
             } else { completion.and_then(ExecCompletion::exit_code) == Some(0) && status.as_ref().and_then(|s| s.installed) == Some(true) };
@@ -304,16 +319,24 @@ pub fn launch_with_dispatch(
             let summary = if explicit_update {
                 if success { format!("{} CLI updated to {}", provider, new_version.as_deref().unwrap_or_default()) }
                 else { format!("{}; installed version could not be verified as the requested target", completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())) }
+            } else if is_update && success {
+                if let Some(version) = new_version.as_deref() {
+                    format!("{provider} CLI updated to {version}")
+                } else {
+                    completion_summary(&provider, operation, completion, status.as_ref())
+                }
             } else if success {
                 completion_summary(&provider, operation, completion, status.as_ref())
             } else {
                 completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())
             };
-            if explicit_update {
+            if is_update {
                 update::record(&provider, codeterm_plugin::provider_cli::ProviderCliUpdateJob {
                     tab_id: monitor_tab.clone(), state: if success { "succeeded" } else { "failed" }.into(), summary: summary.clone(),
                 });
-                super::provider_update::publish_available(&service, &provider, if success { None } else { target });
+                if explicit_update {
+                    super::provider_update::publish_available(&service, &provider, if success { None } else { target });
+                }
             }
             let _ = service
                 .mux

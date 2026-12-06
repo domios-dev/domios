@@ -41,8 +41,9 @@ export function groupUpdates(items: readonly UpdateItem[]) {
 
 export interface UpdateIntent {
   appTarget: string | null;
-  stage: "app" | "plugins" | "interface";
+  stage: "app" | "plugins" | "providers" | "interface";
   pluginIds: string[];
+  providerIds?: string[];
   interfaceRequested: boolean;
 }
 
@@ -59,6 +60,7 @@ export function createUpdateIntent(items: readonly UpdateItem[]): UpdateIntent {
 export type UpdateStep =
   | { kind: "waitForApp" }
   | { kind: "plugin"; id: string }
+  | { kind: "provider"; id: string }
   | { kind: "interface" }
   | { kind: "complete" };
 
@@ -100,7 +102,7 @@ export function appIntentSatisfied(intent: UpdateIntent, hostVersion: string): b
 /** A restored app marker with nothing left to do once the running version reached its target. */
 export function appIntentFinished(intent: UpdateIntent, hostVersion: string): boolean {
   return intent.stage === "app" && appIntentSatisfied(intent, hostVersion)
-    && intent.pluginIds.length === 0 && !intent.interfaceRequested;
+    && intent.pluginIds.length === 0 && !(intent.providerIds?.length) && !intent.interfaceRequested;
 }
 
 function isNewerVersion(installed: string, target: string): boolean {
@@ -112,6 +114,8 @@ export function nextUpdateStep(intent: UpdateIntent, hostVersion: string, items:
   if (intent.stage === "app" && !appIntentSatisfied(intent, hostVersion)) return { kind: "waitForApp" };
   const plugin = items.find(item => item.group === "Plugins" && intent.pluginIds.includes(item.id));
   if (plugin) return { kind: "plugin", id: plugin.id };
+  const providerId = intent.providerIds?.find(id => items.some(item => item.group === "Providers" && item.id === id));
+  if (providerId) return { kind: "provider", id: providerId };
   if (intent.interfaceRequested && items.some(item => item.group === "Interface")) return { kind: "interface" };
   return { kind: "complete" };
 }
@@ -129,8 +133,9 @@ export function readUpdateIntent(value: string | null): UpdateIntent | null {
     if (typeof intent !== "object" || intent === null) return null;
     const record = intent as Record<string, unknown>;
     if ((record.appTarget !== null && typeof record.appTarget !== "string")
-      || !["app", "plugins", "interface"].includes(String(record.stage))
+      || !["app", "plugins", "providers", "interface"].includes(String(record.stage))
       || !Array.isArray(record.pluginIds) || !record.pluginIds.every(id => typeof id === "string")
+      || (record.providerIds !== undefined && (!Array.isArray(record.providerIds) || !record.providerIds.every(id => typeof id === "string")))
       || typeof record.interfaceRequested !== "boolean") return null;
     return record as unknown as UpdateIntent;
   } catch { return null; }
@@ -182,18 +187,27 @@ export function panelItems(
     });
 }
 
-export function availabilityIntent(items: readonly UpdateAvailabilityItem[]): UpdateIntent {
+export function availabilityIntent(items: readonly UpdateAvailabilityItem[], providerIds: readonly string[] = []): UpdateIntent {
   const intent = createUpdateIntent(panelItems(items));
   if (intent.appTarget) {
     intent.pluginIds = items.filter(item => item.kind === "plugin" && item.installed !== null
       && (hasUpdateBadge(item) || item.state === "incompatible")).map(item => item.id);
+  }
+  if (providerIds.length) {
+    intent.providerIds = [...providerIds];
+    if (!intent.appTarget && intent.pluginIds.length === 0) intent.stage = "providers";
   }
   return intent;
 }
 
 
 export type UpdateOutcome = "completed" | "failed";
-export type UpdateRow = UpdateItem & { state: UpdateOutcome | "active" | "queued" | "available" | "last_known"; alreadyCurrent: boolean };
+export type UpdateRow = UpdateItem & {
+  state: UpdateOutcome | "active" | "queued" | "available" | "last_known";
+  alreadyCurrent: boolean;
+  canApply?: boolean;
+  failureReason?: string;
+};
 
 export interface UpdatePanelSummary {
   tone: "red" | "accent" | "green" | "muted";
@@ -206,7 +220,7 @@ function count(n: number, noun: string): string {
 }
 
 export function summarizeUpdatePanel(rows: readonly UpdateRow[], { busy, failed, sourcesFailed = false }: { busy: boolean; failed: boolean; sourcesFailed?: boolean }): UpdatePanelSummary {
-  const available = rows.filter(row => !row.channelError && row.state === "available").length;
+  const available = rows.filter(row => !row.channelError && row.state === "available" && row.canApply !== false).length;
   const completed = rows.filter(row => row.state === "completed").length;
   if (busy) {
     const run = rows.filter(row => row.state === "active" || row.state === "queued").length + completed;

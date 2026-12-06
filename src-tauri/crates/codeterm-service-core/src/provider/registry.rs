@@ -205,8 +205,7 @@ impl ProviderRegistry {
                 super::profile_updates::check_profiles(id, &capability, profiles);
             }
         } else if status.installed == Some(true) {
-            status.update_action_supported =
-                provider.provider_self_update_capability().is_some() && status.updater.is_some();
+            status.update_action_supported = status.updater.is_some();
             let answer = provider
                 .supports_update_check()
                 .then(|| provider.check_for_update())
