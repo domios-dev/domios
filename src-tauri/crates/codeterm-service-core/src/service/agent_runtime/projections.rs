@@ -352,7 +352,9 @@ pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64
     let account = selected_account(session);
     let runtime_turn = svc
         .agent_registry
-        .with_provider(&session.provider, |provider| provider.usage_accounting())
+        .with_provider(&session.provider, |provider| {
+            provider.runtime_usage_accounting(&context)
+        })
         == Some(codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn);
     let projected = if runtime_turn {
         accumulate_runtime_turn_usage(&session.provider, &context, account.as_deref(), usage)

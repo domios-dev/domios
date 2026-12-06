@@ -12,6 +12,11 @@ interface Binding {
   imageSupport?:{model?:string;image?:boolean};
 }
 const bindings = new Map<string,Binding>();
+export function runtimeUsageAccounting(ctx:RuntimeContext):"runtime_turn"|"transcript"|"unreported" {
+  const state=bindings.get(ctx.tabId);
+  if (!ctx.threadId || state?.epoch !== ctx.epoch || state.nonce !== ctx.bindingNonce || state.sessionId !== ctx.threadId) return "unreported";
+  return state.protocol === "v2" ? "runtime_turn" : state.protocol === "v1" ? "transcript" : "unreported";
+}
 export function binding(ctx:RuntimeContext):Binding {
   const previous = bindings.get(ctx.tabId);
   if (previous?.epoch === ctx.epoch && previous.nonce === ctx.bindingNonce) return previous;

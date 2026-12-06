@@ -188,6 +188,17 @@ pub trait ChatBackendProvider: Send + Sync {
         cursor: Option<&str>,
     ) -> Result<StructuredChat, ChatBackendError>;
 
+    fn supports_completed_usage(&self) -> bool {
+        false
+    }
+
+    fn completed_usage(
+        &self,
+        _session_id: &str,
+    ) -> Result<Vec<crate::token_usage::CompletedUsage>, ChatBackendError> {
+        Ok(Vec::new())
+    }
+
     /// Tear down a session. Best-effort; called on tab close.
     fn close_session(&self, session_id: &str) -> Result<(), ChatBackendError>;
 

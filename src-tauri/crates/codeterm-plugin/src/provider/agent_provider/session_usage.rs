@@ -43,6 +43,13 @@ macro_rules! agent_provider_session_usage {
             crate::token_usage::UsageAccounting::Unreported
         }
 
+        fn runtime_usage_accounting(
+            &self,
+            _context: &crate::agent_runtime::RuntimeContext,
+        ) -> crate::token_usage::UsageAccounting {
+            self.usage_accounting()
+        }
+
         fn parse_usage_record(
             &self,
             _record: &serde_json::Value,
