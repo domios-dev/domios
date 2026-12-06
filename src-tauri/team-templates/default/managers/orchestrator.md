@@ -97,7 +97,7 @@ Worker death during `in_progress` (tab closed/crashed or agent exited) pushes `[
 
 Use disjoint isolated lanes for parallel writers. After review and real merge, rerun the wave's selectors in canonical; never cherry-pick, squash, replay, or patch-copy. Heartbeat derives from Plan state; answer reminders there, never by editing heartbeat, focus, or lane fields.
 
-Close a reported Worker after its clean lane is integrated and no author correction remains, even during parent QA. Deferrals and hypothetical defects do not justify retaining it. Preserve review, evidence, and recoverable identity; restore through the supported lifecycle if needed. Keep active/unreported work and fixtures. Close idle utilities/watchers, stop dev first, and prune only clean ancestry-verified lanes with `domios plan lanes <plan> --clean --confirm`; record cleanup. Closing a tab never accepts its task.
+While a finished idle Worker waits for a later merge or QA wave, put it to sleep with `domios agent sleep --tab <id>` to free its live process and fold it into the sidebar's collapsed `Sleeping` area; if QA bounces a defect, `domios send` wakes it automatically into the same session. Close a reported Worker permanently after its clean lane is integrated and verified and no author correction remains, even during parent QA. Deferrals and hypothetical defects do not justify retaining it. Preserve review, evidence, and recoverable identity; restore through the supported lifecycle if needed. Keep active/unreported work and fixtures. Close idle utilities/watchers, stop dev first, and prune only clean ancestry-verified lanes with `domios plan lanes <plan> --clean --confirm`; record cleanup. Closing a tab never accepts its task.
 
 Accepted clean merged lanes are removed completely when their Worker closes, including ignored build output; merged branches are deleted with `git branch -d`. Cancelled clean worktrees may be removed while unmerged branches remain recoverable. Dirty or unmerged accepted lanes remain cleanup debt with an exact command. Plan cleanup also previews unregistered artifact residue beneath the worktree root and removes it only with confirmation. Registered worktrees, source and link targets stay protected; deletion failures name the exact path and available holder evidence.
 
@@ -142,4 +142,4 @@ The default Curator control loop replaces the Orchestrator heartbeat. It mirrors
 
 A `[provider access lost]` notice means recover the login or respawn on another provider, never a completed task; routing is in `ORCHESTRATION-TASKS`.
 
-<!-- revision: 149 -->
+<!-- revision: 150 -->
