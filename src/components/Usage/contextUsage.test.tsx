@@ -27,7 +27,9 @@ describe("the shared context projection model", () => {
     expect(windowReading.limit).toBe(200_000);
     expect(windowReading.remaining).toBe(116_000);
     expect(windowReading.usedPercent).toBe(42);
-    expect(windowReading.chipText).toBe("116K left");
+    expect(windowReading.remainingPercent).toBe(58);
+    expect(windowReading.chipText).toBe("58%");
+    expect(windowReading.detailValue).toBe("116K left");
     expect(windowReading.label).toBe("Context window");
     expect(windowReading.detailNote).toBe("84K of 200K used");
     expect(windowReading.session.tokens).toBeNull();
@@ -41,7 +43,8 @@ describe("the shared context projection model", () => {
     expect(compactionReading.limitKind).toBe("compaction");
     expect(compactionReading.limit).toBe(114_688);
     expect(compactionReading.remaining).toBe(69_188);
-    expect(compactionReading.chipText).toBe("69.2K left");
+    expect(compactionReading.chipText).toBe("60%");
+    expect(compactionReading.detailValue).toBe("69.2K left");
     expect(compactionReading.label).toBe("Until compaction");
     expect(compactionReading.detailNote).toBe("45.5K of 114.7K used (131.1K window)");
 
@@ -60,7 +63,8 @@ describe("the shared context projection model", () => {
     expect(afterCompaction.kind).toBe("remaining");
     if (afterCompaction.kind !== "remaining") throw new Error("expected remaining");
     expect(afterCompaction.remaining).toBe(176_800);
-    expect(afterCompaction.chipText).toBe("176.8K left");
+    expect(afterCompaction.chipText).toBe("98%");
+    expect(afterCompaction.detailValue).toBe("176.8K left");
     expect(afterCompaction.session.tokens).toBe(171_340);
     expect(afterCompaction.session.costMicros).toBe(0);
 
@@ -69,8 +73,20 @@ describe("the shared context projection model", () => {
     expect(overflow.kind).toBe("remaining");
     if (overflow.kind !== "remaining") throw new Error("expected remaining");
     expect(overflow.remaining).toBe(0);
-    expect(overflow.chipText).toBe("0 left");
+    expect(overflow.remainingPercent).toBe(0);
+    expect(overflow.chipText).toBe("0%");
+    expect(overflow.detailValue).toBe("0 left");
     expect(overflow.state).toBe("danger");
+
+    // Low remaining triggers warn/danger from usedPercent while displaying remainingPercent
+    const lowRemaining = contextUsage({ used_tokens: 162_000, window_tokens: 200_000, compaction_threshold_tokens: 180_000 }, null)!;
+    expect(lowRemaining.kind).toBe("remaining");
+    if (lowRemaining.kind !== "remaining") throw new Error("expected remaining");
+    expect(lowRemaining.usedPercent).toBe(90);
+    expect(lowRemaining.remainingPercent).toBe(10);
+    expect(lowRemaining.chipText).toBe("10%");
+    expect(lowRemaining.detailValue).toBe("18K left");
+    expect(lowRemaining.state).toBe("danger");
 
     // Unknown window keeps occupancy honest without fabricating a remaining value, even if a stale threshold is present
     for (const raw of [
@@ -80,7 +96,8 @@ describe("the shared context projection model", () => {
       const occupancyOnly = contextUsage(raw, sessionReading)!;
       expect(occupancyOnly.kind).toBe("occupancy_only");
       expect(occupancyOnly.remaining).toBeNull();
-      expect(occupancyOnly.chipText).toBe("12.4K used");
+      expect(occupancyOnly.chipText).toBe("12.4K");
+      expect(occupancyOnly.detailValue).toBe("12.4K used");
       expect(occupancyOnly.detailNote).toBe("Limit unknown");
       expect(occupancyOnly.session.tokens).toBe(171_340);
     }
@@ -90,6 +107,7 @@ describe("the shared context projection model", () => {
     expect(unknownContext.kind).toBe("unknown");
     expect(unknownContext.remaining).toBeNull();
     expect(unknownContext.chipText).toBe("—");
+    expect(unknownContext.detailValue).toBe("—");
     expect(unknownContext.detailNote).toBe("Limit unknown");
     expect(unknownContext.session.tokens).toBe(171_340);
 
@@ -126,11 +144,13 @@ async function mount(context: unknown, snapshot: UsageSnapshot | null = null) {
 }
 
 describe("the usage bubble for a harness without quota", () => {
-  it("shows tokens left and separates context from session cost in its popover", async () => {
+  it("shows compact remaining percentage in the pill, drains the ring, and keeps exact token details in the popover", async () => {
     await mount({ ...fill, cost_usd: 0.42 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
-    expect(bubble.textContent).toBe("116K left");
+    expect(bubble.textContent).toBe("58%");
     expect(bubble.getAttribute("aria-label")).toBe("context 116K left of 200K");
+    const ring = bubble.querySelectorAll('svg[data-usage-context="true"] circle')[1]!;
+    expect(ring.getAttribute("stroke-dasharray")).toBe("58 100");
     expect(host.querySelectorAll("button")).toHaveLength(1);
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
@@ -144,7 +164,7 @@ describe("the usage bubble for a harness without quota", () => {
     expect(sessionSection.textContent).not.toContain("Session tokens");
   });
 
-  it("shows tokens left until compaction and renders cumulative session usage in a separate labelled section", async () => {
+  it("shows remaining percent until compaction in the pill and renders cumulative session usage in a separate labelled section", async () => {
     await mount(compactFill, {
       provider: "acp",
       captured_at: Date.now(),
@@ -161,11 +181,12 @@ describe("the usage bubble for a harness without quota", () => {
       }],
     } as UsageSnapshot);
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
-    expect(bubble.textContent).toBe("69.2K left");
+    expect(bubble.textContent).toBe("60%");
     expect(bubble.getAttribute("aria-label")).toBe("context 69.2K left until compaction");
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(popover.textContent).toContain("Until compaction");
+    expect(popover.textContent).toContain("69.2K left");
     expect(popover.textContent).toContain("45.5K of 114.7K used (131.1K window)");
     const sessionSection = popover.querySelector('section[aria-label="Session usage"]')!;
     expect(sessionSection).not.toBeNull();
@@ -177,10 +198,10 @@ describe("the usage bubble for a harness without quota", () => {
     expect(breakdown.textContent).not.toContain("Cache write");
   });
 
-  it("shows honest occupancy-only state when window is unknown", async () => {
+  it("shows compact occupancy without words when window is unknown", async () => {
     await mount({ used_tokens: 12_400, window_tokens: 0 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
-    expect(bubble.textContent).toBe("12.4K used");
+    expect(bubble.textContent).toBe("12.4K");
     expect(bubble.getAttribute("aria-label")).toBe("context 12.4K used, limit unknown");
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
@@ -188,7 +209,7 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("Limit unknown");
   });
 
-  it("replaces an unavailable source's dash with tokens left, once, and keeps the reason", async () => {
+  it("replaces an unavailable source's dash with compact remaining percent, once, and keeps the reason", async () => {
     bridge.listen.mockResolvedValue(() => undefined);
     bridge.invoke.mockImplementation(async () => null);
     const store = createMuxStateStore(() => ({ tabs: { acp: { id: "acp", context: fill } } } as never));
@@ -199,7 +220,7 @@ describe("the usage bubble for a harness without quota", () => {
       <UnavailableLimitsBubble reason="Opaque reason" session={{ provider: "acp", tabId: "acp", threadId: "t", context: fill, label: "Fixture" }} />
     </MuxStateStoreContext.Provider>));
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
-    expect(bubble.textContent).toBe("116K left");
+    expect(bubble.textContent).toBe("58%");
     expect(bubble.getAttribute("aria-label")).toBe("context 116K left of 200K");
     expect(host.querySelectorAll("button")).toHaveLength(1);
     await act(async () => bubble.click());
@@ -310,9 +331,9 @@ it("keeps context remaining, reported session and weekly values in one trigger a
   const [bubble] = host.querySelectorAll<HTMLButtonElement>("button");
   expect(host.querySelectorAll("button")).toHaveLength(1);
   expect(bubble.getAttribute("aria-label")).toBe("context 116K left of 200K, usage session 0% weekly 87%");
-  expect(bubble.textContent).toBe("116K left0%87%");
+  expect(bubble.textContent).toBe("58%0%87%");
   for (const [text, expectedTip] of [
-    ["116K left", "Context window · 116K left (84K / 200K used)"],
+    ["58%", "Context window · 116K left (84K / 200K used)"],
     ["0%", "Session usage · 0% used"],
     ["87%", "Weekly usage · 87% used"],
   ]) {

@@ -25,6 +25,7 @@ export interface SessionUsageSummary {
 interface ContextUsageBase {
   state: UsageState;
   chipText: string;
+  detailValue: string;
   label: string;
   detailNote: string;
   tooltip: string;
@@ -146,18 +147,19 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
     if (limit != null && limit > 0) {
       const limitKind: "compaction" | "window" = compactionThreshold != null ? "compaction" : "window";
       const remaining = Math.max(0, limit - used);
-      const usedPercent = Math.min(100, (used / limit) * 100);
-      const remainingPercent = Math.max(0, Math.min(100, (remaining / limit) * 100));
-      const chipText = `${formatCompactTokens(remaining)} left`;
+      const usedPercent = Math.min(100, (used * 100) / limit);
+      const remainingPercent = Math.max(0, Math.min(100, (remaining * 100) / limit));
+      const remainingText = `${formatCompactTokens(remaining)} left`;
+      const chipText = `${Math.round(remainingPercent)}%`;
       const label = limitKind === "compaction" ? "Until compaction" : "Context window";
       const effectiveWindow = window!;
       const detailNote = limitKind === "compaction" && effectiveWindow > limit
         ? `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used (${formatCompactTokens(effectiveWindow)} window)`
         : `${formatCompactTokens(used)} of ${formatCompactTokens(limit)} used`;
-      const tooltip = `${label} · ${chipText} (${formatCompactTokens(used)} / ${formatCompactTokens(limit)} used)`;
+      const tooltip = `${label} · ${remainingText} (${formatCompactTokens(used)} / ${formatCompactTokens(limit)} used)`;
       const ariaLabel = limitKind === "compaction"
-        ? `context ${chipText} until compaction`
-        : `context ${chipText} of ${formatCompactTokens(limit)}`;
+        ? `context ${remainingText} until compaction`
+        : `context ${remainingText} of ${formatCompactTokens(limit)}`;
       return {
         kind: "remaining",
         used,
@@ -170,6 +172,7 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
         remainingPercent,
         state: classify(usedPercent),
         chipText,
+        detailValue: remainingText,
         label,
         detailNote,
         tooltip,
@@ -190,7 +193,8 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       usedPercent: null,
       remainingPercent: null,
       state: "neutral",
-      chipText: `${usedText} used`,
+      chipText: usedText,
+      detailValue: `${usedText} used`,
       label: "Context",
       detailNote: "Limit unknown",
       tooltip: `Context · ${usedText} used (limit unknown)`,
@@ -212,6 +216,7 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
       remainingPercent: null,
       state: "neutral",
       chipText: "—",
+      detailValue: "—",
       label: "Context",
       detailNote: "Limit unknown",
       tooltip: "Context · limit unknown",
@@ -240,7 +245,7 @@ export function contextMetricForGlyph(usage: ContextUsage): {
 } {
   return {
     key: "context",
-    pct: usage.usedPercent,
+    pct: usage.remainingPercent,
     text: usage.chipText,
     label: usage.label,
     tooltip: usage.tooltip,

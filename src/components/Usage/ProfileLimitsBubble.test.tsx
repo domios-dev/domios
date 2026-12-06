@@ -36,7 +36,7 @@ async function main() {
 
   const session = { provider: "fixture-acp", tabId: "fixture-tab", threadId: null, context: { used_tokens: 50, window_tokens: 200 }, label: "Fixture" };
   await act(async () => root.render(<UnavailableLimitsBubble key="context" reason="Opaque reason" session={session} />));
-  assert.equal(button()?.textContent, "150 left");
+  assert.equal(button()?.textContent, "75%");
   assert.equal(button()?.getAttribute("aria-label"), "context 150 left of 200", "the session's own reported context replaces the dash");
   await act(async () => { button()?.click(); });
   assert.ok(document.body.textContent?.includes("Opaque reason"), "and the popover keeps the reason");
