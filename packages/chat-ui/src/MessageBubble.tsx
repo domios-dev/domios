@@ -855,7 +855,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   if (message.type === "thinking") {
     return (
       <div className="mb-1.5 w-full min-w-0">
-        <ThoughtLine text={message.content} expanded={expanded} onToggle={setExpandedPersistent} />
+        <ThoughtLine text={message.content} streaming={streaming} expanded={expanded} onToggle={setExpandedPersistent} />
       </div>
     );
   }
