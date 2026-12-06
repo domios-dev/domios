@@ -526,7 +526,10 @@ async fn runtime_shared_provider_fixture_replay() {
             let outcome = AssertUnwindSafe(async {
                 if predates_host_queuing(&path) {
                     replay_active_input_boundary(&provider, &fixture, &mut stage).await;
-                    eprintln!("RUNTIME_REPLAY_PASS {} active input refused", path.display());
+                    eprintln!(
+                        "RUNTIME_REPLAY_PASS {} active input refused",
+                        path.display()
+                    );
                     return;
                 }
                 let (results, events) = replay(&provider, &fixture, &path, &mut stage).await;
