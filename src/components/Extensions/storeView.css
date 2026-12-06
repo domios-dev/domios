@@ -1024,3 +1024,48 @@
   font-size: 12.5px;
   line-height: 1.4;
 }
+
+/* ===== Store, calmer =====
+   Cards are quiet surfaces without outlines; the actions are text-weight chips, the kebab appears with the card's
+   hover, and the card's own hover is a soft lift of the fill. */
+.store-card,
+:root:not([data-ct-theme="light"]):not([data-theme="light"]) .store-card {
+  gap: 10px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--ct-fg) 3%, var(--ct-bg));
+  box-shadow: none;
+}
+.store-card:hover,
+:root:not([data-ct-theme="light"]):not([data-theme="light"]) .store-card:hover {
+  background: color-mix(in srgb, var(--ct-fg) 5.5%, var(--ct-bg));
+  box-shadow: none;
+}
+.store-card.is-selected,
+:root:not([data-ct-theme="light"]):not([data-theme="light"]) .store-card.is-selected {
+  background: color-mix(in srgb, var(--ct-accent) 9%, var(--ct-bg));
+  box-shadow: none;
+}
+.store-card-desc { color: var(--ct-muted-fg); }
+
+.store-btn-sec {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 7%, transparent);
+}
+.store-btn-sec:hover:not(:disabled) { background: color-mix(in srgb, var(--ct-fg) 12%, transparent); }
+
+.store-card-menu-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+.store-card:hover .store-card-menu-btn,
+.store-card:focus-within .store-card-menu-btn,
+.store-card-menu-btn[aria-expanded="true"] { opacity: 1; }
+.store-card-menu-btn:hover:not(:disabled) { border: 0; }
+@media (hover: none) { .store-card-menu-btn { opacity: 1; } }

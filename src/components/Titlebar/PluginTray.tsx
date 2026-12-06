@@ -207,7 +207,8 @@ function renderTrayText(
 
 function ToneDot({ tone }: { tone?: PluginTrayTone }) {
   const normalized = normalizeTone(tone);
-  if (normalized === "idle") return null;
+  // Healthy and idle are the normal state and need no mark; only something that wants attention shows a dot.
+  if (!isAlertTone(normalized)) return null;
   return (
     <span
       aria-hidden="true"
@@ -705,27 +706,18 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
             </div>
 
             {openMetrics.length > 0 && (
-              <div className="grid grid-cols-2 gap-1.5 px-2.5 py-2">
+              <dl className="ct-plugin-tray__facts">
                 {openMetrics.map((metric, index) => {
-                  const spanFull = openMetrics.length > 1 && openMetrics.length % 2 === 1 && index === openMetrics.length - 1;
                   return (
-                    <div
-                      key={`${metric.label}-${index}`}
-                      className={`rounded-md border border-[color-mix(in_srgb,var(--ct-fg)_8%,transparent)] bg-[color-mix(in_srgb,var(--ct-fg)_3.5%,transparent)] px-2.5 py-1.5${spanFull ? " col-span-2" : ""}`}
-                    >
-                      <div className="truncate text-[10px] font-medium uppercase tracking-wide text-[var(--ct-muted)]">
-                        {metric.label}
-                      </div>
-                      <div
-                        title={metric.value}
-                        className="mt-0.5 line-clamp-2 break-words text-[12px] font-medium tabular-nums leading-4 text-[var(--ct-fg)]"
-                      >
+                    <div key={`${metric.label}-${index}`} className="ct-plugin-tray__fact">
+                      <dt>{metric.label}</dt>
+                      <dd title={metric.value}>
                         {renderTrayText(metric.value, mux, muxActions, closePanel)}
-                      </div>
+                      </dd>
                     </div>
                   );
                 })}
-              </div>
+              </dl>
             )}
 
             {openItems.length > 0 && (
