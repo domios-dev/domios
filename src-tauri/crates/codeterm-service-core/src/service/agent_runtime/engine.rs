@@ -1020,22 +1020,7 @@ pub async fn ensure_locked(
     let nonce = session.context.lock().binding_nonce.clone();
     codeterm_plugin::js_runtime::spawn_blocking(move || {
         owner.finalize_runtime_worker_session(&target, &thread, &nonce)?;
-        let main = {
-            let mux = owner.mux.read();
-            mux.get_tab(&target).is_some_and(|tab| {
-                crate::service::general_agent::session_contract::owns_main(&mux, tab)
-            })
-        };
-        if main {
-            let provider = owner
-                .mux
-                .read()
-                .get_tab(&target)
-                .and_then(|tab| tab.agent_type.clone());
-            if let Some(provider) = provider {
-                crate::service::general_agent::persist_switched_session(&provider, &thread);
-            }
-        }
+        crate::service::general_agent::persist_switched_tab_session(&owner.mux, &target, &thread);
         Ok::<(), String>(())
     })
     .await

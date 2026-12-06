@@ -33,8 +33,25 @@ mod workspace;
 use std::path::PathBuf;
 
 pub use lifecycle::restart_general_agent_fresh_after_exit;
-pub fn persist_switched_session(provider: &str, session: &str) {
-    state::persist_session_id(provider, session);
+pub fn persist_switched_session(provider: &str, launch_profile: Option<&str>, session: &str) {
+    state::persist_session_id_for_profile(provider, launch_profile, session);
+}
+
+pub fn persist_switched_tab_session(mux: &crate::MuxState, tab_id: &str, session: &str) {
+    let target = {
+        let mux = mux.read();
+        mux.get_tab(tab_id)
+            .filter(|tab| session_contract::owns_main(&mux, tab))
+            .and_then(|tab| {
+                Some((
+                    tab.agent_type.clone()?,
+                    crate::service::agent_runtime::launch_profile::of_tab(tab),
+                ))
+            })
+    };
+    if let Some((provider, launch_profile)) = target {
+        persist_switched_session(&provider, launch_profile.as_deref(), session);
+    }
 }
 
 pub use first_run::{

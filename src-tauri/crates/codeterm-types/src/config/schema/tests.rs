@@ -626,6 +626,22 @@ fn general_agent_capability_hints_defaults_on_and_round_trips_off() {
 }
 
 #[test]
+fn general_agent_launch_profile_defaults_none_and_round_trips() {
+    assert_eq!(super::GeneralAgentConfig::default().launch_profile, None);
+    let missing: super::GeneralAgentConfig = toml::from_str("").unwrap();
+    assert_eq!(missing.launch_profile, None);
+    let configured = super::GeneralAgentConfig {
+        launch_profile: Some("profile-token".into()),
+        ..Default::default()
+    };
+    let serialized = toml::to_string(&configured).unwrap();
+    let restored: super::GeneralAgentConfig = toml::from_str(&serialized).unwrap();
+    assert_eq!(restored.launch_profile.as_deref(), Some("profile-token"));
+    let cleared = toml::to_string(&super::GeneralAgentConfig::default()).unwrap();
+    assert!(!cleared.contains("launch_profile"));
+}
+
+#[test]
 fn cleanup_digest_conditions_and_overrides_roundtrip() {
     for condition in [
         "in_review_gt",

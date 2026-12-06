@@ -3,10 +3,23 @@ use crate::service::general_agent::session_contract::{LaunchOwnership, TabLaunch
 use crate::service::spawn::{AgentSpawnSpec, ChatBackendLaunchMetadata};
 use crate::service::MuxEmitCause;
 
+fn is_same_runtime_target(
+    tab_provider: Option<&str>,
+    tab_profile: Option<&str>,
+    target_provider: &str,
+    configured_profile: Option<&str>,
+) -> bool {
+    let same_provider = tab_provider == Some(target_provider);
+    let same_profile = tab_profile == configured_profile
+        || (configured_profile.is_none() && tab_profile.is_some());
+    same_provider && same_profile
+}
+
 pub(super) fn start_main(
     svc: &crate::ServiceState,
     mux: &crate::MuxState,
     config: &crate::config::ConfigState,
+    general_config: &crate::config::schema::GeneralAgentConfig,
     provider: &str,
     permission_bypass: bool,
     resume_enabled: bool,
@@ -28,15 +41,31 @@ pub(super) fn start_main(
             return;
         }
     };
-    let same_provider = tab.agent_type.as_deref() == Some(provider);
-    if same_provider && tab.auto_approve != permission_bypass {
+    let configured_profile = general_config
+        .launch_profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty());
+    let tab_profile = crate::service::agent_runtime::launch_profile::of_tab(&tab);
+    let same_target = is_same_runtime_target(
+        tab.agent_type.as_deref(),
+        tab_profile.as_deref(),
+        provider,
+        configured_profile,
+    );
+    let effective_profile = if same_target {
+        configured_profile.or(tab_profile.as_deref())
+    } else {
+        configured_profile
+    };
+    if same_target && tab.auto_approve != permission_bypass {
         if let Err(reason) = crate::service::agent_runtime::engine::stop_blocking(svc, &tab.id) {
             fail_general_agent_start(svc, mux, &tab.id, &reason);
             return;
         }
     }
     let force_fresh = state::take_fresh_session_requirement();
-    if same_provider && !force_fresh && tab.auto_approve == permission_bypass {
+    if same_target && !force_fresh && tab.auto_approve == permission_bypass {
         let loaded =
             crate::service::agent_runtime::engine::for_tab(&tab.id).is_some_and(|session| {
                 crate::service::agent_runtime::engine::validate_binding(svc, &session).is_ok()
@@ -50,7 +79,19 @@ pub(super) fn start_main(
             return;
         }
     }
-    if !same_provider {
+    if !same_target {
+        if let (Some(prev_provider), Some(prev_session)) = (
+            tab.agent_type.as_deref(),
+            tab.agent_session_id.as_deref(),
+        ) {
+            if !prev_session.is_empty() {
+                state::persist_session_id_for_profile(
+                    prev_provider,
+                    tab_profile.as_deref(),
+                    prev_session,
+                );
+            }
+        }
         if let Err(reason) = crate::service::agent_runtime::engine::stop_blocking(svc, &tab.id) {
             fail_general_agent_start(svc, mux, &tab.id, &reason);
             return;
@@ -66,15 +107,16 @@ pub(super) fn start_main(
     let plan = general_agent_session_plan(
         resume_enabled,
         force_fresh,
-        tab.agent_session_id.filter(|_| same_provider),
+        tab.agent_session_id.filter(|_| same_target),
     );
     let session_id = match plan {
         GeneralAgentSessionPlan::Restore(id) => Some(id),
         GeneralAgentSessionPlan::Discover => {
             let exclude = mux.read().other_session_ids(&tab.id);
-            state::load_session_record(
+            state::load_session_record_for_profile(
                 &svc.agent_registry,
                 provider,
+                effective_profile,
                 &general_dir().to_string_lossy(),
                 &exclude,
             )
@@ -87,11 +129,11 @@ pub(super) fn start_main(
                 return;
             }
             svc.rotate_session_binding_nonce(&tab.id);
-            state::clear_session_id_for_provider(provider);
+            state::clear_session_id_for_profile(provider, effective_profile);
             None
         }
     };
-    if tab.restored_from_snapshot && session_id.is_none() && !force_fresh && resume_enabled {
+    if same_target && tab.restored_from_snapshot && session_id.is_none() && !force_fresh && resume_enabled {
         fail_general_agent_start(
             svc,
             mux,
@@ -112,9 +154,7 @@ pub(super) fn start_main(
             permission_bypass,
             ownership: LaunchOwnership::Main,
             allow_bootstrap,
-            selection: super::super::session_contract::default_selection(
-                &svc.configuration().general_agent,
-            ),
+            selection: super::super::session_contract::default_selection(general_config),
         },
     );
 }
@@ -176,6 +216,11 @@ fn launch(
             selection,
         );
     }
+    super::super::validate_general_agent_provider(
+        &svc.agent_registry,
+        provider,
+        selection.launch_profile.as_deref(),
+    )?;
     let resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
         &svc.configuration(),
         &svc.agent_registry,
@@ -216,6 +261,22 @@ fn launch(
         tab.cwd = Some(cwd.clone());
         tab.provisioned_cwd = Some(cwd.clone());
         tab.auto_approve = permission_bypass;
+        if let Some(profile) = selection
+            .launch_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|profile| !profile.is_empty())
+        {
+            tab.agent_runtime_config
+                .get_or_insert_with(|| serde_json::json!({}))["launchProfile"] =
+                serde_json::json!(profile);
+        } else if let Some(runtime_cfg) = tab
+            .agent_runtime_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            runtime_cfg.remove("launchProfile");
+        }
         crate::service::spawn::persist_model_launch_identity(tab, None, &resolution);
         if ownership == LaunchOwnership::FreshSession {
             (
@@ -235,6 +296,7 @@ fn launch(
         role_profile: Some(super::super::GENERAL_AGENT_KIND.into()),
         cwd: Some(cwd.clone()),
         provisioned_cwd: Some(cwd.clone()),
+        launch_profile: selection.launch_profile.clone(),
         model: resolution.requested_model.clone(),
         reasoning_effort: selection.reasoning_effort.clone(),
         system_prompt: Some(prompt.clone()),
@@ -271,6 +333,7 @@ fn launch(
         prompt,
         resolution.model,
         selection.reasoning_effort,
+        selection.launch_profile.clone(),
         permission_bypass,
     );
     prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?;
@@ -291,7 +354,7 @@ fn launch(
         .get_tab(&tab_id)
         .and_then(|tab| tab.agent_session_id.clone())
         .ok_or("General runtime did not bind its thread")?;
-    ownership.persist_session_id(provider, &bound_session);
+    ownership.persist_session_id(provider, selection.launch_profile.as_deref(), &bound_session);
     svc.emit_state_changed(MuxEmitCause::GeneralAgent);
     Ok(())
 }
@@ -317,14 +380,23 @@ fn runtime_config(
     prompt: String,
     model: Option<String>,
     effort: Option<String>,
+    launch_profile: Option<String>,
     permission_bypass: bool,
 ) -> serde_json::Value {
-    serde_json::json!({
+    let mut config = serde_json::json!({
         "systemPrompt": prompt,
         "model": model,
         "effort": effort,
         "mode": if permission_bypass { "full-access" } else { "auto-accept-edits" },
-    })
+    });
+    if let Some(profile) = launch_profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty())
+    {
+        config["launchProfile"] = serde_json::json!(profile);
+    }
+    config
 }
 
 #[cfg(test)]
