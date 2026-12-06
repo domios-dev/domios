@@ -734,7 +734,9 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
                             title={item.detail}
                             className="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 text-[var(--ct-muted-fg)]"
                           >
-                            {renderTrayText(item.detail, mux, muxActions, closePanel)}
+                            {/^Recommended/.test(item.detail)
+                              ? <><span className="text-[var(--ct-accent)]">Recommended</span>{renderTrayText(item.detail.slice("Recommended".length), mux, muxActions, closePanel)}</>
+                              : renderTrayText(item.detail, mux, muxActions, closePanel)}
                           </div>
                         )}
                       </div>
