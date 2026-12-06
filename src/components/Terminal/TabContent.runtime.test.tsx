@@ -142,10 +142,13 @@ it("places recovery after the cached transcript with the diagnostic behind Detai
     const notice = host.querySelector('[data-agent-id="chat-recovery"] [data-testid="runtime-chat-notice"]')!;
     expect(notice.getAttribute("aria-label")).toBe("The agent runtime stopped responding");
     expect(log.textContent).not.toContain(reason);
-    const details = [...notice.querySelectorAll("button")].find(button => button.textContent?.trim() === "Details")!;
-    expect(details.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => details.click());
-    expect(notice.textContent).toContain(reason);
+    const detailsIcon = notice.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    expect(detailsIcon).toBeTruthy();
+    expect(notice.querySelector("pre")).toBeNull();
+    expect(notice.textContent).not.toContain(reason);
+    await act(async () => detailsIcon!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(reason);
+    await act(async () => detailsIcon!.blur());
     const message = log.querySelector('[data-testid="chat-message"]')!;
     expect(message.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelector('[data-testid="session-status-row"] [role="status"]')).toBeNull();
@@ -247,8 +250,12 @@ it.each(["agent_launching", "spawn_failed"] as const)("keeps saved chat visible 
     const start=host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Start new session"]');
     expect(start).not.toBeNull();
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
-    await act(async()=>[...host.querySelectorAll("button")].find(item=>item.textContent?.trim()==="Details")!.click());
-    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')?.textContent).toBe("opaque provider detail");
+    const iconTrigger = host.querySelector<HTMLElement>('[data-agent-id="chat-recovery"] [data-testid="recovery-status-icon"]')?.parentElement;
+    expect(iconTrigger).toBeTruthy();
+    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
+    await act(async () => iconTrigger!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("opaque provider detail");
+    await act(async () => iconTrigger!.blur());
     await act(async()=>start!.click());
     expect(requests.filter(request=>request.command==="restart_agent_tab")).toEqual([
       {command:"restart_agent_tab",args:{tabId:tab.id,fresh:true}},
@@ -298,6 +305,9 @@ it("a conversation the harness lost is one notice whose one action starts a new 
     const start=host.querySelectorAll<HTMLButtonElement>('button[aria-label="Start new session"]');
     expect(start).toHaveLength(1);
     expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
+    expect(host.querySelector('button[aria-label="Previous problem"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Next problem"]')).toBeNull();
+    expect(host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain("Session unavailable");
     await act(async()=>start[0].click());
     expect(requests.filter(request=>request.command==="restart_agent_tab")).toEqual([
       {command:"restart_agent_tab",args:{tabId:tab.id,fresh:true}},
@@ -916,4 +926,79 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
     __setInvokeForTest(null); __setListenForTest(null);
   }
   expect(subscriptions.size).toBe(0);
+});
+
+it("keeps silent recovering quiet on the composer and surfaces store_mismatch with non-destructive Retry and tooltip details", async () => {
+  const viewportHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(1000);
+  const baseTab: Tab = {
+    id: "typed-restore-tab", title: "Fixture", tab_type: "Terminal", cwd: null, pty_id: null,
+    agent_type: "fixture", agent_session_id: "kept-session", session_binding_nonce: "kept-binding",
+    backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "kept-session" },
+    boot_stage: "agent_ready",
+    agent_runtime_state: {
+      state: "degraded", epoch: 1,
+      restoreState: { kind: "recovering", attempt: 1, limit: 3, trigger: "runtime_ready" },
+    },
+  };
+  let tab = baseTab;
+  let state: ExtendedState = { workspaces: [], tabs: { [tab.id]: tab }, teams: [], active_workspace_id: null,
+    focused_tab_id: tab.id, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [] };
+  const requests: Array<{ command: string; args?: Record<string, unknown> }> = [];
+  __setListenForTest(async () => () => {});
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    requests.push({ command, args });
+    const value = command === "chat_start"
+      ? { messages: [{ id: "saved-1", type: "assistant", content: "opaque retained history", seq: 1 }], pending: false, text: "", offset: 1, offset_kind: "items", source_session_id: "kept-session", session_binding_nonce: "kept-binding" }
+      : command === "delayed_send_list" || command === "list_agent_providers" ? []
+        : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
+    return value as T;
+  });
+  const store = createMuxStateStore(() => state);
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const actions = new Proxy({}, { get: () => () => {} }) as MultiplexerActionsContextType;
+  const render = () => act(async () => root.render(
+    <MuxStateStoreContext.Provider value={store}><MultiplexerActionsContext.Provider value={actions}>
+      <TabContent tab={tab} isFocused isVisible onFocusTab={() => {}} onPtySpawned={() => {}}
+        theme={{ name: "fixture", background: "#000", foreground: "#fff" } as ThemeConfig} />
+    </MultiplexerActionsContext.Provider></MuxStateStoreContext.Provider>,
+  ));
+  try {
+    await render();
+    expect(host.querySelector('[role="log"]')?.textContent).toContain("opaque retained history");
+    expect(host.querySelector('[data-agent-id="chat-recovery"] section')).toBeNull();
+    expect(host.querySelector('[data-testid="agent-recovering-indicator"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain("Session unavailable");
+
+    tab = {
+      ...baseTab,
+      agent_runtime_state: {
+        state: "degraded", epoch: 2,
+        restoreState: {
+          kind: "store_mismatch",
+          mismatches: [{ variable: "XDG_DATA_HOME", role: "data", expected: "/store-a", actual: "/store-b", reason: "root changed" }],
+          variable: "XDG_DATA_HOME", expected: "/store-a", actual: "/store-b", reason: "root changed",
+        },
+      },
+    };
+    state = { ...state, tabs: { [tab.id]: tab } };
+    await act(async () => store.notify());
+    await render();
+    expect(host.querySelector('[role="log"]')?.textContent).toContain("opaque retained history");
+    expect(host.querySelector('[data-agent-id="chat-recovery"] section')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Previous problem"]')).toBeNull();
+    expect(host.querySelector('[data-agent-id="chat-recovery"] pre')).toBeNull();
+    expect(host.querySelector('[data-agent-id="chat-recovery"]')?.textContent).not.toContain("/store-a");
+    expect(host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain("Store mismatch");
+    const retry = host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Retry session restore"]');
+    const start = host.querySelector<HTMLButtonElement>('[data-agent-id="chat-recovery"] button[aria-label="Start new session"]');
+    expect(retry).not.toBeNull();
+    expect(start).not.toBeNull();
+    await act(async () => retry!.click());
+    expect(requests.filter(request => request.command === "restart_agent_tab")).toEqual([{ command: "restart_agent_tab", args: { tabId: tab.id } }]);
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+    __setInvokeForTest(null); __setListenForTest(null);
+    viewportHeight.mockRestore();
+  }
 });

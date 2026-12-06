@@ -1,9 +1,10 @@
 import { runtimeActivityLabel } from "../../lib/agentRuntimeTiming";
 import { activityCommand, statusActivityLabel, type ActivityTool } from "../../../packages/plugin-sdk/src/activityLabel";
-import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { ReactNode } from "react";
-import { Square, Terminal, X } from "lucide-react";
+import { RotateCw, Square, Terminal, X } from "lucide-react";
 import { ActivityDots } from "../shared/ActivityDots";
+import { FloatingTooltip } from "../shared/FloatingTooltip";
 import { TabLoadingIndicator } from "../shared/TabLoadingIndicator";
 import { tabStartingLabel } from "../Sidebar/tabAttention";
 import { useStableStatusLabel } from "./useStableStatusLabel";
@@ -89,28 +90,43 @@ export function AgentStateIndicator({
   const detail = runningTool ? activityCommand(runningTool) : rawCommandStatusLine;
   const identity = identityLabel ?? agentIdentity(providerName, model, reasoningEffort);
   const text = [identity, status].filter(Boolean).join(" · ");
+  const restore = effectiveRestoreState(runtimeState);
+  const silentRecovering = restore?.kind === "recovering";
   const animated = activity.active && !background;
   const dotsOnly = identityElsewhere && activity.kind === "working" && !compacting;
+  // The composer status indicator already shows failure state; avoid duplicating "Session unavailable" beside it.
+  const suppressComposerFailureText = identityElsewhere && activity.kind === "failed";
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
   // With nothing to say there is no label to keep in place, so the slot goes too.
   // A failed tab is not resting: nothing will run until the owner acts, so it keeps no activity slot either.
   // In the composer's dim strip, still dots beside "Last turn" read as busy, so a resting strip shows the label alone.
   const restingWithoutLabel = (!animated && activity.kind !== "starting" && (!status || identityElsewhere)) || activity.kind === "failed";
-  const dots = channelLoadingLabel
-    ? <BusyState inline hideLabel label={channelLoadingLabel} phase="work" />
-    : !showActivity || compacting || (!dotsOnly && restingWithoutLabel) ? null : (
-      <span data-testid="agent-activity-slot" className="inline-flex w-6 shrink-0 items-center justify-center">
-        {activity.kind === "starting"
-          ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : "Agent starting"} compact />
-          : <ActivityDots
-            data-testid="agent-activity-dots"
-            size="small"
-            tone={animated && isWorking ? (phase === "thinking" ? "thinking" : "accent") : "muted"}
-            rhythm={phase}
-            active={animated}
-          />}
-      </span>
-    );
+  const recoveringTip = silentRecovering
+    ? `Recovering session (${restore.attempt} of ${restore.limit})`
+    : undefined;
+  const dots = silentRecovering
+    ? (
+      <FloatingTooltip content={recoveringTip} placement="top-end" touchMode>
+        <span data-testid="agent-recovering-indicator" role="status" aria-label="Recovering session" className="inline-flex w-6 shrink-0 items-center justify-center text-[var(--ct-muted-fg)]">
+          <RotateCw size={13} strokeWidth={2} className="motion-safe:animate-spin" aria-hidden="true" />
+        </span>
+      </FloatingTooltip>
+    )
+    : channelLoadingLabel
+      ? <BusyState inline hideLabel label={channelLoadingLabel} phase="work" />
+      : !showActivity || compacting || (!dotsOnly && restingWithoutLabel) ? null : (
+        <span data-testid="agent-activity-slot" className="inline-flex w-6 shrink-0 items-center justify-center">
+          {activity.kind === "starting"
+            ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : "Agent starting"} compact />
+            : <ActivityDots
+              data-testid="agent-activity-dots"
+              size="small"
+              tone={animated && isWorking ? (phase === "thinking" ? "thinking" : "accent") : "muted"}
+              rhythm={phase}
+              active={animated}
+            />}
+        </span>
+      );
 
   return (
     <div
@@ -122,8 +138,8 @@ export function AgentStateIndicator({
       data-agent-phase={phase}
       role="status"
       aria-live="polite"
-      aria-label={dotsOnly ? "Agent working" : text ? `Agent ${text}` : "Agent idle"}
-      title={dotsOnly ? [detail, status].filter(Boolean).join(" · ") || undefined : undefined}
+      aria-label={silentRecovering ? "Recovering session" : dotsOnly ? "Agent working" : text ? `Agent ${text}` : "Agent idle"}
+      title={silentRecovering ? recoveringTip : dotsOnly ? [detail, status].filter(Boolean).join(" · ") || undefined : undefined}
     >
       {identityElsewhere || (renderIdentity && identity) ? (
         <>
@@ -141,7 +157,7 @@ export function AgentStateIndicator({
             style={{ fontFamily: "var(--ct-font-mono)" }}
             title={detail || status || undefined}
           >
-            {!dotsOnly && status ? compactStatusMessage(status, identityElsewhere ? COMPOSER_STATUS_MAX_CHARS : STATUS_MESSAGE_MAX_CHARS) : ""}
+            {!silentRecovering && !dotsOnly && !suppressComposerFailureText && status ? compactStatusMessage(status, identityElsewhere ? COMPOSER_STATUS_MAX_CHARS : STATUS_MESSAGE_MAX_CHARS) : ""}
           </span>
         </>
       ) : (

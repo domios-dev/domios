@@ -85,12 +85,19 @@ it("reports an unbound refused-start snapshot once across time and parent render
   expect(vi.getTimerCount()).toBe(0);
 });
 
-const openDetails = () => act(async () => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Details")!.click());
+const readTooltipDetails = async (rootEl: ParentNode = host) => {
+  const trigger = rootEl.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+  expect(trigger).toBeTruthy();
+  await act(async () => trigger!.focus());
+  const text = document.querySelector('[role="tooltip"]')?.textContent ?? "";
+  await act(async () => trigger!.blur());
+  return text;
+};
 
 it("shows a failed snapshot and Retry commits a fresh authoritative transcript", async () => {
   await act(async () => root.render(<Harness />));
-  await openDetails();
-  expect(host.querySelector(`[aria-label="Chat didn't connect"]`)?.textContent).toContain("request_busy");
+  const banner = host.querySelector(`[aria-label="Chat didn't connect"]`)!;
+  expect(await readTooltipDetails(banner)).toContain("request_busy");
   expect(host.querySelector('[data-testid="chat-setup-state"]')).toBeNull();
   expect(starts).toBe(1);
   failSnapshot = false;
@@ -100,15 +107,14 @@ it("shows a failed snapshot and Retry commits a fresh authoritative transcript",
   expect(starts).toBe(2);
 });
 
-it("keeps transport diagnostics collapsed behind a human connection summary", async () => {
+it("keeps transport diagnostics in the status tooltip behind a human connection summary", async () => {
   __setInvokeForTest((async () => { throw new Error('/api/tabs/opaque/chat-raw/start → HTTP 400: Provider refused: ProviderRefused: opaque-session'); }) as never);
   await act(async () => root.render(<Harness />));
   const banner=host.querySelector(`[role="alert"][aria-label="Chat didn't connect"]`)!;
   expect(banner).not.toBeNull();
   expect(banner.querySelector("pre")).toBeNull();
   expect(banner.textContent).toContain("The connection to the agent could not be completed.");
-  await act(async () => [...banner.querySelectorAll("button")].find(item => item.textContent?.trim() === "Details")!.click());
-  expect(banner.querySelector("pre")?.textContent).toContain("HTTP 400");
+  expect(await readTooltipDetails(banner)).toContain("HTTP 400");
 });
 
 it("retries a failed snapshot on tab lifecycle activation", async () => {
@@ -124,8 +130,7 @@ it("Retry reinstalls a rejected event listener before requesting the snapshot", 
   failListener = true;
   failSnapshot = false;
   await act(async () => root.render(<Harness />));
-  await openDetails();
-  expect(host.textContent).toContain("listener refused");
+  expect(await readTooltipDetails()).toContain("listener refused");
   expect(starts).toBe(0);
   failListener = false;
   await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="chat-retry"]')!.click());
