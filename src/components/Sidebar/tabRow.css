@@ -321,8 +321,12 @@
 /* One selection for every row, the same as the General agent's: the theme's selected fill with a soft accent
    tint, built only from theme tokens. */
 .sidebar-tab > .active-tab-pill {
-  background: color-mix(in srgb, var(--ct-accent) 11%, var(--ct-sidebar-selected, transparent));
+  background: color-mix(in srgb, var(--ct-accent) 7%, var(--ct-sidebar-selected, transparent));
   box-shadow: none;
+}
+/* Hover stays a whisper so it never competes with the selection. */
+.sidebar-tab:is([data-tab-id], .sidebar-neighbor-concierge):not(:has(> .active-tab-pill)):hover {
+  background: color-mix(in srgb, var(--ct-fg) 2.5%, transparent);
 }
 
 /* On a selected row the description keeps readable contrast against the tinted pill. */

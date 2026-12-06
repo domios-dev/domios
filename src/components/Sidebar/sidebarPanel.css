@@ -856,10 +856,10 @@
    way a selected agent's group washes with its chips. */
 .sidebar-team-unit.sidebar-general-unit:has(.sidebar-tab > .active-tab-pill),
 .sidebar-team-unit.sidebar-general-unit:has(.sidebar-tab--attachment.is-active, .workspace-app-attachment-row.is-active) {
-  background: color-mix(in srgb, var(--ct-accent) 5%, var(--team-surface, var(--ct-bg)));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 14%, transparent);
+  background: color-mix(in srgb, var(--ct-accent) 2.5%, var(--team-surface, var(--ct-bg)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 8%, transparent);
   /* The hover layer must keep the group wash, not paint over it. */
-  --team-hover: color-mix(in srgb, var(--ct-accent) 7%, var(--team-surface, var(--ct-bg)));
+  --team-hover: color-mix(in srgb, var(--ct-accent) 3.5%, var(--team-surface, var(--ct-bg)));
 }
 /* A General tile whose list is open reads as selected, like a pressed filter. */
 .sidebar-general-tile[aria-expanded="true"] {
