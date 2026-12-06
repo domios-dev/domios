@@ -292,6 +292,7 @@ fn read_stored_window(
             window.meta.new_offset,
         ),
     };
+    stamp_stored_item_cursors(&mut messages);
     handoff_origin::restore(provider.id(), session, &mut messages);
     let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
     let projection_us = projecting.elapsed().as_micros();
@@ -303,6 +304,15 @@ fn read_stored_window(
         read_us,
         projection_us,
     }))
+}
+
+fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
+    for row in messages {
+        if row.source_record.is_none() && row.runtime_source_item_id.is_none() && !row.id.is_empty()
+        {
+            row.runtime_source_item_id = Some(row.id.clone());
+        }
+    }
 }
 
 pub(super) fn archived_messages(

@@ -390,6 +390,25 @@ pub(super) fn rollback_failed_source_retirement(
         true
     };
     if rolled_back {
+        if let (TabBacking::ChatBackend { .. }, Some(provider), Some(nonce)) = (
+            &expected.backing,
+            expected.agent_type.as_deref(),
+            expected.session_binding_nonce.as_deref(),
+        ) {
+            if let Err(error) =
+                crate::service::agent_runtime::authority::restore_after_failed_switch_retirement(
+                    svc,
+                    &expected.id,
+                    provider,
+                    nonce,
+                )
+            {
+                log::debug!(
+                    "[provider-switch] tab={} rollback authority restore skipped: {error}",
+                    expected.id
+                );
+            }
+        }
         crate::service::boot_wait::notify_boot_changed();
         svc.schedule_session_persist_debounced();
         svc.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);

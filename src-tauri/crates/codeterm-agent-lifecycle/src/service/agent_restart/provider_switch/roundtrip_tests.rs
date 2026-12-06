@@ -3,7 +3,7 @@ use crate::agent::chat_types::ChatMsg;
 use crate::agent::provider::{
     AgentLaunchParams, AgentProvider, ProviderDescriptor, ReadinessStrategy, TaskDelivery,
 };
-use crate::agent::test_provider::{test_shell_binary, MockProvider};
+use crate::agent::test_provider::MockProvider;
 use crate::multiplexer::types::{ContextEpochArchive, ContextEpochBoundary, ProviderSessionVisit};
 use crate::service::messenger::switch_handoff::SwitchSourceAuthority;
 use crate::service::tab_chat::chatbackend_history::{self, ChatBackendHistory};
@@ -70,7 +70,7 @@ impl AgentProvider for StoredRuntimeProvider {
             serde_json::from_value(serde_json::json!({
                 "storedHistory": true,
                 "runtime": "stdio-jsonrpc",
-                "command": {"binary": test_shell_binary(), "args": []},
+                "command": {"binary": "git", "args": []},
                 "requestMethods": {"initialize": ["initialize"]},
                 "notificationMethods": []
             }))
@@ -86,23 +86,30 @@ impl AgentProvider for StoredRuntimeProvider {
         session_id: &str,
         records: &str,
     ) -> Result<Vec<ChatMsg>, String> {
-        let value: serde_json::Value =
-            serde_json::from_str(records).map_err(|error| error.to_string())?;
-        if value["session"].as_str() != Some(session_id) {
-            return Err("Stored runtime transcript belongs to another session".into());
+        let mut out = Vec::new();
+        for line in records.lines().filter(|line| !line.trim().is_empty()) {
+            let value: serde_json::Value =
+                serde_json::from_str(line).map_err(|error| error.to_string())?;
+            if value["session"].as_str() != Some(session_id) {
+                return Err("Stored runtime transcript belongs to another session".into());
+            }
+            let batch: Vec<ChatMsg> = serde_json::from_value(value["messages"].clone())
+                .map_err(|error| error.to_string())?;
+            out.extend(batch);
         }
-        serde_json::from_value(value["messages"].clone()).map_err(|error| error.to_string())
+        Ok(out)
     }
 }
 
 fn register_profile_runtime(svc: &ServiceContext, provider_id: &str) {
-    let shell = test_shell_binary();
+    // Manifest validation forbids shell binaries; use a real non-shell executable on PATH.
+    let binary = "git";
     let manifest = PluginManifest::from_json_str(
         &serde_json::json!({
             "id": provider_id,
             "version": "1.0.0",
             "displayName": "Profile Runtime Fixture",
-            "binaryName": shell,
+            "binaryName": binary,
             "capabilities": {
                 "agentProvider": true,
                 "chatBackend": {
@@ -113,10 +120,10 @@ fn register_profile_runtime(svc: &ServiceContext, provider_id: &str) {
                 },
                 "agentRuntime": {
                     "runtime": "stdio-jsonrpc",
-                    "command": {"binary": shell, "args": []},
+                    "command": {"binary": binary, "args": []},
                     "launchProfiles": {
                         "profile-a": {
-                            "binary": shell,
+                            "binary": binary,
                             "args": []
                         }
                     },
@@ -125,7 +132,7 @@ fn register_profile_runtime(svc: &ServiceContext, provider_id: &str) {
                 }
             },
             "permissions": {
-                "subprocess": {"allow": [shell]}
+                "subprocess": {"allow": [binary]}
             }
         })
         .to_string(),
@@ -455,6 +462,12 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
         &fixture.service,
         &id
     ));
+    assert!(crate::service::agent_runtime::authority::verifies(
+        &fixture.service,
+        &id,
+        &profile_provider,
+        "profile-nonce-1"
+    ));
 
     // A superseded tab must never be overwritten by rollback.
     let superseded_authority = SwitchSourceAuthority::admitted(&before);
@@ -484,4 +497,386 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
             .as_deref(),
         Some("replacement-provider")
     );
+}
+
+#[test]
+fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanly() {
+    let mut mux = crate::multiplexer::state::MultiplexerState::empty();
+    crate::service::general_agent::ensure_general_workspace(&mut mux, false);
+    let id = mux.resolve_tab_id("general").unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd_str = cwd.path().to_string_lossy().to_string();
+    let stored_provider = format!("stored-cursorless-{}", uuid::Uuid::new_v4());
+    let profile_provider = format!("profile-cursorless-{}", uuid::Uuid::new_v4());
+    let stored_session = "stored-session-cursorless";
+    let profile_session = format!("profile-session-{}", uuid::Uuid::new_v4());
+    let pre_switch_id = "msg_03bee4c66d0d006c016b15864e9bbc87d28761676fe0948c8c";
+
+    // Real Codex runtime_stored_records rows carry id + seq with source_record=None and runtime_source_item_id=None.
+    let initial_transcript = serde_json::json!({
+        "session": stored_session,
+        "messages": [
+            {
+                "id": pre_switch_id,
+                "type": "assistant",
+                "seq": 12,
+                "content": "codex pre-switch reply"
+            }
+        ]
+    });
+    let transcript_path = cwd.path().join(format!("{stored_session}.runtime"));
+    std::fs::write(&transcript_path, format!("{initial_transcript}\n")).unwrap();
+
+    {
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.cwd = Some(cwd_str);
+        tab.agent_type = Some(stored_provider.clone());
+        tab.agent_session_id = Some(stored_session.into());
+        tab.session_binding_nonce = Some("stored-nonce-1".into());
+        tab.reported_session_binding_nonce = Some("stored-nonce-1".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: stored_provider.clone(),
+            session_id: stored_session.into(),
+        };
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&stored_provider)));
+    register_profile_runtime(&fixture.service, &profile_provider);
+
+    // Leg 1: stored_provider -> profile_provider/profile-a derives Structured cursor from row.id.
+    let stored_snapshot = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let stored_authority = SwitchSourceAuthority::admitted(&stored_snapshot);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&stored_authority, false)
+        .unwrap();
+    fixture
+        .service
+        .archive_provider_switch_source(&id, &stored_snapshot)
+        .expect("stored runtime rows with stable id must produce a valid visit cursor");
+    let archived = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    assert_eq!(archived.len(), 1);
+    let visit = archived[0].visit.as_ref().unwrap();
+    assert_eq!(
+        visit.end_at,
+        Some(codeterm_types::agent::delivery::SourceRecord::Structured {
+            thread_id: stored_session.into(),
+            item_id: pre_switch_id.into(),
+        })
+    );
+    assert_eq!(
+        visit.source_identity.as_deref(),
+        Some("structured:stored-session-cursorless")
+    );
+
+    // Leg 2: profile_provider/profile-a -> stored_provider succeeds cleanly.
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some(profile_provider.clone());
+        tab.agent_session_id = Some(profile_session.clone());
+        tab.session_binding_nonce = Some("profile-nonce-1".into());
+        tab.reported_session_binding_nonce = Some("profile-nonce-1".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: profile_provider.clone(),
+            session_id: profile_session,
+        };
+        tab.agent_runtime_config = Some(serde_json::json!({"launchProfile": "profile-a"}));
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+    let profile_snapshot = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let selection =
+        model::resolve_return(&fixture.service, &profile_snapshot, &stored_provider, None).unwrap();
+    let return_target = model::return_visit(
+        &profile_snapshot.context_epoch_archives,
+        &selection.context(&profile_snapshot, &stored_provider, None, None),
+    )
+    .unwrap()
+    .cloned()
+    .expect("prior stored runtime visit must be resumable");
+    crate::service::tab_chat::session_segments::validate_resume_visit(
+        &fixture.service,
+        &id,
+        &return_target,
+    )
+    .unwrap();
+    let profile_authority = SwitchSourceAuthority::admitted(&profile_snapshot);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&profile_authority, false)
+        .unwrap();
+    finalize_retired_source_handoff(
+        &fixture.service,
+        &profile_snapshot,
+        &profile_authority,
+        &stored_provider,
+        None,
+        std::path::Path::new("archive-token"),
+        SwitchHandoffMode::Return(&return_target),
+    )
+    .expect("switch-back after profile runtime must succeed");
+
+    // Post-return: append a new stored record line so pre-switch offset stays valid and
+    // current_visit_messages slices strictly after pre_switch_id with zero duplication or loss.
+    let post_return_record = serde_json::json!({
+        "session": stored_session,
+        "messages": [
+            {
+                "id": "msg_post_return",
+                "type": "assistant",
+                "seq": 13,
+                "content": "codex post-return reply"
+            }
+        ]
+    });
+    std::fs::write(
+        &transcript_path,
+        format!("{initial_transcript}\n{post_return_record}\n"),
+    )
+    .unwrap();
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some(stored_provider.clone());
+        tab.agent_session_id = Some(stored_session.into());
+        tab.session_binding_nonce = Some("stored-nonce-2".into());
+        tab.reported_session_binding_nonce = Some("stored-nonce-2".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: stored_provider,
+            session_id: stored_session.into(),
+        };
+        tab.agent_runtime_config = None;
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+    let returned_tab = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let archives = returned_tab.context_epoch_archives.clone();
+    let archived_rows = crate::service::tab_chat::session_segments::archived_provider_sessions(
+        &fixture.service,
+        &id,
+        &archives,
+        stored_session,
+    );
+    assert!(archived_rows
+        .iter()
+        .any(|row| row.content == "codex pre-switch reply"));
+    assert!(!archived_rows
+        .iter()
+        .any(|row| row.content == "codex post-return reply"));
+
+    let current_rows = crate::service::tab_chat::session_segments::current_visit_messages(
+        &fixture.service,
+        &archives,
+        &returned_tab,
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        current_rows
+            .iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        ["codex post-return reply"]
+    );
+}
+
+#[test]
+fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_codex() {
+    use std::io::Write;
+
+    let mut mux = crate::multiplexer::state::MultiplexerState::empty();
+    crate::service::general_agent::ensure_general_workspace(&mut mux, false);
+    let id = mux.resolve_tab_id("general").unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd_str = cwd.path().to_string_lossy().to_string();
+    let stored_provider = format!("stored-gap-{}", uuid::Uuid::new_v4());
+    let profile_provider = format!("profile-gap-{}", uuid::Uuid::new_v4());
+    let stored_session = "stored-session-large";
+    let profile_session = format!("profile-session-{}", uuid::Uuid::new_v4());
+    let transcript_path = cwd.path().join(format!("{stored_session}.runtime"));
+
+    // Build a >1 MiB Visit 0 transcript so read_window returns start > 0.
+    let pad = "p".repeat(100_000);
+    let mut file = std::fs::File::create(&transcript_path).unwrap();
+    for index in 0..16 {
+        let line = serde_json::json!({
+            "session": stored_session,
+            "messages": [
+                {
+                    "id": format!("v0-msg-{index:02}"),
+                    "type": "assistant",
+                    "seq": index,
+                    "content": format!("visit-0-{index:02} {pad}")
+                }
+            ]
+        });
+        writeln!(file, "{line}").unwrap();
+    }
+    drop(file);
+    assert!(
+        std::fs::metadata(&transcript_path).unwrap().len() > 1024 * 1024,
+        "Visit 0 fixture must exceed 1 MiB window so start > 0"
+    );
+
+    {
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.cwd = Some(cwd_str);
+        tab.agent_type = Some(stored_provider.clone());
+        tab.agent_session_id = Some(stored_session.into());
+        tab.session_binding_nonce = Some("stored-nonce-1".into());
+        tab.reported_session_binding_nonce = Some("stored-nonce-1".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: stored_provider.clone(),
+            session_id: stored_session.into(),
+        };
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&stored_provider)));
+    register_profile_runtime(&fixture.service, &profile_provider);
+
+    // Leg 1: Visit 0 (Codex >1 MiB) -> Visit 1 (ACP/profile).
+    let stored_snapshot = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let stored_authority = SwitchSourceAuthority::admitted(&stored_snapshot);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&stored_authority, false)
+        .unwrap();
+    fixture
+        .service
+        .archive_provider_switch_source(&id, &stored_snapshot)
+        .unwrap();
+
+    let profile_archive_path =
+        chatbackend_history::archive_path(&profile_provider, &profile_session);
+    let _ = std::fs::remove_file(&profile_archive_path);
+    ChatBackendHistory::open_at(profile_archive_path.clone())
+        .try_upsert(&[ChatMsg {
+            id: "acp-turn-1".into(),
+            seq: 0,
+            kind: "assistant".into(),
+            content: "acp middle visit reply".into(),
+            ..Default::default()
+        }])
+        .unwrap();
+
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some(profile_provider.clone());
+        tab.agent_session_id = Some(profile_session.clone());
+        tab.session_binding_nonce = Some("profile-nonce-1".into());
+        tab.reported_session_binding_nonce = Some("profile-nonce-1".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: profile_provider.clone(),
+            session_id: profile_session,
+        };
+        tab.agent_runtime_config = Some(serde_json::json!({"launchProfile": "profile-a"}));
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+
+    // Leg 2: Visit 1 (ACP/profile) -> Visit 2 (Codex, short 3-message return).
+    let profile_snapshot = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let profile_authority = SwitchSourceAuthority::admitted(&profile_snapshot);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&profile_authority, false)
+        .unwrap();
+    fixture
+        .service
+        .archive_provider_switch_source(&id, &profile_snapshot)
+        .unwrap();
+
+    let mut append = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript_path)
+        .unwrap();
+    for (seq, text) in [
+        (11, "visit-2-handoff"),
+        (12, "visit-2-reply-1"),
+        (13, "visit-2-reply-2"),
+    ] {
+        let line = serde_json::json!({
+            "session": stored_session,
+            "messages": [
+                {
+                    "id": format!("v2-msg-{seq}"),
+                    "type": "assistant",
+                    "seq": seq,
+                    "content": text
+                }
+            ]
+        });
+        writeln!(append, "{line}").unwrap();
+    }
+    drop(append);
+
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.agent_type = Some(stored_provider.clone());
+        tab.agent_session_id = Some(stored_session.into());
+        tab.session_binding_nonce = Some("stored-nonce-2".into());
+        tab.reported_session_binding_nonce = Some("stored-nonce-2".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: stored_provider,
+            session_id: stored_session.into(),
+        };
+        tab.agent_runtime_config = None;
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+
+    let (timeline, _) =
+        crate::service::tab_chat::tab_chat_snapshot(&fixture.service, &id, 0).unwrap();
+    let acp_index = timeline
+        .iter()
+        .position(|row| row.content == "acp middle visit reply")
+        .expect("ACP Visit 1 must be present in timeline");
+    let visit2_first_index = timeline
+        .iter()
+        .position(|row| row.content == "visit-2-handoff")
+        .expect("Codex Visit 2 must be present in timeline");
+    assert!(acp_index < visit2_first_index);
+    // Visit 0 itself is >1 MiB so its top gap exists before Visit 1, proving start > 0.
+    assert!(
+        timeline[..acp_index].iter().any(|row| {
+            row.system_subtype.as_deref() == Some(crate::service::tab_chat::history_gap::SUBTYPE)
+        }),
+        "Visit 0 (>1 MiB) should retain its own top history_gap"
+    );
+    // Between Visit 1 (ACP) and Visit 2 (Codex) — and throughout Visit 2 — ZERO history_gap rows!
+    let gaps_after_acp: Vec<_> = timeline[acp_index..]
+        .iter()
+        .filter(|row| {
+            row.system_subtype.as_deref() == Some(crate::service::tab_chat::history_gap::SUBTYPE)
+        })
+        .collect();
+    assert!(
+        gaps_after_acp.is_empty(),
+        "short re-entered Visit 2 must emit zero history_gap markers after ACP: {gaps_after_acp:?}"
+    );
+    assert_eq!(
+        timeline[visit2_first_index..]
+            .iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        ["visit-2-handoff", "visit-2-reply-1", "visit-2-reply-2"]
+    );
+
+    let _ = std::fs::remove_file(profile_archive_path);
 }

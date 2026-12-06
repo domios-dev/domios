@@ -118,7 +118,14 @@ pub fn chat_start_core(
                         && Some(&archive.session_id) == tab.agent_session_id.as_ref()
                 }) {
                     let current = result.messages.take().unwrap_or_default();
-                    result.messages = Some(codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?);
+                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?;
+                    if !scoped.iter().any(|row| {
+                        row.system_subtype.as_deref()
+                            == Some(codeterm_service_core::service::tab_chat::history_gap::SUBTYPE)
+                    }) {
+                        result.start_offset = 0;
+                    }
+                    result.messages = Some(scoped);
                 }
             }
             let archived = super::context_epochs::materialize_archived_context_epochs(
