@@ -427,10 +427,11 @@ it("shows quiet rows with no text clutter and runs a real provider CLI update wi
     expect(host.textContent).not.toContain("Check complete");
     expect(host.textContent).not.toContain("Checking for updates");
     expect(host.textContent).toContain("1.0.70 → 1.0.105");
-    expect(host.textContent).toContain("Aider CLI");
-    expect(host.textContent).toContain("0.86.2");
-    expect(host.textContent).toContain("ACP / antigravity CLI");
-    expect(host.textContent).toContain("Unknown");
+    expect(host.textContent).toContain("ACP / grok-build pinned package");
+    expect(host.textContent).toContain("1.0.93 → 1.0.94");
+    expect(host.textContent).not.toContain("Aider CLI");
+    expect(host.textContent).not.toContain("OpenCode CLI");
+    expect(host.textContent).not.toContain("ACP / antigravity CLI");
     expect(host.querySelector('button[aria-label="Update ACP / grok-build pinned package"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Update Aider CLI"]')).toBeNull();
     const rowButton = host.querySelector<HTMLButtonElement>('button[aria-label="Update Grok CLI"]')!;
@@ -597,6 +598,7 @@ it("offers a quiet per-row update button for unknown-latest rows with a supporte
     expect(rowButton).not.toBeNull();
     expect(rowButton.disabled).toBe(false);
     expect(bulkButton.disabled).toBe(true);
+    expect(host.textContent).not.toContain("ACP / antigravity CLI");
     expect(host.querySelector('button[aria-label="Update ACP / antigravity CLI"]')).toBeNull();
     expect(host.textContent).not.toContain("→");
 

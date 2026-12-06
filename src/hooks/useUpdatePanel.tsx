@@ -278,15 +278,17 @@ function useUpdatePanelController() {
 
   const activeId = stepKind === "plugin" ? pluginId : stepKind === "provider" ? providerRowId : stepKind === "interface" ? "frontend"
     : intent?.stage === "app" && !restoredFailure && !app.error && !appIntentSatisfied(intent, hostVersion) ? "app" : null;
-  const providerRows = providerUpdates.rows.map(row => {
-    if (row.id === activeId && row.state !== "completed" && row.state !== "failed") {
-      return { ...row, state: "active" as const, canApply: false };
-    }
-    if (intent?.providerIds?.includes(row.id) && row.state === "available") {
-      return { ...row, state: "queued" as const, canApply: false };
-    }
-    return row;
-  });
+  const providerRows = providerUpdates.rows
+    .map(row => {
+      if (row.id === activeId && row.state !== "completed" && row.state !== "failed") {
+        return { ...row, state: "active" as const, canApply: false };
+      }
+      if (intent?.providerIds?.includes(row.id) && row.state === "available") {
+        return { ...row, state: "queued" as const, canApply: false };
+      }
+      return row;
+    })
+    .filter(row => !(row.state === "last_known" && row.targetVersion === null && !row.canApply));
   const rows = [...updateRunRows(runItems, items, snapshot.items, intent, activeId, restoredFailure || (restoredIntent.current && app.error) ? { ...outcomes, app: "failed" } : outcomes), ...providerRows];
   const appFailure = app.error ? classifyUpdateFailure(app.error) : null;
   const activeFailure = error ?? appFailure ?? restoredFailure;

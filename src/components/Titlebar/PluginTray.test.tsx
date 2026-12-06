@@ -316,12 +316,12 @@ it("handles ask-general actions directly via General Agent and closes the popove
         badge: "2.0G",
         tone: "idle",
         title: "Local Models",
+        subtitle: "NVIDIA GeForce RTX 4090 · 2.0 / 24.0 GB (8%)",
         actions: [
           {
             id: "ask-general",
             label: "Ask General",
             tone: "active",
-            args: { prompt: "Which local models fit on my RTX 4090?" },
           },
         ],
       },
@@ -360,7 +360,7 @@ it("handles ask-general actions directly via General Agent and closes the popove
     await act(async () => askBtn.click());
     expect(backend.invoke).toHaveBeenCalledWith("chat_send_text", {
       tabId: "gen-tab",
-      text: "Which local models fit on my RTX 4090?",
+      text: "Help me choose, install, or configure local options for Local Models. Current status: NVIDIA GeForce RTX 4090 · 2.0 / 24.0 GB (8%).",
     });
     expect(backend.invoke).not.toHaveBeenCalledWith("plugin_tray_action", expect.anything());
     expect(focusEvents).toEqual([{ tabId: "gen-tab", workspaceId: "ws-general" }]);

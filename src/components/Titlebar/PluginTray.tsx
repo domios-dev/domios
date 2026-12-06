@@ -353,7 +353,9 @@ export function PluginTray({ locked = false }: { locked?: boolean }) {
             : typeof action.prompt === "string"
               ? action.prompt
               : "";
-        const prompt = rawPrompt.trim() || `Help me with ${entry.displayName}`;
+        const prompt =
+          rawPrompt.trim() ||
+          `Help me choose, install, or configure local options for ${entry.displayName}. Current status: ${entry.snapshot.subtitle || entry.displayName}.`;
         setAskingGeneral(true);
         try {
           await askGeneralAgent({ workspaces: mux.workspaces, tabs: mux.tabs }, prompt);
