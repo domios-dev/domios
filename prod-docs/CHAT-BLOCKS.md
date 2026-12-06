@@ -10,7 +10,9 @@ A unique instance ID, advertised or configured instance name, named DEV instance
 An ambiguous reference shows an inactive label. Use the full installation and tab IDs to disambiguate.
 Tasks may omit `plan` when their canonical id is known. Bare ids remain text;
 incomplete or malformed `<domios` tags render as literal text; markers inside code remain
-code. The @ menu inserts markers.
+code. The @ menu inserts markers. Embed a YouTube video inline with
+`<domios type="youtube" id="VIDEO_ID" [start="123"] [title="..."] />` (or `url="https://youtu.be/..."`;
+renders a lightweight click-to-play poster until clicked).
 
 A chat block is a live card for a Domios object. Use a complete typed tag at a
 Markdown block boundary, outside code, quotes, lists and context/handoff excerpts.
@@ -435,4 +437,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 25 -->
+<!-- revision: 26 -->
