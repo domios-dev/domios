@@ -3202,7 +3202,7 @@ function observeDurable(state, sequence) {
   const ranges = [...state.coverage, { from: sequence, through: sequence }].sort((a, b) => a.from - b.from);
   state.coverage = [];
   for (const range of ranges) {
-    const previous = state.coverage.at(-1);
+    const previous = state.coverage[state.coverage.length - 1];
     if (previous && range.from <= previous.through + 1) previous.through = Math.max(previous.through, range.through);
     else state.coverage.push({ ...range });
   }

@@ -19,7 +19,7 @@
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.46",
+      "version": "1.14.47",
       "minCodeterm": "1.24.0"
     },
     {
