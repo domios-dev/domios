@@ -9,7 +9,7 @@ import { Bell, Check, ChevronDown, Trash2, X } from "lucide-react";
 import { timeAgo } from "../../lib/formatters";
 import { isAnswerUndeliverable, isAnswerUndelivered } from "../../lib/notificationAnswer";
 import { notificationLevel, notificationTone } from "../../lib/notifyLevels";
-import { UI_BUTTON, UI_TEXT } from "../shared/design";
+import { UI_BUTTON } from "../shared/design";
 import { Skeleton, SkeletonBlock } from "../shared/Skeleton";
 
 const NOTIFICATION_SKELETON_ROWS = [78, 64, 70];
@@ -64,7 +64,7 @@ export function NotificationPanel({
     },
     [onJumpToTab, onMarkRead],
   );
-  const headerBtnClass = `${UI_BUTTON.ghost} ${UI_BUTTON.compact} h-6 shrink-0 whitespace-nowrap px-1.5 text-[10px] disabled:pointer-events-none disabled:opacity-35`;
+  const headerBtnClass = `${UI_BUTTON.ghost} ${UI_BUTTON.compact} h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-[11.5px] disabled:pointer-events-none disabled:opacity-35`;
   const rowClass = "ct-row group flex items-start gap-2 px-2 py-2.5";
   // The card cannot widen past the panel it lives in, so reading room is the
   // panel's to give: it grows while anything is open and returns when nothing is.
@@ -74,7 +74,7 @@ export function NotificationPanel({
     <div
       data-testid="notification-panel"
       data-expanded={anyExpanded ? "true" : "false"}
-      className="flex max-w-full flex-col overflow-hidden rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] shadow-2xl ct-float"
+      className="ct-menu ct-notification-panel flex max-w-full flex-col overflow-hidden"
       style={{
         // A plain width. `max-w-full` hands the clamp to the anchored wrapper,
         // which knows how much room exists to the left of the bell.
@@ -83,8 +83,8 @@ export function NotificationPanel({
         maxHeight: "min(520px, calc(100dvh - var(--ct-safe-top, 0px) - var(--ct-safe-bottom, 0px) - 48px))",
       }}
     >
-      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 px-2.5 py-1">
-        <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ct-fg)]">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 px-3 py-1.5">
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ct-fg)]">
           <Bell size={13} /> Notifications
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -134,9 +134,10 @@ export function NotificationPanel({
             ))}
           </Skeleton>
         ) : sorted.length === 0 ? (
-          <div className="flex h-28 flex-col items-center justify-center gap-2">
-            <Bell size={18} className="text-[var(--ct-muted)]" />
-            <span className={UI_TEXT.metaMuted}>No notifications</span>
+          <div className="flex flex-col items-center justify-center gap-1.5 px-6 pb-7 pt-5 text-center">
+            <span className="mb-1 flex h-9 w-9 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--ct-fg)_6%,transparent)] text-[var(--ct-muted-fg)]"><Bell size={16} /></span>
+            <span className="text-[13px] font-medium text-[var(--ct-fg)]">You are all caught up</span>
+            <span className="text-[12px] text-[var(--ct-muted-fg)]">Agents that need you will show up here.</span>
           </div>
         ) : (
           sorted.map((notif) => (
