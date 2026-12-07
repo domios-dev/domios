@@ -34,7 +34,8 @@ export function v2Content(message:string, raw:unknown, ordinal:number, seq:numbe
   const canonical=canonicalToolFields(name,input);
   const partForDiffs:OpencodePart={type:"tool",tool:name,state:{...state,input,metadata,status:String(state.status)}};
   const diffs=toolFileDiffs(partForDiffs);
-  const result=state.error ? errorText(state.error) : toolContent(state.content);
+  const result=state.error ? errorText(state.error) : toolContent(state.content)
+    || (status === "running" && typeof metadata.output === "string" ? metadata.output : "");
   const duration=typeof time.ran === "number" && Number.isSafeInteger(time.ran)
     && typeof time.completed === "number" && Number.isSafeInteger(time.completed) && time.completed >= time.ran
     ? time.completed-time.ran : undefined;

@@ -2,12 +2,16 @@ import type {AgentEvent, ChatMsg, JsonValue, RuntimeContext, RuntimeFrame, Runti
 import {fail, json, object, text, utf8Length} from "./runtimeProtocol";
 import {binding, modelContextLimit} from "./runtimeState";
 import {contentId, toolId, v2Content} from "./runtimeV2Projection";
+import {partialJsonObject} from "./runtimeLiveWork";
 import {v2Prompt} from "./runtimeV2Requests";
 import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
 import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, observeDurable, promotedInputs, type V2InputState} from "./runtimeV2Input";
 
-interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string}}
+// `raw` is the streamed argument text of a tool whose call has not started yet.
+interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string};raw?:string}
+const RAW_INPUT_BYTES=64*1024;
+const STATE_OUTPUT_CHARS=16*1024;
 interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;model?:string;compacting?:boolean;compactionId?:string;compactionExecution?:string;parts:Record<string,Part>;inputs:V2InputState}
 function current(ctx:RuntimeContext, raw:JsonValue):State {
   const old=object(raw);
@@ -33,11 +37,18 @@ function toolRow(message:string, part:Record<string,unknown>, seq:number, finish
   }
   return row;
 }
+// Running output is re-sent whole by each progress event; state keeps only its tail.
+function storedPart(part:Record<string,unknown>):Record<string,unknown> {
+  const state=object(part.state), metadata=object(state.metadata);
+  if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
+  return {...part,state:{...state,metadata:{...metadata,output:metadata.output.slice(-STATE_OUTPUT_CHARS)}}};
+}
 export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly RuntimeFrame[]):RuntimeReduction {
   const loginEvents=v2LoginEvents(ctx,frames);
   if (!ctx.threadId) return {state:raw,events:loginEvents};
   const state=current(ctx,raw), events:AgentEvent[]=[...loginEvents];
   const emit=(row:ChatMsg)=>events.push({kind:"chatItem",threadId:ctx.threadId!,item:row});
+  const streamedInputs=new Map<string,string>();
   for (let index=0;index<frames.length;index++) {
     const frame=frames[index], event=object(frame.params), data=object(event.data), type=String(event.type), id=text(event.id);
     if (event.location && text(object(event.location).directory)?.replace(/\\/g,"/").replace(/\/$/,"") !== ctx.cwd.replace(/\\/g,"/").replace(/\/$/,"")) continue;
@@ -199,6 +210,16 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       const rowId=toolId(message,String(data.id)), known=state.parts[rowId];
       const finished=type === "session.tool.success" || type === "session.tool.failed";
       if (known?.finished || !known && !finished && type !== "session.tool.input.started") continue;
+      if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
+        const status=object(known?.part.state).status;
+        if (!known || status !== "pending" && status !== "streaming") continue;
+        const raw=type === "session.tool.input.ended" && typeof data.text === "string" ? data.text
+          : (known.raw ?? "")+(typeof data.delta === "string" ? data.delta : "");
+        if (utf8Length(raw) > RAW_INPUT_BYTES) {delete known.raw;streamedInputs.delete(rowId);continue;}
+        known.raw=raw;streamedInputs.set(rowId,message);
+        continue;
+      }
+      streamedInputs.delete(rowId);
       const seq=known?.seq ?? ++state.seq, previous=known?.part ?? {}, previousState=object(previous.state);
       const name=text(data.name) ?? text(previous.name);
       if (!name && !finished) continue;
@@ -213,7 +234,9 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
         part.state={...previousState,status:type.endsWith("success") ? "completed" : "error",...(data.content ? {content:data.content} : {}),...(data.error ? {error:data.error} : {}),...(data.metadata ? {metadata:data.metadata} : {})};
         if (typeof event.created === "number") object(part.time).completed=event.created;
       } else if (type === "session.tool.progress" && known) {
-        part.state=previousState;
+        part.state={...previousState,
+          ...(Object.keys(object(data.metadata)).length ? {metadata:{...object(previousState.metadata),...object(data.metadata)}} : {}),
+          ...(Array.isArray(data.content) ? {content:data.content} : {})};
         const input=object(previousState.input), timeout=input.timeout;
         const timing=object(part.time);
         const shellId=text(object(data.metadata).shellID);
@@ -229,9 +252,16 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       if (row) {
         if (!name) {delete row.toolName;delete row.toolInput;}
         emit(row);
-        state.parts[rowId]={seq,bytes:0,...(timestamp !== undefined ? {timestamp} : {}),finished,part:finished ? {} : part,...(!finished && shell ? {shell} : {})};
+        state.parts[rowId]={seq,bytes:0,...(timestamp !== undefined ? {timestamp} : {}),finished,part:finished ? {} : storedPart(part),...(!finished && shell ? {shell} : {})};
       }
     }
+  }
+  for (const [rowId,message] of streamedInputs) {
+    const known=state.parts[rowId], input=known?.raw ? partialJsonObject(known.raw) : undefined;
+    if (!known || !input || known.finished) continue;
+    known.part={...known.part,state:{status:"streaming",input}};
+    const row=toolRow(message,known.part,known.seq,false,known.timestamp);
+    if (row) emit(row);
   }
   events.push(...promotedInputs(ctx,state.inputs,state.evidenced,()=>++state.seq));
   state.evidenced=state.evidenced.slice(-256);state.completed=state.completed.slice(-256);
@@ -240,6 +270,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
   let bytes=utf8Length(JSON.stringify(state));
   for (const entry of Object.values(state.parts)) {
     if (bytes <= 240*1024) break;
+    if (entry.raw !== undefined) {bytes-=utf8Length(JSON.stringify(entry.raw))+8;delete entry.raw;}
     const partState=object(entry.part.state);
     if (partState.input === undefined) continue;
     bytes-=utf8Length(JSON.stringify(partState.input))-2;
