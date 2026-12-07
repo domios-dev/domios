@@ -21,6 +21,7 @@ import { isClipGenerationActive, resolveShotCardDisplay } from '../features/gene
 import { useStudioStore } from '../state/studio-store';
 
 import '../features/comments/comments.css';
+import { CLIP_LABEL_MIN_PX, clipBoxWidth, clipCornerRadius, cueCoveredByClip } from './timeline-clip-geometry';
 import '../features/generation/generation.css';
 import '../features/slots/slots.css';
 import '../features/blends/blends.css';
@@ -43,8 +44,9 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
               {/* Caption Cue Blocks on Caption Lane */}
               {captionLane &&
                 activeCaptionCues.map((cue) => {
+                  if (cueCoveredByClip(cue, visibleClips.filter((c) => c.trackId === captionLane.track.id))) return null;
                   const x = timeToViewportX(cue.startSec);
-                  const w = Math.max(12, (cue.endSec - cue.startSec) * zoomPxPerSec);
+                  const w = clipBoxWidth(cue.endSec - cue.startSec, zoomPxPerSec);
                   const y = captionLane.y - scrollTop + 6;
                   const h = captionLane.height - 12;
                   const colors = palette.tracks.caption;
@@ -58,12 +60,12 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                       <KonvaRect
                         width={w}
                         height={h}
-                        cornerRadius={5}
+                        cornerRadius={clipCornerRadius(w, 5)}
                         fill={colors.fill}
                         stroke={colors.stroke}
                         strokeWidth={1}
                       />
-                      <KonvaText
+                      {w >= CLIP_LABEL_MIN_PX && <KonvaText
                         x={6}
                         y={Math.max(4, (h - 12) / 2)}
                         width={Math.max(8, w - 12)}
@@ -73,7 +75,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                         ellipsis
                         wrap="none"
                         listening={false}
-                      />
+                      />}
                     </KonvaGroup>
                   );
                 })}
@@ -90,7 +92,8 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
 
                 const x = timeToViewportX(clip.startSec);
                 const y = lane.y - scrollTop + 5;
-                const w = Math.max(18, clip.durationSec * zoomPxPerSec);
+                const w = clipBoxWidth(clip.durationSec, zoomPxPerSec);
+                const radius = clipCornerRadius(w);
                 const h = lane.height - 10;
                 const isSelected = clip.id === selectedClipId;
                 const colors = palette.tracks[lane.track.kind];
@@ -188,7 +191,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                     <KonvaRect
                       width={w}
                       height={h}
-                      cornerRadius={6}
+                      cornerRadius={radius}
                       fill={isSelected ? colors.selectedFill : colors.fill}
                       stroke={colors.stroke}
                       strokeWidth={1}
@@ -203,7 +206,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                           y={-1}
                           width={w + 2}
                           height={h + 2}
-                          cornerRadius={7}
+                          cornerRadius={radius + 1}
                           stroke={palette.bg}
                           strokeWidth={2}
                           listening={false}
@@ -213,7 +216,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                           y={-3}
                           width={w + 6}
                           height={h + 6}
-                          cornerRadius={9}
+                          cornerRadius={radius + 3}
                           stroke={palette.accent}
                           strokeWidth={2}
                           listening={false}
@@ -228,7 +231,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                         y={-1}
                         width={w + 2}
                         height={h + 2}
-                        cornerRadius={7}
+                        cornerRadius={radius + 1}
                         stroke={palette.accent}
                         strokeWidth={2}
                         opacity={opsFadeAlpha}
@@ -243,7 +246,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                         y={1}
                         width={Math.max(1, w - 2)}
                         height={3}
-                        cornerRadius={[5, 5, 0, 0]}
+                        cornerRadius={[Math.max(0, radius - 1), Math.max(0, radius - 1), 0, 0]}
                         fill={colors.stroke}
                         listening={false}
                       />
@@ -479,7 +482,7 @@ export function renderTimelineTrackLayer(scope: ReturnType<typeof useTimelineInt
                       })()}
 
                     {/* Clip Name & Duration (audio clips render name + duration in top header strip; linked audio clips render DOM header) */}
-                    {!clip.appLink &&
+                    {!clip.appLink && w >= CLIP_LABEL_MIN_PX &&
                       (() => {
                         const isAudio = lane.track.kind === 'audio';
                         const titleText =

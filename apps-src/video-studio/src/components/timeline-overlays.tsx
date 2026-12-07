@@ -19,6 +19,7 @@ import { getTrackCssHueVar, getTrackFillCssVar, getGenToneDotClass } from './tim
 
 
 import { useTimelineInteractions } from './useTimelineInteractions';
+import { clipBoxWidth } from './timeline-clip-geometry';
 
 
 export function renderTimelineGenerationOverlay(scope: ReturnType<typeof useTimelineInteractions>) {
@@ -35,7 +36,7 @@ export function renderTimelineGenerationOverlay(scope: ReturnType<typeof useTime
                 if (!lane) return null;
                 const x = timeToViewportX(clip.startSec);
                 const y = lane.y - scrollTop + 5;
-                const w = Math.max(18, clip.durationSec * zoomPxPerSec);
+                const w = clipBoxWidth(clip.durationSec, zoomPxPerSec);
                 const h = lane.height - 10;
                 if (y + h < rulerHeight || y > viewportSize.height) return null;
                 const isSelected = clip.id === selectedClipId;
