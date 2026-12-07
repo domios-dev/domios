@@ -63,6 +63,7 @@ pub(crate) fn registrations_for(
                 files,
                 skills: role.skills.clone(),
                 specialization,
+                planning_enabled: package.document.planning,
                 registered_at,
             })
         })

@@ -787,6 +787,7 @@ pub(crate) fn document(
     let (mut files, mut memory, mut skills, mut automation) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut roles = OrderedMap::new();
+    let mut planning = None;
     for (key, value) in entries {
         let path = key.text.as_str();
         match path {
@@ -802,6 +803,7 @@ pub(crate) fn document(
             "derived_from" => derived_from = reader.lineage(value, path),
             "project" => project = reader.project(value, path),
             "requires" => requires = reader.requires(value, path),
+            "planning" => planning = reader.boolean(value, path),
             "inputs" => inputs = reader.inputs(value, path),
             "permissions" => permissions = reader.permissions(value, path),
             "secrets" => secrets = reader.list(value, path, Reader::secret),
@@ -845,6 +847,7 @@ pub(crate) fn document(
         derived_from,
         project,
         requires,
+        planning: planning.unwrap_or(true),
         inputs,
         permissions,
         secrets,

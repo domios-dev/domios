@@ -345,6 +345,9 @@ fn top_level(document: &TeamDocument, extensions: &OrderedMap<ExtensionValue>) -
         fields.list("harnesses", &requires.harnesses);
         add(START, "requires", fields.done());
     }
+    if !document.planning {
+        add(START, "planning", Value::Raw("false".to_string()));
+    }
     if !document.inputs.is_empty() {
         let entries = document
             .inputs

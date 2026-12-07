@@ -83,6 +83,7 @@ fn a_curator_round_runs_on_its_registered_pick_and_otherwise_mirrors_the_orchest
         files: Vec::new(),
         skills: Vec::new(),
         specialization: None,
+        planning_enabled: true,
         registered_at: 1,
     };
 

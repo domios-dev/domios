@@ -15,6 +15,9 @@ pub use codeterm_plan::service_plan::prompts_plan::{
 /// Plan and task flag corrections, delivered once to each surface that writes plan state.
 pub const PLAN_TASK_FLAGS: &str = include_str!("../../../prompts/plan_task_flags.md");
 
+/// Replaces `PLAN_TASK_FLAGS` for the managers of a Team whose package sets `planning: false`.
+pub const PLANLESS_TEAM: &str = include_str!("../../../prompts/planless_team.md");
+
 /// Host runtime text for a manager without a built-in name, appended after its own instructions.
 pub const CUSTOM_MANAGER: &str = include_str!("../../../prompts/custom_manager.md");
 
@@ -25,6 +28,10 @@ pub const ORCHESTRATOR_ONBOARDING: &str =
 /// Contextual bootstrap for Team-staffed managers. Rendered by the shared
 /// role-identity builder before launch delivery chooses a provider channel.
 pub const MANAGER_BOOTSTRAP_TEMPLATE: &str = include_str!("../../../prompts/manager_bootstrap.md");
+
+/// The manager bootstrap of a Team that runs without plans or tasks.
+pub const MANAGER_BOOTSTRAP_PLANLESS_TEMPLATE: &str =
+    include_str!("../../../prompts/manager_bootstrap_planless.md");
 
 /// Appended to cron tasks when creator_tab_id is set.
 pub const CRON_REPORT_HINT: &str = include_str!("../../../prompts/cron_report_hint.md");

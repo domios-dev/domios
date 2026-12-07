@@ -1,6 +1,6 @@
 # audio-studio — Agentic Team Protocol (ATP) builtin package
 name: dev.domios/audio-studio
-version: 1.0.0
+version: 1.1.0
 title: Audio studio
 description: >-
   Composes, designs sounds, arranges, mixes and renders original music tracks inside Domios
@@ -21,6 +21,7 @@ when:
   - create a soundtrack or score linked to Video Studio
 
 project: none
+planning: false
 
 permissions:
   network: false

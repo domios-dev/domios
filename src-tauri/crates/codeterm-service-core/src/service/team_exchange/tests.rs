@@ -450,6 +450,7 @@ fn registration(kind: RoleKind, name: &str, model: Option<ModelPreference>) -> R
         }],
         skills: Vec::new(),
         specialization: None,
+        planning_enabled: true,
         registered_at: 1,
     }
 }

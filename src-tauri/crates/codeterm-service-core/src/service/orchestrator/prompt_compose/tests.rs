@@ -694,3 +694,76 @@ fn core_apps_section_reaches_managers_and_roleless_but_never_leaks_managers_only
         assert!(!worker.contains("mgr-board"));
     }
 }
+
+fn register_team(planning_enabled: bool) -> String {
+    use codeterm_team_package::{RoleKind, RoleStart, StartMode};
+    use codeterm_types::team::role_registration::{PinnedPackage, RoleRegistration};
+    let team_id = codeterm_types::team::Team::mint_id();
+    for (kind, name) in [
+        (RoleKind::Manager, "orchestrator"),
+        (RoleKind::Worker, "opaque_specialist"),
+    ] {
+        crate::service::team_roles::TeamRoleStore::global()
+            .register(RoleRegistration {
+                team_id: team_id.clone(),
+                kind,
+                name: name.into(),
+                label: name.into(),
+                description: None,
+                start: RoleStart::Mode(if kind == RoleKind::Manager {
+                    StartMode::WithTeam
+                } else {
+                    StartMode::OnDemand
+                }),
+                package: PinnedPackage {
+                    name: "dev.example/opaque".into(),
+                    version: "1.0.0".into(),
+                },
+                instructions: format!("opaque-{name}-prose"),
+                model: None,
+                reasoning: None,
+                consent_decision_id: None,
+                files: Vec::new(),
+                skills: Vec::new(),
+                specialization: None,
+                planning_enabled,
+                registered_at: 1,
+            })
+            .unwrap();
+    }
+    team_id
+}
+
+#[test]
+fn planless_team_orchestrator_prompt_drops_plan_guidance_for_direct_worker_spawns() {
+    let plan_flags = crate::prompts::PLAN_TASK_FLAGS.trim();
+    let planless = crate::prompts::PLANLESS_TEAM.trim();
+    for planning in [true, false] {
+        let team_id = register_team(planning);
+        let launch = super::role_onboarding_task(
+            Some("opaque-goal"),
+            Some("Orchestrator"),
+            None,
+            Some(&team_id),
+        )
+        .unwrap();
+        let bootstrap = crate::service::role_identity::ManagerBootstrapInputs {
+            role: "Orchestrator".into(),
+            role_kind: "orchestrator".into(),
+            team_id: team_id.clone(),
+            team_name: "opaque-team".into(),
+            plan_id: "opaque-plan-id".into(),
+            project: "opaque-project".into(),
+            coordination: None,
+        }
+        .compose();
+        for prompt in [&launch, &bootstrap] {
+            assert_eq!(prompt.matches("opaque-orchestrator-prose").count(), 1);
+            assert!(prompt.contains("opaque_specialist"), "{prompt}");
+            assert_eq!(prompt.contains(plan_flags), planning, "{prompt}");
+            assert_eq!(prompt.matches(planless).count(), usize::from(!planning));
+        }
+        assert_eq!(bootstrap.contains("opaque-plan-id"), planning);
+        assert_eq!(launch.matches("opaque-goal").count(), 1);
+    }
+}

@@ -509,8 +509,13 @@ impl ServiceContext {
                 .ok_or_else(|| format!("Tab not found: {tab_id}"))?;
             refuse_task_bound_rename(tab_id, tab.task_binding.as_ref())?;
         }
-        self.mux.write().rename_tab(tab_id, title)?;
-        self.emit_tab_title_pinned(tab_id, title);
+        let applied = {
+            let mut mux = self.mux.write();
+            mux.rename_tab(tab_id, title)?;
+            mux.get_tab(tab_id)
+                .map_or_else(|| title.to_string(), |tab| tab.title.clone())
+        };
+        self.emit_tab_title_pinned(tab_id, &applied);
         self.emit_state_changed(MuxEmitCause::Title);
         session_persist::persist_session_after_mutation(self, SessionPersistUrgency::Prompt)?;
         Ok(())

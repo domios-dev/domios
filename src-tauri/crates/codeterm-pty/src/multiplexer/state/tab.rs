@@ -44,11 +44,8 @@ impl MultiplexerState {
             .iter()
             .position(|workspace| workspace.id == workspace_id)
             .ok_or_else(|| format!("Workspace not found: {workspace_id}"))?;
-        let existing_titles = self.workspaces[workspace_idx]
-            .tabs
-            .iter()
-            .filter_map(|tab_id| self.tabs.get(tab_id).map(|tab| tab.title.as_str()));
-        let title = names::generate_unique_tab_name(existing_titles);
+        // Names are unique on this machine, across every workspace.
+        let title = names::unique_pool_name(&self.title_keys_except(""));
         let tab_id = self.create_tab_record();
         let sort_order = self.next_tab_sort_order(workspace_id);
         if let Some(tab) = self.tabs.get_mut(&tab_id) {

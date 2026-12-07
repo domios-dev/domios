@@ -44,13 +44,18 @@ impl ServiceContext {
                     })
             })
             .collect();
+        let mut applied = Vec::with_capacity(tabs.len());
         for id in &tabs {
             mux.rename_tab(id, &title).map_err(PlanError::Io)?;
+            let tab_title = mux
+                .get_tab(id)
+                .map_or_else(|| title.clone(), |tab| tab.title.clone());
+            applied.push((id, tab_title));
         }
         drop(mux);
         if !tabs.is_empty() {
-            for id in &tabs {
-                self.emit_tab_title_pinned(id, &title);
+            for (id, tab_title) in &applied {
+                self.emit_tab_title_pinned(id, tab_title);
             }
             self.emit_state_changed(MuxEmitCause::Title);
             session_persist::persist_session_after_mutation(self, SessionPersistUrgency::Prompt)

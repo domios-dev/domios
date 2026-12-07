@@ -54,6 +54,7 @@ fn team() -> Team {
             files: Vec::new(),
             skills: Vec::new(),
             specialization: None,
+            planning_enabled: true,
             registered_at: 7,
         })
         .unwrap();

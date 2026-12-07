@@ -284,6 +284,43 @@ fn odd_characters_and_huge_prompts_round_trip_exactly() {
 }
 
 #[test]
+fn planning_defaults_on_and_only_false_is_written_back() {
+    let options = CheckOptions::default();
+    let planned = probe("Lead.\n");
+    assert!(planned.document.planning);
+    assert!(!planned.to_yaml().contains("planning"));
+
+    let base = "name: dev.example/probe\nversion: 1.0.0\ndescription: Probe package.\n";
+    let roles = "roles:\n  orchestrator:\n    kind: manager\n    instructions: |\n      Lead.\n";
+    let text = format!("{base}planning: false\n{roles}");
+    let checked = check_yaml(&text, &options);
+    let planless = checked
+        .package
+        .unwrap_or_else(|| panic!("{:#?}", checked.report.diagnostics));
+    assert!(!planless.document.planning);
+    assert!(checked.report.valid);
+    assert!(!checked
+        .report
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.path == "planning"));
+    let yaml = planless.to_yaml();
+    assert!(yaml.contains("\nplanning: false\n"), "{yaml}");
+    let reread = check_yaml(&yaml, &options)
+        .package
+        .expect("planless output re-reads");
+    assert_eq!(reread.document, planless.document);
+    assert_eq!(reread.to_yaml(), yaml);
+
+    let wrong = check_yaml(&format!("{base}planning: maybe\n{roles}"), &options);
+    assert!(wrong
+        .report
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == DiagnosticCode::ExpectedBoolean));
+}
+
+#[test]
 fn crlf_input_is_normalized_and_canonical_output_is_lf() {
     let text = root_text("valid/reference-inline.team.yaml");
     let crlf = text.replace('\n', "\r\n");
@@ -540,6 +577,20 @@ fn authored_builtin_packages_are_indexed_and_valid() {
         );
         let loaded = checked.package.expect("a valid package loads");
         assert_eq!(loaded.document.name, package);
+        assert_eq!(
+            loaded.document.planning,
+            folder != "audio-studio",
+            "{folder} planning"
+        );
+        assert!(
+            !checked
+                .report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Warning),
+            "{folder}: {:#?}",
+            checked.report.diagnostics
+        );
         // The owner states the goal in the first message; the start form asks for nothing.
         assert!(
             loaded.document.inputs.is_empty(),

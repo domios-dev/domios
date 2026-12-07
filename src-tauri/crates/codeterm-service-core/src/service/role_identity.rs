@@ -24,21 +24,27 @@ pub struct ManagerBootstrapInputs {
 
 impl ManagerBootstrapInputs {
     pub fn compose(&self) -> String {
+        let team = crate::service::team_roles::registrations(Some(&self.team_id));
         let role_guidance = crate::service::persona::guidance_for(
             crate::service::persona::Occasion::ManagerBootstrap,
-            &crate::service::team_roles::registrations(Some(&self.team_id)),
+            &team,
             Some(crate::multiplexer::types::AgentRole::Manager),
             Some(&self.role_kind),
             None,
         );
-        let identity = compose_role_identity(RoleIdentityContext {
+        let context = RoleIdentityContext {
             role: &self.role,
             team_id: &self.team_id,
             team_name: &self.team_name,
             plan_id: &self.plan_id,
             project: &self.project,
             role_guidance: &role_guidance,
-        });
+        };
+        let identity = if codeterm_types::team::role_registration::team_planning_enabled(&team) {
+            compose_role_identity(context)
+        } else {
+            compose_with(crate::prompts::MANAGER_BOOTSTRAP_PLANLESS_TEMPLATE, context)
+        };
         match self.coordination.as_deref() {
             Some(coordination) => format!("{identity}\n\n{coordination}"),
             None => identity,
@@ -47,7 +53,11 @@ impl ManagerBootstrapInputs {
 }
 
 pub(crate) fn compose_role_identity(context: RoleIdentityContext<'_>) -> String {
-    let template = crate::prompts::MANAGER_BOOTSTRAP_TEMPLATE.replace("\r\n", "\n");
+    compose_with(crate::prompts::MANAGER_BOOTSTRAP_TEMPLATE, context)
+}
+
+fn compose_with(template: &str, context: RoleIdentityContext<'_>) -> String {
+    let template = template.replace("\r\n", "\n");
     codeterm_types::agent::role_identity::render(
         codeterm_types::agent::role_identity::RoleIdentity::Manager {
             template: &template,

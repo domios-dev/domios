@@ -25,4 +25,4 @@ A track is NOT done until all checks pass on the latest rendered revision:
 2. **No clipping**: `aus info` / `aus listen` report `peak <= -0.5 dBFS` (ideally `-1.0 dBFS` with master limiter active).
 3. **Masking & balance**: review `aus listen` per-lane LUFS and masking hints (dominant octave bands overlapping within 3 dB) and fix muddy overlaps via register, HPF, EQ, or lane gain.
 4. **Visual sanity**: inspect `aus look arrangement` and `aus look mix` (and `aus look curves` if using expressions/automation).
-5. **Sequential writes**: Audio Studio project revisions are atomic. Never run two workers mutating the same project concurrently — dispatch Sound Designer -> Arranger -> Mix Engineer sequentially, or pass `--expect-rev` strictly.
+5. **Sequential writes**: Audio Studio project revisions are atomic. Never run two workers mutating the same project concurrently — spawn Sound Designer -> Arranger -> Mix Engineer sequentially, or pass `--expect-rev` strictly.
