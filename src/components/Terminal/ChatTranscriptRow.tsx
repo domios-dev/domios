@@ -194,6 +194,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             message={message}
             onContentLayout={context.onContentLayout}
             streaming={streaming}
+            queued={deliveryView === "queued"}
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>

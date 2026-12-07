@@ -225,15 +225,25 @@ export function reconcileDeliveryStatusesModel(
   current: readonly DeliverySend[], statuses: readonly ChatSendStatus[],
   requested: readonly DeliverySend[] = current,
 ): readonly DeliverySend[] {
-  return current.map((send) => {
+  return current.flatMap((send) => {
     const prior = requested.find((item) => item.id === send.id);
     const candidates = statuses.filter(item => item.correlationId != null && item.correlationId === send.correlationId);
     const status = candidates.find(item => item.send_id === send.status?.send_id) ?? candidates[candidates.length - 1];
-    if (status) return applyDeliveryStatus(send, status);
+    if (status) return [applyDeliveryStatus(send, status)];
     if (!prior || prior.status !== send.status || prior.correlationId !== send.correlationId
-      || prior.requestFailed !== send.requestFailed) return send;
-    return reconcileDeliverySnapshot(send, statuses);
+      || prior.requestFailed !== send.requestFailed) return [send];
+    if (isStaleSystemHold(send, statuses)) return [];
+    return [reconcileDeliverySnapshot(send, statuses)];
   });
+}
+
+/** A queued report or message the daemon sent this tab exists only in the daemon's ledger. Once the
+    authoritative status read no longer lists it, nothing will ever release it, so it leaves the queue.
+    The user's own sends are never pruned this way. */
+export function isStaleSystemHold(send: DeliverySend, statuses: readonly ChatSendStatus[]): boolean {
+  return Boolean(send.status?.system_send) && send.status?.state === "held" && !send.dismissed
+    && !statuses.some((status) => status.send_id === send.status?.send_id
+      || (status.correlationId != null && status.correlationId === send.correlationId));
 }
 
 export function deliveryProjectionSends(

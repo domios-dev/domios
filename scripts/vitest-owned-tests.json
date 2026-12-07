@@ -241,6 +241,7 @@
   "src/components/Sidebar/SurfaceAttachments.test.tsx",
   "src/lib/surfaceActivity.test.ts",
   "src/lib/useInflowPass.test.tsx",
+  "src/components/Terminal/queuedSystemSend.test.ts",
   "src/lib/surfaceAppOpenDecision.test.ts",
   "src/lib/surfaceControlStore.test.tsx",
   "src/components/Surface/surfaceIcon.test.ts",

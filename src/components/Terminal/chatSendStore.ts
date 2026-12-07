@@ -549,7 +549,8 @@ export function reconcileDeliveryStatuses(
   }
   const current = readChatSends(tabId);
   const next = reconcileDeliveryStatusesModel(current, statuses, requested);
-  if (next.some((send, index) => send !== current[index])) publish(tabId, next);
+  // A pruned stale hold shortens the list, which an element-wise check alone would miss.
+  if (next.length !== current.length || next.some((send, index) => send !== current[index])) publish(tabId, next);
   const reconciled = new Map(statuses.map(status => [status.send_id, status]));
   const host = readHostChatSendStatuses(tabId);
   for (const [id, currentStatus] of host) {
