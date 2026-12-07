@@ -194,6 +194,7 @@ async fn serve_entry(
         }
         AppServerTarget::Backend { backend } => match backend {
             BackendProxyTarget::Running { port, .. } => {
+                note_proxy_agent_activity(&state, &app_id, None, &method, &headers);
                 proxy_managed_backend(port, None, uri.query(), method, headers, body, true).await
             }
             BackendProxyTarget::Unavailable { error, .. } => {
@@ -262,6 +263,7 @@ async fn serve_asset(
                 Some(BackendProxyTarget::Running { port, mount })
                     if matches_backend_mount(&rel_path, &mount) =>
                 {
+                    note_proxy_agent_activity(&state, &app_id, Some(&rel_path), &method, &headers);
                     return proxy_managed_backend(
                         port,
                         Some(&rel_path),
@@ -287,6 +289,7 @@ async fn serve_asset(
         }
         AppServerTarget::Backend { backend } => match backend {
             BackendProxyTarget::Running { port, .. } => {
+                note_proxy_agent_activity(&state, &app_id, Some(&rel_path), &method, &headers);
                 proxy_managed_backend(
                     port,
                     Some(&rel_path),
@@ -313,6 +316,7 @@ async fn serve_asset(
                 Some(BackendProxyTarget::Running { port, mount })
                     if matches_backend_mount(&rel_path, &mount) =>
                 {
+                    note_proxy_agent_activity(&state, &app_id, Some(&rel_path), &method, &headers);
                     return proxy_managed_backend(
                         port,
                         Some(&rel_path),
@@ -807,6 +811,35 @@ pub(super) fn is_dot_segment(segment: &str) -> bool {
         segment.to_ascii_lowercase().replace("%2e", ".").as_str(),
         "." | ".."
     )
+}
+
+fn note_proxy_agent_activity(
+    state: &AppServerState,
+    app_id: &str,
+    rel_path: Option<&str>,
+    method: &Method,
+    headers: &HeaderMap,
+) {
+    let caller = headers
+        .get("x-codeterm-tab-id")
+        .or_else(|| headers.get("x-domios-tab-id"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(caller) = caller else {
+        return;
+    };
+    let Some(svc) = state.svc.upgrade() else {
+        return;
+    };
+    let verb = rel_path
+        .and_then(|path| {
+            path.split('/')
+                .rev()
+                .find(|seg| !seg.is_empty() && !seg.eq_ignore_ascii_case("api"))
+        })
+        .unwrap_or_else(|| method.as_str());
+    svc.note_workspace_app_caller_activity(app_id, Some(caller), verb);
 }
 
 pub(super) fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {

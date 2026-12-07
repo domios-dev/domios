@@ -222,6 +222,14 @@ impl WorkspaceAppsRegistry {
         Ok(format!("http://127.0.0.1:{port}"))
     }
 
+    pub(crate) fn controller_tab_id(&self, app_id: &str) -> Option<String> {
+        let guard = self.inner.lock();
+        guard
+            .active
+            .get(app_id)
+            .and_then(|entry| entry.instance.controller_tab_id.clone())
+    }
+
     pub fn resolve_content_source(&self, app_id: &str) -> Option<WorkspaceAppSource> {
         let guard = self.inner.lock();
         guard

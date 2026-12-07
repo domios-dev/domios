@@ -190,6 +190,7 @@ impl WorkspaceAppsRegistry {
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
         check_control(svc, caller_tab_id, &current)?;
+        svc.note_workspace_app_caller_activity(&current.app_id, caller_tab_id, "state");
         let open_handles = validate_open_handles(&req.open_handles)?;
 
         let mut updated =
@@ -221,6 +222,11 @@ impl WorkspaceAppsRegistry {
         };
 
         let is_authorized_controller = scope::has_full_control(svc, caller_tab_id, &instance);
+        svc.note_workspace_app_caller_activity(
+            &instance.app_id,
+            caller_tab_id,
+            handle.unwrap_or("message"),
+        );
 
         let sender_tab_title = if let Some(tab_id) = caller_tab_id {
             let mux = svc.mux.read();
@@ -291,6 +297,7 @@ impl WorkspaceAppsRegistry {
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
         check_control(svc, caller_tab_id, &current)?;
+        svc.note_workspace_app_caller_activity(&current.app_id, caller_tab_id, "state");
 
         let updated =
             self.commit_active_update(svc, caller_tab_id, app_id, &current, |instance| {
@@ -431,6 +438,7 @@ impl WorkspaceAppsRegistry {
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
         check_control(svc, caller_tab_id, &current)?;
+        svc.note_workspace_app_caller_activity(&current.app_id, caller_tab_id, "state");
         let admission = scope::capture_active_app_admission(svc, &current)?;
 
         if current.backend.as_ref().is_some_and(|spec| {

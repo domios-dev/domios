@@ -526,14 +526,19 @@ impl WorkspaceAppsRegistry {
         app_ref: &str,
         query: InspectAppQuery,
     ) -> Result<Value, WorkspaceAppError> {
-        self.inspect_with_timeout(
-            svc,
-            caller_tab_id,
-            app_ref,
-            query,
-            Duration::from_millis(DEFAULT_INSPECT_TIMEOUT_MS),
-        )
-        .await
+        let result = self
+            .inspect_with_timeout(
+                svc,
+                caller_tab_id,
+                app_ref,
+                query,
+                Duration::from_millis(DEFAULT_INSPECT_TIMEOUT_MS),
+            )
+            .await;
+        if result.is_ok() {
+            svc.note_workspace_app_caller_activity(app_ref, caller_tab_id, "inspect");
+        }
+        result
     }
 
     pub async fn inspect_with_timeout(
