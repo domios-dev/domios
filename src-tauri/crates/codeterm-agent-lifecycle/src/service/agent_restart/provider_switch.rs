@@ -657,7 +657,11 @@ impl ProviderSwitchExt for ServiceContext {
             return Err("provider_switch_persist_failed: target binding was not saved; handoff was not sent".into());
         }
         operations::progress(self, &tab.id, "handoff");
-        self.send_provider_switch_handoff(authority, &handoff).map_err(|error| format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"))?;
+        if let Err(error) = self.send_provider_switch_handoff(authority, &handoff) {
+            self.schedule_session_persist_debounced();
+            self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+            return Err(format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"));
+        }
         self.schedule_session_persist_debounced();
         self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
         Ok(ProviderSwitchOutcome {

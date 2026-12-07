@@ -909,15 +909,18 @@ pub(super) fn create_router_with_preview_admission(
         )
         .route(
             "/api/attachments/clipboard-image",
-            post(clipboard_routes::save_clipboard_image),
+            post(clipboard_routes::save_clipboard_image)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/api/attachments/clipboard-file",
-            post(clipboard_routes::save_clipboard_file),
+            post(clipboard_routes::save_clipboard_file)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/api/clipboard/copy-image",
-            post(web_routes::copy_image_to_clipboard),
+            post(web_routes::copy_image_to_clipboard)
+                .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .route(
             "/api/agents/general/restart",
