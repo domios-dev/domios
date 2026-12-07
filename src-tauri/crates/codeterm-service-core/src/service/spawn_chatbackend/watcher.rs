@@ -10,8 +10,31 @@ pub(super) const POLL_IDLE_MS: u64 = 750;
 /// several tabs' loops from hammering it, without ending the loop.
 pub(super) const POLL_ADMISSION_BUSY_MS: u64 = 250;
 
+/// Wake-driven ticks start at least this far apart, so a fast stream coalesces to frame rate.
+pub(super) const POLL_WAKE_FLOOR_MS: u64 = 16;
+
 pub(super) fn admission_busy_delay_ms(current_ms: u64) -> u64 {
     current_ms.max(POLL_ADMISSION_BUSY_MS)
+}
+
+/// Waits for the session's next work signal; the timer is only the fallback for
+/// backends without a wake handle and for work no signal covers.
+pub(super) async fn wait_poll_tick(
+    wake: Option<&tokio::sync::Notify>,
+    fallback_ms: u64,
+    last_tick: tokio::time::Instant,
+) {
+    let fallback = tokio::time::sleep(std::time::Duration::from_millis(fallback_ms));
+    let Some(wake) = wake else {
+        return fallback.await;
+    };
+    tokio::select! {
+        () = fallback => {}
+        () = wake.notified() => {
+            let floor = std::time::Duration::from_millis(POLL_WAKE_FLOOR_MS);
+            tokio::time::sleep_until(last_tick + floor).await;
+        }
+    }
 }
 
 pub(super) fn next_poll_delay_ms(had_delta: bool, current_ms: u64) -> u64 {

@@ -339,3 +339,33 @@ fn dropping_a_replaced_vm_keeps_the_reloaded_vms_streams() {
     assert!(jobs.contains_key(&reloaded));
     assert!(jobs.contains_key(&other));
 }
+
+#[test]
+fn a_session_stream_belongs_to_its_session_vm_and_wakes_that_session() {
+    let _guard = TEST_LOCK.lock();
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let job = {
+        let _scope =
+            super::super::chatbackend::session::enter(Some("vm-session".into()), wake.clone());
+        start_stream_job("session-plugin", Some("vm-plugin")).unwrap()
+    };
+
+    assert!(push_stream_chunk(&job, "chunk".into()));
+    let woken = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(tokio::time::timeout(
+            Duration::from_secs(5),
+            wake.notified(),
+        ));
+    assert!(
+        woken.is_ok(),
+        "a chunk must wake the session that opened the stream"
+    );
+
+    drop_vm_jobs("session-plugin", "vm-plugin");
+    assert!(STREAM_JOBS.lock().contains_key(&job));
+    drop_vm_jobs("session-plugin", "vm-session");
+    assert!(!STREAM_JOBS.lock().contains_key(&job));
+}

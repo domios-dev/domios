@@ -15,12 +15,32 @@ pub(super) struct Capture {
 
 #[cfg(test)]
 pub(super) fn capture(reader: &mut impl Read) -> Capture {
-    capture_live(reader, None)
+    capture_into(reader, None, None)
+}
+
+#[cfg(test)]
+pub(super) fn capture_live(reader: &mut impl Read, live: Option<&Mutex<Vec<u8>>>) -> Capture {
+    capture_into(reader, live, None)
+}
+
+/// Captures one stream of a running job into its live output, waking the
+/// chatBackend session that started it after each retained chunk.
+pub(super) fn capture_job_stream(
+    reader: &mut impl Read,
+    live: Option<&Live>,
+    stderr: bool,
+) -> Capture {
+    let stream = live.map(|live| if stderr { &live.stderr } else { &live.stdout });
+    capture_into(reader, stream, live.and_then(|live| live.wake.as_deref()))
 }
 
 /// Captures like [`capture`] and mirrors each retained byte into `live`, so a poll
 /// can read the bounded prefix a still-running job has produced.
-pub(super) fn capture_live(reader: &mut impl Read, live: Option<&Mutex<Vec<u8>>>) -> Capture {
+fn capture_into(
+    reader: &mut impl Read,
+    live: Option<&Mutex<Vec<u8>>>,
+    wake: Option<&tokio::sync::Notify>,
+) -> Capture {
     let mut kept = Vec::new();
     let mut bytes = 0usize;
     let mut chunk = [0u8; 8192];
@@ -33,6 +53,9 @@ pub(super) fn capture_live(reader: &mut impl Read, live: Option<&Mutex<Vec<u8>>>
                 kept.extend_from_slice(&chunk[..retain]);
                 if let Some(live) = live.filter(|_| retain > 0) {
                     live.lock().extend_from_slice(&chunk[..retain]);
+                    if let Some(wake) = wake {
+                        wake.notify_one();
+                    }
                 }
             }
         }
@@ -49,9 +72,24 @@ pub(super) fn capture_live(reader: &mut impl Read, live: Option<&Mutex<Vec<u8>>>
 pub(super) struct Live {
     pub(super) stdout: Mutex<Vec<u8>>,
     pub(super) stderr: Mutex<Vec<u8>>,
+    wake: Option<Arc<tokio::sync::Notify>>,
+}
+
+/// Wakes the chatBackend session that started `job`, if one did.
+pub(super) fn wake_session(job: &super::ExecJob) {
+    if let Some(wake) = &job.wake {
+        wake.notify_one();
+    }
 }
 
 impl Live {
+    pub(super) fn waking(wake: Option<Arc<tokio::sync::Notify>>) -> Self {
+        Self {
+            wake,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn snapshot(&self) -> ExecResult {
         let text = |stream: &Mutex<Vec<u8>>| {
             let bytes = stream.lock();

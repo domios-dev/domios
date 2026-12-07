@@ -8,7 +8,8 @@ use super::{
     accept_watcher_verdict_id, admission_busy_delay_ms, apply_watcher_outcome_to_spec,
     clear_stale_watcher_inflight_spec, delta_signature, execute_watcher_actions_with,
     extract_watcher_verdicts, next_poll_delay_ms, plan_poll_tick, plan_watcher_tick,
-    tick_input_json, WatcherTickPlan, POLL_ACTIVE_MS, POLL_ADMISSION_BUSY_MS, POLL_IDLE_MS,
+    tick_input_json, wait_poll_tick, WatcherTickPlan, POLL_ACTIVE_MS, POLL_ADMISSION_BUSY_MS,
+    POLL_IDLE_MS, POLL_WAKE_FLOOR_MS,
 };
 use crate::agent::chat_types::{ChatMsg, StructuredChat};
 use crate::multiplexer::types::{WatcherPolicy, WatcherSpec};
@@ -1109,3 +1110,42 @@ fn tick_publishes_incremental_same_message_and_suppresses_duplicate_final() {
     assert!(!duplicate.emit);
 }
 mod prompt_layers;
+
+#[tokio::test(start_paused = true)]
+async fn session_wake_ends_the_poll_wait_before_its_fallback_timer() {
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let started = tokio::time::Instant::now();
+    let waiter = tokio::spawn({
+        let wake = wake.clone();
+        async move { wait_poll_tick(Some(wake.as_ref()), POLL_IDLE_MS, started).await }
+    });
+    tokio::task::yield_now().await;
+    wake.notify_one();
+    waiter.await.unwrap();
+    let waited = started.elapsed();
+    assert!(
+        waited < Duration::from_millis(POLL_IDLE_MS),
+        "waited {waited:?}"
+    );
+
+    // A signal raised while a tick runs is kept for the next wait, not lost.
+    wake.notify_one();
+    let tick = tokio::time::Instant::now();
+    wait_poll_tick(Some(wake.as_ref()), POLL_IDLE_MS, tick).await;
+    let waited = tick.elapsed();
+    assert!(
+        waited >= Duration::from_millis(POLL_WAKE_FLOOR_MS),
+        "waited {waited:?}"
+    );
+    assert!(
+        waited < Duration::from_millis(POLL_IDLE_MS),
+        "waited {waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn poll_wait_without_a_wake_handle_runs_on_the_fallback_timer() {
+    let started = tokio::time::Instant::now();
+    wait_poll_tick(None, POLL_IDLE_MS, started).await;
+    assert!(started.elapsed() >= Duration::from_millis(POLL_IDLE_MS));
+}

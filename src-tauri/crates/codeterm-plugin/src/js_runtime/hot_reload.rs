@@ -233,10 +233,14 @@ impl CapabilityRegistries {
         if caps.chat_backend.enabled()
             && (caps.agent_runtime.is_none() || caps.remote_task.is_some())
         {
-            self.chatbackend.register(
-                id.clone(),
-                Arc::new(super::JsChatBackend::from_manifest(vm.clone(), manifest)),
-            );
+            let backend = super::JsChatBackend::from_manifest(vm.clone(), manifest);
+            // Remote-task sessions read plugin-level state their discovery calls write.
+            let backend = if caps.remote_task.is_none() {
+                backend.with_session_vms()
+            } else {
+                backend
+            };
+            self.chatbackend.register(id.clone(), Arc::new(backend));
         }
         if caps.chat_preprocessor.enabled() {
             let mut preprocessor = super::JsChatPreprocessor::new(vm.clone(), id.clone());

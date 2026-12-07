@@ -226,13 +226,13 @@ fn run_with_host_env_for_job(
     let (out_live, err_live) = (output::live_for(job_id), output::live_for(job_id));
     if let Some(mut s) = child.stdout.take() {
         child.add_reader(std::thread::spawn(move || {
-            let buf = output::capture_live(&mut s, out_live.as_deref().map(|live| &live.stdout));
+            let buf = output::capture_job_stream(&mut s, out_live.as_deref(), false);
             let _ = out_tx.send(buf);
         }));
     }
     if let Some(mut s) = child.stderr.take() {
         child.add_reader(std::thread::spawn(move || {
-            let buf = output::capture_live(&mut s, err_live.as_deref().map(|live| &live.stderr));
+            let buf = output::capture_job_stream(&mut s, err_live.as_deref(), true);
             let _ = err_tx.send(buf);
         }));
     }
@@ -496,6 +496,7 @@ struct ExecJob {
     result: Option<serde_json::Value>,
     process: Arc<control::Process>,
     live: Option<Arc<output::Live>>,
+    wake: Option<Arc<tokio::sync::Notify>>,
     waiters: Vec<crate::converter::ConversionCancellation>,
     /// A retained job survives its waiters' timeouts and is removed by the poll
     /// that leaves no awaiting consumer, so a slow result is computed once.
@@ -562,7 +563,7 @@ pub(super) fn start_with_host_env(
         let mut jobs = EXEC_JOBS.lock();
         jobs.get_mut(&job_id).map(|job| {
             job.vm_instance = sandbox.vm_instance().map(str::to_owned);
-            job.live = Some(Arc::default());
+            job.live = Some(Arc::new(output::Live::waking(job.wake.clone())));
             job.process.clone()
         })
     }) else {
@@ -1082,6 +1083,7 @@ fn start_exec_job(plugin_id: &str) -> Result<String, String> {
         job_id.clone(),
         ExecJob {
             plugin_id,
+            wake: super::chatbackend::session::current_wake(),
             ..ExecJob::default()
         },
     );
@@ -1141,6 +1143,7 @@ fn finish_exec_job(job_id: &str, value: &serde_json::Value) {
             .get("outputTooLarge")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
         job.done_event.signal();
+        output::wake_session(job);
         for waiter in &job.waiters {
             waiter.notify_change();
         }
@@ -1156,6 +1159,7 @@ fn finish_json_job(job_id: &str, result: &str) {
         job.finished_at = Some(Instant::now());
         job.result = Some(result);
         job.done_event.signal();
+        output::wake_session(job);
         for waiter in &job.waiters {
             waiter.notify_change();
         }

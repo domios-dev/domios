@@ -218,6 +218,13 @@ pub trait ChatBackendProvider: Send + Sync {
         Ok(())
     }
 
+    /// Signalled when the session has new work for [`pump`](Self::pump)/[`poll`](Self::poll):
+    /// a send, a stream chunk, or exec output. `None` leaves the poll loop on its timer.
+    fn session_wake(&self, session_id: &str) -> Option<std::sync::Arc<tokio::sync::Notify>> {
+        let _ = session_id;
+        None
+    }
+
     /// Pull transcript after `cursor`: with a cursor, only the delta + next cursor;
     /// with `None`, the whole transcript (seeding the cursor). Empty `messages` ⇒ nothing new.
     fn poll(

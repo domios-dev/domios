@@ -824,3 +824,84 @@ fn open_session_grants_host_workspace_read_and_conditional_write() {
         assert_eq!(output.exists(), write_grant);
     }
 }
+
+fn woken(wake: &tokio::sync::Notify) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            wake.notified(),
+        ))
+        .is_ok()
+}
+
+#[test]
+fn session_vms_isolate_each_session_and_close_only_their_own() {
+    let vm = vm_with(
+        r#"const sessions = {};
+        module.exports.default = {
+            openSession(ctx) { sessions[ctx.tabId] = []; return { sessionId: ctx.tabId }; },
+            sendMessage(id, text) { sessions[id].push(text); return null; },
+            poll(id) { return { messages: [], cursor: Object.keys(sessions).join(",") + ":" + sessions[id].length }; },
+            closeSession(id) { delete sessions[id]; return null; }
+        };"#,
+    );
+    let backend = JsChatBackend::new(vm.clone(), "isolated").with_session_vms();
+    let a = backend.open_session(json!({ "tabId": "a" })).unwrap();
+    let b = backend.open_session(json!({ "tabId": "b" })).unwrap();
+    let vm_a = backend.session_runtime_identity(&a).unwrap();
+    let vm_b = backend.session_runtime_identity(&b).unwrap();
+    assert_ne!(vm_a, vm_b);
+    assert!(vm_a != vm.runtime_identity() && vm_b != vm.runtime_identity());
+
+    backend.send_message(&b, "hello").unwrap();
+    assert!(
+        woken(&backend.session_wake(&b).unwrap()),
+        "a send wakes its session"
+    );
+    let cursor = |id: &str| backend.poll(id, None).unwrap().cursor.unwrap();
+    assert_eq!(cursor(&a), "a:0", "each VM holds only its own session");
+    assert_eq!(cursor(&b), "b:1");
+
+    backend.close_session(&a).unwrap();
+    assert!(backend.session_runtime_identity(&a).is_none());
+    assert!(backend.session_wake(&a).is_none());
+    assert_eq!(
+        cursor(&b),
+        "b:1",
+        "closing a leaves b's VM and state intact"
+    );
+    assert_eq!(backend.session_runtime_identity(&b).unwrap(), vm_b);
+}
+
+#[test]
+fn a_session_vm_refuses_a_session_id_another_session_owns() {
+    let vm = vm_with(
+        r#"module.exports.default = { openSession() { return { sessionId: "fixed" }; } };"#,
+    );
+    let backend = JsChatBackend::new(vm, "fixed-id").with_session_vms();
+    let first = backend.open_session(json!({})).unwrap();
+    let owner = backend.session_runtime_identity(&first).unwrap();
+    assert!(backend.open_session(json!({})).is_err());
+    assert_eq!(backend.session_runtime_identity(&first).unwrap(), owner);
+}
+
+#[test]
+fn host_work_started_by_a_session_wakes_that_session() {
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let job = {
+        let _scope = session::enter(None, wake.clone());
+        super::super::host_exec::start_gated_job("session-wake", move || {
+            let _ = gate.recv();
+        })
+    };
+    release.send(()).unwrap();
+    assert!(
+        woken(&wake),
+        "job completion must wake the session that started it"
+    );
+    let _ = super::super::host_exec::poll("session-wake", &job);
+}
