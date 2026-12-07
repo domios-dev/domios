@@ -35,8 +35,6 @@ files:
     description: Musical craft, groove, arrangement dynamics, low-end separation, streaming loudness targets and revision discipline
   - path: specializations/audio-producer.yaml
     description: Rotterdom harness specialization for the Audio Studio Producer role
-  - path: specializations/audio-planner.yaml
-    description: Rotterdom harness specialization for the Audio Studio Musical Director role
   - path: specializations/audio-worker.yaml
     description: Rotterdom harness specialization for Audio Studio specialist workers
 
@@ -52,18 +50,6 @@ roles:
       source: team
       summary: Audio Studio Producer harness with exclusive shell, file and Domios coordination tools
       file: specializations/audio-producer.yaml
-
-  planner:
-    kind: manager
-    name: Musical Director
-    files: [docs/audio-workflow.md, docs/craft-and-mixing.md]
-    instructions_file: managers/planner.md
-    specialization:
-      harness: rotterdom
-      profile: audio-planner
-      source: team
-      summary: Audio Studio Musical Director harness for musical plans and section blueprints
-      file: specializations/audio-planner.yaml
 
   sound_designer:
     kind: worker
