@@ -406,7 +406,7 @@ The UI follows the Domios agent-first boundary: agents edit the project document
 
 ### Fat analog sounds
 
-For a weighty, focused lead, start from the `cinematic-lead` essence (`aus essence apply cinematic-lead --new-lane "Lead"` — 3-voice saw + driven ladder LP + explicit `filter.env` keeping sustain ≤ 4.5 kHz) or `bowed-solo-lead` (`essence-lab` mode 16). Reserve `analog-unison-saw` (7 wide voices) for pads/beds and `juno-stab` for chords. Add lane chorus + warm drive for analog glue: `aus lane set lane1 --drive tanh:0.25:6000 --chorus 0.6:4:0.25` (rate Hz, depth ms, mix 0–1).
+For a weighty, focused lead, read `aus essence show knowledge:weighty-leads` and start from `cinematic-lead` (`aus essence apply cinematic-lead --new-lane "Lead"` — 3-voice saw + driven ladder LP + explicit `filter.env` keeping sustain ≤ 4.5 kHz + `pitch.glide: 0.055`) or `bowed-solo-lead` (`essence-lab` mode 16). Reserve `analog-unison-saw` (7 wide voices) for pads/beds and `juno-stab` for chords. Add lane chorus + warm drive for analog glue: `aus lane set lane1 --drive tanh:0.25:6000 --chorus 0.6:4:0.25` (rate Hz, depth ms, mix 0–1).
 
 ### Make and use a plugin
 

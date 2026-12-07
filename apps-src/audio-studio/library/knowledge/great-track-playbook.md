@@ -25,6 +25,7 @@ Open only the relevant digest for detail, for example `aus essence show groove-s
 
 ## Timbre, arrangement and energy
 
+- [ ] **Weighty leads & oscillation math**: read `aus essence show knowledge:weighty-leads` before designing a main lead or bass — keep lead sustain cutoff `<= 6*f0` and `<= 4.5 kHz` (always set `filter.env` explicitly when `filter.env_amount != 0`), use 3-voice unison + ladder drive (`cinematic-lead`, `bowed-solo-lead`, `weighty-bass`) instead of wide-open 7-voice pads or square waves, leave **25–45% rests** in 8-bar Q/A phrases, and apply delayed vibrato / glide expressions on sustained notes.
 - [ ] Choose an onset, sustain and decay for each part. Compare a bell, string and pad at matched pitch and level; spectral distribution and time evolution both affect identity. [Grey](research/timbre-space-grey.md), [articulation](research/orchestral-articulation.md), [ambient texture](research/ambient-space.md)
 - [ ] In each section identify the foreground and which parts answer or support it. Try fewer concurrent parts, different registers or a 1–3 dB level change before adding processing. [Masking](research/masking-mix.md), [jazz recording](research/jazz-recording-context.md)
 - [ ] Sketch a section-by-section density and energy contour; compare a static eight bars with one layer entering after four. Preserve contrast if the brief calls for a quiet or restrained arc. [House craft](research/house-arrangement.md), [programme dynamics](research/broadcast-loudness.md)
