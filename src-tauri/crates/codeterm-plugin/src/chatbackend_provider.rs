@@ -210,6 +210,13 @@ pub trait ChatBackendProvider: Send + Sync {
         Err(ChatBackendError::Call(CONTEXT_OWNER_UNSUPPORTED.into()))
     }
 
+    /// Stop the session's in-flight turn. `Ok(false)` means the backend has no
+    /// cancel route or nothing was running; `Ok(true)` means the turn was cancelled.
+    fn cancel_turn(&self, session_id: &str) -> Result<bool, ChatBackendError> {
+        let _ = session_id;
+        Ok(false)
+    }
+
     /// Advance in-flight async work, called by the poll loop each tick before
     /// [`poll`](Self::poll) so an async chatBackend progresses on the real daemon.
     /// Optional no-op default; best-effort — a pump error must not kill the loop.

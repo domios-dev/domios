@@ -24,6 +24,13 @@ test("runtime tabs interrupt through the tab stop route", () => {
   assert.deepEqual(interruptAgentArgs(runtimeTab), { tabId: "runtime" });
 });
 
+test("session-only chatBackend tabs show Stop and interrupt through the tab stop route", () => {
+  const sessionTab = { id: "session-only", pty_id: null, agent_type: "opaque-backend", backing: { kind: "chat_backend", plugin_id: "opaque-backend", session_id: "own-session" } } as Tab;
+  assert.deepEqual(interruptAgentArgs(sessionTab), { tabId: "session-only" });
+  const working: TabAgentState = { state: "working" };
+  assert.equal(showStopControl(tabActivity({ ...sessionTab, agent_state: working }, "Working"), sessionTab), true);
+});
+
 test("tabs without a PTY or runtime cannot interrupt", () => {
   assert.equal(interruptAgentArgs({ id: "ordinary", pty_id: null }), null);
 });

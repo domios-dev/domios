@@ -1110,6 +1110,7 @@ fn tick_publishes_incremental_same_message_and_suppresses_duplicate_final() {
     assert!(!duplicate.emit);
 }
 mod prompt_layers;
+mod session_turn;
 
 #[tokio::test(start_paused = true)]
 async fn session_wake_ends_the_poll_wait_before_its_fallback_timer() {

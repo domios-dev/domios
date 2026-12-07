@@ -12,6 +12,42 @@ pub(super) enum RuntimeFirstTurn {
     Task(String),
 }
 
+pub(super) fn stamp_chatbackend_launch_identity(
+    tab: &mut crate::multiplexer::types::Tab,
+    metadata: &crate::service::spawn::ChatBackendLaunchMetadata,
+) {
+    crate::service::spawn::stamp_launch_authority(tab, &metadata.params);
+    let agent = &metadata.agent;
+    tab.restorable_launch.account_id = agent.account_id.clone();
+    tab.restorable_launch.account_namespace = agent.account_namespace.clone();
+    tab.worker_id = agent.worker_id.clone();
+    tab.provisioned_cwd = agent.provisioned_cwd.clone();
+    tab.report_target_tab_id = agent.report_target_tab_id.clone();
+    tab.spawned_by_tab_id = agent.spawned_by_tab_id.clone();
+    tab.agent_type = Some(agent.provider.clone());
+    tab.agent_planned_model = agent.planned_model.clone();
+    tab.agent_requested_model = agent.model.clone();
+    tab.agent_provider_resolved_model = agent.model.clone();
+    crate::service::reasoning_effort::persist_launch_identity(
+        tab,
+        agent.planned_reasoning_effort.as_deref(),
+        agent.reasoning_effort.as_deref(),
+    );
+}
+
+pub(super) fn runtime_resume_thread(
+    existing: Option<&str>,
+    requested: Option<&str>,
+) -> Result<Option<String>, String> {
+    match (existing, requested) {
+        (Some(existing), Some(requested)) if existing != requested => {
+            Err("Runtime launch cannot replace the exact bound thread".into())
+        }
+        (Some(thread), _) | (None, Some(thread)) => Ok(Some(thread.into())),
+        (None, None) => Ok(None),
+    }
+}
+
 pub(super) fn runtime_pending_payload(
     existing: Option<&crate::multiplexer::types::PendingDeliveryRecord>,
     agent: &crate::service::spawn::AgentSpawnSpec,
@@ -44,15 +80,9 @@ pub(super) fn runtime_initial_payload(
         )
     });
     if instructions_capable {
-        let prompt = crate::agent::provider::StarterPrompt::AssignedTask;
-        let text = crate::service::launch_delivery::assigned_task_starter(
-            provider
-                .and_then(|provider| provider.starter_prompt_text(prompt))
-                .as_deref(),
-        );
-        return Some(RuntimeFirstTurn::Starter(
-            crate::service::launch_delivery::mark_starter_prompt(prompt, text),
-        ));
+        return Some(RuntimeFirstTurn::Starter(assigned_task_starter_turn(
+            provider,
+        )));
     }
     Some(RuntimeFirstTurn::Task(
         match agent.task_preamble.as_deref() {
@@ -60,6 +90,35 @@ pub(super) fn runtime_initial_payload(
             None => task.into(),
         },
     ))
+}
+
+fn assigned_task_starter_turn(
+    provider: Option<&dyn crate::agent::provider::AgentProvider>,
+) -> String {
+    let prompt = crate::agent::provider::StarterPrompt::AssignedTask;
+    let text = crate::service::launch_delivery::assigned_task_starter(
+        provider
+            .and_then(|provider| provider.starter_prompt_text(prompt))
+            .as_deref(),
+    );
+    crate::service::launch_delivery::mark_starter_prompt(prompt, text)
+}
+
+/// A session-only chatBackend already holds the brief in its openSession prompt
+/// (`move_chatbackend_task_to_system_prompt`), so its first turn is the starter alone.
+pub(super) fn chatbackend_session_first_turn(
+    launch: &crate::service::spawn::ChatBackendLaunchMetadata,
+    provider: Option<&dyn crate::agent::provider::AgentProvider>,
+) -> Option<String> {
+    if launch.owner_linkage.is_some() {
+        return None;
+    }
+    launch
+        .agent
+        .task
+        .as_deref()
+        .filter(|task| !task.trim().is_empty())?;
+    Some(assigned_task_starter_turn(provider))
 }
 
 pub(super) fn bind_launch_prompt_layers(
@@ -133,6 +192,8 @@ pub(crate) struct ChatBackendRuntimeLaunch {
     pub(super) emit_state_change: bool,
     pub(super) cron_owned: bool,
     pub(super) cron_owner: Option<CronRunAuthority>,
+    /// Set only by a fresh session-only spawn; restore and reopen never carry one.
+    pub(super) first_turn: Option<String>,
 }
 
 impl ChatBackendRuntimeLaunch {
@@ -186,7 +247,57 @@ impl ChatBackendRuntimeLaunch {
             &self.tab_id,
             crate::agent::kpi_ledger::TabCreatedKind::Agent,
         );
+        if let Some(turn) = self.first_turn.as_deref() {
+            svc.deliver_chatbackend_first_turn(&self.tab_id, turn);
+        }
         Ok(())
+    }
+}
+
+impl ServiceContext {
+    /// Binds the plan attempt before openSession freezes the session's host.exec
+    /// environment, and returns the starter a fresh session-only launch delivers.
+    pub(super) fn prepare_chatbackend_session_launch(
+        &self,
+        ws_id: &str,
+        tab_id: &str,
+        plugin_id: &str,
+        launch: Option<&crate::service::spawn::ChatBackendLaunchMetadata>,
+        watcher: bool,
+        rollback: bool,
+    ) -> Result<Option<String>, String> {
+        let Some(launch) = launch else {
+            return Ok(None);
+        };
+        if launch.params.task_launch_authority.is_some() {
+            if let Err(error) = self.prepare_runtime_worker_binding(&launch.params, tab_id) {
+                if rollback {
+                    self.rollback_provisional_tab(ws_id, tab_id);
+                    let _ = self.revoke_agent_pad(tab_id);
+                }
+                return Err(error);
+            }
+        }
+        if watcher {
+            return Ok(None);
+        }
+        let provider = self.agent_registry.provider_arc(plugin_id);
+        Ok(chatbackend_session_first_turn(launch, provider.as_deref()))
+    }
+
+    /// Exactly one write through the bound session's send path; a refusal or an
+    /// unconfirmed write is logged, never replayed, and leaves the open session intact.
+    pub(super) fn deliver_chatbackend_first_turn(&self, tab_id: &str, turn: &str) {
+        let Some((plugin_id, session_id)) = self.tab_chat_backing(tab_id) else {
+            log::warn!("[spawn.chatbackend] first turn skipped tab={tab_id}: backing lost");
+            return;
+        };
+        let input = crate::service::messenger::AgentInput::Launch(
+            crate::service::messenger::LaunchBootstrap::new(turn),
+        );
+        if let Err(error) = self.chatbackend_send(&plugin_id, &session_id, &input) {
+            log::warn!("[spawn.chatbackend] first turn not confirmed tab={tab_id}: {error}");
+        }
     }
 }
 

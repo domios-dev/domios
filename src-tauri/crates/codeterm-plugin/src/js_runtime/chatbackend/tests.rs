@@ -904,3 +904,64 @@ fn host_work_started_by_a_session_wakes_that_session() {
     );
     let _ = super::super::host_exec::poll("session-wake", &job);
 }
+
+#[test]
+fn cancel_turn_runs_on_the_owning_session_vm_and_wakes_its_poll_loop() {
+    let vm = vm_with(
+        r#"const running = {};
+        module.exports.default = {
+            openSession(ctx) { running[ctx.tabId] = true; return { sessionId: ctx.tabId }; },
+            cancelTurn(id) { const was = running[id] === true; running[id] = false; return { cancelled: was }; },
+            poll(id) { return { messages: [], cursor: String(running[id]) }; }
+        };"#,
+    );
+    let backend = JsChatBackend::new(vm, "cancelling").with_session_vms();
+    let a = backend.open_session(json!({ "tabId": "a" })).unwrap();
+    let b = backend.open_session(json!({ "tabId": "b" })).unwrap();
+
+    assert!(backend.cancel_turn(&a).unwrap());
+    assert!(
+        woken(&backend.session_wake(&a).unwrap()),
+        "a cancel wakes its session poll loop"
+    );
+    let cursor = |id: &str| backend.poll(id, None).unwrap().cursor.unwrap();
+    assert_eq!(cursor(&a), "false");
+    assert_eq!(
+        cursor(&b),
+        "true",
+        "cancel reaches only the owning session VM"
+    );
+    assert!(
+        !backend.cancel_turn(&a).unwrap(),
+        "an idle session reports nothing cancelled"
+    );
+}
+
+#[test]
+fn cancel_turn_without_export_reports_not_cancelled() {
+    let backend = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { openSession() { return { sessionId: "s" }; } };"#),
+        "no-cancel",
+    );
+    let session = backend.open_session(json!({})).unwrap();
+    assert!(!backend.cancel_turn(&session).unwrap());
+}
+
+#[test]
+fn cancel_turn_accepts_boolean_and_empty_results() {
+    let refused = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { cancelTurn() { return false; } };"#),
+        "cancel-flag",
+    );
+    assert!(!refused.cancel_turn("s").unwrap());
+    let requested = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { cancelTurn() {} };"#),
+        "cancel-unit",
+    );
+    assert!(requested.cancel_turn("s").unwrap());
+    let failing = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { cancelTurn() { throw new Error("opaque"); } };"#),
+        "cancel-error",
+    );
+    assert!(failing.cancel_turn("s").is_err());
+}

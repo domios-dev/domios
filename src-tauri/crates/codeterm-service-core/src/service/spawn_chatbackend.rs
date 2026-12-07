@@ -12,9 +12,11 @@ pub(super) mod live_transcript;
 mod role;
 #[path = "spawn_chatbackend/runtime_launch.rs"]
 mod runtime_launch;
-use runtime_launch::ChatBackendRuntimeLaunch;
 #[cfg(test)]
-use runtime_launch::{runtime_initial_payload, runtime_pending_payload, RuntimeFirstTurn};
+use runtime_launch::{
+    runtime_initial_payload, runtime_pending_payload, runtime_resume_thread, RuntimeFirstTurn,
+};
+use runtime_launch::{stamp_chatbackend_launch_identity, ChatBackendRuntimeLaunch};
 #[path = "spawn_chatbackend/watcher.rs"]
 mod watcher;
 use watcher::*;
@@ -38,42 +40,6 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     crate::async_runtime::spawn(fut);
-}
-
-fn stamp_chatbackend_launch_identity(
-    tab: &mut crate::multiplexer::types::Tab,
-    metadata: &super::spawn::ChatBackendLaunchMetadata,
-) {
-    super::spawn::stamp_launch_authority(tab, &metadata.params);
-    let agent = &metadata.agent;
-    tab.restorable_launch.account_id = agent.account_id.clone();
-    tab.restorable_launch.account_namespace = agent.account_namespace.clone();
-    tab.worker_id = agent.worker_id.clone();
-    tab.provisioned_cwd = agent.provisioned_cwd.clone();
-    tab.report_target_tab_id = agent.report_target_tab_id.clone();
-    tab.spawned_by_tab_id = agent.spawned_by_tab_id.clone();
-    tab.agent_type = Some(agent.provider.clone());
-    tab.agent_planned_model = agent.planned_model.clone();
-    tab.agent_requested_model = agent.model.clone();
-    tab.agent_provider_resolved_model = agent.model.clone();
-    super::reasoning_effort::persist_launch_identity(
-        tab,
-        agent.planned_reasoning_effort.as_deref(),
-        agent.reasoning_effort.as_deref(),
-    );
-}
-
-fn runtime_resume_thread(
-    existing: Option<&str>,
-    requested: Option<&str>,
-) -> Result<Option<String>, String> {
-    match (existing, requested) {
-        (Some(existing), Some(requested)) if existing != requested => {
-            Err("Runtime launch cannot replace the exact bound thread".into())
-        }
-        (Some(thread), _) | (None, Some(thread)) => Ok(Some(thread.into())),
-        (None, None) => Ok(None),
-    }
 }
 
 impl ServiceContext {
@@ -521,6 +487,20 @@ impl ServiceContext {
                 None,
             )?;
         }
+        let first_turn = (!local_runtime && !cloud)
+            .then(|| {
+                let rollback = provisional.is_none();
+                self.prepare_chatbackend_session_launch(
+                    &ws_id,
+                    &tab_id,
+                    &plugin_id,
+                    launch,
+                    watcher.is_some(),
+                    rollback,
+                )
+            })
+            .transpose()?
+            .flatten();
         let budget_notice = self.workspace_tab_budget_notice(&ws_id);
         let handle = TabHandle {
             command_submission: None,
@@ -555,6 +535,7 @@ impl ServiceContext {
                         )
                     }),
                 cron_owner: provisional.map(|owner| owner.transfer()),
+                first_turn,
             },
         ))
     }

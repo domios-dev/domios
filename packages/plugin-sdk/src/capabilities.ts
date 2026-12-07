@@ -540,6 +540,8 @@ export interface ChatBackend {
   abortAgentTask?(runId: string): void;
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});
   sendMessage(sessionId: string, text: string): void;
+  // Optional Stop: cancel the session's in-flight turn. Nothing or `true` means cancelled; omit if turns cannot stop.
+  cancelTurn?(sessionId: string): void | boolean | {cancelled: boolean};
   // Optional turn-advance, called each tick before `poll` so an async backend drains its tickets. Best-effort; omit if synchronous.
   pump?(sessionId: string): void;
   poll(

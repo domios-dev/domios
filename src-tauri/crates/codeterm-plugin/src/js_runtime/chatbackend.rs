@@ -272,6 +272,31 @@ struct PluginModel {
     group: Option<String>,
 }
 
+/// `cancelTurn` may return nothing (cancel requested), a boolean, or `{ cancelled }`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CancelOut {
+    Flag(bool),
+    Receipt {
+        #[serde(default = "cancel_requested")]
+        cancelled: bool,
+    },
+    Unit(()),
+}
+
+fn cancel_requested() -> bool {
+    true
+}
+
+impl CancelOut {
+    fn cancelled(&self) -> bool {
+        match self {
+            Self::Flag(cancelled) | Self::Receipt { cancelled } => *cancelled,
+            Self::Unit(()) => true,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct PluginPreset {
     id: String,
@@ -627,6 +652,19 @@ impl ChatBackendProvider for JsChatBackend {
             }
             Err(e) => Err(map_err("sendTurn", e)),
         }
+    }
+
+    fn cancel_turn(&self, session_id: &str) -> Result<bool, ChatBackendError> {
+        let call = self.session_call(session_id);
+        let out = match call_json::<CancelOut>(&call.vm, "cancelTurn", &[json!(session_id)]) {
+            Ok(out) => out,
+            Err(VmError::MissingFunction(_)) => return Ok(false),
+            Err(VmError::Script(msg)) if msg.contains("not a function") => return Ok(false),
+            Err(error) => return Err(map_err("cancelTurn", error)),
+        };
+        drop(call);
+        self.wake_session(session_id);
+        Ok(out.cancelled())
     }
 
     fn pump(&self, session_id: &str) -> Result<(), ChatBackendError> {
