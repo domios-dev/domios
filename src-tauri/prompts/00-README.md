@@ -46,6 +46,8 @@ All in-binary prompt sources live in `src-tauri/prompts/`. Their loader constant
 | `qa_pipeline_discipline.md` | `QA_PIPELINE_DISCIPLINE` | Worker host text | — | `role_preset.rs` — appended after every Worker type's prose; also the worker charter and Orchestrator heartbeat |
 | `orchestrator_onboarding.md` | `ORCHESTRATOR_ONBOARDING` | Promotion onboarding | `{infra_brief}` | `service/orchestrator_onboard.rs` — delivered when an existing agent tab becomes Orchestrator |
 | `manager_bootstrap.md` | `MANAGER_BOOTSTRAP_TEMPLATE` | Team manager bootstrap | role/team/plan/project placeholders | `service/role_identity.rs` — shared manager identity rendered before launch delivery |
+| `manager_bootstrap_planless.md` | `MANAGER_BOOTSTRAP_PLANLESS_TEMPLATE` | Planless team manager bootstrap | role/team/project placeholders | `service/role_identity.rs` — manager identity rendered for teams with `planning: false` |
+| `planless_team.md` | `PLANLESS_TEAM` | Planless manager host text | — | `role_preset.rs` — appended instead of `plan_task_flags.md` for Orchestrator roles in teams with `planning: false` |
 | `team_bootstrap_starter.md` | `TEAM_BOOTSTRAP_STARTER` | Provider-visible team wake-up turn | — | `codeterm-plugin` host injects one shared starter into every provider launch |
 | `cron_report_hint.md` | `CRON_REPORT_HINT` | Cron suffix | — | `cron/task_text.rs` — appended when a cron job has a `report_target_tab_id` |
 | `cron_complete_suffix.md` | `CRON_COMPLETE_SUFFIX` | Cron suffix | `{}` (run_id) | `service/cron.rs`, `cron/scheduler.rs` — always appended |
