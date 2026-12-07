@@ -245,8 +245,16 @@ fn shared_section_range(prompt: &str) -> Option<std::ops::Range<usize>> {
         let line = line.trim_end();
         (line.starts_with("## ") && line.rsplit(' ').next() == Some(marker)).then_some(at)
     })?;
-    let end = prompt[start..]
-        .find(&format!("\n\n{ASSIGNMENT_HEADING}\n\n"))
+    let tail = &prompt[start..];
+    let assignment = tail.find(&format!("\n\n{ASSIGNMENT_HEADING}\n\n"));
+    let role_authority = tail.find(&format!(
+        "\n\n{}",
+        crate::service::orchestrator::ROLE_AUTHORITY
+    ));
+    let end = [assignment, role_authority]
+        .into_iter()
+        .flatten()
+        .min()
         .map_or(prompt.len(), |at| start + at);
     Some(start..end)
 }

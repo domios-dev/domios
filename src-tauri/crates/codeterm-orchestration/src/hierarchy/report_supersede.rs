@@ -48,14 +48,14 @@ impl RejectedReportHolds {
         task_id: &str,
     ) -> Vec<RejectedReportHold> {
         let mut holds = self.holds.lock();
-        let (taken, kept): (Vec<_>, VecDeque<_>) =
+        let (taken, kept): (VecDeque<_>, VecDeque<_>) =
             std::mem::take(&mut *holds).into_iter().partition(|hold| {
                 hold.from_tab_id == from_tab_id
                     && hold.plan_id == plan_id
                     && hold.task_id == task_id
             });
         *holds = kept;
-        taken
+        taken.into()
     }
 }
 
