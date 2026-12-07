@@ -6,7 +6,7 @@ import { RowMenuIsolate } from "../messageMenu";
 import { ThoughtLine } from "./ThoughtLine";
 import { StatusGlyph, statusName, type RenderStreamAction } from "./ToolActivityStream";
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
-import { isLiveToolEvent, LivePreview } from "./LivePreview";
+import { isLiveToolEvent } from "./LivePreview";
 import { toolEventVisual } from "./toolVisualModel";
 
 const OPEN_MEMBERS_BY_RUN = new Map<string, Set<string>>();
@@ -152,6 +152,9 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
                   {toolRun.runningCount > 1 ? `${toolRun.runningCount} running` : "running"}
                 </span>
               )}
+              {!expanded && liveMember && (
+                <span data-testid="chat-tool-run-now" aria-hidden="true" className="ct-live-line">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
+              )}
               {toolRun.failedCount > 0 && (
                 <span
                   data-testid="chat-tool-run-failures"
@@ -179,15 +182,6 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             onToggle={() => onToggle(!expanded)}
           />
         </div>
-        {!expanded && liveMember && (
-          <>
-            <div data-testid="chat-tool-run-now" className="ct-live-now">
-              <StatusGlyph status={liveMember.status} />
-              <span>{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
-            </div>
-            <LivePreview event={liveMember} />
-          </>
-        )}
         {/* A failed call is ordinary: it stays inside its group, counted quietly in the header. */}
         <div
           id={regionId}

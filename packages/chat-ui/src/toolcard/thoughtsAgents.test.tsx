@@ -165,17 +165,17 @@ describe("concise thoughts", () => {
     expect(line.querySelector('[data-testid="chat-thought-text"]')?.textContent).toBe(full);
   });
 
-  it("holds one fixed window while a thought streams, then clamps once it settles", async () => {
+  it("streams a thought in a window of at most three lines, then clamps to the same height once it settles", async () => {
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host);
     const body = () => host.querySelector<HTMLElement>('[data-testid="chat-thought-line"]')!;
     for (const text of ["First", ["First line", "second line", "third line", "fourth line", "fifth line"].join("\n")]) {
       await act(async () => root.render(<ThoughtLine text={text} streaming />));
-      expect(body().style.height).toBe("54px");
+      expect(body().style.maxHeight).toBe("54px");
       expect(body().style.overflow).toBe("hidden");
     }
     await act(async () => root.render(<ThoughtLine text="First line" />));
-    expect(body().style.height).toBe("");
+    expect(body().style.maxHeight).toBe(""); expect(body().style.justifyContent).toBe("");
     await act(async () => root.unmount());
     host.remove();
   });

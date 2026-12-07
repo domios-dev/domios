@@ -37,35 +37,31 @@ const step = (i: number, running = false): NormalizedChatMessage => ({
 });
 
 describe("live work on running tool calls", () => {
-  it("marks a running edit live and shows its growing diff, newest line last", async () => {
+  it("marks a running edit live and shows its newest changed line inside the header, not under it", async () => {
     const view = await render([edit("running")]);
     const card = view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]');
     expect(card?.dataset.live).toBe("true");
-    const lines = [...view.querySelectorAll('[data-testid="chat-live-preview"] > div')].map((n) => n.textContent);
-    expect(lines).toEqual(["- const a = 1;", "+ const a = 2;", "+ const b = 3;"]);
+    const line = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe("+ const b = 3;");
+    expect(line?.dataset.mark).toBe("+");
+    expect(line?.closest(".ct-card__header")).not.toBeNull();
   });
 
-  it("holds the diff preview at four lines from its first line, so the chat below never moves while it streams", async () => {
-    const big: NormalizedChatMessage = { ...edit("running"), toolEdits: [{ path: "src/a.ts", old: ["a", "b", "c"].join("\n"), new: ["d", "e", "f"].join("\n") }] };
-    let view = await render([{ ...big, toolEdits: [{ path: "src/a.ts", old: "", new: "x" }] }]);
-    let strip = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
-    expect(strip?.querySelectorAll(":scope > div").length).toBe(1);
-    expect(strip?.style.height).toBe("64px");
-    view = await render([big]);
-    strip = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
-    expect(strip?.querySelectorAll(":scope > div").length).toBe(4);
-    expect(strip?.style.height).toBe("64px");
-    view = await render([{ ...big, toolEdits: [{ path: "src/a.ts", old: "", new: "x" }] }]);
-    strip = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
-    expect(strip?.querySelectorAll(":scope > div").length).toBe(1);
-    expect(strip?.style.height).toBe("64px");
+  it("replaces its one line as the diff streams, never adding rows", async () => {
+    const big: NormalizedChatMessage = { ...edit("running"), toolEdits: [{ path: "src/a.ts", old: "a\nb\nc", new: "d\ne\nf" }] };
+    for (const message of [{ ...big, toolEdits: [{ path: "src/a.ts", old: "", new: "x" }] }, big]) {
+      const view = await render([message]);
+      expect(view.querySelectorAll('[data-testid="chat-live-preview"]').length).toBe(1);
+      expect(view.querySelector('[data-testid="chat-live-preview"]')?.textContent).toBe(message === big ? "+ f" : "+ x");
+    }
   });
 
-  it("reads the changed lines of unified hunks when the runtime sends a file diff instead of old/new text", async () => {
+  it("reads the newest changed line of unified hunks when the runtime sends a file diff instead of old/new text", async () => {
     const view = await render([{ id: "patch-1", type: "tool_call", content: "edit_file", toolId: "tu-patch", toolName: "edit_file", toolKind: "edit", toolStatus: "running",
       fileDiffs: [{ path: "src/a.ts", additions: 1, deletions: 1, hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [" keep", "-const a = 1;", "+const a = 2;"] }] }] }]);
-    const lines = [...view.querySelectorAll('[data-testid="chat-live-preview"] > div')].map((n) => n.textContent);
-    expect(lines).toEqual(["- const a = 1;", "+ const a = 2;"]);
+    const line = view.querySelector('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe("+ const a = 2;");
+    expect(line?.closest('[data-testid="file-diff-header"]')).not.toBeNull();
   });
 
   it("is not live once the call finished, nor while it only waits (not running)", async () => {
@@ -81,6 +77,7 @@ describe("live work on running tool calls", () => {
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run?.dataset.live).toBe("true");
     expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.textContent).toContain("#3 Click 3");
+    expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.closest('[data-testid="chat-tool-run-toggle"]')).not.toBeNull();
     view = await render([step(1), done("tu-1"), step(2), done("tu-2"), step(3), done("tu-3")]);
     expect(view.querySelector('[data-testid="chat-tool-run-now"]')).toBeNull();
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')?.dataset.live).toBeUndefined();

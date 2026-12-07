@@ -6,10 +6,10 @@ import { thoughtPresentation } from "./thoughtModel";
 import { RichMarkdown } from "../MarkdownBody";
 import "./thoughtLine.css";
 
-/** A thought still arriving holds three lines from its first word and shows its newest lines, the oldest fading out at
- *  the top, so the transcript never grows under the reader while it streams. Settled, it clamps to its first lines. */
+/** A thought still arriving shows its newest lines in a window of at most three, the oldest fading out at the top.
+ *  Settled, it clamps to its first three lines: the same height, so nothing moves when the thought ends. */
 const LIVE_WINDOW: CSSProperties = {
-  height: 54,
+  maxHeight: 54,
   overflow: "hidden",
   display: "flex",
   flexDirection: "column",
