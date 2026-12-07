@@ -106,7 +106,7 @@ import { ChatSetupState, chatSetupView } from "./ChatSetupState";
 import { usePlanRefResolver } from "./usePlanRefResolver";
 import { chatPlanRefView } from "./chatPlanRef";
 import { useChatLayoutInsets } from "./useChatLayoutInsets";
-import { ChatHighlightBudgetProvider } from "@codeterm/chat-ui";
+import { ChatHighlightBudgetProvider, ownerStopEchoIds } from "@codeterm/chat-ui";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll } from "./useChatScroll";
 import { resolveTabNavigationTarget } from "./tabNavigation";
@@ -396,10 +396,12 @@ function TabSessionChatBody({
     attachmentError: attachmentState === "failed" ? error : null,
     locked: tabLock.locked,
   });
+  // A Stop the owner pressed shows once, as their note; the runtime's "Response was interrupted" echo of it hides.
+  const ownerStopEchoes = useMemo(() => ownerStopEchoIds(enrichedMessages.map(({ msg }) => msg)), [enrichedMessages]);
   const renderedEnrichedMessages = useMemo(
-    () => transientChatRows(chatWindowRows(enrichedMessages.filter(({ msg }) => setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
+    () => transientChatRows(chatWindowRows(enrichedMessages.filter(({ msg }) => ownerStopEchoes.has(msg.id) ? false : setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
       : !isSessionIntentOnlyMessage(msg) && (showRemoteState || snapshotReady || !firstTurnReady || isLocalSendRow(msg, localFirstTurnSends)))), transientChat),
-    [enrichedMessages, setupView.kind, snapshotReady, firstTurnReady, localFirstTurnSends, undelivered, showRemoteState, transientChat],
+    [enrichedMessages, ownerStopEchoes, setupView.kind, snapshotReady, firstTurnReady, localFirstTurnSends, undelivered, showRemoteState, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;

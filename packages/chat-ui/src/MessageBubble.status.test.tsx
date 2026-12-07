@@ -85,6 +85,17 @@ it("renders calm dot+word stopReason notices with a ghost Continue action for li
     expect(refusal.textContent).toContain("Agent refused this request");
     expect(refusal.textContent).not.toContain("refusal");
     expect(refusal.querySelector("button")).toBeNull();
+
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      onContinueTurn={() => { continued += 1; }}
+      message={{ id: "turn:4:stop", type: "system", systemSubtype: "turn_stop_reason", content: "Turn cancelled by owner." }}
+    />));
+    const owner = host.querySelector('[data-testid="chat-turn-stop-reason"]')!;
+    expect(owner.getAttribute("data-tone")).toBe("owner");
+    expect(owner.className).toBe("ct-turn-stop-owner");
+    expect(owner.textContent).toBe("Stopped by you");
+    expect(owner.querySelector("button")).toBeNull();
   } finally {
     await act(async () => root.unmount());
   }

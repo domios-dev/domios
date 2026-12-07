@@ -23,3 +23,16 @@
 .ct-turn-stop__details > summary:hover { color: var(--ct-fg); }
 .ct-turn-stop__details > code { display: block; margin-top: 4px; font-family: var(--ct-font-mono); overflow-wrap: anywhere; }
 .ct-turn-stop__action { flex: none; align-self: center; }
+
+/* A Stop the person pressed: their own action, so a quiet note on their side of the chat. */
+.ct-turn-stop-owner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 12px;
+  color: var(--ct-muted-fg);
+  font-size: var(--ct-font-size-meta, 11px);
+  line-height: 16px;
+}

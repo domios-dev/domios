@@ -28,8 +28,52 @@ export function describeTurnStop(raw: string | undefined, stopReason?: string): 
   return { title: text || "Stopped early", continuable: false };
 }
 
+const OWNER_STOP = /\b(?:cancell?ed|stopped|interrupted) by (?:the )?(?:owner|user)\b|^(?:user|owner)[_ ](?:cancell?ed|interrupt(?:ed)?|stop(?:ped)?)$/i;
+
+/** True when the turn ended because the person pressed Stop: their own action, not a fault to warn about. */
+export function isOwnerTurnStop(raw: string | undefined, stopReason?: string): boolean {
+  const text = (raw ?? "").replace(/^Error:\s*/i, "").trim();
+  return OWNER_STOP.test(stopReason ?? "") || OWNER_STOP.test(text);
+}
+
+/** True when a stop reason only says the response broke off, which a Stop press also produces. */
+export function isInterruptedTurnStop(raw: string | undefined, stopReason?: string): boolean {
+  return describeTurnStop(raw, stopReason).title === "Response was interrupted";
+}
+
 /** True when an assistant row is only a runtime stop reason (older plugins wrote "Error: …" as prose). */
 export function isBareTurnError(content: string): boolean {
   const text = content.trim();
   return /^Error:\s/.test(text) && text.length < 240 && !text.includes("\n") && KNOWN.some((entry) => entry.test.test(text));
+}
+
+type StopRow = { id: string; type: string; content: string; systemSubtype?: string; toolInput?: unknown };
+
+function stopReasonOf(row: StopRow): { raw: string; reason?: string } | null {
+  if (row.type === "system" && row.systemSubtype === "turn_stop_reason") {
+    const reason = row.toolInput && typeof row.toolInput === "object" && "stopReason" in row.toolInput
+      ? (row.toolInput as { stopReason?: unknown }).stopReason : undefined;
+    return { raw: row.content, reason: typeof reason === "string" ? reason : undefined };
+  }
+  if (row.type === "assistant" && isBareTurnError(row.content)) return { raw: row.content };
+  return null;
+}
+
+/** "Response was interrupted" rows that only echo a Stop the person pressed: the runtime reports the cancel and
+ *  then the broken-off response. Only stop rows next to the owner's stop (system rows between are fine) count. */
+export function ownerStopEchoIds(rows: readonly StopRow[]): Set<string> {
+  const echoes = new Set<string>();
+  rows.forEach((row, index) => {
+    const stop = stopReasonOf(row);
+    if (!stop || !isOwnerTurnStop(stop.raw, stop.reason)) return;
+    for (const step of [-1, 1]) {
+      for (let at = index + step; at >= 0 && at < rows.length; at += step) {
+        const near = rows[at]!;
+        const nearStop = stopReasonOf(near);
+        if (nearStop && isInterruptedTurnStop(nearStop.raw, nearStop.reason)) echoes.add(near.id);
+        else if (!nearStop && near.type !== "system") break;
+      }
+    }
+  });
+  return echoes;
 }

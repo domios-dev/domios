@@ -64,16 +64,16 @@ describe("useSettledQueue", () => {
     }
     const root = createRoot(document.createElement("div"));
     await act(async () => root.render(<Probe queue={["old"]} />));
-    expect(seen.at(-1)).toEqual(["old"]);
+    expect(seen[seen.length - 1]).toEqual(["old"]);
     await act(async () => root.render(<Probe queue={["old", "brief"]} />));
-    expect(seen.at(-1)).toEqual(["old"]);
+    expect(seen[seen.length - 1]).toEqual(["old"]);
     clock += 60;
     await act(async () => root.render(<Probe queue={["old"]} />));
-    expect(seen.at(-1)).toEqual(["old"]);
+    expect(seen[seen.length - 1]).toEqual(["old"]);
     await act(async () => root.render(<Probe queue={["old", "waits"]} />));
     clock += QUEUE_SETTLE_MS;
     await act(async () => { vi.advanceTimersByTime(QUEUE_SETTLE_MS + 5); });
-    expect(seen.at(-1)).toEqual(["old", "waits"]);
+    expect(seen[seen.length - 1]).toEqual(["old", "waits"]);
     await act(async () => root.unmount());
     vi.useRealTimers();
   });

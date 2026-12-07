@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect } from "react";
-import { describeTurnStop, isBareTurnError } from "./turnStopCopy";
+import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
 import type {
   ChatOrigin,
@@ -15,6 +15,7 @@ import {
   Info,
   BookOpen,
   CircleAlert,
+  Square,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
 import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
@@ -895,6 +896,13 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
 /** Why a turn stopped: a calm callout with a plain title, what to do next, Continue when it can, and the raw
  *  runtime reason folded under Details. Shared by stop-reason rows and older plugins' bare "Error: …" prose. */
 export function TurnStopNotice({ reason, content, onContinueTurn }: { reason?: string; content?: string; onContinueTurn?: () => void }) {
+  if (isOwnerTurnStop(content, reason)) {
+    // The person pressed Stop: their own action, so a quiet note on their side of the chat, not a warning.
+    return <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "owner"} data-tone="owner" className="ct-turn-stop-owner">
+      <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+      <span>Stopped by you</span>
+    </div>;
+  }
   const copy = describeTurnStop(content, reason);
   const tone = reason === "refusal" ? "error" : "warning";
   return (
