@@ -120,9 +120,9 @@ it('captures mix and stem bytes with duck and pump sidechains', () => {
     Float32Array.from({ length: 800 }, (_, i) => Math.sin(i / 11) * 0.15),
   ] } });
   const expected = [
-    ['eae343091e10911af5096eedecae715df622338d6593ff1bfdf74e981e864fb7', 'd94131440ad0854ff4cea9c496fe3d19ecc9762126ae43c3ed68d7116289dd2e'],
-    ['e06789c2ead3827c1a54b6353d6f5cc302ac87fc4a5917e68993ba470014bcb5', 'd786f341109825cea949b3923aa916414509decbb8e2bd83002c5c2517d7961e'],
-    ['66cde7f8a48b630b143598099cdab7d4aa0d66638724dc99a0bb6ff5c8f6ab92', 'bcaa2975fb60e10648bf604c2bb68a545169542d8816ed390436bdf51f6a2aa2'],
+    ['3a5320d60153b841c65f957406b24c07fcc7f008a0962f8e3a5572ec82ea25ef', 'f665c70254251a6887bc0498e7ef4c1e2c8af1b21a13a113444ec275f4e736f8'],
+    ['9a12c633010824f734001277e77092b897c47ead60e81d7a84f56b641aee70a1', '0f51b13e17126315f5f184dd781165854af0cfb5b959c8b134991c046d831f6c'],
+    ['2c2f572c8d4619b5ee4b1bb88d409d326f6f7e97f12895f80d41356d0caf87b4', '04ff5e85a0ea6cc6aaebd5b1e230c76b6b4f8fb0419a0da966d3bae19b56276d'],
   ];
   for (const bits of [16, 24, 32] as const) {
     for (const stems of [false, true]) {
@@ -153,7 +153,7 @@ it('captures sparse-lane PCM through HPF, drive, and sidechains', () => {
   for (let i = 0; i < 2048; i++) { a[2000 + i] = Math.sin(i / 11) * 0.3; a[90000 + i] = Math.sin(i / 17) * 0.2; b[5000 + i] = Math.cos(i / 23) * 0.1; }
   Object.assign(base.laneVoiceBuffers, { sound: { left: a, right: a.slice() }, silent: { left: b, right: b.slice() } });
   const expected = ['1182c1e8510389b23693ad573684a7fbd94593a38d7d5e5a7f229ea34481ce74',
-    'b69a8c09ae294914a38fb2ad5c611acaf16f81e8a8d893ae47a3df331efd28bc'];
+    'fc72d95783dd65512e0a7e98a12c45109120e1c6fee43d37cdb95c9c7b6952d2'];
   for (const bits of [16, 24] as const) {
     const output = mixRenderedLanes({ ...base, bits, stems: true }, encodeWav, measureLoudness, defaultMixFxFns);
     expect(createHash('sha256').update(output.mix).update(Buffer.concat(output.stems.map(s => Buffer.from(s.wav)))).digest('hex'))

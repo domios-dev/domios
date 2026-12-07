@@ -14,7 +14,7 @@ import { encodeWav, slicePcm } from '../library/core/wav';
 import type { Pcm } from '../../shared/contract';
 import type { BarLyricEntry } from '../synth/core/phonemes';
 import { buildTrackSheetData } from '../perception/core/describe';
-import { writeContractRender, writeSavedSnapshot } from '../render/core/contract-writer';
+import { writeContractRender, writeContractStems, writeSavedSnapshot } from '../render/core/contract-writer';
 import { composeListen, measureListenWindow, formatListenText, type ListenContext } from './core/listen';
 
 function analyseListen(params:ListenContext & {targetPcm:Pcm;stems:Array<{name:string;laneId:string;laneName?:string;pcm:Pcm;lyrics?:BarLyricEntry[]}>}) {
@@ -112,6 +112,12 @@ describe('review core: analyseListen and formatListenText', () => {
     expect(res.clipping.clipping).toBe(true);
     expect(res.lanes.find((l) => l.stem === 'lead')?.clipping).toBe(true);
     expect(res.lanes.find((l) => l.stem === 'bass')?.clipping).toBe(false);
+    // Per-lane level in the window: a sine's RMS sits 3.01 dB under its peak.
+    const bass = res.lanes.find((l) => l.stem === 'bass')!;
+    expect(bass.peakDbfs).toBeCloseTo(20 * Math.log10(0.35), 1);
+    expect(bass.rmsDbfs).toBeCloseTo(20 * Math.log10(0.35 / Math.SQRT2), 1);
+    expect(formatListenText(res, 'standard')).toContain(`lane1 bass lufs=${bass.loudnessLufs.toFixed(1)}LUFS peak=${bass.peakDbfs.toFixed(1)}dBFS rms=${bass.rmsDbfs.toFixed(1)}dBFS`);
+    expect(formatListenText(res, 'summary')).toContain(`bass=${bass.loudnessLufs.toFixed(1)}LUFS/pk${bass.peakDbfs.toFixed(1)}/rms${bass.rmsDbfs.toFixed(1)}dBFS`);
 
     // Masking hint detected between bass and pad in 250-500 Hz band
     expect(
@@ -145,6 +151,30 @@ describe('review core: analyseListen and formatListenText', () => {
     expect(res.tailSec).toBeCloseTo(1.44, 2);
     const text = formatListenText(res, 'standard');
     expect(text).toContain('# tail=1.44s (export and render include the release tail)');
+  });
+});
+
+describe('aus listen per-lane levels', () => {
+  it('builds missing stems once so a stemless autosave render still reports per-lane peak and RMS for the bars', async () => {
+    const { ctx, baseUrl } = await startInProcessBackend();
+    await ctx.store.create('lanes', 'Lanes');
+    const { revision } = await ctx.store.applyOps('lanes', { expectedRevision: 0, actor: { kind: 'agent' }, ops: [{ op: 'lane.add', name: 'Bass', kind: 'audio' }] });
+    await writeSavedSnapshot(ctx.store.dir('lanes'), await ctx.store.get('lanes'), 'test');
+    // Bar 1 (0-2 s at 120 BPM) is quiet, bar 2 is loud.
+    const quiet = makeSinePcm(110, 4.0, 0.05), loud = makeSinePcm(110, 4.0, 0.6);
+    const bassPcm = { ...quiet, channels: quiet.channels.map((channel, c) => Float32Array.from(channel, (v, i) => (i < 96000 ? v : loud.channels[c][i]))) };
+    const base = { renderRoot: ctx.config.renderRoot, projectDir: ctx.store.dir('lanes'), slug: 'lanes', revision };
+    await writeContractRender({ ...base, sampleRate: 48000, bitDepth: 24, output: { mix: encodeWav(bassPcm, '24'), stems: [], durationSec: 4.0, loudnessLufs: -20, peakDbfs: -4.4 } });
+    let builds = 0;
+    ctx.services['render.ensureStems'] = async (slug, rev) => {
+      builds++;
+      return writeContractStems({ ...base, slug, revision: rev, output: { mix: new Uint8Array(), stems: [{ name: 'bass', lane: 'lane1', wav: encodeWav(bassPcm, '24') }], durationSec: 4.0, loudnessLufs: -20, peakDbfs: -4.4 } });
+    };
+    const listen = async (bars: string) => (await (await fetch(`${baseUrl}/api/projects/lanes/listen?bars=${bars}&format=json`)).json()) as { lanes: Array<{ laneId: string; peakDbfs: number; rmsDbfs: number }> };
+    const first = await listen('1..2'), second = await listen('2..3');
+    expect(builds).toBe(1);
+    expect(first.lanes[0]).toMatchObject({ laneId: 'lane1', peakDbfs: expect.closeTo(20 * Math.log10(0.05), 1), rmsDbfs: expect.closeTo(20 * Math.log10(0.05 / Math.SQRT2), 1) });
+    expect(second.lanes[0]).toMatchObject({ peakDbfs: expect.closeTo(20 * Math.log10(0.6), 1), rmsDbfs: expect.closeTo(20 * Math.log10(0.6 / Math.SQRT2), 1) });
   });
 });
 

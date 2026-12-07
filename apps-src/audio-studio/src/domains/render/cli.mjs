@@ -1,5 +1,5 @@
 // Plain ESM CLI module for the render/export/AV-link domain.
-// Implements: save, render (default, pin, unpin), info, export wav.
+// Implements: save, render (default, pin, unpin), info, export wav|flac|mp3.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -122,6 +122,101 @@ function parseMasterTarget(raw, api) {
     api.fail(`Invalid --target "${raw}"; expected LUFS (-30..-6) or off.`, 2);
   }
   return lufs;
+}
+
+const EXPORT_LABELS = { wav: 'WAV (16/24-bit or 32-bit float)', flac: 'lossless FLAC (16/24-bit, needs ffmpeg)', mp3: '320 kbps MP3 (needs ffmpeg)' };
+
+/** One `aus export <format>` verb; the backend renders and encodes, the CLI writes next to --out. */
+function exportVerb(format) {
+  const bitsUsage = format === 'mp3' ? '' : format === 'flac' ? ' [--bits 16|24]' : ' [--bits 16|24|32f]';
+  return {
+    summary: `Export the mix as ${EXPORT_LABELS[format]}, optionally with DAW stems (--stems) and a MIDI file (--midi)`,
+    usage: `aus export ${format} --out <path>${bitsUsage} [--bars 1..9] [--stems] [--midi] [--project <slug>] [--json]`,
+    examples: [
+      `aus export ${format} --out ./mix.${format}`,
+      `aus export ${format} --out ./exports/song.${format} --stems --midi`,
+    ],
+    async run(args, api) {
+      const slug = api.requireProject();
+      const out = flagString(args.flags, 'out');
+      if (!out) api.fail('Missing required flag --out <path>.', 2);
+
+      const bars = flagString(args.flags, 'bars');
+      const stems = Boolean(args.flags['stems']);
+      const midi = Boolean(args.flags['midi']);
+      let bits;
+      try {
+        bits = parseBits(flagString(args.flags, 'bits'));
+      } catch (err) {
+        api.fail(err.message, 2);
+      }
+      if (format === 'flac' && bits === 32) api.fail('FLAC export supports --bits 16 or 24.', 2);
+
+      const resolvedOut = path.resolve(api.cwd || process.cwd(), out);
+      const res = await api.post(`projects/${encodeURIComponent(slug)}/export`, {
+        inline: true,
+        format,
+        stems,
+        midi,
+        ...(format === 'mp3' ? {} : { bits }),
+        ...(bars !== undefined ? { bars } : {}),
+      });
+
+      const files = [resolvedOut];
+      await writeAtomicLocal(resolvedOut, Buffer.from(res.mixBase64, 'base64'));
+
+      const writtenStems = [];
+      if (stems && Array.isArray(res.stems) && res.stems.length > 0) {
+        const stemsDir = path.join(path.dirname(resolvedOut), 'stems');
+        for (const s of res.stems) {
+          const stemAbs = path.join(stemsDir, path.basename(String(s.fileName)));
+          await writeAtomicLocal(stemAbs, Buffer.from(s.wavBase64, 'base64'));
+          writtenStems.push({ name: s.name, lane: s.lane, path: stemAbs });
+          files.push(stemAbs);
+        }
+        if (typeof res.readme === 'string') {
+          const readmePath = path.join(stemsDir, 'README.txt');
+          await writeAtomicLocal(readmePath, res.readme);
+          files.push(readmePath);
+        }
+      }
+      let midiPath;
+      if (typeof res.midiBase64 === 'string') {
+        const parsed = path.parse(resolvedOut);
+        midiPath = path.join(parsed.dir, `${parsed.name}.mid`);
+        await writeAtomicLocal(midiPath, Buffer.from(res.midiBase64, 'base64'));
+        files.push(midiPath);
+      }
+
+      const payload = {
+        project: res.project,
+        revision: res.revision,
+        format: res.format ?? format,
+        out: resolvedOut,
+        durationSec: res.durationSec,
+        sampleRate: res.sampleRate,
+        bitDepth: res.bitDepth,
+        loudnessLufs: res.loudnessLufs,
+        peakDbfs: res.peakDbfs,
+        ...(res.prePeakDbfs !== undefined ? { prePeakDbfs: res.prePeakDbfs } : {}),
+        ...(res.stemsPoint !== undefined ? { stemsPoint: res.stemsPoint } : {}),
+        sha256: res.sha256,
+        stems: writtenStems,
+        ...(midiPath ? { midi: midiPath } : {}),
+        files,
+      };
+
+      api.print(payload, () => {
+        const quality = format === 'mp3' ? '320 kbps' : `${payload.bitDepth}-bit`;
+        const lines = [
+          `exported ${payload.out} (${payload.format}, ${payload.durationSec.toFixed(3)}s, ${quality}, ${payload.loudnessLufs} LUFS, ${payload.peakDbfs} dBFS)`,
+        ];
+        for (const s of payload.stems) lines.push(`  stem ${s.name}: ${s.path}`);
+        if (payload.midi) lines.push(`  midi: ${payload.midi}`);
+        return lines.join('\n');
+      });
+    },
+  };
 }
 
 export default {
@@ -283,88 +378,8 @@ export default {
     },
 
     export: {
-      summary: 'Export mix and optional stems to local WAV files resolved against the caller CWD',
-      verbs: {
-        wav: {
-          summary: 'Export deterministic WAV (and optional stems) to a path resolved against CWD',
-          usage: 'aus export wav --out <path> [--bars 1..9] [--stems] [--bits 16|24|32f] [--project <slug>] [--json]',
-          examples: [
-            'aus export wav --out ./mix.wav',
-            'aus export wav --out ./exports/cut.wav --bars 1..9 --stems --bits 24',
-          ],
-          async run(args, api) {
-            const slug = api.requireProject();
-            const out = flagString(args.flags, 'out');
-            if (!out) api.fail('Missing required flag --out <path>.', 2);
-
-            const bars = flagString(args.flags, 'bars');
-            const stems = Boolean(args.flags['stems']);
-            let bits;
-            try {
-              bits = parseBits(flagString(args.flags, 'bits'));
-            } catch (err) {
-              api.fail(err.message, 2);
-            }
-
-            const baseCwd = api.cwd || process.cwd();
-            const resolvedOut = path.resolve(baseCwd, out);
-
-            const body = {
-              inline: true,
-              stems,
-              bits,
-              ...(bars !== undefined ? { bars } : {}),
-            };
-            const res = await api.post(`projects/${encodeURIComponent(slug)}/export`, body);
-
-            const mixBytes = Buffer.from(res.mixBase64, 'base64');
-            await writeAtomicLocal(resolvedOut, mixBytes);
-
-            const writtenStems = [];
-            if (stems && Array.isArray(res.stems) && res.stems.length > 0) {
-              const stemsDir = path.join(path.dirname(resolvedOut), 'stems');
-              await fs.mkdir(stemsDir, { recursive: true });
-              for (const s of res.stems) {
-                const safeName = String(s.name).replace(/[^a-zA-Z0-9._-]/g, '_');
-                const stemAbs = path.join(stemsDir, `${safeName}.wav`);
-                await writeAtomicLocal(stemAbs, Buffer.from(s.wavBase64, 'base64'));
-                writtenStems.push({
-                  name: s.name,
-                  lane: s.lane,
-                  path: stemAbs,
-                });
-              }
-            }
-
-            const payload = {
-              project: res.project,
-              revision: res.revision,
-              out: resolvedOut,
-              durationSec: res.durationSec,
-              sampleRate: res.sampleRate,
-              bitDepth: res.bitDepth,
-              loudnessLufs: res.loudnessLufs,
-              peakDbfs: res.peakDbfs,
-              ...(res.prePeakDbfs !== undefined ? { prePeakDbfs: res.prePeakDbfs } : {}),
-              ...(res.stemsPoint !== undefined ? { stemsPoint: res.stemsPoint } : {}),
-              sha256: res.sha256,
-              stems: writtenStems,
-            };
-
-            api.print(payload, () => {
-              const lines = [
-                `exported ${payload.out} (${payload.durationSec.toFixed(3)}s, ${payload.bitDepth}-bit, ${payload.loudnessLufs} LUFS, ${payload.peakDbfs} dBFS)`,
-              ];
-              if (payload.stems.length > 0) {
-                for (const s of payload.stems) {
-                  lines.push(`  stem ${s.name}: ${s.path}`);
-                }
-              }
-              return lines.join('\n');
-            });
-          },
-        },
-      },
+      summary: 'Export the mix (WAV, FLAC or MP3), DAW-ready stems and a MIDI file to local paths resolved against the caller CWD',
+      verbs: { wav: exportVerb('wav'), flac: exportVerb('flac'), mp3: exportVerb('mp3') },
     },
 
     mix: {

@@ -2,9 +2,33 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { StudioConfig } from '../src/shared/contract';
+import type { ExportCapabilities, StudioConfig } from '../src/shared/contract';
 
 const execFileAsync = promisify(execFile);
+
+const encoderProbes = new Map<string, Promise<ReadonlySet<string>>>();
+
+/** Audio encoders compiled into this ffmpeg build, probed once per binary path. */
+export function ffmpegAudioEncoders(ffmpegPath: string): Promise<ReadonlySet<string>> {
+  let probe = encoderProbes.get(ffmpegPath);
+  if (!probe) {
+    probe = execFileAsync(ffmpegPath, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
+      .then(({ stdout }) => new Set([...stdout.matchAll(/^\s*A\S*\s+(\S+)/gm)].map((match) => match[1])));
+    encoderProbes.set(ffmpegPath, probe);
+    probe.catch(() => encoderProbes.delete(ffmpegPath));
+  }
+  return probe;
+}
+
+export async function exportCapabilities(config: StudioConfig): Promise<ExportCapabilities> {
+  const ffmpeg = await resolveFfmpeg(config);
+  const encoders = ffmpeg ? await ffmpegAudioEncoders(ffmpeg).catch(() => new Set<string>()) : new Set<string>();
+  return { wav: true, flac: encoders.has('flac'), mp3: encoders.has('libmp3lame'), stems: true, midi: true };
+}
+
+export async function runFfmpeg(ffmpegPath: string, args: string[]): Promise<void> {
+  await execFileAsync(ffmpegPath, args, { windowsHide: true, timeout: 300_000, maxBuffer: 4 * 1024 * 1024 });
+}
 
 async function fileExists(filePath: string): Promise<boolean> {
   try {

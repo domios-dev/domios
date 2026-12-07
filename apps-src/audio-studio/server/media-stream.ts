@@ -4,11 +4,11 @@ import { etag as makeEtag } from 'etag';
 import { parse as parseRange } from 'range-parser';
 import { isFresh, rangeAllowed } from './http-cache';
 
-export interface MediaOptions { revision?: number; tag?: string; cacheControl?: string; expectedFile?: { dev: number; ino: number; size: number; mtimeMs: number } }
+export interface MediaOptions { revision?: number; tag?: string; cacheControl?: string; contentType?: string; expectedFile?: { dev: number; ino: number; size: number; mtimeMs: number } }
 interface Selection { status: 200 | 206; headers: Headers; start: number; end: number }
 
 function select(request: Request, size: number, tag: string, options: MediaOptions): Selection | Response {
-  const headers = new Headers({ 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', ETag: tag });
+  const headers = new Headers({ 'Content-Type': options.contentType ?? 'audio/wav', 'Accept-Ranges': 'bytes', ETag: tag });
   if (options.revision !== undefined) headers.set('X-Aus-Revision', String(options.revision));
   if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
   if (isFresh(request, tag)) return new Response(null, { status: 304, headers });

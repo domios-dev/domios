@@ -24,7 +24,10 @@ export interface LaneListenMetrics {
   stem: string;
   laneName?: string;
   loudnessLufs: number;
+  /** Sample peak of the lane in the listened window. */
   peakDbfs: number;
+  /** RMS of the lane (mono downmix) in the listened window. */
+  rmsDbfs: number;
   clipping: boolean;
   clippedSamples: number;
   dominantBands: string[];
@@ -121,7 +124,7 @@ export function composeListen(params: ListenContext & {
     const domBands=loud.peakDbfs>MASKING_ACTIVE_STEM_PEAK_DBFS ? findDominantOctaveBands(ana.bands) : [];
     lanes.push({
       laneId:stem.laneId,stem:stem.name,...(stem.laneName ? {laneName:stem.laneName} : {}),
-      loudnessLufs:loud.loudnessLufs,peakDbfs:loud.peakDbfs,clipping:clip.clipping,
+      loudnessLufs:loud.loudnessLufs,peakDbfs:loud.peakDbfs,rmsDbfs:ana.sound.rmsDbfs,clipping:clip.clipping,
       clippedSamples:clip.clippedSamples,dominantBands:domBands.map(b=>b.label),bands:ana.bands,
       ...(stem.lyrics?.length ? {lyrics:stem.lyrics} : {}),
     });
@@ -186,7 +189,7 @@ export function formatListenText(result: ListenAnalysisResult, detail: ListenDet
   if (result.lanes.length > 0) {
     if (detail === 'summary') {
       const compact = result.lanes
-        .map((l) => `${l.stem}=${l.loudnessLufs.toFixed(1)}LUFS/${l.peakDbfs.toFixed(1)}dBFS${l.clipping ? '[CLIP]' : ''}`)
+        .map((l) => `${l.stem}=${l.loudnessLufs.toFixed(1)}LUFS/pk${l.peakDbfs.toFixed(1)}/rms${l.rmsDbfs.toFixed(1)}dBFS${l.clipping ? '[CLIP]' : ''}`)
         .join(' ');
       lines.push(`lanes: ${compact}`);
     } else {
@@ -196,7 +199,7 @@ export function formatListenText(result: ListenAnalysisResult, detail: ListenDet
         const clipText = lane.clipping ? ` clipping=yes(${lane.clippedSamples})` : ' clipping=none';
         lines.push(
           `  ${lane.laneId} ${lane.stem} lufs=${lane.loudnessLufs.toFixed(1)}LUFS ` +
-            `peak=${lane.peakDbfs.toFixed(1)}dBFS${clipText}${dom}`,
+            `peak=${lane.peakDbfs.toFixed(1)}dBFS rms=${lane.rmsDbfs.toFixed(1)}dBFS${clipText}${dom}`,
         );
       }
     }
