@@ -742,32 +742,12 @@ fn blueprint_v2_call_durable_review_lazy_failure_wakes_and_preserves_materialize
 
 #[test]
 fn initialize_clears_stale_removed_chatbackend_failure_only_when_plugin_is_registered() {
-    use crate::agent::chat_types::StructuredChat;
-    use crate::chatbackend::{ChatBackendError, ChatBackendProvider};
     use crate::multiplexer::types::TabBacking;
-
-    struct StubBackend;
-    impl ChatBackendProvider for StubBackend {
-        fn open_session(&self, _: serde_json::Value) -> Result<String, ChatBackendError> {
-            Ok("s".into())
-        }
-        fn send_message(&self, _: &str, _: &str) -> Result<(), ChatBackendError> {
-            Ok(())
-        }
-        fn poll(&self, _: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
-            Ok(StructuredChat::default())
-        }
-        fn close_session(&self, _: &str) -> Result<(), ChatBackendError> {
-            Ok(())
-        }
-        fn list_models(&self) -> Result<Vec<crate::agent::provider::ModelInfo>, ChatBackendError> {
-            Ok(vec![])
-        }
-    }
+    use crate::service::spawn_capability::test_backend::SpawnableTestBackend;
 
     let (mut mux, present_id) = MultiplexerState::new();
-    let ws = mux.active_workspace_id().unwrap().to_owned();
-    let missing_id = mux.create_tab(&ws, Some("missing".into())).unwrap().id;
+    let ws = mux.list_workspaces()[0].id.clone();
+    let missing_id = mux.create_tab(&ws).unwrap();
     for (id, plugin) in [
         (&present_id, "reinstalled-backend"),
         (&missing_id, "absent-backend"),
@@ -786,10 +766,12 @@ fn initialize_clears_stale_removed_chatbackend_failure_only_when_plugin_is_regis
     }
 
     let fixture = ServiceFixture::new(mux);
-    fixture
-        .service
-        .chatbackend_registry
-        .register("reinstalled-backend", std::sync::Arc::new(StubBackend));
+    fixture.service.chatbackend_registry.register(
+        "reinstalled-backend",
+        std::sync::Arc::new(SpawnableTestBackend {
+            id: "reinstalled-backend",
+        }),
+    );
 
     initialize(&fixture.service, 48);
 

@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   ChatSessionIntent,
   ChatTimelineMarker,
@@ -45,15 +45,57 @@ export function HistoryGapProvider({ onLoad, label, children }: { onLoad?: Histo
 }
 
 function HistoryGapRow({ message }: { message: ChatMessage }): ReactNode {
-  const { load, label } = useContext(HistoryGapContext);
+  const { load } = useContext(HistoryGapContext);
   const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
-  const loadEarlier = () => {
-    if (!load || state === "loading") return;
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const inflightRef = useRef(false);
+  const marker = normalizedTimelineMarker(message);
+  const gapKey = marker?.kind === "history_gap"
+    ? `${message.id}:${marker.session_id}:${marker.before_offset}`
+    : message.id;
+  const autoAttemptedRef = useRef<string | null>(null);
+  const loadEarlier = useCallback(() => {
+    if (!load || inflightRef.current) return;
+    inflightRef.current = true;
     setState("loading");
-    load(message).then(() => setState("idle"), () => setState("failed"));
-  };
+    load(message).then(
+      () => {
+        inflightRef.current = false;
+        setState("idle");
+      },
+      () => {
+        inflightRef.current = false;
+        setState("failed");
+      },
+    );
+  }, [load, message]);
+
+  useEffect(() => {
+    if (!load || state !== "idle" || autoAttemptedRef.current === gapKey) return;
+    const node = rowRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver !== "function") {
+      autoAttemptedRef.current = gapKey;
+      loadEarlier();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          autoAttemptedRef.current = gapKey;
+          loadEarlier();
+        }
+      },
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [load, state, gapKey, loadEarlier]);
+
   return (
     <div
+      ref={rowRef}
       role="group"
       aria-label="Earlier history not loaded"
       data-testid="chat-history-gap"
@@ -62,17 +104,20 @@ function HistoryGapRow({ message }: { message: ChatMessage }): ReactNode {
     >
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
       <span className="text-center text-[11px]">
-        {state === "failed" ? "Earlier history could not be loaded." : message.content}
+        {state === "failed"
+          ? "Earlier history could not be loaded."
+          : load
+            ? "Loading earlier history…"
+            : message.content}
       </span>
-      {load ? (
+      {load && state === "failed" ? (
         <button
           type="button"
           onClick={loadEarlier}
-          disabled={state === "loading"}
           className="rounded px-2 py-0.5 text-[11px]"
           style={{ border: "1px solid var(--ct-border)", color: "var(--ct-fg)" }}
         >
-          {state === "loading" ? "Loading…" : state === "failed" ? "Retry" : label?.(message) ?? "Load previous messages (up to 100)"}
+          Retry
         </button>
       ) : null}
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />

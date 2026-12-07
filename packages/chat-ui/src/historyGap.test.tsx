@@ -15,8 +15,22 @@ const gap: NormalizedChatMessage = {
 };
 
 let mounted: { host: HTMLElement; root: Root } | null = null;
+const originalIntersectionObserver = globalThis.IntersectionObserver;
 
 async function mount(onLoad?: (message: NormalizedChatMessage) => Promise<void>): Promise<HTMLElement> {
+  globalThis.IntersectionObserver = class {
+    private readonly cb: IntersectionObserverCallback;
+    constructor(cb: IntersectionObserverCallback) { this.cb = cb; }
+    observe(target: Element) {
+      this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+    takeRecords() { return []; }
+    root = null;
+    rootMargin = "";
+    thresholds = [];
+  } as unknown as typeof IntersectionObserver;
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -31,6 +45,7 @@ afterEach(() => {
   act(() => mounted?.root.unmount());
   mounted?.host.remove();
   mounted = null;
+  globalThis.IntersectionObserver = originalIntersectionObserver;
 });
 
 describe("history gap row", () => {
@@ -44,13 +59,12 @@ describe("history gap row", () => {
     }
   });
 
-  it("is an explicit boundary whose control loads the page behind it", async () => {
+  it("auto-loads the page behind the boundary without a manual load button", async () => {
     const requested: string[] = [];
     const host = await mount(async (message) => { requested.push(message.id); });
     const region = host.querySelector('[role="group"][aria-label="Earlier history not loaded"]');
-    expect(region?.textContent).toContain("fixture-gap-text");
-    const button = region?.querySelector("button");
-    await act(async () => { button?.click(); });
+    expect(region).not.toBeNull();
+    expect(region?.querySelector("button")).toBeNull();
     expect(requested).toEqual(["gap-fixture"]);
   });
 
@@ -62,14 +76,15 @@ describe("history gap row", () => {
       settled = Promise.reject(new Error("fixture"));
       return settled;
     });
+    await act(async () => { await settled.catch(() => {}); });
+    expect(attempts).toBe(1);
     const button = () => host.querySelector("button")!;
-    const clickAndSettle = () => act(async () => {
+    expect(button()).not.toBeNull();
+    expect(button().disabled).toBe(false);
+    await act(async () => {
       button().click();
       await settled.catch(() => {});
     });
-    await clickAndSettle();
-    expect(button().disabled).toBe(false);
-    await clickAndSettle();
     expect(attempts).toBe(2);
   });
 
