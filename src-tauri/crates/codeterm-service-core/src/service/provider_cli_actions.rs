@@ -209,7 +209,9 @@ pub fn launch_with_dispatch(
         CliOperation::Update => &status.updater_prerequisites,
     };
     let prerequisite_hint = codeterm_plugin::provider_cli::missing_prerequisite_hint(prerequisites);
+    let general_workspace = crate::service::general_agent::general_workspace_id(&svc.mux.read());
     let handle = svc.spawn_tab(SpawnTabSpec {
+        workspace_id: general_workspace,
         shell: None,
         timeout: update_shell_timeout(svc, explicit_update, caller.as_deref()),
         purpose: crate::multiplexer::types::ShellPurpose::Deploy,
@@ -375,6 +377,9 @@ pub fn launch_with_dispatch(
             }
             if let Some(caller) = caller.filter(|_| !explicit_update) {
                 report_completion(&service, &caller, &monitor_tab, &summary);
+            }
+            if success {
+                let _ = service.close_tab(&monitor_tab);
             }
         }).await;
     });
