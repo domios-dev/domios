@@ -412,6 +412,10 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
 
     // ── Events ───────────────────────────────────────────────────────────
 
+    fn chatbackend_reloaded(&self, plugin_id: &str) {
+        self.reopen_reloaded_chatbackend_tabs(plugin_id);
+    }
+
     fn contributions_changed(&self, kind: &str) {
         if kind == codeterm_plugin::agent_verbs::PLUGIN_INDEX_CONTRIBUTION_KIND {
             super::plugin_skills::spawn_sync(

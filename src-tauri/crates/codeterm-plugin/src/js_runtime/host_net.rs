@@ -65,6 +65,7 @@ struct FetchResult {
 #[derive(Default)]
 struct StreamJob {
     plugin_id: String,
+    vm_instance: Option<String>,
     chunks: Vec<String>,
     buffered_bytes: usize,
     done: bool,
@@ -129,12 +130,12 @@ pub(super) fn start(plugin_id: &str, opts_json: &str) -> String {
 }
 
 /// Start an HTTP stream. The caller must run the same allowlist gate as `run`.
-pub(super) fn stream(plugin_id: &str, opts_json: &str) -> String {
+pub(super) fn stream(plugin_id: &str, vm_instance: Option<&str>, opts_json: &str) -> String {
     if let Err(e) = serde_json::from_str::<FetchOpts>(opts_json) {
         return err(&format!("bad fetch opts: {e}"));
     }
 
-    let job_id = match start_stream_job(plugin_id) {
+    let job_id = match start_stream_job(plugin_id, vm_instance) {
         Ok(job_id) => job_id,
         Err(e) => return err(&e),
     };
@@ -200,11 +201,16 @@ pub(super) fn stream_close(plugin_id: &str, job_id: &str) {
         .retain(|id, job| id != job_id || job.plugin_id != plugin_id);
 }
 
-pub(super) fn drop_plugin_jobs(plugin_id: &str) {
+/// A dropped VM ends only its own streams, so a reloaded VM's streams outlive the one it replaced.
+pub(super) fn drop_vm_jobs(plugin_id: &str, vm_instance: &str) {
     let plugin_id = normalize_plugin_id(plugin_id);
-    STREAM_JOBS
-        .lock()
-        .retain(|_, job| job.plugin_id != plugin_id);
+    STREAM_JOBS.lock().retain(|_, job| {
+        job.plugin_id != plugin_id
+            || job
+                .vm_instance
+                .as_deref()
+                .is_some_and(|owner| owner != vm_instance)
+    });
 }
 
 fn build_fetch_client() -> Result<reqwest::Client, String> {
@@ -436,7 +442,7 @@ fn normalize_plugin_id(plugin_id: &str) -> String {
     }
 }
 
-fn start_stream_job(plugin_id: &str) -> Result<String, String> {
+fn start_stream_job(plugin_id: &str, vm_instance: Option<&str>) -> Result<String, String> {
     let plugin_id = normalize_plugin_id(plugin_id);
     let mut jobs = STREAM_JOBS.lock();
     jobs.retain(|_, job| !job.done || !job.chunks.is_empty());
@@ -449,6 +455,7 @@ fn start_stream_job(plugin_id: &str) -> Result<String, String> {
         job_id.clone(),
         StreamJob {
             plugin_id,
+            vm_instance: vm_instance.map(str::to_owned),
             ..StreamJob::default()
         },
     );

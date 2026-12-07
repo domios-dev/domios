@@ -5,10 +5,10 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{
-    accept_watcher_verdict_id, apply_watcher_outcome_to_spec, clear_stale_watcher_inflight_spec,
-    delta_signature, execute_watcher_actions_with, extract_watcher_verdicts, next_poll_delay_ms,
-    plan_poll_tick, plan_watcher_tick, tick_input_json, WatcherTickPlan, POLL_ACTIVE_MS,
-    POLL_IDLE_MS,
+    accept_watcher_verdict_id, admission_busy_delay_ms, apply_watcher_outcome_to_spec,
+    clear_stale_watcher_inflight_spec, delta_signature, execute_watcher_actions_with,
+    extract_watcher_verdicts, next_poll_delay_ms, plan_poll_tick, plan_watcher_tick,
+    tick_input_json, WatcherTickPlan, POLL_ACTIVE_MS, POLL_ADMISSION_BUSY_MS, POLL_IDLE_MS,
 };
 use crate::agent::chat_types::{ChatMsg, StructuredChat};
 use crate::multiplexer::types::{WatcherPolicy, WatcherSpec};
@@ -33,6 +33,15 @@ fn cadence_is_fast_while_active() {
     assert_eq!(next_poll_delay_ms(true, POLL_IDLE_MS), POLL_ACTIVE_MS);
     assert_eq!(next_poll_delay_ms(true, POLL_ACTIVE_MS), POLL_ACTIVE_MS);
     const { assert!(POLL_ACTIVE_MS <= 80, "active cadence must be near-token") };
+}
+
+#[test]
+fn admission_busy_backs_off_without_shortening_an_idle_cadence() {
+    assert_eq!(
+        admission_busy_delay_ms(POLL_ACTIVE_MS),
+        POLL_ADMISSION_BUSY_MS
+    );
+    assert_eq!(admission_busy_delay_ms(POLL_IDLE_MS), POLL_IDLE_MS);
 }
 
 #[test]

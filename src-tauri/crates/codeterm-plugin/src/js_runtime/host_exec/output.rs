@@ -1,4 +1,7 @@
 use std::io::Read;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use super::protocol::{ExecOutputTooLarge, ExecResult};
 
@@ -11,6 +14,12 @@ pub(super) struct Capture {
 }
 
 pub(super) fn capture(reader: &mut impl Read) -> Capture {
+    capture_live(reader, None)
+}
+
+/// Captures like [`capture`] and mirrors each retained byte into `live`, so a poll
+/// can read the bounded prefix a still-running job has produced.
+pub(super) fn capture_live(reader: &mut impl Read, live: Option<&Mutex<Vec<u8>>>) -> Capture {
     let mut kept = Vec::new();
     let mut bytes = 0usize;
     let mut chunk = [0u8; 8192];
@@ -21,6 +30,9 @@ pub(super) fn capture(reader: &mut impl Read) -> Capture {
                 bytes = bytes.saturating_add(count);
                 let retain = count.min(LIMIT.saturating_sub(kept.len()));
                 kept.extend_from_slice(&chunk[..retain]);
+                if let Some(live) = live.filter(|_| retain > 0) {
+                    live.lock().extend_from_slice(&chunk[..retain]);
+                }
             }
         }
     }
@@ -28,6 +40,58 @@ pub(super) fn capture(reader: &mut impl Read) -> Capture {
         text: String::from_utf8_lossy(&kept).into_owned(),
         bytes,
     }
+}
+
+/// Output a running async exec has produced so far. Each poll returns the whole
+/// bounded prefix, which the next poll and the final result extend, never repeat.
+#[derive(Default)]
+pub(super) struct Live {
+    pub(super) stdout: Mutex<Vec<u8>>,
+    pub(super) stderr: Mutex<Vec<u8>>,
+}
+
+impl Live {
+    pub(super) fn snapshot(&self) -> ExecResult {
+        let text = |stream: &Mutex<Vec<u8>>| {
+            let bytes = stream.lock();
+            let complete = without_partial_char(&bytes);
+            (!complete.is_empty()).then(|| String::from_utf8_lossy(complete).into_owned())
+        };
+        ExecResult {
+            stdout: text(&self.stdout),
+            stderr: text(&self.stderr),
+            ..Default::default()
+        }
+    }
+}
+
+/// The live job registered for `job_id`, read without holding the job table.
+pub(super) fn live_for(job_id: Option<&str>) -> Option<Arc<Live>> {
+    let jobs = super::EXEC_JOBS.lock();
+    jobs.get(job_id?).and_then(|job| job.live.clone())
+}
+
+/// Drops a UTF-8 sequence the child has not finished writing, so a partial read
+/// never shows a replacement character the next poll would take back.
+fn without_partial_char(bytes: &[u8]) -> &[u8] {
+    for back in 1..=bytes.len().min(4) {
+        let byte = bytes[bytes.len() - back];
+        if byte & 0xC0 == 0x80 {
+            continue;
+        }
+        let width = match byte {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        return if width > back {
+            &bytes[..bytes.len() - back]
+        } else {
+            bytes
+        };
+    }
+    bytes
 }
 
 pub(super) fn result(

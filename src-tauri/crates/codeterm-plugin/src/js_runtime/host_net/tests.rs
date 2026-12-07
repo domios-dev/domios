@@ -186,7 +186,7 @@ fn stream_uses_the_same_allowlist_gate_as_fetch() {
     let host = host_of(&opts).unwrap_or_default();
 
     let raw = if sb.can_reach(&host) {
-        stream("test-plugin", &opts)
+        stream("test-plugin", None, &opts)
     } else {
         err(&format!("fetch denied: {host}"))
     };
@@ -220,21 +220,21 @@ fn stream_job_count_is_capped() {
     let _guard = TEST_LOCK.lock();
     reset_stream_jobs();
     for _ in 0..MAX_STREAM_JOBS {
-        start_stream_job("cap-plugin").unwrap();
+        start_stream_job("cap-plugin", None).unwrap();
     }
 
     assert_eq!(
-        start_stream_job("cap-plugin").unwrap_err(),
+        start_stream_job("cap-plugin", None).unwrap_err(),
         "too many fetch stream jobs"
     );
-    drop_plugin_jobs("cap-plugin");
+    reset_stream_jobs();
 }
 
 #[test]
 fn stream_job_buffer_is_capped() {
     let _guard = TEST_LOCK.lock();
     reset_stream_jobs();
-    let job_id = start_stream_job("cap-plugin").unwrap();
+    let job_id = start_stream_job("cap-plugin", None).unwrap();
     assert!(!push_stream_chunk(
         &job_id,
         "x".repeat(MAX_STREAM_JOB_BUFFERED_BYTES + 1)
@@ -320,4 +320,20 @@ fn stream_fetch_does_not_follow_redirects_outside_allowlist() {
     let done = poll_until_done("redirect-plugin", job_id);
     assert_eq!(done["status"], 302);
     assert!(escaped_rx.recv_timeout(Duration::from_millis(100)).is_err());
+}
+
+#[test]
+fn dropping_a_replaced_vm_keeps_the_reloaded_vms_streams() {
+    let _guard = TEST_LOCK.lock();
+    reset_stream_jobs();
+    let replaced = start_stream_job("reload-plugin", Some("vm-old")).unwrap();
+    let reloaded = start_stream_job("reload-plugin", Some("vm-new")).unwrap();
+    let other = start_stream_job("other-plugin", Some("vm-old")).unwrap();
+
+    drop_vm_jobs("reload-plugin", "vm-old");
+
+    let jobs = STREAM_JOBS.lock();
+    assert!(!jobs.contains_key(&replaced));
+    assert!(jobs.contains_key(&reloaded));
+    assert!(jobs.contains_key(&other));
 }

@@ -260,6 +260,7 @@ fn execute(
                 .map_err(|error| error.to_string())?;
             serde_json::from_str(&super::super::host_net::stream(
                 sandbox.plugin_id(),
+                sandbox.vm_instance(),
                 &prepared,
             ))
             .map_err(|error| Failure::from(error.to_string()))

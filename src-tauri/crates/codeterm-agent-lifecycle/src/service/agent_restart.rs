@@ -1117,6 +1117,7 @@ fn evidenced_transcript_block(snap: &TabRestartSnapshot) -> Option<String> {
 mod account;
 pub mod admission;
 pub use admission::RestartReturn;
+pub mod chatbackend;
 pub mod exit_recovery;
 pub mod failed_launch;
 pub mod fresh;

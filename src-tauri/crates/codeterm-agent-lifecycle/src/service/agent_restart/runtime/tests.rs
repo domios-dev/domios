@@ -1048,7 +1048,7 @@ fn provider_switch_profile_runtime_validates_resolves_and_persists_launch_profil
 }
 
 #[test]
-fn legacy_chat_restart_admission_refuses_without_pty_or_session_mutation() {
+fn chat_restart_refuses_fresh_and_a_removed_backend_without_pty_or_session_mutation() {
     let (mut mux, tab_id) = MultiplexerState::new();
     let tab = mux.get_tab_mut(&tab_id).unwrap();
     tab.backing = TabBacking::ChatBackend {
@@ -1071,9 +1071,15 @@ fn legacy_chat_restart_admission_refuses_without_pty_or_session_mutation() {
                 ..Default::default()
             },
         );
+        let expected = if fresh {
+            "cannot start fresh"
+        } else {
+            "chat_backend_plugin_removed"
+        };
         assert!(
             matches!(result, Err(RestartAttemptError::Request(AgentRestartError::BadRequest(ref message)))
-            if message.contains("does not declare same-session restart support"))
+            if message.contains(expected)),
+            "{result:?}"
         );
     }
     let mux = fixture.service.mux.read();
