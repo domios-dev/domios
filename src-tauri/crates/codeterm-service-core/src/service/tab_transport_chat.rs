@@ -807,6 +807,20 @@ impl ServiceContext {
             .map_err(|e| e.to_string())
     }
 
+    /// Cancel the bound session's in-flight turn; `false` when nothing was cancelled.
+    pub fn chatbackend_cancel_turn(
+        &self,
+        plugin_id: &str,
+        session_id: &str,
+    ) -> Result<bool, String> {
+        let bound = self.chatbackend_bound_session(plugin_id, session_id)?;
+        bound.current()?;
+        bound
+            .provider
+            .cancel_turn(session_id)
+            .map_err(|e| e.to_string())
+    }
+
     /// Pull the transcript delta after `cursor` (no cursor ⇒ full transcript).
     pub fn chatbackend_poll(
         &self,

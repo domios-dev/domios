@@ -191,6 +191,12 @@ successful display on errors or truncation. Hooks return continuations, not Prom
 
 The host snapshots callable exports when the bundle evaluates; methods added later are invisible until a bundle reload includes them.
 
+The Stop button reaches a plugin-owned chat backend through the optional
+`cancelTurn(sessionId)` export, called on that session's own VM. Returning nothing
+or `true` reports the turn cancelled, `false` or `{ cancelled: false }` reports nothing
+to stop; a backend without the export reports nothing cancelled. The host wakes the
+session's poll loop afterwards so the stopped turn settles at once.
+
 A plugin-owned chat backend confirms `closeSession` with
 `{ sessionId, processExited: true }` only after that exact session's owned
 processes have exited. Return `host.awaitJob(jobId, continuation)` when closure
