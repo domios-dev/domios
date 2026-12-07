@@ -245,8 +245,13 @@ fn shared_section_range(prompt: &str) -> Option<std::ops::Range<usize>> {
         let line = line.trim_end();
         (line.starts_with("## ") && line.rsplit(' ').next() == Some(marker)).then_some(at)
     })?;
-    let end = prompt[start..]
-        .find(&format!("\n\n{ASSIGNMENT_HEADING}\n\n"))
+    let tail = &prompt[start..];
+    let assignment = format!("\n\n{ASSIGNMENT_HEADING}\n\n");
+    let authority = format!("\n\n{}", crate::service::orchestrator::ROLE_AUTHORITY);
+    let end = [assignment.as_str(), authority.as_str()]
+        .into_iter()
+        .filter_map(|needle| tail.find(needle))
+        .min()
         .map_or(prompt.len(), |at| start + at);
     Some(start..end)
 }
@@ -258,14 +263,12 @@ pub fn refresh_shared_prompt_sections(saved: &str, current: &str) -> String {
     else {
         return saved.to_string();
     };
-    let head = &saved[..stale.start];
-    let replaced = &saved[stale.start..stale.end];
-    let mut out = format!("{}{}{}", head, &current[fresh], &saved[stale.end..]);
-    let authority = crate::service::orchestrator::ROLE_AUTHORITY;
-    if replaced.contains(authority) && !out.contains(authority) {
-        out = format!("{authority}\n\n{out}");
-    }
-    out
+    format!(
+        "{}{}{}",
+        &saved[..stale.start],
+        &current[fresh],
+        &saved[stale.end..]
+    )
 }
 
 pub fn restorable_identity_task(
