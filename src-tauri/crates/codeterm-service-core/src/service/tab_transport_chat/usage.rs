@@ -101,6 +101,7 @@ impl ServiceContext {
                     window_tokens: 0,
                     compaction_threshold_tokens: None,
                     cost_usd: None,
+                    tokens_per_sec: None,
                     source: "chatbackend-usage".into(),
                 })
             });

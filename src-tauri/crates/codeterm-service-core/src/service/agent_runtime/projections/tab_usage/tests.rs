@@ -335,6 +335,7 @@ fn a_profile_declaring_unavailable_keeps_its_reason_and_reports_the_context_fill
         window_tokens: 200,
         compaction_threshold_tokens: None,
         cost_usd: None,
+        tokens_per_sec: None,
         source: "agent-runtime".into(),
     });
 

@@ -367,6 +367,7 @@ pub fn context(
                 .then_some(compaction_threshold_tokens)
                 .flatten(),
             cost_usd: cost_micros.map(|cost| cost as f64 / 1_000_000.0),
+            tokens_per_sec: None,
             source: "agent-runtime".into(),
         },
     );

@@ -18,6 +18,7 @@ pub(super) fn parse(record: &Value) -> Option<TurnContext> {
             window_tokens: 0,
             compaction_threshold_tokens: None,
             cost_usd: None,
+            tokens_per_sec: None,
             source: "claude-jsonl-compaction".into(),
         });
     }
@@ -57,6 +58,7 @@ pub(super) fn parse(record: &Value) -> Option<TurnContext> {
             .pointer("/cost/total_cost_usd")
             .and_then(Value::as_f64)
             .filter(|cost| cost.is_finite() && (0.0..=1_000_000.0).contains(cost)),
+        tokens_per_sec: None,
         source: if statusline.is_some() {
             "claude-statusline"
         } else {

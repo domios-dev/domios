@@ -25,6 +25,9 @@ pub(crate) fn merge(
     if incoming.cost_usd.is_none() {
         incoming.cost_usd = previous.and_then(|context| context.cost_usd);
     }
+    if incoming.tokens_per_sec.is_none() {
+        incoming.tokens_per_sec = previous.and_then(|context| context.tokens_per_sec);
+    }
     Some(incoming)
 }
 
