@@ -123,7 +123,7 @@ export function extractToolLocations(value:JsonValue):ToolLocationItem[] {
   return result;
 }
 
-function locationSummary(value:JsonValue):string {
+export function locationSummary(value:JsonValue):string {
   if (!Array.isArray(value)) return "";
   const locations:string[]=[];
   let count=0;
@@ -155,6 +155,11 @@ const TOOL_KINDS:Record<string,string> = {
   think:"generic",
   switch_mode:"generic",
 };
+export const acpToolKind=(kind:string):string => Object.prototype.hasOwnProperty.call(TOOL_KINDS,kind) ? TOOL_KINDS[kind] : "generic";
+const ACP_TOOL_STATUSES ={pending:"running",in_progress:"running",completed:"completed",failed:"failed",cancelled:"interrupted"} as const;
+export function acpToolStatus(value:unknown):typeof ACP_TOOL_STATUSES[keyof typeof ACP_TOOL_STATUSES]|undefined {
+  return Object.prototype.hasOwnProperty.call(ACP_TOOL_STATUSES,String(value)) ? ACP_TOOL_STATUSES[String(value) as keyof typeof ACP_TOOL_STATUSES] : undefined;
+}
 
 export function reduceTool(update:Record<string,JsonValue>, previous:ChatMsg|undefined, seq:number, imageNotices:string[]=[], admitImage:(bytes:number)=>boolean=()=>true):ChatMsg|undefined {
   const id = validToolCallId(update.toolCallId);
@@ -162,16 +167,12 @@ export function reduceTool(update:Record<string,JsonValue>, previous:ChatMsg|und
   const row:ChatMsg = {...previous,id,seq:previous?.seq ?? seq,type:"tool_call",content:"",toolId:id,collapsed:true};
   if (typeof update.title === "string") { row.toolTitle=update.title;row.toolName=update.title; }
   if (typeof update.name === "string") row.toolName=update.name;
-  if (typeof update.kind === "string") {
-    row.toolKind=Object.prototype.hasOwnProperty.call(TOOL_KINDS,update.kind) ? TOOL_KINDS[update.kind] : "generic";
-  }
+  if (typeof update.kind === "string") row.toolKind=acpToolKind(update.kind);
   if (update.rawInput !== undefined && update.rawInput !== null) {
     row.toolInput=update.rawInput as Record<string,unknown>;
     row.toolArgs=typeof update.rawInput === "string" ? update.rawInput : canonicalJson(update.rawInput);
   }
-  const statuses = {pending:"running",in_progress:"running",completed:"completed",failed:"failed",cancelled:"interrupted"} as const;
-  const status = Object.prototype.hasOwnProperty.call(statuses,String(update.status))
-    ? statuses[String(update.status) as keyof typeof statuses] : undefined;
+  const status = acpToolStatus(update.status);
   if (status) { row.toolStatus=status; row.toolError=status === "failed"; }
   const hasRawOutput=update.rawOutput !== undefined && update.rawOutput !== null;
   if (hasRawOutput && update.rawOutput !== "")
