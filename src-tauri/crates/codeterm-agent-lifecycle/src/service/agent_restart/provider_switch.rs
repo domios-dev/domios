@@ -224,7 +224,7 @@ impl ProviderSwitchExt for ServiceContext {
             }
         }
         let _general_claim = self.claim_general_provider_switch(&tab)?;
-        let booting = tab.agent_booting && !Self::is_asleep_restored_runtime(&tab);
+        let booting = tab.agent_booting && !is_asleep_restored_runtime(&tab);
         model::require_idle(
             self.provider_switch_idle(&tab.id, route.source),
             force,
@@ -895,21 +895,12 @@ impl ProviderSwitchExt for ServiceContext {
         Ok(())
     }
 
-    fn is_asleep_restored_runtime(tab: &Tab) -> bool {
-        tab.frozen
-            && tab.restored_from_snapshot
-            && tab.pty_id.is_none()
-            && matches!(tab.backing, TabBacking::ChatBackend { .. })
-            && tab.pending_prompt.is_none()
-            && agent_runtime::engine::for_tab(&tab.id).is_none()
-    }
-
     fn provider_switch_idle(&self, tab_id: &str, route: TargetRoute) -> bool {
         let tab = self.mux.read().get_tab(tab_id).cloned();
         let Some(tab) = tab else {
             return false;
         };
-        if model::sleeping_source_idle(&tab) || Self::is_asleep_restored_runtime(&tab) {
+        if model::sleeping_source_idle(&tab) || is_asleep_restored_runtime(&tab) {
             return true;
         }
         if route == TargetRoute::Pty {
@@ -1136,4 +1127,13 @@ fn switch_preflight_error(error: crate::service::spawn_cli::ProviderPreflightErr
             format!("provider_switch_unavailable: {display_name} requires {binary}, which is not installed; install it before switching"),
         other => format!("provider_switch_unavailable: {other}"),
     }
+}
+
+fn is_asleep_restored_runtime(tab: &Tab) -> bool {
+    tab.frozen
+        && tab.restored_from_snapshot
+        && tab.pty_id.is_none()
+        && matches!(tab.backing, TabBacking::ChatBackend { .. })
+        && tab.pending_prompt.is_none()
+        && agent_runtime::engine::for_tab(&tab.id).is_none()
 }
