@@ -29,6 +29,7 @@ import { LocalRecordingCaptureStatus } from "./components/Terminal/voice/LocalRe
 import { LocalRecordingSetup } from "./components/Terminal/voice/LocalRecordingSetup";
 import { useLocalRecordingCapture } from "./components/Terminal/voice/useLocalRecordingCapture";
 import { deferredComponent } from "./components/shared/deferredComponent";
+import { MemoryPanelSkeleton, MeshPanelSkeleton, NeighborsSkeleton } from "./components/shared/PanelSkeletons";
 import { isSettingsLinkId, type SettingsLinkId } from "./components/Settings/sections";
 import { ChatBlockHostProvider, GuideNavigationProvider } from "@codeterm/chat-ui";
 import { appChatBlockHost } from "./lib/chatBlocks/appChatBlockHost";
@@ -116,9 +117,9 @@ import { neighborsEnabled } from "./components/Neighbors/neighborsSwitch";
 const EMPTY_LEVELS: AgentLevelChoice[] = [];
 
 const SettingsPanel = deferredComponent(async () => ({ default: (await import("./components/Settings/SettingsPanel")).SettingsPanel }));
-const MemoryPanel = deferredComponent(async () => ({ default: (await import("./components/MemoryPanel/MemoryPanel")).MemoryPanel }));
-const MeshPanel = deferredComponent(async () => ({ default: (await import("./components/MeshPanel/MeshPanel")).MeshPanel }));
-const NeighborsView = deferredComponent(async () => ({ default: (await import("./components/Neighbors/NeighborsView")).NeighborsView }));
+const MemoryPanel = deferredComponent(async () => ({ default: (await import("./components/MemoryPanel/MemoryPanel")).MemoryPanel }), <MemoryPanelSkeleton />);
+const MeshPanel = deferredComponent(async () => ({ default: (await import("./components/MeshPanel/MeshPanel")).MeshPanel }), <MeshPanelSkeleton />);
+const NeighborsView = deferredComponent(async () => ({ default: (await import("./components/Neighbors/NeighborsView")).NeighborsView }), <NeighborsSkeleton />);
 const NeighborConversationView = deferredComponent(async () => ({ default: (await import("./components/Neighbors/NeighborConversationView")).NeighborConversationView }));
 const ExtensionsView = deferredComponent(async () => ({ default: (await import("./components/Extensions/ExtensionsView")).ExtensionsView }));
 const AnalyticsSupporterSection = deferredComponent(async () => ({ default: (await import("./components/Supporter/AnalyticsSupporterSection")).AnalyticsSupporterSection }));

@@ -5,7 +5,7 @@ import { BusyState } from "../shared/BusyState";
 import type { ApiConfig, GraphWorkerInfo } from "../../lib/types";
 import { formatUntil } from "../../lib/timeLabels";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { Loader } from "../shared/Loader";
+import { DreamCardsSkeleton } from "../shared/PanelSkeletons";
 import { AgentRunLogPopup } from "../AgentRun/AgentRunLogPopup";
 import { RunChatPopup } from "../AgentRun/RunChatPopup";
 import { defaultSpawnProviderId } from "../../lib/agentDescriptorCache";
@@ -63,7 +63,7 @@ function MemoryDreamsTabImpl({ api, onViewInGraph }: Props) {
         </button>}
       </div>
       {data.runError && <InlineErrorNotice error={data.runError} operation="running memory maintenance" blocking />}
-      {data.diaryLoading || data.cronState === "loading" ? <Loader variant="region" label="Loading dream diary" /> : <div className="dream-columns">
+      {data.diaryLoading || data.cronState === "loading" ? <div className="dream-columns" role="status" aria-label="Loading dream diary"><DreamCardsSkeleton /></div> : <div className="dream-columns">
         <div className="dream-nights">
           {compact && live ? <DreamLive night={live} onStop={() => data.stop(live.worker!)} /> : <DreamOverview nights={nights} now={Date.now()} />}
           {nights.filter((night) => night.state !== "live").map((night) => <DreamCard key={night.id} night={night}

@@ -29,7 +29,7 @@ import { ServiceDrawer, type DrawerState } from "./ServiceDrawer";
 import { useMeshData } from "./useMeshData";
 import { meshDataUnavailable, meshHeaderState } from "./meshProjection";
 import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
-import { Loader } from "../shared/Loader";
+import { MeshCanvasSkeleton } from "../shared/PanelSkeletons";
 import { MeshOverview } from "./MeshOverview";
 import { ActivityTab } from "./ActivityTab";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
@@ -476,8 +476,8 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
           <MeshOverview state={{ kind: "signed_out" }} account={canvasAccount} name={data.thisMachine.name} />
         </section>}
         {activeTab === "inventory" && !meshOff && !signedOut && !inventoryShown && !unavailable && (
-          <section aria-label="Mesh inventory" aria-busy="true" className="absolute inset-0 flex items-center justify-center">
-            <Loader label="Loading mesh" />
+          <section aria-label="Mesh inventory" aria-busy="true" className="ct-canvas-background absolute inset-0">
+            <MeshCanvasSkeleton />
           </section>
         )}
         {inventoryShown && (
