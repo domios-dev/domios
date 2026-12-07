@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { DeliverySend } from "./chatDeliveryModel";
-import { readChatSends } from "./chatSendStore";
+import { readChatSends, useChatSendSnapshot } from "./chatSendStore";
 
 /** A system send (a report, a routed message) is still held in the composer queue. */
 export function hasHeldSystemSend(sends: readonly DeliverySend[]): boolean {
@@ -20,6 +20,19 @@ export function shouldReconcileOnTurnEnd(
 
 export function useIdleHeldSendReconcile(tabId: string | null, kind: TabActivity["kind"] | undefined, reconcile: () => void): void {
   const previous = useRef<TabActivity["kind"] | undefined>(undefined);
+  const reconciledAfterHydration = useRef<string | null>(null);
+  const snapshot = useChatSendSnapshot(tabId ?? "");
+  const hydratedHeld = Boolean(tabId) && snapshot.hydration === "ready" && hasHeldSystemSend(snapshot.sends);
+  useEffect(() => {
+    if (!tabId) {
+      reconciledAfterHydration.current = null;
+      return;
+    }
+    if (hydratedHeld && reconciledAfterHydration.current !== tabId) {
+      reconciledAfterHydration.current = tabId;
+      reconcile();
+    }
+  }, [hydratedHeld, reconcile, tabId]);
   useEffect(() => {
     const was = previous.current;
     previous.current = kind;
