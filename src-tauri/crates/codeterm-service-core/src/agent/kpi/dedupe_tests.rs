@@ -65,11 +65,11 @@ fn kpi_empty_or_failed_ingest_does_not_claim_session_accounting() {
         let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
         let recorder = KpiRecorder::with_ledger(ledger.clone());
         let source = UsageSource::scoped(&path, name);
-        let attribution = worker("tab", "opencode");
+        let attribution = worker("tab", "fixture_provider");
         recorder.request_ingest(source.clone(), attribution.clone());
         recorder.drain();
         assert_eq!(
-            ledger.usage_session_source("opencode", name).unwrap(),
+            ledger.usage_session_source("fixture_provider", name).unwrap(),
             (name == "reported").then_some(UsageAccounting::Transcript)
         );
         recorder.record_session_runtime_usage(

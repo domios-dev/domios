@@ -31,7 +31,7 @@ fn reporting_worker() -> Reporting {
         .expect("attach worker to orchestrator");
     {
         let tab = mux.get_tab_mut(&worker).unwrap();
-        tab.agent_type = Some("claude".into());
+        tab.agent_type = Some("fixture_agent".into());
         tab.agent_session_id = Some("worker-session".into());
         tab.session_binding_nonce = Some("worker-nonce".into());
         tab.reported_session_binding_nonce = Some("worker-nonce".into());
@@ -225,7 +225,7 @@ fn pending_rejected_report_is_withdrawn_when_in_review_lands() {
     {
         let mut mux = h.fx.service.mux.write();
         let tab = mux.get_tab_mut(&h.orch).unwrap();
-        tab.agent_type = Some("claude".into());
+        tab.agent_type = Some("fixture_agent".into());
         tab.agent_booting = true;
     }
     let rejected = h.report("OPAQUE_REJECTED_PAYLOAD", ReportStatus::Done, SHA);

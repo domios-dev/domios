@@ -512,7 +512,7 @@ fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanl
     let profile_session = format!("profile-session-{}", uuid::Uuid::new_v4());
     let pre_switch_id = "msg_03bee4c66d0d006c016b15864e9bbc87d28761676fe0948c8c";
 
-    // Real Codex runtime_stored_records rows carry id + seq with source_record=None and runtime_source_item_id=None.
+    // Real target_b runtime_stored_records rows carry id + seq with source_record=None and runtime_source_item_id=None.
     let initial_transcript = serde_json::json!({
         "session": stored_session,
         "messages": [
@@ -520,7 +520,7 @@ fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanl
                 "id": pre_switch_id,
                 "type": "assistant",
                 "seq": 12,
-                "content": "codex pre-switch reply"
+                "content": "target_b pre-switch reply"
             }
         ]
     });
@@ -637,7 +637,7 @@ fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanl
                 "id": "msg_post_return",
                 "type": "assistant",
                 "seq": 13,
-                "content": "codex post-return reply"
+                "content": "target_b post-return reply"
             }
         ]
     });
@@ -670,10 +670,10 @@ fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanl
     );
     assert!(archived_rows
         .iter()
-        .any(|row| row.content == "codex pre-switch reply"));
+        .any(|row| row.content == "target_b pre-switch reply"));
     assert!(!archived_rows
         .iter()
-        .any(|row| row.content == "codex post-return reply"));
+        .any(|row| row.content == "target_b post-return reply"));
 
     let current_rows = crate::service::tab_chat::session_segments::current_visit_messages(
         &fixture.service,
@@ -687,12 +687,12 @@ fn stored_runtime_rows_without_explicit_source_cursor_roundtrip_and_slice_cleanl
             .iter()
             .map(|row| row.content.as_str())
             .collect::<Vec<_>>(),
-        ["codex post-return reply"]
+        ["target_b post-return reply"]
     );
 }
 
 #[test]
-fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_codex() {
+fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_target_b() {
     use std::io::Write;
 
     let mut mux = crate::multiplexer::state::MultiplexerState::empty();
@@ -750,7 +750,7 @@ fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_codex(
         .register_provider(Box::new(StoredRuntimeProvider::new(&stored_provider)));
     register_profile_runtime(&fixture.service, &profile_provider);
 
-    // Leg 1: Visit 0 (Codex >1 MiB) -> Visit 1 (ACP/profile).
+    // Leg 1: Visit 0 (TargetB >1 MiB) -> Visit 1 (ACP/profile).
     let stored_snapshot = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
     let stored_authority = SwitchSourceAuthority::admitted(&stored_snapshot);
     fixture
@@ -790,7 +790,7 @@ fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_codex(
         tab.boot_stage = Some(BootStage::AgentReady);
     }
 
-    // Leg 2: Visit 1 (ACP/profile) -> Visit 2 (Codex, short 3-message return).
+    // Leg 2: Visit 1 (ACP/profile) -> Visit 2 (TargetB, short 3-message return).
     let profile_snapshot = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
     let profile_authority = SwitchSourceAuthority::admitted(&profile_snapshot);
     fixture
@@ -850,7 +850,7 @@ fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_codex(
     let visit2_first_index = timeline
         .iter()
         .position(|row| row.content == "visit-2-handoff")
-        .expect("Codex Visit 2 must be present in timeline");
+        .expect("TargetB Visit 2 must be present in timeline");
     assert!(acp_index < visit2_first_index);
     // Visit 0 itself is >1 MiB so its top gap exists before Visit 1, proving start > 0.
     assert!(
@@ -859,7 +859,7 @@ fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_codex(
         }),
         "Visit 0 (>1 MiB) should retain its own top history_gap"
     );
-    // Between Visit 1 (ACP) and Visit 2 (Codex) — and throughout Visit 2 — ZERO history_gap rows!
+    // Between Visit 1 (ACP) and Visit 2 (TargetB) — and throughout Visit 2 — ZERO history_gap rows!
     let gaps_after_acp: Vec<_> = timeline[acp_index..]
         .iter()
         .filter(|row| {

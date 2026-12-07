@@ -8,14 +8,14 @@ fn session_accounting_authority_survives_reload_and_later_source_discovery() {
         let ledger = KpiLedger::open(root.path()).unwrap();
         assert!(ledger
             .claim_usage_session_source(
-                "opencode",
+                "fixture_provider",
                 "modern",
                 codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
             )
             .unwrap());
         assert!(ledger
             .claim_usage_session_source(
-                "opencode",
+                "fixture_provider",
                 "legacy",
                 codeterm_plugin::token_usage::UsageAccounting::Transcript
             )
@@ -24,14 +24,14 @@ fn session_accounting_authority_survives_reload_and_later_source_discovery() {
     let ledger = KpiLedger::open(root.path()).unwrap();
     assert!(!ledger
         .claim_usage_session_source(
-            "opencode",
+            "fixture_provider",
             "modern",
             codeterm_plugin::token_usage::UsageAccounting::Transcript
         )
         .unwrap());
     assert!(!ledger
         .claim_usage_session_source(
-            "opencode",
+            "fixture_provider",
             "legacy",
             codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
         )
@@ -45,7 +45,7 @@ fn session_accounting_authority_survives_reload_and_later_source_discovery() {
         .unwrap());
     assert!(ledger
         .claim_usage_session_source(
-            "opencode",
+            "fixture_provider",
             "modern",
             codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
         )
@@ -57,20 +57,20 @@ fn empty_old_scoped_cursor_cannot_claim_runtime_session_authority() {
     let root = tempfile::tempdir().unwrap();
     let ledger = KpiLedger::open(root.path()).unwrap();
     let source = "legacy.db\u{1}exact-session";
-    ledger.remember_usage_provider(source, "opencode").unwrap();
+    ledger.remember_usage_provider(source, "fixture_provider").unwrap();
     ledger
         .insert_usage_batch(&[], source, super::super::UsageCursorState::default())
         .unwrap();
     assert!(ledger
         .claim_usage_session_source(
-            "opencode",
+            "fixture_provider",
             "exact-session",
             codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn
         )
         .unwrap());
     assert!(!ledger
         .claim_usage_session_source(
-            "opencode",
+            "fixture_provider",
             "exact-session",
             codeterm_plugin::token_usage::UsageAccounting::Transcript
         )

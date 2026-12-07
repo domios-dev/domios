@@ -13,7 +13,7 @@ pub(super) fn provider_path(relative: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn claude_model_command_carries_selection_once_before_effort() {
+fn interactive_model_command_carries_selection_once_before_effort() {
     let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
     let commands: crate::agent::provider::ModelSwitchCommands =
         serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
