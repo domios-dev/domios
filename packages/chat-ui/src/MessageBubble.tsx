@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect } from "react";
+import { describeTurnStop, isBareTurnError } from "./turnStopCopy";
+import "./turnStop.css";
 import type {
   ChatOrigin,
   NormalizedChatMessage as ChatMessage,
@@ -12,6 +14,7 @@ import {
   Puzzle,          // plugin webhook fallback
   Info,
   BookOpen,
+  CircleAlert,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
 import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
@@ -554,6 +557,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     );
   }
 
+  if (message.type === "assistant" && !streaming && isBareTurnError(message.content)) {
+    return <TurnStopNotice content={message.content} onContinueTurn={onContinueTurn} />;
+  }
+
   if (message.type === "assistant") {
     const assistantText = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
     return (
@@ -585,44 +592,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       const rawReason = message.toolInput && typeof message.toolInput === "object" && "stopReason" in message.toolInput
         ? (message.toolInput as { stopReason?: unknown }).stopReason
         : undefined;
-      const reason = typeof rawReason === "string" ? rawReason : undefined;
-      const isRefusal = reason === "refusal";
-      const label = reason === "max_tokens"
-        ? "Stopped at output limit"
-        : reason === "max_turn_requests"
-          ? "Stopped at turn limit"
-          : isRefusal
-            ? "Agent refused this request"
-            : message.content || "Stopped early";
-      const dotColor = isRefusal
-        ? "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))"
-        : "color-mix(in srgb, var(--ct-yellow, #d29922) 78%, var(--ct-muted-fg))";
-      const continuable = reason === "max_tokens" || reason === "max_turn_requests";
-      return (
-        <div
-          role="status"
-          data-testid="chat-turn-stop-reason"
-          data-stop-reason={reason ?? "unknown"}
-          className="mb-2 flex w-full min-w-0 items-center gap-2 text-xs"
-          style={{ color: "var(--ct-muted-fg)" }}
-        >
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ background: dotColor }}
-          />
-          <span className="min-w-0 truncate">{label}</span>
-          {continuable && onContinueTurn && (
-            <button
-              type="button"
-              className="ct-btn ct-btn-ghost ct-btn-compact"
-              onClick={onContinueTurn}
-            >
-              Continue
-            </button>
-          )}
-        </div>
-      );
+      return <TurnStopNotice reason={typeof rawReason === "string" ? rawReason : undefined} content={message.content} onContinueTurn={onContinueTurn} />;
     }
     if (message.systemSubtype === "recovery_stopped") {
       return (
@@ -920,3 +890,24 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
     </MessageTimeFrame>
   );
 });
+
+
+/** Why a turn stopped: a calm callout with a plain title, what to do next, Continue when it can, and the raw
+ *  runtime reason folded under Details. Shared by stop-reason rows and older plugins' bare "Error: …" prose. */
+export function TurnStopNotice({ reason, content, onContinueTurn }: { reason?: string; content?: string; onContinueTurn?: () => void }) {
+  const copy = describeTurnStop(content, reason);
+  const tone = reason === "refusal" ? "error" : "warning";
+  return (
+    <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "unknown"} data-tone={tone} className="ct-turn-stop">
+      <span className="ct-turn-stop__mark" aria-hidden="true"><CircleAlert size={14} strokeWidth={2} /></span>
+      <div className="ct-turn-stop__body">
+        <div className="ct-turn-stop__title">{copy.title}</div>
+        {copy.hint && <div className="ct-turn-stop__hint">{copy.hint}</div>}
+        {copy.detail && <details className="ct-turn-stop__details"><summary>Details</summary><code>{copy.detail}</code></details>}
+      </div>
+      {copy.continuable && onContinueTurn && (
+        <button type="button" className="ct-btn ct-btn-outline ct-btn-compact ct-turn-stop__action" onClick={onContinueTurn}>Continue</button>
+      )}
+    </div>
+  );
+}
