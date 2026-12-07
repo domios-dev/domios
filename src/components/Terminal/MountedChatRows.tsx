@@ -6,7 +6,7 @@ import type { EnrichedChatEntry } from "./chatEnrichment";
 import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
-import { queuedRowIds, type ChatQueueHead } from "./ChatQueue";
+import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -84,7 +84,8 @@ export const MountedChatRows = memo(function MountedChatRows({
   canRevertTurns,
   rowContext,
 }: MountedChatRowsProps) {
-  const queue = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
+  const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
+  const queue = useSettledQueue(waiting);
   const [queueOpen, setQueueOpen] = useState(false);
   const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
   const queueHead = useMemo<ChatQueueHead | undefined>(
@@ -127,6 +128,7 @@ export const MountedChatRows = memo(function MountedChatRows({
             queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
             queueFresh={freshQueued.has(msg.id)}
+            queuePending={waiting.includes(msg.id) && !queue.includes(msg.id)}
             sourceOrdinal={identities[messageIndex].ordinal}
             selected={selected.has(msg.id)}
             joinNext={nextId !== undefined && reports.length === 0 && selected.has(nextId)}

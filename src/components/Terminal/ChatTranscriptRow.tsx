@@ -80,6 +80,8 @@ export interface ChatTranscriptRowProps {
   queueFolded?: boolean;
   /** Joined the queue while the transcript was open, so it drops in instead of just appearing. */
   queueFresh?: boolean;
+  /** Waiting, but only for a moment so far: drawn as an ordinary message until it has really queued. */
+  queuePending?: boolean;
   sourceOrdinal?: number;
   selected: boolean;
   joinNext: boolean;
@@ -143,7 +145,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueTail, queueFolded, queueFresh, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -166,7 +168,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
     return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? `${model} was unavailable for this account.` : "The model was unavailable for this account."}</p></ChatWindowRow>;
   }
   if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
-  const queued = deliveryView === "queued";
+  const queued = deliveryView === "queued" && !queuePending;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />

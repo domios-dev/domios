@@ -1,8 +1,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { ChatQueueDivider, ChatQueueMore, queuedRowIds } from "./ChatQueue";
+import { ChatQueueDivider, ChatQueueMore, QUEUE_SETTLE_MS, queuedRowIds, useSettledQueue } from "./ChatQueue";
 import type { DeliverySend } from "./chatDeliveryModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,5 +50,31 @@ describe("chat queue", () => {
     expect(toggled).toBe(1);
     const open = await render(<ChatQueueMore hidden={2} open onToggle={() => undefined} />);
     expect(open.querySelector('[data-testid="chat-queue-more"]')?.textContent).toBe("Fold 2 queued");
+  });
+});
+
+describe("useSettledQueue", () => {
+  it("shows a message as queued only once it has waited, so a brief hold never flashes the queue line", async () => {
+    vi.useFakeTimers();
+    let clock = 1000;
+    const seen: string[][] = [];
+    function Probe({ queue }: { queue: string[] }) {
+      seen.push(useSettledQueue(queue, QUEUE_SETTLE_MS, () => clock));
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Probe queue={["old"]} />));
+    expect(seen.at(-1)).toEqual(["old"]);
+    await act(async () => root.render(<Probe queue={["old", "brief"]} />));
+    expect(seen.at(-1)).toEqual(["old"]);
+    clock += 60;
+    await act(async () => root.render(<Probe queue={["old"]} />));
+    expect(seen.at(-1)).toEqual(["old"]);
+    await act(async () => root.render(<Probe queue={["old", "waits"]} />));
+    clock += QUEUE_SETTLE_MS;
+    await act(async () => { vi.advanceTimersByTime(QUEUE_SETTLE_MS + 5); });
+    expect(seen.at(-1)).toEqual(["old", "waits"]);
+    await act(async () => root.unmount());
+    vi.useRealTimers();
   });
 });

@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChatDaySeparator } from "@codeterm/chat-ui";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { deliveryPresentation, deliverySendForRow, type DeliverySend } from "./chatDeliveryModel";
@@ -7,6 +8,32 @@ export interface ChatQueueHead {
   count: number;
   open: boolean;
   onToggle: () => void;
+}
+
+/** How long a message must wait before it shows as queued. A send the agent takes within this (held for a few
+ *  milliseconds while the runtime gets ready) never flashes a queue line. */
+export const QUEUE_SETTLE_MS = 400;
+
+/** The queue as drawn: only messages that have waited at least `delayMs`. Messages already waiting when the
+ *  transcript opened count at once. Re-renders when the next one settles. */
+export function useSettledQueue(queue: readonly string[], delayMs = QUEUE_SETTLE_MS, now: () => number = Date.now): string[] {
+  const since = useRef<Map<string, number> | null>(null);
+  const [, settle] = useState(0);
+  const at = now();
+  if (since.current === null) since.current = new Map(queue.map((id) => [id, -Infinity] as const));
+  const joined = since.current;
+  for (const id of [...joined.keys()]) if (!queue.includes(id)) joined.delete(id);
+  for (const id of queue) if (!joined.has(id)) joined.set(id, at);
+  const settled = queue.filter((id) => at - joined.get(id)! >= delayMs);
+  const nextIn = Math.min(...queue.filter((id) => at - joined.get(id)! < delayMs).map((id) => delayMs - (at - joined.get(id)!)));
+  useEffect(() => {
+    if (!Number.isFinite(nextIn)) return;
+    const timer = setTimeout(() => settle((n) => n + 1), Math.max(0, nextIn) + 1);
+    return () => clearTimeout(timer);
+  }, [nextIn, queue]);
+  const key = settled.join(" ");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => settled, [key]);
 }
 
 /** Rows whose message has not reached the agent yet, oldest (next to be delivered) first. */
