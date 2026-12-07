@@ -893,3 +893,20 @@ export function trackVocabulary(text: string): string {
     return word[0] === 'L' ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
   });
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** When a project last changed, as a person reads it: `just now`, `5m ago`, `3h ago`, `yesterday`, `4d ago`, `Mar 4`. */
+export function formatUpdatedAgo(updatedAt: number, now: number = Date.now()): string {
+  const minutes = Math.floor(Math.max(0, now - updatedAt) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days}d ago`;
+  const date = new Date(updatedAt);
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}${sameYear ? '' : `, ${date.getFullYear()}`}`;
+}

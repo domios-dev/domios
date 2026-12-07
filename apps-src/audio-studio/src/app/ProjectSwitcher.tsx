@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IconCheck, IconChevronDown, IconSearch } from '@tabler/icons-react';
+import { IconCheck, IconChevronDown, IconCopy, IconDots, IconFolder, IconFolderOpen, IconSearch } from '@tabler/icons-react';
 import type { ProjectSummary } from './api';
+import { canRevealPath, copyTextToClipboard, revealPathInFolder } from './domios';
+import { formatUpdatedAgo } from './format';
 
 export interface ProjectSwitcherProps {
   projects: readonly ProjectSummary[];
@@ -23,6 +25,9 @@ export function ProjectSwitcher({
 }: ProjectSwitcherProps): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  /** Slug whose ⋯ menu is open, and a short note after an action (Copied, or why the folder could not open). */
+  const [menuSlug, setMenuSlug] = useState<string | null>(null);
+  const [menuNote, setMenuNote] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -50,6 +55,8 @@ export function ProjectSwitcher({
   const close = useCallback(() => {
     setOpen(false);
     setSearch('');
+    setMenuSlug(null);
+    setMenuNote(null);
   }, []);
 
   useEffect(() => {
@@ -64,7 +71,8 @@ export function ProjectSwitcher({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        close();
+        // Escape folds an open row menu first, then the switcher.
+        if (menuSlug) { setMenuSlug(null); setMenuNote(null); } else close();
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -78,7 +86,7 @@ export function ProjectSwitcher({
       window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [open, close]);
+  }, [open, close, menuSlug]);
 
   const triggerLabel = activeItem ? activeItem.title : activeTitle || 'No project';
 
@@ -90,9 +98,12 @@ export function ProjectSwitcher({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Switch project"
+        title={`Project: ${triggerLabel}`}
         data-testid="project-switcher-trigger"
         onClick={() => { if (open) close(); else { setOpen(true); onOpen?.(); } }}
       >
+        <IconFolder size={14} stroke={1.75} className="aus-muted shrink-0" aria-hidden="true" />
+        <span className="aus-switcher-caption">Project</span>
         <span className="min-w-0 truncate">{triggerLabel}</span>
         <IconChevronDown size={14} stroke={1.75} className="aus-muted shrink-0" aria-hidden="true" />
       </button>
@@ -102,7 +113,7 @@ export function ProjectSwitcher({
           role="dialog"
           aria-label="Projects"
           data-testid="project-switcher-popover"
-          className="aus-popover left-0 w-72"
+          className="aus-popover left-0 w-80"
         >
           <div className="relative border-b p-2 aus-border">
             <IconSearch
@@ -134,31 +145,73 @@ export function ProjectSwitcher({
             ) : (
               filtered.map((p) => {
                 const isActive = p.slug === activeSlug;
+                const menuOpen = menuSlug === p.slug;
+                const dir = p.dir;
                 return (
-                  <button
-                    key={p.slug}
-                    type="button"
-                    role="option"
-                    aria-selected={isActive}
-                    data-project-slug={p.slug}
-                    className={`aus-popover-row${isActive ? ' is-active' : ''}`}
-                    onClick={() => {
-                      onSelectProject(p.slug);
-                      close();
-                    }}
-                  >
-                    <span
-                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
-                      style={{ color: 'var(--ct-accent)' }}
-                      aria-hidden="true"
+                  <div key={p.slug} className={`aus-project-row${isActive ? ' is-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      data-project-slug={p.slug}
+                      className={`aus-popover-row${isActive ? ' is-active' : ''}`}
+                      onClick={() => {
+                        onSelectProject(p.slug);
+                        close();
+                      }}
                     >
-                      {isActive ? <IconCheck size={14} stroke={2} /> : null}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-medium">{p.title}</span>
-                    {p.revision > 0 && (
-                      <span className="aus-muted aus-mono shrink-0 text-[11px]">rev {p.revision}</span>
+                      <span
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+                        style={{ color: 'var(--ct-accent)' }}
+                        aria-hidden="true"
+                      >
+                        {isActive ? <IconCheck size={14} stroke={2} /> : null}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-medium">{p.title}</span>
+                      {typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt) && (
+                        <time className="aus-muted shrink-0 text-[11px]" dateTime={new Date(p.updatedAt).toISOString()}
+                          title={`Updated ${new Date(p.updatedAt).toLocaleString()}`} data-testid="project-updated">
+                          {formatUpdatedAgo(p.updatedAt)}
+                        </time>
+                      )}
+                    </button>
+                    {dir && (
+                      <button
+                        type="button"
+                        className="aus-project-more"
+                        aria-label={`More for ${p.title}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        data-testid="project-more"
+                        onClick={() => { setMenuNote(null); setMenuSlug(menuOpen ? null : p.slug); }}
+                      >
+                        <IconDots size={14} stroke={1.75} aria-hidden="true" />
+                      </button>
                     )}
-                  </button>
+                    {dir && menuOpen && (
+                      <div role="menu" aria-label={`${p.title} actions`} className="aus-project-menu" data-testid="project-menu">
+                        {canRevealPath() && (
+                          <button type="button" role="menuitem" className="aus-popover-row" onClick={() => {
+                            void revealPathInFolder(dir).then((res) => {
+                              if (res.ok) close();
+                              else setMenuNote(`Could not open the folder${res.error ? ` (${res.error})` : ''}. Copy the path instead.`);
+                            });
+                          }}>
+                            <IconFolderOpen size={14} stroke={1.75} className="aus-muted" aria-hidden="true" />
+                            <span>Show in folder</span>
+                          </button>
+                        )}
+                        <button type="button" role="menuitem" className="aus-popover-row" onClick={() => {
+                          void copyTextToClipboard(dir).then((ok) => setMenuNote(ok ? 'Path copied' : 'Could not copy the path'));
+                        }}>
+                          <IconCopy size={14} stroke={1.75} className="aus-muted" aria-hidden="true" />
+                          <span>Copy path</span>
+                        </button>
+                        <div className="aus-project-path aus-mono" title={dir}>{dir}</div>
+                        {menuNote && <div role="status" className="aus-project-note">{menuNote}</div>}
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}

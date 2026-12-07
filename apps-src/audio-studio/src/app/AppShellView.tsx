@@ -1,5 +1,5 @@
 import type React from 'react';
-import { IconDownload, IconLayoutSidebarLeftCollapse, IconLayoutSidebarRightCollapse, IconLayoutBottombarCollapse, IconPlayerPause, IconPlayerPlay, IconRepeat, IconX } from '@tabler/icons-react';
+import { IconCircleCheck, IconDownload, IconLayoutSidebarLeftCollapse, IconLoader2, IconLayoutSidebarRightCollapse, IconLayoutBottombarCollapse, IconPlayerPause, IconPlayerPlay, IconRepeat, IconX } from '@tabler/icons-react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { PanelDef, PanelProps } from '../shared/contract';
 import { formatRelativeTime } from '../shared/change-display.mjs';
@@ -39,6 +39,7 @@ export function AppShellView({
   undoingEntryId,
   undoErrorByEntry,
   saveStatus,
+  exportCapabilities,
   setPendingTarget,
   transport,
   renderingStems,
@@ -210,7 +211,7 @@ export function AppShellView({
           </div>
         </div>
 
-        {/* Right: A/B segment, ● Saved · rev N, Approve (→ ● Approved), Keyboard icon, Export (sole filled primary) */}
+        {/* Right: panel toggles, A/B, save status, Export icon */}
         <div className="flex shrink-0 flex-nowrap items-center gap-2">
           {([
             ['left', 'Library', '1', IconLayoutSidebarLeftCollapse],
@@ -232,29 +233,36 @@ export function AppShellView({
 
           {doc && saveStatus.label && !renderError && (
             <div
-              className="aus-status"
+              className="aus-status aus-save-status"
               role="status"
               aria-label="Save and render status"
               data-testid="save-status"
+              data-kind={saveStatus.kind}
+              title={typeof saveStatus.revision === 'number' ? `${saveStatus.label} as revision ${saveStatus.revision}` : saveStatus.label}
             >
-              <span className={`aus-dot aus-dot-${saveStatus.kind}`} aria-hidden="true" />
+              {saveStatus.kind === 'rendering'
+                ? <IconLoader2 size={13} stroke={1.75} className="aus-spin" aria-hidden="true" />
+                : <IconCircleCheck size={13} stroke={1.75} aria-hidden="true" />}
               <span>{saveStatus.label}</span>
             </div>
           )}
 
+          {/* Export is a quiet icon: the sheet it opens carries the formats and the one primary action. */}
           <div className="aus-export-control">
-          <button
-            type="button"
-            className={`aus-btn ${doc && doc.clips.length > 0 ? 'aus-btn-primary' : 'aus-btn-ghost'}`}
-            aria-disabled={!doc || doc.clips.length === 0}
-            aria-describedby={!doc || doc.clips.length === 0 ? 'export-disabled-reason' : undefined}
-            data-testid="export-btn"
-            onClick={() => { if (doc && doc.clips.length > 0) setExportSheetOpen(true); }}
-          >
-            <IconDownload size={13} stroke={1.75} aria-hidden="true" />
-            <span>Export</span>
-          </button>
-          {(!doc || doc.clips.length === 0) && <span id="export-disabled-reason" role="tooltip" className="aus-export-tooltip">Nothing to export yet</span>}
+            <button
+              type="button"
+              className="aus-btn aus-btn-ghost aus-btn-icon"
+              aria-label="Export"
+              aria-disabled={!doc || doc.clips.length === 0}
+              aria-describedby="export-tooltip"
+              data-testid="export-btn"
+              onClick={() => { if (doc && doc.clips.length > 0) setExportSheetOpen(true); }}
+            >
+              <IconDownload size={15} stroke={1.75} aria-hidden="true" />
+            </button>
+            <span id="export-tooltip" role="tooltip" className="aus-export-tooltip">
+              {!doc || doc.clips.length === 0 ? 'Nothing to export yet' : 'Export audio, stems or MIDI'}
+            </span>
           </div>
         </div>
       </header>
@@ -586,6 +594,7 @@ export function AppShellView({
         latestRender={renderedManifests[0] ?? null}
         onClose={() => setExportSheetOpen(false)}
         onExport={handleExportSubmit}
+        capabilities={exportCapabilities}
       />
     </div>
   );

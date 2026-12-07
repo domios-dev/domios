@@ -114,6 +114,24 @@ export function RevealPathButton({
   );
 }
 
+export type ExportFormat = 'wav' | 'flac' | 'mp3';
+
+/** What the server can write; FLAC and MP3 need ffmpeg. Unknown (an older server) means WAV and stems only. */
+export interface ExportCapabilities { wav?: boolean; flac?: boolean; mp3?: boolean; stems?: boolean; midi?: boolean }
+
+export interface ExportOptions { out: string; format: ExportFormat; bits: 16 | 24 | 32; stems: boolean; midi: boolean }
+
+const FORMATS: ReadonlyArray<{ id: ExportFormat; label: string; hint: string }> = [
+  { id: 'wav', label: 'WAV', hint: 'Uncompressed, for mastering and any DAW' },
+  { id: 'flac', label: 'FLAC', hint: 'Lossless and about half the size' },
+  { id: 'mp3', label: 'MP3', hint: '320 kbps, for sharing and listening' },
+];
+
+/** Swaps the output file's extension to the chosen format, keeping the name the person typed. */
+export function withExportExtension(out: string, format: ExportFormat): string {
+  return /\.(wav|flac|mp3)$/i.test(out) ? out.replace(/\.(wav|flac|mp3)$/i, `.${format}`) : `${out}.${format}`;
+}
+
 export function defaultExportPath(title: string, slug: string): string {
   const safe = title.normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/g, '').slice(0, 120).replace(/[. ]+$/g, '');
   const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -133,7 +151,8 @@ export interface ExportSheetProps {
   doc: ProjectDoc | null;
   latestRender?: Pick<RenderManifest, 'loudnessLufs' | 'peakDbfs'> | null;
   onClose: () => void;
-  onExport: (opts: { out: string; bits: 16 | 24 | 32; stems: boolean }) => Promise<ExportResult>;
+  onExport: (opts: ExportOptions) => Promise<ExportResult>;
+  capabilities?: ExportCapabilities | null;
 }
 
 /**
@@ -145,9 +164,12 @@ export function ExportSheet({
   latestRender,
   onClose,
   onExport,
+  capabilities,
 }: ExportSheetProps): React.ReactElement | null {
+  const [format, setFormat] = useState<ExportFormat>('wav');
   const [bits, setBits] = useState<16 | 24 | 32>(24);
   const [stems, setStems] = useState<boolean>(false);
+  const [midi, setMidi] = useState<boolean>(false);
   const [outPath, setOutPath] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [status, setStatus] = useState<ExportResult | null>(null);
@@ -173,6 +195,15 @@ export function ExportSheet({
 
   if (!open || !doc) return null;
 
+  const formats = FORMATS.filter((f) => f.id === 'wav' || capabilities?.[f.id] === true);
+  const midiAvailable = capabilities?.midi === true;
+  const stemsAvailable = capabilities?.stems !== false;
+  const chooseFormat = (next: ExportFormat) => {
+    setFormat(next);
+    setOutPath((current) => withExportExtension(current || defaultExportPath(doc.title, doc.slug), next));
+  };
+  const formatLabel = FORMATS.find((f) => f.id === format)?.label ?? 'WAV';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -180,7 +211,7 @@ export function ExportSheet({
     setBusy(true);
     setStatus(null);
     try {
-      const res = await onExport({ out: trimmed, bits, stems });
+      const res = await onExport({ out: withExportExtension(trimmed, format), format, bits, stems, midi: midi && midiAvailable });
       setStatus(res);
     } finally {
       setBusy(false);
@@ -250,23 +281,40 @@ export function ExportSheet({
               <span>Peaks go above 0 dBFS, so this export will clip. Press Ctrl+Shift+A to ask about it.</span>
             </div>
           )}
-          <div className="flex flex-col gap-1.5">
-            <span className="aus-muted">Bit depth</span>
-            <div className="aus-segmented w-full" role="radiogroup" aria-label="Bit depth">
-              {([16, 24, 32] as const).map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  role="radio"
-                  aria-checked={bits === b}
-                  className={`aus-segmented-btn aus-mono flex-1${bits === b ? ' is-selected' : ''}`}
-                  onClick={() => setBits(b)}
-                >
-                  {b}-bit WAV
-                </button>
-              ))}
+          {formats.length > 1 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="aus-muted">Format</span>
+              <div className="aus-segmented w-full" role="radiogroup" aria-label="Format">
+                {formats.map((f) => (
+                  <button key={f.id} type="button" role="radio" aria-checked={format === f.id} title={f.hint}
+                    className={`aus-segmented-btn flex-1${format === f.id ? ' is-selected' : ''}`} onClick={() => chooseFormat(f.id)}>
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <span className="aus-muted text-[11px]">{FORMATS.find((f) => f.id === format)?.hint}</span>
             </div>
-          </div>
+          )}
+
+          {format === 'wav' && (
+            <div className="flex flex-col gap-1.5">
+              <span className="aus-muted">Bit depth</span>
+              <div className="aus-segmented w-full" role="radiogroup" aria-label="Bit depth">
+                {([16, 24, 32] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    role="radio"
+                    aria-checked={bits === b}
+                    className={`aus-segmented-btn aus-mono flex-1${bits === b ? ' is-selected' : ''}`}
+                    onClick={() => setBits(b)}
+                  >
+                    {b === 32 ? '32-bit float' : `${b}-bit`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <label className="flex flex-col gap-1">
             <span className="aus-muted">Output file</span>
@@ -283,15 +331,30 @@ export function ExportSheet({
             />
           </label>
 
-          <label className="flex items-center gap-2 select-none">
-            <input
-              type="checkbox"
-              checked={stems}
-              onChange={(e) => setStems(e.target.checked)}
-              style={{ accentColor: 'var(--ct-accent)' }}
-            />
-            <span>Include per-track stems ({plural(doc.lanes.length, 'track')})</span>
-          </label>
+          {(stemsAvailable || midiAvailable) && (
+            <fieldset className="aus-export-daw" aria-label="For another DAW">
+              <legend>For another DAW</legend>
+              <p className="aus-muted text-[11px]">Opens in Ableton Live, Logic Pro, FL Studio and other editors.</p>
+              {stemsAvailable && (
+                <label className="aus-export-option">
+                  <input type="checkbox" checked={stems} onChange={(e) => setStems(e.target.checked)} />
+                  <span>
+                    <span className="block text-[12px] font-medium">Stems · {plural(doc.lanes.length, 'track')}</span>
+                    <span className="aus-muted block text-[11px]">One WAV per track, all starting at bar 1, ready to drag into a session</span>
+                  </span>
+                </label>
+              )}
+              {midiAvailable && (
+                <label className="aus-export-option">
+                  <input type="checkbox" checked={midi} onChange={(e) => setMidi(e.target.checked)} />
+                  <span>
+                    <span className="block text-[12px] font-medium">MIDI</span>
+                    <span className="aus-muted block text-[11px]">One track per instrument with tempo and time signature, to keep editing the notes</span>
+                  </span>
+                </label>
+              )}
+            </fieldset>
+          )}
 
           {status && (
             <div
@@ -307,7 +370,7 @@ export function ExportSheet({
                 />
                 <span className="min-w-0 break-words">{status.message}</span>
               </div>
-              {status.ok && status.downloadUrl && <a className="aus-btn aus-btn-quiet" href={status.downloadUrl} download>Download WAV</a>}
+              {status.ok && status.downloadUrl && <a className="aus-btn aus-btn-quiet" href={status.downloadUrl} download>Download {formatLabel}</a>}
               {status.ok && status.absolutePath && (
                 <RevealPathButton filePath={status.absolutePath} testId="export-reveal-btn" compact />
               )}
@@ -318,7 +381,7 @@ export function ExportSheet({
         <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 aus-border">
           <button type="submit" className="aus-btn aus-btn-primary" disabled={busy}>
             <IconDownload size={13} stroke={1.75} aria-hidden="true" />
-            <span>{busy ? 'Exporting…' : 'Export WAV'}</span>
+            <span>{busy ? 'Exporting…' : `Export ${formatLabel}`}</span>
           </button>
         </div>
       </form>

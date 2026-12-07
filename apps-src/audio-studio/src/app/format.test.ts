@@ -30,6 +30,7 @@ import {
   laneHueVars,
   reactionLabel,
   selectionLabel,
+  formatUpdatedAgo,
 } from './format';
 
 const doc = {
@@ -175,5 +176,19 @@ describe('owner-surface format', () => {
       ),
     ).toBe('Dropped Drums by 3 dB in the chorus');
     expect(formatChangeEntryLabel('e29_b0b8fa')).not.toContain('e29_b0b8fa');
+  });
+});
+
+describe('formatUpdatedAgo', () => {
+  const now = new Date(2026, 11, 7, 12, 0, 0).getTime();
+  it('reads like a person would say it', () => {
+    expect(formatUpdatedAgo(now - 20_000, now)).toBe('just now');
+    expect(formatUpdatedAgo(now - 5 * 60_000, now)).toBe('5m ago');
+    expect(formatUpdatedAgo(now - 3 * 3_600_000, now)).toBe('3h ago');
+    expect(formatUpdatedAgo(now - 30 * 3_600_000, now)).toBe('yesterday');
+    expect(formatUpdatedAgo(now - 4 * 86_400_000, now)).toBe('4d ago');
+    expect(formatUpdatedAgo(new Date(2026, 2, 4).getTime(), now)).toBe('Mar 4');
+    expect(formatUpdatedAgo(new Date(2025, 2, 4).getTime(), now)).toBe('Mar 4, 2025');
+    expect(formatUpdatedAgo(now + 60_000, now)).toBe('just now');
   });
 });

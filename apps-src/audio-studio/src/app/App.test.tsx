@@ -485,7 +485,8 @@ describe('App shell open_project handle and URL query parameters', () => {
     render(<App panels={libraryUiModule.panels} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Saved · rev 17')).toBeTruthy();
+      expect(screen.getByTestId('save-status').textContent).toBe('Saved');
+      expect(screen.getByTestId('save-status').getAttribute('title')).toBe('Saved as revision 17');
     });
 
     expect(deriveSaveStatusFromInfo({ revision: 17, lastSavedRevision: 17, renderStatus: 'rendering' }, 17)).toEqual({
@@ -500,7 +501,7 @@ describe('App shell open_project handle and URL query parameters', () => {
     });
     expect(deriveSaveStatusFromInfo({ revision: 17, lastSavedRevision: 17, renderStatus: 'none' }, 17)).toEqual({
       kind: 'saved',
-      label: 'Saved · rev 17',
+      label: 'Saved',
       revision: 17,
     });
   });
@@ -978,7 +979,7 @@ describe('Shell family alignment (items 1, 3, 9, 11, 15, 16, 17, 18)', () => {
       <App panels={[...libraryUiModule.panels, ...arrangeUiModule.panels]} audioEngine={fake.engine} />,
     );
 
-    await waitFor(() => expect(screen.getByTestId('save-status').textContent).toBe('Saved · rev 29'));
+    await waitFor(() => expect(screen.getByTestId('save-status').textContent).toBe('Saved'));
 
     const topbar = screen.getByTestId('studio-topbar');
     // No brand title, no flex-wrap, zero native <select> in the top bar
@@ -987,10 +988,9 @@ describe('Shell family alignment (items 1, 3, 9, 11, 15, 16, 17, 18)', () => {
     expect(topbar.className).toContain('aus-titlebar');
     expect(topbar.querySelectorAll('select')).toHaveLength(0);
 
-    // Export is the ONLY filled primary button in the top bar (and on screen)
-    const primaryButtons = container.querySelectorAll('.aus-btn-primary');
-    expect(primaryButtons).toHaveLength(1);
-    expect(primaryButtons[0].textContent).toContain('Export');
+    // Export is a quiet icon: nothing in the top bar is a filled primary button
+    expect(container.querySelectorAll('.aus-btn-primary')).toHaveLength(0);
+    expect(screen.getByTestId('export-btn').getAttribute('aria-label')).toBe('Export');
 
     // VS order check in DOM: switcher -> Transport -> A/B -> Save status -> Export
     const orderEls = [
@@ -1108,7 +1108,8 @@ describe('Shell family alignment (items 1, 3, 9, 11, 15, 16, 17, 18)', () => {
     await screen.findByTestId('project-switcher-trigger');
     expect(screen.queryByTestId('save-status')).toBeNull();
     expect(screen.getByTestId('export-btn').getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByTestId('export-btn').getAttribute('aria-describedby')).toBe('export-disabled-reason');
+    expect(screen.getByTestId('export-btn').getAttribute('aria-describedby')).toBe('export-tooltip');
+    expect(document.getElementById('export-tooltip')?.textContent).toBe('Nothing to export yet');
     expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe('Nothing to export yet');
     fireEvent.click(screen.getByTestId('export-btn'));
     expect(screen.queryByRole('dialog', { name: 'Export audio' })).toBeNull();

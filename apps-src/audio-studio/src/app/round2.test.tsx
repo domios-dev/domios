@@ -142,7 +142,8 @@ it('starts without status and reflects saves and newly rendered A/B revisions', 
   await screen.findByTestId('ab-segment');
   expect(screen.queryByTestId('save-status')).toBeNull();
   act(() => Events.instances.forEach((source) => source.send('project_saved', { type: 'project_saved', project: 'demo', revision: 42 })));
-  expect(screen.getByTestId('save-status').textContent).toContain('Saved · rev 42');
+  expect(screen.getByTestId('save-status').textContent).toBe('Saved');
+  expect(screen.getByTestId('save-status').getAttribute('title')).toBe('Saved as revision 42');
   revisions = [3, 2, 1];
   act(() => Events.instances.forEach((source) => source.send('render_done', { type: 'render_done', project: 'demo', revision: 43 })));
   await waitFor(() => expect(screen.getByTestId('ab-side-b').textContent).toContain('rev 3'));

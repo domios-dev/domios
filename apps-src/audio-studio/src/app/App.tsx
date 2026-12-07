@@ -6,6 +6,7 @@ import type { Actor, PanelDef, PanelProps, ProjectDoc, RenderManifest, StudioEve
 import { AppShellView } from './AppShellView';
 import { useAppTransport } from './useAppTransport';
 import { apiGet, apiUrl, createUiApi, getProject, listProjects, type ProjectSummary } from './api';
+import type { ExportCapabilities, ExportOptions } from './ExportSheet';
 import {
   hasDomiosOpenApp,
   hasOpenProjectHandle,
@@ -120,14 +121,14 @@ export function deriveSaveStatusFromInfo(info: ProjectInfoSummary, docRevision: 
     const rev = typeof info.latestRender?.revision === 'number' ? info.latestRender.revision : savedRev;
     return {
       kind: 'rendered',
-      label: `Saved · rev ${rev}`,
+      label: 'Saved',
       revision: rev,
     };
   }
   if (savedRev !== null && savedRev >= docRevision) {
     return {
       kind: 'saved',
-      label: `Saved · rev ${savedRev}`,
+      label: 'Saved',
       revision: savedRev,
     };
   }
@@ -276,6 +277,16 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
   const [exportSheetOpen, setExportSheetOpen] = useState<boolean>(
     () => initialUrlOpts.tab?.toLowerCase() === 'export',
   );
+  const [exportCapabilities, setExportCapabilities] = useState<ExportCapabilities | null>(null);
+  // The sheet offers only what this server can write; ask once each time it opens.
+  useEffect(() => {
+    if (!exportSheetOpen) return;
+    let live = true;
+    void apiGet<{ exportCapabilities?: ExportCapabilities }>('health')
+      .then((health) => { if (live) setExportCapabilities(health?.exportCapabilities ?? null); })
+      .catch(() => { if (live) setExportCapabilities(null); });
+    return () => { live = false; };
+  }, [exportSheetOpen]);
   const [agentCue, setAgentCue] = useState<AgentCuePayload | null>(null);
   const [pendingProjectSwitch, setPendingProjectSwitch] = useState<{ project: string; target?: string; agent: boolean } | null>(null);
   const [playLoading, setPlayLoading] = useState(false);
@@ -871,11 +882,11 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
           setProjects((projects) => projects.some((project) => project.slug === ev.project) ? projects : [...projects, { slug: ev.project, title: ev.title!, revision: ev.revision! }].sort((a, b) => a.slug.localeCompare(b.slug)));
         } else void refreshProjects();
       } else if (ev.type === 'project_saved') {
-        setSaveStatus({ kind: 'saved', label: `Saved · rev ${ev.revision}`, revision: ev.revision });
+        setSaveStatus({ kind: 'saved', label: 'Saved', revision: ev.revision });
       } else if (ev.type === 'render_started') {
         setSaveStatus({ kind: 'rendering', label: 'Rendering…', revision: ev.revision });
       } else if (ev.type === 'render_done') {
-        setSaveStatus({ kind: 'rendered', label: `Saved · rev ${ev.revision}`, revision: ev.revision });
+        setSaveStatus({ kind: 'rendered', label: 'Saved', revision: ev.revision });
         if (ev.latest?.path) {
           const absMix = joinAbsoluteFilePath(renderRootRef.current ?? '', ev.latest.path);
           if (absMix) {
@@ -976,12 +987,15 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     [executeTransportCommand],
   );
 
-  const handleExportSubmit = async (opts: { out: string; bits: 16 | 24 | 32; stems: boolean }) => {
+  const handleExportSubmit = async (opts: ExportOptions) => {
     if (!activeSlug) return { ok: false, message: 'No project selected.' };
     try {
+      // A plain WAV keeps the original request shape, so an older server still accepts it.
+      const { format, midi, ...base } = opts;
+      const body = { ...base, ...(format !== 'wav' ? { format } : {}), ...(midi ? { midi } : {}) };
       const res = await uiApi.post<{ out?: string; absolutePath?: string; downloadId?: string }>(
         `projects/${encodeURIComponent(activeSlug)}/export`,
-        opts,
+        body,
       );
       return {
         ok: true,
@@ -1136,6 +1150,7 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     undoingEntryId,
     undoErrorByEntry,
     saveStatus,
+    exportCapabilities,
     setPendingTarget,
     transport,
     renderingStems,

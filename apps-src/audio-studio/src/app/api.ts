@@ -82,6 +82,10 @@ export interface ProjectSummary {
   slug: string;
   title: string;
   revision: number;
+  /** Last change to the project document, ms since the epoch (newer servers). */
+  updatedAt?: number;
+  /** Absolute project folder on the machine running the server (newer servers). */
+  dir?: string;
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {

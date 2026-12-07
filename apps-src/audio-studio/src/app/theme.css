@@ -343,7 +343,7 @@ summary:focus-visible,
   align-items: center;
   gap: 6px;
   height: 28px;
-  max-width: 210px;
+  max-width: 320px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -402,6 +402,33 @@ summary:focus-visible,
 .aus-popover-row.is-active {
   background: var(--ct-bg-selected, #1e324a);
 }
+
+/* Project switcher: what the trigger names, and each project's row with its ⋯ menu. */
+.aus-switcher-caption { color: var(--ct-muted-fg, #89919a); font-weight: 500; }
+.aus-project-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
+.aus-project-row > .aus-popover-row { padding-right: 34px; }
+.aus-project-more {
+  position: absolute; right: 4px; top: 4px;
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--ct-muted-fg, #89919a); cursor: pointer;
+  opacity: 0; transition: opacity 120ms ease, background 120ms ease;
+}
+.aus-project-row:hover .aus-project-more, .aus-project-row.is-active .aus-project-more,
+.aus-project-row.is-menu-open .aus-project-more, .aus-project-more:focus-visible { opacity: 1; }
+.aus-project-more:hover, .aus-project-row.is-menu-open .aus-project-more { background: var(--ct-bg-hover, var(--ct-hover, #171e29)); color: var(--ct-fg, #c9d1d9); }
+/* Hide the time under the ⋯ so the two never overlap. */
+.aus-project-row:hover > .aus-popover-row time, .aus-project-row.is-menu-open > .aus-popover-row time { visibility: hidden; }
+.aus-project-menu {
+  /* Opens inline under its row, so the scrolling list never clips it. */
+  flex: 1 0 calc(100% - 32px); max-width: calc(100% - 32px); box-sizing: border-box; margin: 2px 4px 6px 28px; padding: 4px;
+  display: flex; flex-direction: column; gap: 1px; border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, #c9d1d914)); background: var(--ct-surface, #161b22);
+}
+.aus-project-path {
+  padding: 6px 8px 4px; margin-top: 3px; border-top: 1px solid var(--ct-border-subtle, var(--ct-border, #c9d1d914));
+  font-size: 10.5px; color: var(--ct-muted-fg, #89919a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+}
+.aus-project-note { padding: 2px 8px 4px; font-size: 11px; color: var(--ct-muted-fg, #89919a); }
 
 /* Shared 5px resizable panel dividers */
 .aus-separator {
@@ -669,5 +696,18 @@ summary:focus-visible,
 .aus-export-control { position: relative; }
 .aus-export-control [aria-disabled="true"] { opacity: .42; cursor: not-allowed; }
 .aus-export-tooltip { display: none; width: max-content; }
+.aus-save-status { gap: 5px; }
+.aus-save-status svg { color: var(--ct-muted-fg, #89919a); }
+.aus-spin { animation: aus-spin 900ms linear infinite; }
+@keyframes aus-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .aus-spin { animation: none; } }
 .aus-export-control:hover .aus-export-tooltip, .aus-export-control:focus-within .aus-export-tooltip { display: block; }
 .aus-arranger-name { position: sticky; left: var(--aus-track-header-w); display: block; width: max-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 6px; }
+
+/* Export sheet: the DAW hand-off options, grouped under one quiet heading. */
+.aus-export-daw { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--ct-border-subtle, var(--ct-border, #c9d1d914)); min-width: 0; }
+.aus-export-daw legend { float: left; width: 100%; padding: 0; font-size: 12px; font-weight: 600; color: var(--ct-fg, #c9d1d9); }
+.aus-export-daw legend + * { clear: both; }
+.aus-export-option { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border-radius: 6px; cursor: pointer; user-select: none; }
+.aus-export-option:hover { background: var(--ct-bg-hover, var(--ct-hover, #171e29)); }
+.aus-export-option input { margin-top: 2px; accent-color: var(--ct-accent, #58a6ff); }
