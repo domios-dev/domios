@@ -20,6 +20,7 @@ pub(super) const IDEMPOTENT_IN_REVIEW_NOTICE: &str = "IDEMPOTENT: this identical
 pub(super) struct RejectedReportHold {
     pub report_id: String,
     pub from_tab_id: String,
+    pub target_tab_id: String,
     pub plan_id: String,
     pub task_id: String,
     pub send_id: Option<String>,
@@ -174,11 +175,20 @@ pub(super) fn held_send_id(
     }
 }
 
+fn is_pending_for_target(svc: &ServiceContext, target_tab_id: &str, report_id: &str) -> bool {
+    svc.report_store
+        .lock()
+        .pending_for(target_tab_id)
+        .iter()
+        .any(|report| report.id == report_id)
+}
+
 /// Remember a Rejected frame that has not been written yet so a later `in_review` can withdraw it.
 pub(super) fn track_rejected_report(
     svc: &ServiceContext,
     report_id: &str,
     from_tab_id: &str,
+    target_tab_id: &str,
     rejection: Option<&RejectedTaskTransition>,
     send_id: Option<String>,
 ) {
@@ -187,12 +197,13 @@ pub(super) fn track_rejected_report(
     else {
         return;
     };
-    if svc.report_store.lock().delivery_trace(report_id).is_none() {
+    if !is_pending_for_target(svc, target_tab_id, report_id) {
         return;
     }
     holds(svc).track(RejectedReportHold {
         report_id: report_id.to_string(),
         from_tab_id: from_tab_id.to_string(),
+        target_tab_id: target_tab_id.to_string(),
         plan_id,
         task_id,
         send_id,
@@ -208,12 +219,7 @@ pub(super) fn supersede_rejected_reports(
 ) -> usize {
     let mut withdrawn = 0;
     for hold in holds(svc).take_for(from_tab_id, plan_id, task_id) {
-        if svc
-            .report_store
-            .lock()
-            .delivery_trace(&hold.report_id)
-            .is_none()
-        {
+        if !is_pending_for_target(svc, &hold.target_tab_id, &hold.report_id) {
             continue;
         }
         let cancelled = match hold.send_id.as_deref() {

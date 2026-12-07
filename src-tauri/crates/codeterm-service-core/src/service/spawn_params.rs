@@ -354,6 +354,7 @@ impl SpawnTabSpec {
             system_prompt: None,
             regenerable_runtime_prompt: false,
             chatbackend_prompt_layers: None,
+            chatbackend_moved_task: false,
             manager_bootstrap: None,
             preset: None,
             resume_session_id: agent.resume_session_id.clone(),

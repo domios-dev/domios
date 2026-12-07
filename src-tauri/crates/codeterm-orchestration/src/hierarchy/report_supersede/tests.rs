@@ -228,8 +228,9 @@ fn pending_rejected_report_is_withdrawn_when_in_review_lands() {
         h.fx.service
             .report_store
             .lock()
-            .delivery_trace(&rejected.report_id)
-            .is_some(),
+            .pending_for(&h.orch)
+            .iter()
+            .any(|report| report.id == rejected.report_id),
         "the Rejected frame must still be undelivered for this fixture"
     );
 

@@ -440,6 +440,7 @@ fn session_only_chatbackend_dispatch_binds_task_before_open_session_reads_its_en
     const PROVIDER: &str = "opaque-session-worker";
     let mut mux = crate::multiplexer::state::MultiplexerState::empty();
     let workspace = mux.create_workspace("fixture".into(), None).id;
+    let orch = mux.create_tab(&workspace).unwrap();
     let mut fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     let (store, plan, task) = store_with_task(fixture.temp.path());
     fixture.service.plan_store = std::sync::Arc::new(store);
@@ -458,6 +459,7 @@ fn session_only_chatbackend_dispatch_binds_task_before_open_session_reads_its_en
     let mut params = SpawnAgentParams {
         agent: Some(PROVIDER.into()),
         workspace_id: Some(workspace),
+        parent_tab_id: Some(orch),
         role: Some("Worker".into()),
         plan_id: Some(plan.clone()),
         plan_task: Some(task.clone()),

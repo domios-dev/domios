@@ -372,6 +372,10 @@ pub fn move_chatbackend_task_to_system_prompt(
         return;
     };
     let session_config = backend.supports_session_config();
+    let had_task = params
+        .task
+        .as_deref()
+        .is_some_and(|task| !task.trim().is_empty());
     let custom_prompt = params.system_prompt.clone();
     // Default onboarding is not a request: a backend without session config still opens bare.
     let requested = custom_prompt.is_some()
@@ -387,6 +391,7 @@ pub fn move_chatbackend_task_to_system_prompt(
         None
     };
     params.system_prompt = compose_chatbackend_system_prompt(params);
+    params.chatbackend_moved_task = had_task;
     params.chatbackend_prompt_layers = Some(super::types::ChatBackendPromptLayers {
         host_system_prompt,
         custom_prompt: if session_config {

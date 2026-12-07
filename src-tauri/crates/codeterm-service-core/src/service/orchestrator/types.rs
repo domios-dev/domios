@@ -213,6 +213,8 @@ pub struct SpawnAgentParams {
     #[serde(skip)]
     pub chatbackend_prompt_layers: Option<ChatBackendPromptLayers>,
     #[serde(default, skip)]
+    pub chatbackend_moved_task: bool,
+    #[serde(default, skip)]
     pub manager_bootstrap: Option<crate::service::role_identity::ManagerBootstrapInputs>,
     pub preset: Option<String>,
     pub execution_mode: Option<String>,

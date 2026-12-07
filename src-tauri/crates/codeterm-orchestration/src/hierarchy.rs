@@ -866,6 +866,7 @@ impl HierarchyExt for ServiceContext {
                     self,
                     &report.id,
                     tab_id,
+                    &target_id,
                     rejected_task_transition.as_ref(),
                     held_send,
                 );

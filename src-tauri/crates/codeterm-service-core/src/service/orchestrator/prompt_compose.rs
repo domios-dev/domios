@@ -258,17 +258,25 @@ pub fn refresh_shared_prompt_sections(saved: &str, current: &str) -> String {
     else {
         return saved.to_string();
     };
-    let replacement = if stale.start == 0 {
-        &current[..fresh.end]
+    let head = &saved[..stale.start];
+    let current_head = &current[..fresh.start];
+    let include_current_head = !current_head.trim().is_empty()
+        && !head.contains(crate::service::orchestrator::ROLE_AUTHORITY)
+        && current_head.contains(crate::service::orchestrator::ROLE_AUTHORITY);
+    if include_current_head {
+        if head.trim().is_empty() {
+            format!("{}{}", &current[..fresh.end], &saved[stale.end..])
+        } else {
+            format!(
+                "{}\n\n{}{}",
+                head.trim_end(),
+                &current[..fresh.end],
+                &saved[stale.end..]
+            )
+        }
     } else {
-        &current[fresh]
-    };
-    format!(
-        "{}{}{}",
-        &saved[..stale.start],
-        replacement,
-        &saved[stale.end..]
-    )
+        format!("{}{}{}", head, &current[fresh], &saved[stale.end..])
+    }
 }
 
 pub fn restorable_identity_task(
