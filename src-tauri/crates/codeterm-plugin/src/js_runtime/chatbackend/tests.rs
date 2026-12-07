@@ -830,10 +830,9 @@ fn woken(wake: &tokio::sync::Notify) -> bool {
         .enable_time()
         .build()
         .unwrap()
-        .block_on(tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            wake.notified(),
-        ))
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), wake.notified()).await
+        })
         .is_ok()
 }
 
