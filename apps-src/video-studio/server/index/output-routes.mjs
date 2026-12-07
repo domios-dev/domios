@@ -256,6 +256,84 @@ export function registerOutputRoutes({ app, workspaceDir, getLoopbackOrigin, pro
     });
   });
 
+  const INLINE_MIME = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+  };
+
+  async function inlineOverlaySiblings(html, overlayRoot, baseDir) {
+    const isLocalRel = (ref) =>
+      ref && !/^(?:[a-z]+:|\/\/|#)/i.test(ref.trim());
+    const readLocal = async (ref, encoding) => {
+      const clean = ref.trim().split(/[?#]/)[0];
+      const abs = await resolveContainedPath(overlayRoot, path.relative(overlayRoot, path.resolve(baseDir, clean)));
+      const stat = await fsp.stat(abs);
+      if (stat.size > 4 * 1024 * 1024) return null;
+      return { abs, data: encoding ? await fsp.readFile(abs, encoding) : await fsp.readFile(abs) };
+    };
+    const replaceAsync = async (input, regex, fn) => {
+      const matches = [...input.matchAll(regex)];
+      if (matches.length === 0) return input;
+      let out = '';
+      let cursor = 0;
+      for (const m of matches) {
+        out += input.slice(cursor, m.index);
+        out += await fn(m);
+        cursor = m.index + m[0].length;
+      }
+      return out + input.slice(cursor);
+    };
+    let out = await replaceAsync(
+      html,
+      /<script\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+      async (m) => {
+        if (!isLocalRel(m[2])) return m[0];
+        try {
+          const loaded = await readLocal(m[2], 'utf8');
+          if (!loaded) return m[0];
+          const safe = loaded.data.replace(/<\/script/gi, '<\\/script');
+          return `<script${m[1]}${m[3]}>${safe}</script>`;
+        } catch {
+          return m[0];
+        }
+      },
+    );
+    out = await replaceAsync(
+      out,
+      /<link\b([^>]*?)\brel=["']stylesheet["']([^>]*?)\bhref=["']([^"']+)["']([^>]*)\/?>/gi,
+      async (m) => {
+        if (!isLocalRel(m[3])) return m[0];
+        try {
+          const loaded = await readLocal(m[3], 'utf8');
+          return loaded ? `<style>${loaded.data}</style>` : m[0];
+        } catch {
+          return m[0];
+        }
+      },
+    );
+    out = await replaceAsync(
+      out,
+      /(<img\b[^>]*?\bsrc=["'])([^"']+)(["'])/gi,
+      async (m) => {
+        if (!isLocalRel(m[2])) return m[0];
+        try {
+          const loaded = await readLocal(m[2], null);
+          if (!loaded) return m[0];
+          const mime = INLINE_MIME[path.extname(loaded.abs).toLowerCase()];
+          if (!mime) return m[0];
+          return `${m[1]}data:${mime};base64,${loaded.data.toString('base64')}${m[3]}`;
+        } catch {
+          return m[0];
+        }
+      },
+    );
+    return out;
+  }
+
   const handleOverlayAsset = async (c) => {
     const slug = assertValidSlug(c.req.param('slug'));
     const overlayId = c.req.param('overlayId');
@@ -276,7 +354,13 @@ export function registerOutputRoutes({ app, workspaceDir, getLoopbackOrigin, pro
       throw new HttpError(400, 'Malformed percent-encoding in overlay asset path', 'invalid_uri');
     }
     const projectDir = await projectStore.getProjectDir(slug);
+    const overlayRoot = await resolveContainedPath(projectDir, 'overlays', overlayId);
     const filePath = await resolveContainedPath(projectDir, 'overlays', overlayId, subPath);
+    if (c.req.query('inline') === '1' && subPath.toLowerCase().endsWith('.html')) {
+      const raw = await fsp.readFile(filePath, 'utf8');
+      const inlined = await inlineOverlaySiblings(raw, overlayRoot, path.dirname(filePath));
+      return c.html(inlined, 200, { 'Cache-Control': 'no-store' });
+    }
     return createRangeResponse(c.req.raw, filePath);
   };
   app.get('/api/projects/:slug/overlays/:overlayId', handleOverlayAsset);

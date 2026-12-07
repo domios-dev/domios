@@ -180,24 +180,25 @@ function collectWordsFromCues(cues: readonly CaptionCue[]): CaptionWordTiming[] 
 }
 
 async function loadOverlayHtml(url: string): Promise<string | null> {
-  const cached = overlayHtmlCache.get(url);
+  const fetchUrl = url.includes('inline=1') ? url : `${url}${url.includes('?') ? '&' : '?'}inline=1`;
+  const cached = overlayHtmlCache.get(fetchUrl);
   if (cached !== undefined) return cached;
-  const inflight = overlayFetchInflight.get(url);
+  const inflight = overlayFetchInflight.get(fetchUrl);
   if (inflight) return inflight;
 
-  const promise = fetch(url)
+  const promise = fetch(fetchUrl)
     .then(async (res) => {
       if (!res.ok) return null;
       const text = await res.text();
-      overlayHtmlCache.set(url, text);
+      overlayHtmlCache.set(fetchUrl, text);
       return text;
     })
     .catch(() => null)
     .finally(() => {
-      overlayFetchInflight.delete(url);
+      overlayFetchInflight.delete(fetchUrl);
     });
 
-  overlayFetchInflight.set(url, promise);
+  overlayFetchInflight.set(fetchUrl, promise);
   return promise;
 }
 
