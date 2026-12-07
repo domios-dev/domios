@@ -13,6 +13,7 @@ pub(super) struct Capture {
     bytes: usize,
 }
 
+#[cfg(test)]
 pub(super) fn capture(reader: &mut impl Read) -> Capture {
     capture_live(reader, None)
 }

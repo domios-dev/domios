@@ -161,6 +161,7 @@ fn stream_returns_job_id_and_poll_drains_chunks_until_done() {
     let url = serve_chunked(vec!["hello ", "stream"]);
     let started: serde_json::Value = serde_json::from_str(&stream(
         "test-plugin",
+        None,
         &serde_json::json!({ "url": url }).to_string(),
     ))
     .unwrap();
@@ -312,6 +313,7 @@ fn stream_fetch_does_not_follow_redirects_outside_allowlist() {
     let (url, escaped_rx) = serve_redirect_pair();
     let started: serde_json::Value = serde_json::from_str(&stream(
         "redirect-plugin",
+        None,
         &serde_json::json!({ "url": url }).to_string(),
     ))
     .unwrap();
