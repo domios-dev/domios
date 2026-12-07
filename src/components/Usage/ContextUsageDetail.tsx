@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import type { Ref } from "react";
 import { formatRelative } from "./format";
 import { UsageGauge } from "./UsageGauge";
-import { formatCostMicros, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
+import { formatCostMicros, formatTokensPerSecond, type ContextTokenDetails, type ContextUsage, type SessionUsageSummary } from "./contextUsage";
 
 function breakdownRows(details: ContextTokenDetails): Array<[string, number]> {
   const rows: Array<[string, number]> = [
@@ -15,7 +15,7 @@ function breakdownRows(details: ContextTokenDetails): Array<[string, number]> {
 }
 
 function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
-  if (session.tokens == null && session.costMicros == null) return null;
+  if (session.tokens == null && session.costMicros == null && session.tokensPerSecond == null) return null;
   const breakdown = session.details ? breakdownRows(session.details) : null;
   return (
     <section className="ct-usage-session-section" aria-label="Session usage">
@@ -38,6 +38,12 @@ function SessionUsageSection({ session }: { session: SessionUsageSummary }) {
       ) : session.breakdown ? (
         <p className="ct-usage-detail">{session.breakdown}</p>
       ) : null}
+      {session.tokensPerSecond != null && (
+        <div className="ct-usage-account-credits">
+          <span className="k">Speed</span>
+          <span className="v">{formatTokensPerSecond(session.tokensPerSecond)}</span>
+        </div>
+      )}
       {session.costMicros != null && (
         <div className="ct-usage-account-credits">
           <span className="k">Session cost</span>

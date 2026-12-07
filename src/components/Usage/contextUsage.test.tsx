@@ -201,6 +201,19 @@ describe("the usage bubble for a harness without quota", () => {
     expect(breakdown.textContent).not.toContain("Cache write");
   });
 
+  it("shows the reported decode speed inside the popover only, never in the pill", async () => {
+    await mount({ ...fill, tokens_per_sec: 48.24 });
+    const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
+    expect(bubble.textContent).toBe("42%");
+    await act(async () => bubble.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
+    expect(popover.querySelector('section[aria-label="Session usage"]')!.textContent).toContain("Speed48 tok/s");
+    expect(contextUsage({ ...fill, tokens_per_sec: 6.25 }, null)!.session.tokensPerSecond).toBe(6.25);
+    for (const bad of [0, -3, Number.NaN, Number.POSITIVE_INFINITY, "48"]) {
+      expect(contextUsage({ ...fill, tokens_per_sec: bad }, null)!.session.tokensPerSecond).toBeNull();
+    }
+  });
+
   it("shows compact occupancy without words when window is unknown", async () => {
     await mount({ used_tokens: 12_400, window_tokens: 0 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;

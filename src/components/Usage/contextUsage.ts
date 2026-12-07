@@ -20,6 +20,8 @@ export interface SessionUsageSummary {
   details: ContextTokenDetails | null;
   breakdown: string | null;
   costMicros: number | null;
+  /** Average decode speed the provider reports for the session (`tokens_per_sec`), when it reports one. */
+  tokensPerSecond: number | null;
 }
 
 interface ContextUsageBase {
@@ -96,6 +98,16 @@ function contextCostMicros(context: unknown): number | null {
   return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 1e6) : null;
 }
 
+function contextTokensPerSecond(context: unknown): number | null {
+  const speed = context && typeof context === "object" ? (context as { tokens_per_sec?: unknown }).tokens_per_sec : undefined;
+  return typeof speed === "number" && Number.isFinite(speed) && speed > 0 ? speed : null;
+}
+
+/** `48 tok/s`, with one decimal below ten so a slow model does not read as zero-ish. */
+export function formatTokensPerSecond(speed: number): string {
+  return `${speed < 10 ? speed.toFixed(1) : Math.round(speed).toLocaleString("en-US")} tok/s`;
+}
+
 function readContextFields(context: unknown, runtime: RuntimeUsageProjection | null | undefined): {
   used: number | null;
   window: number | null;
@@ -136,6 +148,7 @@ export function contextUsage(context: unknown, runtime: RuntimeUsageProjection |
     } : null,
     breakdown: tokens && runtime ? runtimeTokenBreakdown(runtime) : null,
     costMicros: tokens?.cost_micros ?? contextCostMicros(context),
+    tokensPerSecond: contextTokensPerSecond(context),
   };
 
   if (used != null) {
