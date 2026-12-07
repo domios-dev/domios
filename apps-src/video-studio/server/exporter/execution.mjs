@@ -17,6 +17,7 @@ import { runFfmpegWithProgress, captureSceneToIntermediateVideo, captureOverlayT
 import { BT709_COLOR_TAG_ARGS } from './color.mjs';
 import { clipOverlapsWindow, resolveClipFrameWindow, resolveExportWindow } from './frame-time.mjs';
 import { planCutSegments } from './segment-cache.mjs';
+import { clipFreezeFrameSec } from './matte-freeze.mjs';
 
 export const executionMethods = {
   async executeJob(job, project, req, signal) {
@@ -71,6 +72,8 @@ export const executionMethods = {
         if (track.kind === 'audio' && anySoloAudio && !track.solo) return false;
         if (clip.startSec + clip.durationSec <= windowStart || clip.startSec >= windowEnd) return false;
         if (!clip.mediaId) return false;
+        // A frozen clip is a still picture: its source audio never plays.
+        if (clipFreezeFrameSec(clip) !== null) return false;
         const asset = mediaById.get(clip.mediaId);
         if (!asset) return false;
         return asset.kind === 'audio' || (asset.kind === 'video' && asset.hasAudio);

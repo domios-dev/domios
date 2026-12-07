@@ -2,12 +2,16 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { evaluateClipCompositingAt, rasterizeMasksAlpha } from '../src/shared/compositing-core.mjs';
 import {
-  evaluateClipCompositingAt,
+  buildMatteMergeFilters,
+  fitToCanvasChain,
   hasClipGeneralizedCompositing,
+  layerInputArgs,
+  matteAlphaFilter,
   projectUsesGeneralizedCompositing,
-  rasterizeMasksAlpha,
-} from '../src/shared/compositing-core.mjs';
+  resolveClipLayerSources,
+} from './exporter/matte-freeze.mjs';
 import {
   isImageFilename,
   killChildProcess,
@@ -594,6 +598,22 @@ export async function renderCompositedVideoTrack({
         }
 
         if (sourceAbsPath) {
+          const layerSources = await resolveClipLayerSources({
+            projectStore,
+            slug,
+            clip,
+            asset,
+            mediaById,
+            sourceAbsPath,
+            isImage,
+            isCapturedScene,
+            workDir,
+            seq: stepSeq,
+            signal,
+          });
+          sourceAbsPath = layerSources.source.absPath;
+          isImage = layerSources.source.isStill;
+          const matte = layerSources.matte;
           const kfs = Array.isArray(clip.compositingKeyframes) ? clip.compositingKeyframes : [];
           const hasAnimatedGeometry = kfs.some(
             (k) => k.property.startsWith('xf.') && k.property !== 'xf.opacity',
@@ -612,6 +632,10 @@ export async function renderCompositedVideoTrack({
           const trimStart = span.sourceInSec;
           const srcDur = span.sourceDurSec;
           const visibleDur = span.visibleDur;
+          const fitRate = isCapturedScene ? 1 : playbackRate;
+          const loopDurSec = visibleDur + 1 / fps;
+          const timedInput = (absPath, isStill, isScene = false) =>
+            layerInputArgs({ absPath, isStill, isCapturedScene: isScene, loopDurSec, trimStart, srcDur, playbackRate, fps });
 
           if (!hasAnimatedGeometry && !hasRotation) {
             // Fast & bit-exact path: FFmpeg crop/scale/place + raw gray mask pipe via alphamerge
@@ -626,27 +650,33 @@ export async function renderCompositedVideoTrack({
             const topPx = Math.round(t.position.y * composeH - t.anchor.y * sh);
             const isFullFrame = leftPx === 0 && topPx === 0 && sw === composeW && sh === composeH;
 
-            const srcChain = [];
-            if (!isCapturedScene && !isImage && Math.abs(playbackRate - 1) > 1e-4) {
-              srcChain.push(`setpts=(PTS-STARTPTS)/${playbackRate.toFixed(4)}`);
-            } else {
-              srcChain.push('setpts=PTS-STARTPTS');
-            }
-            srcChain.push(
-              `scale=${composeW}:${composeH}:force_original_aspect_ratio=increase:flags=${scaleFlags}`,
-              `crop=${composeW}:${composeH}`,
-              `fps=${fps}`,
-            );
+            const fitChain = fitToCanvasChain({ playbackRate: fitRate, isStill: isImage, composeW, composeH, scaleFlags, fps });
+            const xfChain = [];
             if (cw < composeW || ch < composeH) {
-              srcChain.push(`crop=${cw}:${ch}:${cx}:${cy}`);
+              xfChain.push(`crop=${cw}:${ch}:${cx}:${cy}`);
             }
             if (sw !== cw || sh !== ch) {
-              srcChain.push(`scale=${sw}:${sh}:flags=${scaleFlags}`);
+              xfChain.push(`scale=${sw}:${sh}:flags=${scaleFlags}`);
             }
-            srcChain.push('format=rgba');
+            xfChain.push('format=rgba');
 
+            // The matte is applied in clip space before crop/scale/placement, so it follows the clip's transform.
+            const maskInputIdx = matte ? 3 : 2;
             const filterParts = [];
-            filterParts.push(`[1:v]${srcChain.join(',')}[c_scaled]`);
+            if (matte) {
+              const matteChain = [
+                ...fitToCanvasChain({ playbackRate: fitRate, isStill: matte.isStill, composeW, composeH, scaleFlags, fps }),
+                matteAlphaFilter(matte.mode),
+              ];
+              filterParts.push(
+                `[1:v]${fitChain.join(',')}[c_fit]`,
+                `[2:v]${matteChain.join(',')}[c_matte]`,
+                ...buildMatteMergeFilters({ srcLabel: 'c_fit', matteLabel: 'c_matte', outLabel: 'c_matted', seq: stepSeq }),
+                `[c_matted]${xfChain.join(',')}[c_scaled]`,
+              );
+            } else {
+              filterParts.push(`[1:v]${[...fitChain, ...xfChain].join(',')}[c_scaled]`);
+            }
 
             let placedLabel = 'c_scaled';
             if (!isFullFrame) {
@@ -659,13 +689,13 @@ export async function renderCompositedVideoTrack({
 
             let maskedLabel = placedLabel;
             if (needsDynamicAlphaPipe) {
-              if (isFullFrame) {
-                filterParts.push(`[${placedLabel}][2:v]alphamerge[c_masked]`);
+              if (isFullFrame && !matte) {
+                filterParts.push(`[${placedLabel}][${maskInputIdx}:v]alphamerge[c_masked]`);
               } else {
                 filterParts.push(
                   `[${placedLabel}]split=2[cm_rgb][cm_asrc]`,
                   `[cm_asrc]alphaextract[cm_a]`,
-                  `[cm_a][2:v]blend=all_expr='(A*B)/255'[cm_afinal]`,
+                  `[cm_a][${maskInputIdx}:v]blend=all_expr='(A*B)/255'[cm_afinal]`,
                   `[cm_rgb][cm_afinal]alphamerge[c_masked]`,
                 );
               }
@@ -693,14 +723,9 @@ export async function renderCompositedVideoTrack({
               threadStr,
               '-i',
               currentBase,
+              ...timedInput(sourceAbsPath, isImage, isCapturedScene),
             ];
-            if (isImage) {
-              ffArgs.push('-loop', '1', '-t', fmtSec(visibleDur + 1 / fps), '-i', sourceAbsPath);
-            } else if (isCapturedScene) {
-              ffArgs.push('-i', sourceAbsPath);
-            } else {
-              ffArgs.push('-ss', fmtSec(trimStart), '-t', fmtSec(srcDur + playbackRate / fps), '-i', sourceAbsPath);
-            }
+            if (matte) ffArgs.push(...timedInput(matte.absPath, matte.isStill));
 
             if (needsDynamicAlphaPipe) {
               ffArgs.push(
@@ -782,28 +807,35 @@ export async function renderCompositedVideoTrack({
             // Rotated or animated-geometry path: decode fitted RGBA sequentially, warp per-frame in JS, pipe RGBA to FFmpeg
             const rawSrcPath = path.join(workDir, `src_${stepSeq}.rgba`);
             const frameBytes = composeW * composeH * 4;
-            const decodeArgs = ['-y', '-v', 'error', '-threads', threadStr];
-            if (isImage) {
-              decodeArgs.push('-i', sourceAbsPath);
-            } else if (isCapturedScene) {
-              decodeArgs.push('-i', sourceAbsPath);
+            // A still clip decodes one frame unless a moving matte needs every frame.
+            const decodeStill = isImage && (!matte || matte.isStill);
+            const decFps = decodeStill ? null : fps;
+            const decodeInput = (absPath, isStill, isScene = false) =>
+              decodeStill ? ['-i', absPath] : timedInput(absPath, isStill, isScene);
+            const decodeArgs = ['-y', '-v', 'error', '-threads', threadStr, ...decodeInput(sourceAbsPath, isImage, isCapturedScene)];
+            const decFit = fitToCanvasChain({ playbackRate: fitRate, isStill: isImage, composeW, composeH, scaleFlags, fps: decFps });
+            if (matte) {
+              const matteChain = [
+                ...fitToCanvasChain({ playbackRate: fitRate, isStill: matte.isStill, composeW, composeH, scaleFlags, fps: decFps }),
+                matteAlphaFilter(matte.mode),
+              ];
+              decodeArgs.push(
+                ...decodeInput(matte.absPath, matte.isStill),
+                '-filter_complex',
+                [
+                  `[0:v]${decFit.join(',')}[d_src]`,
+                  `[1:v]${matteChain.join(',')}[d_matte]`,
+                  ...buildMatteMergeFilters({ srcLabel: 'd_src', matteLabel: 'd_matte', outLabel: 'd_out', seq: stepSeq }),
+                ].join(';'),
+                '-map',
+                '[d_out]',
+              );
             } else {
-              decodeArgs.push('-ss', fmtSec(trimStart), '-t', fmtSec(srcDur + playbackRate / fps), '-i', sourceAbsPath);
+              decodeArgs.push('-vf', [...decFit, 'format=rgba'].join(','));
             }
-            const decVf = [
-              !isCapturedScene && !isImage && Math.abs(playbackRate - 1) > 1e-4
-                ? `setpts=(PTS-STARTPTS)/${playbackRate.toFixed(4)}`
-                : 'setpts=PTS-STARTPTS',
-              `scale=${composeW}:${composeH}:force_original_aspect_ratio=increase:flags=${scaleFlags}`,
-              `crop=${composeW}:${composeH}`,
-              ...(isImage ? [] : [`fps=${fps}`]),
-              'format=rgba',
-            ].join(',');
             decodeArgs.push(
-              '-vf',
-              decVf,
               '-frames:v',
-              String(isImage ? 1 : clipFrames),
+              String(decodeStill ? 1 : clipFrames),
               '-f',
               'rawvideo',
               '-pix_fmt',
@@ -880,7 +912,7 @@ export async function renderCompositedVideoTrack({
                 writeFrames: async (writeChunk) => {
                   const count = clipFrames + 1;
                   for (let f = 0; f < count; f++) {
-                    const srcIdx = isImage ? 0 : Math.min(f, availableFrames - 1);
+                    const srcIdx = decodeStill ? 0 : Math.min(f, availableFrames - 1);
                     if (srcIdx !== lastLoadedIdx) {
                       await fh.read(srcBuf, 0, frameBytes, srcIdx * frameBytes);
                       lastLoadedIdx = srcIdx;

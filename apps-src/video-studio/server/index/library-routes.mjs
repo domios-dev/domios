@@ -70,7 +70,7 @@ export function registerLibraryRoutes({ app, workspaceDir, getLoopbackOrigin, pr
 
     const buildUsages = (mediaId) =>
       project.timeline.clips
-        .filter((clip) => clip.mediaId === mediaId)
+        .filter((clip) => clip.mediaId === mediaId || clip.matteMediaId === mediaId)
         .map((clip) => {
           const track = tracksById.get(clip.trackId);
           return {

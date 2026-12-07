@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { hasClipGeneralizedCompositing, projectUsesGeneralizedCompositing } from '../../src/shared/compositing-core.mjs';
+import { hasClipGeneralizedCompositing, projectUsesGeneralizedCompositing } from './matte-freeze.mjs';
 import { secToFrame } from './frame-time.mjs';
 
 export const SEGMENT_CACHE_VERSION = 1;

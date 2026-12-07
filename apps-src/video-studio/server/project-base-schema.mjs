@@ -475,6 +475,9 @@ export const LayerBlendModeSchema = z.enum([
   'difference',
 ]);
 
+// How a clip's external matte (matteMediaId) becomes its alpha: luminance or the matte's own alpha, optionally inverted.
+export const ClipMatteModeSchema = z.enum(['luma', 'luma_invert', 'alpha', 'alpha_invert']);
+
 export const LayerScaleSchema = z.object({
   x: z.number().positive(),
   y: z.number().positive(),

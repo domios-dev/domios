@@ -18,6 +18,33 @@ import {
   assertSlotSpeedLock,
   computeDuckingKeyframesForClip,
 } from './support.mjs';
+import { isFreezableMediaKind, isMatteMediaKind } from '../exporter/matte-freeze.mjs';
+
+function assertClipMatteAndFreeze(draft, clip) {
+  if (clip.matteMediaId !== undefined) {
+    const matte = draft.mediaBin.find((m) => m.id === clip.matteMediaId);
+    if (!isMatteMediaKind(matte)) {
+      throw new HttpError(
+        400,
+        `Matte media '${clip.matteMediaId}' for clip '${clip.id}' must be an image or video asset in the media bin`,
+        'invalid_matte_media',
+      );
+    }
+  }
+  if (clip.freezeFrameSec !== undefined) {
+    const source = clip.mediaId ? draft.mediaBin.find((m) => m.id === clip.mediaId) : null;
+    if (!isFreezableMediaKind(source)) {
+      throw new HttpError(400, `freezeFrameSec on clip '${clip.id}' requires a video source`, 'invalid_freeze_frame');
+    }
+    if (source.durationSec && clip.freezeFrameSec >= source.durationSec) {
+      throw new HttpError(
+        400,
+        `freezeFrameSec ${clip.freezeFrameSec} is past the end of '${source.id}' (${source.durationSec}s)`,
+        'invalid_freeze_frame',
+      );
+    }
+  }
+}
 
 export async function applyClipAndAudioOp(draft, op, options, result) {
   const { actor, nowIso, nowMs, workspaceDir, libraries } = options;
@@ -58,11 +85,15 @@ export async function applyClipAndAudioOp(draft, op, options, result) {
         blendMode: op.blendMode ?? base.blendMode,
         sceneProps: op.sceneProps ?? base.sceneProps,
         textContent: op.textContent ?? base.textContent,
+        matteMediaId: op.matteMediaId ?? base.matteMediaId,
+        matteMode: op.matteMode ?? base.matteMode,
+        freezeFrameSec: op.freezeFrameSec ?? base.freezeFrameSec,
         createdBy: actor,
         updatedBy: actor,
       });
 
       assertSlotSpeedLock(newClip, { playbackRate: newClip.playbackRate, opName: 'add_clip' });
+      assertClipMatteAndFreeze(draft, newClip);
 
       if (op.ripple) {
         const downstream = draft.timeline.clips.filter(
@@ -261,6 +292,14 @@ export async function applyClipAndAudioOp(draft, op, options, result) {
       if (op.volume !== undefined) clip.volume = op.volume;
       if (op.muted !== undefined) clip.muted = op.muted;
       if (op.status !== undefined) clip.status = op.status;
+      if (op.matteMediaId === null) {
+        delete clip.matteMediaId;
+        delete clip.matteMode;
+      } else if (op.matteMediaId !== undefined) clip.matteMediaId = op.matteMediaId;
+      if (op.matteMode !== undefined) clip.matteMode = op.matteMode;
+      if (op.freezeFrameSec === null) delete clip.freezeFrameSec;
+      else if (op.freezeFrameSec !== undefined) clip.freezeFrameSec = op.freezeFrameSec;
+      assertClipMatteAndFreeze(draft, clip);
       clip.updatedBy = actor;
       updatedClipIds.push(clip.id);
       changedFields.push('timeline.clips');

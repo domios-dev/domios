@@ -14,6 +14,7 @@ import {
   ClipRefSchema,
   ClipStatusSchema,
   ClipTransitionSchema,
+  ClipMatteModeSchema,
   CompositingEasingSchema,
   CubicBezierTupleSchema,
   EffectRegionKindSchema,
@@ -61,6 +62,9 @@ export const AddClipOpSchema = z.object({
   blendMode: BlendModeSchema.optional(),
   sceneProps: z.record(z.string(), z.unknown()).optional(),
   textContent: TextClipContentSchema.optional(),
+  matteMediaId: z.string().min(1).optional(),
+  matteMode: ClipMatteModeSchema.optional(),
+  freezeFrameSec: z.number().nonnegative().optional(),
   ripple: z.boolean().optional(),
 });
 
@@ -96,6 +100,10 @@ export const UpdateClipOpSchema = z.object({
   volume: z.number().min(0).max(2).optional(),
   muted: z.boolean().optional(),
   status: ClipStatusSchema.optional(),
+  // null clears the matte / freeze.
+  matteMediaId: z.string().min(1).nullable().optional(),
+  matteMode: ClipMatteModeSchema.optional(),
+  freezeFrameSec: z.number().nonnegative().nullable().optional(),
 });
 
 export const SetSpeedOpSchema = z.object({
