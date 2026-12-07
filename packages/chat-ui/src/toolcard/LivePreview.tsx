@@ -42,16 +42,16 @@ function compactPayload(value: unknown): string {
 
 /** What a running call is doing, in the same quiet strip the command tail uses: the growing diff of an edit,
  *  the address being fetched, or the arguments of a tool call. Reads and searches say it in their header. */
-function livePreviewBody(event: ToolEvent, rows: number): ReactNode {
+function livePreviewBody(event: ToolEvent): ReactNode {
   if (!isLiveToolEvent(event)) return null;
   if (event.kind === "edit") {
     const lines = liveEditLines(event);
     if (lines.length === 0) return null;
-    // The strip holds the tallest height it has reached (at most four lines), so a diff that grows or
-    // shrinks while it streams never moves the transcript below it.
+    // The strip is four lines tall from its first line, newest at the bottom, so a diff that grows or shrinks
+    // while it streams never moves the transcript below it.
     return (
       <div data-testid="chat-live-preview" data-kind="edit" aria-hidden="true" className="ct-live-preview ct-live-preview--diff"
-        style={{ height: `${Math.max(rows, lines.length) * 16}px` }}>
+        style={{ height: "64px" }}>
         {lines.map((line, index) => (
           <div key={index} data-mark={line.mark}>{`${line.mark} ${line.text}`}</div>
         ))}
@@ -74,12 +74,10 @@ function livePreviewBody(event: ToolEvent, rows: number): ReactNode {
 /** Keeps the last preview while it folds away (about 150ms) when the call finishes, so the row settles
  *  instead of jumping. */
 export function LivePreview({ event }: { event: ToolEvent }) {
-  const rows = useRef(0);
-  const body = livePreviewBody(event, rows.current);
+  const body = livePreviewBody(event);
   const last = useRef<ReactNode>(null);
   useLayoutEffect(() => {
     if (body) last.current = body;
-    if (event.kind === "edit" && isLiveToolEvent(event)) rows.current = Math.max(rows.current, liveEditLines(event).length);
   });
   const shown = body ?? last.current;
   if (!shown) return null;

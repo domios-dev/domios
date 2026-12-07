@@ -45,10 +45,14 @@ describe("live work on running tool calls", () => {
     expect(lines).toEqual(["- const a = 1;", "+ const a = 2;", "+ const b = 3;"]);
   });
 
-  it("keeps the preview at its tallest height (max four lines) while the diff streams, so the chat below does not jump", async () => {
+  it("holds the diff preview at four lines from its first line, so the chat below never moves while it streams", async () => {
     const big: NormalizedChatMessage = { ...edit("running"), toolEdits: [{ path: "src/a.ts", old: ["a", "b", "c"].join("\n"), new: ["d", "e", "f"].join("\n") }] };
-    let view = await render([big]);
+    let view = await render([{ ...big, toolEdits: [{ path: "src/a.ts", old: "", new: "x" }] }]);
     let strip = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(strip?.querySelectorAll(":scope > div").length).toBe(1);
+    expect(strip?.style.height).toBe("64px");
+    view = await render([big]);
+    strip = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
     expect(strip?.querySelectorAll(":scope > div").length).toBe(4);
     expect(strip?.style.height).toBe("64px");
     view = await render([{ ...big, toolEdits: [{ path: "src/a.ts", old: "", new: "x" }] }]);

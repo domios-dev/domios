@@ -6,6 +6,18 @@ import { thoughtPresentation } from "./thoughtModel";
 import { RichMarkdown } from "../MarkdownBody";
 import "./thoughtLine.css";
 
+/** A thought still arriving holds three lines from its first word and shows its newest lines, the oldest fading out at
+ *  the top, so the transcript never grows under the reader while it streams. Settled, it clamps to its first lines. */
+const LIVE_WINDOW: CSSProperties = {
+  height: 54,
+  overflow: "hidden",
+  display: "flex",
+  flexDirection: "column",
+  justifyContent: "flex-end",
+  maskImage: "linear-gradient(to bottom, transparent 0, #000 16px)",
+  WebkitMaskImage: "linear-gradient(to bottom, transparent 0, #000 16px)",
+};
+
 export function ThoughtLine({ text, expanded, onToggle, label = "Thinking", testId = "chat-thought", defaultExpanded = false, streaming = false }: {
   text: string;
   expanded?: boolean;
@@ -52,7 +64,9 @@ export function ThoughtLine({ text, expanded, onToggle, label = "Thinking", test
     <div ref={body} id={regionId} role="region" aria-label={label} aria-busy={streaming || undefined} data-testid="chat-thought-line"
       data-streaming={streaming || undefined}
       className="ct-thought-body m-0 break-words text-xs leading-[18px]"
-      style={{ color: "var(--ct-muted-fg)", "--ct-fg": "var(--ct-muted-fg)", ...(!open && !fullscreen ? { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" } as const : { maxHeight: fullscreen ? "none" : 400, overflowY: "auto", overscrollBehavior: "contain", scrollbarGutter: "stable" }) } as CSSProperties & { "--ct-fg": string }}>
+      style={{ color: "var(--ct-muted-fg)", "--ct-fg": "var(--ct-muted-fg)", ...(!open && !fullscreen
+        ? streaming ? LIVE_WINDOW : { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" } as const
+        : { maxHeight: fullscreen ? "none" : 400, overflowY: "auto", overscrollBehavior: "contain", scrollbarGutter: "stable" }) } as CSSProperties & { "--ct-fg": string }}>
       <div data-testid="chat-thought-text"><RichMarkdown text={text} streaming={streaming} localArtifacts={false} interactivePreviews={false} /></div>
     </div>
   </div>}</ExpandableReader>;

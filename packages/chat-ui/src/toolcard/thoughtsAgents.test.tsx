@@ -9,6 +9,7 @@ import {
   type ToolEvent,
 } from "@codeterm/chat-core";
 import { MessageBubble } from "../MessageBubble";
+import { ThoughtLine } from "./ThoughtLine";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -162,6 +163,21 @@ describe("concise thoughts", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect((line.querySelector('[role="region"]') as HTMLElement).style.overflowY).toBe("auto");
     expect(line.querySelector('[data-testid="chat-thought-text"]')?.textContent).toBe(full);
+  });
+
+  it("holds one fixed window while a thought streams, then clamps once it settles", async () => {
+    const host = document.createElement("div"); document.body.append(host);
+    const root = createRoot(host);
+    const body = () => host.querySelector<HTMLElement>('[data-testid="chat-thought-line"]')!;
+    for (const text of ["First", ["First line", "second line", "third line", "fourth line", "fifth line"].join("\n")]) {
+      await act(async () => root.render(<ThoughtLine text={text} streaming />));
+      expect(body().style.height).toBe("54px");
+      expect(body().style.overflow).toBe("hidden");
+    }
+    await act(async () => root.render(<ThoughtLine text="First line" />));
+    expect(body().style.height).toBe("");
+    await act(async () => root.unmount());
+    host.remove();
   });
 
   it("shows one-line reasoning without a disclosure toggle", async () => {
