@@ -207,6 +207,14 @@ export interface VideoClipLayerProps {
   playbackRate: number;
   volume: number;
   muted: boolean;
+  /** True once a decoded frame is on screen (readyState >= 2 with a real width after the seek); false when the
+   *  layer unmounts or its source changes. Lets the stage hold the outgoing picture across a cut. */
+  onFrameReady?: (ready: boolean) => void;
+}
+
+/** Whether the element shows a decoded frame rather than nothing. */
+export function hasDecodedFrame(el: Pick<HTMLVideoElement, 'readyState' | 'videoWidth' | 'seeking'>): boolean {
+  return el.readyState >= 2 && el.videoWidth > 0 && !el.seeking;
 }
 
 export const VideoClipLayer: React.FC<VideoClipLayerProps> = ({
@@ -216,8 +224,29 @@ export const VideoClipLayer: React.FC<VideoClipLayerProps> = ({
   playbackRate,
   volume,
   muted,
+  onFrameReady,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onFrameReadyRef = useRef(onFrameReady);
+  onFrameReadyRef.current = onFrameReady;
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    let reported = false;
+    const check = () => {
+      if (reported || !hasDecodedFrame(el)) return;
+      reported = true;
+      onFrameReadyRef.current?.(true);
+    };
+    const events = ['loadeddata', 'seeked', 'canplay', 'playing'] as const;
+    for (const name of events) el.addEventListener(name, check);
+    check();
+    return () => {
+      for (const name of events) el.removeEventListener(name, check);
+      onFrameReadyRef.current?.(false);
+    };
+  }, [src]);
 
   useEffect(() => {
     const el = videoRef.current;

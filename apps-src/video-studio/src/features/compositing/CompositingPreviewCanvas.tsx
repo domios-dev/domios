@@ -153,7 +153,12 @@ export interface CompositingPreviewCanvasProps {
   stageBg: string;
   isPlaying: boolean;
   playheadSec: number;
+  /** A video layer has (true) or no longer has (false) a picture on the canvas: a decoded frame or its poster. */
+  onVideoFrame?: (clipId: string, ready: boolean) => void;
 }
+
+/** How long a cut keeps the last composite while an incoming video has neither a frame nor a poster. */
+const HOLD_LAST_COMPOSITE_MS = 600;
 
 function buildMaskCacheKey(masks: readonly LayerMask[], width: number, height: number): string {
   return `${width}x${height}:${JSON.stringify(masks)}`;
@@ -173,7 +178,15 @@ export const CompositingPreviewCanvas: React.FC<CompositingPreviewCanvasProps> =
   stageBg,
   isPlaying,
   playheadSec,
+  onVideoFrame,
 }) => {
+  const onVideoFrameRef = useRef(onVideoFrame);
+  onVideoFrameRef.current = onVideoFrame;
+  const framedIdsRef = useRef<Set<string>>(new Set());
+  const drewRef = useRef(false);
+  const holdSinceRef = useRef<number | null>(null);
+  const holdRetryRef = useRef(0);
+  const drawRef = useRef<() => void>(() => {});
   const activeProjectSlug = useStudioStore((s) => s.activeProject?.metadata.slug ?? null);
   const activeMediaBin = useStudioStore((s) => s.activeProject?.mediaBin);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -222,6 +235,29 @@ export const CompositingPreviewCanvas: React.FC<CompositingPreviewCanvasProps> =
     }
     const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
     if (!offCtx) return;
+
+    // A cut to a video with nothing to draw yet keeps the last composite instead of flashing the stage.
+    const posterFor = (layer: CompositingLayerInput): HTMLImageElement | undefined => {
+      const url = resolveVideoLayerPosterUrl(layer, activeProjectSlugRef.current, activeMediaBinRef.current);
+      const img = url ? compositingPosterCache.get(url) : undefined;
+      return img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 ? img : undefined;
+    };
+    const incomingBlank = layersRef.current.some((layer) => {
+      const el = mediaElsRef.current.get(layer.clip.id);
+      return el instanceof HTMLVideoElement && !(el.readyState >= 2 && el.videoWidth > 0) && !posterFor(layer);
+    });
+    if (incomingBlank && drewRef.current) {
+      const now = performance.now();
+      holdSinceRef.current ??= now;
+      if (now - holdSinceRef.current < HOLD_LAST_COMPOSITE_MS) {
+        // Paused, nothing else redraws: look again next frame until the video decodes or the hold ends.
+        if (!holdRetryRef.current) holdRetryRef.current = requestAnimationFrame(() => { holdRetryRef.current = 0; drawRef.current(); });
+        return;
+      }
+    } else {
+      holdSinceRef.current = null;
+    }
+    drewRef.current = true;
 
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
@@ -274,6 +310,10 @@ export const CompositingPreviewCanvas: React.FC<CompositingPreviewCanvasProps> =
         }
       }
 
+      if (drawSource && isCompositingAssetVideo(layer.asset) && !framedIdsRef.current.has(layer.clip.id)) {
+        framedIdsRef.current.add(layer.clip.id);
+        onVideoFrameRef.current?.(layer.clip.id, true);
+      }
       if (!drawSource || srcW <= 0 || srcH <= 0) continue;
 
       // Evaluate exact compositing state at clip-local time
@@ -373,6 +413,13 @@ export const CompositingPreviewCanvas: React.FC<CompositingPreviewCanvasProps> =
       ctx.restore();
     }
 
+    for (const framedId of [...framedIdsRef.current]) {
+      if (!activeIds.has(framedId)) {
+        framedIdsRef.current.delete(framedId);
+        onVideoFrameRef.current?.(framedId, false);
+      }
+    }
+
     // Prune mask cache entries for clips no longer active
     for (const cachedId of maskAlphaCacheRef.current.keys()) {
       if (!activeIds.has(cachedId)) {
@@ -382,6 +429,8 @@ export const CompositingPreviewCanvas: React.FC<CompositingPreviewCanvasProps> =
 
     ctx.restore();
   }, [width, height, designWidth, designHeight, stageBg, getMaskAlpha]);
+  drawRef.current = drawComposite;
+  useEffect(() => () => cancelAnimationFrame(holdRetryRef.current), []);
 
   // Preload off-DOM fallback poster/thumbnail/first-key images for video layers (zero black scrub flash)
   useEffect(() => {

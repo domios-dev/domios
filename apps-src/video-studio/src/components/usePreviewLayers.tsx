@@ -17,6 +17,7 @@ import { CompositingPreviewCanvas } from '../features/compositing/CompositingPre
 import { SceneClipHost } from './SceneClipHost';
 
 import { isPreviewAssetVideo, isPreviewAssetImage, VideoClipLayer } from './preview-media';
+import { useHeldOutgoingLayers, useVideoFrameReadiness } from './useHeldOutgoingLayers';
 
 import { Canvas2DBlendCompositor } from './preview-ruler-compositor';
 
@@ -90,6 +91,14 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
     showToast,
   } = base;
 
+  // A cut to a video holds the outgoing picture until the video has a decoded frame, so the stage never
+  // flashes between a scene (or the previous clip) and the incoming video. Export capture never holds.
+  const frames = useVideoFrameReadiness();
+  const incomingVideoWaiting = !captureMode && visualLayers.some((layer) =>
+    !isClipGenerationActive(layer.clip) && !layer.clip.overlay && !layer.clip.slot
+    && isPreviewAssetVideo(layer.asset) && !frames.ready.has(layer.clip.id));
+  const { layers: stackLayers, heldIds } = useHeldOutgoingLayers(visualLayers, incomingVideoWaiting);
+
   const renderVisualLayersStack = (
     targetDims: { width: number; height: number },
     keyPrefix: string,
@@ -108,6 +117,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
             designWidth={designDims.width}
             designHeight={designDims.height}
             stageBg={stageBg}
+            onVideoFrame={frames.report}
             isPlaying={isPlaying && !captureMode}
             playheadSec={playheadSec}
           />
@@ -124,7 +134,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
           />
         )}
 
-        {visualLayers.map((layer) => {
+        {stackLayers.map((layer) => {
           const { clip, asset, sourceTimeSec, evaluated, transition, trackKind, trackMuted } = layer;
           const genActive = isClipGenerationActive(clip);
           if (genActive && captureMode) return null;
@@ -178,6 +188,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
             <div
               key={`${keyPrefix}-${clip.id}`}
               data-clip-layer={clip.id}
+              data-held-outgoing={heldIds.has(clip.id) ? 'true' : undefined}
               data-pip-clip={isPip ? 'true' : undefined}
               data-blurred-fill={isLandscapeInVertical ? 'true' : undefined}
               style={{
@@ -298,6 +309,8 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                       cues={allCaptionCues}
                       activeCues={activeCaptions}
                       captureMode={captureMode}
+                      designWidth={designDims.width}
+                      designHeight={designDims.height}
                     />
                   )}
 
@@ -434,6 +447,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                       playbackRate={(clip.playbackRate || 1) * shuttleRate}
                       volume={evaluated.volume * previewVolume}
                       muted={captureMode || previewMuted || trackMuted || clip.muted || keyPrefix !== 'main'}
+                      onFrameReady={(ready) => frames.report(clip.id, ready)}
                     />
                   )}
 

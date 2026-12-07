@@ -44,6 +44,10 @@ export interface OverlayClipHostProps {
   cues: readonly CaptionCue[];
   activeCues: readonly CaptionCue[];
   captureMode?: boolean;
+  /** The project canvas. The overlay renders at this size and is scaled down to the stage, so it lays out
+   *  exactly as it will export; a template that floors its own scale would otherwise grow on a small stage. */
+  designWidth?: number;
+  designHeight?: number;
 }
 
 const overlayHtmlCache = new Map<string, string>();
@@ -197,6 +201,32 @@ async function loadOverlayHtml(url: string): Promise<string | null> {
   return promise;
 }
 
+/**
+ * The overlay lays out at the project canvas and is scaled down to the stage, so preview matches export.
+ * Without this a template sees a ~300 px wide "frame", floors its own scale for legibility, and its text
+ * comes out several times too large for the picture.
+ */
+export function overlayStageLayout(
+  width: number,
+  height: number,
+  designWidth?: number,
+  designHeight?: number,
+): { layoutWidth: number; layoutHeight: number; frameStyle: React.CSSProperties } {
+  const layoutWidth = designWidth && designWidth > 0 ? designWidth : width;
+  const layoutHeight = designHeight && designHeight > 0 ? designHeight : height;
+  if (layoutWidth === width && layoutHeight === height) return { layoutWidth, layoutHeight, frameStyle: {} };
+  return {
+    layoutWidth,
+    layoutHeight,
+    frameStyle: {
+      width: `${layoutWidth}px`,
+      height: `${layoutHeight}px`,
+      transform: `scale(${width / Math.max(1, layoutWidth)})`,
+      transformOrigin: '0 0',
+    },
+  };
+}
+
 export const OverlayClipHost: React.FC<OverlayClipHostProps> = ({
   clipId,
   projectSlug,
@@ -210,7 +240,10 @@ export const OverlayClipHost: React.FC<OverlayClipHostProps> = ({
   cues,
   activeCues,
   captureMode = false,
+  designWidth,
+  designHeight,
 }) => {
+  const { layoutWidth, layoutHeight, frameStyle } = overlayStageLayout(width, height, designWidth, designHeight);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [rawHtml, setRawHtml] = useState<string | null>(() => {
     const assetUrl = API_ROUTES.overlayAsset(
@@ -252,21 +285,21 @@ export const OverlayClipHost: React.FC<OverlayClipHostProps> = ({
   const mergedParams = useMemo(() => resolveMergedOverlayParams(overlay), [overlay]);
 
   const renderCtx = useMemo<OverlayRenderContext>(() => {
-    const safeArea = computeOverlaySafeArea(aspect, width, height);
+    const safeArea = computeOverlaySafeArea(aspect, layoutWidth, layoutHeight);
     return {
       timeSec,
       cues: [...cues],
       activeCues: [...activeCues],
       words: collectWordsFromCues(activeCues.length > 0 ? activeCues : cues),
-      width,
-      height,
+      width: layoutWidth,
+      height: layoutHeight,
       safeArea,
       aspect,
       theme,
       fps,
       previewFallback: !captureMode,
     };
-  }, [timeSec, cues, activeCues, width, height, aspect, theme, fps, captureMode]);
+  }, [timeSec, cues, activeCues, layoutWidth, layoutHeight, aspect, theme, fps, captureMode]);
 
   const latestPayloadRef = useRef({ t: timeSec, params: mergedParams, ctx: renderCtx });
   latestPayloadRef.current = { t: timeSec, params: mergedParams, ctx: renderCtx };
@@ -336,7 +369,10 @@ export const OverlayClipHost: React.FC<OverlayClipHostProps> = ({
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         className="vs-overlay-iframe"
-        style={{ background: 'transparent', backgroundColor: 'transparent', colorScheme: 'normal' }}
+        style={{
+          background: 'transparent', backgroundColor: 'transparent', colorScheme: 'normal',
+          ...frameStyle,
+        }}
         onLoad={() => {
           const iframeWin = iframeRef.current?.contentWindow;
           if (!iframeWin) return;
