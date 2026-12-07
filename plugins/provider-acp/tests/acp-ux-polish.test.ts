@@ -276,4 +276,45 @@ const baseCtx: RuntimeContext = {
   }
 }
 
-console.log("✓ ACP UX polish: auto-title, boolean/grouped configOptions, calm stopReason, and HTTP MCP fallback");
+// 5. session/resume falls back to session/load when loadSession is advertised, and refuses if session/load also fails.
+{
+  const resumeCtx = { ...baseCtx, tabId: "resume-load-fallback", threadId: "opaque-thread-1" };
+  const initOp: Operation = { kind: "initialize" };
+  const initPlan = runtimePlan(resumeCtx, initOp);
+  runtimeResponse(resumeCtx, initOp, initPlan.state, {
+    kind: "success",
+    value: {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+      authMethods: [],
+    },
+  });
+  const resumeOp: Operation = { kind: "resumeThread", threadId: "opaque-thread-1", instructions: "", settings: {} };
+  const resumePlan = runtimePlan(resumeCtx, resumeOp);
+  assert.equal(resumePlan.action.kind, "request");
+  if (resumePlan.action.kind === "request") {
+    assert.equal(resumePlan.action.call.method, "session/resume");
+  }
+  const fallback = runtimeResponse(resumeCtx, resumeOp, resumePlan.state, {
+    kind: "error",
+    error: { code: -32603, message: "opaque transient resume failure" },
+  });
+  assert.equal(fallback.kind, "continue");
+  if (fallback.kind === "continue") {
+    assert.equal(fallback.plan.action.kind, "request");
+    if (fallback.plan.action.kind === "request") {
+      assert.equal(fallback.plan.action.call.method, "session/load");
+      assert.equal((fallback.plan.action.call.params as { sessionId: string }).sessionId, "opaque-thread-1");
+    }
+    const refusedAfterLoad = runtimeResponse(resumeCtx, resumeOp, fallback.plan.state, {
+      kind: "error",
+      error: { code: -32603, message: "opaque load failure" },
+    });
+    assert.equal(refusedAfterLoad.kind, "refused");
+    if (refusedAfterLoad.kind === "refused") {
+      assert.equal(refusedAfterLoad.reason.code, "session_load_refused");
+    }
+  }
+}
+
+console.log("✓ ACP UX polish: auto-title, boolean/grouped configOptions, calm stopReason, HTTP MCP fallback, and resume->load fallback");

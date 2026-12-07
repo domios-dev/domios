@@ -163,11 +163,82 @@ pub fn initialize(svc: &ServiceContext, active_window_hours: u64) {
     });
 }
 
+pub(crate) fn clear_recovered_removed_chatbackend_for_tab(svc: &ServiceContext, tab_id: &str) {
+    let plugin_id = {
+        let mux = svc.mux.read();
+        let Some(tab) = mux.get_tab(tab_id) else {
+            return;
+        };
+        if tab.boot_stage != Some(BootStage::SpawnFailed) {
+            return;
+        }
+        match &tab.backing {
+            TabBacking::ChatBackend { plugin_id, .. }
+                if super::tab_transport_chat::is_removed_chatbackend_error(
+                    tab.boot_failure_reason.as_deref(),
+                    plugin_id,
+                ) =>
+            {
+                plugin_id.clone()
+            }
+            _ => return,
+        }
+    };
+    if svc.chatbackend_registry.get(&plugin_id).is_none() {
+        return;
+    }
+    let mut mux = svc.mux.write();
+    if let Some(tab) = mux.get_tab_mut(tab_id) {
+        if tab.boot_stage == Some(BootStage::SpawnFailed)
+            && matches!(&tab.backing, TabBacking::ChatBackend { plugin_id: current, .. } if current == &plugin_id)
+            && super::tab_transport_chat::is_removed_chatbackend_error(
+                tab.boot_failure_reason.as_deref(),
+                &plugin_id,
+            )
+        {
+            tab.boot_stage = None;
+            tab.boot_failure_reason = None;
+        }
+    }
+}
+
+fn clear_recovered_removed_chatbackend_failures(svc: &ServiceContext) {
+    let candidates: Vec<(String, String)> = {
+        let mux = svc.mux.read();
+        mux.snapshot()
+            .tabs
+            .values()
+            .filter_map(|tab| {
+                if !tab.restored_from_snapshot || tab.boot_stage != Some(BootStage::SpawnFailed) {
+                    return None;
+                }
+                match &tab.backing {
+                    TabBacking::ChatBackend { plugin_id, .. }
+                        if super::tab_transport_chat::is_removed_chatbackend_error(
+                            tab.boot_failure_reason.as_deref(),
+                            plugin_id,
+                        ) =>
+                    {
+                        Some((tab.id.clone(), plugin_id.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    for (tab_id, plugin_id) in candidates {
+        if svc.chatbackend_registry.get(&plugin_id).is_some() {
+            clear_recovered_removed_chatbackend_for_tab(svc, &tab_id);
+        }
+    }
+}
+
 fn initialize_with_continuing(
     svc: &ServiceContext,
     active_window_hours: u64,
     read: impl Fn(&str) -> Result<bool, String>,
 ) {
+    clear_recovered_removed_chatbackend_failures(svc);
     let snapshot = svc.mux.read().snapshot();
     let continuing = snapshot
         .tabs

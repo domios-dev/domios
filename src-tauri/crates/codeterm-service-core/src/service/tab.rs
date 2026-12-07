@@ -594,18 +594,16 @@ impl ServiceContext {
 
     /// A tab someone opened wakes from lazy restore off the request path.
     pub(super) fn wake_opened_tab(&self, tab_id: &str) {
-        let (resolved, eligible) = {
-            let mux = self.mux.read();
-            match mux.resolve_tab_id(tab_id) {
-                Some(id) => {
-                    let eligible = mux
-                        .get_tab(&id)
-                        .is_some_and(super::lazy_restore::wake_on_open_eligible);
-                    (Some(id), eligible)
-                }
-                None => (None, false),
-            }
-        };
+        let resolved = self.mux.read().resolve_tab_id(tab_id);
+        if let Some(id) = resolved.as_deref() {
+            super::lazy_restore::clear_recovered_removed_chatbackend_for_tab(self, id);
+        }
+        let eligible = resolved.as_deref().is_some_and(|id| {
+            self.mux
+                .read()
+                .get_tab(id)
+                .is_some_and(super::lazy_restore::wake_on_open_eligible)
+        });
         let wake_target = resolved.clone().filter(|id| {
             eligible
                 || super::agent_lifecycle::sleep_transition::is_active(

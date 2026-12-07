@@ -38,6 +38,17 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
     .to_string()
 }
 
+pub(crate) fn is_removed_chatbackend_error(reason: Option<&str>, plugin_id: &str) -> bool {
+    let Some(reason) = reason else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(reason) else {
+        return false;
+    };
+    parsed.get("code").and_then(serde_json::Value::as_str) == Some("chat_backend_plugin_removed")
+        && parsed.get("plugin_id").and_then(serde_json::Value::as_str) == Some(plugin_id)
+}
+
 fn has_system_prompt(config: &serde_json::Value) -> bool {
     config.get("specialization").is_some()
         || ["systemPrompt", "customPrompt"].iter().any(|key| {

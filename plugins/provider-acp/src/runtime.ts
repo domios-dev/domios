@@ -573,6 +573,10 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
         promoteQueued(ctx,state);
       }
     }
+    if (op.kind === "resumeThread" && method === methods.resume && reply.error.code !== -32000 && state?.capabilities.loadSession === true) {
+      state.cursor={replay:state.cursor.replay+1,prompt:0,loading:true};
+      return {kind:"continue",plan:sessionRequest(ctx,state.capabilities,methods.load,op.threadId)};
+    }
     if (op.kind === "resumeThread" && sessionOperation && reply.error.code !== -32000)
       return refused("session_load_refused", reply.error.message);
     if (sessionOperation && ![-32000,-32002,-32601].includes(reply.error.code) && state && !state.sessionActive && object(raw).mcpOffered === true && ctx.hostMcp) {
