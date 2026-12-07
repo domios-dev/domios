@@ -18,6 +18,7 @@ import { SceneClipHost } from './SceneClipHost';
 
 import { isPreviewAssetVideo, isPreviewAssetImage, VideoClipLayer } from './preview-media';
 import { useHeldOutgoingLayers, useVideoFrameReadiness } from './useHeldOutgoingLayers';
+import { useWarmLayers, withWarmLayers, type WarmLayer } from './previewLookahead';
 
 import { Canvas2DBlendCompositor } from './preview-ruler-compositor';
 
@@ -97,7 +98,10 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
   const incomingVideoWaiting = !captureMode && visualLayers.some((layer) =>
     !isClipGenerationActive(layer.clip) && !layer.clip.overlay && !layer.clip.slot
     && isPreviewAssetVideo(layer.asset) && !frames.ready.has(layer.clip.id));
-  const { layers: stackLayers, heldIds } = useHeldOutgoingLayers(visualLayers, incomingVideoWaiting);
+  const { layers: heldLayers, heldIds } = useHeldOutgoingLayers(visualLayers, incomingVideoWaiting);
+  // The next video clips wait underneath, paused at their in-point, so a cut promotes a decoded element.
+  const warmLayers = useWarmLayers(activeProject, playheadSec, new Set(heldLayers.map((layer) => layer.clip.id)), captureMode);
+  const stackLayers = withWarmLayers<(typeof heldLayers)[number] | WarmLayer>(heldLayers, warmLayers);
 
   const renderVisualLayersStack = (
     targetDims: { width: number; height: number },
@@ -136,12 +140,13 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
 
         {stackLayers.map((layer) => {
           const { clip, asset, sourceTimeSec, evaluated, transition, trackKind, trackMuted } = layer;
+          const warm = 'warm' in layer;
           const genActive = isClipGenerationActive(clip);
           if (genActive && captureMode) return null;
           if (showGeneralizedCanvas && compositingClipIds.has(clip.id)) return null;
           if (showCanvasComposite && rasterClipIds.has(clip.id)) return null;
 
-          const opacity = clamp(evaluated.opacity * transition.opacityMultiplier, 0, 1);
+          const opacity = warm ? 0 : clamp(evaluated.opacity * transition.opacityMultiplier, 0, 1);
           const txPx = evaluated.position.x * localScale;
           const tyPx = evaluated.position.y * localScale;
           const transformStr = `translate(${txPx}px, ${tyPx}px) translate(${transition.translateXPercent}%, ${transition.translateYPercent}%) scale(${evaluated.scale.x}, ${evaluated.scale.y}) rotate(${evaluated.rotation}deg)`;
@@ -189,6 +194,8 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
               key={`${keyPrefix}-${clip.id}`}
               data-clip-layer={clip.id}
               data-held-outgoing={heldIds.has(clip.id) ? 'true' : undefined}
+              data-warm={warm ? 'true' : undefined}
+              aria-hidden={warm || undefined}
               data-pip-clip={isPip ? 'true' : undefined}
               data-blurred-fill={isLandscapeInVertical ? 'true' : undefined}
               style={{
@@ -203,6 +210,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                 overflow: isPip ? 'hidden' : undefined,
                 boxShadow: isPip ? '0 6px 20px rgba(0, 0, 0, 0.38)' : undefined,
                 willChange: 'transform, opacity',
+                pointerEvents: warm ? 'none' : undefined,
               }}
             >
               {genActive && genDisplay ? (
@@ -275,7 +283,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                         <VideoClipLayer
                           src={getMediaStreamUrl(projectSlug, asset)}
                           sourceTimeSec={sourceTimeSec}
-                          isPlaying={isPlaying && !captureMode}
+                          isPlaying={isPlaying && !captureMode && !warm}
                           playbackRate={(clip.playbackRate || 1) * shuttleRate}
                           volume={0}
                           muted
@@ -368,7 +376,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                                 <VideoClipLayer
                                   src={mediaStream.url}
                                   sourceTimeSec={sourceTimeSec}
-                                  isPlaying={isPlaying && !captureMode}
+                                  isPlaying={isPlaying && !captureMode && !warm}
                                   playbackRate={(clip.playbackRate || 1) * shuttleRate}
                                   volume={evaluated.volume * previewVolume}
                                   muted={
@@ -376,7 +384,7 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                                     previewMuted ||
                                     trackMuted ||
                                     clip.muted ||
-                                    keyPrefix !== 'main'
+                                    keyPrefix !== 'main' || warm
                                   }
                                 />
                               </div>
@@ -443,10 +451,10 @@ export function usePreviewLayers(base: ReturnType<typeof usePreviewBase>) {
                     <VideoClipLayer
                       src={getMediaStreamUrl(projectSlug, asset)}
                       sourceTimeSec={sourceTimeSec}
-                      isPlaying={isPlaying && !captureMode}
+                      isPlaying={isPlaying && !captureMode && !warm}
                       playbackRate={(clip.playbackRate || 1) * shuttleRate}
                       volume={evaluated.volume * previewVolume}
-                      muted={captureMode || previewMuted || trackMuted || clip.muted || keyPrefix !== 'main'}
+                      muted={captureMode || previewMuted || trackMuted || clip.muted || keyPrefix !== 'main' || warm}
                       onFrameReady={(ready) => frames.report(clip.id, ready)}
                     />
                   )}
