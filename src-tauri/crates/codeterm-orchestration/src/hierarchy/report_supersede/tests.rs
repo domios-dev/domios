@@ -25,6 +25,7 @@ struct Reporting {
 
 fn reporting_worker() -> Reporting {
     let (mut mux, orch) = MultiplexerState::new();
+    mux.get_tab_mut(&orch).unwrap().pty_id = None;
     let workspace = mux.find_workspace_for_tab(&orch).unwrap();
     let worker = mux.create_tab(&workspace).unwrap();
     mux.set_tab_role(&worker, AgentRole::Worker, Some(&orch))

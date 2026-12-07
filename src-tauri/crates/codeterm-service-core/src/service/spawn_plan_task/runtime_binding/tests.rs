@@ -504,4 +504,5 @@ fn session_only_chatbackend_dispatch_binds_task_before_open_session_reads_its_en
     assert_eq!(attempt.id, authority.attempt_id);
     assert_eq!(attempt.executor_tab_id, tab);
     assert_eq!(backend.sends.lock().len(), 1, "the worker starts at once");
+    fixture.service.close_tab(&tab).unwrap();
 }

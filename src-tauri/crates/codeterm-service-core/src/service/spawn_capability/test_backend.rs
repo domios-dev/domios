@@ -40,6 +40,14 @@ impl ChatBackendProvider for SpawnableTestBackend {
         Ok(())
     }
 
+    fn close_session_confirmed(
+        &self,
+        session_id: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<(), ChatBackendError> {
+        self.close_session(session_id)
+    }
+
     fn list_models(&self) -> Result<Vec<crate::agent::provider::ModelInfo>, ChatBackendError> {
         Ok(Vec::new())
     }
@@ -194,6 +202,14 @@ impl ChatBackendProvider for RecordingChatBackend {
 
     fn close_session(&self, _: &str) -> Result<(), ChatBackendError> {
         Ok(())
+    }
+
+    fn close_session_confirmed(
+        &self,
+        session_id: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<(), ChatBackendError> {
+        self.close_session(session_id)
     }
 
     fn list_models(&self) -> Result<Vec<crate::agent::provider::ModelInfo>, ChatBackendError> {

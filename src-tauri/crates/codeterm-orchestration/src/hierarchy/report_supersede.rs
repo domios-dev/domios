@@ -176,11 +176,12 @@ pub(super) fn held_send_id(
 }
 
 fn is_pending_for_target(svc: &ServiceContext, target_tab_id: &str, report_id: &str) -> bool {
-    svc.report_store
-        .lock()
-        .pending_for(target_tab_id)
-        .iter()
-        .any(|report| report.id == report_id)
+    let store = svc.report_store.lock();
+    store.delivery_trace(report_id).is_some()
+        || store
+            .pending_for(target_tab_id)
+            .iter()
+            .any(|report| report.id == report_id)
 }
 
 /// Remember a Rejected frame that has not been written yet so a later `in_review` can withdraw it.
