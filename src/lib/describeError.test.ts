@@ -103,6 +103,18 @@ test("provider switch failures name auth deadlines and bound transport details",
   }
   const unavailable = describeError("provider_switch_unavailable: Provider not installed: opaque shell", { operation: "switching providers" });
   assert.equal(unavailable.title, "The target provider is unavailable");
+  const unconfirmed = describeError(
+    "provider_switch_handoff_failed: target session s1; input will not be replayed: submit_unconfirmed: opaque",
+    { operation: "switching providers" },
+  );
+  assert.match(unconfirmed.title, /Switched harness.*confirmation timed out/);
+  assert.deepEqual(unconfirmed.actions, []);
+  const handoffFailed = describeError(
+    "provider_switch_handoff_failed: target session s1; input will not be replayed: pty closed",
+    { operation: "switching providers" },
+  );
+  assert.match(handoffFailed.title, /Switched harness.*not delivered/);
+  assert.deepEqual(handoffFailed.actions, []);
   const failed = describeError("shell spawn failure " + "opaque".repeat(1000), { operation: "switching providers" });
   assert.equal(failed.title, "The provider could not be switched");
   assert.ok(failed.raw.length <= 2048);

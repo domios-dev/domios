@@ -171,6 +171,20 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_unavailable" || /\bprovider_switch_unavailable\b|Provider not installed:/i.test(raw)) {
       return result(context.providerName ? `${context.providerName} isn't installed on this machine` : "The target provider is unavailable", "Install it, then switch again.", ["check-executable", "retry"]);
     }
+    if (kind === "provider_switch_handoff_failed" || /\bprovider_switch_handoff_failed\b/.test(raw)) {
+      if (/\bsubmit_unconfirmed\b/.test(raw)) {
+        return result(
+          "Switched harness, but handoff confirmation timed out",
+          "The tab is already on the new harness and the handoff was sent — check the tab instead of switching again.",
+          [],
+        );
+      }
+      return result(
+        "Switched harness, but the handoff message was not delivered",
+        "The tab is already on the new harness — send a message in the tab to continue.",
+        [],
+      );
+    }
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
   }
   if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
