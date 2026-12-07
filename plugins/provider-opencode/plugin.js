@@ -1007,6 +1007,36 @@ function opencodeFileDiffs(path, edits, metadata) {
   return diffs.length ? diffs : edits.filter((edit) => edit.path && edit.old !== edit.new).map(fileDiffFromEdit);
 }
 
+// plugins/provider-opencode/src/subagentActivity.ts
+function record4(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function clean(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+var AGENT_STATES = { pending: "started", running: "running", completed: "completed", error: "failed" };
+function taskChildSession(part) {
+  return clean(record4(part.state?.metadata).sessionId);
+}
+function taskAgentFields(part) {
+  const state = part.state ?? {};
+  const input = record4(state.input);
+  const metadata = record4(state.metadata);
+  const model = record4(metadata.model);
+  const modelId = clean(model.providerID) && clean(model.modelID) ? `${clean(model.providerID)}/${clean(model.modelID)}` : void 0;
+  const description = clean(input.description);
+  const fields2 = {
+    agent_call_id: clean(part.callID),
+    agent_id: taskChildSession(part),
+    agent_state: AGENT_STATES[String(state.status)] ?? "unknown",
+    agent_description: description,
+    agent_model: modelId,
+    agent_result: state.status === "completed" ? clean(state.output) : void 0
+  };
+  const agent = Object.fromEntries(Object.entries(fields2).filter(([, value]) => value !== void 0));
+  return { summary: description ?? clean(input.subagent_type) ?? "Agent", input: { ...input, ...agent } };
+}
+
 // plugins/provider-opencode/src/helpers.ts
 var CODETERM_OPENCODE_PLUGIN_MARKER = "codeterm-opencode-session-binding-v9";
 var CODETERM_OPENCODE_PLUGIN_OWNERSHIP_PREFIX = "codeterm-opencode-session-binding-v";
@@ -1491,7 +1521,16 @@ function partToChatMsg(part, role, id, tsMs) {
       toolError: state.status === "error" ? true : state.status === "completed" ? false : void 0
     };
     if (state.input !== void 0) out.toolInput = state.input;
+    const metadata = state.metadata && typeof state.metadata === "object" ? state.metadata : {};
     if (typeof state.output === "string") out.toolResult = state.output;
+    else if (state.status === "running" && typeof metadata.output === "string") out.toolResult = metadata.output;
+    if (typeof state.title === "string" && state.title.trim()) out.toolTitle = state.title.trim();
+    if (tool.toLowerCase() === "task") {
+      const agent = taskAgentFields(part);
+      out.toolKind = "agent";
+      out.toolSummary = agent.summary;
+      out.toolInput = agent.input;
+    }
     return out;
   }
   return null;
@@ -1899,16 +1938,16 @@ function applyDomiosPresets(config, presets) {
 }
 
 // plugins/provider-opencode/src/modelProviders.ts
-function record4(value) {
+function record5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function readModelProviders(config) {
-  if (!record4(config) || config.provider !== void 0 && !record4(config.provider)) {
+  if (!record5(config) || config.provider !== void 0 && !record5(config.provider)) {
     throw new Error("Invalid provider config");
   }
   return Object.entries(config.provider ?? {}).flatMap(([id, entry]) => {
-    if (!record4(entry) || entry["x-domios"] !== true) return [];
-    if (!record4(entry.options) || typeof entry.options.baseURL !== "string") {
+    if (!record5(entry) || entry["x-domios"] !== true) return [];
+    if (!record5(entry.options) || typeof entry.options.baseURL !== "string") {
       throw new Error("Invalid owned provider");
     }
     const kind = entry.npm === "@ai-sdk/anthropic" ? "anthropic" : entry.npm === "@ai-sdk/openai-compatible" ? "openai-compatible" : null;
@@ -1924,7 +1963,7 @@ function readModelProviders(config) {
       id,
       kind,
       baseUrl: entry.options.baseURL,
-      models: record4(entry.models) ? Object.keys(entry.models) : [],
+      models: record5(entry.models) ? Object.keys(entry.models) : [],
       ...typeof entry.name === "string" ? { name: entry.name } : {},
       ...env ? { keyEnv: env } : {},
       ...typeof secret === "string" ? { secretName: secret } : {}
@@ -1979,7 +2018,7 @@ function v2Content(message, raw, ordinal, seq, ts) {
   const canonical = canonicalToolFields(name, input);
   const partForDiffs = { type: "tool", tool: name, state: { ...state, input, metadata, status: String(state.status) } };
   const diffs = toolFileDiffs(partForDiffs);
-  const result = state.error ? errorText(state.error) : toolContent(state.content);
+  const result = state.error ? errorText(state.error) : toolContent(state.content) || (status === "running" && typeof metadata.output === "string" ? metadata.output : "");
   const duration = typeof time.ran === "number" && Number.isSafeInteger(time.ran) && typeof time.completed === "number" && Number.isSafeInteger(time.completed) && time.completed >= time.ran ? time.completed - time.ran : void 0;
   return {
     id: toolId(message, id),
@@ -2299,14 +2338,14 @@ function* readV2StructuredChatInDb(db, sessionId, sinceMs, seenAtSinceMs) {
     seenAtLastTs.push(id);
     const parsed = safeJson(rows[i].data);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-    const record6 = parsed;
-    const type = typeof rows[i].type === "string" && rows[i].type ? rows[i].type : String(record6.type || "");
+    const record7 = parsed;
+    const type = typeof rows[i].type === "string" && rows[i].type ? rows[i].type : String(record7.type || "");
     if (!type || type === "idle") continue;
     const entry = {
-      ...record6,
+      ...record7,
       id,
       type,
-      time: record6.time && typeof record6.time === "object" ? record6.time : { created }
+      time: record7.time && typeof record7.time === "object" ? record7.time : { created }
     };
     const observation = sessionObservations(entry);
     if (observation) {
@@ -2376,16 +2415,16 @@ function decisionRunOptions(model, request2, remainingMs = DECISION_TIMEOUT_MS) 
     }
   };
 }
-function record5(value) {
+function record6(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function probability(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 function validateDecision(answer, question) {
-  if (!record5(answer) || answer.type !== question.type) return false;
+  if (!record6(answer) || answer.type !== question.type) return false;
   if (question.type === "noul") return probability(answer.p);
-  if (!record5(answer.probabilities) || answer.confidence !== null && !probability(answer.confidence)) return false;
+  if (!record6(answer.probabilities) || answer.confidence !== null && !probability(answer.confidence)) return false;
   const entries = Object.entries(answer.probabilities);
   if (!entries.length || entries.some(([, value]) => !probability(value))) return false;
   const mass = entries.reduce((sum, [, value]) => sum + value, 0);
@@ -2402,10 +2441,10 @@ function parseDecisionEvents(stdout, question) {
   try {
     for (const line of stdout.split(/\r?\n/).filter((line2) => line2.trim())) {
       const event = JSON.parse(line);
-      if (!record5(event)) return { error: "invalid_response" };
+      if (!record6(event)) return { error: "invalid_response" };
       if (event.type === "tool_use" || event.type === "error") return { error: "transport" };
-      if (event.type === "text" && record5(event.part) && typeof event.part.text === "string") text2 += event.part.text;
-      if (event.type === "step_finish" && record5(event.part) && event.part.reason === "stop") completed = true;
+      if (event.type === "text" && record6(event.part) && typeof event.part.text === "string") text2 += event.part.text;
+      if (event.type === "step_finish" && record6(event.part) && event.part.reason === "stop") completed = true;
     }
     if (!completed) return { error: "invalid_response" };
     const answer = JSON.parse(text2);
@@ -3194,6 +3233,85 @@ function v2Response(ctx, op, state, reply) {
   }
 }
 
+// plugins/provider-opencode/src/runtimeLiveWork.ts
+var MAX_PLAN_ENTRIES = 64;
+var STATUS_LINE_CHARS = 160;
+function todoPlanRow(id, seq, raw) {
+  const plan = list(raw).map(object2).flatMap((todo) => {
+    const content = text(todo.content);
+    if (!content) return [];
+    return [{ content, status: text(todo.status) ?? "pending", ...text(todo.priority) ? { priority: String(todo.priority) } : {}, ...text(todo.id) ? { id: String(todo.id) } : {} }];
+  }).slice(0, MAX_PLAN_ENTRIES);
+  return {
+    id,
+    seq,
+    type: "tool_call",
+    content: "",
+    toolName: "update_plan",
+    toolId: id,
+    toolInput: { plan },
+    toolResult: JSON.stringify(plan.map((entry) => ({ step: entry.content, status: entry.status }))),
+    collapsed: true
+  };
+}
+function retryStatusLine(status) {
+  const attempt = typeof status.attempt === "number" && Number.isSafeInteger(status.attempt) && status.attempt > 0 ? ` (attempt ${status.attempt})` : "";
+  const message = text(status.message)?.replace(/\s+/g, " ").trim();
+  const line = `Retrying${attempt}${message ? `: ${message}` : ""}`;
+  return line.length > STATUS_LINE_CHARS ? `${line.slice(0, STATUS_LINE_CHARS - 1)}\u2026` : line;
+}
+function closed(prefix) {
+  let closers = "", quoted = false, escaped = false;
+  for (const char of prefix) {
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"') quoted = true;
+    else if (char === "{") closers = "}" + closers;
+    else if (char === "[") closers = "]" + closers;
+    else if (char === "}" || char === "]") closers = closers.slice(1);
+  }
+  let body = prefix;
+  if (quoted) body = (escaped ? body.slice(0, -1) : body).replace(/\\u[0-9a-fA-F]{0,3}$/, "") + '"';
+  return body.replace(/[\s,:]+$/, "") + closers;
+}
+function cuts(source) {
+  const points = [];
+  let quoted = false, escaped = false;
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === ",") points.push(index);
+    else if (char === "{" || char === "[") points.push(index + 1);
+  }
+  return points;
+}
+function partialJsonObject(source) {
+  const parse = (candidate) => {
+    try {
+      const value = JSON.parse(candidate);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+    } catch (_) {
+      return void 0;
+    }
+  };
+  const whole = parse(source) ?? parse(closed(source));
+  if (whole) return whole;
+  const points = cuts(source);
+  for (let attempt = 0, index = points.length - 1; index >= 0 && attempt < 8; index--, attempt++) {
+    const value = parse(closed(source.slice(0, points[index])));
+    if (value) return value;
+  }
+  return void 0;
+}
+
 // plugins/provider-opencode/src/runtimeV2Input.ts
 function inputState(previous) {
   return { executions: (previous?.executions ?? []).map((value) => ({ ...value })), promotions: Object.fromEntries(Object.entries(previous?.promotions ?? {}).map(([id, value]) => [id, { ...value }])), coverage: (previous?.coverage ?? []).map((value) => ({ ...value })), terminals: [...previous?.terminals ?? []], ...previous?.lifecycle !== void 0 ? { lifecycle: previous.lifecycle } : {} };
@@ -3284,8 +3402,8 @@ function promotedInputs(ctx, state, evidenced, nextSeq) {
     const claimed2 = ctx.claimedSends.some((claim) => claim.sendId === planned.sendId && claim.threadId === ctx.threadId);
     const witness = ctx.streamWindow?.turnRequests?.find((value) => value.sendId === planned.sendId && (value.written || value.handedOff));
     if (!claimed2 || !witness) continue;
-    const closed = state.executions.some((value) => value.turn === planned.joinedTurnId && value.end !== void 0);
-    const barrier = !closed && (ctx.activeTurnId === planned.joinedTurnId || state.executions.some((value) => value.turn === planned.joinedTurnId && value.end === void 0));
+    const closed2 = state.executions.some((value) => value.turn === planned.joinedTurnId && value.end !== void 0);
+    const barrier = !closed2 && (ctx.activeTurnId === planned.joinedTurnId || state.executions.some((value) => value.turn === planned.joinedTurnId && value.end === void 0));
     const entry = state.promotions[planned.messageId];
     if (!entry || entry.enqueued === void 0 || entry.delivered === void 0 || entry.enqueued >= entry.delivered || !inputWitness(ctx, entry.sequence, planned.sendId)) {
       if (barrier) break;
@@ -3306,6 +3424,8 @@ function promotedInputs(ctx, state, evidenced, nextSeq) {
 }
 
 // plugins/provider-opencode/src/runtimeV2Reduce.ts
+var RAW_INPUT_BYTES = 64 * 1024;
+var STATE_OUTPUT_CHARS = 16 * 1024;
 function current(ctx, raw) {
   const old = object2(raw);
   if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return { protocol: "v2", epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, seen: [], evidenced: [], completed: [], pendingPrompts: [], parts: /* @__PURE__ */ Object.create(null), inputs: inputState() };
@@ -3330,11 +3450,17 @@ function toolRow(message, part, seq, finished, timestamp2) {
   }
   return row;
 }
+function storedPart(part) {
+  const state = object2(part.state), metadata = object2(state.metadata);
+  if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
+  return { ...part, state: { ...state, metadata: { ...metadata, output: metadata.output.slice(-STATE_OUTPUT_CHARS) } } };
+}
 function v2Reduce(ctx, raw, frames) {
   const loginEvents = v2LoginEvents(ctx, frames);
   if (!ctx.threadId) return { state: raw, events: loginEvents };
   const state = current(ctx, raw), events = [...loginEvents];
   const emit = (row) => events.push({ kind: "chatItem", threadId: ctx.threadId, item: row });
+  const streamedInputs = /* @__PURE__ */ new Map();
   for (let index = 0; index < frames.length; index++) {
     const frame = frames[index], event = object2(frame.params), data = object2(event.data), type = String(event.type), id = text(event.id);
     if (event.location && text(object2(event.location).directory)?.replace(/\\/g, "/").replace(/\/$/, "") !== ctx.cwd.replace(/\\/g, "/").replace(/\/$/, "")) continue;
@@ -3508,6 +3634,20 @@ function v2Reduce(ctx, raw, frames) {
       const rowId = toolId(message, String(data.id)), known = state.parts[rowId];
       const finished = type === "session.tool.success" || type === "session.tool.failed";
       if (known?.finished || !known && !finished && type !== "session.tool.input.started") continue;
+      if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
+        const status = object2(known?.part.state).status;
+        if (!known || status !== "pending" && status !== "streaming") continue;
+        const raw2 = type === "session.tool.input.ended" && typeof data.text === "string" ? data.text : (known.raw ?? "") + (typeof data.delta === "string" ? data.delta : "");
+        if (utf8Length(raw2) > RAW_INPUT_BYTES) {
+          delete known.raw;
+          streamedInputs.delete(rowId);
+          continue;
+        }
+        known.raw = raw2;
+        streamedInputs.set(rowId, message);
+        continue;
+      }
+      streamedInputs.delete(rowId);
       const seq = known?.seq ?? ++state.seq, previous = known?.part ?? {}, previousState = object2(previous.state);
       const name = text(data.name) ?? text(previous.name);
       if (!name && !finished) continue;
@@ -3521,7 +3661,11 @@ function v2Reduce(ctx, raw, frames) {
         part.state = { ...previousState, status: type.endsWith("success") ? "completed" : "error", ...data.content ? { content: data.content } : {}, ...data.error ? { error: data.error } : {}, ...data.metadata ? { metadata: data.metadata } : {} };
         if (typeof event.created === "number") object2(part.time).completed = event.created;
       } else if (type === "session.tool.progress" && known) {
-        part.state = previousState;
+        part.state = {
+          ...previousState,
+          ...Object.keys(object2(data.metadata)).length ? { metadata: { ...object2(previousState.metadata), ...object2(data.metadata) } } : {},
+          ...Array.isArray(data.content) ? { content: data.content } : {}
+        };
         const input = object2(previousState.input), timeout = input.timeout;
         const timing = object2(part.time);
         const shellId = text(object2(data.metadata).shellID);
@@ -3538,9 +3682,16 @@ function v2Reduce(ctx, raw, frames) {
           delete row.toolInput;
         }
         emit(row);
-        state.parts[rowId] = { seq, bytes: 0, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: finished ? {} : part, ...!finished && shell ? { shell } : {} };
+        state.parts[rowId] = { seq, bytes: 0, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: finished ? {} : storedPart(part), ...!finished && shell ? { shell } : {} };
       }
     }
+  }
+  for (const [rowId, message] of streamedInputs) {
+    const known = state.parts[rowId], input = known?.raw ? partialJsonObject(known.raw) : void 0;
+    if (!known || !input || known.finished) continue;
+    known.part = { ...known.part, state: { status: "streaming", input } };
+    const row = toolRow(message, known.part, known.seq, false, known.timestamp);
+    if (row) emit(row);
   }
   events.push(...promotedInputs(ctx, state.inputs, state.evidenced, () => ++state.seq));
   state.evidenced = state.evidenced.slice(-256);
@@ -3550,6 +3701,10 @@ function v2Reduce(ctx, raw, frames) {
   let bytes2 = utf8Length(JSON.stringify(state));
   for (const entry of Object.values(state.parts)) {
     if (bytes2 <= 240 * 1024) break;
+    if (entry.raw !== void 0) {
+      bytes2 -= utf8Length(JSON.stringify(entry.raw)) + 8;
+      delete entry.raw;
+    }
     const partState = object2(entry.part.state);
     if (partState.input === void 0) continue;
     bytes2 -= utf8Length(JSON.stringify(partState.input)) - 2;
@@ -3559,13 +3714,88 @@ function v2Reduce(ctx, raw, frames) {
   return { state: json(state), events };
 }
 
+// plugins/provider-opencode/src/runtimeAgents.ts
+var MAX_AGENTS = 6;
+var MAX_ACTIONS = 24;
+var MAX_ROW_BYTES = 12 * 1024;
+var SUMMARY_CHARS = 160;
+var DETAIL_CHARS = 400;
+function copyAgents(state) {
+  return {
+    ...state.agents ? { agents: Object.fromEntries(Object.entries(state.agents).map(([id, agent]) => [id, { ...agent, actions: agent.actions.map((action) => ({ ...action })) }])) } : {},
+    ...state.children ? { children: { ...state.children } } : {}
+  };
+}
+function clip(value, limit) {
+  const line = value.replace(/\s+/g, " ").trim();
+  return line.length > limit ? `${line.slice(0, limit - 1)}\u2026` : line;
+}
+function withActions(row, actions) {
+  if (!actions.length) return row;
+  return { ...row, toolInput: { ...object2(row.toolInput), agent_actions: actions } };
+}
+function forget(state, id) {
+  const child = state.agents?.[id]?.child;
+  if (state.agents) delete state.agents[id];
+  if (!state.children) return;
+  for (const [session2, owner] of Object.entries(state.children)) if (owner === id || session2 === child) delete state.children[session2];
+}
+function observeTaskRow(state, part, row) {
+  const id = row.id, previous = state.agents?.[id], actions = previous?.actions ?? [];
+  const status = text(object2(part.state).status);
+  const shown = withActions(row, actions);
+  if (status !== "pending" && status !== "running") {
+    forget(state, id);
+    return shown;
+  }
+  if (utf8Length(JSON.stringify(row)) > MAX_ROW_BYTES) {
+    forget(state, id);
+    return shown;
+  }
+  const child = taskChildSession(part);
+  state.agents ?? (state.agents = /* @__PURE__ */ Object.create(null));
+  state.children ?? (state.children = /* @__PURE__ */ Object.create(null));
+  state.agents[id] = { row, actions, ...child ? { child } : {} };
+  if (child) state.children[child] = id;
+  const ids = Object.keys(state.agents);
+  for (const stale of ids.slice(0, Math.max(0, ids.length - MAX_AGENTS))) forget(state, stale);
+  return shown;
+}
+function childOwner(state, session2) {
+  return session2 && state.children ? state.children[session2] : void 0;
+}
+function childAction(part) {
+  const id = text(part.id), tool = text(part.tool);
+  if (part.type !== "tool" || !id || !tool) return void 0;
+  const state = object2(part.state), input = object2(state.input);
+  const canonical = canonicalToolFields(tool, state.input);
+  const summary = clip(text(state.title) && canonical.kind === "generic" ? String(state.title) : canonical.summary, SUMMARY_CHARS);
+  if (!summary) return void 0;
+  const detail = canonical.detail ? clip(canonical.detail, DETAIL_CHARS) : "";
+  const description = text(input.description) ? clip(String(input.description), SUMMARY_CHARS) : "";
+  const status = state.status === "completed" ? "success" : state.status === "error" ? "error" : "pending";
+  return { id, kind: tool.toLowerCase() === "task" ? "task" : canonical.kind, summary, ...detail && detail !== summary ? { detail } : {}, ...description ? { description } : {}, status };
+}
+function childStep(state, owner, part) {
+  const agent = state.agents?.[owner];
+  const action = childAction(part);
+  if (!agent || !action) return void 0;
+  const grandchild = text(part.tool)?.toLowerCase() === "task" ? taskChildSession(part) : void 0;
+  if (grandchild && state.children) state.children[grandchild] = owner;
+  const index = agent.actions.findIndex((entry) => entry.id === action.id);
+  if (index >= 0 && JSON.stringify(agent.actions[index]) === JSON.stringify(action)) return void 0;
+  if (index >= 0) agent.actions[index] = action;
+  else agent.actions = [...agent.actions, action].slice(-MAX_ACTIONS);
+  return withActions(agent.row, agent.actions);
+}
+
 // plugins/provider-opencode/src/runtimeReduce.ts
 function stateFor(ctx, raw) {
   const previous = object2(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.thread !== ctx.threadId)
     return { epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, messages: /* @__PURE__ */ Object.create(null), parts: /* @__PURE__ */ Object.create(null), echoes: /* @__PURE__ */ Object.create(null), evidenced: [], completed: [], usage: [], errors: [] };
   const state = previous;
-  return { ...state, messages: Object.assign(/* @__PURE__ */ Object.create(null), state.messages), parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part }])), echoes: Object.fromEntries(Object.entries(state.echoes).map(([id, echo]) => [id, { ...echo, files: echo.files.map((file) => ({ ...file })) }])), evidenced: [...state.evidenced], completed: [...state.completed], usage: [...state.usage], errors: [...state.errors ?? []] };
+  return { ...state, ...copyAgents(state), messages: Object.assign(/* @__PURE__ */ Object.create(null), state.messages), parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part }])), echoes: Object.fromEntries(Object.entries(state.echoes).map(([id, echo]) => [id, { ...echo, files: echo.files.map((file) => ({ ...file })) }])), evidenced: [...state.evidenced], completed: [...state.completed], usage: [...state.usage], errors: [...state.errors ?? []] };
 }
 function bounded2(map, limit) {
   const keys = Object.keys(map);
@@ -3643,9 +3873,24 @@ function runtimeReduce(ctx, raw, frames) {
   if (!ctx.threadId) return { state: raw, events: [] };
   const state = stateFor(ctx, raw), events = [];
   for (let index = 0; index < frames.length; index++) {
-    const frame = frames[index], event = object2(frame.params);
-    if (ownSession(event) !== ctx.threadId) continue;
+    const frame = frames[index], event = object2(frame.params), session2 = ownSession(event);
+    if (session2 !== ctx.threadId) {
+      const owner = childOwner(state, session2);
+      if (owner && frame.kind !== "request" && event.type === "message.part.updated") {
+        const row = childStep(state, owner, object2(object2(event.properties).part));
+        if (row) events.push({ kind: "chatItemPatch", threadId: ctx.threadId, item: row });
+      }
+      continue;
+    }
     const params = object2(event.properties), type = event.type;
+    if (type === "todo.updated") {
+      const turn = currentTurn(ctx, state, index), id = `${turn ?? ctx.threadId}:todos`, known = state.parts[id];
+      const seq = known?.seq ?? ++state.seq;
+      state.parts[id] = { seq, bytes: 0 };
+      bounded2(state.parts, 512);
+      events.push({ kind: known ? "chatItemPatch" : "chatItem", threadId: ctx.threadId, item: todoPlanRow(id, seq, params.todos) });
+      continue;
+    }
     if (type === "session.compacted") {
       if (state.compactionCompletionPending || state.compactionId && state.parts[state.compactionId]) continue;
       state.compactionCompletionPending = true;
@@ -3718,8 +3963,9 @@ function runtimeReduce(ctx, raw, frames) {
         continue;
       }
       const known = state.parts[id], seq = known?.seq ?? ++state.seq;
-      const row = partRow(part, info, seq);
-      if (!row) continue;
+      const projected = partRow(part, info, seq);
+      if (!projected) continue;
+      const row = projected.toolKind === "agent" ? observeTaskRow(state, part, projected) : projected;
       state.parts[id] = { seq, bytes: utf8Length(row.content) };
       bounded2(state.parts, 512);
       events.push({ kind: known ? "chatItemPatch" : "chatItem", threadId: ctx.threadId, item: row });
@@ -3743,8 +3989,9 @@ function runtimeReduce(ctx, raw, frames) {
       const turn = currentTurn(ctx, state, index);
       if (status === "busy" || status === "retry") {
         if (!turn || state.completed.includes(turn)) continue;
+        const retry = status === "retry" ? retryStatusLine(object2(params.status)) : void 0;
         state.turn = turn;
-        events.push({ kind: "turnState", threadId: ctx.threadId, turnId: turn, state: "working" });
+        events.push({ kind: "turnState", threadId: ctx.threadId, turnId: turn, state: "working", ...retry ? { statusLine: retry } : {} });
       } else if (status === "idle" && turn && !state.completed.includes(turn)) {
         completeTurn(state, turn);
         events.push({ kind: "turnState", threadId: ctx.threadId, turnId: turn, state: "idle" });

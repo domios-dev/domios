@@ -8,6 +8,7 @@ import { parseModelVariants } from "./modelVariants";
 import { orderOpencodeModels } from "./freeModel";
 import { bindingModelSwitchSource } from "./bindingModelSwitch";
 import { opencodeFileDiffs } from "./fileDiffs";
+import { taskAgentFields } from "./subagentActivity";
 import { fileDiffFromEdit, type FileDiff } from "@codeterm/chat-core";
 
 // Constants and regexes
@@ -62,7 +63,7 @@ export interface OpencodePart {
   text?: string;
   tool?: string;
   callID?: string;
-  state?: { input?: unknown; output?: unknown; content?: unknown; metadata?: unknown; status?: string };
+  state?: { input?: unknown; output?: unknown; content?: unknown; metadata?: unknown; status?: string; title?: unknown };
 }
 
 export interface ModelUsageRow {
@@ -632,7 +633,17 @@ export function partToChatMsg(part: OpencodePart, role: string, id: string, tsMs
       toolError: state.status === "error" ? true : state.status === "completed" ? false : undefined,
     };
     if (state.input !== undefined) out.toolInput = state.input;
+    const metadata = state.metadata && typeof state.metadata === "object" ? state.metadata as Record<string, unknown> : {};
+    // A running tool streams its output and title through metadata before its final output exists.
     if (typeof state.output === "string") out.toolResult = state.output;
+    else if (state.status === "running" && typeof metadata.output === "string") out.toolResult = metadata.output;
+    if (typeof state.title === "string" && state.title.trim()) out.toolTitle = state.title.trim();
+    if (tool.toLowerCase() === "task") {
+      const agent = taskAgentFields(part);
+      out.toolKind = "agent";
+      out.toolSummary = agent.summary;
+      out.toolInput = agent.input;
+    }
     return out;
   }
   return null;

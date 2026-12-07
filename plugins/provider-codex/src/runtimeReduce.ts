@@ -12,7 +12,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimePrompt } from "./runtimePrompts";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
-import { reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
+import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
 import { threadStatus, turnOutcome, requestDetail, withDetail } from "./runtimeTurnStatus";
 import { compactState, isRetired, markClosed, markOpen } from "./runtimeStateBudget";
 import { budgetReduction } from "./runtimeBatchBudget";
@@ -129,7 +129,7 @@ function mapItem(state: ReduceState, method: string, params: Record<string,unkno
     case "item/agentMessage/delta": case "item/plan/delta": row.type = "assistant"; row.content += delta; break;
     case "item/reasoning/textDelta": case "item/reasoning/summaryTextDelta": row.type = "thinking"; row.collapsed = true; row.content += delta; break;
     case "item/commandExecution/outputDelta": case "item/fileChange/outputDelta":
-      row.type = "tool_call"; row.toolKind = method === "item/commandExecution/outputDelta" ? "command" : "edit";
+      row.type = "tool_call"; row.toolKind = previous?.toolKind ?? (method === "item/commandExecution/outputDelta" ? "command" : "edit");
       row.toolId = id; row.toolResult = (row.toolResult ?? "") + delta; break;
     case "item/mcpToolCall/progress": row.type = "tool_call"; row.toolKind = "generic"; row.toolId = id; row.toolDetail = delta; break;
     default: return undefined;
@@ -175,6 +175,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         state.agents ??= {rows:Object.create(null),ordinal:0};
         const agents = reduceRuntimeAgents(state.agents,state.items,state.parents,params.threadId,params.item,state.seq+1);
         if (agents) for (const activity of agents) events.push({kind:"chatItem",threadId:ctx.threadId,item:stamp(state,activity,params)});
+        else {
+          const owner = recordAgentAction(state.agents,state.items,params.threadId,params.item,frame.method);
+          if (owner) events.push({kind:"chatItem",threadId:ctx.threadId,item:stamp(state,owner,params)});
+        }
       }
       const threadId=params.threadId;const turnId=text(object(params.turn).id) ?? text(params.turnId);
       if (!turnId) continue;

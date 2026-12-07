@@ -8,10 +8,12 @@ import {count} from "../../provider-shared/usageRecord";
 import {v2Reduce} from "./runtimeV2Reduce";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
 import {omissionNotice, transmittedAttachments} from "./runtimeAttachments";
+import {childOwner, childStep, copyAgents, observeTaskRow, type AgentState} from "./runtimeAgents";
+import {retryStatusLine, todoPlanRow} from "./runtimeLiveWork";
 
 interface Part {seq:number;bytes:number}
 interface Echo {text:boolean;files:{id:string;index:number}[];itemId?:string}
-interface State {
+interface State extends AgentState {
   epoch:number;nonce:string;thread:string;seq:number;turn?:string;
   messages:Record<string,Record<string,unknown>>;parts:Record<string,Part>;echoes:Record<string,Echo>;
   evidenced:string[];completed:string[];usage:string[];errors:string[];
@@ -24,7 +26,7 @@ function stateFor(ctx:RuntimeContext, raw:JsonValue):State {
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.thread !== ctx.threadId)
     return {epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,messages:Object.create(null),parts:Object.create(null),echoes:Object.create(null),evidenced:[],completed:[],usage:[],errors:[]};
   const state=previous as unknown as State;
-  return {...state,messages:Object.assign(Object.create(null),state.messages),parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part}])),echoes:Object.fromEntries(Object.entries(state.echoes).map(([id,echo])=>[id,{...echo,files:echo.files.map(file=>({...file}))}])),evidenced:[...state.evidenced],completed:[...state.completed],usage:[...state.usage],errors:[...(state.errors ?? [])]};
+  return {...state,...copyAgents(state),messages:Object.assign(Object.create(null),state.messages),parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part}])),echoes:Object.fromEntries(Object.entries(state.echoes).map(([id,echo])=>[id,{...echo,files:echo.files.map(file=>({...file}))}])),evidenced:[...state.evidenced],completed:[...state.completed],usage:[...state.usage],errors:[...(state.errors ?? [])]};
 }
 function bounded<T>(map:Record<string,T>, limit:number):void {
   const keys=Object.keys(map);
@@ -96,9 +98,23 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
   if (!ctx.threadId) return {state:raw,events:[]};
   const state=stateFor(ctx,raw), events:AgentEvent[]=[];
   for (let index=0;index<frames.length;index++) {
-    const frame=frames[index], event=object(frame.params);
-    if (ownSession(event) !== ctx.threadId) continue;
+    const frame=frames[index], event=object(frame.params), session=ownSession(event);
+    if (session !== ctx.threadId) {
+      const owner=childOwner(state,session);
+      if (owner && frame.kind !== "request" && event.type === "message.part.updated") {
+        const row=childStep(state,owner,object(object(event.properties).part));
+        if (row) events.push({kind:"chatItemPatch",threadId:ctx.threadId,item:row});
+      }
+      continue;
+    }
     const params=object(event.properties), type=event.type;
+    if (type === "todo.updated") {
+      const turn=currentTurn(ctx,state,index), id=`${turn ?? ctx.threadId}:todos`, known=state.parts[id];
+      const seq=known?.seq ?? ++state.seq;
+      state.parts[id]={seq,bytes:0};bounded(state.parts,512);
+      events.push({kind:known ? "chatItemPatch" : "chatItem",threadId:ctx.threadId,item:todoPlanRow(id,seq,params.todos)});
+      continue;
+    }
     if (type === "session.compacted") {
       if (state.compactionCompletionPending || state.compactionId && state.parts[state.compactionId]) continue;
       state.compactionCompletionPending=true;
@@ -165,8 +181,9 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
         continue;
       }
       const known=state.parts[id], seq=known?.seq ?? ++state.seq;
-      const row=partRow(part,info,seq);
-      if (!row) continue;
+      const projected=partRow(part,info,seq);
+      if (!projected) continue;
+      const row=projected.toolKind === "agent" ? observeTaskRow(state,part,projected) : projected;
       state.parts[id]={seq,bytes:utf8Length(row.content)};bounded(state.parts,512);
       events.push({kind:known ? "chatItemPatch" : "chatItem",threadId:ctx.threadId,item:row});
       continue;
@@ -188,7 +205,8 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       const turn=currentTurn(ctx,state,index);
       if (status === "busy" || status === "retry") {
         if (!turn || state.completed.includes(turn)) continue;
-        state.turn=turn;events.push({kind:"turnState",threadId:ctx.threadId,turnId:turn,state:"working"});
+        const retry=status === "retry" ? retryStatusLine(object(params.status)) : undefined;
+        state.turn=turn;events.push({kind:"turnState",threadId:ctx.threadId,turnId:turn,state:"working",...(retry ? {statusLine:retry} : {})});
       } else if (status === "idle" && turn && !state.completed.includes(turn)) {
         completeTurn(state,turn);
         events.push({kind:"turnState",threadId:ctx.threadId,turnId:turn,state:"idle"});
