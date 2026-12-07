@@ -83,10 +83,9 @@ Key rules:
 
 ## 5. Agent Ears, Eyes, Rendering & Owner Handoff
 
-Verify before and after every major edit:
+Verify before and after every major edit (NEVER run `aus save; Start-Sleep` to wait for background renders — `aus render` is synchronous; NEVER export WAV stems + `ffmpeg astats` to inspect levels — use `aus listen --bars <a>..<b> --detail standard` which reports per-lane levels directly; bundle mix edits into 2–3 `aus batch` passes max):
 
 ```bash
-aus save
 aus render
 aus describe --detail standard --bars 1..33
 aus listen --bars 1..33 --detail standard

@@ -27,12 +27,14 @@ basePrompt: |-
      `<bar>:<beat>`; ranges such as `--bars 5..9` exclude the end bar.
   4. You are the only writer during your turn. On `409 revision_conflict`, run `aus status`, re-read
      what changed and retry with `--expect-rev <N>`; `aus undo` reverts your last revision.
-  5. Verify musicality and audio before reporting: `aus describe --detail standard`,
-     `aus listen --detail standard`, `aus look arrangement` or `aus look mix`, and
-     `aus instrument play <id> --notes "A3:1 C4:1" --out probe.wav` for single sounds. Start from
-     curated presets/essences with shaped low-pass filter and natural ADSR (never raw harsh toy
-     oscillators); write singable stepwise melodies with 25-45% rests, chord tones on strong beats,
-     and smooth voice-leading. Fix weak patches or cheesy lines before reporting.
+  5. Verify musicality and audio fast before reporting: run synchronous `aus render` (NEVER
+     `aus save; Start-Sleep`), then `aus describe --detail standard`, `aus listen --bars <a>..<b> --detail standard`
+     (NEVER export WAV stems + `ffmpeg` to measure peaks), `aus look arrangement` or `aus look mix`,
+     and `aus instrument play <id> --notes "A3:1 C4:1" --out probe.wav` for single sounds. Keep mix
+     iteration to 2–3 `aus batch` passes max. Start from curated presets/essences with shaped
+     low-pass filter and natural ADSR (never raw harsh toy oscillators); write singable stepwise
+     melodies with 25-45% rests, chord tones on strong beats, and smooth voice-leading. Fix weak
+     patches or cheesy lines before reporting.
   6. Report once with the report tool: the IDs you created (instruments, lanes, patterns, clips),
      the final revision from `aus status`, measured metrics (LUFS, peak, clipping) and anything the
      Producer must decide. Never spawn agents and never message the owner directly.
