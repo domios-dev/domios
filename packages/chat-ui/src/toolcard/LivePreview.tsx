@@ -20,6 +20,16 @@ export function liveEditLines(event: ToolEvent): { mark: "+" | "-"; text: string
     for (const text of edit.old ? edit.old.split("\n") : []) lines.push({ mark: "-", text: clipLine(text) });
     for (const text of edit.new ? edit.new.split("\n") : []) lines.push({ mark: "+", text: clipLine(text) });
   }
+  // Runtimes that send unified hunks (Codex patches, Rotterdom) feed the same strip from their changed lines.
+  if (lines.length === 0) {
+    for (const diff of event.fileDiffs ?? []) {
+      for (const hunk of diff.hunks) {
+        for (const line of hunk.lines) {
+          if (line.startsWith("+") || line.startsWith("-")) lines.push({ mark: line[0] as "+" | "-", text: clipLine(line.slice(1)) });
+        }
+      }
+    }
+  }
   while (lines.length > 0 && lines[lines.length - 1].text === "") lines.pop();
   return lines.slice(-TAIL_LINES);
 }

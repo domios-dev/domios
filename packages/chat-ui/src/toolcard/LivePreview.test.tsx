@@ -57,6 +57,13 @@ describe("live work on running tool calls", () => {
     expect(strip?.style.height).toBe("64px");
   });
 
+  it("reads the changed lines of unified hunks when the runtime sends a file diff instead of old/new text", async () => {
+    const view = await render([{ id: "patch-1", type: "tool_call", content: "edit_file", toolId: "tu-patch", toolName: "edit_file", toolKind: "edit", toolStatus: "running",
+      fileDiffs: [{ path: "src/a.ts", additions: 1, deletions: 1, hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [" keep", "-const a = 1;", "+const a = 2;"] }] }] }]);
+    const lines = [...view.querySelectorAll('[data-testid="chat-live-preview"] > div')].map((n) => n.textContent);
+    expect(lines).toEqual(["- const a = 1;", "+ const a = 2;"]);
+  });
+
   it("is not live once the call finished, nor while it only waits (not running)", async () => {
     let view = await render([edit("completed"), done("tu-edit")]);
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]')?.dataset.live).toBeUndefined();

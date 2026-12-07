@@ -1,4 +1,5 @@
 import { ExpandableReader } from "../ExpandableReader";
+import { isLiveToolEvent, LivePreview } from "./LivePreview";
 import { type FileDiff, type FileDiffHunk, type ToolEvent } from "@codeterm/chat-core";
 import { Copy, FileDiff as FileDiffIcon, FileText, SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
@@ -211,6 +212,7 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
       data-testid="file-diff-card"
       data-tool-status={event.status}
       data-expanded={expanded}
+      data-live={isLiveToolEvent(event) || undefined}
       aria-label={cardLabel}
       className="ct-card ct-command-inline min-w-0 overflow-hidden rounded-md"
     >
@@ -241,6 +243,7 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
       </span>
       <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} diff for ${name}`} onToggle={() => setExpanded(!expanded)} />
       </div>
+      {!expanded && !fullscreen && <LivePreview event={{ ...event, edits: undefined, fileDiffs: [diff] }} />}
       <div id={regionId} role="region" aria-label={`Diff for ${name}`} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
         {(expanded || fullscreen) && diff.hunks.length === 0 && (
           <div className="px-3 font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Empty file</div>
