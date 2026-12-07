@@ -188,7 +188,7 @@ it("sends an explicitly selected prior session and closes after success", async 
     const picker = document.querySelector<HTMLSelectElement>('select[aria-label="Previous session"]')!;
     expect(picker.value).toBe("");
     await act(async () => { picker.value = "old-session"; picker.dispatchEvent(new Event("change", { bubbles: true })); });
-    await act(async () => button("Resume session").click());
+    await act(async () => button("Switch").click());
     expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", resumeSessionId: "old-session", expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });
     expect(close).toHaveBeenCalledOnce();
     expectCompletion();
@@ -209,7 +209,7 @@ it("stages the listed latest session by default and closes on success", async ()
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={withHistory} initialProviderId="target" onClose={close} />));
     expect(document.querySelector<HTMLSelectElement>('select[aria-label="Previous session"]')?.value).toBe("");
-    await act(async () => button("Resume session").click());
+    await act(async () => button("Switch").click());
     expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", resumeSessionId: "latest", expectLatest: true, expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });
     expect(close).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); host.remove(); }
@@ -275,23 +275,19 @@ it("exposes the selected harness and model as radios, and changes the model in p
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("waiting follows the idle event and never submits while working", async () => {
+it("offers only Cancel and Switch while the tab works, and Switch stops the turn", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const send = vi.fn(async () => result);
   __setTabProviderApiForTest({ switchProvider: send });
   state.status = "Working";
-  const render = () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />);
   try {
-    await act(async () => render());
-    await act(async () => button("Wait for idle").click());
-    expect(send).not.toHaveBeenCalled();
-    for (const control of [...harnesses(), model("Target", "Sonnet 5.5"), effort("Effort")]) {
-      expect(control?.disabled).toBe(true);
-    }
-    state.status = "Idle";
-    await act(async () => render());
-    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
+    const labels = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] .flex.justify-end button')].map((b) => b.textContent);
+    expect(labels).toEqual(["Cancel", "Switch"]);
+    expect(document.body.textContent).not.toContain("Wait for idle");
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", expect.objectContaining({ force: true }));
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -303,7 +299,7 @@ it("explicit stop is carried and refusals stay visible without retry", async () 
   state.status = "Working";
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
-    await act(async () => button("Stop and switch").click());
+    await act(async () => button("Switch").click());
     expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", expectedSource: { provider: "source", session_id: null, nonce: null }, force: true });
     expect(document.querySelector('[role="status"]')?.textContent).toContain("opaque-refusal");
   } finally { await act(async () => root.unmount()); host.remove(); }

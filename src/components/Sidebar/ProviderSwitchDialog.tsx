@@ -20,7 +20,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   const descriptionId = useId();
   const errorId = useId();
   const { providers, providerId, setProviderId, provider, sameHarness, selectedModel, setModel, model, setEffort, effort, resumeSessionId, setResumeSessionId, sessions, sessionsLoading, sessionsError, profileSelection, profileSupported,
-    phase, setPhase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving } = useProviderSwitch(tab, initialProviderId);
+    phase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving } = useProviderSwitch(tab, initialProviderId);
   const navigation = usePickerNavigation();
   const [installError, setInstallError] = useState<string | null>(null);
   const locked = phase !== "choosing";
@@ -116,14 +116,13 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       <p>The switch may have completed, but Domios could not confirm its status. Check this tab before trying again.</p>
       <p className="mt-1 text-[var(--ct-muted-fg)]">{statusUncertainty}</p>
     </div>}
-    {phase === "waiting" && <p role="status">Waiting for this tab to become idle. Cancel to keep the current {sameHarness ? "model" : "harness"}.</p>}
     <div className="flex justify-end gap-2">
       <Button size="sm" onClick={closeDialog}>{closeLabel}</Button>
-      {phase === "choosing" && !ready && <>
-        <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null}>Wait for idle</Button>
-        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || (activity.launching && ptyPrompt.phase !== "startup_timeout") || retryAfterSeconds !== null}>Stop and switch</Button>
-      </>}
-      {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : sameHarness ? "Switch model" : sessions.length ? "Resume session" : "Switch"}</Button>}
+      {/* One action whatever the tab is doing: a busy tab stops its turn and switches. */}
+      {phase === "choosing" && <Button size="sm" variant="primary" type={ready ? "submit" : "button"} onClick={ready ? undefined : () => void submit(true)}
+        disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null || (!ready && activity.launching && ptyPrompt.phase !== "startup_timeout")}>
+        {retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : "Switch"}
+      </Button>}
     </div>
   </FormDialog>;
 }
