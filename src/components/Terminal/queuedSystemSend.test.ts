@@ -32,6 +32,23 @@ describe("stale queued system sends", () => {
     expect(isStaleSystemHold(userSend, [])).toBe(false);
   });
 
+  it("updates a held system send by send_id even when the daemon later reports a runtime-envelope correlationId", () => {
+    const failedFromDaemon: ChatSendStatus = {
+      tab_id: "halley",
+      send_id: "kick-rework",
+      state: "failed",
+      sequence: 2,
+      ledger_id: "ledger",
+      retained_from: 1,
+      error: "chat_backend_recipient_changed_before_write",
+      correlationId: "runtime-envelope:27fd4ea4-8cf8-48d9-abac-f7c26b38659e",
+    };
+    const next = reconcileDeliveryStatusesModel([staleReport], [failedFromDaemon], [staleReport]);
+    expect(next).toHaveLength(1);
+    expect(deliveryState(next[0])).toBe("failed");
+    expect(applyDeliveryStatus(staleReport, failedFromDaemon).status?.state).toBe("failed");
+  });
+
   it("leaves a send that changed while the status read was in flight for the next read", () => {
     const requested = [{ ...staleReport, status: { ...staleReport.status!, sequence: 0 } }];
     expect(reconcileDeliveryStatusesModel([staleReport], [], requested)).toEqual([staleReport]);

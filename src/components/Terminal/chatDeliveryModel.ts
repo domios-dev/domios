@@ -126,8 +126,13 @@ export function unownedHeldSends(sends: readonly DeliverySend[], statuses: reado
     && !sends.some((send) => send.correlationId === status.correlationId)).length;
 }
 
+function matchesDeliveryStatus(send: DeliverySend, status: ChatSendStatus): boolean {
+  if (status.correlationId != null && status.correlationId === send.correlationId) return true;
+  return Boolean(send.status?.send_id && send.status.send_id === status.send_id);
+}
+
 export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus): DeliverySend {
-  if (status.correlationId !== send.correlationId) return send;
+  if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
   if (send.status?.send_id === status.send_id && send.status.ledger_id === status.ledger_id) {
@@ -227,8 +232,11 @@ export function reconcileDeliveryStatusesModel(
 ): readonly DeliverySend[] {
   return current.flatMap((send) => {
     const prior = requested.find((item) => item.id === send.id);
+    const bySendId = send.status?.send_id
+      ? statuses.find((item) => item.send_id === send.status?.send_id)
+      : undefined;
     const candidates = statuses.filter(item => item.correlationId != null && item.correlationId === send.correlationId);
-    const status = candidates.find(item => item.send_id === send.status?.send_id) ?? candidates[candidates.length - 1];
+    const status = bySendId ?? candidates.find(item => item.send_id === send.status?.send_id) ?? candidates[candidates.length - 1];
     if (status) return [applyDeliveryStatus(send, status)];
     if (!prior || prior.status !== send.status || prior.correlationId !== send.correlationId
       || prior.requestFailed !== send.requestFailed) return [send];
