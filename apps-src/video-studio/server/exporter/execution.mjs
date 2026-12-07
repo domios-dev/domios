@@ -3,38 +3,28 @@ import path from 'node:path';
 import { HttpError, atomicWriteFile, atomicWriteJson, cuesToSrt, resolveContainedPath } from '../projects.mjs';
 import { resolveMediaAssetFile, runCommandCapture } from '../media.mjs';
 import { HARD_25MB_LIMIT, NULL_SINK } from './constants.mjs';
-import { PRESET_CONFIGS, resolveRenderCategory, computeMusicLockState } from './presets.mjs';
+import {
+  PRESET_CONFIGS,
+  buildMasterVideoCodecArgs,
+  computeMusicLockState,
+  resolveEffectivePreset,
+  resolveExportDimensions,
+  resolveRenderCategory,
+} from './presets.mjs';
 import { verifyExportedAudio } from './audio-verification.mjs';
 import { computeShareBitrate } from './helpers.mjs';
 import { runFfmpegWithProgress, captureSceneToIntermediateVideo, captureOverlayToIntermediateRgba } from './process.mjs';
+import { BT709_COLOR_TAG_ARGS } from './color.mjs';
+import { clipOverlapsWindow, resolveClipFrameWindow, resolveExportWindow } from './frame-time.mjs';
+import { planCutSegments } from './segment-cache.mjs';
 
 export const executionMethods = {
   async executeJob(job, project, req, signal) {
     const slug = project.metadata.slug;
-    const presetCfg = PRESET_CONFIGS[req.preset];
+    const projectAspect = project.metadata.canvas?.aspectRatio || '16:9';
+    const presetCfg = resolveEffectivePreset(PRESET_CONFIGS[req.preset], projectAspect);
     const fps = req.fps ?? (presetCfg.mode === 'preview' ? presetCfg.defaultFps : project.metadata.fps ?? presetCfg.defaultFps);
-    let width = presetCfg.width;
-    let height = presetCfg.height;
-    if (presetCfg.mode === 'preview') {
-      const ar = project.metadata.canvas?.aspectRatio || '16:9';
-      if (ar === '9:16') {
-        width = 540;
-        height = 960;
-      } else if (ar === '4:5') {
-        width = 540;
-        height = 676;
-      } else if (ar === '1:1') {
-        width = 540;
-        height = 540;
-      } else {
-        width = 960;
-        height = 540;
-      }
-    }
-    if (req.width && req.height) {
-      width = Math.max(64, Math.round(req.width / 2) * 2);
-      height = Math.max(64, Math.round(req.height / 2) * 2);
-    }
+    const { width, height } = resolveExportDimensions(presetCfg, projectAspect, req);
     const theme = req.theme ?? project.metadata.theme ?? 'dark';
 
     const projectDir = await this.projectStore.getProjectDir(slug);
@@ -43,16 +33,14 @@ export const executionMethods = {
     await fsp.mkdir(tmpDir, { recursive: true });
 
     try {
-      // Determine export duration window
-      const clipEndMax = project.timeline.clips.reduce(
-        (max, clip) => Math.max(max, clip.startSec + clip.durationSec),
-        0,
-      );
-      const windowStart = req.startSec ?? 0;
-      const defaultEnd = clipEndMax > 0 ? clipEndMax : Math.min(project.metadata.durationSec || 3, 5);
-      const windowEnd = req.endSec ?? Math.max(windowStart + 0.5, defaultEnd);
-      const durationSec = Math.max(0.25, Number((windowEnd - windowStart).toFixed(3)));
-      const totalFrames = Math.max(1, Math.round(durationSec * fps));
+      // Export window in whole frames (minimum one frame) so every cut and hold is frame-exact
+      const { windowStart, windowEnd, windowStartFrame, windowEndFrame, durationSec, totalFrames } = resolveExportWindow({
+        clips: project.timeline.clips,
+        metadataDurationSec: project.metadata.durationSec,
+        startSec: req.startSec,
+        endSec: req.endSec,
+        fps,
+      });
       job.totalFrames = totalFrames;
       job.fps = fps;
 
@@ -64,7 +52,7 @@ export const executionMethods = {
         .filter((clip) => {
           const track = tracksById.get(clip.trackId);
           if (!track || !track.visible || track.kind === 'audio') return false;
-          return clip.startSec + clip.durationSec > windowStart && clip.startSec < windowEnd;
+          return clipOverlapsWindow(clip, windowStartFrame, windowEndFrame, fps);
         })
         .sort((a, b) => {
           const ta = tracksById.get(a.trackId);
@@ -116,10 +104,9 @@ export const executionMethods = {
           }
 
           const sceneOut = path.join(tmpDir, `scene_${sIdx}_${clip.id}.mkv`);
-          const clipWindowStart = Math.max(windowStart, clip.startSec);
-          const clipWindowEnd = Math.min(windowEnd, clip.startSec + clip.durationSec);
-          const clipCaptureDur = Math.max(1 / fps, clipWindowEnd - clipWindowStart);
-          const clipInOffset = clip.inSec + (clipWindowStart - clip.startSec) * (clip.playbackRate || 1);
+          const sceneSpan = resolveClipFrameWindow(clip, { windowStart, windowEnd, fps });
+          const clipCaptureDur = sceneSpan.visibleDur;
+          const clipInOffset = sceneSpan.sourceInSec;
 
           await captureSceneToIntermediateVideo({
             sceneUrl,
@@ -193,9 +180,9 @@ export const executionMethods = {
           }
 
           const ovOut = path.join(tmpDir, `overlay_${oIdx}_${clip.id}.mkv`);
-          const clipWindowStart = Math.max(windowStart, clip.startSec);
-          const clipWindowEnd = Math.min(windowEnd, clip.startSec + clip.durationSec);
-          const clipCaptureDur = Math.max(1 / fps, clipWindowEnd - clipWindowStart);
+          const ovSpan = resolveClipFrameWindow(clip, { windowStart, windowEnd, fps });
+          const clipWindowStart = ovSpan.clipWinStart;
+          const clipCaptureDur = ovSpan.visibleDur;
 
           await captureOverlayToIntermediateRgba({
             overlayUrl,
@@ -233,33 +220,72 @@ export const executionMethods = {
       this.emitJobEvent(job, 'export_progress');
 
       const composedVideoPath = path.join(tmpDir, 'composed.mkv');
-      await this.composeVisualTimeline({
-        project,
-        activeVisualClips,
-        mediaById,
-        capturedScenePaths,
-        capturedOverlayPaths,
-        windowStart,
-        windowEnd,
-        durationSec,
-        width,
-        height,
-        fps,
-        theme,
-        presetCfg,
-        outPath: composedVideoPath,
-        signal,
-        onProgress: ({ ratio, frame, fps: curFps, etaSeconds }) => {
-          const base = sceneClips.length > 0 ? 35 : 0;
-          const span = presetCfg.mode === 'poster' || presetCfg.mode === 'contact_sheet' ? 55 : 35;
-          job.progressPct = Number((base + ratio * span).toFixed(1));
-          job.frame = frame;
-          job.fps = curFps;
-          job.etaSeconds = etaSeconds;
-          this.emitJobEvent(job, 'export_progress');
-        },
-        onLog: (msg) => this.appendLog(job, msg),
-      });
+      const segmentPlan =
+        presetCfg.mode === 'master'
+          ? planCutSegments({
+              project,
+              activeVisualClips,
+              mediaById,
+              windowStartFrame,
+              windowEndFrame,
+              fps,
+              presetCfg,
+              canvasWidth: width,
+              canvasHeight: height,
+            })
+          : null;
+      let segmentListPath = null;
+      if (segmentPlan?.eligible) {
+        const segResult = await this.renderCachedSegments({
+          project,
+          plan: segmentPlan,
+          mediaById,
+          width,
+          height,
+          fps,
+          theme,
+          presetCfg,
+          projectDir,
+          tmpDir,
+          signal,
+          onLog: (msg) => this.appendLog(job, msg),
+          onProgress: (ratio) => {
+            job.progressPct = Number((ratio * 70).toFixed(1));
+            this.emitJobEvent(job, 'export_progress');
+          },
+        });
+        segmentListPath = segResult.listPath;
+        job.segmentCache = { hits: segResult.hits, misses: segResult.misses, evicted: segResult.evicted };
+      } else {
+        if (segmentPlan) this.appendLog(job, `Segment cache bypassed (${segmentPlan.reason}); rendering the full timeline`);
+        await this.composeVisualTimeline({
+          project,
+          activeVisualClips,
+          mediaById,
+          capturedScenePaths,
+          capturedOverlayPaths,
+          windowStart,
+          windowEnd,
+          durationSec,
+          width,
+          height,
+          fps,
+          theme,
+          presetCfg,
+          outPath: composedVideoPath,
+          signal,
+          onProgress: ({ ratio, frame, fps: curFps, etaSeconds }) => {
+            const base = sceneClips.length > 0 ? 35 : 0;
+            const span = presetCfg.mode === 'poster' || presetCfg.mode === 'contact_sheet' ? 55 : 35;
+            job.progressPct = Number((base + ratio * span).toFixed(1));
+            job.frame = frame;
+            job.fps = curFps;
+            job.etaSeconds = etaSeconds;
+            this.emitJobEvent(job, 'export_progress');
+          },
+          onLog: (msg) => this.appendLog(job, msg),
+        });
+      }
 
       // Step 3: Build Audio Mix (WAV) for video presets with loudness normalization
       const audioMixPath = path.join(tmpDir, 'audio_mix.wav');
@@ -437,6 +463,7 @@ export const executionMethods = {
             '26',
             '-pix_fmt',
             'yuv420p',
+            ...BT709_COLOR_TAG_ARGS,
             '-c:a',
             'aac',
             '-b:a',
@@ -462,16 +489,11 @@ export const executionMethods = {
             onLog: (msg) => this.appendLog(job, msg),
           });
         } else if (presetCfg.mode === 'master') {
-          const args = [
-            '-y',
-            '-progress',
-            'pipe:1',
-            '-nostats',
-            '-i',
-            composedVideoPath,
-            '-i',
-            audioMixPath,
-          ];
+          // Cached segments are already master-encoded: stitch them by stream copy and mux audio.
+          const videoInputArgs = segmentListPath
+            ? ['-f', 'concat', '-safe', '0', '-i', segmentListPath]
+            : ['-i', composedVideoPath];
+          const args = ['-y', '-progress', 'pipe:1', '-nostats', ...videoInputArgs, '-i', audioMixPath];
           if (srtPath) {
             args.push('-sub_charenc', 'UTF-8', '-i', srtPath);
             args.push('-map', '0:v:0', '-map', '1:a:0', '-map', '2:s:0');
@@ -480,18 +502,7 @@ export const executionMethods = {
           }
 
           args.push(
-            '-c:v',
-            'libx264',
-            '-preset',
-            'medium',
-            '-crf',
-            '16',
-            '-pix_fmt',
-            'yuv420p',
-            '-profile:v',
-            'high',
-            '-level',
-            '4.2',
+            ...(segmentListPath ? ['-c:v', 'copy'] : buildMasterVideoCodecArgs({ width, height })),
             '-c:a',
             'aac',
             '-b:a',
@@ -511,7 +522,9 @@ export const executionMethods = {
             );
           }
 
-          args.push(...metadataArgs, '-movflags', '+faststart', '-shortest', mp4Path);
+          // -shortest drops trailing frames when video is stream-copied; bound by frame count instead.
+          const lengthArgs = segmentListPath ? ['-frames:v', String(totalFrames)] : ['-shortest'];
+          args.push(...metadataArgs, '-movflags', '+faststart', ...lengthArgs, mp4Path);
 
           await runFfmpegWithProgress(args, {
             durationSec,
@@ -600,6 +613,7 @@ export const executionMethods = {
               String(br.bufsizeBps),
               '-pix_fmt',
               'yuv420p',
+              ...BT709_COLOR_TAG_ARGS,
               '-c:a',
               'aac',
               '-b:a',

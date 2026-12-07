@@ -35,7 +35,7 @@ Commands:
   status                   Show revision, tracks (with IDs), clips, open comments, generations, renders
   timeline                 Read, inspect, or apply @tf 1 Timeline Format (show <id> | apply <file|->)
   tracks ls                List track IDs, names, kinds, and clip counts
-  media import <file>      Upload/import a local file [--kind video|image|audio|reference] [--name <n>]
+  media import <file...>   Upload/import local files, 4 at a time [--kind video|image|audio|reference] [--name <n>]
   library ls               List project library items [--kind render|preview|...] [--destination <name>] [--q <query>]
   clips list               List timeline clips
   clip show <id>           Show single clip details
@@ -126,8 +126,8 @@ Lists every track ID, kind, name, and clip count in the active project.`,
   media: `Usage: vs media import <filePath> [--kind video|image|audio|reference] [--name <n>] [--json]
 Uploads a local file into the active project via POST /media/upload and prints its mediaId and relPath.
 Example: vs media import ./footage/intro.mp4 --kind video`,
-  'media import': `Usage: vs media import <filePath> [--kind video|image|audio|reference] [--name <n>] [--json]
-Uploads a local file into the active project and prints mediaId + relPath.`,
+  'media import': `Usage: vs media import <filePath> [<filePath>...] [--kind video|image|audio|reference] [--name <n>] [--json]
+Uploads local files into the active project and prints mediaId + relPath; several files upload 4 at a time (--name needs a single file).`,
   library: `Usage: vs library ls [--kind image|video|audio|scene|generated|reference|render|preview] [--destination <name>] [--q <query>] [--json]
 Lists media, scenes, references, final renders (kind=render), or previews (kind=preview) in the active project.`,
   'library ls': `Usage: vs library ls [--kind <k>] [--destination <name>] [--q <query>] [--json]

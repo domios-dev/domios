@@ -8,6 +8,7 @@ import { CreateExportRequestSchema, ALL_DESTINATION_BATCH_PRESETS, PRESET_CONFIG
 import { executionMethods } from './exporter/execution.mjs';
 import { compositionMethods } from './exporter/composition.mjs';
 import { previewMethods } from './exporter/preview.mjs';
+import { segmentRenderMethods } from './exporter/segment-render.mjs';
 
 export { CreateExportRequestSchema, ALL_DESTINATION_BATCH_PRESETS, EXPORT_PRESET_CONFIGS, resolveRenderCategory, resolveDestinationMetadata, computeMusicLockState, validateExportFps } from './exporter/presets.mjs';
 export { buildLoudnormFilter, buildAspectFramingFilters, buildReelsBlurredFillFilter, FFMPEG_BLEND_MODE_MAP, buildPiecewiseOpacityExpr, buildDiagonalClayRevealFilter, buildPiecewiseVolumeExpr } from './exporter/filters.mjs';
@@ -506,7 +507,7 @@ export class ExportManager {
 
 }
 
-for (const methods of [executionMethods, compositionMethods, previewMethods]) {
+for (const methods of [executionMethods, compositionMethods, previewMethods, segmentRenderMethods]) {
   const descriptors = Object.getOwnPropertyDescriptors(methods);
   for (const descriptor of Object.values(descriptors)) descriptor.enumerable = false;
   Object.defineProperties(ExportManager.prototype, descriptors);

@@ -5,6 +5,8 @@ import { buildLoudnormFilter, buildAspectFramingFilters, buildReelsBlurredFillFi
 import { escapeFilterPath, resolveSystemFontFile, escapeDrawtext, cssColorToFfmpeg, getKeyframesFor, buildLinearScalarExpr } from './helpers.mjs';
 import { runFfmpegWithProgress } from './process.mjs';
 import { buildAtempoFilters, isImageAsset } from './assets.mjs';
+import { BT709_COLOR_TAG_ARGS, BT709_FRAME_PARAMS, RGB_TO_BT709_YUV420P } from './color.mjs';
+import { fmtSec, frameEnableRange, ptsShiftExpr, resolveClipFrameWindow, secToFrame } from './frame-time.mjs';
 
 export const compositionMethods = {
   async composeVisualTimeline({
@@ -78,8 +80,9 @@ export const compositionMethods = {
       '-f',
       'lavfi',
       '-i',
-      `color=c=${bgHex}:s=${composeW}x${composeH}:r=${fps}:d=${durationSec.toFixed(3)}`,
+      `color=c=${bgHex}:s=${composeW}x${composeH}:r=${fps}:d=${fmtSec(durationSec)}`,
     ];
+    const totalFrames = Math.max(1, secToFrame(durationSec, fps));
 
     // Composite all overlapping visual tracks in full-resolution RGB (gbrp) so
     // FFmpeg blend=all_mode=... and piecewise-linear opacity match Canvas2D sRGB.
@@ -118,11 +121,8 @@ export const compositionMethods = {
 
     for (let i = 0; i < orderedVisualClips.length; i += 1) {
       const clip = orderedVisualClips[i];
-      const clipWinStart = Math.max(windowStart, clip.startSec);
-      const clipWinEnd = Math.min(windowEnd, clip.startSec + clip.durationSec);
-      const visibleDur = Math.max(1 / fps, clipWinEnd - clipWinStart);
-      const relStart = Math.max(0, clipWinStart - windowStart);
-      const relEnd = relStart + visibleDur;
+      const span = resolveClipFrameWindow(clip, { windowStart, windowEnd, fps });
+      const { clipWinStart, visibleDur, relStart, relEnd, relStartFrame, relEndFrame } = span;
       const transform = clip.transform || {};
 
       // HTML Overlay clip (captured RGBA alpha stream composited via overlay=0:0:shortest=1:format=auto)
@@ -134,9 +134,9 @@ export const compositionMethods = {
         const bgRgba = `bg_ov_${idx}`;
         const nextLayer = `base${++layerSeq}`;
         const padTailSec = Math.max(0.2, durationSec - relEnd + 0.2);
-        const enableRange = `between(t,${relStart.toFixed(3)},${relEnd.toFixed(3)})`;
+        const enableRange = frameEnableRange(relStartFrame, relEndFrame, fps);
         filterParts.push(
-          `[${idx}:v]format=rgba,tpad=stop_mode=add:color=0x00000000:stop_duration=${padTailSec.toFixed(3)},setpts=PTS+${relStart.toFixed(3)}/TB[${ovLabel}]`,
+          `[${idx}:v]format=rgba,fps=${fps},tpad=stop_mode=add:color=0x00000000:stop_duration=${fmtSec(padTailSec)},setpts=${ptsShiftExpr(relStartFrame, fps)}[${ovLabel}]`,
           `[${currentLayer}]format=rgba[${bgRgba}]`,
           `[${bgRgba}][${ovLabel}]overlay=0:0:shortest=1:format=auto:enable='${enableRange}',format=gbrp[${nextLayer}]`,
         );
@@ -165,7 +165,7 @@ export const compositionMethods = {
         const fontPrefix = fontFile ? `fontfile='${escapeFilterPath(fontFile)}':` : '';
 
         filterParts.push(
-          `[${currentLayer}]format=rgba,drawtext=${fontPrefix}text='${escaped}':fontsize=${fontSize}:fontcolor=${fontColor}:box=1:boxcolor=${boxColor}:boxborderw=14:x=${xPos}-text_w/2:y=${yPos}-text_h/2:enable='between(t,${relStart.toFixed(3)},${relEnd.toFixed(3)})',format=gbrp[${nextLayer}]`,
+          `[${currentLayer}]format=rgba,drawtext=${fontPrefix}text='${escaped}':fontsize=${fontSize}:fontcolor=${fontColor}:box=1:boxcolor=${boxColor}:boxborderw=14:x=${xPos}-text_w/2:y=${yPos}-text_h/2:enable='${frameEnableRange(relStartFrame, relEndFrame, fps)}',format=gbrp[${nextLayer}]`,
         );
         currentLayer = nextLayer;
         continue;
@@ -194,9 +194,9 @@ export const compositionMethods = {
 
       // Hold the final frame of an outgoing clip across an adjacent incoming clip's fade/crossfade/slide transition
       // so the background canvas is never exposed as blank frames at cut boundaries.
-      let holdExtendSec = 0;
+      let holdExtendFrames = 0;
       const clipEndSec = clip.startSec + clip.durationSec;
-      if (relEnd < durationSec) {
+      if (relEndFrame < totalFrames) {
         for (let j = i + 1; j < orderedVisualClips.length; j += 1) {
           const next = orderedVisualClips[j];
           if (next.trackId !== clip.trackId) break;
@@ -209,25 +209,24 @@ export const compositionMethods = {
             HOLD_TRANSITION_TYPES.has(next.transitionIn.type) &&
             next.transitionIn.durationSec > 0
           ) {
-            const nextWinStart = Math.max(windowStart, next.startSec);
-            const nextWinEnd = Math.min(windowEnd, next.startSec + next.durationSec);
-            const nextVisibleDur = Math.max(1 / fps, nextWinEnd - nextWinStart);
-            holdExtendSec = Math.min(nextVisibleDur / 2, next.transitionIn.durationSec) + 0.05;
+            const nextVisibleDur = resolveClipFrameWindow(next, { windowStart, windowEnd, fps }).visibleDur;
+            const holdSec = Math.min(nextVisibleDur / 2, next.transitionIn.durationSec) + 0.05;
+            holdExtendFrames = Math.ceil(holdSec * fps);
           }
           break;
         }
       }
 
+      const holdExtendSec = holdExtendFrames / fps;
       const idx = nextInputIdx++;
       if (isImage) {
-        inputArgs.push('-loop', '1', '-t', (visibleDur + holdExtendSec).toFixed(3), '-i', sourceAbsPath);
+        inputArgs.push('-loop', '1', '-t', fmtSec(visibleDur + holdExtendSec + 1 / fps), '-i', sourceAbsPath);
       } else if (isCapturedScene) {
         inputArgs.push('-i', sourceAbsPath);
       } else {
-        const playbackRate = clip.playbackRate || 1;
-        const trimStart = clip.inSec + (clipWinStart - clip.startSec) * playbackRate;
-        const srcDur = Math.max(0.05, visibleDur * playbackRate);
-        inputArgs.push('-ss', trimStart.toFixed(3), '-t', srcDur.toFixed(3), '-i', sourceAbsPath);
+        // One extra source frame keeps the fps filter from starving on the clip's last frame.
+        const srcDur = span.sourceDurSec + (clip.playbackRate || 1) / fps;
+        inputArgs.push('-ss', fmtSec(span.sourceInSec), '-t', fmtSec(srcDur), '-i', sourceAbsPath);
       }
 
       // Compute clip scale & transform
@@ -272,10 +271,10 @@ export const compositionMethods = {
         alphaTerms.push(baseOpacity.toFixed(4));
       }
       if (fadeInDur > 0) {
-        alphaTerms.push(`clip((T-${relStart.toFixed(4)})/${fadeInDur.toFixed(4)},0,1)`);
+        alphaTerms.push(`clip((T-${fmtSec(relStart)})/${fadeInDur.toFixed(4)},0,1)`);
       }
       if (fadeOutDur > 0) {
-        alphaTerms.push(`clip((${relEnd.toFixed(4)}-T)/${fadeOutDur.toFixed(4)},0,1)`);
+        alphaTerms.push(`clip((${fmtSec(relEnd)}-T)/${fadeOutDur.toFixed(4)},0,1)`);
       }
       const hasAlphaMod = alphaTerms.length > 0;
       const alphaExpr = hasAlphaMod ? `clip(${alphaTerms.join('*')},0,1)` : '1';
@@ -323,17 +322,17 @@ export const compositionMethods = {
       }
 
       if (!isImage && holdExtendSec > 0) {
-        clipChain.push(`tpad=stop_mode=clone:stop_duration=${holdExtendSec.toFixed(3)}`);
+        clipChain.push(`tpad=stop_mode=clone:stop_duration=${fmtSec(holdExtendSec)}`);
       }
 
       // Shift clip timestamps to its timeline start
-      clipChain.push(`setpts=PTS+${relStart.toFixed(3)}/TB`);
+      clipChain.push(`setpts=${ptsShiftExpr(relStartFrame, fps)}`);
 
       const clipLabel = `clip${idx}`;
       filterParts.push(`[${idx}:v]${clipChain.join(',')}[${clipLabel}]`);
 
-      const overlayEnd = Math.min(durationSec, relEnd + holdExtendSec);
-      const enableRange = `between(t,${relStart.toFixed(3)},${overlayEnd.toFixed(3)})`;
+      const overlayEndFrame = Math.min(totalFrames, relEndFrame + holdExtendFrames);
+      const enableRange = frameEnableRange(relStartFrame, overlayEndFrame, fps);
       const nextLayer = `base${++layerSeq}`;
 
       if (isFullFrame) {
@@ -436,9 +435,9 @@ export const compositionMethods = {
           const clayIdx = nextInputIdx++;
           const clayAsset = mediaById.get(activeReveal.clayMediaId);
           if (clayAsset?.kind === 'image') {
-            inputArgs.push('-loop', '1', '-t', durationSec.toFixed(3), '-i', clayAbs);
+            inputArgs.push('-loop', '1', '-t', fmtSec(durationSec), '-i', clayAbs);
           } else {
-            inputArgs.push('-t', durationSec.toFixed(3), '-i', clayAbs);
+            inputArgs.push('-t', fmtSec(durationSec), '-i', clayAbs);
           }
           clayReadyLabel = `clay_src_${clayIdx}`;
           filterParts.push(
@@ -486,11 +485,11 @@ export const compositionMethods = {
 
     if (useBlurredFill) {
       const fg4x5 = `v4x5_${++layerSeq}`;
-      filterParts.push(`[${currentLayer}]format=yuv420p[${fg4x5}]`);
+      filterParts.push(`[${currentLayer}]${RGB_TO_BT709_YUV420P}[${fg4x5}]`);
       filterParts.push(buildReelsBlurredFillFilter(fg4x5, 'vout_raw'));
-      filterParts.push('[vout_raw]format=yuv420p[vout]');
+      filterParts.push(`[vout_raw]format=yuv420p,${BT709_FRAME_PARAMS}[vout]`);
     } else {
-      filterParts.push(`[${currentLayer}]format=yuv420p[vout]`);
+      filterParts.push(`[${currentLayer}]${RGB_TO_BT709_YUV420P}[vout]`);
     }
 
     const args = [
@@ -499,8 +498,8 @@ export const compositionMethods = {
       filterParts.join(';'),
       '-map',
       '[vout]',
-      '-t',
-      durationSec.toFixed(3),
+      '-frames:v',
+      String(totalFrames),
       '-r',
       String(fps),
       '-c:v',
@@ -511,6 +510,7 @@ export const compositionMethods = {
       '10',
       '-pix_fmt',
       'yuv420p',
+      ...BT709_COLOR_TAG_ARGS,
       outPath,
     ];
 
@@ -547,7 +547,7 @@ export const compositionMethods = {
           '-i',
           'anullsrc=channel_layout=stereo:sample_rate=48000',
           '-t',
-          durationSec.toFixed(3),
+          fmtSec(durationSec),
           '-c:a',
           'pcm_s16le',
           outPath,
@@ -578,7 +578,7 @@ export const compositionMethods = {
       inputArgs.push('-i', absPath);
       const label = `a${inputIdx}`;
       const chain = [
-        `atrim=start=${trimStart.toFixed(3)}:end=${trimEnd.toFixed(3)}`,
+        `atrim=start=${fmtSec(trimStart)}:end=${fmtSec(trimEnd)}`,
         'asetpts=PTS-STARTPTS',
         ...buildAtempoFilters(playbackRate),
         'aresample=48000',
@@ -617,11 +617,11 @@ export const compositionMethods = {
 
     if (mixLabels.length === 1) {
       filterParts.push(
-        `${mixLabels[0]}apad=whole_dur=${durationSec.toFixed(3)},atrim=0:${durationSec.toFixed(3)}${loudnormSuffix}[aout]`,
+        `${mixLabels[0]}apad=whole_dur=${fmtSec(durationSec)},atrim=0:${fmtSec(durationSec)}${loudnormSuffix}[aout]`,
       );
     } else {
       filterParts.push(
-        `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0,apad=whole_dur=${durationSec.toFixed(3)},atrim=0:${durationSec.toFixed(3)}${loudnormSuffix}[aout]`,
+        `${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=0,apad=whole_dur=${fmtSec(durationSec)},atrim=0:${fmtSec(durationSec)}${loudnormSuffix}[aout]`,
       );
     }
 

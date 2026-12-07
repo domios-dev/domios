@@ -15,6 +15,15 @@ import {
   resolveMediaAssetFile,
   runCommandCapture,
 } from './media.mjs';
+import {
+  clipOverlapsWindow,
+  fmtSec,
+  frameEnableRange,
+  ptsShiftExpr,
+  resolveClipFrameWindow,
+  secToFrame,
+} from './exporter/frame-time.mjs';
+import { BT709_COLOR_TAG_ARGS, BT709_FRAME_PARAMS, RGB_TO_BT709_YUV420P } from './exporter/color.mjs';
 
 export { hasClipGeneralizedCompositing, projectUsesGeneralizedCompositing };
 
@@ -389,7 +398,9 @@ export async function renderCompositedVideoTrack({
   const composeW = useBlurredFill ? 1080 : width;
   const composeH = useBlurredFill ? 1350 : height;
   const scaleFlags = presetCfg?.scaleFlags || 'lanczos';
-  const totalFrames = Math.max(1, Math.round(durationSec * fps));
+  const totalFrames = Math.max(1, secToFrame(durationSec, fps));
+  // Matroska stores 1 ms timestamps; re-deriving whole-frame PTS keeps the base aligned with exact layer PTS.
+  const baseNorm = (label) => `[0:v]fps=${fps}[${label}]`;
 
   const workDir = path.join(tmpDir || path.dirname(outPath), '.comp-layers');
   await fsp.mkdir(workDir, { recursive: true });
@@ -425,7 +436,7 @@ export async function renderCompositedVideoTrack({
         '-f',
         'lavfi',
         '-i',
-        `color=c=${bgHex}:s=${composeW}x${composeH}:r=${fps}:d=${durationSec.toFixed(4)}`,
+        `color=c=${bgHex}:s=${composeW}x${composeH}:r=${fps}:d=${fmtSec(durationSec)}`,
         '-r',
         String(fps),
         '-frames:v',
@@ -451,18 +462,12 @@ export async function renderCompositedVideoTrack({
 
     for (let i = 0; i < orderedVisualClips.length; i++) {
       const clip = orderedVisualClips[i];
-      const clipWinStart = Math.max(windowStart, clip.startSec);
-      const clipWinEnd = Math.min(windowEnd, clip.startSec + clip.durationSec);
-      if (clipWinEnd <= clipWinStart + 1e-6) continue;
+      if (!clipOverlapsWindow(clip, secToFrame(windowStart, fps), secToFrame(windowEnd, fps), fps)) continue;
 
-      const visibleDur = Math.max(1 / fps, clipWinEnd - clipWinStart);
-      const relStart = Math.max(0, clipWinStart - windowStart);
-      const relEnd = Math.min(durationSec, relStart + visibleDur);
-      const clipFrames = Math.max(1, Math.round(visibleDur * fps));
-      const localOffsetSec = Math.max(0, clipWinStart - clip.startSec);
-      const enableStart = Math.max(0, relStart - 0.0005).toFixed(4);
-      const enableEnd = (relEnd - 0.0005).toFixed(4);
-      const enableRange = `gte(t,${enableStart})*lt(t,${enableEnd})`;
+      const span = resolveClipFrameWindow(clip, { windowStart, windowEnd, fps });
+      const { relEnd, relStartFrame, relEndFrame, localOffsetSec } = span;
+      const clipFrames = span.frames;
+      const enableRange = frameEnableRange(relStartFrame, relEndFrame, fps);
 
       const nextBase = path.join(workDir, `base_${++stepSeq}.mkv`);
       let producedNext = false;
@@ -472,8 +477,8 @@ export async function renderCompositedVideoTrack({
         const ovPath = capturedOverlayPaths.get(clip.id);
         const padTailSec = Math.max(0.2, durationSec - relEnd + 0.2);
         const filterComplex = [
-          `[1:v]format=rgba,tpad=stop_mode=add:color=0x00000000:stop_duration=${padTailSec.toFixed(3)},setpts=PTS+${relStart.toFixed(4)}/TB[ov]`,
-          `[0:v]format=rgba[bg_r]`,
+          `[1:v]format=rgba,fps=${fps},tpad=stop_mode=add:color=0x00000000:stop_duration=${fmtSec(padTailSec)},setpts=${ptsShiftExpr(relStartFrame, fps)}[ov]`,
+          `[0:v]fps=${fps},format=rgba[bg_r]`,
           `[bg_r][ov]overlay=0:0:shortest=1:format=rgb:enable='${enableRange}',format=rgb24[vout]`,
         ].join(';');
         const ovRes = await runCommandCapture(
@@ -604,8 +609,9 @@ export async function renderCompositedVideoTrack({
           const blendMode = eval0.transform.blendMode || 'normal';
 
           const playbackRate = clip.playbackRate || 1;
-          const trimStart = clip.inSec + (clipWinStart - clip.startSec) * playbackRate;
-          const srcDur = Math.max(1 / fps, visibleDur * playbackRate);
+          const trimStart = span.sourceInSec;
+          const srcDur = span.sourceDurSec;
+          const visibleDur = span.visibleDur;
 
           if (!hasAnimatedGeometry && !hasRotation) {
             // Fast & bit-exact path: FFmpeg crop/scale/place + raw gray mask pipe via alphamerge
@@ -666,10 +672,11 @@ export async function renderCompositedVideoTrack({
               maskedLabel = 'c_masked';
             }
 
-            filterParts.push(`[${maskedLabel}]setpts=PTS+${relStart.toFixed(4)}/TB[fg]`);
+            filterParts.push(`[${maskedLabel}]setpts=${ptsShiftExpr(relStartFrame, fps)}[fg]`);
             filterParts.push(
+              baseNorm('bgn'),
               ...buildOverlayOrBlendStep({
-                bgLabel: '0:v',
+                bgLabel: 'bgn',
                 fgLabel: 'fg',
                 outLabel: 'vout',
                 blendMode,
@@ -688,11 +695,11 @@ export async function renderCompositedVideoTrack({
               currentBase,
             ];
             if (isImage) {
-              ffArgs.push('-loop', '1', '-t', (visibleDur + 1 / fps).toFixed(4), '-i', sourceAbsPath);
+              ffArgs.push('-loop', '1', '-t', fmtSec(visibleDur + 1 / fps), '-i', sourceAbsPath);
             } else if (isCapturedScene) {
               ffArgs.push('-i', sourceAbsPath);
             } else {
-              ffArgs.push('-ss', trimStart.toFixed(4), '-t', (srcDur + 1 / fps).toFixed(4), '-i', sourceAbsPath);
+              ffArgs.push('-ss', fmtSec(trimStart), '-t', fmtSec(srcDur + playbackRate / fps), '-i', sourceAbsPath);
             }
 
             if (needsDynamicAlphaPipe) {
@@ -781,7 +788,7 @@ export async function renderCompositedVideoTrack({
             } else if (isCapturedScene) {
               decodeArgs.push('-i', sourceAbsPath);
             } else {
-              decodeArgs.push('-ss', trimStart.toFixed(4), '-t', (srcDur + 1 / fps).toFixed(4), '-i', sourceAbsPath);
+              decodeArgs.push('-ss', fmtSec(trimStart), '-t', fmtSec(srcDur + playbackRate / fps), '-i', sourceAbsPath);
             }
             const decVf = [
               !isCapturedScene && !isImage && Math.abs(playbackRate - 1) > 1e-4
@@ -810,9 +817,10 @@ export async function renderCompositedVideoTrack({
             }
 
             const filterParts = [
-              `[1:v]setpts=PTS+${relStart.toFixed(4)}/TB[fg]`,
+              `[1:v]setpts=${ptsShiftExpr(relStartFrame, fps)}[fg]`,
+              baseNorm('bgn'),
               ...buildOverlayOrBlendStep({
-                bgLabel: '0:v',
+                bgLabel: 'bgn',
                 fgLabel: 'fg',
                 outLabel: 'vout',
                 blendMode,
@@ -923,16 +931,16 @@ export async function renderCompositedVideoTrack({
     if (useBlurredFill) {
       finalArgs.push(
         '-filter_complex',
-        '[0:v]format=yuv420p,split=2[fg][bg];[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,boxblur=24:4,eq=brightness=-0.22:saturation=0.85[blur];[blur][fg]overlay=x=0:y=285,format=yuv420p[vout]',
+        `[0:v]${RGB_TO_BT709_YUV420P},split=2[fg][bg];[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,boxblur=24:4,eq=brightness=-0.22:saturation=0.85[blur];[blur][fg]overlay=x=0:y=285,format=yuv420p,${BT709_FRAME_PARAMS}[vout]`,
         '-map',
         '[vout]',
       );
     } else {
-      finalArgs.push('-vf', 'format=yuv420p');
+      finalArgs.push('-vf', RGB_TO_BT709_YUV420P);
     }
     finalArgs.push(
-      '-t',
-      durationSec.toFixed(4),
+      '-frames:v',
+      String(totalFrames),
       '-r',
       String(fps),
       '-c:v',
@@ -943,6 +951,7 @@ export async function renderCompositedVideoTrack({
       '10',
       '-pix_fmt',
       'yuv420p',
+      ...BT709_COLOR_TAG_ARGS,
       outPath,
     );
 
