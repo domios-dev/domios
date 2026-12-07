@@ -283,6 +283,12 @@ export async function applyClipAndAudioOp(draft, op, options, result) {
         opName: 'update_clip',
       });
 
+      if (op.mediaId !== undefined) {
+        if (!draft.mediaBin.some((m) => m.id === op.mediaId)) {
+          throw new HttpError(400, `Media '${op.mediaId}' not found in media bin`, 'media_not_found');
+        }
+        clip.mediaId = op.mediaId;
+      }
       if (op.name !== undefined) clip.name = op.name;
       clip.startSec = nextStart;
       clip.durationSec = nextDuration;

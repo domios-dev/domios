@@ -86,6 +86,7 @@ export const TrimClipOpSchema = z.object({
 export const UpdateClipOpSchema = z.object({
   op: z.literal('update_clip'),
   clipId: z.string().min(1),
+  mediaId: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   startSec: z.number().nonnegative().optional(),
   durationSec: z.number().positive().optional(),
