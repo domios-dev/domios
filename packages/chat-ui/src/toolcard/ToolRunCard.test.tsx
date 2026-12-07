@@ -144,7 +144,7 @@ describe("ToolRunCard UI behaviour", () => {
     const view = await renderTimeline(initial);
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run?.dataset.toolStatus).toBe("pending");
-    expect(run?.querySelector('[data-testid="chat-tool-run-running"]')?.textContent).toBe("running");
+    expect(run?.querySelector('[data-testid="chat-tool-run-running"]')).toBeNull();
 
     await click(run?.querySelector('[data-testid="chat-tool-run-toggle"]'));
     expect(run?.dataset.expanded).toBe("true");
@@ -157,7 +157,7 @@ describe("ToolRunCard UI behaviour", () => {
     const updated = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(updated?.dataset.expanded).toBe("true");
     expect(updated?.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer × 3");
-    expect(updated?.querySelector('[data-testid="chat-tool-run-running"]')?.textContent).toBe("running");
+    expect(updated?.dataset.toolStatus).toBe("pending");
   });
 
   it("keeps an errored call inside its collapsed group and counts it in the header", async () => {

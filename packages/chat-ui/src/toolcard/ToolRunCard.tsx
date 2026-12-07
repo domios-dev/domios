@@ -147,11 +147,8 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
                 <span className="min-w-0 truncate">{displayName}</span>
                 <span className="shrink-0 whitespace-pre" style={{ color: "var(--ct-muted-fg)" }}>{` × ${count}`}</span>
               </span>
-              {toolRun.runningCount > 0 && (
-                <span data-testid="chat-tool-run-running" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>
-                  {toolRun.runningCount > 1 ? `${toolRun.runningCount} running` : "running"}
-                </span>
-              )}
+              {/* No "N running" word: the count is in "× N", and the spinner, the flow line and the current call
+                  below already say it is running. */}
               {!expanded && liveMember && (
                 <span data-testid="chat-tool-run-now" aria-hidden="true" className="ct-live-line">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
               )}
