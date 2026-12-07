@@ -552,19 +552,21 @@ button.ct-card__head {
 }
 
 .ct-command-live-output[data-open="true"] {
-  height: 72px;
+  height: 72px; /* four 16px lines and the row's bottom air */
   opacity: 1;
   transition: none;
 }
 
+/* Same quiet strip as the other live previews: no fill, a hairline on the left, aligned with the row's text. */
 .ct-command-live-output > pre {
   height: 100%;
-  margin: 0 12px;
-  padding: 4px 8px;
-  overflow: auto;
-  background: color-mix(in srgb, var(--ct-bg) 60%, var(--ct-surface));
+  margin: 0 12px 0 36px;
+  padding: 0 0 0 10px;
+  overflow: hidden;
+  border-left: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
+  background: transparent;
   color: var(--ct-muted-fg);
-  font: 12px/16px var(--ct-font-mono), monospace;
+  font: 11.5px/16px var(--ct-font-mono), monospace;
 }
 
 @media (prefers-reduced-motion: reduce) {
