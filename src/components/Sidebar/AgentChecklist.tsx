@@ -1,6 +1,7 @@
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus, ListChecks } from "lucide-react";
+import { ActivityDots } from "../shared/ActivityDots";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { BusyState } from "../shared/BusyState";
 import { ChecklistItemDetail } from "./ChecklistItemDetail";
@@ -86,13 +87,9 @@ export function AgentChecklistDisclosure({ tabId, title, children, plans = [] }:
   return <>{children(toggle, detail)}</>;
 }
 
-/** The checklist's own mark: three list rows, each a bullet and a line. While the agent works it stands in for
- *  the activity dots, and its rows light one after another, top to bottom, in the dots' rhythm: the same three
- *  dots, now visibly walking a list. At rest it is still. */
-export function ChecklistGlyph({ rhythm }: { rhythm?: "work" | "thinking" | "streaming" | "compacting" }) {
-  return <span aria-hidden="true" className="ct-checklist-glyph" data-rhythm={rhythm}><i /><i /><i /></span>;
-}
-
+/** One slot after the name. While the agent works it shows the ordinary activity dots; hovering or focusing the
+ *  row turns them into the checklist icon in the same place, so it is plain the mark can be clicked. At rest the
+ *  icon appears on hover alone. */
 export function ChecklistToggleButton({ toggle, title, working }: { toggle: ChecklistToggle; title: string; working?: { label: string; rhythm: "work" | "thinking" | "streaming" | "compacting" } }) {
   const label = working ? `Checklist for ${title}, ${working.label}` : `Checklist for ${title}`;
   return (
@@ -111,7 +108,8 @@ export function ChecklistToggleButton({ toggle, title, working }: { toggle: Chec
         toggle.onToggle();
       }}
     >
-      <ChecklistGlyph rhythm={working?.rhythm} />
+      {working && <ActivityDots size="small" tone="muted" rhythm={working.rhythm} className="sidebar-checklist-toggle__dots" />}
+      <ListChecks size={11} aria-hidden="true" className="sidebar-checklist-toggle__icon" />
     </button>
   );
 }
