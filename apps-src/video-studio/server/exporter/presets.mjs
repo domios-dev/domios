@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { ExportPresetSchema, FrameRateSchema, StudioThemeSchema } from '../projects.mjs';
+import { BT709_COLOR_TAG_ARGS } from './color.mjs';
 
 export const CreateExportRequestSchema = z.object({
   preset: ExportPresetSchema.optional(),
@@ -217,6 +218,80 @@ export const EXPORT_PRESET_CONFIGS = {
 
 export const PRESET_CONFIGS = EXPORT_PRESET_CONFIGS;
 
+const MASTER_ASPECT_DIMENSIONS = Object.freeze({
+  '16:9': [1920, 1080],
+  '9:16': [1080, 1920],
+  '4:5': [1080, 1350],
+  '1:1': [1080, 1080],
+});
+
+const PREVIEW_ASPECT_DIMENSIONS = Object.freeze({
+  '16:9': [960, 540],
+  '9:16': [540, 960],
+  '4:5': [540, 676],
+  '1:1': [540, 540],
+});
+
+function normalizeAspect(aspect) {
+  return MASTER_ASPECT_DIMENSIONS[aspect] ? aspect : '16:9';
+}
+
+/**
+ * Master presets follow the project canvas aspect (a 9:16 project masters at 1080x1920 and names
+ * its file `9x16-master`); 4K masters keep their 2x scale. Other presets are fixed-frame.
+ */
+export function resolveEffectivePreset(presetCfg, projectAspect) {
+  if (!presetCfg || presetCfg.mode !== 'master') return presetCfg;
+  const aspect = normalizeAspect(projectAspect);
+  const scale = Math.max(1, Math.round(Math.max(presetCfg.width, presetCfg.height) / 1920));
+  const [w, h] = MASTER_ASPECT_DIMENSIONS[aspect];
+  const aspectTag = aspect.replace(':', 'x');
+  return {
+    ...presetCfg,
+    aspect,
+    width: w * scale,
+    height: h * scale,
+    fileSuffix: presetCfg.fileSuffix.replace(/^\d+x\d+/, aspectTag),
+  };
+}
+
+export function resolveExportDimensions(presetCfg, projectAspect, req = {}) {
+  let width = presetCfg.width;
+  let height = presetCfg.height;
+  if (presetCfg.mode === 'preview') {
+    [width, height] = PREVIEW_ASPECT_DIMENSIONS[normalizeAspect(projectAspect)];
+  }
+  if (req.width && req.height) {
+    width = Math.max(64, Math.round(req.width / 2) * 2);
+    height = Math.max(64, Math.round(req.height / 2) * 2);
+  }
+  return { width, height };
+}
+
+// H.264 level 4.2 caps the frame at 8704 macroblocks; larger masters (4K) need 5.1.
+export function resolveH264Level(width, height) {
+  return Math.ceil(width / 16) * Math.ceil(height / 16) > 8704 ? '5.1' : '4.2';
+}
+
+// Shared by the full master encode and cached master segments so stitched output is uniform.
+export function buildMasterVideoCodecArgs({ width, height }) {
+  return [
+    '-c:v',
+    'libx264',
+    '-preset',
+    'medium',
+    '-crf',
+    '16',
+    '-pix_fmt',
+    'yuv420p',
+    '-profile:v',
+    'high',
+    '-level',
+    resolveH264Level(width, height),
+    ...BT709_COLOR_TAG_ARGS,
+  ];
+}
+
 const FALLBACK_DESTINATION_METADATA = Object.freeze({
   hero_16x9_master: { id: 'youtube_16x9_1080p', name: 'YouTube 16:9 1080p', aspect: '16:9' },
   youtube_16x9_4k: { id: 'youtube_16x9_4k', name: 'YouTube 16:9 4K', aspect: '16:9' },
@@ -254,7 +329,10 @@ export function resolveDestinationMetadata(preset, configDestinations = [], fall
     return {
       destinationId: fb.id,
       destinationName: fb.name,
-      aspect: preset === 'preview_540p' || preset === 'rough_cut' ? fallbackAspect : fb.aspect,
+      aspect:
+        preset === 'preview_540p' || preset === 'rough_cut' || PRESET_CONFIGS[preset]?.mode === 'master'
+          ? normalizeAspect(fallbackAspect)
+          : fb.aspect,
     };
   }
   return {

@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { CliError, assertKnownFlags, parseNumberFlag, readContext, writeContext, apiFetch, buildActor, uploadLocalMediaFile, applyOpsWithConflictRules, readTextInputSyncOrFile } from './cli-support.mjs';
 
+const MEDIA_IMPORT_CONCURRENCY = 4;
+
 export async function runProjectCommand({ stdinText, env, flags, jsonMode, contextPath, baseUrl, cmd, sub, rest, slug, audioLinkProjects, printResult, printMutation, stdout, stderr }) {
     if (cmd === 'shot' && sub === 'set') {
       const clipId = typeof flags.clip === 'string' ? flags.clip : rest[0];
@@ -295,12 +297,40 @@ export async function runProjectCommand({ stdinText, env, flags, jsonMode, conte
           throw new CliError('Usage: vs media import <filePath> [--kind video|image|audio|reference] [--name <n>].');
         }
         const kind = typeof flags.kind === 'string' ? flags.kind : undefined;
+        const actor = buildActor(flags, env);
+        if (rest.length > 1) {
+          if (typeof flags.name === 'string') {
+            throw new CliError('Flag --name applies to a single file; omit it when importing several files.');
+          }
+          const results = new Array(rest.length);
+          let next = 0;
+          const lane = async () => {
+            while (next < rest.length) {
+              const index = next;
+              next += 1;
+              try {
+                const res = await uploadLocalMediaFile({ baseUrl, slug, filePath: rest[index], kind, actor });
+                results[index] = { path: rest[index], ok: true, duplicate: Boolean(res.duplicate), asset: res.asset };
+              } catch (err) {
+                results[index] = { path: rest[index], ok: false, error: err?.message || String(err) };
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(MEDIA_IMPORT_CONCURRENCY, rest.length) }, lane));
+          const failed = results.filter((r) => !r.ok);
+          printResult(
+            { ok: failed.length === 0, imported: results.filter((r) => r.ok).length, failed: failed.length, results },
+            results
+              .map((r) => (r.ok ? `${r.duplicate ? 'Already in Library' : 'Imported'} '${r.asset.name}' -> mediaId=${r.asset.id}` : `FAILED ${r.path}: ${r.error}`))
+              .join('\n'),
+          );
+          return failed.length === 0 ? 0 : 1;
+        }
         let name = typeof flags.name === 'string' ? flags.name : undefined;
         if (name && !path.extname(name)) {
           const srcExt = path.extname(filePath);
           if (srcExt) name = `${name}${srcExt}`;
         }
-        const actor = buildActor(flags, env);
         const res = await uploadLocalMediaFile({ baseUrl, slug, filePath, kind, name, actor });
         const asset = res.asset;
         printResult(

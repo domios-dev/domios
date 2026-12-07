@@ -6,6 +6,7 @@ import { registerSceneAsset } from '../events.mjs';
 import { createRangeResponse, generateThumbnail, generateWaveformPeaks, guessMimeType, importInboxMedia, importWorkspaceMedia, isImageFilename, probeMediaFile, resolveMediaAssetFile, resolveSceneAssetFile, saveUploadedMedia } from '../media.mjs';
 import { captureEditorSnapshotPng, renderContactSheetPng } from '../capture.mjs';
 import { resolveAppLinkedMediaFile } from '../audio-link.mjs';
+import { importWorkspaceMediaBatch } from '../media-batch.mjs';
 import { readJsonBody, isVideoLibraryFile } from './helpers.mjs';
 
 export function registerMediaRoutes({ app, workspaceDir, getLoopbackOrigin, projectStore, configStore, sseHub, maxImportBytes, exportManager, extractActorFromHeaders }) {
@@ -426,6 +427,26 @@ export function registerMediaRoutes({ app, workspaceDir, getLoopbackOrigin, proj
       maxImportBytes,
     });
     return c.json(result, result.duplicate ? 200 : 201);
+  });
+
+  app.post('/api/projects/:slug/media/import-batch', async (c) => {
+    const slug = assertValidSlug(c.req.param('slug'));
+    await projectStore.getProject(slug);
+    const body = await readJsonBody(c);
+    const actor = ActorSchema.safeParse(body?.actor).success
+      ? body.actor
+      : extractActorFromHeaders(c, 'agent');
+    const result = await importWorkspaceMediaBatch({
+      projectStore,
+      sseHub,
+      slug,
+      paths: body?.paths,
+      kindHint: body?.kind,
+      actor,
+      maxImportBytes,
+      concurrency: body?.concurrency,
+    });
+    return c.json(result, result.imported.length > 0 ? 201 : 200);
   });
 
   app.post('/api/projects/:slug/media/import-inbox', async (c) => {
