@@ -38,10 +38,13 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
     .to_string()
 }
 
-pub(crate) fn is_removed_chatbackend_error(reason: Option<&str>, plugin_id: &str) -> bool {
+pub(crate) fn is_recoverable_chatbackend_error(reason: Option<&str>, plugin_id: &str) -> bool {
     let Some(reason) = reason else {
         return false;
     };
+    if reason.contains("AdmissionBusy") {
+        return true;
+    }
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(reason) else {
         return false;
     };

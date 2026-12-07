@@ -863,6 +863,10 @@ impl ServiceContext {
                         delay_ms = tick.delay_ms;
                         last_signature = tick.signature;
                     }
+                    Ok(Err(e)) if e.contains("AdmissionBusy") => {
+                        log::debug!("[chatbackend] poll Tab {} transient busy: {}", tab_id, e);
+                        continue;
+                    }
                     Ok(Err(e)) => {
                         if let Ok(bound) = svc.chatbackend_bound_session(&plugin_id, &session_id) {
                             svc.chatbackend_liveness_failure(&plugin_id, &session_id, &bound, &e);

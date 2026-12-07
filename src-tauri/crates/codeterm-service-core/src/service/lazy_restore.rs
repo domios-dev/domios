@@ -174,7 +174,7 @@ pub(crate) fn clear_recovered_removed_chatbackend_for_tab(svc: &ServiceContext, 
         }
         match &tab.backing {
             TabBacking::ChatBackend { plugin_id, .. }
-                if super::tab_transport_chat::is_removed_chatbackend_error(
+                if super::tab_transport_chat::is_recoverable_chatbackend_error(
                     tab.boot_failure_reason.as_deref(),
                     plugin_id,
                 ) =>
@@ -191,7 +191,7 @@ pub(crate) fn clear_recovered_removed_chatbackend_for_tab(svc: &ServiceContext, 
     if let Some(tab) = mux.get_tab_mut(tab_id) {
         if tab.boot_stage == Some(BootStage::SpawnFailed)
             && matches!(&tab.backing, TabBacking::ChatBackend { plugin_id: current, .. } if current == &plugin_id)
-            && super::tab_transport_chat::is_removed_chatbackend_error(
+            && super::tab_transport_chat::is_recoverable_chatbackend_error(
                 tab.boot_failure_reason.as_deref(),
                 &plugin_id,
             )
@@ -214,7 +214,7 @@ fn clear_recovered_removed_chatbackend_failures(svc: &ServiceContext) {
                 }
                 match &tab.backing {
                     TabBacking::ChatBackend { plugin_id, .. }
-                        if super::tab_transport_chat::is_removed_chatbackend_error(
+                        if super::tab_transport_chat::is_recoverable_chatbackend_error(
                             tab.boot_failure_reason.as_deref(),
                             plugin_id,
                         ) =>
