@@ -238,6 +238,7 @@ export function reconcileDeliveryStatusesModel(
 
 export function deliveryProjectionSends(
   sends: readonly DeliverySend[], resetCutoffMs: number | null = null, queuedIds: ReadonlySet<string> = new Set(),
+  deliveredAt: ReadonlyMap<string, number> = new Map(),
 ): readonly (DeliverySend & { echoEligible: boolean })[] {
   return sends.filter((send) => send.dismissed || resetCutoffMs == null || deliveryState(send) !== "delivered" || send.sentAtMs >= resetCutoffMs)
     .map((send) => {
@@ -251,7 +252,8 @@ export function deliveryProjectionSends(
         delivered: state === "delivered",
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
-        flowAtMs: send.sentAtMs,
+        // A send that waited at the tail flows from where it was delivered, not from when it was sent.
+        flowAtMs: Math.max(send.sentAtMs, deliveredAt.get(send.id) ?? 0),
         held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.echo)
           || queuedIds.has(send.id)
           || state === "queued"

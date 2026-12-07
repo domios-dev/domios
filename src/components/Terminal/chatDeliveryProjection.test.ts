@@ -79,7 +79,12 @@ test("a routed send held for a tool boundary stays under the agent's newer outpu
     assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([held], null, queued)).rows.map(row => row.id), ["output", "local"]);
   }
   const delivered: DeliverySend = { ...held, status: { ...held.status!, state: "delivered", sequence: 2 } };
-  assert(!queuedDeliveryIds([delivered], true, state).has(send.id));
+  assert(!queuedDeliveryIds([delivered], true, state, send.sentAtMs + 8000).has(send.id));
+  // Delivered after the output it waited under: it stays below that output instead of jumping back to send time.
+  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([delivered], null, new Set(), state.deliveredAt)).rows.map(row => row.id),
+    ["output", "local"]);
+  assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([delivered], null, new Set())).rows.map(row => row.id),
+    ["local", "output"], "without the delivery time it would sit at its send time");
 });
 
 test("exact mid-turn image evidence releases tail placement while the agent keeps working", () => {

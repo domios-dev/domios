@@ -11,13 +11,16 @@ export interface DeliveryProjectionMemory {
   turnRunning: boolean;
   /** Sends whose wait behind a turn ended; they keep their send-time slot. */
   released: Set<string>;
+  /** Sends delivered after waiting at the tail: when they were delivered, so they stay where the agent took them
+   *  instead of jumping back to their send time above the work that ran while they waited. */
+  deliveredAt: Map<string, number>;
   pending: Map<string, EnrichedChatEntry>;
   /** Re-keyed entries reused across renders while their source entry and attachment names stay identical. */
   stabilized: Map<string, { source: EnrichedChatEntry; namesKey: string; entry: EnrichedChatEntry }>;
 }
 
 export function createDeliveryProjectionMemory(key: string): DeliveryProjectionMemory {
-  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), pending: new Map(), stabilized: new Map() };
+  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), deliveredAt: new Map(), pending: new Map(), stabilized: new Map() };
 }
 
 // The turn it queued behind ends first; queued input is submitted then, so only a
@@ -35,13 +38,14 @@ function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: numbe
 /** Sends drawn after the running turn's output. Only input still in flight joins, so a
  *  reload never pins settled sends to the tail; one that fails, or stays unconfirmed after
  *  the turn that should have taken it, moves once to its send time and stays there. */
-export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory): ReadonlySet<string> {
+export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory, nowMs = Date.now()): ReadonlySet<string> {
   const current = new Set(sends.map(send => send.id));
   const turnEnded = memory.turnRunning && !turnRunning;
   memory.turnRunning = turnRunning;
   for (const id of memory.queued) if (!current.has(id)) memory.queued.delete(id);
   for (const id of memory.turnEnds.keys()) if (!memory.queued.has(id)) memory.turnEnds.delete(id);
   for (const id of memory.released) if (!current.has(id)) memory.released.delete(id);
+  for (const id of memory.deliveredAt.keys()) if (!current.has(id)) memory.deliveredAt.delete(id);
   for (const send of sends) {
     if (memory.released.has(send.id)) continue;
     const state = deliveryState(send);
@@ -55,6 +59,7 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
       memory.queued.delete(send.id);
       memory.turnEnds.delete(send.id);
       memory.released.add(send.id);
+      if (state === "delivered") memory.deliveredAt.set(send.id, nowMs);
     } else memory.turnEnds.set(send.id, turnEnds);
   }
   memory.seen = current;
