@@ -83,6 +83,10 @@ function renderVoicesForLane(
   const noteLanes = new Set(notes.map(note => note.laneId));
   const pitchCurves = new Map((schedule.automation ?? []).filter(curve => curve.param === 'pitch' && noteLanes.has(curve.target)).map(curve => [curve.target, curve.points]));
   const hasNotePitch = notes.some(note => note.pitchExpression !== undefined);
+  const hasGlide = notes.some((note) => {
+    const g = instrumentById.get(note.instrumentId)?.params?.['pitch.glide'];
+    return typeof g === 'number' && Number.isFinite(g) && g > 0;
+  });
   const maxFrames = rangeFrames + maxTailFrames;
 
   interface ActiveVoice {
@@ -105,6 +109,7 @@ function renderVoicesForLane(
   }
 
   const active: ActiveVoice[] = [];
+  const lastPitchByLane = new Map<string, number>();
   let noteCursor = 0;
   let blockStart = 0;
   let actualEndFrames = rangeFrames;
@@ -125,7 +130,7 @@ function renderVoicesForLane(
 
     // Gather exact frame boundaries inside [blockStart, blockEnd)
     const splitPoints = new Set<number>([blockStart, blockEnd]);
-    if (pitchCurves.size || hasNotePitch) {
+    if (pitchCurves.size || hasNotePitch || hasGlide) {
       for (let frame = Math.ceil((blockStart + 1) / 32) * 32; frame < blockEnd; frame += 32) splitPoints.add(frame);
     }
     for (let i = noteCursor; i < notes.length && notes[i].startFrame < blockEnd; i++) {
@@ -177,13 +182,28 @@ function renderVoicesForLane(
           sampleRate,
           pcmLookup,
         );
+        const basePitchAt = createPitchSampler(schedule, n, pitchCurves.get(n.laneId));
+        const rawGlide = inst.params?.['pitch.glide'];
+        const glideSec = typeof rawGlide === 'number' && Number.isFinite(rawGlide) && rawGlide > 0 ? rawGlide : 0;
+        const prevPitch = lastPitchByLane.get(n.laneId);
+        lastPitchByLane.set(n.laneId, n.pitch);
+        const glideDelta = glideSec > 0 && prevPitch !== undefined ? prevPitch - n.pitch : 0;
+        const pitchAt = glideDelta !== 0
+          ? (frame: number): number => {
+              const tSec = Math.max(0, (frame - n.startFrame) / sampleRate);
+              const u = tSec >= glideSec ? 1 : tSec / glideSec;
+              const smooth = u * u * (3 - 2 * u);
+              const glideOffset = glideDelta * (1 - smooth);
+              return (basePitchAt ? basePitchAt(frame) : 0) + glideOffset;
+            }
+          : basePitchAt;
         const entry: ActiveVoice = {
           laneId: n.laneId,
           voice,
           endFrame: n.endFrame,
           released: false,
           clipGainLin: Math.pow(10, n.clipGainDb / 20),
-          pitchAt: createPitchSampler(schedule, n, pitchCurves.get(n.laneId)),
+          pitchAt,
         };
         if (entry.endFrame <= subStart) {
           entry.voice.noteOff();
@@ -263,6 +283,10 @@ async function renderVoicesForLaneAsync(
   const noteLanes = new Set(notes.map(note => note.laneId));
   const pitchCurves = new Map((schedule.automation ?? []).filter(curve => curve.param === 'pitch' && noteLanes.has(curve.target)).map(curve => [curve.target, curve.points]));
   const hasNotePitch = notes.some(note => note.pitchExpression !== undefined);
+  const hasGlide = notes.some((note) => {
+    const g = instrumentById.get(note.instrumentId)?.params?.['pitch.glide'];
+    return typeof g === 'number' && Number.isFinite(g) && g > 0;
+  });
   const maxFrames = rangeFrames + maxTailFrames;
 
   interface ActiveVoice {
@@ -284,6 +308,7 @@ async function renderVoicesForLaneAsync(
   }
 
   const active: ActiveVoice[] = [];
+  const lastPitchByLane = new Map<string, number>();
   let noteCursor = 0;
   let blockStart = 0;
   let actualEndFrames = rangeFrames;
@@ -305,7 +330,7 @@ async function renderVoicesForLaneAsync(
     );
 
     const splitPoints = new Set<number>([blockStart, blockEnd]);
-    if (pitchCurves.size || hasNotePitch) {
+    if (pitchCurves.size || hasNotePitch || hasGlide) {
       for (let frame = Math.ceil((blockStart + 1) / 32) * 32; frame < blockEnd; frame += 32) splitPoints.add(frame);
     }
     for (let i = noteCursor; i < notes.length && notes[i].startFrame < blockEnd; i++) {
@@ -355,13 +380,28 @@ async function renderVoicesForLaneAsync(
           sampleRate,
           pcmLookup,
         );
+        const basePitchAt = createPitchSampler(schedule, n, pitchCurves.get(n.laneId));
+        const rawGlide = inst.params?.['pitch.glide'];
+        const glideSec = typeof rawGlide === 'number' && Number.isFinite(rawGlide) && rawGlide > 0 ? rawGlide : 0;
+        const prevPitch = lastPitchByLane.get(n.laneId);
+        lastPitchByLane.set(n.laneId, n.pitch);
+        const glideDelta = glideSec > 0 && prevPitch !== undefined ? prevPitch - n.pitch : 0;
+        const pitchAt = glideDelta !== 0
+          ? (frame: number): number => {
+              const tSec = Math.max(0, (frame - n.startFrame) / sampleRate);
+              const u = tSec >= glideSec ? 1 : tSec / glideSec;
+              const smooth = u * u * (3 - 2 * u);
+              const glideOffset = glideDelta * (1 - smooth);
+              return (basePitchAt ? basePitchAt(frame) : 0) + glideOffset;
+            }
+          : basePitchAt;
         const entry: ActiveVoice = {
           laneId: n.laneId,
           voice,
           endFrame: n.endFrame,
           released: false,
           clipGainLin: Math.pow(10, n.clipGainDb / 20),
-          pitchAt: createPitchSampler(schedule, n, pitchCurves.get(n.laneId)),
+          pitchAt,
         };
         if (entry.endFrame <= subStart) {
           entry.voice.noteOff();

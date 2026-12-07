@@ -50,12 +50,15 @@ aus essence apply reese-bass --new-lane "Bass"
 aus essence vary reese-bass --seed 7
 ```
 
-Default kit & built-in presets:
+Default kit, essences, built-in presets & custom math WAM plugins:
 
 ```bash
 aus library defaults --kit --oneshots      # "Basic kit": C1 kick, C#1 rim, D1 snare, D#1 clap, F#1 closed hat, G1 tom, A#1 open hat
-aus preset ls                              # 18 built-in synth presets
-aus instrument new --preset analog-unison-saw --name "Lead"
+aus essence apply cinematic-lead --new-lane "Lead"   # weighty 3-voice ladder lead (NEVER use analog-unison-saw or square-lead for a serious lead)
+aus essence apply weighty-bass --new-lane "Bass"     # mono sub-anchored ladder bass
+aus essence apply bowed-solo-lead --new-lane "Solo"  # essence-lab mode 16 ADAA bowed string
+aus preset ls                              # built-in synth presets (analog-unison-saw is a PAD, not a lead)
+# Custom DSP / math plugins: bundled `dune-calc` (5-layer functions y(t)), `essence-lab` (17 physical/DSP modes), or `aus plugin new`
 ```
 
 ## 3. Atomic Fast Editing (`aus batch`)
