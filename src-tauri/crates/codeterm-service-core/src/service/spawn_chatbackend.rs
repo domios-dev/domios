@@ -755,6 +755,7 @@ impl ServiceContext {
         session_id: String,
         history_meta: serde_json::Value,
     ) {
+        let binding = self.chatbackend_poll_loop_binding(&plugin_id, &session_id);
         let svc = self.clone();
         spawn_bg(async move {
             let (source_session_id, session_binding_nonce) = svc
@@ -806,9 +807,7 @@ impl ServiceContext {
             let mut last_watcher_verdict_ids: HashMap<String, String> = HashMap::new();
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                if svc.tab_chat_backing(&tab_id).as_ref()
-                    != Some(&(plugin_id.clone(), session_id.clone()))
-                {
+                if !svc.chatbackend_poll_loop_current(&tab_id, &plugin_id, &session_id, &binding) {
                     break;
                 }
                 let (svc2, plugin2, sid2, cur) = (
@@ -865,6 +864,7 @@ impl ServiceContext {
                     }
                     Ok(Err(e)) if e.contains("AdmissionBusy") => {
                         log::debug!("[chatbackend] poll Tab {} transient busy: {}", tab_id, e);
+                        delay_ms = admission_busy_delay_ms(delay_ms);
                         continue;
                     }
                     Ok(Err(e)) => {

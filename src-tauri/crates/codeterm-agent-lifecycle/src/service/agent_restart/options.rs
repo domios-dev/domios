@@ -47,14 +47,25 @@ impl RestartOptionsExt for ServiceContext {
                 .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
             (resolved, tab.agent_type.clone(), tab.backing.clone())
         };
-        if matches!(
-            &backing,
-            crate::multiplexer::types::TabBacking::ChatBackend { .. }
-        ) && !current_provider.as_deref().is_some_and(|provider| {
-            crate::service::agent_runtime::engine::requested(self, provider)
-        }) {
+        let in_process_chatbackend = |backing: &crate::multiplexer::types::TabBacking,
+                                      provider: Option<&str>| {
+            matches!(
+                backing,
+                crate::multiplexer::types::TabBacking::ChatBackend { .. }
+            ) && !provider.is_some_and(|provider| {
+                crate::service::agent_runtime::engine::requested(self, provider)
+            })
+        };
+        if in_process_chatbackend(&backing, current_provider.as_deref())
+            && (fresh
+                || handoff_history
+                || account_restart.is_some()
+                || target_provider
+                    .as_deref()
+                    .is_some_and(|target| Some(target) != current_provider.as_deref()))
+        {
             return Err(AgentRestartError::BadRequest(
-                "This chat backend does not declare same-session restart support".into(),
+                "A chat backend restart reopens its own session; it cannot start fresh or change provider, account or history".into(),
             )
             .into());
         }
@@ -67,16 +78,8 @@ impl RestartOptionsExt for ServiceContext {
                 .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
             (tab.agent_type.clone(), tab.backing.clone())
         };
-        if matches!(
-            &backing,
-            crate::multiplexer::types::TabBacking::ChatBackend { .. }
-        ) && !current_provider.as_deref().is_some_and(|provider| {
-            crate::service::agent_runtime::engine::requested(self, provider)
-        }) {
-            return Err(AgentRestartError::BadRequest(
-                "This chat backend does not declare same-session restart support".into(),
-            )
-            .into());
+        if in_process_chatbackend(&backing, current_provider.as_deref()) {
+            return self.restart_chatbackend_session(&resolved, force);
         }
         if let Some(account) = account_restart.as_ref() {
             if fresh || handoff_history || target_provider.is_some() {

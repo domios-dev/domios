@@ -223,15 +223,16 @@ fn run_with_host_env_for_job(
     // would block the child on write() while we wait, deadlocking until timeout.
     let (out_tx, out_rx) = std::sync::mpsc::channel();
     let (err_tx, err_rx) = std::sync::mpsc::channel();
+    let (out_live, err_live) = (output::live_for(job_id), output::live_for(job_id));
     if let Some(mut s) = child.stdout.take() {
         child.add_reader(std::thread::spawn(move || {
-            let buf = output::capture(&mut s);
+            let buf = output::capture_live(&mut s, out_live.as_deref().map(|live| &live.stdout));
             let _ = out_tx.send(buf);
         }));
     }
     if let Some(mut s) = child.stderr.take() {
         child.add_reader(std::thread::spawn(move || {
-            let buf = output::capture(&mut s);
+            let buf = output::capture_live(&mut s, err_live.as_deref().map(|live| &live.stderr));
             let _ = err_tx.send(buf);
         }));
     }
@@ -494,6 +495,7 @@ struct ExecJob {
     truncated: bool,
     result: Option<serde_json::Value>,
     process: Arc<control::Process>,
+    live: Option<Arc<output::Live>>,
     waiters: Vec<crate::converter::ConversionCancellation>,
     /// A retained job survives its waiters' timeouts and is removed by the poll
     /// that leaves no awaiting consumer, so a slow result is computed once.
@@ -560,6 +562,7 @@ pub(super) fn start_with_host_env(
         let mut jobs = EXEC_JOBS.lock();
         jobs.get_mut(&job_id).map(|job| {
             job.vm_instance = sandbox.vm_instance().map(str::to_owned);
+            job.live = Some(Arc::default());
             job.process.clone()
         })
     }) else {
@@ -634,9 +637,10 @@ pub(super) fn poll(plugin_id: &str, job_id: &str) -> String {
         .unwrap_or_else(|_| "null".into());
     };
     if !job.done {
+        let result = job.live.as_deref().map(output::Live::snapshot);
         return serde_json::to_string(&ExecPollResult {
             done: Some(false),
-            result: ExecResult::default(),
+            result: result.unwrap_or_default(),
         })
         .unwrap_or_else(|_| "null".into());
     }

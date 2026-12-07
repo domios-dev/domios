@@ -1,5 +1,6 @@
 //! Every lifecycle `ServiceContext` extension trait; callers import this glob or a single trait.
 
+pub use crate::service::agent_restart::chatbackend::ChatBackendRestartExt;
 pub use crate::service::agent_restart::exit_recovery::general_fresh::GeneralFreshRecoveryExt;
 pub use crate::service::agent_restart::exit_recovery::ExitRecoveryExt;
 pub use crate::service::agent_restart::failed_launch::FailedLaunchExt;

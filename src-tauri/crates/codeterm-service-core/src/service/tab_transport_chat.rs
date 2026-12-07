@@ -18,6 +18,8 @@ mod inbound;
 mod liveness;
 mod model_switch;
 mod recovery;
+mod reload;
+pub use reload::{ChatBackendRebind, ChatBackendReopenError, PollLoopBinding, RebindMode};
 pub mod specialization;
 mod usage;
 pub(crate) use recovery::RuntimeExitHandling;
@@ -147,6 +149,7 @@ pub struct TabReopenGuards {
     sessions: Mutex<HashMap<(String, String), Arc<liveness::BoundSession>>>,
     recoveries: Mutex<HashMap<String, recovery::Recovery>>,
     turn_starts: Mutex<HashMap<String, runtime_liveness::EpochStarts>>,
+    rebinds: Mutex<HashMap<String, reload::Rebind>>,
 }
 
 struct ReopenLease<'a> {
@@ -676,6 +679,7 @@ impl ServiceContext {
             return Err("tab_busy_refused: chat backend binding changed".into());
         }
         let provider = &bound.provider;
+        let _slot = bound.enter_send()?;
         match bound.preflight(session_id) {
             Ok(true) => {}
             Ok(false) => {
@@ -731,6 +735,7 @@ impl ServiceContext {
             return super::agent_runtime::transport::send(self, tab_id, input, None)
                 .map_err(|error| error.ledger_message());
         }
+        self.rebind_pending_before_send(tab_id);
         self.chatbackend_reopen_if_restored(tab_id)?;
         let (plugin_id, session_id) = self
             .tab_chat_backing(tab_id)
@@ -812,6 +817,7 @@ impl ServiceContext {
                 self.observe_chatbackend_activity(plugin_id, session_id, &bound, &delta);
                 if delta.done == Some(true) {
                     self.record_chatbackend_completed_usage(plugin_id, session_id, &bound, &delta);
+                    self.resume_pending_rebind(&bound.tab_id);
                 }
                 Ok(delta)
             }

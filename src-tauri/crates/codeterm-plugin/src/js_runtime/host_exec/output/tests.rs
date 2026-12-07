@@ -62,3 +62,22 @@ fn output_bound_counts_bytes_and_accepts_reported_dialog_size() {
     );
     assert_eq!(output.output_too_large.unwrap().stream, "stderr");
 }
+
+#[test]
+fn live_snapshot_mirrors_the_bounded_prefix_and_holds_back_a_split_character() {
+    let live = Live::default();
+    let payload = "ab-λ".as_bytes();
+    capture_live(&mut &payload[..payload.len() - 1], Some(&live.stdout));
+    let partial = live.snapshot();
+    assert_eq!(partial.stdout.as_deref(), Some("ab-"));
+    assert!(partial.stderr.is_none() && partial.code.is_none());
+
+    capture_live(&mut &payload[payload.len() - 1..], Some(&live.stdout));
+    assert_eq!(live.snapshot().stdout.as_deref(), Some("ab-λ"));
+
+    let oversized = vec![b'x'; LIMIT + 7];
+    let live = Live::default();
+    let captured = capture_live(&mut oversized.as_slice(), Some(&live.stderr));
+    assert_eq!(live.snapshot().stderr.map(|text| text.len()), Some(LIMIT));
+    assert_eq!(captured.bytes, LIMIT + 7);
+}

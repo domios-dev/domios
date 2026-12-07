@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -12,6 +13,17 @@ pub(crate) struct BoundSession {
     pub(super) inbound: super::inbound::InboundControl,
     pub(super) poll_gate: Mutex<()>,
     state: Mutex<Health>,
+    sends: AtomicUsize,
+    retiring: AtomicBool,
+}
+
+/// One send between its preflight and its write; a session never closes under it.
+pub(super) struct SendSlot<'a>(&'a BoundSession);
+
+impl Drop for SendSlot<'_> {
+    fn drop(&mut self) {
+        self.0.sends.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -35,7 +47,33 @@ impl BoundSession {
             inbound: Default::default(),
             poll_gate: Mutex::new(()),
             state: Mutex::new(Health::default()),
+            sends: AtomicUsize::new(0),
+            retiring: AtomicBool::new(false),
         }
+    }
+
+    /// Admits a send unless a reopen is retiring this session; the refusal is pre-write.
+    pub(super) fn enter_send(&self) -> Result<SendSlot<'_>, String> {
+        self.sends.fetch_add(1, Ordering::SeqCst);
+        let slot = SendSlot(self);
+        if self.retiring.load(Ordering::SeqCst) {
+            return Err("tab_busy_refused: chat_backend_reopening: the session is moving to a reopened backend; message was not sent".into());
+        }
+        Ok(slot)
+    }
+
+    /// Stops new sends; false (and nothing retired) while a send is between preflight and write.
+    pub(super) fn begin_retire(&self) -> bool {
+        self.retiring.store(true, Ordering::SeqCst);
+        if self.sends.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        self.abort_retire();
+        false
+    }
+
+    pub(super) fn abort_retire(&self) {
+        self.retiring.store(false, Ordering::SeqCst);
     }
 
     pub(super) fn current(&self) -> Result<(), String> {

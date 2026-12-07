@@ -6,6 +6,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// back-off to idle so an open-but-quiet chat tab costs almost nothing.
 pub(super) const POLL_ACTIVE_MS: u64 = 60;
 pub(super) const POLL_IDLE_MS: u64 = 750;
+/// A shared plugin VM refused the poll for admission; waiting this long keeps
+/// several tabs' loops from hammering it, without ending the loop.
+pub(super) const POLL_ADMISSION_BUSY_MS: u64 = 250;
+
+pub(super) fn admission_busy_delay_ms(current_ms: u64) -> u64 {
+    current_ms.max(POLL_ADMISSION_BUSY_MS)
+}
 
 pub(super) fn next_poll_delay_ms(had_delta: bool, current_ms: u64) -> u64 {
     if had_delta {

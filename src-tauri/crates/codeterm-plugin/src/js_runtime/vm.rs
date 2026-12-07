@@ -551,7 +551,7 @@ impl Drop for PluginVm {
         super::host_transfer::revoke(&self.sandbox);
         // The sandbox's id, not the VM's: that is what `host.exec`/`host.fetch`
         // keyed the jobs by when the plugin started them.
-        super::host_net::drop_plugin_jobs(self.sandbox.plugin_id());
+        super::host_net::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
         super::host_exec::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
         super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
     }

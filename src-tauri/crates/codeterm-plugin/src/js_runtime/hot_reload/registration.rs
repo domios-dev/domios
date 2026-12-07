@@ -2,21 +2,23 @@ use super::*;
 
 impl CapabilityRegistries {
     pub fn deregister_plugin(&self, id: &str) {
+        super::super::host_transfer::deactivate(id);
+        super::super::host_exec::drop_plugin_jobs(id);
         self.deregister_common(id);
         self.chatbackend.unregister(id);
     }
 
     /// The reload variant: the plugin is re-registered on the next line, and its
     /// models resolve asynchronously afterwards, so the catalog must be swapped
-    /// rather than emptied and refilled.
+    /// rather than emptied and refilled. A turn still running on the replaced VM
+    /// keeps its exec jobs; that VM's drop ends them.
     pub(super) fn deregister_plugin_keeping_models(&self, id: &str) {
+        super::super::host_transfer::deactivate(id);
         self.deregister_common(id);
         self.chatbackend.unregister_for_reload(id);
     }
 
     fn deregister_common(&self, id: &str) {
-        super::super::host_transfer::deactivate(id);
-        super::super::host_exec::drop_plugin_jobs(id);
         crate::media_delivery::revoke_plugin(id);
         self.decision_model.unregister(id);
         self.transcribe.unregister(id);
@@ -83,6 +85,17 @@ impl CapabilityRegistries {
 }
 
 impl HotReloadRegistry {
+    fn notify_chatbackend_reloaded(&self, id: &str) {
+        let service = self
+            .service
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade);
+        if let Some(service) = service {
+            service.chatbackend_reloaded(id);
+        }
+    }
+
     pub(super) fn register_loaded(
         &self,
         manifest_path: &std::path::Path,
@@ -132,6 +145,9 @@ impl HotReloadRegistry {
             super::super::loader::plugin_input_trust(provider.manifest(), provider.trust());
         self.caps
             .register_plugin_with_trust(provider.manifest(), provider.vm(), core, input_trust);
+        if had_chatbackend && self.caps.chatbackend.contains(&id) {
+            self.notify_chatbackend_reloaded(&id);
+        }
         if self.caps.local_recording.contains(&id) {
             self.notify_local_recording_registered(&id);
         }
