@@ -721,6 +721,38 @@ export function TeamUnit({
     </div>
   </>;
 
+  const sleepingSection = (
+                    <div
+                      role="group"
+                      aria-label={`${displayTitle} sleeping workers`}
+                      data-testid="sleeping-workers-section"
+                      className="sidebar-team-sleeping-workers"
+                    >
+                      <SidebarDisclosure
+                        data-testid="sleeping-workers-collapse-toggle"
+                        expanded={sleepingWorkersExpanded}
+                        aria-label={`Sleeping (${sleepingWorkerCount})${hiddenSleepingAttention ? `, ${hiddenSleepingAttention.count} needs attention` : ""}`}
+                        className="sidebar-team-workers-toggle sidebar-team-sleeping-toggle"
+                        onClick={toggleSleepingWorkersExpanded}
+                      >
+                        <Moon size={11} strokeWidth={1.7} aria-hidden="true" className="shrink-0 opacity-75" />
+                        <span>{`Sleeping (${sleepingWorkerCount})`}</span>
+                        {hiddenSleepingAttention && (
+                          <span
+                            data-testid="sleeping-workers-attention-mark"
+                            className="tab-attention-mark sidebar-section-attention-mark"
+                            data-kind={hiddenSleepingAttention.level}
+                            aria-hidden
+                          />
+                        )}
+                      </SidebarDisclosure>
+                      {sleepingWorkersExpanded && (
+                        <div data-testid="sleeping-workers-list" className="sidebar-team-member-list">
+                          {sleepingWorkers}
+                        </div>
+                      )}
+                    </div>
+  );
   return (
     <section
       aria-label={machine.identity ? `${displayTitle}, ${machine.name}` : displayTitle}
@@ -834,7 +866,13 @@ export function TeamUnit({
               {managersExpanded && <div className="sidebar-team-member-list">{managers}</div>}
             </div>
           )}
-          {workerCount > 0 && (
+          {/* Only sleeping workers: no WORKERS header around them, just the quiet Sleeping row. */}
+          {workerCount > 0 && workerCount <= sleepingWorkerCount && (
+            <div role="group" aria-label={`${displayTitle} workers`} data-testid="workers-section" className="sidebar-team-section sidebar-team-section--sleeping-only">
+              {sleepingSection}
+            </div>
+          )}
+          {workerCount > sleepingWorkerCount && (
             <div
               role="group"
               aria-label={`${displayTitle} workers`}
@@ -845,38 +883,7 @@ export function TeamUnit({
               {workersExpanded ? (
                 <div className="sidebar-team-member-list">
                   {workers}
-                  {sleepingWorkerCount > 0 && (
-                    <div
-                      role="group"
-                      aria-label={`${displayTitle} sleeping workers`}
-                      data-testid="sleeping-workers-section"
-                      className="sidebar-team-sleeping-workers"
-                    >
-                      <SidebarDisclosure
-                        data-testid="sleeping-workers-collapse-toggle"
-                        expanded={sleepingWorkersExpanded}
-                        aria-label={`Sleeping (${sleepingWorkerCount})${hiddenSleepingAttention ? `, ${hiddenSleepingAttention.count} needs attention` : ""}`}
-                        className="sidebar-team-workers-toggle sidebar-team-sleeping-toggle"
-                        onClick={toggleSleepingWorkersExpanded}
-                      >
-                        <Moon size={11} strokeWidth={1.7} aria-hidden="true" className="shrink-0 opacity-75" />
-                        <span>{`Sleeping (${sleepingWorkerCount})`}</span>
-                        {hiddenSleepingAttention && (
-                          <span
-                            data-testid="sleeping-workers-attention-mark"
-                            className="tab-attention-mark sidebar-section-attention-mark"
-                            data-kind={hiddenSleepingAttention.level}
-                            aria-hidden
-                          />
-                        )}
-                      </SidebarDisclosure>
-                      {sleepingWorkersExpanded && (
-                        <div data-testid="sleeping-workers-list" className="sidebar-team-member-list">
-                          {sleepingWorkers}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {sleepingWorkerCount > 0 && sleepingSection}
                 </div>
               ) : closing ? (
                 <div data-testid="workers-collapse-summary" className="sidebar-team-workers-summary">
