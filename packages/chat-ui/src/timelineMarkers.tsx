@@ -106,7 +106,7 @@ function HistoryGapRow({ message }: { message: ChatMessage }): ReactNode {
       <span className="text-center text-[11px]">
         {state === "failed"
           ? "Earlier history could not be loaded."
-          : load
+          : state === "loading"
             ? "Loading earlier history…"
             : message.content}
       </span>
