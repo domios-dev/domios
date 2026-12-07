@@ -231,6 +231,7 @@ export const ProjectSummarySchema = z.object({
   durationSec: z.number().nonnegative(),
   aspectRatio: AspectRatioSchema,
   revision: z.number().int().nonnegative(),
+  dir: z.string().optional(),
 });
 export type ProjectSummary = z.output<typeof ProjectSummarySchema>;
 

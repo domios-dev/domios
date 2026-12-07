@@ -348,6 +348,8 @@ export class ProjectStore {
           durationSec: project.metadata.durationSec,
           aspectRatio: project.metadata.canvas.aspectRatio,
           revision: project.metadata.revision,
+          // Absolute folder, so the switcher can show it in the file manager.
+          dir: await this.getProjectDir(entry.name),
         });
       } catch {
         // Ignore directories without valid project.json

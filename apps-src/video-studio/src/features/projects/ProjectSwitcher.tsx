@@ -4,12 +4,15 @@ import {
   IconChevronDown,
   IconCopy,
   IconDots,
+  IconFolder,
+  IconFolderOpen,
   IconPencil,
   IconPlus,
   IconSearch,
   IconTrash,
 } from '@tabler/icons-react';
 import './ProjectSwitcher.css';
+import { canRevealInFolder, revealPathViaHost } from '../../bridge/domios-bridge';
 
 // ============================================================================
 // Public Contracts & Types
@@ -34,6 +37,8 @@ export interface ProjectSwitcherItem {
   durationSec: number;
   updatedAt: string;
   revision?: number;
+  /** Absolute project folder, when the server reports it. */
+  dir?: string;
   activity?: ProjectLiveActivity | null;
 }
 
@@ -370,6 +375,29 @@ const ProjectRow: React.FC<ProjectRowProps> = ({
           aria-label={`Actions for ${project.title}`}
           className="vs-proj-row-menu"
         >
+          {project.dir && canRevealInFolder() && (
+            <button
+              type="button"
+              role="menuitem"
+              className="vs-proj-menu-item"
+              onClick={() => { void revealPathViaHost(project.dir!); onToggleMenu(project.slug); }}
+            >
+              <IconFolderOpen size={14} stroke={1.75} />
+              <span>Show in folder</span>
+            </button>
+          )}
+          {project.dir && (
+            <button
+              type="button"
+              role="menuitem"
+              className="vs-proj-menu-item"
+              title={project.dir}
+              onClick={() => { void navigator.clipboard?.writeText(project.dir!).catch(() => {}); onToggleMenu(project.slug); }}
+            >
+              <IconCopy size={14} stroke={1.75} />
+              <span>Copy path</span>
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -551,6 +579,8 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
         data-testid="project-switcher-trigger"
         onClick={() => (open ? closePopover() : openPopover())}
       >
+        <IconFolder size={14} stroke={1.75} className="vs-proj-trigger-icon" aria-hidden="true" />
+        {activeProject && <span className="vs-proj-trigger-caption">Project</span>}
         <span className="vs-proj-trigger-title">
           {activeProject ? activeProject.title : 'Projects'}
         </span>

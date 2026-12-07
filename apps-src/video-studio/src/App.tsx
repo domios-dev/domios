@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import {
   IconAdjustments,
+  IconCircleCheck,
+  IconCloudOff,
   IconFileExport,
+  IconLoader2,
   IconSettings,
   IconX,
 } from '@tabler/icons-react';
@@ -541,6 +544,7 @@ export const App: React.FC = () => {
         durationSec: proj.durationSec,
         updatedAt: proj.updatedAt,
         revision: proj.revision,
+        dir: proj.dir,
         activity: hasAnyActivity ? merged : null,
       };
     });
@@ -632,10 +636,10 @@ export const App: React.FC = () => {
 
   // Toolbar save / connection status (dot + word)
   const toolbarStatus = !sseConnected
-    ? { label: 'Offline', dotClass: 'vs-status-dot-warn', breathing: false }
+    ? { label: 'Offline', kind: 'offline' as const }
     : saveStatus === 'saving'
-      ? { label: 'Saving', dotClass: 'vs-status-dot-muted', breathing: true }
-      : { label: 'Saved', dotClass: 'vs-status-dot-ok', breathing: false };
+      ? { label: 'Saving', kind: 'saving' as const }
+      : { label: 'Saved', kind: 'saved' as const };
 
   const heldSlots = useMemo(() => {
     const clips = activeProject?.timeline.clips ?? [];
@@ -774,7 +778,7 @@ export const App: React.FC = () => {
           )}
         </div>
 
-        {/* Right: Compact Inspector (>=521px), Running Export, Agent Lease, Save status, Settings icon, Export primary */}
+        {/* Right: Compact Inspector (>=521px), Running Export, Agent Lease, Save status, Settings icon, Export icon */}
         <div className={`flex shrink-0 items-center ${isPhoneWidth ? 'gap-1.5' : 'gap-3'}`}>
           {isCompact && !isPhoneWidth && (
             <button
@@ -826,12 +830,11 @@ export const App: React.FC = () => {
           />
 
           {!isPhoneWidth && (
-            <div className="vs-status" aria-live="polite" title={toolbarStatus.label}>
-              <span
-                className={`vs-status-dot ${toolbarStatus.dotClass} ${
-                  toolbarStatus.breathing ? 'vs-status-dot-breathing' : ''
-                }`}
-              />
+            <div className="vs-status vs-save-status" aria-live="polite" data-kind={toolbarStatus.kind}
+              title={toolbarStatus.kind === 'offline' ? 'Offline: changes wait until the studio reconnects' : toolbarStatus.label}>
+              {toolbarStatus.kind === 'saving' ? <IconLoader2 size={13} stroke={1.75} className="vs-spin" aria-hidden="true" />
+                : toolbarStatus.kind === 'offline' ? <IconCloudOff size={13} stroke={1.75} aria-hidden="true" />
+                : <IconCircleCheck size={13} stroke={1.75} aria-hidden="true" />}
               <span>{toolbarStatus.label}</span>
             </div>
           )}
@@ -848,11 +851,14 @@ export const App: React.FC = () => {
             <IconSettings size={15} stroke={1.75} />
           </button>
 
+          {/* Export is a quiet icon; the export sheet carries the one primary action. */}
           <button
             type="button"
-            className="vs-btn vs-btn-primary"
+            className="vs-btn vs-btn-icon vs-btn-ghost"
             disabled={!activeProject}
-            title={activeProject ? 'Export project' : 'Open a project to export'}
+            aria-label="Export"
+            data-testid="toolbar-export-btn"
+            title={activeProject ? 'Export video' : 'Open a project to export'}
             onClick={() => {
               clearExportMusicLockError();
               void loadProjectLint(projectSlug);
@@ -860,8 +866,7 @@ export const App: React.FC = () => {
               setExportDialogOpen(true);
             }}
           >
-            <IconFileExport size={14} stroke={1.75} />
-            Export
+            <IconFileExport size={15} stroke={1.75} aria-hidden="true" />
           </button>
         </div>
       </header>

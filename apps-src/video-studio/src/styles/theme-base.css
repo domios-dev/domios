@@ -687,3 +687,11 @@ input[type="radio"] {
   cursor: pointer;
   text-align: left;
 }
+
+/* Toolbar save status: a quiet icon and word instead of a status dot. */
+.vs-save-status { gap: 5px; }
+.vs-save-status svg { color: var(--vs-muted-fg); }
+.vs-save-status[data-kind="offline"] svg { color: var(--vs-warn, var(--ct-warn, #d29922)); }
+.vs-spin { animation: vs-spin 900ms linear infinite; }
+@keyframes vs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .vs-spin { animation: none; } }

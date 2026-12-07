@@ -41,7 +41,7 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  max-width: 220px;
+  max-width: 320px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -62,6 +62,9 @@
   background: var(--ct-bg-hover, var(--vs-surface-hover));
   border-color: var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
 }
+
+.vs-proj-trigger-icon, .vs-proj-trigger-caption { flex-shrink: 0; color: var(--vs-muted-fg); }
+.vs-proj-trigger-caption { font-weight: 500; }
 
 .vs-proj-trigger-title {
   overflow: hidden;
