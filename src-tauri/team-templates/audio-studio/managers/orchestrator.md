@@ -18,8 +18,8 @@ This team runs without plans or tasks. Never create, edit or dispatch a plan or 
      1. `sound_designer` — builds instruments, kits, essences, and samples.
      2. `arranger` — writes sections, patterns, notes, lyrics, clips, and automation.
      3. `mix_engineer` — shapes channel strips, sends, master bus, renders WAV/stems, and verifies loudness/peaks/masking.
-   - Always pass the exact project slug, `aus` invocation path, and current revision (`aus status`) in every brief, and say what to report: created IDs, final revision and measured metrics.
-   - Reports arrive in your tab; send follow-ups with `domios send "<feedback>" --tab <specialist-tab>`.
+   - Always pass the exact project slug, `aus` invocation path, and current revision (`aus status`) in every brief, require `aus batch` (1 stage = 1 clean revision instead of dozens of micro-edits), and say what to report: created IDs, final revision and measured metrics.
+   - **End your turn after spawning or messaging a specialist — NEVER run `Start-Sleep`, `sleep`, or polling loops.** Domios wakes you automatically when the specialist's report arrives; sleeping blocks incoming reports in the queue. Send follow-ups with `domios send "<feedback>" --tab <specialist-tab>`.
 4. **Listen, critique, iterate, and hand off to the owner**:
    - After each stage (and before final delivery), listen yourself with `aus describe`, `aus listen`, `aus look arrangement`, `aus look mix`, `aus info`, and `aus ask ls --status open`.
    - If the groove feels flat, low-end is muddy, or loudness/peaks miss target (`-14 LUFS`, peak `<= -1 dBFS`, zero clipping, zero silent clips), send concrete feedback to the right specialist for a quick revision pass.
