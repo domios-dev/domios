@@ -224,10 +224,11 @@ impl ProviderSwitchExt for ServiceContext {
             }
         }
         let _general_claim = self.claim_general_provider_switch(&tab)?;
+        let booting = tab.agent_booting && !Self::is_asleep_restored_runtime(&tab);
         model::require_idle(
             self.provider_switch_idle(&tab.id, route.source),
             force,
-            tab.agent_booting,
+            booting,
         )?;
         self.require_background_work_safe(&tab.id, force)
             .map_err(|error| switch_restart_error("provider_switch_background_work", error))?;
@@ -894,12 +895,21 @@ impl ProviderSwitchExt for ServiceContext {
         Ok(())
     }
 
+    fn is_asleep_restored_runtime(tab: &Tab) -> bool {
+        tab.frozen
+            && tab.restored_from_snapshot
+            && tab.pty_id.is_none()
+            && matches!(tab.backing, TabBacking::ChatBackend { .. })
+            && tab.pending_prompt.is_none()
+            && agent_runtime::engine::for_tab(&tab.id).is_none()
+    }
+
     fn provider_switch_idle(&self, tab_id: &str, route: TargetRoute) -> bool {
         let tab = self.mux.read().get_tab(tab_id).cloned();
         let Some(tab) = tab else {
             return false;
         };
-        if model::sleeping_source_idle(&tab) {
+        if model::sleeping_source_idle(&tab) || Self::is_asleep_restored_runtime(&tab) {
             return true;
         }
         if route == TargetRoute::Pty {
