@@ -677,6 +677,7 @@ pub async fn resume_session_api(
         system_prompt: None,
         regenerable_runtime_prompt: false,
             chatbackend_prompt_layers: None,
+            chatbackend_moved_task: false,
         preset: None,
         resume_session_id: Some(meta.session_id.clone()),
         charter: None,
