@@ -25,7 +25,6 @@ struct Reporting {
 
 fn reporting_worker() -> Reporting {
     let (mut mux, orch) = MultiplexerState::new();
-    mux.get_tab_mut(&orch).unwrap().pty_id = None;
     let workspace = mux.find_workspace_for_tab(&orch).unwrap();
     let worker = mux.create_tab(&workspace).unwrap();
     mux.set_tab_role(&worker, AgentRole::Worker, Some(&orch))
@@ -223,6 +222,12 @@ fn changed_sha_or_body_records_and_routes_a_new_review_report() {
 #[test]
 fn pending_rejected_report_is_withdrawn_when_in_review_lands() {
     let h = reporting_worker();
+    {
+        let mut mux = h.fx.service.mux.write();
+        let tab = mux.get_tab_mut(&h.orch).unwrap();
+        tab.agent_type = Some("claude".into());
+        tab.agent_booting = true;
+    }
     let rejected = h.report("OPAQUE_REJECTED_PAYLOAD", ReportStatus::Done, SHA);
     assert!(rejected.rejected_task_transition.is_some());
     assert!(

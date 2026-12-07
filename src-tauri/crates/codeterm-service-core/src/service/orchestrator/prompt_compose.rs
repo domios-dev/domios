@@ -245,15 +245,22 @@ fn shared_section_range(prompt: &str) -> Option<std::ops::Range<usize>> {
         let line = line.trim_end();
         (line.starts_with("## ") && line.rsplit(' ').next() == Some(marker)).then_some(at)
     })?;
-    let tail = &prompt[start..];
-    let assignment = format!("\n\n{ASSIGNMENT_HEADING}\n\n");
-    let authority = format!("\n\n{}", crate::service::orchestrator::ROLE_AUTHORITY);
-    let end = [assignment.as_str(), authority.as_str()]
-        .into_iter()
-        .filter_map(|needle| tail.find(needle))
-        .min()
+    let end = prompt[start..]
+        .find(&format!("\n\n{ASSIGNMENT_HEADING}\n\n"))
         .map_or(prompt.len(), |at| start + at);
     Some(start..end)
+}
+
+fn shared_tail_offset(section: &str) -> Option<usize> {
+    [
+        crate::prompts::WORKER_CODETERM_CONTEXT,
+        crate::prompts::UTILITY_TAB_GUIDANCE,
+        crate::prompts::AGENT_PAD_RULE,
+    ]
+    .into_iter()
+    .filter_map(|prompt| prompt.trim().lines().next())
+    .filter_map(|heading| section.find(&format!("\n\n{heading}")))
+    .min()
 }
 
 /// Keep a saved launch prompt's task-owned identity and assignment while replacing its
@@ -263,10 +270,28 @@ pub fn refresh_shared_prompt_sections(saved: &str, current: &str) -> String {
     else {
         return saved.to_string();
     };
+    let stale_body = &saved[stale.start..stale.end];
+    let fresh_body = &current[fresh.start..fresh.end];
+    let authority_sep = format!("\n\n{}", crate::service::orchestrator::ROLE_AUTHORITY);
+    if let Some(role_start) = stale_body.find(&authority_sep) {
+        if let (Some(stale_tail), Some(fresh_tail)) = (
+            shared_tail_offset(&stale_body[role_start..]).map(|off| role_start + off),
+            shared_tail_offset(fresh_body),
+        ) {
+            return format!(
+                "{}{}{}{}{}",
+                &saved[..stale.start],
+                &fresh_body[..fresh_tail],
+                &stale_body[role_start..stale_tail],
+                &fresh_body[fresh_tail..],
+                &saved[stale.end..]
+            );
+        }
+    }
     format!(
         "{}{}{}",
         &saved[..stale.start],
-        &current[fresh],
+        fresh_body,
         &saved[stale.end..]
     )
 }
