@@ -1,4 +1,4 @@
-import { Component as ReactComponent, lazy, memo, Suspense, useState, type ComponentType, type ReactNode } from "react";
+import { Component as ReactComponent, lazy, memo, Suspense, type ComponentType, type ReactNode } from "react";
 import { Loader } from "./Loader";
 import { PaneState } from "./PaneState";
 
@@ -18,7 +18,7 @@ async function loadWithRetry<Module>(load: () => Promise<Module>): Promise<Modul
 
 /** A panel whose code failed to load says so in place, on the shared pane state with the Domios mark, instead of
  *  taking the whole interface down. */
-class LoadFailure extends ReactComponent<{ onRetry: () => void; children: ReactNode }, { error: unknown }> {
+class LoadFailure extends ReactComponent<{ children: ReactNode }, { error: unknown }> {
   state: { error: unknown } = { error: null };
   static getDerivedStateFromError(error: unknown) { return { error: error ?? new Error("The panel failed to load") }; }
   render() {
@@ -26,8 +26,8 @@ class LoadFailure extends ReactComponent<{ onRetry: () => void; children: ReactN
     const raw = this.state.error instanceof Error ? this.state.error.message : String(this.state.error);
     return <div data-testid="deferred-load-failed" className="h-full min-h-48">
       <PaneState error={{ code: "panel_load_failed", raw }} actions={[
+        // No Try again: the browser keeps a failed module import for the life of the page, so only a reload helps.
         { label: "Reload interface", onClick: () => window.location.reload() },
-        { label: "Try again", onClick: () => { this.setState({ error: null }); this.props.onRetry(); } },
       ]} />
     </div>;
   }
@@ -35,16 +35,10 @@ class LoadFailure extends ReactComponent<{ onRetry: () => void; children: ReactN
 
 /** `fallback` stands in while the code loads; a panel passes a skeleton of itself so the swap moves nothing. */
 export function deferredComponent<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>, fallback: ReactNode = <Loader label="Loading" />) {
-  let Loaded = lazy(() => loadWithRetry(load));
+  const Loaded = lazy(() => loadWithRetry(load));
   // Panels stay mounted while hidden; an unchanged prop set must not re-render them with the app shell.
   return memo(function DeferredComponent(props: Props) {
-    const [, retried] = useState(0);
-    const retry = () => {
-      // A failed lazy() keeps its error, so Retry starts a fresh load.
-      Loaded = lazy(() => loadWithRetry(load));
-      retried((n) => n + 1);
-    };
-    return <LoadFailure onRetry={retry}>
+    return <LoadFailure>
       <Suspense fallback={fallback}>
         <Loaded {...props} />
       </Suspense>

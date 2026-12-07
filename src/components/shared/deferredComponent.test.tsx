@@ -36,10 +36,10 @@ it("waits for the module and wires the loaded control once", async () => {
   }
 });
 
-it("retries a failed load once, then shows Retry in place instead of throwing to the app", async () => {
+it("retries a failed load once, then shows Reload interface in place instead of throwing to the app", async () => {
   vi.useFakeTimers();
   let loads = 0;
-  let failUntil = 2;
+  const failUntil = 2;
   function Panel() { return <p data-testid="panel">Memory</p>; }
   const View = deferredComponent(async () => {
     loads++;
@@ -56,12 +56,9 @@ it("retries a failed load once, then shows Retry in place instead of throwing to
     expect(loads).toBe(2);
     const alert = host.querySelector('[data-testid="deferred-load-failed"]');
     expect(alert?.textContent).toContain("This panel could not load");
-    failUntil = 0;
-    expect([...alert!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(expect.arrayContaining(["Reload interface", "Try again"]));
-    await act(async () => [...alert!.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click());
-    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-    expect(host.querySelector('[data-testid="panel"]')?.textContent).toBe("Memory");
-    expect(loads).toBe(3);
+    // A reload is the only honest action: the browser keeps a failed module import for the life of the page.
+    expect([...alert!.querySelectorAll("button")].map((button) => button.textContent)).toContain("Reload interface");
+    expect(alert!.textContent).not.toContain("Try again");
   } finally {
     quiet.mockRestore();
     await act(async () => root.unmount());

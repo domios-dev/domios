@@ -78,7 +78,9 @@ export default defineConfig(({ command }) => {
     ],
     clearScreen: false,
     // The repo vendors unrelated HTML under references/ and refs/; scan only the app entry.
-    optimizeDeps: { entries: ["index.html"] },
+    // qrcode is CommonJS and reached only from the lazily loaded Mesh panel; discovered late, its optimized copy
+    // answers 504 "Outdated Optimize Dep" and the panel's dynamic import fails until a reload. Bundle it up front.
+    optimizeDeps: { entries: ["index.html"], include: ["qrcode"] },
     server: {
       host: "127.0.0.1",
       // Per-worktree dev isolation: build.sh derives a stable per-instance port.
