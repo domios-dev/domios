@@ -22,4 +22,8 @@ label: string, description?: string, start: RoleStart, package: PinnedPackage, i
 /**
  * The preview consent decision this registration was accepted under.
  */
-consent_decision_id?: string, files?: Array<RoleFileRef>, skills?: Array<string>, specialization?: RoleSpecializationBinding, registered_at: number, };
+consent_decision_id?: string, files?: Array<RoleFileRef>, skills?: Array<string>, specialization?: RoleSpecializationBinding,
+/**
+ * The package's `planning`; `false` keeps the Team's managers off plans and tasks.
+ */
+planning_enabled?: boolean, registered_at: number, };
