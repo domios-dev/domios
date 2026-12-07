@@ -355,10 +355,9 @@ fn a_session_stream_belongs_to_its_session_vm_and_wakes_that_session() {
         .enable_time()
         .build()
         .unwrap()
-        .block_on(tokio::time::timeout(
-            Duration::from_secs(5),
-            wake.notified(),
-        ));
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), wake.notified()).await
+        });
     assert!(
         woken.is_ok(),
         "a chunk must wake the session that opened the stream"
