@@ -32,7 +32,7 @@ import type {
   FontConfig,
   TerminalConfigSettings,
 } from "../../lib/types";
-import { usageTrackingEnabled, tabUsageSource } from "./usageTracking";
+import { hasUsageTrackingSetting, usageTrackingEnabled, tabUsageSource } from "./usageTracking";
 import { configureRemoteTabTransport } from "../../lib/remoteTabTransport";
 import { useHeaderTabMenu } from "./useHeaderTabMenu";
 import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
@@ -125,8 +125,12 @@ export function TabContent({
   if (bodyPainted) initialBody.current.waiting = false;
   const headerTabMenu = useHeaderTabMenu(tab, workspaceId, descriptor);
   const launchProfileId = tab?.agent_runtime_config?.launchProfile;
-  const usageSource = tabUsageSource(providerId, tab?.backing?.kind === "chat_backend", descriptor?.agent_runtime?.usage,
-    typeof launchProfileId === "string" ? {id:launchProfileId, limitsSource:descriptor?.agent_runtime?.launchProfiles?.[launchProfileId]?.limitsSource} : undefined);
+  const usageSource = tabUsageSource(
+    providerId,
+    tab?.backing?.kind === "chat_backend",
+    Boolean(descriptor?.agent_runtime?.usage) || hasUsageTrackingSetting(descriptor?.settings_schema ?? []),
+    typeof launchProfileId === "string" ? {id:launchProfileId, limitsSource:descriptor?.agent_runtime?.launchProfiles?.[launchProfileId]?.limitsSource} : undefined,
+  );
   const trackingDescriptor = useAgentDescriptor(usageSource?.trackingProvider ?? null);
   useLayoutEffect(() => {
     if (tab?.close_restore?.record_id) {

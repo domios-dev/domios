@@ -1,4 +1,4 @@
-import { usageTrackingEnabled, usageTrackingOverrides, tabUsageProvider, tabUsageSource } from "./usageTracking";
+import { hasUsageTrackingSetting, usageTrackingEnabled, usageTrackingOverrides, tabUsageProvider, tabUsageSource } from "./usageTracking";
 import type { SettingField } from "../../lib/types";
 
 const usageSection: SettingField[] = [{
@@ -31,7 +31,10 @@ if (overrides.defaultOn !== undefined || overrides.enabled !== true || overrides
   throw new Error("usage config mapping must preserve unset, enabled, and disabled states");
 }
 
-console.log("usageTracking tests: 4/4 passed");
+if (!hasUsageTrackingSetting(usageSection) || hasUsageTrackingSetting([])) {
+  throw new Error("hasUsageTrackingSetting should detect usage_tracking_enabled recursively");
+}
+console.log("usageTracking tests: 5/5 passed");
 
 if (tabUsageProvider("fixture",true,true) !== "fixture" || tabUsageProvider("fixture",true,false) !== null || tabUsageProvider("fixture",false,false) !== "fixture") {
   throw new Error("headers select runtime usage by capability and retain terminal usage");

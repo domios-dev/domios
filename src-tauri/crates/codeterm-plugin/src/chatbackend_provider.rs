@@ -320,6 +320,18 @@ pub trait ChatBackendProvider: Send + Sync {
         ))
     }
 
+    fn reports_group_usage(&self) -> bool {
+        false
+    }
+
+    fn model_groups(&self) -> Vec<crate::provider::ModelGroup> {
+        Vec::new()
+    }
+
+    fn model_group_usage(&self) -> Vec<crate::provider::ModelGroupUsage> {
+        Vec::new()
+    }
+
     /// Build the unified wire descriptor for this chat backend. Transport is
     /// always `ChatBackend`. Keep this pure/cheap: provider descriptors are
     /// requested from UI hot paths, while live chatBackend getters enter the
@@ -332,6 +344,10 @@ pub trait ChatBackendProvider: Send + Sync {
         } else {
             ProviderAvailability::Unknown
         };
+        let mut settings_schema = Vec::new();
+        if self.reports_group_usage() {
+            settings_schema.push(crate::provider::usage_store_tracking_section());
+        }
         ProviderDescriptor {
             accounts: None,
             general_agent_offer_when_absent: self.general_agent_offer_when_absent(),
@@ -352,11 +368,11 @@ pub trait ChatBackendProvider: Send + Sync {
             icon_color: self.icon_color().map(|s| s.to_string()),
             available_models: catalog.models,
             model_catalogue: self.model_catalogue_capability(),
-            model_groups: Vec::new(),
+            model_groups: self.model_groups(),
             default_model: catalog.default,
             reasoning_efforts: Vec::new(),
             default_reasoning_effort: None,
-            settings_schema: Vec::new(),
+            settings_schema,
             notifications_schema: Vec::new(),
             supports_lazy_skills: false,
             has_hooks: false,

@@ -51,6 +51,8 @@ pub struct JsChatBackend {
     agent_runtime: Option<crate::agent_runtime::AgentRuntimeCapability>,
     model_catalogue: ModelCatalogueCapability,
     model_catalogue_input_files: Vec<PathBuf>,
+    reports_group_usage: bool,
+    model_groups: Vec<crate::provider::ModelGroup>,
     session_exec_env: parking_lot::Mutex<HashMap<String, HashMap<String, String>>>,
     session_cwd: parking_lot::Mutex<HashMap<String, PathBuf>>,
     session_vms: bool,
@@ -118,6 +120,7 @@ impl JsChatBackend {
     pub fn new(vm: Arc<PluginVm>, id: impl Into<String>) -> Self {
         let id = id.into();
         let inbound_boundary = inbound_boundary_ports(&vm);
+        let reports_group_usage = super::vm::has_method(&vm, "modelGroupUsage");
         Self {
             vm,
             display_name: id.clone(),
@@ -135,6 +138,8 @@ impl JsChatBackend {
             agent_runtime: None,
             model_catalogue: ModelCatalogueCapability::default(),
             model_catalogue_input_files: Vec::new(),
+            reports_group_usage,
+            model_groups: Vec::new(),
             session_exec_env: parking_lot::Mutex::new(HashMap::new()),
             session_cwd: parking_lot::Mutex::new(HashMap::new()),
             session_vms: false,
@@ -144,6 +149,7 @@ impl JsChatBackend {
 
     pub fn from_manifest(vm: Arc<PluginVm>, manifest: &PluginManifest) -> Self {
         let inbound_boundary = inbound_boundary_ports(&vm);
+        let reports_group_usage = super::vm::has_method(&vm, "modelGroupUsage");
         Self {
             vm,
             id: manifest.id.clone(),
@@ -163,6 +169,8 @@ impl JsChatBackend {
             model_catalogue_input_files: manifest.model_catalogue.fingerprint_files(
                 super::host_credentials::resolved_files(&manifest.credentials),
             ),
+            reports_group_usage,
+            model_groups: manifest.model_groups.clone(),
             session_exec_env: parking_lot::Mutex::new(HashMap::new()),
             session_cwd: parking_lot::Mutex::new(HashMap::new()),
             session_vms: false,
@@ -448,6 +456,22 @@ impl ChatBackendProvider for JsChatBackend {
 
     fn supports_session_config(&self) -> bool {
         self.session_config
+    }
+
+    fn reports_group_usage(&self) -> bool {
+        self.reports_group_usage
+    }
+
+    fn model_groups(&self) -> Vec<crate::provider::ModelGroup> {
+        self.model_groups.clone()
+    }
+
+    fn model_group_usage(&self) -> Vec<crate::provider::ModelGroupUsage> {
+        if !self.reports_group_usage {
+            return Vec::new();
+        }
+        call_json::<Vec<crate::provider::ModelGroupUsage>>(&self.vm, "modelGroupUsage", &[])
+            .unwrap_or_default()
     }
 
     fn icon_hint(&self) -> Option<&str> {
