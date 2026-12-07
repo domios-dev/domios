@@ -17,7 +17,7 @@ import { useNotificationRetention } from "./useNotificationRetention";
 import { notificationAnswerResult, type AnswerResult } from "../../lib/notificationAnswerSend";
 import { invoke, listen, reopenClosedTab, reopenClosedGroup, restoreOrphanedTab } from "../../lib/bridge";
 import { useEntitlementRefresh } from "./useEntitlementRefresh";
-import { recordSurfaceActivity, SURFACE_ACTIVITY_EVENT } from "../../lib/surfaceActivity";
+import { APP_ACTIVITY_EVENT, recordAppActivity, recordSurfaceActivity, SURFACE_ACTIVITY_EVENT } from "../../lib/surfaceActivity";
 import { IS_WEB, webJson } from "../../lib/webApi";
 import {
   loadCachedStateSync,
@@ -622,8 +622,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       if (stateRef.current.tabs[tabId] && acceptsPageFocus(stateRef.current, tabId, true)) dispatch({ type: "SET_FOCUSED_TAB", tabId });
     }).then((unlisten) => unlisteners.push(unlisten));
 
-    listen<unknown>(SURFACE_ACTIVITY_EVENT, (event) => recordSurfaceActivity(event.payload))
-      .then((unlisten) => unlisteners.push(unlisten));
+    for (const [name, record] of [[SURFACE_ACTIVITY_EVENT, recordSurfaceActivity], [APP_ACTIVITY_EVENT, recordAppActivity]] as const) listen<unknown>(name, (event) => record(event.payload)).then((unlisten) => unlisteners.push(unlisten));
 
     const beforeUnload = () => { invoke("save_session").catch(() => {}); };
     window.addEventListener("beforeunload", beforeUnload);

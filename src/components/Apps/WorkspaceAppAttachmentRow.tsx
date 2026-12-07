@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import { ExternalLink, EyeOff } from "lucide-react";
 import { usePaneHint } from "./noRoomPanesStore";
 import { reducedMotion } from "../../lib/appearanceMotion";
+import { appActivityKey } from "../../lib/surfaceActivity";
+import { useInflowPass } from "../../lib/useInflowPass";
 import {
   normalizeAppPeerId,
   resolveAppScope,
@@ -74,6 +76,8 @@ export function WorkspaceAppAttachmentRow({
       ? (transcript?.indicatorState?.(controllerTabId) ??
         (transcript?.locked && transcript.ownerId === controllerTabId ? "listening" : "off"))
       : "off";
+  // A surface-backed app hears its surface tab's calls; any other app hears calls into the app itself.
+  const inflow = useInflowPass(app.source.kind === "surface" && app.source.tab_id ? app.source.tab_id : appActivityKey(app.app_id));
   const menuItems = buildRunningAppMenuItems({
     app,
     workspaceId: app.workspace_id || workspaceId,
@@ -90,6 +94,7 @@ export function WorkspaceAppAttachmentRow({
       data-app-id={app.app_id}
       data-variant="attachment"
       data-state={rowState}
+      data-inflow={inflow}
       data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
       data-pane-hidden={paneHidden ?? undefined}

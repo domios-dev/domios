@@ -1,4 +1,5 @@
 import { createNoticePublisher } from "../../lib/notices";
+import { useInflowPass } from "../../lib/useInflowPass";
 import { describeError } from "../../lib/describeError";
 import { idleBackgroundLabel, tabActivity, type TabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
@@ -318,6 +319,8 @@ function TabItemInner({
     if (!observedMachine?.cached && !openLockedPlans(lock)) onClick();
   };
   const attachment = variant === "attachment";
+  // A surface chip takes each agent call as a drop into its icon.
+  const inflow = useInflowPass(attachment ? tab.id : null);
   // Unified identity for agent (agent_type) AND chatBackend shell (backing.plugin_id)
   // tabs — drives the icon, tooltip, and (for shells) the model badge.
   const provider = useTabProvider(tab);
@@ -536,6 +539,7 @@ function TabItemInner({
       data-tab-no-task-bubble="true"
       title={[displayTitle, provider?.displayName, description].filter(Boolean).join("\n")}
       data-variant={variant}
+      data-inflow={inflow}
       style={insetPx != null ? { paddingLeft: insetPx } : undefined}
       className={`
         sidebar-tab group flex items-center justify-between cursor-pointer transition-colors relative
