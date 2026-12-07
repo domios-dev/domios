@@ -113,11 +113,21 @@ pub(super) fn chatbackend_session_first_turn(
     if launch.owner_linkage.is_some() {
         return None;
     }
-    launch
+    let has_task = launch
         .agent
         .task
         .as_deref()
-        .filter(|task| !task.trim().is_empty())?;
+        .is_some_and(|task| !task.trim().is_empty());
+    let has_moved_brief = (launch.params.task_launch_authority.is_some()
+        || launch.params.role.is_none())
+        && launch
+            .params
+            .system_prompt
+            .as_deref()
+            .is_some_and(|prompt| !prompt.trim().is_empty());
+    if !has_task && !has_moved_brief {
+        return None;
+    }
     Some(assigned_task_starter_turn(provider))
 }
 
