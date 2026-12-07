@@ -377,7 +377,7 @@ function TabItemInner({
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(canonicalTitle);
   const tabRef = useRef<HTMLDivElement>(null);
-  const selectedRowRef = useSidebarSelectedRow(tab.id, rowText.title, isActive, tabRef);
+  const selectedRowRef = useSidebarSelectedRow(tab.id, rowText.title, isActive, tabRef, tab);
   const tabText = attachment
     ? pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"])
     : pickUiFontScaleValue(uiFontScale, ["text-[11px]", "text-xs", "text-sm", "text-base"]);

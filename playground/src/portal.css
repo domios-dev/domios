@@ -1,11 +1,9 @@
 /* Gallery chrome only. Product tokens and component CSS come from src/styles/globals.css. */
-html,
+/* The page itself scrolls. body and #root must not be scroll containers of their own: the app's
+   overscroll-behavior on body would stop the wheel from chaining to the page. */
+html { height: auto; min-height: 100%; overflow: auto; }
 body,
-#root {
-  height: auto;
-  min-height: 100%;
-  overflow: auto;
-}
+#root { height: auto; min-height: 100%; overflow: visible; }
 
 .portal {
   min-height: 100vh;
