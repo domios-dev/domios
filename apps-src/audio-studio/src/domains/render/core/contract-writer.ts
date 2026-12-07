@@ -354,12 +354,15 @@ export interface PruneResult {
   keptRevisions: number[];
   prunedRenderRevisions: number[];
   prunedSnapshotRevisions: number[];
+  /** Kept revisions whose stems were removed; `render.ensureStems` rebuilds them on demand. */
+  strippedStemRevisions: number[];
 }
 
 /**
  * Keep the newest `renderKeep` unpinned rendered revisions, every pinned revision, and
  * the revision `latest.json` points at. Remove older render directories AND
- * matching `revisions/<N>.json` snapshots.
+ * matching `revisions/<N>.json` snapshots. Stems stay only on the latest, pinned,
+ * protected and actively rendering revisions.
  */
 export async function pruneRendersAndSnapshots(params: {
   renderRoot: string;
@@ -369,7 +372,8 @@ export async function pruneRendersAndSnapshots(params: {
   protectedRevisions?: Iterable<number>;
   dryRun?: boolean;
 }): Promise<PruneResult> {
-  const { renderRoot, projectDir, slug, renderKeep, protectedRevisions = [] } = params;
+  const { renderRoot, projectDir, slug, renderKeep } = params;
+  const protectedRevisions = [...(params.protectedRevisions ?? [])];
   return withProjectFileLock(
     projectDir,
     async () => {
@@ -448,10 +452,27 @@ export async function pruneRendersAndSnapshots(params: {
         if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
       }
 
+      const stemKeepers = new Set<number>([...pinned, ...protectedRevisions, ...crossProcessActive, latest?.revision ?? renderedRevs[0] ?? -1]);
+      const strippedStemRevisions: number[] = [];
+      for (const rev of renderedRevs) {
+        if (!keepSet.has(rev) || stemKeepers.has(rev)) continue;
+        const revDir = revisionRenderDir(renderRoot, slug, rev);
+        let manifest: RenderManifestV11;
+        try { manifest = JSON.parse(await fs.readFile(path.join(revDir, 'render.json'), 'utf8')) as RenderManifestV11; }
+        catch (err) { if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue; throw err; }
+        if (manifest.stems.length === 0) continue;
+        strippedStemRevisions.push(rev);
+        if (params.dryRun) continue;
+        // Publish the stemless manifest first so no reader resolves a stem path that is about to vanish.
+        await writeFileAtomic(path.join(revDir, 'render.json'), JSON.stringify({ ...manifest, stems: [] }, null, 2) + '\n');
+        await fs.rm(path.join(revDir, 'stems'), { recursive: true, force: true });
+      }
+
       return {
         keptRevisions: Array.from(keepSet).sort((a, b) => a - b),
         prunedRenderRevisions: prunedRenderRevisions.sort((a, b) => a - b),
         prunedSnapshotRevisions: prunedSnapshotRevisions.sort((a, b) => a - b),
+        strippedStemRevisions: strippedStemRevisions.sort((a, b) => a - b),
       };
     },
     { slug },

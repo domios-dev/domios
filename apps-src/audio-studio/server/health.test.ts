@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServerApp } from './app';
+import { defaultConfig } from './config';
 
 const tempDirs: string[] = [];
 const originalHostDataDir = process.env.DOMIOS_APP_DATA_DIR;
@@ -43,6 +44,38 @@ describe('/api/health hostDataDir', () => {
         workspaceDir: ws,
         hostDataDir: hostDir,
       });
+    } finally {
+      srv.dispose();
+    }
+  });
+});
+
+describe('export capabilities and project list metadata', () => {
+  it('gates FLAC/MP3 on a usable ffmpeg and lists each project with its folder and mtime', async () => {
+    const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'aus-export-caps-'));
+    tempDirs.push(ws);
+    const config = { ...defaultConfig(ws), ffmpegPath: path.join(ws, 'missing-ffmpeg') };
+    const srv = await createServerApp({ workspaceDir: ws, config });
+    try {
+      const health = await (await srv.app.request('http://localhost/api/health')).json() as { exportCapabilities: unknown };
+      expect(health.exportCapabilities).toEqual({ wav: true, flac: false, mp3: false, stems: true, midi: true });
+
+      const created = await srv.app.request('http://localhost/api/projects', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: 'demo' }),
+      });
+      expect(created.status).toBeLessThan(300);
+      const flac = await srv.app.request('http://localhost/api/projects/demo/export', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ out: 'mix.flac', format: 'flac' }),
+      });
+      expect(flac.status).toBe(422);
+      expect(await flac.json()).toMatchObject({ error: 'format_unavailable', format: 'flac', message: expect.stringContaining('ffmpeg') });
+      await expect(fs.access(path.join(ws, 'mix.flac'))).rejects.toThrow();
+
+      const before = Date.now();
+      const { projects } = await (await srv.app.request('http://localhost/api/projects')).json() as { projects: Array<{ slug: string; updatedAt: number; dir: string }> };
+      const demo = projects.find((project) => project.slug === 'demo')!;
+      expect(demo.dir).toBe(path.resolve(config.projectsRoot, 'demo'));
+      expect(Number.isFinite(demo.updatedAt) && demo.updatedAt <= before + 1000 && demo.updatedAt > before - 60_000).toBe(true);
     } finally {
       srv.dispose();
     }

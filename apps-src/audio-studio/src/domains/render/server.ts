@@ -4,10 +4,10 @@ import { loadPluginResources } from '../plugin/store';
 import { renderPluginLane } from '../plugin/offline';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { serveWavBytes, serveWavFile } from '../../../server/media-stream';
+import { registerExportRoutes, type ExportTicket } from './export-route';
 import { ProjectBusyError, registerRenderLease, releaseRenderLease } from '../../../server/lock';
 import type {
   DomainModule,
@@ -28,8 +28,6 @@ import {
 import { parseBarsRange } from './core/schedule';
 import { writePreviewCache } from './core/lane-cache';
 import { readLaneBuffer, prepareLaneCache, commitLaneCache, discardLaneCache } from './core/lane-buffer-cache';
-
-import type { BitDepth } from './core/wav';
 
 export interface RenderTimerAdapter {
   setTimeout(fn: () => void, ms: number): unknown;
@@ -65,18 +63,6 @@ interface PendingRenderJob {
   }>;
 }
 
-const exportBodySchema = z
-  .object({
-    out: z.string().min(1).optional(),
-    inline: z.boolean().optional(),
-    bars: z.string().optional(),
-    stems: z.boolean().optional(),
-    bits: z.union([z.literal(16), z.literal(24), z.literal(32)]).optional(),
-  })
-  .refine((d) => Boolean(d.inline) || (typeof d.out === 'string' && d.out.length > 0), {
-    message: 'Either out or inline: true is required',
-  });
-
 const saveBodySchema = z.object({
   by: z.string().min(1).optional(),
 }).optional();
@@ -89,16 +75,6 @@ const renderBodySchema = z.object({
 
 function sanitizePreviewKey(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, '_');
-}
-
-function resolveInsideWorkspace(workspaceDir: string, requestedOut: string): string | null {
-  const wsRoot = path.resolve(workspaceDir);
-  const resolved = path.resolve(wsRoot, requestedOut);
-  const rel = path.relative(wsRoot, resolved);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
-    return null;
-  }
-  return resolved;
 }
 
 export class PreviewSupersededError extends Error {
@@ -151,7 +127,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
 
   let controller: RenderController | null = null;
   let initializedCtx: ServerContext | null = null;
-  const exportTickets = new Map<string, { ctx: ServerContext; slug: string; file: string; revision: number; sha256: string; identity: { dev: number; ino: number; size: number; mtimeMs: number } }>();
+  const exportTickets = new Map<string, ExportTicket>();
 
   function ensureController(ctx: ServerContext): RenderController {
     if (controller && initializedCtx === ctx) {
@@ -909,158 +885,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
         }
       });
 
-      // POST /projects/:slug/export { out, bars?, stems?, bits? }
-      api.post('/projects/:slug/export', async (c) => {
-        const slug = c.req.param('slug');
-        let rawBody: unknown;
-        try {
-          rawBody = await c.req.json();
-        } catch {
-          return c.json({ error: 'invalid_value', message: 'Request body must be valid JSON' }, 400);
-        }
-
-        const parsed = exportBodySchema.safeParse(rawBody);
-        if (!parsed.success) {
-          return c.json({ error: 'invalid_value', message: parsed.error.issues[0]?.message ?? 'Invalid export parameters' }, 400);
-        }
-
-        const { out, inline = false, bars, stems = false, bits = 24 } = parsed.data;
-        let resolvedOut: string | null = null;
-        if (!inline) {
-          resolvedOut = resolveInsideWorkspace(ctx.config.workspaceDir, out!);
-          if (!resolvedOut) {
-            return c.json({ error: 'out_of_bounds', message: 'Export path must resolve inside the workspace directory' }, 400);
-          }
-        }
-
-        let doc: ProjectDoc;
-        try {
-          doc = await ctx.store.get(slug);
-        } catch (err) {
-          return c.json({ error: 'unknown_id', message: err instanceof Error ? err.message : 'Project not found' }, 404);
-        }
-
-        let fromBeat: number | undefined;
-        let toBeat: number | undefined;
-        if (bars !== undefined && bars.trim() !== '') {
-          try {
-            const range = parseBarsRange(bars, doc.tempo.sig[0] || 4);
-            fromBeat = range.fromBeat;
-            toBeat = range.toBeat;
-          } catch (err) {
-            return c.json({ error: 'invalid_value', message: err instanceof Error ? err.message : 'Invalid bars range' }, 400);
-          }
-        }
-
-        // Deep-clone document snapshot so concurrent edits cannot affect this export
-        const frozenDoc = structuredClone(doc);
-
-        let result: RenderOutput;
-        try {
-          result = await ctx.services['render.renderProject']!(frozenDoc, {
-            fromBeat,
-            toBeat,
-            stems,
-            bits: bits as BitDepth,
-          });
-        } catch (err) {
-          if (err instanceof ServiceUnavailableError) {
-            return c.json({ error: 'service_unavailable', service: err.service, message: 'audio engine not available in this build' }, 503);
-          }
-          return c.json({ error: 'render_failed', message: err instanceof Error ? err.message : String(err) }, 500);
-        }
-
-        if (inline) {
-          return c.json({
-            project: slug,
-            revision: frozenDoc.revision,
-            durationSec: Math.round(result.durationSec * 1000000) / 1000000,
-            sampleRate: frozenDoc.sampleRate || ctx.config.sampleRate || 48000,
-            bitDepth: bits,
-            loudnessLufs: result.loudnessLufs,
-            peakDbfs: result.peakDbfs,
-            prePeakDbfs: result.prePeakDbfs ?? result.peakDbfs,
-            stemsPoint: result.stemsPoint ?? 'post-lane-pre-master',
-            sha256: sha256Hex(result.mix),
-            mixBase64: Buffer.from(result.mix).toString('base64'),
-            stems:
-              stems && result.stems.length > 0
-                ? result.stems.map((stem) => ({
-                    name: stem.name,
-                    lane: stem.lane,
-                    wavBase64: Buffer.from(stem.wav).toString('base64'),
-                  }))
-                : [],
-          });
-        }
-
-        await writeFileAtomic(resolvedOut!, result.mix);
-
-        const writtenStems: Array<{ name: string; lane: string; path: string; absolutePath: string }> = [];
-        if (stems && result.stems.length > 0) {
-          const stemsDir = path.join(path.dirname(resolvedOut!), 'stems');
-          await fs.mkdir(stemsDir, { recursive: true });
-          for (const stem of result.stems) {
-            const safeName = stem.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-            const stemPath = path.join(stemsDir, `${safeName}.wav`);
-            await writeFileAtomic(stemPath, stem.wav);
-            writtenStems.push({
-              name: stem.name,
-              lane: stem.lane,
-              path: path.relative(ctx.config.workspaceDir, stemPath).split(path.sep).join('/'),
-              absolutePath: stemPath,
-            });
-          }
-        }
-
-        // Only files created by this backend receive an opaque download capability.
-        const realRoot = await fs.realpath(ctx.config.workspaceDir);
-        const realOutput = await fs.realpath(resolvedOut!);
-        const outputWithinRoot = resolveInsideWorkspace(realRoot, realOutput);
-        let downloadId: string | undefined;
-        if (outputWithinRoot) {
-          const handle = await fs.open(realOutput, 'r');
-          let info: Awaited<ReturnType<typeof handle.stat>>;
-          try { info = await handle.stat(); } finally { await handle.close(); }
-          downloadId = randomUUID();
-          exportTickets.set(downloadId, { ctx, slug, file: realOutput, revision: frozenDoc.revision, sha256: sha256Hex(result.mix), identity: { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs } });
-          if (exportTickets.size > 128) exportTickets.delete(exportTickets.keys().next().value!);
-        }
-        return c.json({
-          project: slug,
-          revision: frozenDoc.revision,
-          ...(downloadId ? { downloadId } : {}),
-          out: path.relative(ctx.config.workspaceDir, resolvedOut!).split(path.sep).join('/'),
-          absolutePath: resolvedOut!,
-          durationSec: Math.round(result.durationSec * 1000000) / 1000000,
-          sampleRate: frozenDoc.sampleRate || ctx.config.sampleRate || 48000,
-          bitDepth: bits,
-          loudnessLufs: result.loudnessLufs,
-          peakDbfs: result.peakDbfs,
-          prePeakDbfs: result.prePeakDbfs ?? result.peakDbfs,
-          stemsPoint: result.stemsPoint ?? 'post-lane-pre-master',
-          sha256: sha256Hex(result.mix),
-          stems: writtenStems,
-        });
-      });
-
-      // Opaque per-export capability; never accepts a caller-supplied filesystem path.
-      api.on(['GET', 'HEAD'], '/projects/:slug/exports/:id', async (c) => {
-        const ticket = exportTickets.get(c.req.param('id'));
-        if (!ticket || ticket.ctx !== ctx || ticket.slug !== c.req.param('slug')) return c.json({ error: 'unknown_id', message: 'Export not found; export it again.' }, 404);
-        try { await ctx.store.get(ticket.slug); } catch { return c.json({ error: 'unknown_id', message: 'Project not found.' }, 404); }
-        try {
-          const response = await serveWavFile(ticket.file, c.req.raw, { revision: ticket.revision, tag: `"${ticket.sha256}"`, expectedFile: ticket.identity, cacheControl: 'private, no-store' });
-          response.headers.set('Content-Disposition', `attachment; filename="audio.wav"; filename*=UTF-8''${encodeURIComponent(path.basename(ticket.file)).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`);
-          return response;
-        } catch (error) {
-          if (['ENOENT', 'ESTALE'].includes((error as NodeJS.ErrnoException).code ?? '')) {
-            exportTickets.delete(c.req.param('id'));
-            return c.json({ error: 'export_changed', message: 'Export is unavailable or changed; export it again.' }, 410);
-          }
-          throw error;
-        }
-      });
+      registerExportRoutes(api, ctx, exportTickets);
 
       // POST /projects/:slug/save
       api.post('/projects/:slug/save', async (c) => {

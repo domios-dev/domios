@@ -30,6 +30,37 @@ it('stores sparse blocks without losing float bits and evicts whole projects', a
   } finally { await rm(root,{recursive:true,force:true}); }
 });
 
+it('stores Float32 records, keeps the most recently used lanes within the project budget and drops older formats', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aus-lane-diet-'));
+  try {
+    const dir = join(root, 'demo'); await mkdir(dir, {recursive:true}); await writeFile(join(dir,'head.json'), '{}');
+    const stale = join(dir, 'cache', 'lanes', 'lane-f64-2'); await mkdir(stale, {recursive:true}); await writeFile(join(stale, 'old.bin'), 'x');
+    const frames = 1024, recordBytes = 20 + 4 + 2 * frames * 4;
+    const lane = (value: number) => ({ post: { left: new Float64Array(frames).fill(value), right: new Float64Array(frames).fill(-value) }, voiceEnd: frames });
+    const commit = async (laneId: string, key: string) => {
+      const stage = (await prepareLaneCache(dir))!;
+      writeStagedLaneBuffer(stage, laneId, key, lane(0.5));
+      await commitLaneCache(root, dir, stage, [{ laneId, key }], 2 * recordBytes);
+      await discardLaneCache(stage);
+    };
+    const [k1, k2, k3] = ['1', '2', '3'].map(c => c.repeat(64));
+    await commit('lane1', k1);
+    expect((await stat(join(dir, 'cache', 'lanes', LANE_ENGINE_VERSION, `lane1-${k1}.bin`))).size).toBe(recordBytes);
+    await expect(stat(stale)).rejects.toMatchObject({ code: 'ENOENT' });
+    await commit('lane2', k2);
+    await utimes(join(dir, 'cache', 'lanes', LANE_ENGINE_VERSION, `lane1-${k1}.bin`), new Date(1), new Date(1));
+    await utimes(join(dir, 'cache', 'lanes', LANE_ENGINE_VERSION, `lane2-${k2}.bin`), new Date(2), new Date(2));
+    const hit = (await readLaneBuffer(dir, 'lane1', k1))!; releaseLaneBuffer(hit); // a hit refreshes lane1
+    await commit('lane3', k3);
+    expect(await readLaneBuffer(dir, 'lane2', k2)).toBeUndefined();
+    for (const [id, key] of [['lane1', k1], ['lane3', k3]] as const) {
+      const kept = (await readLaneBuffer(dir, id, key))!;
+      expect(readLaneFileSync(kept).post.left[0]).toBe(0.5);
+      releaseLaneBuffer(kept);
+    }
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
 it('tolerates eviction of a staging directory before publication', async () => {
   const root = await mkdtemp(join(tmpdir(), 'aus-lane-race-'));
   try {

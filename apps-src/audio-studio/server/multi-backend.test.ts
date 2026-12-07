@@ -287,6 +287,37 @@ describe('Multi-backend shared workspace safety', () => {
     } finally { srv.dispose(); }
   });
 
+  it('strips stems from kept revisions except the latest, pinned and actively rendering ones', async () => {
+    const ws = await makeTempWorkspace();
+    const srv = await createServerApp({ workspaceDir: ws, modules: [libraryDomain] });
+    try {
+      await srv.store.create('diet', 'Diet');
+      const projectDir = srv.store.dir('diet');
+      const renderRoot = srv.loadedConfig.config.renderRoot;
+      const tone = encodeWav([Float64Array.from({ length: 480 }, (_, i) => Math.sin(i / 7) * 0.5), new Float64Array(480)], 48000, 24);
+      for (const revision of [1, 2, 3, 4]) {
+        await writeContractRender({ renderRoot, projectDir, slug: 'diet', revision, sampleRate: 48000, bitDepth: 24, output: { ...makeSilentRenderOutput(), stems: [{ name: 'lead', lane: 'lane1', wav: tone }] } });
+      }
+      await addPin(renderRoot, 'diet', { revision: 1, by: 'owner' });
+      await registerRenderLease(projectDir, 2, 'active');
+      const stemsOf = (revision: number) => path.join(renderRoot, 'diet', String(revision), 'stems');
+      try {
+        const dry = await pruneRendersAndSnapshots({ renderRoot, projectDir, slug: 'diet', renderKeep: 5, dryRun: true });
+        expect(dry.strippedStemRevisions).toEqual([3]);
+        await expect(fs.access(stemsOf(3))).resolves.toBeUndefined();
+        const result = await pruneRendersAndSnapshots({ renderRoot, projectDir, slug: 'diet', renderKeep: 5 });
+        expect(result.keptRevisions).toEqual([1, 2, 3, 4]);
+        expect(result.strippedStemRevisions).toEqual([3]);
+      } finally {
+        await releaseRenderLease(projectDir, 'active');
+      }
+      await expect(fs.access(stemsOf(3))).rejects.toMatchObject({ code: 'ENOENT' });
+      const manifest = JSON.parse(await fs.readFile(path.join(renderRoot, 'diet', '3', 'render.json'), 'utf8')) as { stems: unknown[] };
+      expect(manifest.stems).toEqual([]);
+      for (const revision of [1, 2, 4]) await expect(fs.access(path.join(stemsOf(revision), 'lead.wav'))).resolves.toBeUndefined();
+    } finally { srv.dispose(); }
+  });
+
   it('does not rewrite a pinned revision when another renderer publishes it', async () => {
     const ws = await makeTempWorkspace();
     const srv = await createServerApp({ workspaceDir: ws, modules: [libraryDomain] });

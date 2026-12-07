@@ -5,7 +5,8 @@ import { createVoiceFromGraph } from '../../synth/core/graph';
 import { BUILT_IN_ENGINE_MAP, defaultParamsForEngine } from '../../synth/core/registry';
 import { renderProject } from './mix';
 
-// Captured from the pre-sampler renderer at e722049, using this scratch project.
+// Captured from the pre-sampler renderer at e722049, using this scratch project;
+// re-captured when lane taps became Float32 for the lane-f32-1 cache.
 it('preserves the breakpoint automation project golden', async () => {
   const engine = BUILT_IN_ENGINE_MAP.get('subtractive')!;
   const doc = createFixtureDoc({ slug: 'automation-golden', sampleRate: 8000, bars: 1, sections: [], samples: [] });
@@ -24,6 +25,6 @@ it('preserves the breakpoint automation project golden', async () => {
     createVoice: (instrument, note, rate, pcm) => createVoiceFromGraph(engine, instrument, note, rate, pcm),
   });
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-  expect(sha(output.mix)).toBe('8c2a0ff30e96cef313cba49ba795c9d6b46ad4e6793f9415715bb5a6eb0645fe');
-  expect(output.stems.map(stem => [stem.name, sha(stem.wav)])).toEqual([['bass', '4d8ef1c5db0ab17319d09384df694d6ffef0e5dff08323b13b0bc47557fb8bff']]);
+  expect(sha(output.mix)).toBe('3625d1113347878bf923941f5130be044ef847afe5fc5afd3e84fcd5adfca0f1');
+  expect(output.stems.map(stem => [stem.name, sha(stem.wav)])).toEqual([['bass', 'cbd7ca5319c7a2b4374b15bac65c9aa20d5480b69cd42dcac66eb5395687574c']]);
 });

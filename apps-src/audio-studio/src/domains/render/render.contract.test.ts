@@ -518,8 +518,8 @@ describe('render contract, determinism, atomicity, autosave, retention, export &
     const durationSec = dec.frames / dec.sampleRate;
     expect(durationSec).toBeGreaterThanOrEqual(16.0);
     expect(durationSec).toBeLessThanOrEqual(26.0);
-    // Stems also written next to export
-    const leadStemBytes = await fs.readFile(path.join(ws, 'stems', 'lead.wav'));
+    // DAW stems also written next to export, numbered in lane order and named after the lane
+    const leadStemBytes = await fs.readFile(path.join(ws, 'stems', '01 Lead.wav'));
     expect(decodeWav(leadStemBytes).frames).toBe(dec.frames);
 
     // 4. Reject path traversal outside workspace
@@ -576,14 +576,19 @@ describe('render contract, determinism, atomicity, autosave, retention, export &
 
     const { api, printed } = b.makeCliApi('demo', false, callerCwd);
     await renderCli.nouns.export.verbs.wav.run(
-      { _: [], flags: { out: './local-exports/mix.wav', stems: true, bits: '24' } },
+      { _: [], flags: { out: './local-exports/mix.wav', stems: true, midi: true, bits: '24' } },
       api,
     );
 
     const expectedOut = path.resolve(callerCwd, 'local-exports', 'mix.wav');
-    const expectedLeadStem = path.resolve(callerCwd, 'local-exports', 'stems', 'lead.wav');
+    const expectedLeadStem = path.resolve(callerCwd, 'local-exports', 'stems', '01 Lead.wav');
+    const expectedReadme = path.resolve(callerCwd, 'local-exports', 'stems', 'README.txt');
+    const expectedMidi = path.resolve(callerCwd, 'local-exports', 'mix.mid');
     const entry = printed.pop()!;
-    const payload = entry.value as { out: string; stems: Array<{ name: string; path: string }> };
+    const payload = entry.value as { out: string; stems: Array<{ name: string; path: string }>; files: string[] };
+    expect(payload.files).toEqual(expect.arrayContaining([expectedOut, expectedLeadStem, expectedReadme, expectedMidi]));
+    expect(await fs.readFile(expectedReadme, 'utf8')).toContain('01 Lead.wav');
+    expect((await fs.readFile(expectedMidi)).subarray(0, 4).toString('ascii')).toBe('MThd');
 
     expect(path.isAbsolute(payload.out)).toBe(true);
     expect(payload.out).toBe(expectedOut);

@@ -1,37 +1,45 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { openSync, readSync, closeSync, writevSync, renameSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { openSync, readSync, closeSync, writevSync, renameSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import * as path from 'node:path';
 import { isPidAlive, withProjectFileLock } from '../../../../server/lock';
 import { SLUG_REGEX } from '../../../../server/schemas';
 import { projectExists } from '../../../../server/project-locator.mjs';
 import type { LaneVoiceBuffer } from './mix';
 
-// Change this whenever synthesis, scheduling, or lane processing changes.
-export const LANE_ENGINE_VERSION = 'lane-f64-2';
-export const DEFAULT_LANE_CACHE_BYTES = 1536 * 1024 * 1024;
+// Change this whenever synthesis, scheduling, lane processing or the record format changes.
+export const LANE_ENGINE_VERSION = 'lane-f32-1';
+/** Per-project cap; only the two most recently rendered projects keep a lane cache. */
+export const DEFAULT_LANE_CACHE_BYTES = 128 * 1024 * 1024;
 const BLOCK = 4096;
+const MAGIC = 'AUSLANE2';
+const SAMPLE_BYTES = 4;
 export interface CachedLane { post: LaneVoiceBuffer; raw?: LaneVoiceBuffer; voiceEnd: number }
 export interface CachedLaneFile { file: string; fd?: number; frames: number; voiceEnd: number; hasRaw: boolean }
 export type CachedLaneInput = CachedLane | CachedLaneFile;
 export const isCachedLaneFile = (lane: CachedLaneInput): lane is CachedLaneFile => 'file' in lane;
 export const laneContentHash = (value: unknown) => createHash('sha256').update(JSON.stringify([LANE_ENGINE_VERSION, value])).digest('hex');
 
-function nonzeroBlock(channels: Float64Array[], start: number, frames: number): boolean {
+/** Round a lane tap to Float32 in place so cached and cold renders stay byte-identical. */
+export function quantizeLaneTap(buffer: LaneVoiceBuffer): void {
+  for (const channel of [buffer.left, buffer.right]) for (let i = 0; i < channel.length; i++) channel[i] = Math.fround(channel[i]);
+}
+
+function nonzeroBlock(channels: Float32Array[]): boolean {
   for (const channel of channels) {
-    const words = new Uint32Array(channel.buffer, channel.byteOffset + start * 8, frames * 2);
+    const words = new Uint32Array(channel.buffer, channel.byteOffset, channel.length);
     for (let i = 0; i < words.length; i++) if (words[i] !== 0) return true;
   }
   return false;
 }
 
-// Sparse Float64 records preserve every bit; generic compression would change the I/O and memory profile.
+// Sparse Float32 records hold taps already rounded by quantizeLaneTap, so no bits are lost.
 export function writeStagedLaneBuffer(dir: string, laneId: string, key: string, lane: CachedLane): CachedLaneFile {
   const file = path.join(dir, filename(laneId, key));
   const channels = lane.raw ? [lane.post.left, lane.post.right, lane.raw.left, lane.raw.right] : [lane.post.left, lane.post.right];
   const frames = channels[0].length;
   if (channels.some(c => c.length !== frames)) throw new Error('Mismatched lane buffer lengths');
-  const header = Buffer.alloc(20); header.write('AUSLANE1'); header.writeUInt32LE(frames,8); header.writeUInt32LE(lane.voiceEnd,12); header.writeUInt32LE(channels.length,16);
+  const header = Buffer.alloc(20); header.write(MAGIC); header.writeUInt32LE(frames,8); header.writeUInt32LE(lane.voiceEnd,12); header.writeUInt32LE(channels.length,16);
   const fd = openSync(file, 'wx');
   try {
     let parts: Buffer[] = [header];
@@ -46,9 +54,10 @@ export function writeStagedLaneBuffer(dir: string, laneId: string, key: string, 
     };
     for (let start=0; start<frames; start+=BLOCK) {
       const count = Math.min(BLOCK, frames-start);
-      if (!nonzeroBlock(channels,start,count)) continue;
+      const block = channels.map(channel => Float32Array.from(channel.subarray(start, start+count)));
+      if (!nonzeroBlock(block)) continue;
       const index = Buffer.allocUnsafe(4); index.writeUInt32LE(start); parts.push(index);
-      for (const channel of channels) parts.push(Buffer.from(channel.buffer,channel.byteOffset+start*8,count*8));
+      for (const channel of block) parts.push(Buffer.from(channel.buffer,channel.byteOffset,channel.byteLength));
       if (parts.length >= 64) flush();
     }
     flush();
@@ -68,9 +77,12 @@ export async function readLaneBuffer(projectDir: string, laneId: string, key: st
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
   try {
     const header = Buffer.alloc(20);
-    if (readSync(fd, header, 0, 20, 0) !== 20 || header.toString('ascii', 0, 8) !== 'AUSLANE1') { closeSync(fd); return undefined; }
+    if (readSync(fd, header, 0, 20, 0) !== 20 || header.toString('ascii', 0, 8) !== MAGIC) { closeSync(fd); return undefined; }
     const frames = header.readUInt32LE(8), voiceEnd = header.readUInt32LE(12), count = header.readUInt32LE(16);
     if ((count !== 2 && count !== 4) || voiceEnd > frames || frames > 384000 * 3600) { closeSync(fd); return undefined; }
+    // A hit refreshes the record's age so the per-project budget evicts the least recently used lanes.
+    const now = new Date();
+    try { utimesSync(file, now, now); } catch { /* a concurrent eviction may unlink it; the open descriptor stays readable */ }
     return { file, fd, frames, voiceEnd, hasRaw: count === 4 };
   } catch (error) { closeSync(fd); throw error; }
 }
@@ -116,9 +128,11 @@ export function forEachLaneBlock(lane: CachedLaneFile, visit: (start: number, le
       const frames = Math.min(BLOCK, lane.frames-start);
       const arrays = Array.from({length:count}, () => new Float64Array(frames));
       if (next === start) {
+        const data = Buffer.allocUnsafe(frames * SAMPLE_BYTES);
+        const samples = new Float32Array(data.buffer, data.byteOffset, frames);
         for (const array of arrays) {
-          const data = Buffer.from(array.buffer);
           readExact(data, 0, data.length, position); position += data.length;
+          array.set(samples);
         }
         advance();
       } else if (next !== -1 && next < start) throw new Error('Lane cache read failed: invalid index');
@@ -157,6 +171,8 @@ export async function commitLaneCache(projectsRoot:string, projectDir:string, st
         }
         for (const old of readdirSync(dir)) if (old.startsWith(`${lane.laneId}-`) && old.endsWith('.bin') && old !== name) rmSync(path.join(dir,old),{force:true});
       }
+      trimProjectLaneCacheLocked(dir, new Set(entries.map(lane => filename(lane.laneId, lane.key))), maxBytes);
+      await removeStaleLaneVersionsLocked(projectDir);
       const now=new Date(); utimesSync(dir,now,now);
     });
     const projects = await fs.readdir(projectsRoot, { withFileTypes: true });
@@ -167,9 +183,30 @@ export async function commitLaneCache(projectsRoot:string, projectDir:string, st
     }
     // In-memory LRU libraries cannot coordinate persisted whole-project eviction across processes.
     candidates.sort((a,b) => b.time - a.time || a.dir.localeCompare(b.dir));
-    let used = 0;
-    for (let i=0; i<candidates.length; i++) { const item = candidates[i]; if (i < 2 && used + item.bytes <= maxBytes) used += item.bytes; else await withProjectFileLock(path.dirname(path.dirname(path.dirname(item.dir))), () => evictCacheDir(item.dir)); }
+    for (let i=0; i<candidates.length; i++) { const item = candidates[i]; if (i >= 2 || item.bytes > maxBytes) await withProjectFileLock(path.dirname(path.dirname(path.dirname(item.dir))), () => evictCacheDir(item.dir)); }
   }, {slug:'lane-cache-budget'});
+}
+
+/** Keep just-committed lanes first, then the most recently used ones, within the per-project budget. */
+function trimProjectLaneCacheLocked(dir: string, committed: ReadonlySet<string>, maxBytes: number): void {
+  const files = readdirSync(dir, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith('.bin')).map(entry => {
+    const stat = statSync(path.join(dir, entry.name));
+    return { name: entry.name, bytes: stat.size, time: stat.mtimeMs, committed: committed.has(entry.name) };
+  });
+  files.sort((a, b) => Number(b.committed) - Number(a.committed) || b.time - a.time || a.name.localeCompare(b.name));
+  let used = 0;
+  for (const file of files) {
+    if (used + file.bytes <= maxBytes) used += file.bytes;
+    else rmSync(path.join(dir, file.name), { force: true });
+  }
+}
+
+/** Caller holds the project lock; earlier record formats can never be read again. */
+async function removeStaleLaneVersionsLocked(projectDir: string): Promise<void> {
+  const root = path.join(projectDir, 'cache', 'lanes');
+  for (const entry of await fs.readdir(root, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== LANE_ENGINE_VERSION) await evictCacheDir(path.join(root, entry.name));
+  }
 }
 
 // Called with the project lock. Never remove a stage owned by a live renderer.

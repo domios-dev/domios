@@ -12,6 +12,7 @@ import type {
   OpsRequest,
   OpsResult,
   ProjectDoc,
+  ProjectListItem,
   ProjectStore,
   Services,
   StudioConfig,
@@ -150,13 +151,15 @@ export function createProjectStore(opts: {
       for (const slug of metadataCache.keys()) if (!existing.has(slug)) { metadataCache.delete(slug); docCache.delete(slug); }
       const projects = (await Promise.all(directories.map(async (entry) => {
         try {
-          const key = signature(await fs.stat(docPath(entry.name), { bigint: true }));
+          const info = await fs.stat(docPath(entry.name), { bigint: true });
+          const key = signature(info);
+          const located = { updatedAt: Number(info.mtimeMs), dir: path.resolve(dir(entry.name)) };
           const metadata = metadataCache.get(entry.name);
-          if (metadata?.signature === key) return { slug: metadata.slug, title: metadata.title, revision: metadata.revision };
+          if (metadata?.signature === key) return { slug: metadata.slug, title: metadata.title, revision: metadata.revision, ...located };
           const doc = await readDoc(entry.name);
-          return { slug: doc.slug, title: doc.title, revision: doc.revision };
+          return { slug: doc.slug, title: doc.title, revision: doc.revision, ...located };
         } catch { return null; }
-      }))).filter((project): project is { slug: string; title: string; revision: number } => project !== null);
+      }))).filter((project): project is Required<ProjectListItem> => project !== null);
       projects.sort((a, b) => a.slug.localeCompare(b.slug));
       return projects;
     },

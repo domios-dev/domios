@@ -98,9 +98,13 @@ const reviewModule: DomainModule = {
         }
       }
 
-      if (stemQuery && ctx.services['render.ensureStems']) {
+      // Autosave renders skip stems; per-lane peak/RMS for the window needs them, so build them once here.
+      if ((stemQuery || manifest.stems.length === 0) && ctx.services['render.ensureStems']) {
         try { manifest = await ctx.services['render.ensureStems'](slug, manifest.revision); }
-        catch (error) { return c.json({ error: 'render_failed', message: error instanceof Error ? error.message : String(error) }, 500); }
+        catch (error) {
+          // A mix listen still answers without lanes (a pinned stemless render cannot gain stems).
+          if (stemQuery) return c.json({ error: 'render_failed', message: error instanceof Error ? error.message : String(error) }, 500);
+        }
       }
       const snapshot = (await readSavedSnapshot(ctx.store.dir(slug), manifest.revision)) ?? liveDoc;
       const sig = snapshot.tempo.sig;

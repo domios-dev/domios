@@ -31,7 +31,7 @@ import {
 import { actorSchema, opsRequestSchema, slugSchema, undoRequestSchema } from './schemas';
 import { BrowserUnavailableError, captureUiSnapshot } from './snapshot';
 import { createProjectStore, type ExtendedProjectStore } from './store';
-import { resolveBrowser, resolveFfmpeg } from './tools';
+import { exportCapabilities, resolveBrowser, resolveFfmpeg } from './tools';
 import { cleanupWorkspace, pruneStorage, storageReport } from './storage';
 import { atomicWriteFile } from './atomic-write';
 import { prunePreviewCaches } from '../src/domains/render/core/lane-cache';
@@ -154,7 +154,7 @@ export async function createServerApp(opts: CreateServerAppOptions = {}): Promis
   store.setHandlers(handlers);
 
   api.get('/health', async (c) => {
-    const [ffmpeg, browser] = await Promise.all([resolveFfmpeg(config), resolveBrowser(config)]);
+    const [ffmpeg, browser, exports] = await Promise.all([resolveFfmpeg(config), resolveBrowser(config), exportCapabilities(config)]);
     return c.json({
       ok: true,
       instanceId,
@@ -168,6 +168,7 @@ export async function createServerApp(opts: CreateServerAppOptions = {}): Promis
         ffmpeg: ffmpeg ? { available: true, path: ffmpeg } : { available: false, path: null },
         browser: browser ? { available: true, path: browser } : { available: false, path: null },
       },
+      exportCapabilities: exports,
     });
   });
 

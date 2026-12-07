@@ -21,7 +21,7 @@ import { encodeWav, type BitDepth } from './wav';
 import { contractStemBytes } from './stem-artifact';
 import type { MasterTelemetrySeries } from './fx/master-telemetry';
 import { makeTelemetrySeries } from './fx/master-telemetry';
-import { laneContentHash, isCachedLaneFile, readLaneFileSync, releaseLaneBuffer, forEachLaneBlock, writeStagedLaneBuffer, type CachedLaneInput } from './lane-buffer-cache';
+import { laneContentHash, isCachedLaneFile, quantizeLaneTap, readLaneFileSync, releaseLaneBuffer, forEachLaneBlock, writeStagedLaneBuffer, type CachedLaneInput } from './lane-buffer-cache';
 
 export class ServiceUnavailableError extends Error {
   readonly code = 'service_unavailable';
@@ -316,8 +316,10 @@ export function mixRenderedLanes(
     .filter((lane) => input.disableRawSourceOptimization || rawSources.has(lane.id))
     .map((lane) => {
       const cached = input.cachedLanes?.[lane.id];
-      return [lane.id, cached && !isCachedLaneFile(cached) && cached.raw
-        ? cached.raw : { left: laneBufs[lane.id].left.slice(), right: laneBufs[lane.id].right.slice() }];
+      if (cached && !isCachedLaneFile(cached) && cached.raw) return [lane.id, cached.raw];
+      const tap = { left: laneBufs[lane.id].left.slice(), right: laneBufs[lane.id].right.slice() };
+      quantizeLaneTap(tap);
+      return [lane.id, tap];
     }));
 
   for (let l = 0; l < lanes.length; l++) {
@@ -398,7 +400,7 @@ export function mixRenderedLanes(
         fxFns.applyRmsComp(buf.left, buf.right, lane.comp, sampleRate);
       }
     }
-
+    if (buf && !cached) quantizeLaneTap(buf);
 
     if (buf && !cached && input.cacheStage && input.cacheStage.keys[lane.id]) {
       try {

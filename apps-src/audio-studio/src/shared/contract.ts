@@ -229,8 +229,15 @@ export type StudioEvent =
   | { type: 'asks_changed'; project: string }
   | { type: 'open_project'; project: string; target?: string };
 export interface EventBus { emit(e: StudioEvent): void; on<T extends StudioEvent['type']>(type: T, fn: (e: Extract<StudioEvent, { type: T }>) => void): () => void }
+export interface ProjectListItem {
+  slug: string; title: string; revision: number;
+  /** Project document mtime, ms since epoch. */
+  updatedAt?: number;
+  /** Absolute project folder. */
+  dir?: string;
+}
 export interface ProjectStore {
-  list(): Promise<Array<{ slug: string; title: string; revision: number }>>;
+  list(): Promise<ProjectListItem[]>;
   create(slug: string, title?: string): Promise<ProjectDoc>;
   get(slug: string): Promise<ProjectDoc>;
   getAsks(slug: string): Promise<Ask[]>;
@@ -269,6 +276,9 @@ export interface RenderManifest {
   renderedAt: string; sha256: string;
   laneCache?: { hits: string[]; misses: string[] };
 }
+export type ExportFormat = 'wav' | 'flac' | 'mp3';
+/** What `POST /projects/:slug/export` can write on this server (`GET /health`). */
+export interface ExportCapabilities { wav: true; flac: boolean; mp3: boolean; stems: true; midi: true }
 export interface Services {
   'library.prepareOps'?: (doc: ProjectDoc, request: OpsRequest) => Promise<Map<number, unknown>>;
   'library.pcm'?: (project: string, sampleId: string, sliceId?: string) => Promise<Pcm>;
