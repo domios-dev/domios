@@ -186,9 +186,15 @@ pub async fn open(path: PathBuf) -> codeterm_neighbors::Result<()> {
             "xdg-open"
         };
         let mut command = std::process::Command::new(program);
-        command.arg(&path);
         #[cfg(windows)]
-        codeterm_util::process_util::no_window_std(&mut command);
+        {
+            let clean =
+                codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy()).replace('/', "\\");
+            command.arg(&clean);
+            codeterm_util::process_util::no_window_std(&mut command);
+        }
+        #[cfg(not(windows))]
+        command.arg(&path);
         command.spawn().map_err(|_| Error::Gateway)?;
         Ok(())
     })

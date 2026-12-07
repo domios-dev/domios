@@ -8,6 +8,10 @@ fn windows_select_strips_verbatim_prefix_and_quotes_spaces() {
         windows_select_raw_arg(r"\\?\C:\Users\Owner\My Videos\clip 1.mp4").unwrap(),
         r#"/select,"C:\Users\Owner\My Videos\clip 1.mp4""#
     );
+    assert_eq!(
+        windows_select_raw_arg("C:/Users/Owner/My Videos/clip 1.mp4").unwrap(),
+        r#"/select,"C:\Users\Owner\My Videos\clip 1.mp4""#
+    );
     assert!(windows_select_raw_arg(r#"C:\bad"quote.mp4"#).is_err());
     assert!(windows_select_raw_arg("").is_err());
 }

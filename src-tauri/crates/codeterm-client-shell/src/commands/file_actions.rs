@@ -21,7 +21,7 @@ pub(crate) fn linux_show_items_args(path: &Path) -> Option<Vec<String>> {
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn windows_select_raw_arg(raw_path: &str) -> Result<String, String> {
-    let clean = codeterm_paths::strip_verbatim_prefix(raw_path);
+    let clean = codeterm_paths::strip_verbatim_prefix(raw_path).replace('/', "\\");
     if clean.is_empty() || clean.contains('"') || clean.chars().any(char::is_control) {
         return Err("Invalid file path for Explorer reveal".into());
     }
@@ -87,7 +87,7 @@ pub async fn reveal_file(path: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let clean = codeterm_paths::strip_verbatim_prefix(&path);
         let target = Path::new(&clean);
-        if !target.is_absolute() || !target.is_file() {
+        if !target.is_absolute() || !target.exists() {
             return Err("File is no longer available".into());
         }
         spawn_reveal_for_os(&clean, target)
