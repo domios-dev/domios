@@ -584,8 +584,11 @@ button.ct-card__head {
   inset: 0 12px auto 12px;
   height: 1px;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ct-fg) 34%, transparent), transparent) no-repeat;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ct-fg) 27%, transparent), transparent) no-repeat;
   background-size: 35% 100%;
+  /* Fades out toward both ends of the row instead of stopping at a hard edge. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
   animation: ct-live-flow 1.8s linear infinite;
 }
 @keyframes ct-live-flow { from { background-position: -35% 0; } to { background-position: 135% 0; } }
