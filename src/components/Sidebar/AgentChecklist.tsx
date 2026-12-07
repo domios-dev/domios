@@ -1,6 +1,6 @@
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus, ListChecks } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { BusyState } from "../shared/BusyState";
 import { ChecklistItemDetail } from "./ChecklistItemDetail";
@@ -86,8 +86,15 @@ export function AgentChecklistDisclosure({ tabId, title, children, plans = [] }:
   return <>{children(toggle, detail)}</>;
 }
 
-export function ChecklistToggleButton({ toggle, title }: { toggle: ChecklistToggle; title: string }) {
-  const label = `Checklist for ${title}`;
+/** The checklist's own mark: three list rows, each a bullet and a line. While the agent works it stands in for
+ *  the activity dots, and its rows light one after another, top to bottom, in the dots' rhythm: the same three
+ *  dots, now visibly walking a list. At rest it is still. */
+export function ChecklistGlyph({ rhythm }: { rhythm?: "work" | "thinking" | "streaming" | "compacting" }) {
+  return <span aria-hidden="true" className="ct-checklist-glyph" data-rhythm={rhythm}><i /><i /><i /></span>;
+}
+
+export function ChecklistToggleButton({ toggle, title, working }: { toggle: ChecklistToggle; title: string; working?: { label: string; rhythm: "work" | "thinking" | "streaming" | "compacting" } }) {
+  const label = working ? `Checklist for ${title}, ${working.label}` : `Checklist for ${title}`;
   return (
     <button
       type="button"
@@ -96,13 +103,15 @@ export function ChecklistToggleButton({ toggle, title }: { toggle: ChecklistTogg
       aria-label={label}
       title={label}
       data-expanded={toggle.expanded ? "true" : "false"}
+      data-working={working ? "true" : undefined}
+      data-testid={working ? "tab-working-activity" : undefined}
       className="sidebar-checklist-toggle"
       onClick={(event) => {
         event.stopPropagation();
         toggle.onToggle();
       }}
     >
-      <ListChecks size={11} aria-hidden="true" />
+      <ChecklistGlyph rhythm={working?.rhythm} />
     </button>
   );
 }

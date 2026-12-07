@@ -491,6 +491,9 @@ function TabItemInner({
   const iconStatusLabel = tabState.label || backgroundLabel;
   const ptyPrompt = usePtyStartupPromptState(tab.id);
   const ptyPromptBadge = ptyPromptStatusBadge(ptyPrompt);
+  // An agent with a checklist shows its work as the checklist mark walking its rows, in place of the dots.
+  const checklistWorking = checklistToggle && showActivityMarkers && !ptyPromptBadge && hasAgent && tabState.active
+    ? { label: tabState.label, rhythm: tabState.phase } : undefined;
   const harnessIcon = provider ? (
             <ProviderGlyph
               iconSvg={provider.iconSvg} fallbackIconSvg={provider.fallbackIconSvg}
@@ -624,7 +627,7 @@ function TabItemInner({
             {rowText.title}
           </span>
           {showActivityMarkers && !ptyPromptBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} placement="title" remote={Boolean(remote)} />}
-          {showActivityMarkers && !ptyPromptBadge && hasAgent && (
+          {showActivityMarkers && !ptyPromptBadge && hasAgent && !checklistWorking && (
             tabState.active
               ? <TabWorkingActivity activity={tabState} label={tabState.label} />
               : backgroundLabel && <TabBackgroundActivity label={backgroundLabel} />
@@ -699,9 +702,9 @@ function TabItemInner({
       >
         {accessibleTitle} tab status {ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && !ptyPromptBadge && `, ${backgroundLabel}`}
       </span>}
-      {!touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
+      {!touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} working={checklistWorking} />}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
-        {touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}
+        {touchMode && checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} working={checklistWorking} />}
         {attachmentToggle && attachmentToggle.count > 0 && <AttachmentToggleButton toggle={attachmentToggle} />}
         {touchMode && tabMenu}
       </div>
