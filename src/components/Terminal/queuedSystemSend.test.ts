@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyDeliveryStatus, deliveryState, isStaleSystemHold, reconcileDeliveryStatusesModel, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
+import { hasHeldSystemSend, shouldReconcileOnTurnEnd } from "./useIdleHeldSendReconcile";
 
 const held = (sendId: string, correlationId: string, system: boolean): ChatSendStatus => ({
   tab_id: "halley", send_id: sendId, state: "held", sequence: 1, ledger_id: "ledger", retained_from: 1, error: null, correlationId,
@@ -37,3 +38,22 @@ describe("stale queued system sends", () => {
   });
 });
 
+
+describe("reconciling held system sends when a turn ends", () => {
+  const heldReport = sendFor(held("kick-rework", "kick-token", true));
+  const heldUserSend = sendFor(held("mine", "mine-token", false));
+
+  it("reads the status once on working -> idle while a system send is held", () => {
+    expect(shouldReconcileOnTurnEnd("working", "idle", [heldReport])).toBe(true);
+    expect(shouldReconcileOnTurnEnd("working", "waiting-on-user", [heldReport])).toBe(true);
+  });
+
+  it("stays quiet without a held system send or without a turn ending", () => {
+    expect(shouldReconcileOnTurnEnd("working", "idle", [heldUserSend])).toBe(false);
+    expect(shouldReconcileOnTurnEnd("working", "idle", [{ ...heldReport, dismissed: true }])).toBe(false);
+    expect(shouldReconcileOnTurnEnd("idle", "idle", [heldReport])).toBe(false);
+    expect(shouldReconcileOnTurnEnd(undefined, "idle", [heldReport])).toBe(false);
+    expect(shouldReconcileOnTurnEnd("working", "working", [heldReport])).toBe(false);
+    expect(hasHeldSystemSend([heldReport, heldUserSend])).toBe(true);
+  });
+});

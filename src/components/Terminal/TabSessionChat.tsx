@@ -293,7 +293,7 @@ function TabSessionChatBody({
   } = useChatSession({
     hostRows:hostAccountRows,
     transcriptOrder: effectiveChatBackend ? "source" : "timestamp",
-    showLiveTools: supportsChatTranscriptActivity(descriptor, tab?.backing, effectiveChatBackend),
+    showLiveTools: supportsChatTranscriptActivity(descriptor, tab?.backing, effectiveChatBackend), activityKind: agentActivity.kind,
     tabId,
     cwd,
     agentSessionId,

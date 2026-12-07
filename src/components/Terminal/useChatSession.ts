@@ -63,6 +63,8 @@ import {
 } from "./transcriptStore";
 import { normalizeChatSendStatusTab, reconcileTrackedChatMessages, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
 import { observeDeliveryStatus } from "./chatSendStore";
+import { useIdleHeldSendReconcile } from "./useIdleHeldSendReconcile";
+import type { TabActivity } from "../../lib/tabActivity";
 import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
 import { useChatWindowView } from "./useChatWindowView";
@@ -127,6 +129,7 @@ export function useChatSession({
   hostRows,
   transcriptOrder,
   showLiveTools = false,
+  activityKind,
   mountedRangeKeysRef,
 }: {
   tabId: string;
@@ -151,6 +154,8 @@ export function useChatSession({
   hostRows?:readonly ChatMessage[];
   transcriptOrder?: TranscriptOrder;
   showLiveTools?: boolean;
+  /** The tab's agent activity; a turn ending re-reads held system sends once. */
+  activityKind?: TabActivity["kind"];
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
 }) {
   const activatedRef = useRef(false);
@@ -421,6 +426,7 @@ export function useChatSession({
   }, [reconcileSendStatuses, tabId]);
 
   useChatSendStatusSubscription(tabId, observeChatSendStatus, reconcileSendStatuses);
+  useIdleHeldSendReconcile(tabId, activityKind, reconcileSendStatuses);
 
   const isCurrentOlderRead = useCallback((generationAtRequest: number, signal: AbortSignal) =>
     !signal.aborted && activeRef.current && attachmentStateRef.current === "attached"
