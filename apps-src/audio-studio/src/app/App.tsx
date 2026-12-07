@@ -6,7 +6,8 @@ import type { Actor, PanelDef, PanelProps, ProjectDoc, RenderManifest, StudioEve
 import { AppShellView } from './AppShellView';
 import { useAppTransport } from './useAppTransport';
 import { apiGet, apiUrl, createUiApi, getProject, listProjects, type ProjectSummary } from './api';
-import type { ExportCapabilities, ExportOptions } from './ExportSheet';
+import type { ExportOptions } from './ExportSheet';
+import { useExportCapabilities } from './useExportCapabilities';
 import {
   hasDomiosOpenApp,
   hasOpenProjectHandle,
@@ -277,16 +278,7 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
   const [exportSheetOpen, setExportSheetOpen] = useState<boolean>(
     () => initialUrlOpts.tab?.toLowerCase() === 'export',
   );
-  const [exportCapabilities, setExportCapabilities] = useState<ExportCapabilities | null>(null);
-  // The sheet offers only what this server can write; ask once each time it opens.
-  useEffect(() => {
-    if (!exportSheetOpen) return;
-    let live = true;
-    void apiGet<{ exportCapabilities?: ExportCapabilities }>('health')
-      .then((health) => { if (live) setExportCapabilities(health?.exportCapabilities ?? null); })
-      .catch(() => { if (live) setExportCapabilities(null); });
-    return () => { live = false; };
-  }, [exportSheetOpen]);
+  const exportCapabilities = useExportCapabilities(exportSheetOpen);
   const [agentCue, setAgentCue] = useState<AgentCuePayload | null>(null);
   const [pendingProjectSwitch, setPendingProjectSwitch] = useState<{ project: string; target?: string; agent: boolean } | null>(null);
   const [playLoading, setPlayLoading] = useState(false);
