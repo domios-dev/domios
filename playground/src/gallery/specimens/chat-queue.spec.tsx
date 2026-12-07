@@ -56,10 +56,9 @@ function Queue({ items, open, onToggle }: { items: Queued[]; open: boolean; onTo
   const [head, ...rest] = items;
   return <>
     <ChatQueueDivider count={items.length} />
-    <Row message={message(head)} queued fresh={head.fresh}>
-      <ChatQueueMore hidden={rest.length} open={open} onToggle={onToggle} />
-    </Row>
+    <Row message={message(head)} queued fresh={head.fresh} />
     {open && rest.map((item) => <Row key={item.id} message={message(item)} queued fresh={item.fresh} />)}
+    <ChatQueueMore hidden={rest.length} open={open} onToggle={onToggle} />
   </>;
 }
 

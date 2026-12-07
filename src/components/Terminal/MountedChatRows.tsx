@@ -124,6 +124,7 @@ export const MountedChatRows = memo(function MountedChatRows({
               Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id))) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
+            queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
             queueFresh={freshQueued.has(msg.id)}
             sourceOrdinal={identities[messageIndex].ordinal}

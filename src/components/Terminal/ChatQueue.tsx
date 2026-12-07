@@ -24,16 +24,23 @@ export function queuedRowIds(
   return ids;
 }
 
-/** The line over the queue; the same separator the transcript uses between days. Its count pops when one joins. */
+/** A count that rolls in when it changes, so a message joining the queue is noticed without the line blinking. */
+function RollingCount({ value }: { value: number }) {
+  return <span key={value} className="ct-chat-queue-count">{value}</span>;
+}
+
+/** The line over the queue; the same separator the transcript uses between days. */
 export function ChatQueueDivider({ count }: { count: number }) {
   return (
-    <div data-testid="chat-queue-divider" className="ct-chat-queue-divider" key={count}>
-      <ChatDaySeparator label={count > 1 ? `Queued · ${count}` : "Queued"} />
+    <div data-testid="chat-queue-divider" className="ct-chat-queue-divider">
+      <ChatDaySeparator label={count > 1 ? `Queued · ${count}` : "Queued"}>
+        Queued{count > 1 && <> · <RollingCount value={count} /></>}
+      </ChatDaySeparator>
     </div>
   );
 }
 
-/** The quiet link under the next queued message that opens or folds the rest. */
+/** The quiet link at the bottom of the queue that opens or folds the rest. */
 export function ChatQueueMore({ hidden, open, onToggle }: { hidden: number; open: boolean; onToggle: () => void }) {
   if (hidden < 1) return null;
   return (
@@ -43,9 +50,8 @@ export function ChatQueueMore({ hidden, open, onToggle }: { hidden: number; open
       aria-expanded={open}
       onClick={onToggle}
       className="ct-chat-queue-more"
-      key={open ? "open" : hidden}
     >
-      {open ? `Fold ${hidden} queued` : `${hidden} more queued`}
+      {open ? <>Fold {hidden} queued</> : <><RollingCount value={hidden} /> more queued</>}
     </button>
   );
 }

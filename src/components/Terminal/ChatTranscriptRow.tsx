@@ -74,6 +74,8 @@ export interface ChatTranscriptRowProps {
   deliveryBehindTurn?: boolean;
   /** Set on the next message waiting for the agent: draws the queue line over it and the fold under it. */
   queueHead?: ChatQueueHead;
+  /** Set on the queue's last visible message: the head while folded, the newest while open. Renders the fold link under it. */
+  queueTail?: ChatQueueHead;
   /** A later queued message folded under the head's "N more queued". */
   queueFolded?: boolean;
   /** Joined the queue while the transcript was open, so it drops in instead of just appearing. */
@@ -141,7 +143,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueFolded, queueFresh, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueTail, queueFolded, queueFresh, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -227,7 +229,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
         </ChatMessageRow>
       </ChatHighlightRow>
       </div>
-      {queueHead && <ChatQueueMore hidden={queueHead.count - 1} open={queueHead.open} onToggle={queueHead.onToggle} />}
+      {queueTail && <ChatQueueMore hidden={queueTail.count - 1} open={queueTail.open} onToggle={queueTail.onToggle} />}
       {reports.map((report) => <OutboundReportRow key={report.descriptor.reportId} entry={report} context={context} />)}
       {asks.map((ask) => <AskRow key={ask.id} ask={ask} context={context} />)}
     </ChatWindowRow>
