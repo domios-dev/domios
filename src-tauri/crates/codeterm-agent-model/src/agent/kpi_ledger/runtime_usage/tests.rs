@@ -57,7 +57,9 @@ fn empty_old_scoped_cursor_cannot_claim_runtime_session_authority() {
     let root = tempfile::tempdir().unwrap();
     let ledger = KpiLedger::open(root.path()).unwrap();
     let source = "legacy.db\u{1}exact-session";
-    ledger.remember_usage_provider(source, "fixture_provider").unwrap();
+    ledger
+        .remember_usage_provider(source, "fixture_provider")
+        .unwrap();
     ledger
         .insert_usage_batch(&[], source, super::super::UsageCursorState::default())
         .unwrap();

@@ -69,7 +69,9 @@ fn kpi_empty_or_failed_ingest_does_not_claim_session_accounting() {
         recorder.request_ingest(source.clone(), attribution.clone());
         recorder.drain();
         assert_eq!(
-            ledger.usage_session_source("fixture_provider", name).unwrap(),
+            ledger
+                .usage_session_source("fixture_provider", name)
+                .unwrap(),
             (name == "reported").then_some(UsageAccounting::Transcript)
         );
         recorder.record_session_runtime_usage(
