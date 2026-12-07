@@ -10,6 +10,7 @@ import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { ChatDeliveryState } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
+import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue";
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
@@ -71,6 +72,12 @@ export interface ChatTranscriptRowProps {
   deliverySend?: DeliverySend;
   deliveryView?: DeliveryState;
   deliveryBehindTurn?: boolean;
+  /** Set on the next message waiting for the agent: draws the queue line over it and the fold under it. */
+  queueHead?: ChatQueueHead;
+  /** A later queued message folded under the head's "N more queued". */
+  queueFolded?: boolean;
+  /** Joined the queue while the transcript was open, so it drops in instead of just appearing. */
+  queueFresh?: boolean;
   sourceOrdinal?: number;
   selected: boolean;
   joinNext: boolean;
@@ -134,7 +141,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueFolded, queueFresh, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -156,9 +163,13 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;
     return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? `${model} was unavailable for this account.` : "The model was unavailable for this account."}</p></ChatWindowRow>;
   }
+  if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
+  const queued = deliveryView === "queued";
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
+      {queueHead && <ChatQueueDivider count={queueHead.count} />}
+      <div className={queued ? "ct-chat-queued" : undefined} data-fresh={queued && queueFresh ? "" : undefined}>
       <ChatHighlightRow id={msg.id}>
         <ChatMessageRow
           msg={msg}
@@ -215,6 +226,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           />
         </ChatMessageRow>
       </ChatHighlightRow>
+      </div>
+      {queueHead && <ChatQueueMore hidden={queueHead.count - 1} open={queueHead.open} onToggle={queueHead.onToggle} />}
       {reports.map((report) => <OutboundReportRow key={report.descriptor.reportId} entry={report} context={context} />)}
       {asks.map((ask) => <AskRow key={ask.id} ask={ask} context={context} />)}
     </ChatWindowRow>

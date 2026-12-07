@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
@@ -6,6 +6,7 @@ import type { EnrichedChatEntry } from "./chatEnrichment";
 import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
+import { queuedRowIds, type ChatQueueHead } from "./ChatQueue";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -83,6 +84,22 @@ export const MountedChatRows = memo(function MountedChatRows({
   canRevertTurns,
   rowContext,
 }: MountedChatRowsProps) {
+  const queue = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
+  const queueHead = useMemo<ChatQueueHead | undefined>(
+    () => (queue.length ? { count: queue.length, open: queueOpen, onToggle: toggleQueue } : undefined),
+    [queue.length, queueOpen, toggleQueue],
+  );
+  // Messages already queued when the transcript opened just sit there; only ones that join later drop in.
+  const knownQueued = useRef<Set<string> | null>(null);
+  if (knownQueued.current === null) knownQueued.current = new Set(queue);
+  const freshQueued = useMemo(() => {
+    const known = knownQueued.current!;
+    const fresh = new Set(queue.filter((id) => !known.has(id)));
+    for (const id of queue) known.add(id);
+    return fresh;
+  }, [queue]);
   return (
     <HoldWhileHidden visible={visible}>
       {rows.slice(start, end).map((entry, mountedIndex) => {
@@ -106,6 +123,9 @@ export const MountedChatRows = memo(function MountedChatRows({
             deliveryView={deliverySend ? deliveryPresentation(deliverySend,
               Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id))) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
+            queueHead={queue[0] === msg.id ? queueHead : undefined}
+            queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
+            queueFresh={freshQueued.has(msg.id)}
             sourceOrdinal={identities[messageIndex].ordinal}
             selected={selected.has(msg.id)}
             joinNext={nextId !== undefined && reports.length === 0 && selected.has(nextId)}
