@@ -71,6 +71,7 @@ struct StreamJob {
     done: bool,
     status: Option<u16>,
     error: Option<String>,
+    wake: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 
 static STREAM_JOBS: LazyLock<Mutex<HashMap<String, StreamJob>>> =
@@ -455,7 +456,9 @@ fn start_stream_job(plugin_id: &str, vm_instance: Option<&str>) -> Result<String
         job_id.clone(),
         StreamJob {
             plugin_id,
-            vm_instance: vm_instance.map(str::to_owned),
+            vm_instance: super::chatbackend::session::current_stream_owner()
+                .or_else(|| vm_instance.map(str::to_owned)),
+            wake: super::chatbackend::session::current_wake(),
             ..StreamJob::default()
         },
     );
@@ -511,6 +514,7 @@ fn push_stream_chunk(job_id: &str, chunk: String) -> bool {
         if job.done {
             return false;
         }
+        wake_stream_session(job);
         let chunk_bytes = chunk.len();
         if job.buffered_bytes.saturating_add(chunk_bytes) > MAX_STREAM_JOB_BUFFERED_BYTES {
             job.done = true;
@@ -529,6 +533,14 @@ fn finish_stream_job(job_id: &str, error: Option<String>) {
     if let Some(job) = STREAM_JOBS.lock().get_mut(job_id) {
         job.done = true;
         job.error = error;
+        wake_stream_session(job);
+    }
+}
+
+/// A stored permit survives until the session's poll loop next waits, so no chunk is missed.
+fn wake_stream_session(job: &StreamJob) {
+    if let Some(wake) = &job.wake {
+        wake.notify_one();
     }
 }
 

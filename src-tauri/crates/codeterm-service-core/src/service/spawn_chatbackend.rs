@@ -805,8 +805,11 @@ impl ServiceContext {
             let mut last_signature: Option<u64> = None;
             let mut watcher_cooldowns: HashMap<String, u64> = HashMap::new();
             let mut last_watcher_verdict_ids: HashMap<String, String> = HashMap::new();
+            let wake = svc.chatbackend_session_wake(&plugin_id, &session_id);
+            let mut last_tick = tokio::time::Instant::now();
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                wait_poll_tick(wake.as_deref(), delay_ms, last_tick).await;
+                last_tick = tokio::time::Instant::now();
                 if !svc.chatbackend_poll_loop_current(&tab_id, &plugin_id, &session_id, &binding) {
                     break;
                 }

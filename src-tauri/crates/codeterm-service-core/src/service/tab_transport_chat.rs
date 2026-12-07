@@ -787,6 +787,18 @@ impl ServiceContext {
         )
     }
 
+    /// The bound session's work signal, which lets its poll loop wake without waiting on the timer.
+    pub(crate) fn chatbackend_session_wake(
+        &self,
+        plugin_id: &str,
+        session_id: &str,
+    ) -> Option<Arc<tokio::sync::Notify>> {
+        self.chatbackend_bound_session(plugin_id, session_id)
+            .ok()?
+            .provider
+            .session_wake(session_id)
+    }
+
     /// Advance an async chatBackend's in-flight work; called each poll tick, best-effort.
     pub fn chatbackend_pump(&self, plugin_id: &str, session_id: &str) -> Result<(), String> {
         self.chatbackend_bound_session(plugin_id, session_id)?

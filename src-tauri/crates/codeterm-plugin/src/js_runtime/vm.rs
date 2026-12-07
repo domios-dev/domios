@@ -17,6 +17,7 @@ mod operation_tests;
 #[cfg(test)]
 mod raw_arguments_test;
 mod runtime_hook;
+mod session_fork;
 mod timing;
 pub(crate) use runtime_hook::call_runtime_hook;
 
@@ -200,6 +201,8 @@ pub struct PluginVm {
     binary_digest: binary_digest::BinaryDigestCache,
     bundle_dir: Option<std::path::PathBuf>,
     dictation_generation: std::sync::atomic::AtomicU64,
+    /// A chatBackend session's VM: it borrows its plugin VM's sandbox, transfers and sqlite pool.
+    session_fork: bool,
 }
 
 struct Inner {
@@ -381,6 +384,7 @@ impl PluginVm {
             binary_digest: binary_digest::BinaryDigestCache::default(),
             bundle_dir: None,
             dictation_generation: std::sync::atomic::AtomicU64::new(0),
+            session_fork: false,
         })
     }
 
@@ -548,12 +552,16 @@ impl PluginVm {
 
 impl Drop for PluginVm {
     fn drop(&mut self) {
-        super::host_transfer::revoke(&self.sandbox);
+        if !self.session_fork {
+            super::host_transfer::revoke(&self.sandbox);
+        }
         // The sandbox's id, not the VM's: that is what `host.exec`/`host.fetch`
         // keyed the jobs by when the plugin started them.
         super::host_net::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
         super::host_exec::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
-        super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
+        if !self.session_fork {
+            super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
+        }
     }
 }
 
