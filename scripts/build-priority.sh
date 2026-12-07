@@ -19,6 +19,10 @@ ct_apply_build_priority() {
       cargo() { nice -n 10 cargo "$@"; }
       pnpm() { nice -n 10 pnpm "$@"; }
       ;;
+    normal)
+      # Raise back to normal if inherited from a lowered parent shell (e.g. BelowNormal supervisor).
+      node "$CT_BUILD_PRIORITY_SCRIPT" restore "$(ct_build_priority_pid)" >/dev/null 2>&1 || true
+      ;;
   esac
 }
 
