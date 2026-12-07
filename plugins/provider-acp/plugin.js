@@ -347,6 +347,11 @@ var TOOL_KINDS = {
   think: "generic",
   switch_mode: "generic"
 };
+var acpToolKind = (kind) => Object.prototype.hasOwnProperty.call(TOOL_KINDS, kind) ? TOOL_KINDS[kind] : "generic";
+var ACP_TOOL_STATUSES = { pending: "running", in_progress: "running", completed: "completed", failed: "failed", cancelled: "interrupted" };
+function acpToolStatus(value) {
+  return Object.prototype.hasOwnProperty.call(ACP_TOOL_STATUSES, String(value)) ? ACP_TOOL_STATUSES[String(value)] : void 0;
+}
 function reduceTool(update, previous, seq, imageNotices = [], admitImage = () => true) {
   const id = validToolCallId(update.toolCallId);
   if (!id) return void 0;
@@ -356,15 +361,12 @@ function reduceTool(update, previous, seq, imageNotices = [], admitImage = () =>
     row.toolName = update.title;
   }
   if (typeof update.name === "string") row.toolName = update.name;
-  if (typeof update.kind === "string") {
-    row.toolKind = Object.prototype.hasOwnProperty.call(TOOL_KINDS, update.kind) ? TOOL_KINDS[update.kind] : "generic";
-  }
+  if (typeof update.kind === "string") row.toolKind = acpToolKind(update.kind);
   if (update.rawInput !== void 0 && update.rawInput !== null) {
     row.toolInput = update.rawInput;
     row.toolArgs = typeof update.rawInput === "string" ? update.rawInput : canonicalJson(update.rawInput);
   }
-  const statuses = { pending: "running", in_progress: "running", completed: "completed", failed: "failed", cancelled: "interrupted" };
-  const status = Object.prototype.hasOwnProperty.call(statuses, String(update.status)) ? statuses[String(update.status)] : void 0;
+  const status = acpToolStatus(update.status);
   if (status) {
     row.toolStatus = status;
     row.toolError = status === "failed";
@@ -1350,6 +1352,88 @@ function recordEvicted(filter, ids) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// plugins/provider-acp/src/runtimeReduceAgents.ts
+var AGENT_TOOLS = ["Agent", "Task"];
+var MAX_AGENTS = 4;
+var MAX_ACTIONS = 12;
+var MAX_ID_CHARS = 128;
+var AGENT_STATES = { running: "running", completed: "completed", failed: "failed", interrupted: "interrupted" };
+var ACTION_STATUSES = { running: "pending", completed: "success", failed: "error", interrupted: "error" };
+function clip(value, chars) {
+  const trimmed = value?.trim();
+  if (!trimmed) return void 0;
+  const characters = Array.from(trimmed);
+  return characters.length > chars ? `${characters.slice(0, chars - 1).join("")}\u2026` : trimmed;
+}
+var claudeCodeMeta = (update) => object(object(update._meta).claudeCode);
+var trackable = (id) => id !== void 0 && id.length <= MAX_ID_CHARS;
+function launchesAgent(update) {
+  const name = text(claudeCodeMeta(update).toolName);
+  return name !== void 0 && AGENT_TOOLS.includes(name);
+}
+function owningAgent(agents, items, update, id) {
+  if (!trackable(id)) return void 0;
+  const linked = validToolCallId(claudeCodeMeta(update).parentToolUseId);
+  const holder = (step) => agents && Object.keys(agents).find((key) => agents[key].actions.some((action) => action.id === step));
+  const owner = linked === void 0 ? holder(id) : items[linked] ? linked : holder(linked);
+  return trackable(owner) && owner !== id && items[owner]?.type === "tool_call" ? owner : void 0;
+}
+function withStep(record2, update, id) {
+  const base = record2 ?? { state: "running", toolUses: 0, actions: [] };
+  const index = base.actions.findIndex((action) => action.id === id);
+  const previous = index >= 0 ? base.actions[index] : void 0;
+  const status = acpToolStatus(update.status);
+  const detail = Array.isArray(update.locations) ? clip(locationSummary(update.locations), 160) : previous?.detail;
+  const step = {
+    id,
+    kind: typeof update.kind === "string" ? acpToolKind(update.kind) : previous?.kind ?? "generic",
+    summary: clip(text(update.title) ?? text(update.name), 120) ?? previous?.summary ?? "Tool call",
+    ...detail ? { detail } : {},
+    status: status ? ACTION_STATUSES[status] : previous?.status ?? "pending"
+  };
+  const actions2 = index >= 0 ? base.actions.map((action, at) => at === index ? step : action) : [...base.actions, step].slice(-MAX_ACTIONS);
+  return { ...base, actions: actions2, toolUses: index >= 0 ? base.toolUses : base.toolUses + 1 };
+}
+function withLaunch(record2, row, update) {
+  const base = record2 ?? { state: "running", toolUses: 0, actions: [] };
+  const input = object(update.rawInput);
+  const description2 = clip(text(input.description) ?? text(input.subagent_type), 200) ?? base.description ?? clip(row.toolTitle, 200);
+  const model = clip(text(input.model), 64) ?? base.model;
+  const finished = row.toolStatus === "completed" || row.toolStatus === "failed";
+  const result = finished && typeof row.toolResult === "string" ? clip(row.toolResult, 1024) ?? base.result : base.result;
+  return {
+    ...base,
+    state: (row.toolStatus && AGENT_STATES[row.toolStatus]) ?? base.state,
+    ...description2 ? { description: description2 } : {},
+    ...model ? { model } : {},
+    ...result ? { result } : {}
+  };
+}
+function settledAgent(record2) {
+  return record2.state === "running" ? { ...record2, state: "interrupted" } : void 0;
+}
+function agentFields(id, record2) {
+  const input = { agent_call_id: id, agent_state: record2.state };
+  if (record2.description) input.agent_description = record2.description;
+  if (record2.model) input.agent_model = record2.model;
+  if (record2.result) input.agent_result = record2.result;
+  if (record2.toolUses) input.agent_tool_uses = record2.toolUses;
+  if (record2.actions.length) input.agent_actions = record2.actions;
+  return { toolKind: "agent", toolFlowId: id, toolInput: input };
+}
+function agentRow(row, id, record2) {
+  const { toolResult: _result, attachments: _attachments, fileDiffs: _diffs, ...rest } = row;
+  return { ...rest, ...agentFields(id, record2) };
+}
+function rememberAgent(agents, id, record2) {
+  delete agents[id];
+  agents[id] = record2;
+  while (Object.keys(agents).length > MAX_AGENTS) {
+    const keys = Object.keys(agents);
+    delete agents[keys.find((key) => agents[key].state !== "running") ?? keys[0]];
+  }
+}
+
 // plugins/provider-acp/src/runtimeReduce.ts
 var OFFSET_BUDGET = 16384;
 var TOOL_ROW_BUDGET = 32768;
@@ -1517,6 +1601,7 @@ function initial(ctx, raw, cursor) {
     compacted: [...state.compacted],
     seenItems: [...state.seenItems],
     ...state.compactionStatuses ? { compactionStatuses: Object.assign(/* @__PURE__ */ Object.create(null), state.compactionStatuses) } : {},
+    ...state.agents ? { agents: Object.assign(/* @__PURE__ */ Object.create(null), state.agents) } : {},
     ...state.chunk ? { chunk: { ...state.chunk } } : {},
     ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
   };
@@ -1598,6 +1683,11 @@ function emit(state, events, row, patch = false) {
       events.push({ kind: "chatItemPatch", threadId: state.sessionId, item: update });
   } else events.push({ kind: "chatItem", threadId: state.sessionId, item: row });
 }
+function foldAgentStep(state, events, owner, update, id) {
+  const record2 = withStep(state.agents?.[owner] ?? withLaunch(void 0, state.items[owner], {}), update, id);
+  rememberAgent(state.agents ?? (state.agents = /* @__PURE__ */ Object.create(null)), owner, record2);
+  emit(state, events, agentRow({ ...state.items[owner] }, owner, record2), true);
+}
 function emitImage(state, events, image, admitImage) {
   const id = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
   emit(state, events, image.data.length > IMAGE_DATA_BUDGET || !admitImage(image.data.length) ? { id, seq: 0, type: "assistant", content: imageTooLarge(image.data) } : { id, seq: 0, type: "image", content: "", imageData: image.data, imageMimeType: image.mimeType });
@@ -1675,8 +1765,21 @@ function settleStream(ctx, raw, reason, apiError, nowMs) {
   copyAccounting(state, next);
   const events = [];
   closeChunk(ctx, next, events);
-  for (const row of Object.values(next.items)) if (row.toolStatus === "running")
-    emit(next, events, { id: row.id, seq: row.seq, type: row.type, content: "", ...row.toolId ? { toolId: row.toolId } : {}, toolStatus: "interrupted", toolInterrupted: true }, true);
+  if (state.agents) next.agents = Object.assign(/* @__PURE__ */ Object.create(null), state.agents);
+  for (const row of Object.values(next.items)) if (row.toolStatus === "running") {
+    const agent = next.agents?.[row.id] && settledAgent(next.agents[row.id]);
+    if (agent) next.agents[row.id] = agent;
+    emit(next, events, {
+      id: row.id,
+      seq: row.seq,
+      type: row.type,
+      content: "",
+      ...row.toolId ? { toolId: row.toolId } : {},
+      toolStatus: "interrupted",
+      toolInterrupted: true,
+      ...agent ? agentFields(row.id, agent) : {}
+    }, true);
+  }
   const turnId = `${state.sessionId}:turn:${state.turn}`;
   const contract = object(ctx.providerSettings).limitMessage;
   const signal = reason === "end_turn" && typeof next.finalAssistant === "string" ? classifyLimitMessage(next.finalAssistant, contract, nowMs) : null;
@@ -1908,13 +2011,23 @@ ${body2}`;
           continue;
         }
         const previous = state.items[id];
+        const owner = previous ? void 0 : owningAgent(state.agents, state.items, update, id);
+        if (owner) {
+          foldAgentStep(state, events, owner, update, id);
+          continue;
+        }
         if (!state.seenItems.includes(id)) {
           state.ordinal++;
           state.seenItems.push(id);
         }
         const imageNotices = [];
-        const row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
+        let row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
         if (row && (previous || kind === "tool_call")) {
+          if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
+            const record2 = withLaunch(state.agents?.[id], row, update);
+            rememberAgent(state.agents ?? (state.agents = /* @__PURE__ */ Object.create(null)), id, record2);
+            row = agentRow(row, id, record2);
+          }
           emit(state, events, row, kind === "tool_call_update");
           if (imageNotices.length) {
             const noticeId = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;

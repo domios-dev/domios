@@ -8,6 +8,7 @@ import { commands, sessionSettings } from "./runtimeControls";
 import { copyAccounting, clearEntries, putEntry, removeEntry, mapBytes, mapKeys, utf8Length } from "./runtimeReduceAccounting";
 import { evictedMayInclude, recordEvicted } from "./runtimeReduceSeen";
 import { boundedOutput, imageAdmission, imageTooLarge, IMAGE_DATA_BUDGET, inlineImage, TOOL_OUTPUT_BUDGET, withoutImages } from "./runtimeOutput";
+import { agentFields, agentRow, launchesAgent, owningAgent, rememberAgent, settledAgent, trackable, withLaunch, withStep, type AgentRecords } from "./runtimeReduceAgents";
 
 // `unattributed` marks a frame no written prompt owns: it may update rows and controls but never start a turn.
 export interface StreamCursor { replay:number; prompt:number; loading:boolean; unattributed?:boolean }
@@ -23,6 +24,7 @@ interface StreamState {
   evidenced:string[]; compacted:string[]; seenItems:string[]; evictedMessages?:string; lastTitle?:string; loading:boolean; settled:boolean; started:boolean;
   compacting?:string;
   compactionStatuses?:Record<string,string>;
+  agents?:AgentRecords;
 }
 const MAX_SESSION_TITLE_CHARS=64;
 export function sanitizeSessionTitle(value:unknown):string | undefined {
@@ -151,7 +153,7 @@ function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamS
       turn:cursor.prompt || 1,ordinal:0,seq:0,items:Object.create(null),offsetById:Object.create(null),warnings:Object.create(null),controls:Object.create(null),evidenced:[],compacted:[],seenItems:[],loading:cursor.loading,settled:false,started:false};
   const state=previous as unknown as StreamState;
   const copy:StreamState={...state,items:Object.assign(Object.create(null),state.items),offsetById:Object.assign(Object.create(null),state.offsetById),warnings:Object.assign(Object.create(null),state.warnings),controls:{...state.controls},
-    evidenced:[...state.evidenced],compacted:[...state.compacted],seenItems:[...state.seenItems],...(state.compactionStatuses ? {compactionStatuses:Object.assign(Object.create(null),state.compactionStatuses)} : {}),...(state.chunk ? {chunk:{...state.chunk}} : {}),...(state.turnUsage ? {turnUsage:{...state.turnUsage}} : {})};
+    evidenced:[...state.evidenced],compacted:[...state.compacted],seenItems:[...state.seenItems],...(state.compactionStatuses ? {compactionStatuses:Object.assign(Object.create(null),state.compactionStatuses)} : {}),...(state.agents ? {agents:Object.assign(Object.create(null),state.agents)} : {}),...(state.chunk ? {chunk:{...state.chunk}} : {}),...(state.turnUsage ? {turnUsage:{...state.turnUsage}} : {})};
   copyAccounting(state,copy);
   if (copy.replay !== cursor.replay) {
     copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
@@ -188,6 +190,12 @@ function emit(state:StreamState, events:AgentEvent[], row:ChatMsg, patch=false):
     if (Object.keys(update).some(key=>!(["id","seq","type","content","toolId"].includes(key))))
       events.push({kind:"chatItemPatch",threadId:state.sessionId,item:update});
   } else events.push({kind:"chatItem",threadId:state.sessionId,item:row});
+}
+/** A sub-agent's own call is a step of its agent row, never a row of the parent conversation. */
+function foldAgentStep(state:StreamState, events:AgentEvent[], owner:string, update:Record<string,JsonValue>, id:string):void {
+  const record=withStep(state.agents?.[owner] ?? withLaunch(undefined,state.items[owner],{}),update,id);
+  rememberAgent(state.agents ??= Object.create(null) as AgentRecords,owner,record);
+  emit(state,events,agentRow({...state.items[owner]},owner,record),true);
 }
 function emitImage(state:StreamState, events:AgentEvent[], image:{mimeType:string;data:string}, admitImage:(bytes:number)=>boolean):void {
   const id=`${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
@@ -278,8 +286,13 @@ export function settleStream(
   copyAccounting(state,next);
   const events:AgentEvent[]=[];
   closeChunk(ctx,next,events);
-  for (const row of Object.values(next.items)) if (row.toolStatus === "running")
-    emit(next,events,{id:row.id,seq:row.seq,type:row.type,content:"",...(row.toolId ? {toolId:row.toolId} : {}),toolStatus:"interrupted",toolInterrupted:true},true);
+  if (state.agents) next.agents=Object.assign(Object.create(null),state.agents);
+  for (const row of Object.values(next.items)) if (row.toolStatus === "running") {
+    const agent=next.agents?.[row.id] && settledAgent(next.agents[row.id]);
+    if (agent) next.agents![row.id]=agent;
+    emit(next,events,{id:row.id,seq:row.seq,type:row.type,content:"",...(row.toolId ? {toolId:row.toolId} : {}),toolStatus:"interrupted",toolInterrupted:true,
+      ...(agent ? agentFields(row.id,agent) : {})},true);
+  }
   const turnId=`${state.sessionId}:turn:${state.turn}`;
   const contract=object(ctx.providerSettings).limitMessage as unknown as LimitMessageContract | undefined;
   const signal=reason === "end_turn" && typeof next.finalAssistant === "string"
@@ -510,10 +523,20 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
           continue;
         }
         const previous=state.items[id];
+        const owner=previous ? undefined : owningAgent(state.agents,state.items,update,id);
+        if (owner) {
+          foldAgentStep(state,events,owner,update,id);
+          continue;
+        }
         if (!state.seenItems.includes(id)) {state.ordinal++;state.seenItems.push(id);}
         const imageNotices:string[]=[];
-        const row=reduceTool(update,previous,state.seq+1,imageNotices,admitImage);
+        let row=reduceTool(update,previous,state.seq+1,imageNotices,admitImage);
         if (row && (previous || kind === "tool_call")) {
+          if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
+            const record=withLaunch(state.agents?.[id],row,update);
+            rememberAgent(state.agents ??= Object.create(null) as AgentRecords,id,record);
+            row=agentRow(row,id,record);
+          }
           emit(state,events,row,kind === "tool_call_update");
           if (imageNotices.length) {
             const noticeId=`${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
