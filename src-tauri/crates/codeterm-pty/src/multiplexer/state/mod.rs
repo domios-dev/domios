@@ -23,6 +23,7 @@ mod status_view;
 mod tab;
 mod tab_runtime;
 mod task_keys;
+mod unique_titles;
 mod wire_snapshot;
 mod workspace;
 

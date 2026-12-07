@@ -560,11 +560,12 @@ impl MultiplexerState {
         let live_surface_owner =
             restore_plan::restored_parent_tab_id(record, None, &[], &self.tabs);
         let tab_id = self.create_tab(workspace_id)?;
+        let title = self.claim_unique_title(&tab_id, &record.title, TitleLevel::User);
         if let Some(tab) = self.tabs.get_mut(&tab_id) {
             tab.backing = record.backing.clone();
             tab.parent_tab_id = live_surface_owner;
             tab.cwd = record.cwd.clone();
-            tab.title = record.title.clone();
+            tab.title = title;
             tab.title_level = TitleLevel::User;
             tab.description = record.description.clone();
             tab.agent_type = record.agent_type.clone();

@@ -25,6 +25,7 @@ fn registration(kind: RoleKind, name: &str, instructions: &str) -> RoleRegistrat
         files: Vec::new(),
         skills: Vec::new(),
         specialization: None,
+        planning_enabled: true,
         registered_at: 1,
     }
 }

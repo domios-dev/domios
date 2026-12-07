@@ -61,4 +61,22 @@ mod tests {
         assert!(error.starts_with(TASK_BOUND_RENAME_REFUSAL_PREFIX));
         assert!(error.contains("task-bound identity"));
     }
+
+    #[test]
+    fn tab_names_stay_unique_across_workspaces_on_rename_and_named_create() {
+        let (mut mux, holder) = crate::multiplexer::state::MultiplexerState::new();
+        let other = mux.create_workspace("Other".into(), None).id;
+        let renamed = mux.create_tab(&other).unwrap();
+        let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        let service = &fixture.service;
+        let title = |tab: &str| service.mux.read().get_tab(tab).unwrap().title.clone();
+
+        service.rename_tab(&holder, "Producer").unwrap();
+        service.rename_tab(&renamed, "producer").unwrap();
+        let created = service.create_named_tab(&other, "PRODUCER").unwrap();
+
+        assert_eq!(title(&holder), "Producer");
+        assert_eq!(title(&renamed), "producer 2");
+        assert_eq!(title(&created), "PRODUCER 3");
+    }
 }

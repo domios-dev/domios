@@ -23,6 +23,7 @@ fn worker(team_id: &str, name: &str, instructions: &str) -> RoleRegistration {
         files: Vec::new(),
         skills: Vec::new(),
         specialization: None,
+        planning_enabled: true,
         registered_at: 7,
     }
 }

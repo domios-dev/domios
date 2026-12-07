@@ -15,13 +15,14 @@ Archive and folder rules: exactly one root `team.yaml`; an unreferenced entry is
 Write blocks in this order; readers accept any order.
 
 1. Identity: `name` (`<owner>/<slug>`, owner `[a-z0-9.-]+`, slug `[a-z0-9-]+`), `version` (semantic version), `title`, `description`, `icon` (package path to an SVG or PNG), `authors` (`{name, email?, url?, role?: author|maintainer|contributor}`), `links` (`{homepage?, repository?, issues?, docs?}`), `license`, `when` (phrases for recall), `derived_from` (`{name, version}`).
-2. Start asks: `project` (`required` or `none`, default `none`), `requires.harnesses`, `inputs`, `permissions`, `secrets`.
+2. Start asks: `project` (`required` or `none`, default `none`), `requires.harnesses`, `planning`, `inputs`, `permissions`, `secrets`.
 3. Payload: `files`, `memory`, `skills`, `automation`.
 4. `roles`.
 5. `x-*` vendor extensions, opaque to ATP. They are also allowed inside role objects.
 
 Required: `name`, `version`, `description` and `roles.orchestrator`. Every other key is strictly typed; an unknown key is an error, including `managers` and `workers`. There are no top-level `instructions`, `instructions_file` or `brief`, and no plan, spec or task templates.
 
+- `planning`: default `true`; `false` runs the team without plans or tasks, and the orchestrator spawns worker roles directly.
 - `inputs`: `key: description`, or `{description, required?, default?, choices?}`. `required` defaults to true; a default must be one of the choices.
 - `permissions`: `network` (`true`, `false` or a host list with wildcards), `repo_write`, `shell`, `browser`.
 - `secrets`: `{name, purpose, required?}` with `UPPER_SNAKE_CASE` names; `required` defaults to true. Values never travel.
@@ -91,4 +92,4 @@ YAML 1.2, one document. No anchors, aliases, tags or duplicate keys; tabs never 
 
 Errors make a package invalid; warnings do not. A skill a role names but the package lacks is the warning `unresolved_skill`, and the role starts without it. Host gaps such as a missing harness, MCP tool or secret binding are shown at start, not reported by the format check. Every finding carries a stable code, for example `missing_role_kind`, `reserved_worker_name`, `missing_instructions`, `invalid_role_name`, `invalid_start`, `removed_field`, `unknown_field`, `missing_field`, `missing_file`, `unreferenced_entry`, `path_escape`, `linked_entry`, `unknown_same_as`, `same_as_cycle`, `icon_not_image`, `svg_script`, `yaml_alias` or `tab_indentation`.
 
-<!-- revision: 6 -->
+<!-- revision: 7 -->

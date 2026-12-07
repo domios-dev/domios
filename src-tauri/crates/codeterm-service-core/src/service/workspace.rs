@@ -697,16 +697,19 @@ impl ServiceContext {
     pub fn create_named_tab(&self, workspace_id: &str, title: &str) -> Result<String, String> {
         super::tab::validate_tab_title(title)?;
         let gate = self.limit_gate();
-        let tab_id = {
+        let (tab_id, applied) = {
             let mut mux = self.mux.write();
             super::billing::admit_new_tab(&gate, &mux)?;
             let tab_id = mux.create_tab(workspace_id)?;
             mux.rename_tab(&tab_id, title)?;
             let _ = mux.set_active_tab(workspace_id, &tab_id);
-            tab_id
+            let applied = mux
+                .get_tab(&tab_id)
+                .map_or_else(|| title.to_string(), |tab| tab.title.clone());
+            (tab_id, applied)
         };
         self.record_kpi_tab_created(&tab_id, crate::agent::kpi_ledger::TabCreatedKind::Terminal);
-        self.emit_tab_title_pinned(&tab_id, title);
+        self.emit_tab_title_pinned(&tab_id, &applied);
         self.emit_state_changed(MuxEmitCause::Workspace);
         session_persist::persist_session_after_mutation(self, SessionPersistUrgency::Prompt)?;
         Ok(tab_id)

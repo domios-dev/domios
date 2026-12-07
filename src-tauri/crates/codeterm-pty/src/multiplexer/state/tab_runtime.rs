@@ -223,14 +223,20 @@ impl MultiplexerState {
         level: TitleLevel,
     ) -> Result<(), String> {
         self.refuse_locked_tab(tab_id)?;
+        let current = self
+            .tabs
+            .get(tab_id)
+            .ok_or_else(|| format!("Tab not found: {}", tab_id))?
+            .title_level;
+        if level < current {
+            return Ok(());
+        }
+        let title = self.claim_unique_title(tab_id, title, level);
         let tab = self
             .tabs
             .get_mut(tab_id)
             .ok_or_else(|| format!("Tab not found: {}", tab_id))?;
-        if level < tab.title_level {
-            return Ok(());
-        }
-        tab.title = title.to_string();
+        tab.title = title;
         tab.title_level = level;
         Ok(())
     }

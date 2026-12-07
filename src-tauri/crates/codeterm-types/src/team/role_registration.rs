@@ -88,7 +88,28 @@ pub struct RoleRegistration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub specialization: Option<RoleSpecializationBinding>,
+    /// The package's `planning`; `false` keeps the Team's managers off plans and tasks.
+    #[serde(
+        default = "planning_enabled_default",
+        skip_serializing_if = "is_planning_enabled"
+    )]
+    #[ts(as = "Option<bool>", optional)]
+    pub planning_enabled: bool,
     pub registered_at: u64,
+}
+
+fn planning_enabled_default() -> bool {
+    true
+}
+
+fn is_planning_enabled(enabled: &bool) -> bool {
+    *enabled
+}
+
+/// A Team plans unless one of its registrations came from a package with `planning: false`.
+pub fn team_planning_enabled(team: &[RoleRegistration]) -> bool {
+    team.iter()
+        .all(|registration| registration.planning_enabled)
 }
 
 impl RoleRegistration {
