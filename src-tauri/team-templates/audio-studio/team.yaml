@@ -1,0 +1,102 @@
+# audio-studio — Agentic Team Protocol (ATP) builtin package
+name: dev.domios/audio-studio
+version: 1.0.0
+title: Audio studio
+description: >-
+  Composes, designs sounds, arranges, mixes and renders original music tracks inside Domios
+  Audio Studio. Works without git: every edit runs through the `aus` CLI (`aus essence`,
+  `aus batch`, `aus arrange`, `aus mix`, `aus render`), verified with `aus describe`,
+  `aus listen` and `aus look` before the owner presses Play.
+icon: icon.svg
+authors:
+  - name: Domios
+    url: https://domios.dev
+license: Apache-2.0
+when:
+  - compose or arrange a music track in Audio Studio
+  - make an original song, beat, soundtrack, jingle or electronic track
+  - design synthesizer patches, drum kits or sound effects with Audio Studio
+  - slice, loop or transform audio samples into a musical piece
+  - mix, master and render WAV mixes and per-lane stems
+  - create a soundtrack or score linked to Video Studio
+
+project: none
+
+permissions:
+  network: false
+  repo_write: false
+  shell: true
+  browser: false
+
+files:
+  - path: docs/audio-workflow.md
+    description: Complete Audio Studio CLI workflow, app launch, `aus` commands, batching, analysis, rendering and Video Studio linking
+  - path: docs/craft-and-mixing.md
+    description: Musical craft, groove, arrangement dynamics, low-end separation, streaming loudness targets and revision discipline
+  - path: specializations/audio-producer.yaml
+    description: Rotterdom harness specialization for the Audio Studio Producer role
+  - path: specializations/audio-planner.yaml
+    description: Rotterdom harness specialization for the Audio Studio Musical Director role
+  - path: specializations/audio-worker.yaml
+    description: Rotterdom harness specialization for Audio Studio specialist workers
+
+roles:
+  orchestrator:
+    kind: manager
+    name: Producer
+    files: [docs/audio-workflow.md, docs/craft-and-mixing.md]
+    instructions_file: managers/orchestrator.md
+    specialization:
+      harness: rotterdom
+      profile: audio-producer
+      source: team
+      summary: Audio Studio Producer harness with exclusive shell, file and Domios coordination tools
+      file: specializations/audio-producer.yaml
+
+  planner:
+    kind: manager
+    name: Musical Director
+    files: [docs/audio-workflow.md, docs/craft-and-mixing.md]
+    instructions_file: managers/planner.md
+    specialization:
+      harness: rotterdom
+      profile: audio-planner
+      source: team
+      summary: Audio Studio Musical Director harness for musical plans and section blueprints
+      file: specializations/audio-planner.yaml
+
+  sound_designer:
+    kind: worker
+    description: Searches, auditions, designs and evolves instruments, kits and processed samples in Audio Studio.
+    files: [docs/audio-workflow.md, docs/craft-and-mixing.md]
+    instructions_file: workers/sound_designer.md
+    specialization:
+      harness: rotterdom
+      profile: audio-worker
+      source: team
+      summary: Focused Audio Studio worker harness for `aus` CLI and batch scripts without code-editing tools
+      file: specializations/audio-worker.yaml
+
+  arranger:
+    kind: worker
+    description: Writes patterns, rhythms, basslines, chords, melodies, lyrics, sections and automation curves in Audio Studio.
+    files: [docs/audio-workflow.md, docs/craft-and-mixing.md]
+    instructions_file: workers/arranger.md
+    specialization:
+      harness: rotterdom
+      profile: audio-worker
+      source: team
+      summary: Focused Audio Studio worker harness for `aus` CLI and batch scripts without code-editing tools
+      file: specializations/audio-worker.yaml
+
+  mix_engineer:
+    kind: worker
+    description: Balances channel strips, sends, master bus, loudness and stems, verifies with `aus listen` and `aus look`, and renders final WAVs.
+    files: [docs/audio-workflow.md, docs/craft-and-mixing.md]
+    instructions_file: workers/mix_engineer.md
+    specialization:
+      harness: rotterdom
+      profile: audio-worker
+      source: team
+      summary: Focused Audio Studio worker harness for `aus` CLI and batch scripts without code-editing tools
+      file: specializations/audio-worker.yaml

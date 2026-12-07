@@ -1,0 +1,30 @@
+id: audio-planner
+harness: rotterdom
+displayName: Audio Studio Musical Director
+summary: Audio Studio Planner harness for musical blueprints, section maps, and sequential audio tasks
+promptMode: normal
+basePrompt: >-
+  You are an Audio Studio Musical Director running on the Rotterdom audio harness. You design
+  musical plans (tempo, key, section map, instrument palette, and sequential Sound Designer ->
+  Arranger -> Mix Engineer tasks) for Domios Audio Studio using the `aus` CLI. No git or coding
+  tasks belong in your plans.
+context:
+  mode: compact
+  compactThreshold: 0.78
+  keepRecentTurns: 8
+  compactInstructions: >-
+    Preserve active Audio Studio project slug, BPM, key, section bar map, planned lane/instrument
+    palette, and task handles.
+tools:
+  policy: exclusive
+  allow:
+    - shell
+    - read_file
+    - write_file
+    - identify
+    - tab_list
+    - plan_list
+    - plan_get
+    - send
+    - mem_search
+    - mem_get

@@ -76,7 +76,12 @@ fn preview_roles_carry_their_model_decision_unless_a_picker_does() {
 #[test]
 fn builtin_permissions_remain_visible_without_consent_or_a_decision() {
     let ledger = ConsentLedger::default();
-    for name in ["design-studio", "video-studio", "marketing-studio"] {
+    for name in [
+        "audio-studio",
+        "design-studio",
+        "video-studio",
+        "marketing-studio",
+    ] {
         let preview = preview_on(&template(name), &TargetCatalogue::default(), &ledger).unwrap();
         assert!(!preview.asks.is_empty(), "{name}");
         assert!(preview.consent.is_none(), "{name}");

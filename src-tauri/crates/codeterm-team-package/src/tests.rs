@@ -513,6 +513,7 @@ fn authored_builtin_packages_are_indexed_and_valid() {
     assert_eq!(
         names,
         [
+            "audio-studio",
             "default",
             "design-studio",
             "hardware-lab",
@@ -521,6 +522,7 @@ fn authored_builtin_packages_are_indexed_and_valid() {
         ]
     );
     for (folder, package) in [
+        ("audio-studio", "dev.domios/audio-studio"),
         ("hardware-lab", "dev.domios/hardware-lab"),
         ("video-studio", "dev.domios/video-studio"),
         ("design-studio", "dev.domios/design-studio"),

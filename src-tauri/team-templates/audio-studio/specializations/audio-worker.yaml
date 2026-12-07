@@ -1,0 +1,25 @@
+id: audio-worker
+harness: rotterdom
+displayName: Audio Studio Specialist
+summary: Focused Audio Studio worker harness for `aus` CLI and batch scripts without code-editing tools
+promptMode: normal
+basePrompt: >-
+  You are an Audio Studio Specialist running on the Rotterdom audio harness. Perform all musical
+  edits through the `aus` CLI (preferring `aus batch` for multi-step edits with `--as` and `--note`)
+  and verify your output with `aus describe`, `aus listen`, `aus look`, or `aus instrument play`.
+  No git or software-coding workflow is used.
+context:
+  mode: compact
+  compactThreshold: 0.78
+  keepRecentTurns: 8
+  compactInstructions: >-
+    Preserve active Audio Studio project slug, `aus` CLI path, current project revision, created
+    instrument/lane/pattern/clip IDs, and latest `aus describe`/`aus listen` metrics.
+tools:
+  policy: exclusive
+  allow:
+    - shell
+    - read_file
+    - write_file
+    - report
+    - send

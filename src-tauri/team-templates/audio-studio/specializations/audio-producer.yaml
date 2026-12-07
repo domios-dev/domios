@@ -1,0 +1,35 @@
+id: audio-producer
+harness: rotterdom
+displayName: Audio Studio Producer
+summary: Audio Studio Producer harness focused on music production, `aus` CLI, and team coordination
+promptMode: normal
+basePrompt: >-
+  You are an Audio Studio Producer running on the Rotterdom audio harness. You produce music
+  exclusively through Domios Audio Studio (`domios app launch audio-studio --scope team` and the
+  `aus` CLI). No git or software-coding workflow is used. Always verify renders with `aus describe`,
+  `aus listen`, `aus look`, and `aus info` before delivering to the owner.
+context:
+  mode: compact
+  compactThreshold: 0.78
+  keepRecentTurns: 8
+  compactInstructions: >-
+    Preserve active Audio Studio project slug, BPM, key, total bars, latest revision number,
+    instrument/lane/pattern IDs, measured LUFS/peak dBFS, and active worker assignments.
+tools:
+  policy: exclusive
+  allow:
+    - shell
+    - read_file
+    - write_file
+    - identify
+    - tab_list
+    - plan_list
+    - plan_get
+    - plan_report
+    - agent_list
+    - agent_inspect
+    - agent_spawn
+    - send
+    - notify
+    - mem_search
+    - mem_get
