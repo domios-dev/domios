@@ -84,7 +84,7 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     statusTestId="chat-sent-status"
     statusLabel={msg.status?.label ?? (cardStatus === "unresolved" ? "unresolved" : undefined)}
     message={{ id: eventId ?? generatedId, type: "user", content: msg.body }}
-    title={`Sent to ${msg.recipient}${msg.mesh ? ` @ ${msg.mesh}` : ""}`}
+    title={`${cardStatus === "error" ? "Not sent to" : "Sent to"} ${msg.recipient}${msg.mesh ? ` @ ${msg.mesh}` : ""}`}
     subtitle={msg.recipientTitleResolved && msg.recipientId ? `Tab ID ${msg.recipientId}` : undefined}
     summary=""
     status={cardStatus}
