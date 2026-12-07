@@ -16,6 +16,7 @@ import {
   BookOpen,
   CircleAlert,
   Square,
+  StepForward,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
 import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
@@ -593,7 +594,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       const rawReason = message.toolInput && typeof message.toolInput === "object" && "stopReason" in message.toolInput
         ? (message.toolInput as { stopReason?: unknown }).stopReason
         : undefined;
-      return <TurnStopNotice reason={typeof rawReason === "string" ? rawReason : undefined} content={message.content} onContinueTurn={onContinueTurn} />;
+      const sentQueued = (message.toolInput as { sentQueued?: unknown } | undefined)?.sentQueued;
+      return <TurnStopNotice reason={typeof rawReason === "string" ? rawReason : undefined} content={message.content} onContinueTurn={onContinueTurn}
+        sentQueued={typeof sentQueued === "number" ? sentQueued : undefined} />;
     }
     if (message.systemSubtype === "recovery_stopped") {
       return (
@@ -895,12 +898,17 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
 
 /** Why a turn stopped: a calm callout with a plain title, what to do next, Continue when it can, and the raw
  *  runtime reason folded under Details. Shared by stop-reason rows and older plugins' bare "Error: …" prose. */
-export function TurnStopNotice({ reason, content, onContinueTurn }: { reason?: string; content?: string; onContinueTurn?: () => void }) {
+export function TurnStopNotice({ reason, content, onContinueTurn, sentQueued = 0 }: { reason?: string; content?: string; onContinueTurn?: () => void;
+  /** Queued messages the Stop let through to the agent: the press moved on to them rather than only stopping. */
+  sentQueued?: number }) {
   if (isOwnerTurnStop(content, reason)) {
     // The person pressed Stop: their own action, so a quiet note on their side of the chat, not a warning.
-    return <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "owner"} data-tone="owner" className="ct-turn-stop-owner">
-      <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-      <span>Stopped by you</span>
+    return <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "owner"} data-tone="owner"
+      data-sent-queued={sentQueued || undefined} className="ct-turn-stop-owner">
+      {sentQueued > 0
+        ? <StepForward size={11} strokeWidth={2} aria-hidden="true" />
+        : <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />}
+      <span>{sentQueued > 0 ? `Stopped by you, sent ${sentQueued === 1 ? "the queued message" : `${sentQueued} queued messages`}` : "Stopped by you"}</span>
     </div>;
   }
   const copy = describeTurnStop(content, reason);

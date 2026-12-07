@@ -17,6 +17,7 @@ import { ComposerDock } from "./ComposerDock";
 import { useComposerLayout } from "./useComposerLayout";
 import { evaluateWhen } from "../../lib/evaluateWhen";
 import { ComposerActions } from "./ComposerActions";
+import { ComposerStopRefContext } from "./composerToolbar";
 import { isDuplicateSend } from "./chatSendGuard";
 import { listen } from "../../lib/bridge";
 import { useComposerRecall } from "./useComposerRecall";
@@ -450,6 +451,7 @@ function ChatComposerImpl({
     || hasCapsuleTokens(input)
     || capsules.uploads.uploads.length > 0
     || reply.reply !== null;
+  const stopRef = useContext(ComposerStopRefContext);
   const promptSuggestion = usePromptSuggestion(tabId, {
     draftEmpty: input.length === 0,
     hasAttachments: attachments.length > 0,
@@ -1021,6 +1023,13 @@ function ChatComposerImpl({
               e.stopPropagation();
               e.nativeEvent.stopPropagation();
               promptSuggestion.dismiss();
+              return;
+            }
+            // Esc with nothing else to close presses Stop, as in a terminal agent; the draft is kept.
+            if (e.key === "Escape" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && stopRef.current) {
+              e.preventDefault();
+              e.stopPropagation();
+              stopRef.current();
               return;
             }
             if (enterIntent === "submit") {

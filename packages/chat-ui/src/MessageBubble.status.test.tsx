@@ -96,6 +96,14 @@ it("renders calm dot+word stopReason notices with a ghost Continue action for li
     expect(owner.className).toBe("ct-turn-stop-owner");
     expect(owner.textContent).toBe("Stopped by you");
     expect(owner.querySelector("button")).toBeNull();
+
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{ id: "turn:5:stop", type: "system", systemSubtype: "turn_stop_reason", content: "Turn cancelled by owner.", toolInput: { sentQueued: 2 } }}
+    />));
+    const released = host.querySelector('[data-testid="chat-turn-stop-reason"]')!;
+    expect(released.textContent).toBe("Stopped by you, sent 2 queued messages");
+    expect(released.getAttribute("data-sent-queued")).toBe("2");
   } finally {
     await act(async () => root.unmount());
   }

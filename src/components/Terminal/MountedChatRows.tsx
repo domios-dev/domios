@@ -7,6 +7,7 @@ import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type Delive
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
+import { queuedReleasedByStop } from "./ownerStopQueue";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -86,6 +87,16 @@ export const MountedChatRows = memo(function MountedChatRows({
 }: MountedChatRowsProps) {
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
   const queue = useSettledQueue(waiting);
+  // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
+  const stopEntries = useMemo(() => {
+    const entries = new Map<string, (typeof rows)[number]>();
+    for (const [id, sentQueued] of queuedReleasedByStop(rows, deliverySends)) {
+      const entry = rows.find((row) => row.msg.id === id);
+      const input = entry?.msg.toolInput && typeof entry.msg.toolInput === "object" ? entry.msg.toolInput : {};
+      if (entry) entries.set(id, { ...entry, msg: { ...entry.msg, toolInput: { ...input, sentQueued } } });
+    }
+    return entries;
+  }, [rows, deliverySends]);
   const [queueOpen, setQueueOpen] = useState(false);
   const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
   const queueHead = useMemo<ChatQueueHead | undefined>(
@@ -114,7 +125,7 @@ export const MountedChatRows = memo(function MountedChatRows({
         return (
           <ChatTranscriptRow
             key={msg.id}
-            entry={entry}
+            entry={stopEntries.get(msg.id) ?? entry}
             liveActivityLabel={msg.id === liveToolId ? liveActivityLabel : undefined}
             daySeparator={daySeparators.get(messageIndex)}
             originProps={originPropsById.get(msg.id)}

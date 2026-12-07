@@ -7,6 +7,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
+import { ComposerStopRefContext } from "./composerToolbar";
 import { DraftStorageFixture } from "../../test/draftStorage.testdata";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { test } from "vitest";
@@ -63,6 +64,8 @@ interface HarnessOptions {
   attachments?: string[];
   send?: (call: SendCall) => Promise<ChatSendStatus>;
   transfer?: () => Promise<{ path: string }>;
+  /** The Stop the toolbar offers while a turn runs. */
+  onStop?: () => void;
 }
 
 async function renderComposer(tabId: string, options: HarnessOptions = {}): Promise<Harness> {
@@ -146,7 +149,7 @@ async function renderComposer(tabId: string, options: HarnessOptions = {}): Prom
   await act(async () => {
     root.render(
       <DraftStorageFixture><MuxStateStoreContext.Provider value={store}>
-        <ComposerHarness />
+        <ComposerStopRefContext.Provider value={{ current: options.onStop }}><ComposerHarness /></ComposerStopRefContext.Provider>
       </MuxStateStoreContext.Provider></DraftStorageFixture>,
     );
   });
@@ -410,6 +413,23 @@ for (const profile of PROFILES) {
     }
   });
 }
+
+test("Esc presses Stop while a turn runs, keeps the draft, and never fires during IME composition", async () => {
+  let stops = 0;
+  const h = await renderComposer("tab-escape-stop", { onStop: () => { stops++; } });
+  try {
+    setDomValue(h.el, "draft");
+    await fire(h.el, inputEvent({ isComposing: false }));
+    await fire(h.el, keydownEvent({ key: "Escape", keyCode: 229, isComposing: true }));
+    assert(stops === 0, "Escape that cancels a composition does not stop the agent");
+    await fire(h.el, keydownEvent({ key: "Escape", keyCode: 27 }));
+    assert((stops as number) === 1, "plain Escape presses Stop");
+    assert(h.el.value === "draft", "the draft stays after Stop");
+    assert(h.sendCalls.length === 0, "Stop sends nothing");
+  } finally {
+    await teardown(h);
+  }
+});
 
 test("Escape-cancel: a canceled composition emits nothing", async () => {
   const h = await renderComposer("tab-escape-cancel");

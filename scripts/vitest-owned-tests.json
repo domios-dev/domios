@@ -175,6 +175,7 @@
   "src/components/Terminal/transcriptStore.held.test.tsx",
   "src/components/Terminal/ChatDeliveryState.notice.test.tsx",
   "src/components/Terminal/ChatQueue.test.tsx",
+  "src/components/Terminal/ownerStopQueue.test.ts",
   "src/components/Terminal/useChatSession.optimisticIdentity.test.ts",
   "src/components/Canvas/teamTaskSegment.test.tsx",
   "src/components/Snake/simulation.test.ts",

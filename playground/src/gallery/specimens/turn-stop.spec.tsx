@@ -10,6 +10,9 @@ const stop = (id: string, content: string, stopReason?: string): NormalizedChatM
 
 const VIEWS: Record<string, NormalizedChatMessage[]> = {
   owner: [ask, partial, stop("s1", "Turn cancelled by owner.")],
+  released: [ask, partial, { ...stop("s4", "Turn cancelled by owner."), toolInput: { sentQueued: 2 } },
+    { id: "q1", type: "user", content: "Also export the stems.", timestamp: at },
+    { id: "q2", type: "user", content: "And keep the master at -14 LUFS.", timestamp: at }],
   fault: [ask, partial, stop("s2", "Response interrupted")],
   budget: [ask, partial, stop("s3", "Error: token budget exhausted")],
 };
@@ -29,6 +32,7 @@ export default defineSpecimen({
   Component: TurnStop,
   states: [
     { id: "owner", label: "You pressed Stop: a quiet note on your side", props: { view: "owner" } },
+    { id: "released", label: "You pressed Stop with messages queued: they went on", props: { view: "released" } },
     { id: "fault", label: "Response broke off: callout with Continue", props: { view: "fault" } },
     { id: "budget", label: "Budget used up: callout with Continue", props: { view: "budget" } },
   ],

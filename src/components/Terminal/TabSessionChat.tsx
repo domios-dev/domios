@@ -127,7 +127,7 @@ import { useStopSettlement, type StopReceipt } from "./useStopSettlement";
 import { useTabChoiceHost } from "./useTabChoiceHost";
 import { useTabAppEmbedHost } from "./useTabAppEmbedHost";
 import { ChatMessageRow } from "./ChatMessageRow";
-import { awaitsTranscriptEcho, undeliveredSends } from "./chatDeliveryModel";
+import { awaitsTranscriptEcho, deliveryPresentation, undeliveredSends } from "./chatDeliveryModel";
 import { beginChatSendRetry, failChatSendRequest, setChatSendDraft, updateChatSendContent, useChatSendSnapshot } from "./chatSendStore";
 import { composerSendFeedback } from "./composerQueueModel";
 import { ComposerQueueTray } from "./ComposerQueueTray";
@@ -216,6 +216,7 @@ function TabSessionChatBody({
     sendsOfCurrentAttempt(deliverySends, tab?.pty_id, tab?.session_binding_nonce), [...hostStatuses.values()], queue,
   ), [deliverySends, hostStatuses, queue, tab?.pty_id, tab?.session_binding_nonce]);
   const remoteChat = useRemoteChatNotice(tabId, tab, deliverySends, remoteConnection);
+  const queuedSendCount = useMemo(() => deliverySends.filter((send) => !send.dismissed && deliveryPresentation(send) === "queued").length, [deliverySends]);
   const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const tabLock = useTabLock(tab);
   const readOnly = isInputBlockedTab(tab, tabLock);
@@ -1160,7 +1161,8 @@ function TabSessionChatBody({
         {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
         {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus}
           label={identityLabel ?? agentIdentity(provider?.displayName ?? tabProvider, workingModelBadge, tab?.reasoning_effort_identity)}
-          onStop={canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined}><ChatComposer
+          onStop={canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined}
+          queued={queuedSendCount}><ChatComposer
           idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)}
           tabId={tabId}
           tabProvider={tabProvider}
