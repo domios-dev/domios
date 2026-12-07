@@ -2,6 +2,21 @@ use super::{agent_system_prompt, spawn_onboarding_task, worker_agent_system_prom
 use crate::service::orchestrator::types::SpawnAgentParams;
 
 #[test]
+fn shared_section_refresh_keeps_current_and_unrecognized_prompts_unchanged() {
+    let current = agent_system_prompt(None);
+    let composed = agent_system_prompt(Some("opaque-contract-5e"));
+    assert_eq!(
+        super::refresh_shared_prompt_sections(&composed, &current),
+        composed
+    );
+    let opaque = "opaque-head-5e\n\n## opaque-heading-5e\n\nopaque-body-5e";
+    assert_eq!(
+        super::refresh_shared_prompt_sections(opaque, &current),
+        opaque
+    );
+}
+
+#[test]
 fn read_only_pty_brief_selects_the_stdin_reporting_fragment_once() {
     let params = SpawnAgentParams {
         role: Some("Worker".into()),

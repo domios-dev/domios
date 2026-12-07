@@ -147,7 +147,7 @@ fn agent_system_prompt_with_sections(
         crate::prompts::RICH_RENDERING_GUIDANCE.trim().to_string(),
     ]);
     if let Some(assignment) = assignment.filter(|text| !text.trim().is_empty()) {
-        sections.push(format!("## Assignment\n\n{assignment}"));
+        sections.push(format!("{ASSIGNMENT_HEADING}\n\n{assignment}"));
     }
     sections.join("\n\n")
 }
@@ -222,9 +222,48 @@ fn worker_agent_system_prompt_with_sections(
     sections.push(crate::prompts::AGENT_PAD_RULE.trim().to_string());
     sections.push(crate::prompts::RICH_RENDERING_GUIDANCE.trim().to_string());
     if !assignment.trim().is_empty() {
-        sections.push(format!("## Assignment\n\n{}", assignment.trim()));
+        sections.push(format!("{ASSIGNMENT_HEADING}\n\n{}", assignment.trim()));
     }
     sections.join("\n\n")
+}
+
+const ASSIGNMENT_HEADING: &str = "## Assignment";
+
+/// Byte range of the shared sections in a composed launch prompt: from the primer
+/// heading, matched on its last word so pre-rename primers still match, to the assignment.
+fn shared_section_range(prompt: &str) -> Option<std::ops::Range<usize>> {
+    let marker = crate::prompts::AGENT_CODETERM_PRIMER
+        .lines()
+        .next()?
+        .trim()
+        .rsplit(' ')
+        .next()?;
+    let mut offset = 0;
+    let start = prompt.split_inclusive('\n').find_map(|line| {
+        let at = offset;
+        offset += line.len();
+        let line = line.trim_end();
+        (line.starts_with("## ") && line.rsplit(' ').next() == Some(marker)).then_some(at)
+    })?;
+    let end = prompt[start..]
+        .find(&format!("\n\n{ASSIGNMENT_HEADING}\n\n"))
+        .map_or(prompt.len(), |at| start + at);
+    Some(start..end)
+}
+
+/// Keep a saved launch prompt's task-owned identity and assignment while replacing its
+/// shared sections with those of `current`; a prompt without them stays as saved.
+pub fn refresh_shared_prompt_sections(saved: &str, current: &str) -> String {
+    let (Some(stale), Some(fresh)) = (shared_section_range(saved), shared_section_range(current))
+    else {
+        return saved.to_string();
+    };
+    format!(
+        "{}{}{}",
+        &saved[..stale.start],
+        &current[fresh],
+        &saved[stale.end..]
+    )
 }
 
 pub fn restorable_identity_task(

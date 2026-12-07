@@ -141,14 +141,18 @@ pub fn restored_launch_task(
 ) -> (bool, Option<String>) {
     let prompt_capable = launch_prompt_capable(registry, provider_id);
     let task = if prompt_capable {
-        launch.identity_instructions.clone().or_else(|| {
-            crate::service::orchestrator::restorable_identity_task(
-                None,
-                role,
-                role_profile,
-                team_id,
-            )
-        })
+        let current = crate::service::orchestrator::restorable_identity_task(
+            None,
+            role,
+            role_profile,
+            team_id,
+        );
+        match (launch.identity_instructions.as_deref(), current) {
+            (Some(saved), Some(current)) => {
+                Some(crate::service::orchestrator::refresh_shared_prompt_sections(saved, &current))
+            }
+            (saved, current) => saved.map(str::to_owned).or(current),
+        }
     } else {
         crate::service::orchestrator::provider_launch_task(
             registry,
