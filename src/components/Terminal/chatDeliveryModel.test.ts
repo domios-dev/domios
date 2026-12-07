@@ -46,7 +46,7 @@ test("failed and uncertain formerly held sends return to send-time placement acr
   }
 });
 
-test("own send ordering stays at send time through admission and every delivery state", () => {
+test("own send ordering stays at send time through admission and delivery, and waits at the tail while held", () => {
   const at = 1_800_000_000_000;
   const transcript = reduceTranscript(createTranscriptState(), {
     kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
@@ -60,7 +60,7 @@ test("own send ordering stays at send time through admission and every delivery 
     if (state) current = applyDeliveryStatus(current, status(state, index));
     for (const value of [current, JSON.parse(JSON.stringify(current)) as DeliverySend]) {
       assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([value])).rows.map(row => row.id),
-        ["earlier", "bubble", "later"]);
+        state === "held" ? ["earlier", "later", "bubble"] : ["earlier", "bubble", "later"]);
     }
   }
 });
@@ -223,7 +223,7 @@ test("two failed sends remain visible across reload alongside a similar new sess
   }
 });
 
-test("all sends flow above later rows while retaining their delivery state", () => {
+test("sends flow above later rows while retaining their delivery state; a held one waits under them", () => {
   const at = 1_800_000_000_000;
   const transcript = reduceTranscript(createTranscriptState(), {
     kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
@@ -236,7 +236,7 @@ test("all sends flow above later rows while retaining their delivery state", () 
     const current = applyDeliveryStatus({ ...send(), sentAtMs: at }, status(state, 2));
     const projected = projectTranscript(transcript, deliveryProjectionSends([current]));
     assert.deepEqual(projected.rows.map((row) => row.id),
-      ["old", "bubble", "new"]);
+      state === "held" ? ["old", "new", "bubble"] : ["old", "bubble", "new"]);
     assert.equal(projected.pending.length, 1);
     assert.equal(deliveryState(current), state === "written" ? "sending" : state === "submit_unconfirmed" ? "uncertain"
       : state === "held" ? "queued" : state);

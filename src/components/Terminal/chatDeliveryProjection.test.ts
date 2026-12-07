@@ -67,6 +67,21 @@ test("an explicit active-turn hold supplies queue placement without transport as
   assert.equal(queuedDeliveryIds([], false, state).size, 0);
 });
 
+test("a routed send held for a tool boundary stays under the agent's newer output until it is delivered", () => {
+  const transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
+    rows: [{ id: "output", type: "assistant", content: "still working", timestamp: String(send.sentAtMs + 5000) }] }).state;
+  const state = memory();
+  const held: DeliverySend = { ...send, status: { tab_id: "tab", send_id: "tx", correlationId: "token", state: "held", sequence: 1, ledger_id: "ledger",
+    retained_from: 1, error: null, pending_reason: "awaiting_supported_tool_boundary_or_idle", system_send: { content: "opaque", sent_at_ms: send.sentAtMs } } };
+  for (const running of [true, false, true]) {
+    const queued = queuedDeliveryIds([held], running, state);
+    assert(queued.has(send.id));
+    assert.deepEqual(projectTranscript(transcript, deliveryProjectionSends([held], null, queued)).rows.map(row => row.id), ["output", "local"]);
+  }
+  const delivered: DeliverySend = { ...held, status: { ...held.status!, state: "delivered", sequence: 2 } };
+  assert(!queuedDeliveryIds([delivered], true, state).has(send.id));
+});
+
 test("exact mid-turn image evidence releases tail placement while the agent keeps working", () => {
   const authority = { sourceSessionId: "own", sessionBindingNonce: "launch" };
   const content = 'Inspect this image\nThen check the caption <domios type="attachment" kind="image" path="C:/chat/image.png" label="image1" />';

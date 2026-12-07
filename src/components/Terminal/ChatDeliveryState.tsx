@@ -12,6 +12,10 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
 const RESEND_WITH_CLI = "Resend with domios send.";
+/** Runtime failure codes that reach the bubble, said the way a person reads them. */
+const FAILURE_COPY: Record<string, string> = {
+  chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
+};
 
 export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false }: {
   state: DeliveryState; error?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean;
@@ -25,7 +29,8 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
     : state === "failed" && (trimmedError === "expired_not_delivered" || trimmedError === "wake_deadline_exceeded")
       ? EXPIRED_NOT_DELIVERED : null;
   const resendHint = state === "failed" && resendWithCli;
-  const failure = state === "failed" && !quietFailure ? trimmedError || "Message was not sent; the failure reason is unavailable." : null;
+  const failure = state === "failed" && !quietFailure
+    ? FAILURE_COPY[trimmedError] || trimmedError || "Message was not sent; the failure reason is unavailable." : null;
   const reason = refusal || failure || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
@@ -35,14 +40,10 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
     : [];
   return <span role="status" aria-live="polite" aria-label={label}
     className={inline ? "ct-delivery ct-delivery--inline" : "ct-delivery"} data-state={state} title={label}>
-    {!inline && actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
+    {/* Every state is just the dot, with the reason in its tooltip; when something needs the person (failed /
+        uncertain) the dot opens a small menu with the actions, inline in a notice header as well as under a bubble. */}
+    {actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
       : <span className="ct-delivery__dot" aria-hidden="true" />}
-    {/* Waiting states (sending, queued) are just the dot, with the reason in its tooltip; words and buttons only
-        when something needs the person (failed / uncertain). */}
-    {inline && actions.length > 0 && <>
-      <span className="ct-delivery__label">{label}</span>
-      {actions.map(action => <button key={action.label} type="button" className="ct-delivery__retry" onClick={action.run}>{action.label}</button>)}
-    </>}
   </span>;
 }
 

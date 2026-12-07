@@ -254,6 +254,7 @@ export function deliveryProjectionSends(
         flowAtMs: send.sentAtMs,
         held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.echo)
           || queuedIds.has(send.id)
+          || state === "queued"
           || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD),
       };
     });

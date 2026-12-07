@@ -26,7 +26,8 @@ const TURN_ENDS_BEFORE_UNECHOED_RELEASE = 2;
 
 function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: number): boolean {
   return Boolean(send.dismissed) || send.echo != null || state === "failed"
-    || (Boolean(send.status?.system_send) && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD))
+    // A routed send still held (behind the turn, or waiting for a tool boundary or idle) keeps its place at the tail.
+    || (Boolean(send.status?.system_send) && state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD))
     || (state === "delivered" && (send.matchedRow ?? send.status?.matched_row)?.source.record.kind === "structured")
     || ((state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE);
 }
@@ -46,7 +47,7 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
     const state = deliveryState(send);
     const inFlight = state === "sending" || state === "queued";
     const systemSend = Boolean(send.status?.system_send);
-    if ((state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD)
+    if (state === "queued" || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD)
       || (!systemSend && !memory.seen.has(send.id) && inFlight && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
     if (!memory.queued.has(send.id)) continue;
     const turnEnds = (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
