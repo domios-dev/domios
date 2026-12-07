@@ -2,6 +2,24 @@ use codeterm_types::agent::chat_types::{
     ChatAttachment, ChatMsg, ChatTimelineMarker, InteractiveElement, RichMessage,
 };
 
+#[cfg(test)]
+mod tests;
+
+/// Tool lifecycle of a `tool_use` block as `(ChatMsg.tool_status, ChatMsg.tool_error)`.
+/// Live lifecycle states pass through so live work cards render for transcript rows.
+pub fn tool_use_lifecycle(data: &serde_json::Value) -> (Option<String>, Option<bool>) {
+    let status = data.get("tool_status").and_then(|v| v.as_str());
+    let tool_status = status
+        .filter(|s| matches!(*s, "running" | "completed" | "failed" | "interrupted"))
+        .map(String::from);
+    let tool_error = match status {
+        Some("success" | "completed") => Some(false),
+        Some("error" | "failed") => Some(true),
+        _ => None,
+    };
+    (tool_status, tool_error)
+}
+
 /// Short, human-readable summary of a tool input (file path, command, …),
 /// mirroring the desktop parser's `summarizeInput`.
 fn summarize_tool_input(input: Option<&serde_json::Value>) -> String {
@@ -509,11 +527,7 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, base_id: usize) -> Vec<ChatMsg> 
             "tool_use" => {
                 let name = get("name");
                 let args = summarize_tool_input(b.data.get("input"));
-                let tool_error = match b.data.get("tool_status").and_then(|v| v.as_str()) {
-                    Some("success") => Some(false),
-                    Some("error") => Some(true),
-                    _ => None,
-                };
+                let (tool_status, tool_error) = tool_use_lifecycle(&b.data);
                 let tool_id = b.data.get("id").and_then(|v| v.as_str());
                 let interactive = rich
                     .interactive
@@ -532,6 +546,7 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, base_id: usize) -> Vec<ChatMsg> 
                     tool_args: Some(args),
                     tool_input: b.data.get("input").cloned(),
                     tool_id: tool_id.map(String::from),
+                    tool_status,
                     tool_error,
                     tool_call_source_id: b
                         .data

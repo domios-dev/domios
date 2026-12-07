@@ -206,6 +206,45 @@ fn restart_preserves_launch_args() {
 }
 
 #[test]
+fn relaunch_regenerates_stale_shared_prompt_sections_and_keeps_task_context() {
+    let primer = crate::prompts::AGENT_CODETERM_PRIMER.trim();
+    let marker = primer.lines().next().unwrap().rsplit(' ').next().unwrap();
+    let stale = "opaque-stale-shared-fragment-41d9";
+    let brief = "opaque-brief-41d9";
+    let saved =
+        format!("{IDENTITY}\n\n## opaque-legacy {marker}\n\n{stale}\n\n## Assignment\n\n{brief}");
+    for role in [None, Some("Worker")] {
+        let (fixture, snap, _) = restart_fixture(role);
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&snap.tab_id)
+            .unwrap()
+            .restorable_launch
+            .identity_instructions = Some(saved.clone());
+        for session_present in [true, false] {
+            let relaunch = build_relaunch(&fixture.service, &snap, session_present).unwrap();
+            let delivered = delivered_prompt(&relaunch.command);
+            assert!(delivered.starts_with(IDENTITY));
+            assert!(!delivered.contains(stale));
+            assert_eq!(delivered.matches(brief).count(), 1);
+            for section in [
+                primer,
+                crate::prompts::AGENT_PAD_RULE.trim(),
+                crate::prompts::RICH_RENDERING_GUIDANCE.trim(),
+            ] {
+                assert!(delivered.contains(section));
+            }
+            let rendering = delivered
+                .find(crate::prompts::RICH_RENDERING_GUIDANCE.trim())
+                .unwrap();
+            assert!(rendering < delivered.find(brief).unwrap());
+        }
+    }
+}
+
+#[test]
 fn restart_without_a_recorded_spawn_still_resumes_the_session() {
     let (fixture, snap, _) = restart_fixture(None);
     fixture

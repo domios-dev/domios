@@ -702,11 +702,8 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
                     .get("tool_rich_result")
                     .filter(|v| v.is_object())
                     .cloned();
-                let tool_error = match b.data.get("tool_status").and_then(|v| v.as_str()) {
-                    Some("success") => Some(false),
-                    Some("error") => Some(true),
-                    _ => None,
-                };
+                let (tool_status, tool_error) =
+                    codeterm_plugin::rich_to_chat::tool_use_lifecycle(&b.data);
                 let tool_id = b.data.get("id").and_then(|v| v.as_str());
                 let interactive = rich
                     .interactive
@@ -741,6 +738,7 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
                     tool_args: tool_detail,
                     tool_input: b.data.get("input").cloned(),
                     tool_id: tool_id.map(String::from),
+                    tool_status,
                     tool_error,
                     collapsed: true,
                     interactive,

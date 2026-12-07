@@ -428,6 +428,28 @@ fn completed_tool_use_preserves_explicit_lifecycle() {
 }
 
 #[test]
+fn tool_use_lifecycle_status_reaches_chat_msg_tool_status() {
+    for (status, error) in [
+        ("running", None),
+        ("completed", Some(false)),
+        ("failed", Some(true)),
+        ("interrupted", None),
+    ] {
+        let rich = RichMessage {
+            role: "assistant".into(),
+            blocks: vec![MessageBlock {
+                kind: "tool_use".into(),
+                data: json!({"id": "tool-1", "name": "Bash", "tool_status": status}),
+            }],
+            ..Default::default()
+        };
+        let msgs = rich_to_chat_msgs(&rich, 0);
+        assert_eq!(msgs[0].tool_status.as_deref(), Some(status), "{status}");
+        assert_eq!(msgs[0].tool_error, error, "{status}");
+    }
+}
+
+#[test]
 fn tool_result_propagates_is_error_and_strips_ansi() {
     let rich = RichMessage {
         role: "assistant".into(),
