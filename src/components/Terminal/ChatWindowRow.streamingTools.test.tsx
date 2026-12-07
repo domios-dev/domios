@@ -281,6 +281,13 @@ it.each([false, true])("keeps outbound message content primary when arguments st
   await renderPart(completed);
   expect(host?.querySelector('[data-testid="chat-sent-message"]')).toBe(body);
   if (!startsComplete) {
+    // The command card already carries the title, status and disclosure: the send inside adds no second card.
+    const embedded = host!.querySelector('[data-testid="chat-sent-to-card"]')!;
+    expect(embedded.hasAttribute("data-embedded")).toBe(true);
+    expect(embedded.querySelector(".ct-card__header, [data-testid='chat-sent-status'], button[aria-expanded]")).toBeNull();
+    expect(embedded.querySelector('[data-testid="chat-sent-header"]')?.textContent).toMatch(/^To /);
+  }
+  if (!startsComplete) {
     const disclosure = host!.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]')!;
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     await act(async () => disclosure.click());

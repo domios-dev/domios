@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 import { InboundActivityCard } from "./InboundActivityCard";
 import { CompactMessageContent } from "./CompactMessageContent";
 import { RadioTower, Send } from "lucide-react";
+import { ToolCardActionButton } from "../toolcard/ToolCardFrame";
 
 interface Props {
   inv: CodetermInvocation;
@@ -18,6 +19,8 @@ interface Props {
   fontScale?: number;
   technicalCommand?: string;
   activityStatus?: "pending" | "success" | "error" | "unresolved" | "interrupted" | "running" | "submit_unconfirmed";
+  /** Inside a command card that already shows the title, status and disclosure: only who it went to and the message. */
+  embedded?: boolean;
 }
 
 function resultError(result?: string): string | undefined {
@@ -34,7 +37,7 @@ function activityStatusValue(status: Props["activityStatus"], result?: string): 
   return undefined;
 }
 
-export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName, onOpenPlan, resolvePlanRef, fontScale, technicalCommand, activityStatus, onFocusTab, eventId }: Props) {
+export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName, onOpenPlan, resolvePlanRef, fontScale, technicalCommand, activityStatus, onFocusTab, eventId, embedded = false }: Props) {
   const parsed = parseSend(inv, result, resolveTabName, resolvePeerName);
   const activity = activityStatusValue(activityStatus, result);
   const deliveryStatus = parsed.status?.label === "failed"
@@ -54,6 +57,27 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
               : activityStatus === "pending" || activityStatus === "running" ? "pending"
                 : activityStatus === "interrupted" ? "interrupted"
                   : "unresolved";
+  const body = <div data-testid="chat-sent-message">
+    <CompactMessageContent
+      text={msg.body}
+      onOpenPlan={onOpenPlan}
+      resolvePlanRef={resolvePlanRef}
+      fontScale={fontScale}
+      expandTestId="chat-sent-expand"
+    />
+    {msg.status?.label === "failed" && msg.status.detail && <p role="alert" className="mt-1 text-xs" style={{ color: "var(--ct-err, #ff6b6b)" }}>{msg.status.detail.slice(0, 500)}</p>}
+    {msg.truncated && <p role="note" className="mt-1 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Message preview capped at 16 KB.</p>}
+  </div>;
+  if (embedded) {
+    const failed = cardStatus === "error";
+    return <div data-testid="chat-sent-to-card" data-embedded="" className="grid min-w-0 gap-1">
+      <div data-testid="chat-sent-header" className="flex min-w-0 items-center gap-2 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
+        <span className="min-w-0 truncate">{failed ? "Not sent to" : "To"} <span style={{ color: "var(--ct-fg)" }}>{msg.recipient}</span>{msg.mesh ? ` @ ${msg.mesh}` : ""}</span>
+        {onFocusTab && <ToolCardActionButton label="Show Tab" onClick={onFocusTab} testId="codeterm-focus-tab" />}
+      </div>
+      {body}
+    </div>;
+  }
   return <InboundActivityCard
     testId="chat-sent-to-card"
     headerTestId="chat-sent-header"
@@ -72,16 +96,6 @@ export function SentMessageBubble({ inv, result, resolveTabName, resolvePeerName
     showTechnicalDetails={Boolean(technicalCommand)}
     focusTabTestId="codeterm-focus-tab"
     disclosureLabel="sent message">
-    <div data-testid="chat-sent-message">
-      <CompactMessageContent
-        text={msg.body}
-        onOpenPlan={onOpenPlan}
-        resolvePlanRef={resolvePlanRef}
-        fontScale={fontScale}
-        expandTestId="chat-sent-expand"
-      />
-      {msg.status?.label === "failed" && msg.status.detail && <p role="alert" className="mt-1 text-xs" style={{ color: "var(--ct-err, #ff6b6b)" }}>{msg.status.detail.slice(0, 500)}</p>}
-      {msg.truncated && <p role="note" className="mt-1 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>Message preview capped at 16 KB.</p>}
-    </div>
+    {body}
   </InboundActivityCard>;
 }
