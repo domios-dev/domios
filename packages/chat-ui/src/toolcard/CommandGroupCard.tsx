@@ -17,6 +17,7 @@ import { StatusGlyph, statusName } from "./ToolActivityStream";
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
 import { LiveCommandOutput } from "./LiveCommandOutput";
+import { isLiveToolEvent } from "./LivePreview";
 
 interface CommandGroupCardProps extends CodetermNavigationProps {
   event: ToolEvent;
@@ -89,6 +90,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
 
       data-testid="chat-command-group"
       data-tool-status={event.status}
+      data-live={(event.commandBatch ?? [event]).some(isLiveToolEvent) || undefined}
       data-expanded={expanded || fullscreen}
       aria-label={`Command, ${countLabel}`}
       className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"

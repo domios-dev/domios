@@ -570,3 +570,56 @@ button.ct-card__head {
 @media (prefers-reduced-motion: reduce) {
   .ct-command-live-output { transition: none; }
 }
+
+/* ── Live work: a running call is its own row, in place. A thin grey flow along the top edge while it runs and
+   a fixed-height preview strip under the header; both go away when the call finishes. No fill, no new box. ── */
+.ct-card[data-live="true"],
+.ct-command-inline[data-live="true"] { position: relative; }
+.ct-card[data-live="true"]::after,
+.ct-command-inline[data-live="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto 12px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ct-fg) 34%, transparent), transparent) no-repeat;
+  background-size: 35% 100%;
+  animation: ct-live-flow 1.8s linear infinite;
+}
+@keyframes ct-live-flow { from { background-position: -35% 0; } to { background-position: 135% 0; } }
+
+.ct-live-preview {
+  margin: 0 12px 8px 36px;
+  padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
+  max-height: calc(16px * 4);
+  overflow: hidden;
+  color: var(--ct-muted-fg);
+  font: 11.5px/16px var(--ct-font-mono), monospace;
+}
+.ct-live-preview > div { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ct-live-preview--diff > [data-mark="+"] { color: color-mix(in srgb, var(--ct-green) 72%, var(--ct-muted-fg)); }
+.ct-live-preview--diff > [data-mark="-"] { color: color-mix(in srgb, var(--ct-red) 62%, var(--ct-muted-fg)); }
+.ct-live-preview--diff > :last-child::after {
+  content: ""; display: inline-block; width: 6px; height: 11px; margin-left: 2px; vertical-align: -1px;
+  background: currentColor; opacity: 0.5; animation: ct-live-caret 1s steps(2) infinite;
+}
+@keyframes ct-live-caret { 50% { opacity: 0; } }
+
+/* A collapsed group running a call: one quiet "now" line under its header. */
+.ct-live-now {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  margin: 0 12px 6px 36px; color: var(--ct-muted-fg);
+  font: 11.5px/16px var(--ct-font-mono), monospace;
+}
+.ct-live-now > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-card[data-live="true"]::after,
+  .ct-command-inline[data-live="true"]::after { animation: none; background-size: 100% 100%; opacity: 0.5; }
+  .ct-live-preview--diff > :last-child::after { animation: none; }
+}
+.ct-live-preview-fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 150ms ease, opacity 150ms ease; }
+.ct-live-preview-fold[data-open="true"] { grid-template-rows: 1fr; opacity: 1; transition: none; }
+.ct-live-preview-fold > div { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .ct-live-preview-fold { transition: none; } }

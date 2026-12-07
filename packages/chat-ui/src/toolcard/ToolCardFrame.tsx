@@ -14,6 +14,7 @@ import { toolEventVisual, toolOutcomeVisual, toolVisualForOutcome } from "./tool
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { rawToolPayload } from "./toolParsing";
 import { AttachmentStrip } from "../AttachmentStrip";
+import { isLiveToolEvent, LivePreview } from "./LivePreview";
 
 interface ToolCardFrameProps {
   expandable?: boolean;
@@ -145,6 +146,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       data-tool-kind={event.kind}
       data-expanded={open}
       data-compact={compact}
+      data-live={isLiveToolEvent(event) || undefined}
       className={`ct-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
       style={{ minHeight, "--ct-card-tone": error || quietOperation ? "var(--ct-muted-fg)" : visual.color } as CSSProperties}
     >
@@ -217,7 +219,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
       </div>
       {primaryContent && <div className="px-3 pb-2">{primaryContent}</div>}
-      {!fullscreen && liveOutput}
+      {!fullscreen && (liveOutput ?? <LivePreview event={event} />)}
       <BoundedMessageContent collapsedHeight={communication ? "160px" : "600px"}
         id={detailsId}
         role="region"
