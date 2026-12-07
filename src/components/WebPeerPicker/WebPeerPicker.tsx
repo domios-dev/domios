@@ -359,7 +359,7 @@ function observedWorkingCount(general: ObservedTab[], desk: ObservedTab[]) {
   return seen.size;
 }
 
-function MachineOption({ name, identity, peerId, status, statusIcon = "dot", working, local, online, selected, viewer, onSelect }: {
+export function MachineOption({ name, identity, peerId, status, statusIcon = "dot", working, local, online, selected, viewer, onSelect }: {
   name: string;
   identity?: MachineIdentity;
   peerId?: string;
