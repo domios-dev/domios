@@ -23,8 +23,12 @@ async function main() {
       assert.equal(button.textContent?.includes("working"), working > 0);
       assert.equal(button.getAttribute("aria-expanded"), "false");
       assert.equal(document.getElementById(button.getAttribute("aria-controls")!)?.hidden, true);
+      // Folded, the dots stand in for the hidden rows; open, the rows show their own work, so the header only says it.
+      assert.equal(Boolean(button.querySelector("[data-activity-state]")), working > 0);
       await act(async () => button.click());
       assert.equal(button.getAttribute("aria-expanded"), "true");
+      assert.equal(button.querySelector("[data-activity-state]"), null);
+      assert.equal(button.textContent?.includes("working"), working > 0);
       assert.equal(host.querySelector<HTMLDivElement>("#section-members")?.hidden, false);
     }
   }
