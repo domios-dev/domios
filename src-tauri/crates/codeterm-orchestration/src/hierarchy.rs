@@ -18,6 +18,7 @@ pub mod report_event;
 pub mod report_persistence;
 
 pub mod report_position;
+mod report_supersede;
 
 pub mod team_plan_creation;
 
@@ -719,6 +720,20 @@ impl HierarchyExt for ServiceContext {
                 && eff_task_id.is_some()
                 && report_outcome != Some(ReportOutcomeClass::DeliveredUnattached)
             {
+                if let Some(receipt) = report_supersede::identical_in_review_receipt(
+                    self,
+                    report_supersede::InReviewReportInput {
+                        tab_id,
+                        plan_id,
+                        task_id: eff_task_id.as_deref().unwrap_or_default(),
+                        message,
+                        details: &details,
+                        target_tab_id: &target.storage_key(),
+                    },
+                    &notices,
+                ) {
+                    return Ok(receipt);
+                }
                 let persistence = eff_task_id
                     .as_deref()
                     .ok_or_else(|| {
@@ -748,6 +763,14 @@ impl HierarchyExt for ServiceContext {
                     });
                 match persistence {
                     Ok(task_id) => {
+                        if task_status == Some("in_review") {
+                            let withdrawn = report_supersede::supersede_rejected_reports(
+                                self, tab_id, plan_id, &task_id,
+                            );
+                            if withdrawn > 0 {
+                                notices.push(format!("withdrew {withdrawn} earlier rejected report(s) for this task that had not reached the Orchestrator yet"));
+                            }
+                        }
                         persisted_task = Some((plan_id.clone(), task_id));
                         if details.status == Some(ReportStatus::Blocked) {
                             report_outcome = Some(ReportOutcomeClass::BlockProposed);
@@ -831,13 +854,20 @@ impl HierarchyExt for ServiceContext {
                 );
             }
             ReportTarget::Local(target_id) => {
-                local_delivery::deliver_local_report_via_gateway(
+                let held_send = local_delivery::deliver_local_report_via_gateway(
                     self,
                     &target_id,
                     &from_title,
                     tab_id,
                     model.clone(),
                     &report,
+                );
+                report_supersede::track_rejected_report(
+                    self,
+                    &report.id,
+                    tab_id,
+                    rejected_task_transition.as_ref(),
+                    held_send,
                 );
             }
         }
