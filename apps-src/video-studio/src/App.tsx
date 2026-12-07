@@ -719,7 +719,7 @@ export const App: React.FC = () => {
         className="vs-titlebar flex items-center justify-between gap-3 px-3"
       >
         {/* Left: ProjectSwitcher (Ctrl+P) + Preview/Library mode tabs */}
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <ProjectSwitcher
             projects={switcherProjects}
             activeSlug={activeProject?.metadata.slug ?? null}
