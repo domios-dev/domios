@@ -10,6 +10,8 @@ export interface RegistrationLedger {
   created(): Map<RegistrationKind, number>;
   /** Registrations created per `kind @ creator` since install (released or not): churn shows up here. */
   createdByName(): Map<string, number>;
+  /** Live listeners per `event type | target | creator`. */
+  liveListeners(): Map<string, number>;
   restore(): void;
 }
 
@@ -24,15 +26,34 @@ function creator(): string {
 }
 
 type Restore = () => void;
+type LiveRecord = { kind: RegistrationKind; name: string; detail?: string; node?: WeakRef<Node> };
+
+const isDomNode = (target: EventTarget): target is Node => typeof (target as Partial<Node>).isConnected === "boolean";
+// A listener on a node that has left the document goes away with that node; only attached nodes and globals retain one.
+const released = (record: LiveRecord) => record.node !== undefined && !record.node.deref()?.isConnected;
+
+function targetLabel(target: EventTarget, win: Window): string {
+  if (target === win || target === globalThis) return "window";
+  if (target === win.document) return "document";
+  const element = target as Partial<Element>;
+  if (typeof element.tagName === "string") {
+    const name = (node: Partial<Element> | null | undefined) => node?.tagName
+      ? `${node.tagName.toLowerCase()}${node.getAttribute?.("data-testid") ? `[${node.getAttribute("data-testid")}]` : ""}${typeof node.className === "string" && node.className ? `.${node.className.split(/\s+/)[0]}` : ""}`
+      : "";
+    const parent = name(element.parentElement);
+    return parent ? `${parent} > ${name(element)}` : name(element);
+  }
+  return target.constructor?.name ?? "target";
+}
 
 export function installRegistrationLedger(win: Window & typeof globalThis = window as Window & typeof globalThis): RegistrationLedger {
-  const live = new Map<object | number, { kind: RegistrationKind; name: string }>();
+  const live = new Map<object | number, LiveRecord>();
   const created = new Map<RegistrationKind, number>();
   const restores: Restore[] = [];
   const createdByName = new Map<string, number>();
-  const add = (key: object | number, kind: RegistrationKind) => {
+  const add = (key: object | number, kind: RegistrationKind, detail?: string, node?: WeakRef<Node>) => {
     const name = creator();
-    live.set(key, { kind, name });
+    live.set(key, { kind, name, detail, node });
     created.set(kind, (created.get(kind) ?? 0) + 1);
     createdByName.set(`${kind} @ ${name}`, (createdByName.get(`${kind} @ ${name}`) ?? 0) + 1);
   };
@@ -53,13 +74,19 @@ export function installRegistrationLedger(win: Window & typeof globalThis = wind
   const prototypes = new Set<EventTarget>([win.EventTarget.prototype]);
   if (globalThis.EventTarget) prototypes.add(globalThis.EventTarget.prototype);
   for (const scope of [win, globalThis] as EventTarget[]) if (Object.prototype.hasOwnProperty.call(scope, "addEventListener")) prototypes.add(scope);
+  // DOM nodes can inherit from the DOM implementation's own EventTarget rather than the runtime's global one.
+  for (const node of [win.document, win.document.createElement("div")] as object[]) {
+    let proto: object | null = node;
+    while (proto && !Object.prototype.hasOwnProperty.call(proto, "addEventListener")) proto = Object.getPrototypeOf(proto);
+    if (proto) prototypes.add(proto as EventTarget);
+  }
   for (const proto of prototypes) {
     const originalAdd = proto.addEventListener;
     const originalRemove = proto.removeEventListener;
     proto.addEventListener = function (this: EventTarget, type: string, listener: unknown, options?: unknown) {
       if (listener && (typeof listener === "function" || typeof listener === "object")) {
         const key = listenerKey(this, type, listener, options);
-        if (!live.has(key)) add(key, "listener");
+        if (!live.has(key)) add(key, "listener", `${type} | ${targetLabel(this, win)}`, isDomNode(this) ? new WeakRef(this) : undefined);
       }
       return originalAdd.call(this, type, listener as EventListener, options as AddEventListenerOptions);
     };
@@ -118,11 +145,22 @@ export function installRegistrationLedger(win: Window & typeof globalThis = wind
   return {
     live() {
       const out = new Map<string, number>();
-      for (const { kind, name } of live.values()) out.set(`${kind} @ ${name}`, (out.get(`${kind} @ ${name}`) ?? 0) + 1);
+      for (const record of live.values()) {
+        if (released(record)) continue;
+        out.set(`${record.kind} @ ${record.name}`, (out.get(`${record.kind} @ ${record.name}`) ?? 0) + 1);
+      }
       return out;
     },
     created: () => new Map(created),
     createdByName: () => new Map(createdByName),
+    liveListeners() {
+      const out = new Map<string, number>();
+      for (const record of live.values()) {
+        if (record.kind !== "listener" || released(record)) continue;
+        out.set(`${record.detail} | ${record.name}`, (out.get(`${record.detail} | ${record.name}`) ?? 0) + 1);
+      }
+      return out;
+    },
     restore() { for (const restore of restores.reverse()) restore(); live.clear(); },
   };
 }

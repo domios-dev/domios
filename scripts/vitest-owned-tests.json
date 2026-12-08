@@ -593,5 +593,7 @@
   "packages/chat-ui/src/turnStopCopy.test.ts",
   "packages/chat-ui/src/toolcard/LivePreview.test.tsx",
   "src/components/Terminal/chatStreamFanout.perf.test.tsx",
-  "src/test/mountCycleLeak.test.tsx"
+  "src/test/mountCycleLeak.test.tsx",
+  "src/test/listenerCensus.perf.test.tsx",
+  "src/components/shared/SlotContent.test.tsx"
 ]
