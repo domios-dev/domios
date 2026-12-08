@@ -196,3 +196,10 @@ export function useTranscriptWindow(key: string, live = true, retained = true): 
   const read = useCallback(() => held ?? readTranscriptWindow(key), [key, held]);
   return useSyncExternalStore(subscribeToKey, read, read);
 }
+
+/** Keeps the window retained like a live view, but re-renders only when the selected value changes. */
+export function useTranscriptWindowSelector<T extends boolean | number | string | null>(key: string, select: (window: TranscriptWindow) => T): T {
+  const subscribeToKey = useCallback((onChange: () => void) => subscribe(key, onChange), [key]);
+  const read = () => select(readTranscriptWindow(key));
+  return useSyncExternalStore(subscribeToKey, read, read);
+}

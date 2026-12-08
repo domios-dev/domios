@@ -314,7 +314,9 @@ export function DropdownMenu({
     return () => document.removeEventListener("mousedown", handler, true);
   }, [open]);
 
+  // Only an open menu has anything to close; every mounted tab keeps several closed menus.
   useEffect(() => {
+    if (!open) return;
     const handleOtherDropdown = (event: Event) => {
       if ((event as CustomEvent<symbol>).detail === ownerRef.current) return;
       setOpen(false);
@@ -322,7 +324,7 @@ export function DropdownMenu({
     };
     document.addEventListener(DROPDOWN_OPEN_EVENT, handleOtherDropdown);
     return () => document.removeEventListener(DROPDOWN_OPEN_EVENT, handleOtherDropdown);
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     const target = contextMenuTargetRef?.current;

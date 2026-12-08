@@ -591,5 +591,7 @@
   "src/components/Surface/BrowserNeededCard.test.tsx",
   "src/components/Terminal/ChatComposer.compact.test.tsx",
   "packages/chat-ui/src/turnStopCopy.test.ts",
-  "packages/chat-ui/src/toolcard/LivePreview.test.tsx"
+  "packages/chat-ui/src/toolcard/LivePreview.test.tsx",
+  "src/components/Terminal/chatStreamFanout.perf.test.tsx",
+  "src/test/mountCycleLeak.test.tsx"
 ]

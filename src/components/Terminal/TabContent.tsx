@@ -1,6 +1,6 @@
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import {isRemoteTaskTab} from "../../lib/remoteExecution";
-import { transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
+import { transcriptWindowKey, useTranscriptWindowSelector } from "./transcriptStore";
 import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
 import { RestoreStatePanel } from "./RestoreStatePanel";
@@ -111,10 +111,12 @@ export function TabContent({
   const descriptor = useAgentDescriptor(providerId);
   const { providers, loading, error: providersError } = useAgentProviders();
   const sessionId = tab?.agent_session_id || (tab?.backing?.kind === "chat_backend" ? tab.backing.session_id : null);
-  const cached = useTranscriptWindow(transcriptWindowKey(tab?.id ?? "", sessionId ?? null)).transcript;
-  const hasCachedTranscript = cached.authority?.sourceSessionId === sessionId
-    && cached.authority?.sessionBindingNonce === (tab?.session_binding_nonce ?? null)
-    && cached.segments.some(segment => segment.rows.length > 0);
+  const bindingNonce = tab?.session_binding_nonce ?? null;
+  // A boolean selection: streamed rows must not re-render the whole tab chrome.
+  const hasCachedTranscript = useTranscriptWindowSelector(transcriptWindowKey(tab?.id ?? "", sessionId ?? null), ({ transcript }) =>
+    transcript.authority?.sourceSessionId === sessionId
+    && transcript.authority?.sessionBindingNonce === bindingNonce
+    && transcript.segments.some(segment => segment.rows.length > 0));
   const restore = restoreStageView(tab ?? {}, wake);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyPainted = useBodyPainted(bodyRef, tab?.id ?? "");

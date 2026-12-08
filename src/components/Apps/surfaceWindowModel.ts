@@ -104,6 +104,7 @@ export type WorkspaceAppWindowState = SurfaceWindowState;
 const DEFAULT_WORKSPACE_KEY = "__default__";
 const TAB_SURFACE_KEY_PREFIX = "tab:";
 const VALID_SURFACE_KINDS = new Set<string>(["app", "tab"]);
+const MAX_DETACHED_BOUNDS = 32;
 
 let logicalClock = 1;
 function nextTimestamp(explicitNow?: number): number {
@@ -1041,10 +1042,10 @@ export function setDetachedSurfaceBounds(
   ) {
     return state;
   }
-  return {
-    ...state,
-    detachedBounds: { ...state.detachedBounds, [key]: nextBounds },
-  };
+  // Keep the most recently set bounds only, like the remembered detached-app list.
+  const { [key]: _previous, ...others } = state.detachedBounds;
+  const kept = Object.entries(others).slice(-(MAX_DETACHED_BOUNDS - 1));
+  return { ...state, detachedBounds: { ...Object.fromEntries(kept), [key]: nextBounds } };
 }
 
 export function removeSurfaceWindow(
