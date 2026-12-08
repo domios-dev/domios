@@ -5,7 +5,6 @@ import {
 } from "./surfaceWindowGeometry";
 import {
   DOCK_ZONES,
-  ZONE_MAX_SURFACES,
   isDockZone,
   type DockZone,
   type DockZonesMap,
@@ -131,8 +130,8 @@ export function parsePersistedDockLayout(raw: unknown): PersistedDockLayout | nu
                 workspaceId: typeof candidate.workspaceId === "string" ? candidate.workspaceId : "",
               };
               if (surface.kind === "app") persistedItem.appId = surface.id;
+              // No cap here: a live key may sit behind stale ones until open surfaces prune them.
               order.push(persistedItem);
-              if (order.length >= ZONE_MAX_SURFACES[zone]) break;
             }
           }
           if (Array.isArray(zr.ratios)) {

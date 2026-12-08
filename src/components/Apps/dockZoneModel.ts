@@ -38,6 +38,19 @@ export const ZONE_MAX_SURFACES: Readonly<Record<DockZone, number>> = {
   "bottom-right": 2,
 };
 
+/** Only live keys take a slot: a closed or undocked surface's stale key never blocks a dock. */
+export function zoneHasRoomFor(
+  zone: DockZone,
+  order: readonly string[],
+  key: string,
+  isLiveKey: (key: string) => boolean,
+): boolean {
+  if (order.includes(key)) return true;
+  let live = 0;
+  for (const k of order) if (isLiveKey(k)) live += 1;
+  return live < ZONE_MAX_SURFACES[zone];
+}
+
 export const ZONE_AXIS: Readonly<Record<DockZone, DockZoneAxis>> = {
   top: "horizontal",
   right: "vertical",
@@ -1010,8 +1023,7 @@ export function computeZoneDropPreview(input: {
 }): ZoneDropTarget {
   const { shell, sidebarWidth, zones, liveKeys, viewport, zone, movingKey } = input;
   const existingOrder = zones[zone].order;
-  const alreadyInZone = existingOrder.includes(movingKey);
-  const full = !alreadyInZone && existingOrder.length >= ZONE_MAX_SURFACES[zone];
+  const full = !zoneHasRoomFor(zone, existingOrder, movingKey, (k) => liveKeys.has(k));
 
   if (full) {
     const currentSolution = solveDockLayout({ shell, sidebarWidth, zones, liveKeys, viewport });

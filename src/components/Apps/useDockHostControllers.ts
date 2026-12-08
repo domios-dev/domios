@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { DEV_BUILD } from "../../lib/devBuild";
+import type { Notification } from "../../lib/notificationTypes";
 import {
   resolveAppScope,
   subscribeWorkspaceAppPlacement,
@@ -38,12 +40,32 @@ import {
 } from "./surfaceWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
+/** The owner-visible notice for a server-confirmed placement the layout could not apply. */
+export function placementRefusalNotice(
+  event: WorkspaceAppPlacementEvent,
+  message: string,
+): Omit<Notification, "timestamp" | "read"> {
+  const who = event.actor === "owner" ? "" : " from an agent";
+  return {
+    id: `workspace-app-placement-refused-${event.app_id}`,
+    title: `Could not ${event.action} app`,
+    body: `${message}. The ${event.action} request${who} was not applied.`,
+    severity: "Warning",
+    tab_id: event.caller_tab_id ?? null,
+    workspace_id: event.workspace_id || null,
+  };
+}
+
 export function useWorkspaceAppPlacementSync(params: {
   subscribedPeersKey: string;
   activeWorkspaceIdRef: MutableRefObject<string | null>;
   getViewport: () => ViewportSize;
+  /** The server already answered the caller, so a refusal must surface to the owner here. */
+  onRefused: (notice: Omit<Notification, "timestamp" | "read">) => void;
 }): void {
   const { subscribedPeersKey, activeWorkspaceIdRef, getViewport } = params;
+  const onRefusedRef = useRef(params.onRefused);
+  onRefusedRef.current = params.onRefused;
 
   useEffect(() => {
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
@@ -66,7 +88,11 @@ export function useWorkspaceAppPlacementSync(params: {
         viewport: getViewport(),
         now: event.ts,
       });
-      if (!result.ok) return;
+      if (!result.ok) {
+        if (DEV_BUILD) console.warn("[workspace-apps] placement refused:", event, result.error);
+        onRefusedRef.current(placementRefusalNotice(event, result.message));
+        return;
+      }
       if (event.action === "dock") {
         workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);
       } else if (event.action === "undock") {
