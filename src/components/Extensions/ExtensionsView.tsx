@@ -21,6 +21,7 @@ import type { DomplImportPreview } from "../../lib/workspaceAppsTypes";
 import { useWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { channelFormError } from "../Channels/channelForm";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { BusySpinner } from "../shared/BusyState";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { SELECT_EXTENSION_EVENT, takePendingExtensionSelection } from "../Titlebar/extensionsTrayLogic";
 import { PeerPluginList } from "./PeerPluginList";
@@ -46,6 +47,8 @@ import {
 } from "./storeModel";
 import { StorePluginsTab } from "./StorePluginsTab";
 import { StoreTeamsTab } from "./StoreTeamsTab";
+import { PluginUpdateStatusBar } from "./PluginUpdateStatusBar";
+import { usePluginUpdates } from "./usePluginUpdates";
 import "./storeView.css";
 import "./storeSheet.css";
 
@@ -361,6 +364,15 @@ export function ExtensionsView({
   const selectedPlugin = selectedPluginId
     ? catalog.find((entry) => entry.id === selectedPluginId) ?? null
     : null;
+  const clearLocalError = useCallback(() => setLocalError(null), []);
+  const pluginUpdates = usePluginUpdates({
+    catalog,
+    storePeerId,
+    updatePanel,
+    setBusy,
+    clearLocalError,
+  });
+  const clearCheckError = pluginUpdates.clearCheckError;
 
   const saveSetting = useCallback(async (pluginId: string, values: PluginSettings) => {
     setPluginSettings((prev) =>
@@ -400,6 +412,7 @@ export function ExtensionsView({
 
   const runAction = useCallback(
     async (key: string, action: Record<string, unknown>): Promise<boolean> => {
+      clearCheckError();
       setBusy(key);
       setLocalError(null);
       try {
@@ -412,7 +425,7 @@ export function ExtensionsView({
         setBusy(null);
       }
     },
-    [],
+    [clearCheckError],
   );
 
   const onPluginAction = useCallback(
@@ -472,16 +485,15 @@ export function ExtensionsView({
     setSelectedTeamId(null);
   }, []);
 
+  const checkForPluginUpdates = pluginUpdates.checkForUpdates;
+
   const handleRefresh = useCallback(() => {
     if (section === "plugins" && storePeerId) {
       setPeerPluginsNonce((n) => n + 1);
       return;
     }
     if (section === "plugins") {
-      setBusy("refresh-channel");
-      void runPluginSnapshotAction({ kind: "refresh-channel" })
-        .catch((e) => setLocalError(`Couldn't refresh channels: ${String(e)}`))
-        .finally(() => setBusy(null));
+      void checkForPluginUpdates();
       return;
     }
     if (section === "apps") {
@@ -511,7 +523,7 @@ export function ExtensionsView({
     }
     void appsData.refresh();
     setTeamsRefreshNonce((n) => n + 1);
-  }, [appsData, section, storePeerId]);
+  }, [appsData, checkForPluginUpdates, section, storePeerId]);
 
   const pluginFilters: ReadonlyArray<{ key: CatalogFilter; label: string }> = useMemo(
     () => [
@@ -527,7 +539,9 @@ export function ExtensionsView({
   const pluginError = localError ?? snapshotState.error;
   const refreshBusy =
     section === "plugins"
-      ? busy === "refresh-channel" || snapshotState.refreshing
+      ? storePeerId
+        ? false
+        : busy === "refresh-channel" || snapshotState.refreshing || pluginUpdates.checking || pluginUpdates.updating
       : busy === "refresh-apps-channel" || appsData.loading;
 
   return (
@@ -578,17 +592,39 @@ export function ExtensionsView({
                         aria-label={sectionSearchPlaceholder(section)}
                       />
                     </span>
-                    <button
-                      type="button"
-                      className="store-icon-btn"
-                      data-testid="extensions-refresh"
-                      title={section === "plugins" ? "Force refresh channels" : `Refresh ${section}`}
-                      aria-label={section === "plugins" ? "Force refresh channels" : `Refresh ${section}`}
-                      disabled={refreshBusy}
-                      onClick={handleRefresh}
-                    >
-                      <RefreshCw size={14} aria-hidden="true" />
-                    </button>
+                    {section === "plugins" ? (
+                      <button
+                        type="button"
+                        className="store-btn-sec store-refresh-btn"
+                        data-testid="extensions-refresh"
+                        aria-busy={!storePeerId && pluginUpdates.checking ? true : undefined}
+                        disabled={refreshBusy}
+                        onClick={handleRefresh}
+                      >
+                        <span aria-hidden="true" className="store-btn-icon">
+                          <BusySpinner icon={RefreshCw} size={13} spinning={!storePeerId && pluginUpdates.checking} />
+                        </span>
+                        <span>
+                          {storePeerId
+                            ? "Refresh plugins"
+                            : pluginUpdates.checking
+                              ? "Checking…"
+                              : "Check for updates"}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="store-icon-btn"
+                        data-testid="extensions-refresh"
+                        title={`Refresh ${section}`}
+                        aria-label={`Refresh ${section}`}
+                        disabled={refreshBusy}
+                        onClick={handleRefresh}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -671,6 +707,16 @@ export function ExtensionsView({
                     </div>
                   )}
                 </div>
+
+                {section === "plugins" && !storePeerId && (
+                  <PluginUpdateStatusBar
+                    state={pluginUpdates.state}
+                    updatableCount={pluginUpdates.updatable.length}
+                    onCheckForUpdates={() => void pluginUpdates.checkForUpdates()}
+                    onUpdateAll={() => void pluginUpdates.updateAll()}
+                    onDismiss={pluginUpdates.dismiss}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -706,7 +752,7 @@ export function ExtensionsView({
                     Loading plugins…
                   </div>
                 )}
-                {pluginError && (
+                {pluginError && (localError !== null || pluginUpdates.state.phase !== "check_error") && (
                   <div className="store-notice-slot" data-testid="extensions-error">
                     {localError ? (
                       <InlineErrorNotice
