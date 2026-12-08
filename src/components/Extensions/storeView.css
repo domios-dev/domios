@@ -1056,6 +1056,70 @@
 }
 .store-btn-sec:hover:not(:disabled) { background: color-mix(in srgb, var(--ct-fg) 12%, transparent); }
 
+.store-refresh-btn {
+  height: 32px;
+  padding: 0 12px;
+  gap: 6px;
+}
+
+.store-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.store-update-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  background: color-mix(in srgb, var(--ct-fg) 3%, transparent);
+  color: var(--ct-fg);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.store-update-bar-text {
+  min-width: 0;
+}
+
+.store-update-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.store-update-all-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.store-update-dismiss-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.store-update-failures {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .store-card-menu-btn {
   width: 26px;
   height: 26px;
