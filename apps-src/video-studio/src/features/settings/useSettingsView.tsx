@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import './SettingsView.css';
 
@@ -10,6 +10,7 @@ import {
   createDefaultStudioConfig,
   normalizeEngineEntry,
   makeLocalId,
+  projectsFolderFromResponse,
 } from './settings-model';
 import type {
   SettingsSectionId,
@@ -28,6 +29,7 @@ import type {
   EngineValidationResult,
   EngineEntry,
   SettingsViewProps,
+  ProjectsFolderState,
 } from './settings-model';
 
 
@@ -41,6 +43,7 @@ export function useSettingsView({
   initialEngines,
   fetchImpl,
   onConfigSaved,
+  onProjectsFolderChanged,
   className,
 }: SettingsViewProps) {
   const fetcher = fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : undefined);
@@ -83,6 +86,12 @@ export function useSettingsView({
   const [loading, setLoading] = useState(!initialConfig && !initialEngines);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [projectsFolder, setProjectsFolderState] = useState<ProjectsFolderState | null>(null);
+  const projectsFolderRef = useRef<ProjectsFolderState | null>(null);
+  const setProjectsFolder = useCallback((next: ProjectsFolderState | null) => {
+    projectsFolderRef.current = next;
+    setProjectsFolderState(next);
+  }, []);
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [validatingEngineId, setValidatingEngineId] = useState<string | null>(null);
 
@@ -111,6 +120,7 @@ export function useSettingsView({
           const raw = (await configRes.json()) as Record<string, unknown>;
           const merged = normalizeServerConfigToSettings(raw);
           setConfig(merged);
+          setProjectsFolder(projectsFolderFromResponse(raw));
           setSelectedLibraryId((cur) => cur ?? merged.libraries[0]?.id ?? null);
           setSelectedNodeId((cur) => cur ?? merged.nodes[0]?.id ?? null);
           setSelectedGateId((cur) => cur ?? merged.gates[0]?.id ?? null);
@@ -217,13 +227,19 @@ export function useSettingsView({
           return;
         }
         setSaveStatus('saved');
+        const saved = projectsFolderFromResponse(await res.json().catch(() => null));
+        const previous = projectsFolderRef.current;
+        if (saved) {
+          setProjectsFolder(saved);
+          if (previous && saved.path !== previous.path) onProjectsFolderChanged?.();
+        }
         onConfigSaved?.(nextConfig);
       } catch (err) {
         setSaveStatus('error');
         setSaveError(err instanceof Error ? err.message : 'Network error');
       }
     },
-    [fetcher, onConfigSaved],
+    [fetcher, onConfigSaved, onProjectsFolderChanged, setProjectsFolder],
   );
 
   // --- Section Updaters ---
@@ -750,6 +766,7 @@ export function useSettingsView({
     saveError,
     config,
     updateProject,
+    projectsFolder,
     addLibrary,
     selectedLibrary,
     setSelectedLibraryId,

@@ -14,10 +14,11 @@ import { RENDER_NODE_TRANSPORT_OPTIONS, formatTransportKindLabel } from './setti
 import { renderNodeStatusBadge } from './settings-view-helpers';
 
 import { useSettingsView } from './useSettingsView';
+import { ProjectsFolderField } from './ProjectsFolderField';
 
 
 export function renderProjectSettings(scope: ReturnType<typeof useSettingsView>) {
-  const { section, config, updateProject } = scope;
+  const { section, config, updateProject, projectsFolder } = scope;
   return (
     section === 'project' && (
               <>
@@ -73,6 +74,14 @@ export function renderProjectSettings(scope: ReturnType<typeof useSettingsView>)
                     </label>
                   </div>
 
+                  <div className="vs-settings-form-grid">
+                    <ProjectsFolderField
+                      value={config.project.root}
+                      folder={projectsFolder}
+                      onCommit={(root) => updateProject({ root })}
+                    />
+                  </div>
+
                   <details
                     className="vs-settings-advanced"
                     data-testid="settings-project-advanced"
@@ -91,17 +100,6 @@ export function renderProjectSettings(scope: ReturnType<typeof useSettingsView>)
                       className="vs-settings-form-grid"
                       style={{ marginTop: '12px' }}
                     >
-                      <label className="vs-settings-field vs-settings-field-full">
-                        <span className="vs-settings-label">Project root</span>
-                        <input
-                          type="text"
-                          className="vs-input vs-mono"
-                          value={config.project.root}
-                          onChange={(e) => updateProject({ root: e.target.value })}
-                          placeholder="./projects"
-                        />
-                      </label>
-
                       <label className="vs-settings-field vs-settings-field-full">
                         <span className="vs-settings-label">Music lock file name</span>
                         <input

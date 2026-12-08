@@ -300,14 +300,37 @@ export const PROJECT_SUBDIRS = [
   'renders',
 ];
 
+/** The projects folder a studio config names (`project.root`), relative to the workspace; the default when unset. */
+export function projectsDirFromConfig(workspaceDir, config) {
+  const root = typeof config?.project?.root === 'string' ? config.project.root.trim() : '';
+  return path.resolve(workspaceDir, root || 'projects');
+}
+
 export class ProjectStore {
-  constructor({ workspaceDir, projectsDir }) {
+  constructor({ workspaceDir, projectsDir, resolveProjectsDir }) {
     this.workspaceDir = path.resolve(workspaceDir);
     this.projectsDir = path.resolve(projectsDir ?? path.join(this.workspaceDir, 'projects'));
+    // When set, the folder follows the studio config instead of a launch-time path.
+    this.resolveProjectsDir = resolveProjectsDir ?? null;
+    this.rootResolved = false;
+  }
+
+  /** The config changed: the next read resolves the projects folder again. */
+  invalidateRoot() {
+    this.rootResolved = false;
+  }
+
+  /** The projects folder in use, without creating it. */
+  async currentProjectsDir() {
+    if (this.resolveProjectsDir && !this.rootResolved) {
+      this.projectsDir = path.resolve(await this.resolveProjectsDir());
+      this.rootResolved = true;
+    }
+    return this.projectsDir;
   }
 
   async ensureRoot() {
-    await fs.mkdir(this.projectsDir, { recursive: true });
+    await fs.mkdir(await this.currentProjectsDir(), { recursive: true });
   }
 
   async getProjectDir(slug) {

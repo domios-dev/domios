@@ -278,7 +278,21 @@ export interface SettingsViewProps {
   initialEngines?: readonly (EngineManifest | EngineEntry)[];
   fetchImpl?: typeof fetch;
   onConfigSaved?: (config: StudioSettingsConfig) => void;
+  /** The server now keeps projects in a different folder; the project list must be read again. */
+  onProjectsFolderChanged?: () => void;
   className?: string;
+}
+
+/** Where the server keeps projects right now, and whether a launch flag pinned it. */
+export interface ProjectsFolderState {
+  path: string;
+  pinned: boolean;
+}
+
+export function projectsFolderFromResponse(raw: Record<string, unknown> | null | undefined): ProjectsFolderState | null {
+  return raw && typeof raw.projectsDir === 'string' && raw.projectsDir
+    ? { path: raw.projectsDir, pinned: raw.projectsDirPinned === true }
+    : null;
 }
 
 // ============================================================================
