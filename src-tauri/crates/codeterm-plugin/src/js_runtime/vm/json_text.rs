@@ -2,8 +2,44 @@
 //! serde refuses the whole document, so one cut emoji used to fail an entire call.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 
-/// Replaces every escaped lone surrogate with `�`; well-formed pairs stay as they are.
+use super::VmError;
+
+/// `(plugin, method)` pairs already warned about; later repairs log at debug only.
+static REPAIRED_CALLS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+
+/// Decodes one plugin result, repairing lone surrogates instead of failing the call.
+pub(super) fn decode_result<R: serde::de::DeserializeOwned>(
+    plugin_id: &str,
+    method: &str,
+    result_json: &str,
+) -> Result<R, VmError> {
+    let invalid =
+        |error: serde_json::Error| VmError::InvalidJson(method.to_string(), error.to_string());
+    let error = match serde_json::from_str(result_json) {
+        Ok(decoded) => return Ok(decoded),
+        Err(error) => error,
+    };
+    let Cow::Owned(repaired) = repair_lone_surrogates(result_json) else {
+        return Err(invalid(error));
+    };
+    let first = REPAIRED_CALLS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert((plugin_id.to_owned(), method.to_owned()));
+    if first {
+        log::warn!("[plugin-vm] plugin '{plugin_id}' `{method}` returned lone UTF-16 surrogates; decoded them as U+FFFD");
+    } else {
+        log::debug!(
+            "[plugin-vm] plugin '{plugin_id}' `{method}` lone UTF-16 surrogates decoded as U+FFFD"
+        );
+    }
+    serde_json::from_str(&repaired).map_err(invalid)
+}
+
+/// Replaces every escaped lone surrogate with a `\ufffd` escape; well-formed pairs stay.
 pub(super) fn repair_lone_surrogates(json: &str) -> Cow<'_, str> {
     let bytes = json.as_bytes();
     let mut repaired: Option<String> = None;

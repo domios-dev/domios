@@ -12,7 +12,10 @@ export function headUnits(text: string, units: number): string {
     ? text.slice(0, end - 1) : text.slice(0, end);
 }
 
-/** At most `units` trailing UTF-16 units, one fewer when the cut would split a pair. */
+/**
+ * At most `units` trailing UTF-16 units, one fewer when the cut would split a pair.
+ * `units <= 0` yields "", unlike `slice(-0)`, which returns the whole string.
+ */
 export function tailUnits(text: string, units: number): string {
   if (units >= text.length) return text;
   if (units <= 0) return "";
@@ -21,10 +24,23 @@ export function tailUnits(text: string, units: number): string {
     ? text.slice(start + 1) : text.slice(start);
 }
 
+/**
+ * At most `limit` code points. A longer text keeps its leading code points and ends in
+ * `marker`, the whole result still within `limit`.
+ */
+export function clipCodePoints(text: string, limit: number, marker = "…"): string {
+  if (text.length <= limit) return text;
+  let kept = 0;
+  let count = 0;
+  for (const point of text) {
+    if (++count > limit) break;
+    if (count <= limit - [...marker].length) kept += point.length;
+  }
+  return count > limit ? text.slice(0, kept) + marker : text;
+}
+
 /** One-line tool summary: at most 120 code points, as the native session parsers count. */
 export function cleanToolText(value: string, fallback: string): string {
   const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
-  if (!text) return fallback;
-  const chars = [...text];
-  return chars.length > 120 ? chars.slice(0, 117).join("") + "..." : text;
+  return text ? clipCodePoints(text, 120, "...") : fallback;
 }

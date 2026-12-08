@@ -59,6 +59,17 @@ fn numbers(rows: &[RichMessage]) -> Vec<usize> {
         .collect()
 }
 
+fn parsed(outcome: Isolation) -> Isolated {
+    match outcome {
+        Isolation::Parsed(isolated) => isolated,
+        Isolation::Failed { end, .. } => panic!("chunk failed whole up to {end}"),
+    }
+}
+
+fn skipped_records(isolated: &Isolated) -> usize {
+    isolated.skipped.iter().map(|skip| skip.records).sum()
+}
+
 #[test]
 fn one_bad_record_is_skipped_and_every_other_record_parses_in_order() {
     let (_dir, path, bounds) = transcript(64, &[37]);
@@ -70,28 +81,85 @@ fn one_bad_record_is_skipped_and_every_other_record_parses_in_order() {
         "the whole window fails without isolation"
     );
 
-    let isolated = parse_around_failure(&parse, &path, 0, end).expect("other records parse");
+    let isolated = parsed(parse_around_failure(&parse, &path, 0, end));
     assert_eq!(isolated.end, end);
     let expected: Vec<usize> = (0..64).filter(|n| *n != 37).collect();
     assert_eq!(numbers(&isolated.messages), expected);
     assert_eq!(isolated.skipped.len(), 1);
+    let skip = &isolated.skipped[0];
     assert_eq!(
-        (isolated.skipped[0].0, isolated.skipped[0].1),
-        (bounds[37], bounds[38])
+        (skip.start, skip.end, skip.records),
+        (bounds[37], bounds[38], 1)
     );
     assert!(
-        calls.get() <= 1 + 1 + 2 * 6,
+        calls.get() <= 1 + 2 * 6,
         "halving stays logarithmic, made {} calls",
         calls.get()
     );
 }
 
 #[test]
-fn a_chunk_where_nothing_parses_stays_a_failure() {
-    let (_dir, path, bounds) = transcript(4, &[0, 1, 2, 3]);
+fn a_provider_failing_on_every_input_stops_after_the_first_split() {
+    let all: Vec<usize> = (0..4096).collect();
+    let (_dir, path, bounds) = transcript(all.len(), &all);
     let calls = Cell::new(0);
     let parse = parser(&path, &calls);
-    assert!(parse_around_failure(&parse, &path, 0, *bounds.last().unwrap()).is_none());
+    let end = *bounds.last().unwrap();
+    assert!(matches!(
+        parse_around_failure(&parse, &path, 0, end),
+        Isolation::Failed { end: failed, records: 4096 } if failed == end
+    ));
+    assert_eq!(
+        calls.get(),
+        3,
+        "only the first-split halves and one probe record are tried"
+    );
+}
+
+#[test]
+fn bad_records_in_both_halves_are_still_isolated() {
+    let (_dir, path, bounds) = transcript(40, &[5, 30]);
+    let calls = Cell::new(0);
+    let parse = parser(&path, &calls);
+    let end = *bounds.last().unwrap();
+
+    let isolated = parsed(parse_around_failure(&parse, &path, 0, end));
+    let expected: Vec<usize> = (0..40).filter(|n| *n != 5 && *n != 30).collect();
+    assert_eq!(numbers(&isolated.messages), expected);
+    assert_eq!(skipped_records(&isolated), 2);
+    assert_eq!(isolated.end, end);
+}
+
+#[test]
+fn a_failing_half_is_isolated_within_the_call_budget() {
+    let tail: Vec<usize> = (128..256).collect();
+    let (_dir, path, bounds) = transcript(256, &tail);
+    let calls = Cell::new(0);
+    let parse = parser(&path, &calls);
+    let end = *bounds.last().unwrap();
+
+    let isolated = parsed(parse_around_failure(&parse, &path, 0, end));
+    let max_calls = 2 * 8 + 2 * MAX_ISOLATED_RECORDS;
+    assert!(
+        calls.get() <= max_calls,
+        "a fully failing half must not cost one call per record, made {} calls",
+        calls.get()
+    );
+    assert_eq!(numbers(&isolated.messages), (0..128).collect::<Vec<_>>());
+    assert_eq!(skipped_records(&isolated), 128);
+    assert_eq!(isolated.end, end);
+}
+
+#[test]
+fn a_single_failed_record_is_a_chunk_failure() {
+    let (_dir, path, bounds) = transcript(1, &[0]);
+    let calls = Cell::new(0);
+    let parse = parser(&path, &calls);
+    assert!(matches!(
+        parse_around_failure(&parse, &path, 0, bounds[1]),
+        Isolation::Failed { end, records: 1 } if end == bounds[1]
+    ));
+    assert_eq!(calls.get(), 0);
 }
 
 #[test]
@@ -99,8 +167,8 @@ fn isolation_stays_inside_the_failed_range() {
     let (_dir, path, bounds) = transcript(10, &[2]);
     let calls = Cell::new(0);
     let parse = parser(&path, &calls);
-    let isolated = parse_around_failure(&parse, &path, bounds[1], bounds[5]).unwrap();
+    let isolated = parsed(parse_around_failure(&parse, &path, bounds[1], bounds[5]));
     assert_eq!(isolated.end, bounds[5]);
     assert_eq!(numbers(&isolated.messages), vec![1, 3, 4]);
-    assert_eq!(isolated.skipped.len(), 1);
+    assert_eq!(skipped_records(&isolated), 1);
 }

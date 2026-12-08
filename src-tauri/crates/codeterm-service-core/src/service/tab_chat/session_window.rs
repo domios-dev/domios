@@ -149,7 +149,8 @@ pub fn parse_window(
 }
 
 /// Every failure is logged where it happens: callers that fall back to an empty
-/// window would otherwise hide why a transcript shows nothing.
+/// window would otherwise hide why a transcript shows nothing. Unparseable records
+/// are skipped; the window is an error only when nothing in it parsed.
 pub fn try_parse_window(
     registry: &Arc<AgentRegistry>,
     provider_id: &str,
@@ -158,30 +159,44 @@ pub fn try_parse_window(
     until: u64,
 ) -> Result<(Vec<RichMessage>, u64), String> {
     let parse = |offset: u64, budget: u64| parse_delta(registry, provider_id, path, offset, budget);
+    let skipped = |start: u64, end: u64, records: usize, reason: &str| {
+        log::warn!(
+            "[session_window] skipped {records} unparseable record(s) provider={provider_id} path={} range={start}..{end}: {reason}",
+            path.display()
+        );
+    };
     let mut offset = from;
+    let mut parsed_any = false;
     let mut out: Vec<RichMessage> = Vec::new();
     while offset < until {
         let delta = match parse(offset, until - offset) {
             Ok(delta) => delta,
-            Err(error) => {
-                let Some(isolated) = isolate::parse_around_failure(&parse, path, offset, until)
-                else {
+            Err(error) => match isolate::parse_around_failure(&parse, path, offset, until) {
+                isolate::Isolation::Parsed(isolated) => {
+                    for skip in &isolated.skipped {
+                        skipped(skip.start, skip.end, skip.records, &skip.reason);
+                    }
+                    parsed_any = true;
+                    out.extend(isolated.messages);
+                    offset = isolated.end;
+                    continue;
+                }
+                isolate::Isolation::Failed { end, records } if parsed_any && end > offset => {
+                    skipped(offset, end, records, &error);
+                    offset = end;
+                    continue;
+                }
+                isolate::Isolation::Failed { .. } => {
                     log::warn!(
                         "[session_window] parse failed provider={provider_id} path={} range={offset}..{until}: {error}",
                         path.display()
                     );
+                    if parsed_any {
+                        break;
+                    }
                     return Err(error);
-                };
-                for (start, end, reason) in &isolated.skipped {
-                    log::warn!(
-                        "[session_window] skipped unparseable record provider={provider_id} path={} range={start}..{end}: {reason}",
-                        path.display()
-                    );
                 }
-                out.extend(isolated.messages);
-                offset = isolated.end;
-                continue;
-            }
+            },
         };
         let Some(delta) = delta else {
             break;
@@ -189,6 +204,7 @@ pub fn try_parse_window(
         if delta.new_offset <= offset {
             break;
         }
+        parsed_any = true;
         offset = delta.new_offset;
         out.extend(delta.messages);
     }

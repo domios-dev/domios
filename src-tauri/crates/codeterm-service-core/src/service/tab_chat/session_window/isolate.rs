@@ -7,30 +7,50 @@ use codeterm_plugin::jsonl_window::{read_records_from, DELTA_CHUNK_BYTES};
 
 use crate::agent::chat_types::{RichMessage, SessionDelta};
 
+/// Bad records isolated per chunk before the remaining failed ranges are skipped whole.
+const MAX_ISOLATED_RECORDS: usize = 16;
+
+pub(super) type ParseRange<'a> = dyn Fn(u64, u64) -> Result<Option<SessionDelta>, String> + 'a;
+
+pub(super) struct Skipped {
+    pub start: u64,
+    pub end: u64,
+    pub records: usize,
+    pub reason: String,
+}
+
 pub(super) struct Isolated {
     pub messages: Vec<RichMessage>,
     /// Record boundary the failed chunk ends on; parsing resumes here.
     pub end: u64,
-    /// `(start, end, reason)` of each record left out.
-    pub skipped: Vec<(u64, u64, String)>,
+    pub skipped: Vec<Skipped>,
 }
 
-pub(super) type ParseRange<'a> = dyn Fn(u64, u64) -> Result<Option<SessionDelta>, String> + 'a;
+pub(super) enum Isolation {
+    Parsed(Isolated),
+    /// Nothing in the chunk parsed: a lone bad record, an unreadable chunk, or a
+    /// provider that fails on every input. `records` complete records end at `end`.
+    Failed {
+        end: u64,
+        records: usize,
+    },
+}
 
-/// Re-parses the chunk at `from` that just failed whole. `None` when no record of it
-/// parses, which is a provider failure rather than a bad record.
+/// Re-parses the chunk at `from` that just failed whole, within a call budget that is
+/// logarithmic in its record count.
 pub(super) fn parse_around_failure(
     parse: &ParseRange<'_>,
     path: &Path,
     from: u64,
     until: u64,
-) -> Option<Isolated> {
-    let chunk = read_records_from(
-        path,
-        from,
-        until.saturating_sub(from).min(DELTA_CHUNK_BYTES),
-    )
-    .ok()?;
+) -> Isolation {
+    let budget = until.saturating_sub(from).min(DELTA_CHUNK_BYTES);
+    let Ok(chunk) = read_records_from(path, from, budget) else {
+        return Isolation::Failed {
+            end: from,
+            records: 0,
+        };
+    };
     let mut bounds = vec![from];
     bounds.extend(
         chunk
@@ -40,55 +60,131 @@ pub(super) fn parse_around_failure(
             .filter(|(_, byte)| **byte == b'\n')
             .map(|(index, _)| from + index as u64 + 1),
     );
-    let last = bounds.len() - 1;
-    if last == 0 {
-        return None;
+    let records = bounds.len() - 1;
+    let end = bounds[records];
+    if records < 2 {
+        return Isolation::Failed { end, records };
     }
-    let mut isolated = Isolated {
-        messages: Vec::new(),
-        end: bounds[last],
-        skipped: Vec::new(),
+    let mid = records / 2;
+    let head = parse(from, bounds[mid] - from);
+    let tail = parse(bounds[mid], end - bounds[mid]);
+    let mut calls = 2;
+    let both_failed = head.is_err() && tail.is_err();
+    let mut stack = vec![Work::Parsed(mid, records, tail)];
+    if !both_failed {
+        stack.push(Work::Parsed(0, mid, head));
+    } else {
+        // Both halves failing usually means the provider fails on every input; one
+        // record tells that apart from bad records sitting in each half.
+        let probe = parse(from, bounds[1] - from);
+        calls += 1;
+        if !matches!(&probe, Ok(Some(delta)) if delta.new_offset > from) {
+            return Isolation::Failed { end, records };
+        }
+        if mid > 1 {
+            stack.push(Work::Pending(1, mid));
+        }
+        stack.push(Work::Parsed(0, 1, probe));
+    }
+    let mut halves = Halves {
+        parse,
+        bounds: &bounds,
+        calls,
+        max_calls: 2 * ceil_log2(records) + 2 * MAX_ISOLATED_RECORDS,
+        parsed: false,
+        out: Isolated {
+            messages: Vec::new(),
+            end,
+            skipped: Vec::new(),
+        },
     };
-    let parsed = halve(parse, &bounds, 0, last, &mut isolated);
-    parsed.then_some(isolated)
+    halves.run(stack);
+    if halves.parsed {
+        Isolation::Parsed(halves.out)
+    } else {
+        Isolation::Failed { end, records }
+    }
 }
 
-/// Parses records `lo..hi` of `bounds`; true when any of them parsed.
-fn halve(parse: &ParseRange<'_>, bounds: &[u64], lo: usize, hi: usize, out: &mut Isolated) -> bool {
-    let (start, end) = (bounds[lo], bounds[hi]);
-    match parse(start, end - start) {
-        Ok(Some(delta)) if delta.new_offset > start => {
-            let reached = delta.new_offset;
-            out.messages.extend(delta.messages);
-            if reached < end {
-                match bounds.binary_search(&reached) {
-                    Ok(next) => {
-                        halve(parse, bounds, next, hi, out);
+type Outcome = Result<Option<SessionDelta>, String>;
+
+/// Record index ranges `lo..hi` of `bounds`, popped in file order.
+enum Work {
+    Pending(usize, usize),
+    Parsed(usize, usize, Outcome),
+}
+
+struct Halves<'p, 'b> {
+    parse: &'p ParseRange<'p>,
+    bounds: &'b [u64],
+    calls: usize,
+    max_calls: usize,
+    parsed: bool,
+    out: Isolated,
+}
+
+impl Halves<'_, '_> {
+    fn run(&mut self, mut stack: Vec<Work>) {
+        while let Some(work) = stack.pop() {
+            let (lo, hi, outcome) = match work {
+                Work::Parsed(lo, hi, outcome) => (lo, hi, outcome),
+                Work::Pending(lo, hi) if self.calls >= self.max_calls => {
+                    self.skip(lo, hi, "isolation call budget exhausted".into());
+                    continue;
+                }
+                Work::Pending(lo, hi) => {
+                    self.calls += 1;
+                    let start = self.bounds[lo];
+                    (lo, hi, (self.parse)(start, self.bounds[hi] - start))
+                }
+            };
+            let start = self.bounds[lo];
+            match outcome {
+                Ok(Some(delta)) if delta.new_offset > start => {
+                    self.parsed = true;
+                    self.out.messages.extend(delta.messages);
+                    let reached = delta.new_offset;
+                    if reached >= self.bounds[hi] {
+                        continue;
                     }
-                    Err(_) => {
-                        out.skipped
-                            .push((reached, end, "parse ended inside a record".into()))
+                    match self.bounds.binary_search(&reached) {
+                        Ok(next) => stack.push(Work::Pending(next, hi)),
+                        Err(inside) => self.skip_from(reached, inside - 1, hi),
                     }
                 }
+                Ok(_) => self.skip(lo, hi, "provider did not advance".into()),
+                Err(reason) if hi - lo == 1 => self.skip(lo, hi, reason),
+                Err(_) => {
+                    let mid = lo + (hi - lo) / 2;
+                    stack.push(Work::Pending(mid, hi));
+                    stack.push(Work::Pending(lo, mid));
+                }
             }
-            true
-        }
-        Ok(_) => {
-            out.skipped
-                .push((start, end, "provider did not advance".into()));
-            false
-        }
-        Err(reason) if hi - lo == 1 => {
-            out.skipped.push((start, end, reason));
-            false
-        }
-        Err(_) => {
-            let mid = lo + (hi - lo) / 2;
-            let head = halve(parse, bounds, lo, mid, out);
-            let tail = halve(parse, bounds, mid, hi, out);
-            head || tail
         }
     }
+
+    fn skip(&mut self, lo: usize, hi: usize, reason: String) {
+        self.out.skipped.push(Skipped {
+            start: self.bounds[lo],
+            end: self.bounds[hi],
+            records: hi - lo,
+            reason,
+        });
+    }
+
+    /// The provider stopped inside record `record`; it and the rest up to `hi` are lost.
+    fn skip_from(&mut self, reached: u64, record: usize, hi: usize) {
+        self.out.skipped.push(Skipped {
+            start: reached,
+            end: self.bounds[hi],
+            records: hi - record,
+            reason: "parse ended inside a record".into(),
+        });
+    }
+}
+
+fn ceil_log2(n: usize) -> usize {
+    n.next_power_of_two().trailing_zeros() as usize
 }
 
 #[cfg(test)]

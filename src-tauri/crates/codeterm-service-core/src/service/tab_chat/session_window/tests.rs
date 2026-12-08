@@ -444,6 +444,32 @@ fn one_unparseable_record_does_not_empty_the_snapshot_or_backfill_window() {
 }
 
 #[test]
+fn a_chunk_failing_whole_after_earlier_rows_parsed_is_skipped_not_returned_as_an_error() {
+    let pad = 512;
+    let per = pad as u64 + 8 + 12;
+    let count = ((DELTA_CHUNK_BYTES + DELTA_CHUNK_BYTES / 2) / per) as usize;
+    let fx = fixture("late-failure", count, pad);
+    let first_chunk = (DELTA_CHUNK_BYTES / fx.per_record) as usize;
+    let mut text = std::fs::read_to_string(&fx.path).unwrap();
+    // Poisons both halves of the second chunk and its first record, so that chunk fails whole.
+    for index in [first_chunk, count - 1] {
+        let clean = format!("{index:08}pppppp");
+        assert!(text.contains(&clean));
+        text = text.replacen(&clean, &format!("{index:08}poison"), 1);
+    }
+    std::fs::write(&fx.path, text).unwrap();
+
+    let (rows, end) = try_parse_window(&fx.registry, "window-test", &fx.path, 0, fx.total).unwrap();
+    assert_eq!(rows.len(), first_chunk);
+    assert_eq!(end, fx.total);
+    assert_eq!(
+        fx.reads.load(Ordering::Relaxed),
+        5,
+        "first chunk, failed chunk, its two halves and one probe record"
+    );
+}
+
+#[test]
 fn missing_backfill_source_is_an_error_instead_of_empty_history() {
     let fx = fixture("missing-backfill", 4, 16);
     std::fs::remove_file(&fx.path).unwrap();

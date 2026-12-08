@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cleanToolText, headUnits, tailUnits } from "../textCut";
+import { cleanToolText, clipCodePoints, headUnits, tailUnits } from "../textCut";
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const emoji = "a😀b🎉c";
@@ -15,6 +15,7 @@ for (let units = 0; units <= emoji.length + 1; units += 1) {
 assert.equal(headUnits("plain", 3), "pla");
 assert.equal(tailUnits("plain", 3), "ain");
 assert.equal(headUnits("plain", -1), "");
+assert.equal(tailUnits("plain", 0), "", "a zero tail is empty, unlike slice(-0)");
 
 const pairs = "😀🎉📋🗺💬".repeat(40);
 for (let prefix = 0; prefix < 4; prefix += 1) {
@@ -25,5 +26,14 @@ for (let prefix = 0; prefix < 4; prefix += 1) {
 }
 assert.equal(cleanToolText("😀".repeat(120), "Command"), "😀".repeat(120));
 assert.equal(cleanToolText(" \n\t", "Command"), "Command");
+
+for (let limit = 2; limit <= 12; limit += 1) {
+  const clipped = clipCodePoints(pairs, limit);
+  assert.ok(!LONE_SURROGATE.test(clipped), `clip to ${limit} keeps pairs whole`);
+  assert.equal([...clipped].length, limit);
+  assert.ok(pairs.startsWith(clipped.slice(0, -1)) && clipped.endsWith("…"));
+}
+assert.equal(clipCodePoints("😀".repeat(8), 8), "😀".repeat(8), "a text at the limit in code points is kept whole");
+assert.equal(clipCodePoints("short", 8), "short");
 
 console.log("textCut: ok");

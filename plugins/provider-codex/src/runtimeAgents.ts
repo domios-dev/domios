@@ -1,6 +1,7 @@
 import type { ChatMsg } from "@codeterm/plugin-sdk";
 import { object, text, list } from "./runtimeProtocol";
 import { runtimeItem, runtimeItems } from "./runtimeMessages";
+import { clipCodePoints } from "../../provider-shared/textCut";
 
 export interface RuntimeAgents {
   rows: Record<string, string>;
@@ -25,7 +26,7 @@ const DETAIL_CHARS = 400;
 
 function clip(value: string, limit: number): string {
   const line = value.replace(/\s+/g, " ").trim();
-  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
+  return clipCodePoints(line, limit);
 }
 
 function firstLines(value: string | undefined): string {
