@@ -65,7 +65,9 @@ pub(crate) fn validate_identifier(value: &str, domain: &str) -> Result<(), Strin
 /// Canonical identifier comparison for official/protected channel names and reserved system plugin ids.
 /// Strips Windows-normalized trailing dots/spaces defensively and compares ASCII case-insensitively.
 pub fn canonical_identifier_eq(left: &str, right: &str) -> bool {
-    let normalize = |value: &str| value.trim_end_matches(['.', ' ']);
+    fn normalize(value: &str) -> &str {
+        value.trim_end_matches(['.', ' '])
+    }
     normalize(left).eq_ignore_ascii_case(normalize(right))
 }
 
