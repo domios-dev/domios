@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { DEV_BUILD } from "../../../lib/devBuild";
 import type { NativeSurfaceSyncEntry } from "./nativeSurfaceModel";
 import {
   EVENT_CHILD_TO_HOST,
@@ -18,6 +19,7 @@ function inNativeShell(): boolean {
 
 interface AppSurfaceCapabilities {
   native_child_webviews: boolean;
+  probe?: boolean;
 }
 
 type CapabilityListener = () => void;
@@ -28,7 +30,10 @@ const capabilityListeners = new Set<CapabilityListener>();
 function loadCapability(): void {
   if (capabilityRequest || nativeChildWebviews !== null) return;
   capabilityRequest = invoke<AppSurfaceCapabilities>("app_surface_capabilities")
-    .then((caps) => caps.native_child_webviews === true)
+    .then((caps) => {
+      if (DEV_BUILD && caps.probe === true) void import("./surfaceProbe").then((probe) => probe.startSurfaceProbe());
+      return caps.native_child_webviews === true;
+    })
     .catch(() => false)
     .then((supported) => {
       nativeChildWebviews = supported;

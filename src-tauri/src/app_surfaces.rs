@@ -25,19 +25,30 @@ fn native_backend_enabled(platform_supported: bool, backend_override: Option<&st
         && !backend_override.is_some_and(|value| value.trim().eq_ignore_ascii_case("iframe"))
 }
 
+/// `1` in a DEV build starts the host-side measurement probe (see `commands::app_surface_probe_report`).
+#[cfg(all(debug_assertions, not(windows)))]
+const PROBE_ENV: &str = "CODETERM_APP_SURFACE_PROBE";
+
 #[derive(Serialize)]
 pub(crate) struct AppSurfaceCapabilities {
     native_child_webviews: bool,
+    probe: bool,
 }
 
 #[tauri::command]
 pub(crate) fn app_surface_capabilities() -> AppSurfaceCapabilities {
     let backend_override = std::env::var(BACKEND_OVERRIDE_ENV).ok();
+    let native_child_webviews =
+        native_backend_enabled(cfg!(not(windows)), backend_override.as_deref());
+    #[cfg(all(debug_assertions, not(windows)))]
+    let probe = std::env::var(PROBE_ENV).is_ok_and(|value| value.trim() == "1");
+    #[cfg(not(all(debug_assertions, not(windows))))]
+    let probe = false;
+    #[cfg(all(debug_assertions, not(windows)))]
+    log::info!("[app-surfaces] native_child_webviews={native_child_webviews} probe={probe}");
     AppSurfaceCapabilities {
-        native_child_webviews: native_backend_enabled(
-            cfg!(not(windows)),
-            backend_override.as_deref(),
-        ),
+        native_child_webviews,
+        probe,
     }
 }
 

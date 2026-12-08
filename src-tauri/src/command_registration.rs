@@ -19,6 +19,8 @@ pub(crate) fn register_commands(builder: tauri::Builder<Runtime>) -> tauri::Buil
         crate::app_surfaces::commands::app_surface_report_stopped,
         #[cfg(not(windows))]
         crate::app_surfaces::commands::app_surface_snapshot,
+        #[cfg(all(debug_assertions, not(windows)))]
+        crate::app_surfaces::commands::app_surface_probe_report,
         crate::app_windows::open_workspace_app_window,
         crate::app_windows::focus_workspace_app_window,
         crate::app_windows::close_workspace_app_window,

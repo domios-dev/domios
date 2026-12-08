@@ -146,6 +146,8 @@ pub(crate) async fn app_surface_sync(
     entries: Vec<SurfaceSyncEntry>,
 ) -> Result<(), String> {
     require_host(&webview)?;
+    #[cfg(debug_assertions)]
+    probe::record_sync();
     if !pending().lock().merge(entries) {
         return Ok(());
     }
@@ -168,7 +170,57 @@ fn apply_pending(app: &AppHandle) {
             })
             .collect()
     };
+    #[cfg(debug_assertions)]
+    probe::record_pass(placements.len());
     native::apply(app, &placements);
+}
+
+/// DEV-only counters behind `app_surface_probe_report`: placement passes on the main thread and
+/// the surfaces they moved, so a report shows at most one native move per surface per host frame.
+#[cfg(debug_assertions)]
+mod probe {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SYNC_CALLS: AtomicU64 = AtomicU64::new(0);
+    static PASSES: AtomicU64 = AtomicU64::new(0);
+    static PLACEMENTS: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn record_sync() {
+        SYNC_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn record_pass(placements: usize) {
+        PASSES.fetch_add(1, Ordering::Relaxed);
+        PLACEMENTS.fetch_add(placements as u64, Ordering::Relaxed);
+    }
+
+    /// (sync calls, passes, placements) since the previous report.
+    pub(super) fn take() -> (u64, u64, u64) {
+        (
+            SYNC_CALLS.swap(0, Ordering::Relaxed),
+            PASSES.swap(0, Ordering::Relaxed),
+            PLACEMENTS.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+
+/// DEV only: one log line per probe window with the host page's input and frame timings, the
+/// shell's placement counters, and how many surfaces and child webviews exist (leak check).
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub(crate) async fn app_surface_probe_report(
+    app: AppHandle,
+    webview: CallerWebview,
+    report: serde_json::Value,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    let (syncs, passes, placements) = probe::take();
+    let registered = registry().lock().surface_count();
+    let webviews = native::surface_webview_count(&app);
+    log::info!(
+        "[app-surfaces][probe] registered={registered} webviews={webviews} syncs={syncs} passes={passes} placements={placements} host={report}"
+    );
+    Ok(())
 }
 
 #[tauri::command]

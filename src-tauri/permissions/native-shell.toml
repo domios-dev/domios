@@ -12,6 +12,7 @@ commands.allow = [
   "app_surface_focus",
   "app_surface_report_stopped",
   "app_surface_snapshot",
+  "app_surface_probe_report",
   "native_terminal_output_flow",
   "open_workspace_app_window",
   "focus_workspace_app_window",
