@@ -4,7 +4,7 @@ use codeterm_plugins::snapshot_contracts::{
 use codeterm_plugins::{ChannelDiffRow, ChannelListRow, InstalledPluginRow};
 use serde_json::Value;
 
-use super::cli::{read_audit_events, run_plugin_cli};
+use super::cli::{read_audit_events_in, run_plugin_cli_in, same_data_root};
 
 /// Scan plugin roots for `plugin.json` manifests, keyed by id. The CLI `plugin list`
 /// only reports installed plugins with empty paths, so it can't surface capabilities
@@ -16,8 +16,24 @@ pub(super) fn plugin_roots() -> Vec<std::path::PathBuf> {
 
 pub(super) fn scan_plugin_manifests(
 ) -> std::collections::HashMap<String, (std::path::PathBuf, Value, Option<String>)> {
+    scan_plugin_manifests_from(plugin_roots())
+}
+
+fn scan_plugin_manifests_in(
+    data_root: &std::path::Path,
+) -> std::collections::HashMap<String, (std::path::PathBuf, Value, Option<String>)> {
+    if same_data_root(data_root, &codeterm_service_core::paths::data_dir()) {
+        scan_plugin_manifests_from(plugin_roots())
+    } else {
+        scan_plugin_manifests_from(vec![data_root.join("plugins")])
+    }
+}
+
+fn scan_plugin_manifests_from(
+    roots: Vec<std::path::PathBuf>,
+) -> std::collections::HashMap<String, (std::path::PathBuf, Value, Option<String>)> {
     let mut map = std::collections::HashMap::new();
-    for root in plugin_roots() {
+    for root in roots {
         let Ok(entries) = std::fs::read_dir(&root) else {
             continue;
         };
@@ -222,22 +238,23 @@ fn read_bounded_text(path: &std::path::Path) -> Option<String> {
 
 /// The expensive channel diff runs inside the snapshot's blocking worker.
 /// Cold reads complete inline; warm stale reads refresh in the background.
-fn fetch_channel_diff() -> Result<Value, String> {
-    run_plugin_cli(&["plugin", "channel", "diff", "--json"])
+fn fetch_channel_diff_in(data_root: &std::path::Path) -> Result<Value, String> {
+    run_plugin_cli_in(&["plugin", "channel", "diff", "--json"], data_root)
 }
 
 /// Synchronously recompute + cache channel drift after explicit plugin/channel actions.
 /// The action response must describe post-action state; passive reads stay backgrounded.
-pub(super) fn refresh_channel_diff_now() {
-    let _ = super::diff_cache::refresh_diff_now(fetch_channel_diff);
+pub(super) fn refresh_channel_diff_now_in(data_root: &std::path::Path) {
+    let _ = super::diff_cache::refresh_diff_now(|| fetch_channel_diff_in(data_root));
 }
 
-pub(super) fn build_snapshot(
+pub(super) fn build_snapshot_in(
+    data_root: &std::path::Path,
     last_output: Option<Value>,
     _chatbackends: Option<&codeterm_service_core::chatbackend::ChatBackendRegistry>,
 ) -> Result<Value, String> {
     let started = std::time::Instant::now();
-    let listed = run_plugin_cli(&["plugin", "list", "--json"])?;
+    let listed = run_plugin_cli_in(&["plugin", "list", "--json"], data_root)?;
     let mut plugins: Vec<InstalledPluginRow> = serde_json::from_value(
         listed
             .get("plugins")
@@ -245,7 +262,7 @@ pub(super) fn build_snapshot(
             .unwrap_or_else(|| serde_json::json!([])),
     )
     .map_err(|error| error.to_string())?;
-    let manifests = scan_plugin_manifests();
+    let manifests = scan_plugin_manifests_in(data_root);
     let pending_reload: std::collections::HashSet<String> =
         codeterm_service_core::plugin::js_runtime::pending_reload_ids()
             .into_iter()
@@ -280,8 +297,11 @@ pub(super) fn build_snapshot(
         &mut plugins,
         codeterm_service_core::plugin::js_runtime::plugin_load_errors(),
     );
-    let _ = run_plugin_cli(&["plugin", "channel", "ensure-default", "--json"]);
-    let channel_result = run_plugin_cli(&["plugin", "channel", "list", "--json"])?;
+    let _ = run_plugin_cli_in(
+        &["plugin", "channel", "ensure-default", "--json"],
+        data_root,
+    );
+    let channel_result = run_plugin_cli_in(&["plugin", "channel", "list", "--json"], data_root)?;
     let channels: Vec<ChannelListRow> = serde_json::from_value(
         channel_result
             .get("channels")
@@ -289,7 +309,8 @@ pub(super) fn build_snapshot(
             .unwrap_or_else(|| serde_json::json!([])),
     )
     .map_err(|error| error.to_string())?;
-    let diff_result = super::diff_cache::cached_diff(fetch_channel_diff);
+    let diff_root = data_root.to_path_buf();
+    let diff_result = super::diff_cache::cached_diff(move || fetch_channel_diff_in(&diff_root));
     let diff: Vec<ChannelDiffRow> = serde_json::from_value(
         diff_result
             .get("diff")
@@ -300,7 +321,7 @@ pub(super) fn build_snapshot(
     reconcile_updates(&mut plugins, &diff);
     let installed_ids = plugins.iter().map(|plugin| plugin.id.clone()).collect();
     let marketplace = marketplace_rows(&diff, &channels, &installed_ids);
-    let audit = read_audit_events(80);
+    let audit = read_audit_events_in(data_root, 80);
     log::debug!(
         "[plugin-snapshot] build_snapshot in {}ms",
         started.elapsed().as_millis()

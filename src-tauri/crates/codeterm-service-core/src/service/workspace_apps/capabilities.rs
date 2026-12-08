@@ -171,7 +171,9 @@ pub fn project_available_capability_apps(
                 editable: false,
                 fork_hint: None,
                 forked_from: None,
-                install: Some(app.install.clone()),
+                install: Some(channel_apps::install_command_for_channel_app(
+                    &app.slug, false,
+                )),
                 launch: String::new(),
             })
             .collect();

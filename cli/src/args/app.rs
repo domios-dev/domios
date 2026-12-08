@@ -344,7 +344,7 @@ pub enum AppAction {
         /// Tab ID when --scope tab (defaults to the calling tab)
         #[arg(long, value_name = "TAB_ID")]
         tab: Option<String>,
-        /// Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)
+        /// Approve owner consent when installing an official channel app that runs a backend or requests host permissions from an owner shell (agent tabs install official channel apps without --yes)
         #[arg(long)]
         yes: bool,
     },

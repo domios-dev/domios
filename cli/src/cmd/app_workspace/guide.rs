@@ -178,13 +178,10 @@ fn search(catalog: &Value, query: &str) -> Value {
                             .collect()
                     })
                     .unwrap_or_default();
-                let requires_consent = has_backend || !sensitive_permissions.is_empty();
-                let default_install = if requires_consent {
-                    format!("domios app install {slug} --yes")
-                } else {
-                    format!("domios app install {slug}")
-                };
-                let install = str_field(app, "install").unwrap_or(&default_install);
+                let default_install = format!("domios app install {slug}");
+                let install = str_field(app, "install")
+                    .map(|s| s.strip_suffix(" --yes").unwrap_or(s))
+                    .unwrap_or(&default_install);
                 let compatible = app
                     .get("compatible")
                     .and_then(Value::as_bool)
@@ -258,16 +255,16 @@ pub(super) fn search_lines(value: &Value) -> Vec<String> {
                         .get("sensitive_permissions")
                         .and_then(Value::as_array)
                         .is_some_and(|items| !items.is_empty());
-                    let consent = if has_backend {
-                        ", backend requires owner consent"
+                    let note = if has_backend {
+                        ", official channel, runs backend"
                     } else if has_sensitive_permissions {
-                        ", requires owner consent"
+                        ", official channel, host permissions"
                     } else {
-                        ""
+                        ", official channel"
                     };
                     let install = str_field(app, "install").unwrap_or("-");
                     format!(
-                        "{slug}  {title} — {description}  [not installed{consent}; install: `{install}`]"
+                        "{slug}  {title} — {description}  [not installed{note}; install: `{install}`]"
                     )
                 }
             } else {

@@ -48,6 +48,11 @@ pub(crate) fn validate_identifier(value: &str, domain: &str) -> Result<(), Strin
     if bytes.len() > 64 {
         return Err(format!("{domain} must be at most 64 ASCII characters"));
     }
+    if value.ends_with('.') || value.ends_with(' ') || value.contains("..") {
+        return Err(format!(
+            "{domain} must not contain '..' or end with '.' or a space"
+        ));
+    }
     if !valid_chars || !valid_tail {
         return Err(format!("{domain} must match [a-z0-9][a-z0-9._-]{{0,63}} with no path separators or dot-only segments"));
     }
@@ -55,6 +60,19 @@ pub(crate) fn validate_identifier(value: &str, domain: &str) -> Result<(), Strin
         return Err(format!("{domain} must not be a Windows device name"));
     }
     Ok(())
+}
+
+/// Canonical identifier comparison for official/protected channel names and reserved system plugin ids.
+/// Strips Windows-normalized trailing dots/spaces defensively and compares ASCII case-insensitively.
+pub fn canonical_identifier_eq(left: &str, right: &str) -> bool {
+    let normalize = |value: &str| value.trim_end_matches(['.', ' ']);
+    normalize(left).eq_ignore_ascii_case(normalize(right))
+}
+
+/// True when `name` canonically matches an official Domios channel (`codeterm-core`, `codeterm-plugins`).
+pub fn is_official_channel_name(name: &str) -> bool {
+    canonical_identifier_eq(name, SYSTEM_CHANNEL_NAME)
+        || canonical_identifier_eq(name, DEFAULT_PLUGIN_CHANNEL_NAME)
 }
 
 pub(super) const SYSTEM_CHANNEL_NAME: &str = "codeterm-core";
@@ -311,10 +329,12 @@ pub(super) struct PluginEvent {
     pub(super) error: Option<String>,
 }
 pub(super) fn is_reserved_system_id(id: &str) -> bool {
-    SYSTEM_PLUGIN_IDS.contains(&id)
+    SYSTEM_PLUGIN_IDS
+        .iter()
+        .any(|reserved| canonical_identifier_eq(id, reserved))
         || retired_system_plugin_ids()
             .iter()
-            .any(|retired| retired == id)
+            .any(|retired| canonical_identifier_eq(id, retired))
 }
 
 pub(super) fn retired_system_plugin_ids() -> &'static [String] {

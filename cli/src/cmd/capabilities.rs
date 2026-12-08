@@ -169,20 +169,17 @@ fn render_apps(value: &Value) -> String {
                 .get("sensitive_permissions")
                 .and_then(Value::as_array)
                 .is_some_and(|items| !items.is_empty());
-            let default_install = if has_backend || has_sensitive_permissions {
-                format!("domios app install {slug} --yes")
-            } else {
-                format!("domios app install {slug}")
-            };
+            let default_install = format!("domios app install {slug}");
             let install = app
                 .get("install")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
+                .map(|s| s.strip_suffix(" --yes").unwrap_or(s))
                 .unwrap_or(&default_install);
             let note = if has_backend {
-                "official channel, backend requires owner consent"
+                "official channel, runs backend"
             } else if has_sensitive_permissions {
-                "official channel, requires owner consent"
+                "official channel, host permissions"
             } else {
                 "official channel"
             };
@@ -465,7 +462,7 @@ mod tests {
                     "installed_scopes": [],
                     "running": [],
                     "editable": false,
-                    "install": "domios app install studio-fixture --yes",
+                    "install": "domios app install studio-fixture",
                     "launch": ""
                 }
             ],
@@ -479,10 +476,12 @@ mod tests {
             .lines()
             .find(|l| l.starts_with("app studio-fixture (Studio Fixture)"))
             .expect("uninstalled official app line");
-        assert!(line.contains("not installed (official channel, backend requires owner consent)"));
+        assert!(line.contains("not installed (official channel, runs backend)"));
         assert!(line.contains("when: edit media"));
         assert!(line.contains("opens: media-project"));
-        assert!(line.contains("[install: `domios app install studio-fixture --yes`]"));
+        assert!(line.contains("[install: `domios app install studio-fixture`]"));
+        assert!(!line.contains("--yes"));
+        assert!(!line.contains("owner consent"));
         assert_eq!(
             out.lines().filter(|l| l.contains("studio-fixture")).count(),
             1

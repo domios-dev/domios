@@ -122,30 +122,6 @@ fn clone_git_channel_into(
     Ok(())
 }
 
-pub(super) fn safe_channel_name(value: &str) -> String {
-    let leaf = Path::new(value)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(value);
-    let out = leaf
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_string();
-    if out.is_empty() {
-        "channel".to_string()
-    } else {
-        out
-    }
-}
-
 pub(super) fn validate_relative_path(path: &str) -> Result<(), String> {
     let p = Path::new(path);
     if p.is_absolute() || path.contains("..") {

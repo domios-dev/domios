@@ -169,3 +169,38 @@ fn dotted_install_preserves_sibling_staging_and_list_state() {
         Some("2.0.0")
     );
 }
+
+#[test]
+fn startup_cleanup_removes_stale_channel_staging_refresh_and_old_dirs() {
+    let root = tempfile::tempdir().unwrap();
+    let channels = root.path().join("channels");
+    for name in [
+        "codeterm-plugins",
+        "community",
+        "staging-1234",
+        ".codeterm-plugins-refresh-abc",
+        ".codeterm-plugins-old-def",
+        ".codeterm-core-old-ghi",
+    ] {
+        std::fs::create_dir_all(channels.join(name)).unwrap();
+        std::fs::write(channels.join(name).join("channel.json"), name).unwrap();
+    }
+    crate::cleanup_stale_staging(crate::PluginCtx {
+        data_root: root.path().into(),
+        version: None,
+    })
+    .unwrap();
+    assert!(channels.join("codeterm-plugins/channel.json").is_file());
+    assert!(channels.join("community/channel.json").is_file());
+    for removed in [
+        "staging-1234",
+        ".codeterm-plugins-refresh-abc",
+        ".codeterm-plugins-old-def",
+        ".codeterm-core-old-ghi",
+    ] {
+        assert!(
+            !channels.join(removed).exists(),
+            "{removed} must be cleaned"
+        );
+    }
+}
