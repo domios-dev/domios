@@ -14,6 +14,25 @@ function readDraft(scope: string, persistence: DraftPersistence): string {
 
 export const DraftPersistenceContext = createContext(composerDraftPersistence);
 
+// One blur/pagehide pair flushes every persistence in use, instead of one pair per mounted draft.
+const flushOnLeave = new Map<DraftPersistence, number>();
+function flushAll() { for (const persistence of flushOnLeave.keys()) void persistence.flush().catch(() => {}); }
+function retainFlushOnLeave(persistence: DraftPersistence): () => void {
+  if (flushOnLeave.size === 0) {
+    window.addEventListener("blur", flushAll);
+    window.addEventListener("pagehide", flushAll);
+  }
+  flushOnLeave.set(persistence, (flushOnLeave.get(persistence) ?? 0) + 1);
+  return () => {
+    const left = (flushOnLeave.get(persistence) ?? 1) - 1;
+    if (left > 0) flushOnLeave.set(persistence, left);
+    else flushOnLeave.delete(persistence);
+    if (flushOnLeave.size > 0) return;
+    window.removeEventListener("blur", flushAll);
+    window.removeEventListener("pagehide", flushAll);
+  };
+}
+
 export function usePersistentDraft(
   scope: string,
   override?: DraftPersistence,
@@ -48,15 +67,12 @@ export function usePersistentDraft(
       sync();
     });
     sync();
-    const flush = () => { void persistence.flush().catch(() => {}); };
-    window.addEventListener("blur", flush);
-    window.addEventListener("pagehide", flush);
+    const release = retainFlushOnLeave(persistence);
     return () => {
       active = false;
       stop();
-      flush();
-      window.removeEventListener("blur", flush);
-      window.removeEventListener("pagehide", flush);
+      void persistence.flush().catch(() => {});
+      release();
     };
   }, [scope, persistence]);
 

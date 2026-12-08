@@ -41,7 +41,7 @@ import {
 } from "../../lib/slashCommands";
 import type { PendingPrompt } from "../../lib/types";
 import type { QueuedSendItem } from "./composerQueueModel";
-import { createPortal } from "react-dom";
+import { SlotContent } from "../shared/SlotContent";
 import { ComposerContextHeader } from "./ComposerContextHeader";
 import { DelayedMessageModal, type DelayedModalTarget } from "./DelayedMessageModal";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
@@ -1105,7 +1105,8 @@ function ChatComposerImpl({
   );
   return (
     <ComposerDock mode={composerLayout.mode} ref={shellRef}>
-      {contextSlot && createPortal(
+      {/* The slot sits inside this tab's chat tree, so a moved node replaces a per-tab portal container and its React listener set. */}
+      {contextSlot && <SlotContent target={contextSlot}>
         <ComposerContextHeader
           isActive={isActive}
           pluginError={pluginError}
@@ -1120,9 +1121,8 @@ function ChatComposerImpl({
           draftActive={input.length > 0}
           queueItems={queueItems}
           queueEditable={queueEditable}
-        />,
-        contextSlot,
-      )}
+        />
+      </SlotContent>}
       {delayedModal?.kind === "create" && (
         <DelayedMessageModal
           target={delayedModal}

@@ -67,34 +67,43 @@ export function setClientTabUiMode(tabId: string, mode: TabUiMode): void {
   );
 }
 
-export function listenClientTabUiMode(
-  tabId: string,
-  onMode: (mode: TabUiMode) => void,
-): () => void {
-  const handler = (event: Event) => {
-    const detail = (event as CustomEvent<{ tabId?: string; mode?: TabUiMode }>).detail;
-    if (detail?.tabId !== tabId) return;
-    if (detail.mode === "chat" || detail.mode === "terminal") onMode(detail.mode);
+type ModeListener = { onMode: (mode: TabUiMode) => void };
+// One window listener per event feeds every subscriber by tab id, instead of one window listener per mounted control.
+const explicitListeners = new Map<string, Set<ModeListener>>();
+const currentListeners = new Map<string, Set<ModeListener>>();
+
+function deliver(listeners: Map<string, Set<ModeListener>>, event: Event): void {
+  const detail = (event as CustomEvent<{ tabId?: string; mode?: TabUiMode }>).detail;
+  if (!detail?.tabId || (detail.mode !== "chat" && detail.mode !== "terminal")) return;
+  for (const listener of [...(listeners.get(detail.tabId) ?? [])]) listener.onMode(detail.mode);
+}
+const onExplicitMode = (event: Event) => { deliver(explicitListeners, event); deliver(currentListeners, event); };
+const onCurrentMode = (event: Event) => deliver(currentListeners, event);
+
+function listenMode(listeners: Map<string, Set<ModeListener>>, tabId: string, onMode: (mode: TabUiMode) => void): () => void {
+  if (explicitListeners.size + currentListeners.size === 0) {
+    window.addEventListener(EVENT, onExplicitMode);
+    window.addEventListener(EVENT_CURRENT, onCurrentMode);
+  }
+  const listener = { onMode };
+  const forTab = listeners.get(tabId) ?? new Set();
+  forTab.add(listener);
+  listeners.set(tabId, forTab);
+  return () => {
+    forTab.delete(listener);
+    if (forTab.size === 0 && listeners.get(tabId) === forTab) listeners.delete(tabId);
+    if (explicitListeners.size + currentListeners.size > 0) return;
+    window.removeEventListener(EVENT, onExplicitMode);
+    window.removeEventListener(EVENT_CURRENT, onCurrentMode);
   };
-  window.addEventListener(EVENT, handler);
-  return () => window.removeEventListener(EVENT, handler);
+}
+
+export function listenClientTabUiMode(tabId: string, onMode: (mode: TabUiMode) => void): () => void {
+  return listenMode(explicitListeners, tabId, onMode);
 }
 
 /** Status feed: fires on both explicit choices and published current modes.
  *  For display consumers (tab labels); never record these as user overrides. */
-export function listenCurrentTabUiMode(
-  tabId: string,
-  onMode: (mode: TabUiMode) => void,
-): () => void {
-  const handler = (event: Event) => {
-    const detail = (event as CustomEvent<{ tabId?: string; mode?: TabUiMode }>).detail;
-    if (detail?.tabId !== tabId) return;
-    if (detail.mode === "chat" || detail.mode === "terminal") onMode(detail.mode);
-  };
-  window.addEventListener(EVENT, handler);
-  window.addEventListener(EVENT_CURRENT, handler);
-  return () => {
-    window.removeEventListener(EVENT, handler);
-    window.removeEventListener(EVENT_CURRENT, handler);
-  };
+export function listenCurrentTabUiMode(tabId: string, onMode: (mode: TabUiMode) => void): () => void {
+  return listenMode(currentListeners, tabId, onMode);
 }
