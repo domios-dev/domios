@@ -548,11 +548,25 @@ pub fn extract_plugin_consent_profile(
     }
 }
 
-/// Fail-closed staging verifier for agent-initiated third-party plugin installs (`/api/plugins/action`
-/// from a local directory or a non-official channel). Runs inside `stage_and_activate` on the exact
-/// staged directory before activation, refusing unless `plugin.json` parses cleanly and declares
-/// zero app backends and zero sensitive permissions.
-pub fn verify_staged_plugin_install_for_agent(id: &str, staged_dir: &Path) -> Result<(), String> {
+/// Fail-closed staging verifier for agent-initiated plugin installs and updates.
+/// Runs inside `stage_and_activate` on the exact staged directory before activation.
+/// Verified official-channel bundles (`codeterm-core`, `codeterm-plugins`) are allowed;
+/// every third-party bundle must parse cleanly and declare zero app backends and zero
+/// sensitive permissions.
+pub fn verify_staged_plugin_install_for_agent(
+    id: &str,
+    staged_dir: &Path,
+    provenance: codeterm_plugins::StagedInstallProvenance,
+) -> Result<(), String> {
+    let source = match provenance {
+        codeterm_plugins::StagedInstallProvenance::OfficialChannel => {
+            ChannelInstallSource::Official
+        }
+        codeterm_plugins::StagedInstallProvenance::ThirdParty => ChannelInstallSource::ThirdParty,
+    };
+    if source == ChannelInstallSource::Official {
+        return Ok(());
+    }
     let manifest = PluginManifest::load(&staged_dir.join("plugin.json")).map_err(|error| {
         format!(
             "{CONSENT_REQUIRED_ERROR_PREFIX}Plugin '{id}' manifest could not be verified ({error}); agents cannot install unverified plugins."
@@ -567,13 +581,7 @@ pub fn verify_staged_plugin_install_for_agent(id: &str, staged_dir: &Path) -> Re
     if !profile.requires_owner_consent() {
         return Ok(());
     }
-    match decide_channel_app_install(
-        ChannelInstallCaller::Agent,
-        ChannelInstallSource::ThirdParty,
-        &profile,
-        false,
-        false,
-    ) {
+    match decide_channel_app_install(ChannelInstallCaller::Agent, source, &profile, false, false) {
         ChannelInstallDecision::RequireOwnerConsent { message, .. } => {
             Err(format!("{CONSENT_REQUIRED_ERROR_PREFIX}{message}"))
         }
@@ -643,6 +651,9 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
     ledger: &ConsentLedger,
 ) -> Result<Option<SavedWorkspaceApp>, WorkspaceAppError> {
     let data_root = &svc.agent_pad_data_dir;
+    // Check official channel provenance before reading or hashing the cache, then re-verify at install.
+    let provenance_before =
+        codeterm_plugins::is_registered_official_channel(data_root, OFFICIAL_PLUGIN_CHANNEL_NAME);
     let snapshot =
         codeterm_plugins::read_cached_channel_snapshot(data_root, OFFICIAL_PLUGIN_CHANNEL_NAME);
     let Some(manifest) = snapshot.manifest.as_ref() else {
@@ -723,10 +734,9 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
     } else {
         false
     };
-    let source = if codeterm_plugins::is_registered_official_channel(
-        data_root,
-        OFFICIAL_PLUGIN_CHANNEL_NAME,
-    ) {
+    let source = if provenance_before
+        && codeterm_plugins::is_registered_official_channel(data_root, OFFICIAL_PLUGIN_CHANNEL_NAME)
+    {
         ChannelInstallSource::Official
     } else {
         ChannelInstallSource::ThirdParty
@@ -751,25 +761,40 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
     let use_live_watcher = codeterm_plugin::js_runtime::hot_reload::has_watcher()
         && same_data_root(data_root, &crate::paths::data_dir());
 
-    let install_output = if use_live_watcher {
-        codeterm_plugins::with_install_lifecycle(Arc::new(DaemonChannelInstallLifecycle), || {
+    let run_install = || {
+        if use_live_watcher {
+            codeterm_plugins::with_install_lifecycle(
+                Arc::new(DaemonChannelInstallLifecycle),
+                || {
+                    codeterm_plugins::install_from_channel_cache(
+                        ctx,
+                        OFFICIAL_PLUGIN_CHANNEL_NAME,
+                        &plugin_manifest.id,
+                        Some(&bundle_digest),
+                    )
+                },
+            )
+        } else {
             codeterm_plugins::install_from_channel_cache(
                 ctx,
                 OFFICIAL_PLUGIN_CHANNEL_NAME,
                 &plugin_manifest.id,
                 Some(&bundle_digest),
             )
-        })
+        }
+    };
+    let install_output = if caller == ChannelInstallCaller::Agent {
+        with_agent_plugin_install_guard(run_install)
     } else {
-        codeterm_plugins::install_from_channel_cache(
-            ctx,
-            OFFICIAL_PLUGIN_CHANNEL_NAME,
-            &plugin_manifest.id,
-            Some(&bundle_digest),
-        )
+        run_install()
     }
     .map_err(|error| {
-        if error.contains("reserved") {
+        if let Some(message) = strip_consent_required_error(&error) {
+            WorkspaceAppError::ConsentRequired {
+                reasons: vec!["new_grants".to_string()],
+                message: message.to_string(),
+            }
+        } else if error.contains("reserved") {
             WorkspaceAppError::Forbidden(error)
         } else {
             WorkspaceAppError::Internal(error)

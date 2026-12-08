@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use codeterm_service_core::service::ServiceContext;
 
-use super::cli::run_plugin_cli;
+use super::cli::run_plugin_action_in;
 use super::snapshot::build_snapshot;
 
 const PROTECTED_PLUGIN_CHANNELS: [&str; 2] = ["codeterm-core", "codeterm-plugins"];
@@ -217,7 +217,7 @@ pub fn run_action(action: PluginManagerAction, svc: &ServiceContext) -> Result<V
             return Err(format!("channel '{channel}' is protected"));
         }
     }
-    let args = plugin_action_args(&action)?;
+    let typed_action = plugin_manager_to_plugin_action(&action)?;
     let activity_meta = plugin_action_activity(&action)?;
     let activity = svc
         .ext::<Arc<codeterm_service_core::plugin::activity::PluginActivityRegistry>>()
@@ -234,9 +234,9 @@ pub fn run_action(action: PluginManagerAction, svc: &ServiceContext) -> Result<V
                 .channel
                 .as_deref()
                 .ok_or("remove-channel requires channel")?;
-            remove_channel_plugins(channel, action.force)?;
+            remove_channel_plugins(channel, action.force, svc.data_dir())?;
         }
-        let output = run_plugin_cli(&args)?;
+        let output = run_plugin_action_in(typed_action, svc.data_dir())?;
         if action.kind == "refresh-channel"
             && action
                 .channel
@@ -245,7 +245,7 @@ pub fn run_action(action: PluginManagerAction, svc: &ServiceContext) -> Result<V
         {
             if let Err(error) = super::cli::with_install_lifecycle(|| {
                 codeterm_plugins::sync_core_cached(codeterm_plugins::PluginCtx {
-                    data_root: codeterm_service_core::paths::data_dir(),
+                    data_root: svc.data_dir().to_path_buf(),
                     version: codeterm_build_info::installed_version().map(str::to_string),
                 })
             }) {
@@ -388,39 +388,24 @@ fn plugin_action_activity(action: &PluginManagerAction) -> Result<PluginActionAc
 }
 
 fn is_protected_channel(channel: &str) -> bool {
-    PROTECTED_PLUGIN_CHANNELS.contains(&channel)
+    PROTECTED_PLUGIN_CHANNELS
+        .iter()
+        .any(|protected| protected.eq_ignore_ascii_case(channel))
 }
 
-/// Pure guard selector for agent-tab `/api/plugins/action` requests.
-/// Skips the fail-closed third-party staging guard only when the install is proven to come from a
-/// verified official channel; `--from-dir`, user-added channels, and channel-less installs (which
-/// search every registered channel) stay guarded. Never decides from `plugin_id` or display text.
-pub fn agent_install_requires_guard_with(
-    action: &PluginManagerAction,
-    is_official_channel: impl Fn(&str) -> bool,
-) -> bool {
-    if action.kind != "install" {
-        return false;
+fn reject_flag_like(field: &str, value: &str) -> Result<(), String> {
+    if value.starts_with('-') {
+        return Err(format!("{field} must not start with '-': {value}"));
     }
-    if action.from_dir.is_some() {
-        return true;
-    }
-    match action.channel.as_deref() {
-        Some(channel) => !is_official_channel(channel),
-        None => true,
-    }
+    Ok(())
 }
 
-/// Resolves official-channel provenance against the active plugin channel registry.
-pub fn agent_install_requires_guard(action: &PluginManagerAction) -> bool {
-    let data_root = super::cli::plugin_ctx().data_root;
-    agent_install_requires_guard_with(action, |channel| {
-        codeterm_plugins::is_registered_official_channel(&data_root, channel)
-    })
-}
-
-fn remove_channel_plugins(channel: &str, force: bool) -> Result<(), String> {
-    let installed = run_plugin_cli(&["plugin", "list", "--json"])?;
+fn remove_channel_plugins(
+    channel: &str,
+    force: bool,
+    data_root: &std::path::Path,
+) -> Result<(), String> {
+    let installed = run_plugin_action_in(codeterm_plugins::PluginAction::List, data_root)?;
     let ids: Vec<String> = installed
         .get("plugins")
         .and_then(|v| v.as_array())
@@ -436,103 +421,116 @@ fn remove_channel_plugins(channel: &str, force: bool) -> Result<(), String> {
         .collect();
 
     for id in ids {
-        let mut args = vec!["plugin".to_string(), "remove".to_string(), id];
-        if force {
-            args.push("--force".to_string());
-        }
-        args.push("--json".to_string());
-        run_plugin_cli(&args)?;
+        run_plugin_action_in(
+            codeterm_plugins::PluginAction::Remove {
+                id,
+                force,
+                remove_data: false,
+            },
+            data_root,
+        )?;
     }
     Ok(())
 }
 
-/// Build the plugin snapshot. Shared by the Tauri command and the web-mirror
-fn plugin_action_args(action: &PluginManagerAction) -> Result<Vec<String>, String> {
-    let mut args = vec!["plugin".to_string()];
+/// Converts a web/Tauri `PluginManagerAction` directly into a typed `codeterm_plugins::PluginAction`
+/// without a CLI string round-trip, eliminating flag smuggling.
+fn plugin_manager_to_plugin_action(
+    action: &PluginManagerAction,
+) -> Result<codeterm_plugins::PluginAction, String> {
+    use codeterm_plugins::{PluginAction, PluginChannelAction};
     match action.kind.as_str() {
         "refresh-channel" => {
-            args.extend(["channel".into(), "refresh".into()]);
-            if let Some(channel) = &action.channel {
-                args.push(channel.clone());
+            if let Some(channel) = action.channel.as_deref() {
+                reject_flag_like("channel", channel)?;
             }
+            Ok(PluginAction::Channel(PluginChannelAction::Refresh {
+                name: action.channel.clone(),
+            }))
         }
         "add-channel" => {
             let url = action.url.clone().ok_or("add-channel requires url")?;
-            args.extend(["channel".into(), "add".into(), url]);
-            if let Some(name) = &action.name {
-                args.extend(["--name".into(), name.clone()]);
+            if let Some(name) = action.name.as_deref() {
+                reject_flag_like("name", name)?;
             }
+            Ok(PluginAction::Channel(PluginChannelAction::Add {
+                url,
+                name: action.name.clone(),
+            }))
         }
         "remove-channel" => {
             let channel = action
                 .channel
                 .clone()
                 .ok_or("remove-channel requires channel")?;
+            reject_flag_like("channel", &channel)?;
             if is_protected_channel(&channel) {
                 return Err(format!("channel '{channel}' is protected"));
             }
-            args.extend(["channel".into(), "remove".into(), channel]);
-            if action.force {
-                args.push("--force".into());
-            }
+            Ok(PluginAction::Channel(PluginChannelAction::Remove {
+                name: channel,
+                force: action.force,
+            }))
         }
         "settings" => {
-            let plugin_id = action
+            let id = action
                 .plugin_id
                 .clone()
                 .ok_or("settings requires pluginId")?;
-            args.extend(["settings".into(), plugin_id]);
-            for host in &action.allow_hosts {
-                args.extend(["--allow-host".into(), host.clone()]);
-            }
-            for host in &action.disallow_hosts {
-                args.extend(["--disallow-host".into(), host.clone()]);
-            }
+            reject_flag_like("pluginId", &id)?;
+            Ok(PluginAction::Settings {
+                id,
+                allow_host: action.allow_hosts.clone(),
+                disallow_host: action.disallow_hosts.clone(),
+            })
         }
         "install" => {
             if action.plugin_id.is_none() && action.from_dir.is_none() {
                 return Err("install requires pluginId or fromDir".into());
             }
-            args.push("install".into());
-            if let Some(plugin_id) = &action.plugin_id {
-                args.push(plugin_id.clone());
+            if let Some(id) = action.plugin_id.as_deref() {
+                reject_flag_like("pluginId", id)?;
             }
-            if let Some(directory) = &action.from_dir {
-                args.extend(["--from-dir".into(), directory.clone()]);
+            if let Some(id) = action.id_override.as_deref() {
+                reject_flag_like("idOverride", id)?;
             }
-            if let Some(id) = &action.id_override {
-                args.extend(["--id-override".into(), id.clone()]);
+            if let Some(channel) = action.channel.as_deref() {
+                reject_flag_like("channel", channel)?;
             }
-            if let Some(channel) = &action.channel {
-                args.extend(["--channel".into(), channel.clone()]);
-            }
+            Ok(PluginAction::Install {
+                id: action.plugin_id.clone(),
+                from_dir: action.from_dir.clone(),
+                id_override: action.id_override.clone(),
+                channel: action.channel.clone(),
+            })
         }
         "update" => {
-            args.push("update".into());
-            if let Some(plugin_id) = &action.plugin_id {
-                args.push(plugin_id.clone());
+            if let Some(id) = action.plugin_id.as_deref() {
+                reject_flag_like("pluginId", id)?;
             }
+            Ok(PluginAction::Update {
+                id: action.plugin_id.clone(),
+            })
         }
         "update-system" => {
-            args.push("update-system".into());
-            if let Some(plugin_id) = &action.plugin_id {
-                args.push(plugin_id.clone());
+            if let Some(id) = action.plugin_id.as_deref() {
+                reject_flag_like("pluginId", id)?;
             }
+            Ok(PluginAction::UpdateSystem {
+                id: action.plugin_id.clone(),
+            })
         }
         "remove" => {
-            let plugin_id = action.plugin_id.clone().ok_or("remove requires pluginId")?;
-            args.extend(["remove".into(), plugin_id]);
-            if action.force {
-                args.push("--force".into());
-            }
-            if action.remove_data {
-                args.push("--remove-data".into());
-            }
+            let id = action.plugin_id.clone().ok_or("remove requires pluginId")?;
+            reject_flag_like("pluginId", &id)?;
+            Ok(PluginAction::Remove {
+                id,
+                force: action.force,
+                remove_data: action.remove_data,
+            })
         }
-        other => return Err(format!("unknown plugin manager action: {other}")),
+        other => Err(format!("unknown plugin manager action: {other}")),
     }
-    args.push("--json".into());
-    Ok(args)
 }
 
 #[cfg(test)]

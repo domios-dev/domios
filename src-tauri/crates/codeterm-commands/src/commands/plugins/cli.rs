@@ -20,6 +20,20 @@ pub(super) fn run_plugin_cli(args: &[impl AsRef<str>]) -> Result<Value, String> 
     )
 }
 
+pub(super) fn run_plugin_action_in(
+    action: PluginAction,
+    data_root: &std::path::Path,
+) -> Result<Value, String> {
+    run_action_with_lifecycle(
+        action,
+        PluginCtx {
+            data_root: data_root.to_path_buf(),
+            version: codeterm_build_info::installed_version().map(str::to_string),
+        },
+        std::sync::Arc::new(DaemonInstallLifecycle),
+    )
+}
+
 pub(super) fn plugin_ctx() -> PluginCtx {
     PluginCtx {
         data_root: codeterm_service_core::paths::data_dir(),
@@ -34,6 +48,14 @@ pub(super) fn run_with_lifecycle(
 ) -> Result<Value, String> {
     let parts: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
     let action = parse_plugin_args(&parts)?;
+    run_action_with_lifecycle(action, ctx, lifecycle)
+}
+
+pub(super) fn run_action_with_lifecycle(
+    action: PluginAction,
+    ctx: PluginCtx,
+    lifecycle: std::sync::Arc<dyn codeterm_plugins::InstallLifecycle>,
+) -> Result<Value, String> {
     codeterm_plugins::with_install_lifecycle(lifecycle, || codeterm_plugins::run(ctx, action))
 }
 

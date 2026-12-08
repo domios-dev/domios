@@ -39,7 +39,7 @@ mod install_swap;
 mod lifecycle;
 pub use lifecycle::{
     with_install_lifecycle, with_install_verifier, InstallLifecycle, InstallOperation,
-    InstallVerifier, Reload,
+    InstallVerifier, Reload, StagedInstallProvenance,
 };
 mod list;
 mod provenance;

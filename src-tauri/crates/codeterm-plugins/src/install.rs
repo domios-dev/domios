@@ -87,6 +87,12 @@ pub(super) fn install_from_channel_cache(
     let parsed_id = PluginId::parse(plugin_id.to_string())?;
     let channel_dir = channels_root().join(channel_name);
     let manifest = read_channel_manifest(&channel_dir)?;
+    if official_channel_url(channel_name).is_some() && manifest.name != channel_name {
+        return Err(format!(
+            "official channel '{channel_name}' manifest name '{}' does not match",
+            manifest.name
+        ));
+    }
     let plugin = manifest
         .plugins
         .into_iter()
@@ -95,11 +101,13 @@ pub(super) fn install_from_channel_cache(
             format!("plugin '{plugin_id}' not found in cached channel '{channel_name}'")
         })?;
     let rel_path = plugin_path(&plugin)?;
-    let official_system_source = channel_name == SYSTEM_CHANNEL_NAME
-        && read_channel_registry()?
-            .channels
-            .get(SYSTEM_CHANNEL_NAME)
-            .is_some_and(|entry| entry.url == system_channel_url());
+    let verified_official = is_registered_official_channel_in_ctx(channel_name);
+    let official_system_source = channel_name == SYSTEM_CHANNEL_NAME && verified_official;
+    let staged_provenance = if verified_official {
+        StagedInstallProvenance::OfficialChannel
+    } else {
+        StagedInstallProvenance::ThirdParty
+    };
     if is_reserved_system_id(plugin_id) && !official_system_source {
         return Err(format!(
             "plugin id '{plugin_id}' is reserved for the official system channel"
@@ -133,7 +141,13 @@ pub(super) fn install_from_channel_cache(
         )),
     };
     let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
-    let result = install_from_dir_verified(&source_dir, plugin_id, Some(&record), expected_digest);
+    let result = install_from_dir_verified(
+        &source_dir,
+        plugin_id,
+        Some(&record),
+        expected_digest,
+        staged_provenance,
+    );
     audit_plugin_result(
         "install",
         Some(plugin_id),
@@ -224,12 +238,17 @@ pub(super) fn install_command(
     let id = id.ok_or("install requires <id> or --from-dir <path>")?;
     let parsed_id = PluginId::parse(id.clone())?;
     let mut warnings = Vec::new();
-    let candidate = resolve_channel_install_candidate(&id, channel.as_deref(), &mut warnings)?;
-    let official_system_source = candidate.channel_name == SYSTEM_CHANNEL_NAME
-        && read_channel_registry()?
-            .channels
-            .get(SYSTEM_CHANNEL_NAME)
-            .is_some_and(|entry| entry.url == system_channel_url());
+    let (candidate, pre_verified, refreshed) =
+        resolve_channel_install_candidate(&id, channel.as_deref(), &mut warnings)?;
+    let verified_official = (pre_verified || refreshed)
+        && candidate.manifest_name == candidate.channel_name
+        && is_registered_official_channel_in_ctx(&candidate.channel_name);
+    let official_system_source = candidate.channel_name == SYSTEM_CHANNEL_NAME && verified_official;
+    let staged_provenance = if verified_official {
+        StagedInstallProvenance::OfficialChannel
+    } else {
+        StagedInstallProvenance::ThirdParty
+    };
     if is_reserved_system_id(&id) && !official_system_source {
         return Err(format!(
             "plugin id '{id}' is reserved for the official system channel"
@@ -259,7 +278,8 @@ pub(super) fn install_command(
         return Err(format!("plugin '{id}' {reason}"));
     }
     let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
-    let result = install_from_dir(&source_dir, &id, Some(&record));
+    let result =
+        install_from_dir_with_provenance(&source_dir, &id, Some(&record), staged_provenance);
     audit_plugin_result(
         "install",
         Some(&id),
@@ -288,18 +308,33 @@ fn resolve_channel_install_candidate(
     id: &str,
     channel: Option<&str>,
     warnings: &mut Vec<String>,
-) -> Result<ChannelCandidate, String> {
+) -> Result<(ChannelCandidate, bool, bool), String> {
     if let Some(channel) = channel {
-        refresh_channel_for_install(channel, warnings);
-        return find_channel_plugin(id, Some(channel));
+        let pre_verified = is_registered_official_channel_in_ctx(channel);
+        let refreshed = refresh_channel_for_install(channel, warnings);
+        if official_channel_url(channel).is_some() && !pre_verified && !refreshed {
+            return Err(format!(
+                "official channel '{channel}' could not be refreshed and its cached registry entry is not verified official"
+            ));
+        }
+        let candidate = find_channel_plugin(id, Some(channel))?;
+        return Ok((candidate, pre_verified, refreshed));
     }
 
     let cached = find_channel_plugin(id, None)?;
     let channel_name = cached.channel_name.clone();
-    if refresh_channel_for_install(&channel_name, warnings) {
-        return find_channel_plugin(id, Some(&channel_name));
+    let pre_verified = is_registered_official_channel_in_ctx(&channel_name);
+    let refreshed = refresh_channel_for_install(&channel_name, warnings);
+    if official_channel_url(&channel_name).is_some() && !pre_verified && !refreshed {
+        return Err(format!(
+            "official channel '{channel_name}' could not be refreshed and its cached registry entry is not verified official"
+        ));
     }
-    Ok(cached)
+    if refreshed {
+        let candidate = find_channel_plugin(id, Some(&channel_name))?;
+        return Ok((candidate, pre_verified, true));
+    }
+    Ok((cached, pre_verified, false))
 }
 
 fn refresh_channel_for_install(channel: &str, warnings: &mut Vec<String>) -> bool {
@@ -574,7 +609,22 @@ pub(super) fn install_from_dir(
     id: &str,
     record: Option<&InstallRecord>,
 ) -> Result<(), String> {
-    install_from_dir_verified(source, id, record, None)
+    install_from_dir_verified(
+        source,
+        id,
+        record,
+        None,
+        StagedInstallProvenance::ThirdParty,
+    )
+}
+
+pub(super) fn install_from_dir_with_provenance(
+    source: &Path,
+    id: &str,
+    record: Option<&InstallRecord>,
+    provenance: StagedInstallProvenance,
+) -> Result<(), String> {
+    install_from_dir_verified(source, id, record, None, provenance)
 }
 
 fn install_from_dir_verified(
@@ -582,9 +632,13 @@ fn install_from_dir_verified(
     id: &str,
     record: Option<&InstallRecord>,
     expected_digest: Option<&str>,
+    provenance: StagedInstallProvenance,
 ) -> Result<(), String> {
     let parsed_id = PluginId::parse(id.to_string())?;
-    let official = record.is_some_and(|r| matches!(&r.source, InstallSource::SystemChannel { channel, .. } if channel == SYSTEM_CHANNEL_NAME));
+    let official = provenance == StagedInstallProvenance::OfficialChannel
+        && record.is_some_and(|r| {
+            matches!(&r.source, InstallSource::SystemChannel { channel, .. } if channel == SYSTEM_CHANNEL_NAME)
+        });
     if is_reserved_system_id(id) && !official {
         return Err(format!(
             "plugin id '{id}' is reserved for the official system channel"
@@ -601,7 +655,7 @@ fn install_from_dir_verified(
         fs::remove_dir_all(&tmp).map_err(|e| format!("clear {}: {e}", tmp.display()))?;
     }
     super::staging::with_cleanup(&tmp, || {
-        stage_and_activate(source, id, record, &dest, &tmp, expected_digest)
+        stage_and_activate(source, id, record, &dest, &tmp, expected_digest, provenance)
     })
 }
 
@@ -612,6 +666,7 @@ fn stage_and_activate(
     dest: &Path,
     tmp: &Path,
     expected_digest: Option<&str>,
+    provenance: StagedInstallProvenance,
 ) -> Result<(), String> {
     if source.join("runtime-files.txt").is_file() {
         codeterm_util::plugin_runtime_files::copy_runtime_bundle(source, tmp)
@@ -640,7 +695,7 @@ fn stage_and_activate(
             ));
         }
     }
-    super::lifecycle::verify_staged(id, tmp)?;
+    super::lifecycle::verify_staged(id, tmp, provenance)?;
     if let Some(record) = record {
         let body = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
         fs::write(tmp.join(".codeterm-install.json"), body).map_err(|e| e.to_string())?;

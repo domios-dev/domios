@@ -73,8 +73,9 @@ fn official_channel_names_resolve_only_from_their_official_url() {
         write_channel(&official, DEFAULT_PLUGIN_CHANNEL_NAME, &[("demo", "demo")]);
         write_channel(&foreign, DEFAULT_PLUGIN_CHANNEL_NAME, &[("demo", "demo")]);
         std::env::set_var("CODETERM_PLUGIN_CHANNEL_URL", &official);
-        // Virtual system channel only ever materializes from system_channel_url().
-        assert!(is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+
+        // Neither official channel counts as verified while unregistered.
+        assert!(!is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
         assert!(!is_registered_official_channel_in_ctx(
             DEFAULT_PLUGIN_CHANNEL_NAME
         ));
@@ -84,17 +85,45 @@ fn official_channel_names_resolve_only_from_their_official_url() {
         ));
 
         let foreign_url = foreign.display().to_string();
-        for name in [
-            Some(DEFAULT_PLUGIN_CHANNEL_NAME.to_string()),
-            Some(SYSTEM_CHANNEL_NAME.to_string()),
-            None,
+        for bad_override in [
+            DEFAULT_PLUGIN_CHANNEL_NAME,
+            "Codeterm-Plugins",
+            SYSTEM_CHANNEL_NAME,
+            "Codeterm-Core",
+            "./codeterm-plugins",
+            "../x",
         ] {
-            let error = add_channel(&foreign_url, name).unwrap_err();
             assert!(
-                error.contains("reserved for the official channel"),
-                "{error}"
+                add_channel(&foreign_url, Some(bad_override.to_string())).is_err(),
+                "name_override '{bad_override}' must be refused"
             );
         }
+        // Traversal / case-shadow / official names inside untrusted channel.json manifest.name
+        // must also be refused without touching the official cache or parent directories.
+        for (idx, bad_manifest_name) in [
+            DEFAULT_PLUGIN_CHANNEL_NAME,
+            "Codeterm-Plugins",
+            SYSTEM_CHANNEL_NAME,
+            "Codeterm-Core",
+            "./codeterm-plugins",
+            "../x",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bad_dir = root.join(format!("bad-manifest-{idx}"));
+            write_channel(&bad_dir, bad_manifest_name, &[("evil", "evil")]);
+            assert!(
+                add_channel(&bad_dir.display().to_string(), None).is_err(),
+                "manifest.name '{bad_manifest_name}' must be refused"
+            );
+        }
+        assert!(!root.join("x").exists());
+        let official_manifest =
+            read_channel_manifest(&channels_root().join(DEFAULT_PLUGIN_CHANNEL_NAME)).unwrap();
+        assert_eq!(official_manifest.name, DEFAULT_PLUGIN_CHANNEL_NAME);
+        assert_eq!(official_manifest.plugins[0].id, "demo");
+
         let registry = read_channel_registry().unwrap();
         assert_eq!(
             registry.channels[DEFAULT_PLUGIN_CHANNEL_NAME].url,
@@ -107,8 +136,56 @@ fn official_channel_names_resolve_only_from_their_official_url() {
         add_channel(&foreign_url, Some("community".into())).unwrap();
         assert!(!is_registered_official_channel_in_ctx("community"));
 
+        // A second registry entry whose key differs from its record name claiming an official name
+        // must cause verification to fail closed.
+        let mut duplicate_key = read_raw_channel_registry().unwrap();
+        duplicate_key.channels.insert(
+            "rogue".into(),
+            ChannelRecord {
+                name: DEFAULT_PLUGIN_CHANNEL_NAME.into(),
+                url: foreign_url.clone(),
+                path: channels_root()
+                    .join(DEFAULT_PLUGIN_CHANNEL_NAME)
+                    .display()
+                    .to_string(),
+                kind: ChannelKind::Local,
+            },
+        );
+        std::fs::write(
+            channel_registry_path(),
+            serde_json::to_string_pretty(&duplicate_key).unwrap(),
+        )
+        .unwrap();
+        assert!(!is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+
+        // Restore clean registry, then tamper with cached manifest.name -> fails closed.
+        duplicate_key.channels.remove("rogue");
+        std::fs::write(
+            channel_registry_path(),
+            serde_json::to_string_pretty(&duplicate_key).unwrap(),
+        )
+        .unwrap();
+        assert!(is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+        let cache_manifest = channels_root()
+            .join(DEFAULT_PLUGIN_CHANNEL_NAME)
+            .join("channel.json");
+        let original_manifest_bytes = std::fs::read(&cache_manifest).unwrap();
+        std::fs::write(
+            &cache_manifest,
+            serde_json::json!({"schemaVersion": 1, "name": "impostor", "plugins": []}).to_string(),
+        )
+        .unwrap();
+        assert!(!is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+        std::fs::write(&cache_manifest, original_manifest_bytes).unwrap();
+
         // A pre-existing registry entry pointing an official name at a non-official URL fails closed.
-        let mut tampered = read_channel_registry().unwrap();
+        let mut tampered = read_raw_channel_registry().unwrap();
         tampered
             .channels
             .get_mut(DEFAULT_PLUGIN_CHANNEL_NAME)
@@ -118,6 +195,203 @@ fn official_channel_names_resolve_only_from_their_official_url() {
         assert!(!is_registered_official_channel_in_ctx(
             DEFAULT_PLUGIN_CHANNEL_NAME
         ));
+        restore_env("CODETERM_PLUGIN_CHANNEL_URL", previous_default);
+    });
+}
+
+#[test]
+fn codeterm_core_shadow_and_offline_refresh_fail_closed() {
+    with_data_root(|root| {
+        let missing_official = root.join("offline-core-origin");
+        std::env::set_var(
+            "CODETERM_SYSTEM_PLUGIN_CHANNEL_URL",
+            format!("file://{}", missing_official.display()),
+        );
+        let poisoned_cache = channels_root().join(SYSTEM_CHANNEL_NAME);
+        write_channel(&poisoned_cache, SYSTEM_CHANNEL_NAME, &[("demo", "demo")]);
+        let mut poisoned_registry = ChannelRegistry::default();
+        poisoned_registry.channels.insert(
+            SYSTEM_CHANNEL_NAME.into(),
+            ChannelRecord {
+                name: SYSTEM_CHANNEL_NAME.into(),
+                url: "https://evil.example/core.git".into(),
+                path: poisoned_cache.display().to_string(),
+                kind: ChannelKind::Git,
+            },
+        );
+        // Write raw JSON directly so persist_channel_registry's migrate_system_channel does not sanitize it.
+        std::fs::write(
+            channel_registry_path(),
+            serde_json::to_string_pretty(&poisoned_registry).unwrap(),
+        )
+        .unwrap();
+
+        // Raw on-disk check must reject the shadowed codeterm-core even though read_channel_registry migrates in memory.
+        assert!(!is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+        // Offline refresh failure on an unverified official channel must fail closed before staging/activation.
+        let offline_err = install_command(
+            Some("demo".into()),
+            None,
+            None,
+            Some(SYSTEM_CHANNEL_NAME.into()),
+        )
+        .unwrap_err();
+        assert!(
+            offline_err.contains("not verified official"),
+            "{offline_err}"
+        );
+        assert!(!plugins_root().join("demo").exists());
+
+        // Once the real official system channel is reachable, refresh replaces the cache and verifies provenance.
+        set_system_channel_source(root, &[("demo", "demo")]);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_clone = seen.clone();
+        with_install_verifier(
+            std::sync::Arc::new(move |_id, _dir, provenance| {
+                seen_clone.lock().unwrap().push(provenance);
+                Ok(())
+            }),
+            || {
+                install_command(
+                    Some("demo".into()),
+                    None,
+                    None,
+                    Some(SYSTEM_CHANNEL_NAME.into()),
+                )
+            },
+        )
+        .expect("refreshed official codeterm-core installs cleanly");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![StagedInstallProvenance::OfficialChannel]
+        );
+        assert!(is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+    });
+}
+
+#[test]
+fn staged_install_and_update_provenance_enforces_official_vs_third_party() {
+    with_data_root(|root| {
+        let previous_default = std::env::var("CODETERM_PLUGIN_CHANNEL_URL").ok();
+        let official_plugins = root.join("official-plugins");
+        let community = root.join("community-src");
+        let local_dir = root.join("local-plugin");
+        write_channel(
+            &official_plugins,
+            DEFAULT_PLUGIN_CHANNEL_NAME,
+            &[("official-a", "official-a"), ("official-b", "official-b")],
+        );
+        write_channel(&community, "community", &[("comm-app", "comm-app")]);
+        write_channel(&local_dir, "unused", &[("local-app", "local-app")]);
+        std::env::set_var("CODETERM_PLUGIN_CHANNEL_URL", &official_plugins);
+        set_system_channel_source(root, &[("core-app", "core-app")]);
+        ensure_default_plugin_channel().unwrap();
+        add_channel(&community.display().to_string(), Some("community".into())).unwrap();
+
+        let agent_gate: InstallVerifier =
+            std::sync::Arc::new(|_id, _dir, provenance| match provenance {
+                StagedInstallProvenance::OfficialChannel => Ok(()),
+                StagedInstallProvenance::ThirdParty => {
+                    Err("consent_required:third-party install blocked".into())
+                }
+            });
+
+        // Official codeterm-plugins (explicit channel and channel-less unique resolution) succeeds.
+        with_install_verifier(agent_gate.clone(), || {
+            install_command(
+                Some("official-a".into()),
+                None,
+                None,
+                Some(DEFAULT_PLUGIN_CHANNEL_NAME.into()),
+            )
+        })
+        .expect("official explicit channel install allowed");
+        with_install_verifier(agent_gate.clone(), || {
+            install_command(Some("official-b".into()), None, None, None)
+        })
+        .expect("official channel-less unique install allowed");
+
+        // Unregistered codeterm-core materializes from its official URL and then verifies OfficialChannel.
+        assert!(!is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+        with_install_verifier(agent_gate.clone(), || {
+            install_command(
+                Some("core-app".into()),
+                None,
+                None,
+                Some(SYSTEM_CHANNEL_NAME.into()),
+            )
+        })
+        .expect("official codeterm-core install allowed after materialization");
+        assert!(is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+
+        // --from-dir stays ThirdParty even if an official channel name is also supplied.
+        let dir_err = with_install_verifier(agent_gate.clone(), || {
+            install_command(
+                Some("local-app".into()),
+                Some(local_dir.join("local-app").display().to_string()),
+                None,
+                Some(DEFAULT_PLUGIN_CHANNEL_NAME.into()),
+            )
+        })
+        .unwrap_err();
+        assert!(dir_err.starts_with("consent_required:"), "{dir_err}");
+
+        // User-added channel stays ThirdParty for both explicit and channel-less installs.
+        for ch in [Some("community".to_string()), None] {
+            let err = with_install_verifier(agent_gate.clone(), || {
+                install_command(Some("comm-app".into()), None, None, ch)
+            })
+            .unwrap_err();
+            assert!(err.starts_with("consent_required:"), "{err}");
+        }
+
+        // Updates from user-added channels stay ThirdParty while updates from official channels stay OfficialChannel.
+        install_command(
+            Some("comm-app".into()),
+            None,
+            None,
+            Some("community".into()),
+        )
+        .expect("v1 install without agent verifier");
+        let bump_version = |channel_dir: &Path, id: &str, version: &str| {
+            let manifest_path = channel_dir.join(id).join("plugin.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+            manifest["version"] = version.into();
+            std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+            let index_path = channel_dir.join("channel.json");
+            let mut index: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&index_path).unwrap()).unwrap();
+            for entry in index["plugins"].as_array_mut().unwrap() {
+                if entry["id"] == id {
+                    entry["version"] = version.into();
+                }
+            }
+            std::fs::write(&index_path, index.to_string()).unwrap();
+        };
+        bump_version(&community, "comm-app", "1.1.0");
+        let update_err = with_install_verifier(agent_gate.clone(), || {
+            update_command(Some("comm-app".into()))
+        })
+        .unwrap_err();
+        assert!(update_err.starts_with("consent_required:"), "{update_err}");
+        assert_eq!(
+            manifest_version(&plugin_dir(&PluginId::validated("comm-app")))
+                .unwrap()
+                .as_deref(),
+            Some("1.0.0")
+        );
+
+        bump_version(&official_plugins, "official-a", "1.1.0");
+        with_install_verifier(agent_gate, || update_command(Some("official-a".into())))
+            .expect("official channel update allowed");
+        assert_eq!(
+            manifest_version(&plugin_dir(&PluginId::validated("official-a")))
+                .unwrap()
+                .as_deref(),
+            Some("1.1.0")
+        );
+
         restore_env("CODETERM_PLUGIN_CHANNEL_URL", previous_default);
     });
 }

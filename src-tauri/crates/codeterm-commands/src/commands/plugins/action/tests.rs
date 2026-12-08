@@ -34,11 +34,11 @@ fn directory_install_request_enters_lifecycle_after_host_compatibility_gate() {
             plugin_action_activity(&action).unwrap().plugin_id,
             "renamed"
         );
-        let args = plugin_action_args(&action).unwrap();
+        let typed = plugin_manager_to_plugin_action(&action).unwrap();
         let lifecycle = Arc::new(Lifecycle(std::sync::atomic::AtomicUsize::new(0)));
         let data = root.path().join("data");
-        let result = super::super::cli::run_with_lifecycle(
-            &args,
+        let result = super::super::cli::run_action_with_lifecycle(
+            typed,
             codeterm_plugins::PluginCtx {
                 data_root: data.clone(),
                 version: version.map(str::to_owned),
@@ -180,7 +180,7 @@ async fn snapshot_invalidation_forces_rebuild() {
 }
 
 #[test]
-fn update_action_builds_json_cli_args() {
+fn update_action_builds_typed_plugin_action() {
     let action = PluginManagerAction {
         from_dir: None,
         id_override: None,
@@ -198,10 +198,10 @@ fn update_action_builds_json_cli_args() {
         disallow_hosts: Vec::new(),
         values: Default::default(),
     };
-    assert_eq!(
-        plugin_action_args(&action).unwrap(),
-        vec!["plugin", "update", "demo", "--json"]
-    );
+    assert!(matches!(
+        plugin_manager_to_plugin_action(&action).unwrap(),
+        codeterm_plugins::PluginAction::Update { id: Some(id) } if id == "demo"
+    ));
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn every_supported_action_refreshes_the_returned_catalog() {
 }
 
 #[test]
-fn update_action_builds_json_cli_args_without_plugin_id() {
+fn update_action_builds_typed_plugin_action_without_plugin_id() {
     let action = PluginManagerAction {
         from_dir: None,
         id_override: None,
@@ -242,14 +242,14 @@ fn update_action_builds_json_cli_args_without_plugin_id() {
         disallow_hosts: Vec::new(),
         values: Default::default(),
     };
-    assert_eq!(
-        plugin_action_args(&action).unwrap(),
-        vec!["plugin", "update", "--json"]
-    );
+    assert!(matches!(
+        plugin_manager_to_plugin_action(&action).unwrap(),
+        codeterm_plugins::PluginAction::Update { id: None }
+    ));
 }
 
 #[test]
-fn settings_action_builds_shared_cli_args() {
+fn settings_action_builds_typed_plugin_action() {
     let action = PluginManagerAction {
         from_dir: None,
         id_override: None,
@@ -267,19 +267,18 @@ fn settings_action_builds_shared_cli_args() {
         disallow_hosts: vec!["old.example.test:8443".into()],
         values: Default::default(),
     };
-    assert_eq!(
-        plugin_action_args(&action).unwrap(),
-        vec![
-            "plugin",
-            "settings",
-            "demo",
-            "--allow-host",
-            "api.example.test",
-            "--disallow-host",
-            "old.example.test:8443",
-            "--json",
-        ]
-    );
+    match plugin_manager_to_plugin_action(&action).unwrap() {
+        codeterm_plugins::PluginAction::Settings {
+            id,
+            allow_host,
+            disallow_host,
+        } => {
+            assert_eq!(id, "demo");
+            assert_eq!(allow_host, vec!["api.example.test"]);
+            assert_eq!(disallow_host, vec!["old.example.test:8443"]);
+        }
+        other => panic!("expected Settings, got {other:?}"),
+    }
 }
 
 #[test]
@@ -301,11 +300,13 @@ fn add_channel_requires_url() {
         disallow_hosts: Vec::new(),
         values: Default::default(),
     };
-    assert!(plugin_action_args(&action).unwrap_err().contains("url"));
+    assert!(plugin_manager_to_plugin_action(&action)
+        .unwrap_err()
+        .contains("url"));
 }
 
 #[test]
-fn remove_action_builds_json_cli_args_with_optional_force() {
+fn remove_action_builds_typed_plugin_action_with_optional_force() {
     let base = PluginManagerAction {
         from_dir: None,
         id_override: None,
@@ -323,33 +324,38 @@ fn remove_action_builds_json_cli_args_with_optional_force() {
         disallow_hosts: Vec::new(),
         values: Default::default(),
     };
-    assert_eq!(
-        plugin_action_args(&base).unwrap(),
-        vec!["plugin", "remove", "demo", "--json"]
-    );
+    assert!(matches!(
+        plugin_manager_to_plugin_action(&base).unwrap(),
+        codeterm_plugins::PluginAction::Remove {
+            id,
+            force: false,
+            remove_data: false,
+        } if id == "demo"
+    ));
     let forced = PluginManagerAction {
         force: true,
         ..base
     };
-    assert_eq!(
-        plugin_action_args(&forced).unwrap(),
-        vec!["plugin", "remove", "demo", "--force", "--json"]
-    );
+    assert!(matches!(
+        plugin_manager_to_plugin_action(&forced).unwrap(),
+        codeterm_plugins::PluginAction::Remove {
+            id,
+            force: true,
+            remove_data: false,
+        } if id == "demo"
+    ));
     let remove_data = PluginManagerAction {
         remove_data: true,
         ..forced
     };
-    assert_eq!(
-        plugin_action_args(&remove_data).unwrap(),
-        vec![
-            "plugin",
-            "remove",
-            "demo",
-            "--force",
-            "--remove-data",
-            "--json"
-        ]
-    );
+    assert!(matches!(
+        plugin_manager_to_plugin_action(&remove_data).unwrap(),
+        codeterm_plugins::PluginAction::Remove {
+            id,
+            force: true,
+            remove_data: true,
+        } if id == "demo"
+    ));
 }
 
 #[test]
@@ -371,7 +377,7 @@ fn remove_action_requires_plugin_id() {
         disallow_hosts: Vec::new(),
         values: Default::default(),
     };
-    assert!(plugin_action_args(&action)
+    assert!(plugin_manager_to_plugin_action(&action)
         .unwrap_err()
         .contains("pluginId"));
 }
@@ -493,15 +499,16 @@ fn plugin_action_activity_maps_channel_operations() {
 }
 
 #[test]
-fn agent_install_requires_guard_allows_only_verified_official_channels() {
+fn plugin_manager_to_plugin_action_rejects_flag_smuggling_and_protects_official_channels() {
     let make = |kind: &str,
                 plugin_id: Option<&str>,
                 from_dir: Option<&str>,
+                id_override: Option<&str>,
                 channel: Option<&str>| PluginManagerAction {
         kind: kind.into(),
         plugin_id: plugin_id.map(str::to_string),
         from_dir: from_dir.map(str::to_string),
-        id_override: None,
+        id_override: id_override.map(str::to_string),
         channel: channel.map(str::to_string),
         url: None,
         name: None,
@@ -514,51 +521,64 @@ fn agent_install_requires_guard_allows_only_verified_official_channels() {
         disallow_hosts: Vec::new(),
         values: Default::default(),
     };
-    let official_channels = |ch: &str| matches!(ch, "codeterm-core" | "codeterm-plugins");
 
-    // Verified official channels skip the third-party agent staging guard.
-    assert!(!agent_install_requires_guard_with(
-        &make("install", Some("studio"), None, Some("codeterm-plugins")),
-        official_channels,
-    ));
-    assert!(!agent_install_requires_guard_with(
-        &make("install", Some("browser"), None, Some("codeterm-core")),
-        official_channels,
-    ));
-
-    // Unverified/shadowed official channel name still stays guarded.
-    assert!(agent_install_requires_guard_with(
-        &make("install", Some("studio"), None, Some("codeterm-plugins")),
-        |_| false,
-    ));
-
-    // User-added channels, channel-less installs (even with an official-looking plugin id),
-    // and --from-dir (even when combined with an official channel name) all stay guarded.
-    assert!(agent_install_requires_guard_with(
-        &make("install", Some("studio"), None, Some("community")),
-        official_channels,
-    ));
-    assert!(agent_install_requires_guard_with(
-        &make("install", Some("browser"), None, None),
-        official_channels,
-    ));
-    assert!(agent_install_requires_guard_with(
-        &make("install", Some("studio"), Some("/tmp/local"), None),
-        official_channels,
-    ));
-    assert!(agent_install_requires_guard_with(
-        &make(
+    // Flag smuggling via pluginId / idOverride / channel must be rejected directly.
+    for smuggled in [
+        make(
             "install",
-            Some("studio"),
-            Some("/tmp/local"),
+            Some("--from-dir"),
+            None,
+            None,
             Some("codeterm-plugins"),
         ),
-        official_channels,
-    ));
+        make(
+            "install",
+            Some("demo"),
+            None,
+            Some("--from-dir"),
+            Some("codeterm-plugins"),
+        ),
+        make("install", Some("demo"), None, None, Some("--from-dir")),
+        make("update", Some("--force"), None, None, None),
+    ] {
+        let error = plugin_manager_to_plugin_action(&smuggled).unwrap_err();
+        assert!(error.contains("must not start with '-'"), "{error}");
+    }
 
-    // Non-install actions do not trigger the install staging guard.
-    assert!(!agent_install_requires_guard_with(
-        &make("update", Some("studio"), None, None),
-        official_channels,
-    ));
+    // Protected official channels cannot be removed under mixed case either.
+    for protected in ["Codeterm-Plugins", "Codeterm-Core"] {
+        let error = plugin_manager_to_plugin_action(&make(
+            "remove-channel",
+            None,
+            None,
+            None,
+            Some(protected),
+        ))
+        .unwrap_err();
+        assert!(error.contains("protected"), "{error}");
+    }
+
+    // Valid typed install preserves exact fields without any CLI string round-trip.
+    match plugin_manager_to_plugin_action(&make(
+        "install",
+        Some("studio"),
+        Some("/tmp/local"),
+        None,
+        Some("codeterm-plugins"),
+    ))
+    .unwrap()
+    {
+        codeterm_plugins::PluginAction::Install {
+            id,
+            from_dir,
+            id_override,
+            channel,
+        } => {
+            assert_eq!(id.as_deref(), Some("studio"));
+            assert_eq!(from_dir.as_deref(), Some("/tmp/local"));
+            assert_eq!(id_override, None);
+            assert_eq!(channel.as_deref(), Some("codeterm-plugins"));
+        }
+        other => panic!("expected Install, got {other:?}"),
+    }
 }

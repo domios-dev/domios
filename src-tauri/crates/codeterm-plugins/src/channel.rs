@@ -25,64 +25,79 @@ pub(super) fn add_channel(
     url: &str,
     name_override: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    fs::create_dir_all(channels_root()).map_err(|e| e.to_string())?;
+    if let Some(name) = name_override.as_deref() {
+        refuse_official_channel_shadow(name, url)?;
+        validate_channel_name(name)?;
+    }
     let source = parse_channel_source(url);
     let is_local = looks_like_local_path(&source.base);
-    let temp_name = name_override
-        .clone()
-        .unwrap_or_else(|| safe_channel_name(url));
-    refuse_official_channel_shadow(&temp_name, url)?;
-    let cache_path = channels_root().join(&temp_name);
-    if cache_path.exists() {
-        fs::remove_dir_all(&cache_path)
-            .map_err(|e| format!("clear {}: {e}", cache_path.display()))?;
-    }
-    materialize_channel(&temp_name, url, &cache_path)?;
-    let manifest = match read_channel_manifest(&cache_path) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&cache_path);
-            return Err(error);
+    fs::create_dir_all(channels_root()).map_err(|e| e.to_string())?;
+    let scratch_name = format!("staging-{}", uuid::Uuid::new_v4());
+    let scratch_path = channels_root().join(&scratch_name);
+    let result = (|| {
+        let fetch_name = name_override.as_deref().unwrap_or(&scratch_name);
+        materialize_channel(fetch_name, url, &scratch_path)?;
+        let manifest = read_channel_manifest(&scratch_path)?;
+        let name = name_override.unwrap_or_else(|| manifest.name.clone());
+        refuse_official_channel_shadow(&name, url)?;
+        validate_channel_name(&name)?;
+        if official_channel_url(&name).is_some() && manifest.name != name {
+            return Err(format!(
+                "official channel '{name}' manifest name '{}' does not match",
+                manifest.name
+            ));
         }
-    };
-    let name = name_override.unwrap_or_else(|| manifest.name.clone());
-    if let Err(error) = refuse_official_channel_shadow(&name, url) {
-        let _ = fs::remove_dir_all(&cache_path);
-        return Err(error);
-    }
-    let final_path = channels_root().join(&name);
-    if final_path != cache_path {
-        if final_path.exists() {
-            fs::remove_dir_all(&final_path)
-                .map_err(|e| format!("clear {}: {e}", final_path.display()))?;
-        }
-        fs::rename(&cache_path, &final_path).map_err(|e| format!("rename channel cache: {e}"))?;
-    }
-    let result = mutate_channel_registry(|reg| {
-        reg.channels.insert(
-            name.clone(),
-            ChannelRecord {
-                name: name.clone(),
-                url: url.to_string(),
-                path: final_path.display().to_string(),
-                kind: if is_local {
-                    ChannelKind::Local
-                } else if archive_channel::is_archive_url(url) {
-                    ChannelKind::Archive
-                } else {
-                    ChannelKind::Git
+        let final_path = channels_root().join(&name);
+        replace_channel_cache_dir(&scratch_path, &final_path)?;
+        let reg_result = mutate_channel_registry(|reg| {
+            reg.channels.insert(
+                name.clone(),
+                ChannelRecord {
+                    name: name.clone(),
+                    url: url.to_string(),
+                    path: final_path.display().to_string(),
+                    kind: if is_local {
+                        ChannelKind::Local
+                    } else if archive_channel::is_archive_url(url) {
+                        ChannelKind::Archive
+                    } else {
+                        ChannelKind::Git
+                    },
                 },
-            },
-        );
-        Ok(())
-    });
-    audit_channel_result("channel_add", Some(&name), &result);
-    result?;
-    Ok(serde_json::json!({
-        "ok": true,
-        "message": format!("Added plugin channel '{}'", name),
-        "name": name,
-    }))
+            );
+            Ok(())
+        });
+        audit_channel_result("channel_add", Some(&name), &reg_result);
+        reg_result?;
+        Ok(serde_json::json!({
+            "ok": true,
+            "message": format!("Added plugin channel '{}'", name),
+            "name": name,
+        }))
+    })();
+    let _ = fs::remove_dir_all(&scratch_path);
+    result
+}
+
+fn replace_channel_cache_dir(staging: &Path, final_path: &Path) -> Result<(), String> {
+    if !final_path.exists() {
+        return fs::rename(staging, final_path).map_err(|e| format!("rename channel cache: {e}"));
+    }
+    let backup = final_path.with_file_name(format!(
+        ".{}-old-{}",
+        final_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("channel"),
+        uuid::Uuid::new_v4()
+    ));
+    fs::rename(final_path, &backup).map_err(|e| format!("stash old channel cache: {e}"))?;
+    if let Err(e) = fs::rename(staging, final_path) {
+        let _ = fs::rename(&backup, final_path);
+        return Err(format!("rename channel cache: {e}"));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    Ok(())
 }
 
 /// Official URL for an official channel name (`codeterm-core`, `codeterm-plugins`),
@@ -95,30 +110,52 @@ pub fn official_channel_url(name: &str) -> Option<String> {
     }
 }
 
-/// Official channel names are provenance: only their official URL may register under them.
-fn refuse_official_channel_shadow(name: &str, url: &str) -> Result<(), String> {
-    match official_channel_url(name) {
-        Some(official) if official != url => Err(format!(
-            "channel name '{name}' is reserved for the official channel; add this channel under another name"
-        )),
-        _ => Ok(()),
-    }
+fn is_official_channel_name_ci(name: &str) -> bool {
+    name.eq_ignore_ascii_case(SYSTEM_CHANNEL_NAME)
+        || name.eq_ignore_ascii_case(DEFAULT_PLUGIN_CHANNEL_NAME)
 }
 
-/// True only when `name` is an official channel resolving to its official URL.
-/// `codeterm-core` resolves only from `system_channel_url()` even before first materialization;
-/// `codeterm-plugins` must be registered at its official URL.
+/// Official channel names are provenance: only their exact official name at their official URL may register.
+fn refuse_official_channel_shadow(name: &str, url: &str) -> Result<(), String> {
+    if let Some(official) = official_channel_url(name) {
+        if official != url {
+            return Err(format!(
+                "channel name '{name}' is reserved for the official channel; add this channel under another name"
+            ));
+        }
+        return Ok(());
+    }
+    if is_official_channel_name_ci(name) {
+        return Err(format!(
+            "channel name '{name}' is reserved for the official channel; add this channel under another name"
+        ));
+    }
+    Ok(())
+}
+
+/// True only when `name` is an official channel registered on disk at its exact official URL,
+/// with matching map key and record name, no conflicting/shadow entry, and a cached manifest
+/// whose `name` matches the channel key.
 pub(super) fn is_registered_official_channel_in_ctx(name: &str) -> bool {
     let Some(official) = official_channel_url(name) else {
         return false;
     };
-    let Ok(registry) = read_channel_registry() else {
+    let Ok(registry) = read_raw_channel_registry() else {
         return false;
     };
-    match registry.channels.get(name) {
-        Some(ch) => ch.url == official,
-        None => name == SYSTEM_CHANNEL_NAME,
+    let Some(ch) = registry.channels.get(name) else {
+        return false;
+    };
+    if ch.name != name || ch.url != official {
+        return false;
     }
+    if registry.channels.iter().any(|(key, entry)| {
+        (key.eq_ignore_ascii_case(name) || entry.name.eq_ignore_ascii_case(name))
+            && (key != name || entry.name != name || entry.url != official)
+    }) {
+        return false;
+    }
+    read_channel_manifest(&channels_root().join(name)).is_ok_and(|manifest| manifest.name == name)
 }
 
 pub(super) fn list_channels() -> Result<serde_json::Value, String> {
@@ -145,7 +182,9 @@ pub(super) fn channels_view() -> Vec<ChannelRecord> {
     let mut channels: Vec<ChannelRecord> = read_channel_registry()
         .unwrap_or_default()
         .channels
-        .into_values()
+        .into_iter()
+        .filter(|(key, ch)| key == &ch.name && validate_channel_name(&ch.name).is_ok())
+        .map(|(_, ch)| ch)
         .collect();
     if !channels
         .iter()
@@ -398,10 +437,24 @@ pub(super) fn refresh_channel(name: Option<&str>) -> Result<(), String> {
 
 pub(super) fn refresh_channel_record(ch: &ChannelRecord) -> Result<(), String> {
     refresh_materialized_channel(&ch.name, &ch.url, Path::new(&ch.path), |path| {
-        read_channel_manifest(path).map(|_| ())
+        let manifest = read_channel_manifest(path)?;
+        if official_channel_url(&ch.name).is_some() && manifest.name != ch.name {
+            return Err(format!(
+                "official channel '{}' manifest name '{}' does not match",
+                ch.name, manifest.name
+            ));
+        }
+        Ok(())
     })?;
     if ch.name == SYSTEM_CHANNEL_NAME {
-        mutate_channel_registry(|_| Ok(()))?;
+        mutate_channel_registry(|reg| {
+            reg.channels.retain(|key, entry| {
+                !(key != SYSTEM_CHANNEL_NAME
+                    && (key.eq_ignore_ascii_case(SYSTEM_CHANNEL_NAME)
+                        || entry.name.eq_ignore_ascii_case(SYSTEM_CHANNEL_NAME)))
+            });
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -495,6 +548,7 @@ pub(super) struct ChannelCandidate {
     pub(super) channel_path: PathBuf,
     pub(super) plugin_path: String,
     pub(super) version: Option<String>,
+    pub(super) manifest_name: String,
 }
 
 pub(super) fn find_channel_plugin(
@@ -503,7 +557,10 @@ pub(super) fn find_channel_plugin(
 ) -> Result<ChannelCandidate, String> {
     let reg = read_channel_registry().unwrap_or_default();
     let mut matches = Vec::new();
-    for ch in reg.channels.values() {
+    for (key, ch) in &reg.channels {
+        if key != &ch.name || validate_channel_name(&ch.name).is_err() {
+            continue;
+        }
         if let Some(filter) = channel_filter {
             if ch.name != filter {
                 continue;
@@ -511,6 +568,12 @@ pub(super) fn find_channel_plugin(
         }
         let path = PathBuf::from(&ch.path);
         let manifest = read_channel_manifest(&path)?;
+        if official_channel_url(&ch.name).is_some() && manifest.name != ch.name {
+            return Err(format!(
+                "official channel '{}' manifest name '{}' does not match",
+                ch.name, manifest.name
+            ));
+        }
         for plugin in manifest.plugins {
             if plugin.id != id {
                 continue;
@@ -521,6 +584,7 @@ pub(super) fn find_channel_plugin(
                 channel_path: path.clone(),
                 plugin_path,
                 version: plugin.version,
+                manifest_name: manifest.name.clone(),
             });
         }
     }
@@ -583,6 +647,18 @@ pub(super) fn read_cached_channel_snapshot_in_ctx(channel_name: &str) -> CachedC
         .and_then(|ts| ts.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
     match read_channel_manifest(&channel_dir) {
+        Ok(manifest)
+            if official_channel_url(channel_name).is_some() && manifest.name != channel_name =>
+        {
+            CachedChannelSnapshot {
+                channel_dir,
+                has_cache: true,
+                unreadable: true,
+                updated_at_ms,
+                manifest: None,
+                last_refresh_failed,
+            }
+        }
         Ok(manifest) => CachedChannelSnapshot {
             channel_dir,
             has_cache: true,

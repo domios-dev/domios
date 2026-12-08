@@ -155,6 +155,10 @@ fn available_projection_excludes_installed_and_audience_filters_workers() {
         .map(|entry| entry.slug.as_str())
         .collect();
     assert_eq!(cap_slugs, vec!["vault-app"]);
+    assert_eq!(
+        cap_entries[0].install.as_deref(),
+        Some("domios app install vault-app")
+    );
 }
 
 #[test]
@@ -770,4 +774,148 @@ fn invalid_channel_name_is_rejected_and_initial_channel_failure_reports_offline(
         .as_deref()
         .unwrap_or("")
         .contains("not cached"));
+}
+
+#[test]
+fn agent_staging_verifier_allows_official_and_blocks_user_channel_updates() {
+    codeterm_build_info::install_version("1.24.0");
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let data_root = &fixture.service.agent_pad_data_dir;
+    write_fixture_channel(data_root);
+    let backend_src = data_root
+        .join("channels")
+        .join(OFFICIAL_PLUGIN_CHANNEL_NAME)
+        .join("studio-tool");
+
+    // Provenance passed at staging time decides whether backend plugins are permitted for agents.
+    assert!(verify_staged_plugin_install_for_agent(
+        "studio-tool",
+        &backend_src,
+        codeterm_plugins::StagedInstallProvenance::OfficialChannel,
+    )
+    .is_ok());
+    let third_party_err = verify_staged_plugin_install_for_agent(
+        "studio-tool",
+        &backend_src,
+        codeterm_plugins::StagedInstallProvenance::ThirdParty,
+    )
+    .unwrap_err();
+    assert!(strip_consent_required_error(&third_party_err).is_some());
+
+    // User-added channel: static v1 installs under agent guard, but updating to v1.1 with a backend
+    // or sensitive permission is refused with consent_required and leaves v1 intact.
+    let comm_src = data_root.join("community-src");
+    let plugin_src = comm_src.join("comm-upgrade");
+    fs::create_dir_all(plugin_src.join("app")).unwrap();
+    fs::write(plugin_src.join("app/index.html"), "<html>v1</html>").unwrap();
+    fs::write(plugin_src.join("plugin.js"), "module.exports = {};\n").unwrap();
+    fs::write(
+        plugin_src.join("plugin.json"),
+        serde_json::json!({
+            "id": "comm-upgrade",
+            "version": "1.0.0",
+            "hostApi": 2,
+            "displayName": "Community Upgrade",
+            "entry": "plugin.js",
+            "apps": [{
+                "slug": "comm-upgrade",
+                "title": "Community Upgrade",
+                "description": "Static v1",
+                "icon": "layout",
+                "dir": "app",
+                "entry": "index.html"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        comm_src.join("channel.json"),
+        serde_json::json!({
+            "schemaVersion": 1,
+            "name": "community",
+            "plugins": [{ "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.0.0" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let ctx = || PluginCtx {
+        data_root: data_root.clone(),
+        version: Some("1.24.0".into()),
+    };
+    codeterm_plugins::run(
+        ctx(),
+        PluginAction::Channel(codeterm_plugins::PluginChannelAction::Add {
+            url: comm_src.display().to_string(),
+            name: Some("community".into()),
+        }),
+    )
+    .unwrap();
+    with_agent_plugin_install_guard(|| {
+        codeterm_plugins::run(
+            ctx(),
+            PluginAction::Install {
+                id: Some("comm-upgrade".into()),
+                from_dir: None,
+                id_override: None,
+                channel: Some("community".into()),
+            },
+        )
+    })
+    .expect("static v1 from community installs under agent guard");
+
+    // v1.1 adds a backend command and sensitive permission.
+    fs::write(plugin_src.join("app/server.mjs"), "// backend\n").unwrap();
+    fs::write(
+        plugin_src.join("plugin.json"),
+        serde_json::json!({
+            "id": "comm-upgrade",
+            "version": "1.1.0",
+            "hostApi": 2,
+            "displayName": "Community Upgrade",
+            "entry": "plugin.js",
+            "permissions": { "secrets": true },
+            "apps": [{
+                "slug": "comm-upgrade",
+                "title": "Community Upgrade",
+                "description": "Backend v1.1",
+                "icon": "layout",
+                "dir": "app",
+                "entry": "index.html",
+                "backend": { "command": "node", "args": ["app/server.mjs"], "mount": "/api" }
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        comm_src.join("channel.json"),
+        serde_json::json!({
+            "schemaVersion": 1,
+            "name": "community",
+            "plugins": [{ "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.1.0" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let update_err = with_agent_plugin_install_guard(|| {
+        codeterm_plugins::run(
+            ctx(),
+            PluginAction::Update {
+                id: Some("comm-upgrade".into()),
+            },
+        )
+    })
+    .unwrap_err();
+    assert!(
+        strip_consent_required_error(&update_err).is_some(),
+        "user-channel update adding backend must require owner consent, got {update_err}"
+    );
+    let installed_manifest: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(data_root.join("plugins/comm-upgrade/plugin.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(installed_manifest["version"], "1.0.0");
 }

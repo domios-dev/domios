@@ -38,17 +38,22 @@ pub(super) fn installed_ids() -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-pub(super) fn read_channel_registry() -> Result<ChannelRegistry, String> {
+pub(super) fn read_raw_channel_registry() -> Result<ChannelRegistry, String> {
     let path = channel_registry_path();
     if !path.exists() {
         return Ok(ChannelRegistry::default());
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let mut registry: ChannelRegistry =
-        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+}
+
+pub(super) fn read_channel_registry() -> Result<ChannelRegistry, String> {
+    let mut registry = read_raw_channel_registry()?;
     // A relocated data root keeps its registry, so a stored absolute cache path would recreate the old root.
-    for record in registry.channels.values_mut() {
-        record.path = channels_root().join(&record.name).display().to_string();
+    for (key, record) in &mut registry.channels {
+        if key == &record.name && validate_channel_name(&record.name).is_ok() {
+            record.path = channels_root().join(&record.name).display().to_string();
+        }
     }
     migrate_system_channel(&mut registry, &system_channel_url());
     Ok(registry)

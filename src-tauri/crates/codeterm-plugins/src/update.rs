@@ -50,8 +50,16 @@ pub(super) fn update_one(id: &str) -> Result<(), String> {
     let ch = registry
         .channels
         .get(channel)
+        .filter(|entry| entry.name == *channel)
         .ok_or_else(|| format!("channel '{channel}' not registered"))?;
     let manifest = read_channel_manifest(Path::new(&ch.path))?;
+    let verified_official =
+        is_registered_official_channel_in_ctx(channel) && manifest.name == *channel;
+    let staged_provenance = if verified_official {
+        StagedInstallProvenance::OfficialChannel
+    } else {
+        StagedInstallProvenance::ThirdParty
+    };
     let plugin = manifest
         .plugins
         .iter()
@@ -61,10 +69,14 @@ pub(super) fn update_one(id: &str) -> Result<(), String> {
     let source = Path::new(&ch.path).join(&path);
     let after = manifest_version(&source).ok().flatten();
     let next_source = match &provenance {
-        InstallSource::SystemChannel { .. } => InstallSource::SystemChannel {
-            channel: channel.clone(),
-            path,
-        },
+        InstallSource::SystemChannel { .. }
+            if channel == SYSTEM_CHANNEL_NAME && verified_official =>
+        {
+            InstallSource::SystemChannel {
+                channel: channel.clone(),
+                path,
+            }
+        }
         _ => InstallSource::Channel {
             channel: channel.clone(),
             path,
@@ -81,7 +93,8 @@ pub(super) fn update_one(id: &str) -> Result<(), String> {
         source: next_source,
         id: id.to_string(),
     };
-    let result = install_from_dir(&source, id, Some(&next_record));
+    let result =
+        install_from_dir_with_provenance(&source, id, Some(&next_record), staged_provenance);
     audit_plugin_result("update", Some(id), Some(channel), before, after, &result);
     result
 }
@@ -106,6 +119,11 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
             manifest.name
         ));
     }
+    let staged_provenance = if is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME) {
+        StagedInstallProvenance::OfficialChannel
+    } else {
+        StagedInstallProvenance::ThirdParty
+    };
     // The bundle is authoritative: a stale or older channel never retires what this build ships.
     let mut current_ids: Vec<String> = manifest
         .plugins
@@ -194,7 +212,8 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
                 Some(SYSTEM_CHANNEL_NAME.to_string()),
             )),
         };
-        let result = install_from_dir(&source_dir, &id, Some(&record));
+        let result =
+            install_from_dir_with_provenance(&source_dir, &id, Some(&record), staged_provenance);
         audit_plugin_result(
             "update_system",
             Some(&id),
@@ -220,18 +239,24 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
 
 pub(super) fn ensure_system_channel() -> Result<(), String> {
     let url = system_channel_url();
-    let mut reg = read_channel_registry().unwrap_or_default();
-    let needs_add = match reg.channels.get(SYSTEM_CHANNEL_NAME) {
-        Some(ch) => ch.url != url,
-        None => true,
+    let needs_add = match read_raw_channel_registry() {
+        Ok(reg) => match reg.channels.get(SYSTEM_CHANNEL_NAME) {
+            Some(ch) => ch.name != SYSTEM_CHANNEL_NAME || ch.url != url,
+            None => true,
+        },
+        Err(_) => true,
     };
     if !needs_add {
         return Ok(());
     }
     let value = add_channel(&url, Some(SYSTEM_CHANNEL_NAME.to_string()))?;
     if value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        reg = read_channel_registry().unwrap_or_default();
-        if reg.channels.contains_key(SYSTEM_CHANNEL_NAME) {
+        let reg = read_raw_channel_registry().unwrap_or_default();
+        if reg
+            .channels
+            .get(SYSTEM_CHANNEL_NAME)
+            .is_some_and(|ch| ch.name == SYSTEM_CHANNEL_NAME && ch.url == url)
+        {
             return Ok(());
         }
     }
@@ -253,10 +278,12 @@ pub(super) fn ensure_default_plugin_channel() -> Result<(), String> {
         return Ok(());
     };
     let url = default_plugin_channel_url();
-    let reg = read_channel_registry().unwrap_or_default();
-    let needs_add = match reg.channels.get(DEFAULT_PLUGIN_CHANNEL_NAME) {
-        Some(ch) => ch.url != url,
-        None => true,
+    let needs_add = match read_raw_channel_registry() {
+        Ok(reg) => match reg.channels.get(DEFAULT_PLUGIN_CHANNEL_NAME) {
+            Some(ch) => ch.name != DEFAULT_PLUGIN_CHANNEL_NAME || ch.url != url,
+            None => true,
+        },
+        Err(_) => true,
     };
     if !needs_add {
         return Ok(());

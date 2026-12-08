@@ -21,7 +21,9 @@ pub(crate) mod dictation;
 pub(crate) mod live_transcript;
 pub(crate) mod live_transcript_capture;
 mod plugin_view;
-pub use plugin_view::{plugin_view_call, recording_setup, recording_suggestion, remote_task_call};
+pub use plugin_view::{
+    plugin_action, plugin_view_call, recording_setup, recording_suggestion, remote_task_call,
+};
 mod session_transcript;
 pub use session_transcript::session_transcript;
 
@@ -817,61 +819,6 @@ pub async fn plugin_snapshot(
     })
     .await
     .map(Json)
-}
-
-/// Web-mirror twin of the `plugin_manager_action` Tauri command.
-pub async fn plugin_action(
-    AxumState(state): AxumState<AppState>,
-    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
-    Json(action): Json<commands::plugins::PluginManagerAction>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if action.kind == "permission"
-        && action.permission.as_deref() == Some("local_recording")
-        && !matches!(
-            caller,
-            Some(axum::Extension(crate::auth::CallerIdentity::Local))
-        )
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "Recording permissions require the local owner".into(),
-        ));
-    }
-    let is_agent_tab = matches!(
-        caller,
-        Some(axum::Extension(crate::auth::CallerIdentity::Tab(_)))
-    );
-    // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
-    let svc = state.svc.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        if is_agent_tab && commands::plugins::agent_install_requires_guard(&action) {
-            codeterm_service_core::service::workspace_apps::channel_apps::with_agent_plugin_install_guard(
-                || commands::plugins::run_action(action, svc.as_ref()),
-            )
-        } else {
-            commands::plugins::run_action(action, svc.as_ref())
-        }
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| {
-        if let Some(message) =
-            codeterm_service_core::service::workspace_apps::channel_apps::strip_consent_required_error(&e)
-        {
-            (
-                StatusCode::FORBIDDEN,
-                serde_json::json!({
-                    "error": "consent_required",
-                    "message": message,
-                })
-                .to_string(),
-            )
-        } else {
-            (StatusCode::INTERNAL_SERVER_ERROR, e)
-        }
-    })?;
-    commands::plugins::invalidate_plugin_snapshot();
-    Ok(Json(result))
 }
 
 #[derive(serde::Deserialize)]
