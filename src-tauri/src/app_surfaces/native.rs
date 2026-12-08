@@ -1,0 +1,122 @@
+//! Child webview operations. Placement runs on the main thread in one pass; creation waits for
+//! the main thread off the async runtime.
+
+use std::time::Duration;
+
+use codeterm_client_shell::app_runtime::AppHandle;
+use tauri::webview::WebviewBuilder;
+use tauri::{Manager, PhysicalPosition, PhysicalSize};
+
+use super::commands::CallerWebview;
+use super::registry::{embed_page_url, SurfaceRecord, SurfaceSyncEntry};
+
+/// A covered surface shows a stand-in image; a child that cannot answer this fast is left out.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(400);
+
+pub(super) async fn create(
+    app: &AppHandle,
+    host: &CallerWebview,
+    record: &SurfaceRecord,
+    background: Option<&str>,
+) -> Result<(), String> {
+    let host_page = crate::app_windows::resolve_base_frontend_url(app)?;
+    let target = embed_page_url(&host_page)?;
+    crate::app_windows::ensure_runtime_capabilities(
+        app,
+        &target,
+        "app-surface",
+        super::surface_capability_json,
+    );
+    let mut builder = WebviewBuilder::new(
+        &record.label,
+        crate::app_windows::webview_url_for_detached(&target),
+    )
+    .background_color(crate::app_windows::parse_window_background_color(
+        background,
+    ))
+    .focused(false)
+    .accept_first_mouse(true)
+    // Apps receive file drops the way web pages do, not as shell drop events.
+    .disable_drag_drop_handler();
+    if let Some(script) = crate::app_windows::detached_bootstrap_script(app, &target) {
+        builder = builder.initialization_script(&script);
+    }
+    let window = host.window();
+    let child = tauri::async_runtime::spawn_blocking(move || {
+        window.add_child(
+            builder,
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(1u32, 1u32),
+        )
+    })
+    .await
+    .map_err(|error| format!("app surface: create task failed: {error}"))?
+    .map_err(|error| format!("app surface: webview not created: {error}"))?;
+    child
+        .hide()
+        .map_err(|error| format!("app surface: webview not hidden: {error}"))?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    super::gtk_layer::adopt(app, host, &child, &record.app_id).await?;
+    Ok(())
+}
+
+fn log_failure(result: tauri::Result<()>, label: &str, action: &str) {
+    if let Err(error) = result {
+        log::debug!("[app-surfaces] {action} {label} failed: {error}");
+    }
+}
+
+/// Main thread only. Hide before moving and move before showing, so no frame shows a surface at
+/// a stale place.
+pub(super) fn apply(app: &AppHandle, placements: &[(String, SurfaceSyncEntry)]) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = app;
+        super::gtk_layer::apply(placements);
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    for (label, entry) in placements {
+        let Some(child) = app.get_webview(label) else {
+            continue;
+        };
+        let placement = entry.bounds.to_physical();
+        if !entry.visible {
+            log_failure(child.hide(), label, "hide");
+        }
+        if let Some(placement) = placement {
+            let bounds = tauri::Rect {
+                position: PhysicalPosition::new(placement.x, placement.y).into(),
+                size: PhysicalSize::new(placement.width, placement.height).into(),
+            };
+            log_failure(child.set_bounds(bounds), label, "place");
+        }
+        if entry.visible && placement.is_some() {
+            log_failure(child.show(), label, "show");
+        }
+    }
+}
+
+pub(super) fn focus(app: &AppHandle, label: &str) -> Result<(), String> {
+    app.get_webview(label)
+        .ok_or_else(|| format!("app surface: webview '{label}' not found"))?
+        .set_focus()
+        .map_err(|error| format!("app surface: focus failed: {error}"))
+}
+
+pub(super) fn close(app: &AppHandle, label: &str) -> Result<(), String> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    super::gtk_layer::release(app, label)?;
+    match app.get_webview(label) {
+        Some(child) => child
+            .close()
+            .map_err(|error| format!("app surface: close failed: {error}")),
+        None => Ok(()),
+    }
+}
+
+pub(super) async fn snapshot(app: &AppHandle, label: &str) -> Result<Vec<u8>, String> {
+    let child = app
+        .get_webview(label)
+        .ok_or_else(|| format!("app surface: webview '{label}' not found"))?;
+    crate::window_capture::capture_webview_viewport(child, SNAPSHOT_TIMEOUT).await
+}

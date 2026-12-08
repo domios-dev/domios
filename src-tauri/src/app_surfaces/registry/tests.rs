@@ -1,0 +1,119 @@
+use super::*;
+
+fn entry(key: &str, x: f64, visible: bool) -> SurfaceSyncEntry {
+    SurfaceSyncEntry {
+        key: key.to_owned(),
+        bounds: SurfaceBounds {
+            x,
+            y: 10.0,
+            width: 800.0,
+            height: 600.0,
+        },
+        visible,
+    }
+}
+
+#[test]
+fn reserve_gives_each_mount_a_fresh_label_and_refuses_a_second_webview_per_key() {
+    let mut registry = SurfaceRegistry::default();
+    let first = registry
+        .reserve("self:notes", "notes")
+        .expect("first mount");
+    assert!(first.label.starts_with(SURFACE_LABEL_PREFIX));
+    assert_eq!(registry.reserve("self:notes", "notes"), None);
+    assert_eq!(
+        registry
+            .by_label(&first.label)
+            .map(|record| record.key.as_str()),
+        Some("self:notes")
+    );
+
+    assert_eq!(registry.remove("self:notes"), Some(first.clone()));
+    let recreated = registry.reserve("self:notes", "notes").expect("recreate");
+    assert_ne!(recreated.label, first.label);
+    assert_eq!(registry.by_label(&first.label), None);
+    assert_eq!(
+        registry
+            .by_label(&recreated.label)
+            .map(|record| record.app_id.as_str()),
+        Some("notes")
+    );
+    assert_eq!(registry.surface_count(), 1);
+}
+
+#[test]
+fn surface_keys_are_bounded_and_free_of_control_characters() {
+    assert!(validate_surface_key("peer-1:app_a").is_ok());
+    assert!(validate_surface_key("").is_err());
+    assert!(validate_surface_key("self:a\nb").is_err());
+    assert!(validate_surface_key(&"k".repeat(301)).is_err());
+}
+
+#[test]
+fn bounds_round_to_whole_physical_pixels_and_reject_empty_or_non_finite_input() {
+    let bounds = SurfaceBounds {
+        x: 200.4,
+        y: -3.6,
+        width: 799.5,
+        height: 600.0,
+    };
+    assert_eq!(
+        bounds.to_physical(),
+        Some(PhysicalPlacement {
+            x: 200,
+            y: -4,
+            width: 800,
+            height: 600
+        })
+    );
+    assert_eq!(
+        SurfaceBounds {
+            width: 0.0,
+            ..bounds
+        }
+        .to_physical(),
+        None
+    );
+    assert_eq!(
+        SurfaceBounds {
+            x: f64::NAN,
+            ..bounds
+        }
+        .to_physical(),
+        None
+    );
+}
+
+#[test]
+fn pending_sync_keeps_only_the_newest_placement_per_surface_and_schedules_once() {
+    let mut pending = PendingSync::default();
+    assert!(pending.merge(vec![entry("a", 1.0, true), entry("b", 2.0, true)]));
+    assert!(
+        !pending.merge(vec![entry("a", 5.0, false)]),
+        "a pass is already scheduled"
+    );
+    assert_eq!(
+        pending.take(),
+        vec![entry("a", 5.0, false), entry("b", 2.0, true)]
+    );
+    assert!(pending.take().is_empty());
+
+    assert!(!pending.merge(Vec::new()), "nothing to apply");
+    assert!(pending.merge(vec![entry("c", 1.0, true)]));
+    pending.forget("c");
+    assert!(pending.take().is_empty());
+}
+
+#[test]
+fn embed_page_sits_next_to_the_host_page() {
+    let bundled = url::Url::parse("http://127.0.0.1:7686/bundled/index.html?x=1#y").unwrap();
+    assert_eq!(
+        embed_page_url(&bundled).unwrap().as_str(),
+        "http://127.0.0.1:7686/bundled/app-embed.html"
+    );
+    let dev = url::Url::parse("http://localhost:1420/").unwrap();
+    assert_eq!(
+        embed_page_url(&dev).unwrap().as_str(),
+        "http://localhost:1420/app-embed.html"
+    );
+}

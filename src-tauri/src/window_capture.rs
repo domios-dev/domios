@@ -20,6 +20,16 @@ pub(crate) struct CaptureRegion {
     pub viewport_height: f64,
 }
 
+impl CaptureRegion {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn covers_viewport(&self) -> bool {
+        self.x == 0.0
+            && self.y == 0.0
+            && self.width == self.viewport_width
+            && self.height == self.viewport_height
+    }
+}
+
 fn validate_region(region: CaptureRegion) -> Result<CaptureRegion, String> {
     let values = [
         region.x,
@@ -163,7 +173,29 @@ pub(crate) async fn capture_window_region(
         viewport_height,
     })?;
     let scale = webview.window().scale_factor().unwrap_or(1.0);
-    capture_platform_region(webview, region, scale).await
+    capture_platform_region(webview, region, scale, CAPTURE_TIMEOUT).await
+}
+
+/// PNG of a whole webview, for a native app surface's stand-in image while host UI covers it.
+#[cfg(not(windows))]
+pub(crate) async fn capture_webview_viewport(
+    webview: tauri::Webview<Runtime>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let scale = webview.window().scale_factor().unwrap_or(1.0);
+    let size = webview
+        .size()
+        .map_err(|err| format!("capture_webview_viewport: size unavailable: {err}"))?
+        .to_logical::<f64>(scale);
+    let region = validate_region(CaptureRegion {
+        x: 0.0,
+        y: 0.0,
+        width: size.width,
+        height: size.height,
+        viewport_width: size.width,
+        viewport_height: size.height,
+    })?;
+    capture_platform_region(webview, region, scale, timeout).await
 }
 
 #[cfg(windows)]
@@ -171,6 +203,7 @@ async fn capture_platform_region(
     webview: tauri::Webview<Runtime>,
     region: CaptureRegion,
     scale: f64,
+    timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
@@ -280,6 +313,7 @@ async fn capture_platform_region(
     webview: tauri::Webview<Runtime>,
     region: CaptureRegion,
     _scale: f64,
+    timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
@@ -377,7 +411,7 @@ async fn capture_platform_region(
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    tokio::time::timeout(CAPTURE_TIMEOUT, rx)
+    tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview snapshot".to_string())?
         .map_err(|_| "capture_window_region: snapshot channel closed".to_string())?
@@ -388,6 +422,7 @@ async fn capture_platform_region(
     webview: tauri::Webview<Runtime>,
     region: CaptureRegion,
     scale: f64,
+    timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
@@ -436,6 +471,9 @@ async fn capture_platform_region(
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview snapshot".to_string())?
         .map_err(|_| "capture_window_region: snapshot channel closed".to_string())??;
+    if region.covers_viewport() {
+        return Ok(full_png);
+    }
 
     tokio::task::spawn_blocking(move || crop_png_region(&full_png, region, scale))
         .await
@@ -447,6 +485,7 @@ async fn capture_platform_region(
     _webview: tauri::Webview<Runtime>,
     _region: CaptureRegion,
     _scale: f64,
+    _timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     Err("capture_window_region: unsupported platform".into())
 }

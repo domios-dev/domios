@@ -1,0 +1,159 @@
+/** Viewport-relative rectangle in CSS pixels, as getBoundingClientRect reports it. */
+export interface CssRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Window-client-relative rectangle in whole device pixels, as the native webview is placed. */
+export interface PhysicalRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Edges snap independently so adjacent slots share a device-pixel boundary without gaps or overlap. */
+export function snapToDevicePixels(rect: CssRect, devicePixelRatio: number): PhysicalRect {
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const left = Math.round(rect.x * dpr);
+  const top = Math.round(rect.y * dpr);
+  const right = Math.round((rect.x + rect.width) * dpr);
+  const bottom = Math.round((rect.y + rect.height) * dpr);
+  return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+function rectsIntersect(a: CssRect, b: CssRect): boolean {
+  return (
+    Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) &&
+    Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y)
+  );
+}
+
+export function sameCssRect(a: CssRect | null, b: CssRect | null, epsilon = 0.01): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    Math.abs(a.x - b.x) < epsilon &&
+    Math.abs(a.y - b.y) < epsilon &&
+    Math.abs(a.width - b.width) < epsilon &&
+    Math.abs(a.height - b.height) < epsilon
+  );
+}
+
+/** A host layer that can sit above an app slot: an overlay (z = Infinity) or another app's chrome. */
+export interface HostLayer {
+  rect: CssRect;
+  z: number;
+  /** Owner surface key, so a slot never counts its own chrome as covering itself. */
+  ownerKey?: string;
+}
+
+export interface SurfacePresentationInput {
+  key: string;
+  slotRect: CssRect | null;
+  visible: boolean;
+  z: number;
+  layers: readonly HostLayer[];
+  /** The host draws over the whole slot on purpose (area ask, crash notice, runtime gate). */
+  hostCover: boolean;
+  /** The slot moved during an active pointer or animation interaction. */
+  moving: boolean;
+}
+
+/**
+ * live: the native webview shows at the slot. covered: a host layer overlaps the slot, so the
+ * webview hides and the host shows its last snapshot. hidden: nothing of the app is on screen.
+ */
+export type SurfacePresentation =
+  | { kind: "hidden" }
+  | { kind: "covered"; rect: CssRect; reason: "overlay" | "host" | "moving" }
+  | { kind: "live"; rect: CssRect };
+
+export function decideSurfacePresentation(input: SurfacePresentationInput): SurfacePresentation {
+  const rect = input.slotRect;
+  if (!input.visible || rect === null || rect.width < 1 || rect.height < 1) return { kind: "hidden" };
+  if (input.hostCover) return { kind: "covered", rect, reason: "host" };
+  const overlapped = input.layers.some(
+    (layer) => layer.ownerKey !== input.key && layer.z > input.z && rectsIntersect(layer.rect, rect),
+  );
+  if (overlapped) return { kind: "covered", rect, reason: "overlay" };
+  if (input.moving) return { kind: "covered", rect, reason: "moving" };
+  return { kind: "live", rect };
+}
+
+/**
+ * What the native side needs per surface: placement and visibility. Native stacking never shows,
+ * because a surface under a higher app's chrome is covered (snapshot) rather than live.
+ */
+export interface NativeSurfaceSyncEntry {
+  key: string;
+  bounds: PhysicalRect;
+  visible: boolean;
+}
+
+export function syncEntryFor(
+  key: string,
+  presentation: SurfacePresentation,
+  devicePixelRatio: number,
+  previous: NativeSurfaceSyncEntry | undefined,
+): NativeSurfaceSyncEntry {
+  if (presentation.kind === "live") {
+    return { key, bounds: snapToDevicePixels(presentation.rect, devicePixelRatio), visible: true };
+  }
+  // Hidden webviews keep their last bounds so showing them again never flashes at a stale size.
+  const bounds =
+    presentation.kind === "covered"
+      ? snapToDevicePixels(presentation.rect, devicePixelRatio)
+      : (previous?.bounds ?? { x: 0, y: 0, width: 0, height: 0 });
+  return { key, bounds, visible: false };
+}
+
+function sameEntry(a: NativeSurfaceSyncEntry, b: NativeSurfaceSyncEntry): boolean {
+  return (
+    a.visible === b.visible &&
+    a.bounds.x === b.bounds.x &&
+    a.bounds.y === b.bounds.y &&
+    a.bounds.width === b.bounds.width &&
+    a.bounds.height === b.bounds.height
+  );
+}
+
+/** Only entries whose native state changes cross the IPC boundary; one batch per frame. */
+export function changedSyncEntries(
+  previous: ReadonlyMap<string, NativeSurfaceSyncEntry>,
+  next: readonly NativeSurfaceSyncEntry[],
+): NativeSurfaceSyncEntry[] {
+  return next.filter((entry) => {
+    const prior = previous.get(entry.key);
+    return prior === undefined || !sameEntry(prior, entry);
+  });
+}
+
+/** Mounted keys absent from this frame's slots are destroyed; a remount within the frame keeps its webview. */
+export function orphanedSurfaceKeys(
+  mounted: Iterable<string>,
+  presentInFrame: ReadonlySet<string>,
+): string[] {
+  const orphaned: string[] = [];
+  for (const key of mounted) {
+    if (!presentInFrame.has(key)) orphaned.push(key);
+  }
+  return orphaned;
+}
+
+export interface LivenessInput {
+  now: number;
+  lastAliveAt: number;
+  timeoutMs: number;
+  /** Only a visible, loaded surface is expected to answer. */
+  watching: boolean;
+}
+
+export function isSurfaceUnresponsive(input: LivenessInput): boolean {
+  return input.watching && input.now - input.lastAliveAt > input.timeoutMs;
+}
+
+export function nativeSurfaceKey(appId: string, peerId: string | null): string {
+  return `${peerId ?? "self"}:${appId}`;
+}

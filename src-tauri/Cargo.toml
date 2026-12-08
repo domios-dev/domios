@@ -76,7 +76,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 cairo-rs = { version = "0.18", features = ["png"] }
+gtk = "0.18"
 webkit2gtk = "2.0"
+
+# Native per-app child webviews (Window::add_child); Windows keeps app iframes.
+[target.'cfg(not(windows))'.dependencies]
+tauri = { version = "2", features = ["unstable"] }
 
 [features]
 dev-updater-allowlocal = ["codeterm-client-shell/dev-updater-allowlocal"]

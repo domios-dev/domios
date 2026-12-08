@@ -1,0 +1,256 @@
+//! Host and child IPC for native app surfaces. Identity always comes from the calling webview's
+//! label, never from a payload.
+
+use std::sync::OnceLock;
+
+use codeterm_client_shell::app_runtime::{AppHandle, Runtime};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, EventTarget};
+
+use super::native;
+use super::registry::{validate_surface_key, PendingSync, SurfaceRegistry, SurfaceSyncEntry};
+use crate::app_surface_faults::{AppSurfaceCrashed, EVENT_APP_SURFACE_CRASHED};
+
+pub(super) const HOST_WEBVIEW_LABEL: &str = "main";
+const EVENT_HOST_TO_CHILD: &str = "app-surface://host";
+const EVENT_CHILD_TO_HOST: &str = "app-surface://child";
+
+pub(super) type CallerWebview = tauri::Webview<Runtime>;
+
+fn registry() -> &'static Mutex<SurfaceRegistry> {
+    static REGISTRY: OnceLock<Mutex<SurfaceRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(Mutex::default)
+}
+
+fn pending() -> &'static Mutex<PendingSync> {
+    static PENDING: OnceLock<Mutex<PendingSync>> = OnceLock::new();
+    PENDING.get_or_init(Mutex::default)
+}
+
+/// Placement, relay and lifecycle commands belong to the host page; a child page may only speak
+/// for itself through `app_surface_child_event`.
+fn require_host(caller: &CallerWebview) -> Result<(), String> {
+    if caller.label() == HOST_WEBVIEW_LABEL {
+        Ok(())
+    } else {
+        Err("app surface: only the host page may manage app surfaces".into())
+    }
+}
+
+fn surface_label(key: &str) -> Result<String, String> {
+    registry()
+        .lock()
+        .get(key)
+        .map(|record| record.label.clone())
+        .ok_or_else(|| "app surface: unknown surface".to_string())
+}
+
+/// The view turns this into "stopped · Reload", the same event the Windows backend raises.
+pub(super) fn emit_stopped(app: &AppHandle, app_id: &str) {
+    let payload = AppSurfaceCrashed {
+        app_ids: vec![app_id.to_owned()],
+        origins: Vec::new(),
+    };
+    if let Err(error) = app.emit_to(
+        EventTarget::webview(HOST_WEBVIEW_LABEL),
+        EVENT_APP_SURFACE_CRASHED,
+        payload,
+    ) {
+        log::warn!("[app-surfaces] stopped event for '{app_id}' not delivered: {error}");
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MountRequest {
+    key: String,
+    app_id: String,
+    background_color: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn app_surface_mount(
+    app: AppHandle,
+    webview: CallerWebview,
+    request: MountRequest,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    let MountRequest {
+        key,
+        app_id,
+        background_color,
+    } = request;
+    validate_surface_key(&key)?;
+    if !crate::app_windows::is_valid_app_id(&app_id) {
+        return Err("app surface: invalid app id".into());
+    }
+    // Remounts of a live surface (dock moves, React remounts) keep its webview and page state.
+    let reserved = registry().lock().reserve(&key, &app_id);
+    let Some(record) = reserved else {
+        return Ok(());
+    };
+    let created = native::create(&app, &webview, &record, background_color.as_deref()).await;
+    let (still_wanted, surfaces) = {
+        let registry = registry().lock();
+        let still_wanted = registry
+            .get(&key)
+            .is_some_and(|current| current.label == record.label);
+        (still_wanted, registry.surface_count())
+    };
+    match created {
+        Ok(()) if still_wanted => {
+            log::debug!(
+                "[app-surfaces] created {} for {key}; {surfaces} surfaces",
+                record.label
+            );
+            Ok(())
+        }
+        // Unmounted while it was being created.
+        Ok(()) => native::close(&app, &record.label),
+        Err(error) => {
+            if still_wanted {
+                registry().lock().remove(&key);
+            }
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn app_surface_unmount(
+    app: AppHandle,
+    webview: CallerWebview,
+    key: String,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    let (record, surfaces) = {
+        let mut registry = registry().lock();
+        let Some(record) = registry.remove(&key) else {
+            return Ok(());
+        };
+        (record, registry.surface_count())
+    };
+    pending().lock().forget(&key);
+    log::debug!(
+        "[app-surfaces] closing {} for {key}; {surfaces} surfaces",
+        record.label
+    );
+    native::close(&app, &record.label)
+}
+
+#[tauri::command]
+pub(crate) async fn app_surface_sync(
+    app: AppHandle,
+    webview: CallerWebview,
+    entries: Vec<SurfaceSyncEntry>,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    if !pending().lock().merge(entries) {
+        return Ok(());
+    }
+    let main_thread_app = app.clone();
+    app.run_on_main_thread(move || apply_pending(&main_thread_app))
+        .map_err(|error| format!("app surface: placement not scheduled: {error}"))
+}
+
+/// Main thread: one pass applies the newest placement of every surface that changed.
+fn apply_pending(app: &AppHandle) {
+    let entries = pending().lock().take();
+    let placements: Vec<(String, SurfaceSyncEntry)> = {
+        let registry = registry().lock();
+        entries
+            .into_iter()
+            .filter_map(|entry| {
+                registry
+                    .get(&entry.key)
+                    .map(|record| (record.label.clone(), entry))
+            })
+            .collect()
+    };
+    native::apply(app, &placements);
+}
+
+#[tauri::command]
+pub(crate) async fn app_surface_post(
+    app: AppHandle,
+    webview: CallerWebview,
+    key: String,
+    message: serde_json::Value,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    let label = surface_label(&key)?;
+    app.emit_to(EventTarget::webview(label), EVENT_HOST_TO_CHILD, message)
+        .map_err(|error| format!("app surface: post failed: {error}"))
+}
+
+#[derive(Clone, Serialize)]
+struct ChildEnvelope {
+    key: String,
+    message: serde_json::Value,
+}
+
+/// The sender is the calling webview itself; the payload cannot claim another surface. The host
+/// page validates every message field.
+#[tauri::command]
+pub(crate) async fn app_surface_child_event(
+    app: AppHandle,
+    webview: CallerWebview,
+    message: serde_json::Value,
+) -> Result<(), String> {
+    let key = registry()
+        .lock()
+        .by_label(webview.label())
+        .map(|record| record.key.clone())
+        .ok_or_else(|| "app surface: caller is not an app surface".to_string())?;
+    if message.get("kind").and_then(serde_json::Value::as_str) == Some("release-focus") {
+        native::focus(&app, HOST_WEBVIEW_LABEL)?;
+    }
+    app.emit_to(
+        EventTarget::webview(HOST_WEBVIEW_LABEL),
+        EVENT_CHILD_TO_HOST,
+        ChildEnvelope { key, message },
+    )
+    .map_err(|error| format!("app surface: relay failed: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn app_surface_focus(
+    app: AppHandle,
+    webview: CallerWebview,
+    key: String,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    let label = surface_label(&key)?;
+    native::focus(&app, &label)
+}
+
+/// A hung child, or one whose page came back after its content process died.
+#[tauri::command]
+pub(crate) async fn app_surface_report_stopped(
+    app: AppHandle,
+    webview: CallerWebview,
+    key: String,
+) -> Result<(), String> {
+    require_host(&webview)?;
+    let app_id = registry()
+        .lock()
+        .get(&key)
+        .map(|record| record.app_id.clone())
+        .ok_or_else(|| "app surface: unknown surface".to_string())?;
+    emit_stopped(&app, &app_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn app_surface_snapshot(
+    app: AppHandle,
+    webview: CallerWebview,
+    key: String,
+) -> Result<tauri::ipc::Response, String> {
+    require_host(&webview)?;
+    let label = surface_label(&key)?;
+    native::snapshot(&app, &label)
+        .await
+        .map(tauri::ipc::Response::new)
+}

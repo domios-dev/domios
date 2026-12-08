@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { resolveAppSurfaceBackend } from "../appSurfaceHost";
+import {
+  changedSyncEntries,
+  decideSurfacePresentation,
+  isSurfaceUnresponsive,
+  orphanedSurfaceKeys,
+  snapToDevicePixels,
+  syncEntryFor,
+  type HostLayer,
+  type NativeSurfaceSyncEntry,
+  type SurfacePresentationInput,
+} from "./nativeSurfaceModel";
+
+const slot = { x: 100, y: 50, width: 400, height: 300 };
+
+function input(overrides: Partial<SurfacePresentationInput> = {}): SurfacePresentationInput {
+  return {
+    key: "self:app-a",
+    slotRect: slot,
+    visible: true,
+    z: 26,
+    layers: [],
+    hostCover: false,
+    moving: false,
+    ...overrides,
+  };
+}
+
+describe("resolveAppSurfaceBackend", () => {
+  const base = { nativeChildWebviews: true, mode: "docked" as const, isSurfaceApp: false, embedded: false };
+
+  it("chooses the native webview only from the platform capability", () => {
+    expect(resolveAppSurfaceBackend(base)).toBe("native-webview");
+    expect(resolveAppSurfaceBackend({ ...base, nativeChildWebviews: false })).toBe("iframe");
+    expect(resolveAppSurfaceBackend({ ...base, nativeChildWebviews: null })).toBe("pending");
+  });
+
+  it("keeps detached windows, surface apps and the embedded child page on the iframe backend", () => {
+    expect(resolveAppSurfaceBackend({ ...base, mode: "detached" })).toBe("iframe");
+    expect(resolveAppSurfaceBackend({ ...base, isSurfaceApp: true })).toBe("iframe");
+    expect(resolveAppSurfaceBackend({ ...base, embedded: true })).toBe("iframe");
+  });
+
+  it("covers full, docked and floating modes", () => {
+    for (const mode of ["full", "docked", "floating"] as const) {
+      expect(resolveAppSurfaceBackend({ ...base, mode })).toBe("native-webview");
+    }
+  });
+});
+
+describe("snapToDevicePixels", () => {
+  it("rounds edges, so neighbouring slots share one device-pixel boundary", () => {
+    const left = snapToDevicePixels({ x: 0.3, y: 0, width: 100.4, height: 10 }, 1.5);
+    const right = snapToDevicePixels({ x: 100.7, y: 0, width: 50, height: 10 }, 1.5);
+    expect(left.x + left.width).toBe(right.x);
+    expect(left).toEqual({ x: 0, y: 0, width: 151, height: 15 });
+  });
+
+  it("falls back to 1x for an invalid ratio and never reports negative sizes", () => {
+    expect(snapToDevicePixels({ x: 1.4, y: 2.6, width: -5, height: 3 }, Number.NaN)).toEqual({
+      x: 1,
+      y: 3,
+      width: 0,
+      height: 3,
+    });
+  });
+});
+
+describe("decideSurfacePresentation", () => {
+  it("shows a visible, unobstructed slot live", () => {
+    expect(decideSurfacePresentation(input())).toEqual({ kind: "live", rect: slot });
+  });
+
+  it("hides when the slot is invisible, unlaid-out or empty", () => {
+    expect(decideSurfacePresentation(input({ visible: false })).kind).toBe("hidden");
+    expect(decideSurfacePresentation(input({ slotRect: null })).kind).toBe("hidden");
+    expect(decideSurfacePresentation(input({ slotRect: { ...slot, width: 0 } })).kind).toBe("hidden");
+  });
+
+  it("covers the slot while a higher host layer intersects it", () => {
+    const menu: HostLayer = { rect: { x: 450, y: 60, width: 200, height: 120 }, z: Infinity };
+    expect(decideSurfacePresentation(input({ layers: [menu] }))).toEqual({
+      kind: "covered",
+      rect: slot,
+      reason: "overlay",
+    });
+  });
+
+  it("ignores layers that only touch the edge, sit below, or are its own chrome", () => {
+    const touching: HostLayer = { rect: { x: 500, y: 50, width: 50, height: 50 }, z: Infinity };
+    const below: HostLayer = { rect: slot, z: 10 };
+    const own: HostLayer = { rect: slot, z: 99, ownerKey: "self:app-a" };
+    expect(decideSurfacePresentation(input({ layers: [touching, below, own] })).kind).toBe("live");
+  });
+
+  it("covers a docked app under a floating app's chrome", () => {
+    const floatingChrome: HostLayer = { rect: { x: 300, y: 200, width: 300, height: 200 }, z: 45, ownerKey: "self:app-b" };
+    expect(decideSurfacePresentation(input({ layers: [floatingChrome] })).kind).toBe("covered");
+    expect(decideSurfacePresentation(input({ z: 45, key: "self:app-b", layers: [floatingChrome] })).kind).toBe("live");
+  });
+
+  it("covers for host-drawn content and while moving, hidden still wins", () => {
+    expect(decideSurfacePresentation(input({ hostCover: true }))).toMatchObject({ kind: "covered", reason: "host" });
+    expect(decideSurfacePresentation(input({ moving: true }))).toMatchObject({ kind: "covered", reason: "moving" });
+    expect(decideSurfacePresentation(input({ moving: true, visible: false })).kind).toBe("hidden");
+  });
+});
+
+describe("sync entries", () => {
+  it("keeps the previous bounds for a hidden surface and snaps live bounds", () => {
+    const live = syncEntryFor("k", { kind: "live", rect: slot }, 2, undefined);
+    expect(live).toEqual({ key: "k", bounds: { x: 200, y: 100, width: 800, height: 600 }, visible: true });
+    const hidden = syncEntryFor("k", { kind: "hidden" }, 2, live);
+    expect(hidden).toEqual({ ...live, visible: false });
+    const covered = syncEntryFor("k", { kind: "covered", rect: { ...slot, x: 110 }, reason: "overlay" }, 2, live);
+    expect(covered).toEqual({ key: "k", bounds: { x: 220, y: 100, width: 800, height: 600 }, visible: false });
+  });
+
+  it("sends only entries whose native state changed", () => {
+    const a: NativeSurfaceSyncEntry = { key: "a", bounds: { x: 0, y: 0, width: 10, height: 10 }, visible: true };
+    const b: NativeSurfaceSyncEntry = { ...a, key: "b" };
+    const previous = new Map([
+      ["a", a],
+      ["b", b],
+    ]);
+    const moved = { ...b, bounds: { ...b.bounds, x: 1 } };
+    const c = { ...a, key: "c" };
+    expect(changedSyncEntries(previous, [a, moved, c]).map((entry) => entry.key)).toEqual(["b", "c"]);
+  });
+
+  it("orphans only keys that no slot claimed in the frame, so remounts keep their webview", () => {
+    expect(orphanedSurfaceKeys(["a", "b", "c"], new Set(["a", "c"]))).toEqual(["b"]);
+  });
+});
+
+describe("isSurfaceUnresponsive", () => {
+  it("flags a watched surface silent past the timeout only", () => {
+    expect(isSurfaceUnresponsive({ now: 10_001, lastAliveAt: 0, timeoutMs: 10_000, watching: true })).toBe(true);
+    expect(isSurfaceUnresponsive({ now: 10_000, lastAliveAt: 0, timeoutMs: 10_000, watching: true })).toBe(false);
+    expect(isSurfaceUnresponsive({ now: 99_999, lastAliveAt: 0, timeoutMs: 10_000, watching: false })).toBe(false);
+  });
+});

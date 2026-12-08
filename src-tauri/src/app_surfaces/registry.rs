@@ -1,0 +1,162 @@
+//! Platform-free bookkeeping for native app surfaces: which webview label serves which surface
+//! key, and the latest placement per surface waiting for the next main-thread pass.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+use super::SURFACE_LABEL_PREFIX;
+
+const EMBED_PAGE: &str = "app-embed.html";
+const MAX_KEY_LEN: usize = 300;
+/// Larger than any real display, small enough that physical math never overflows.
+const MAX_SURFACE_SIDE: f64 = 32_768.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SurfaceRecord {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) app_id: String,
+}
+
+/// Surfaces by host key. Every mount gets a fresh label, so a recreated webview never shares a
+/// label with one that is still closing.
+#[derive(Debug, Default)]
+pub(crate) struct SurfaceRegistry {
+    by_key: HashMap<String, SurfaceRecord>,
+    next_id: u64,
+}
+
+impl SurfaceRegistry {
+    /// Reserves a label for `key`; None when the key already has a webview.
+    pub(crate) fn reserve(&mut self, key: &str, app_id: &str) -> Option<SurfaceRecord> {
+        if self.by_key.contains_key(key) {
+            return None;
+        }
+        self.next_id += 1;
+        let record = SurfaceRecord {
+            key: key.to_owned(),
+            label: format!("{SURFACE_LABEL_PREFIX}{}", self.next_id),
+            app_id: app_id.to_owned(),
+        };
+        self.by_key.insert(key.to_owned(), record.clone());
+        Some(record)
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<&SurfaceRecord> {
+        self.by_key.get(key)
+    }
+
+    pub(crate) fn by_label(&self, label: &str) -> Option<&SurfaceRecord> {
+        self.by_key.values().find(|record| record.label == label)
+    }
+
+    pub(crate) fn remove(&mut self, key: &str) -> Option<SurfaceRecord> {
+        self.by_key.remove(key)
+    }
+
+    pub(crate) fn surface_count(&self) -> usize {
+        self.by_key.len()
+    }
+}
+
+pub(crate) fn validate_surface_key(key: &str) -> Result<(), String> {
+    if key.is_empty() || key.len() > MAX_KEY_LEN || key.chars().any(char::is_control) {
+        return Err("app surface: invalid surface key".into());
+    }
+    Ok(())
+}
+
+/// Slot rectangle in physical pixels of the host webview, as the host page measured it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct SurfaceBounds {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PhysicalPlacement {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl SurfaceBounds {
+    /// None for non-finite or empty input; a hidden surface keeps its previous placement.
+    pub(crate) fn to_physical(self) -> Option<PhysicalPlacement> {
+        let values = [self.x, self.y, self.width, self.height];
+        if values.iter().any(|value| !value.is_finite()) || self.width < 1.0 || self.height < 1.0 {
+            return None;
+        }
+        let clamp_side = |value: f64| value.round().min(MAX_SURFACE_SIDE) as u32;
+        let clamp_origin =
+            |value: f64| value.round().clamp(-MAX_SURFACE_SIDE, MAX_SURFACE_SIDE) as i32;
+        Some(PhysicalPlacement {
+            x: clamp_origin(self.x),
+            y: clamp_origin(self.y),
+            width: clamp_side(self.width),
+            height: clamp_side(self.height),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct SurfaceSyncEntry {
+    pub(crate) key: String,
+    pub(crate) bounds: SurfaceBounds,
+    pub(crate) visible: bool,
+}
+
+/// Placements waiting for the main thread. A busy main thread applies only the newest placement
+/// per surface: one native move per surface per pass, however many host frames queued up.
+#[derive(Debug, Default)]
+pub(crate) struct PendingSync {
+    entries: Vec<SurfaceSyncEntry>,
+    scheduled: bool,
+}
+
+impl PendingSync {
+    /// True when the caller must schedule a main-thread pass.
+    pub(crate) fn merge(&mut self, incoming: Vec<SurfaceSyncEntry>) -> bool {
+        for entry in incoming {
+            match self
+                .entries
+                .iter_mut()
+                .find(|pending| pending.key == entry.key)
+            {
+                Some(pending) => *pending = entry,
+                None => self.entries.push(entry),
+            }
+        }
+        if self.scheduled || self.entries.is_empty() {
+            return false;
+        }
+        self.scheduled = true;
+        true
+    }
+
+    pub(crate) fn take(&mut self) -> Vec<SurfaceSyncEntry> {
+        self.scheduled = false;
+        std::mem::take(&mut self.entries)
+    }
+
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.entries.retain(|entry| entry.key != key);
+    }
+}
+
+/// The embed page next to the host page: same origin, same bundle directory.
+pub(crate) fn embed_page_url(host_page: &url::Url) -> Result<url::Url, String> {
+    let mut url = host_page
+        .join(EMBED_PAGE)
+        .map_err(|error| format!("app surface: embed page URL: {error}"))?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
+#[cfg(test)]
+mod tests;

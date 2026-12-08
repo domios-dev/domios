@@ -3,6 +3,15 @@ identifier = "allow-native-shell"
 description = "Allows the registered native shell commands in the main window."
 commands.allow = [
   "frontend_view_root_ready",
+  "app_surface_capabilities",
+  "app_surface_mount",
+  "app_surface_unmount",
+  "app_surface_sync",
+  "app_surface_post",
+  "app_surface_child_event",
+  "app_surface_focus",
+  "app_surface_report_stopped",
+  "app_surface_snapshot",
   "native_terminal_output_flow",
   "open_workspace_app_window",
   "focus_workspace_app_window",

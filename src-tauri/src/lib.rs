@@ -1,4 +1,5 @@
 mod app_surface_faults;
+mod app_surfaces;
 mod app_windows;
 mod command_registration;
 mod host_ports;
