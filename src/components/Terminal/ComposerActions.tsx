@@ -113,7 +113,7 @@ export function ComposerActions({
       <div className={expanded ? "ct-expanded-composer__actions relative flex w-full" : "relative flex w-full"}>
         <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
           toolbar={compact ? <div className="ct-composer-toolbar__end">
-            {onStop && <ComposerStopButton onStop={onStop} queued={queued} />}
+            {onStop && !hasText && <ComposerStopButton onStop={onStop} queued={queued} />}
             {!hideActionButton && <Button variant="icon" size="compact" aria-label="Send" disabled={sendDisabled || Boolean(sendUnavailableReason)}
               onClick={onSend}><SendIcon size={16} /></Button>}
           </div> : <>
@@ -143,7 +143,8 @@ export function ComposerActions({
                   onSchedule={onSchedule}
                 />
               )}
-              {onStop && <ComposerStopButton onStop={onStop} queued={queued} />}
+              {/* A typed message takes Stop's place: Send is the one action that fits; Esc still stops. */}
+              {onStop && !hasText && <ComposerStopButton onStop={onStop} queued={queued} />}
             </div>
           </>}>
           {children}
