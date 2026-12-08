@@ -161,12 +161,14 @@ async fn serve_bridge_asset(
 fn refuse_foreign_app(
     state: &AppServerState,
     method: &Method,
+    uri: &Uri,
     headers: &HeaderMap,
     app_id: &str,
 ) -> Option<Response> {
     sites::refuse_foreign_site(
         &state.gate,
         method,
+        uri,
         headers,
         &origin::SiteKey::App(app_id.to_string()),
     )
@@ -180,7 +182,7 @@ async fn serve_entry(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Some(refused) = refuse_foreign_app(&state, &method, &headers, &app_id) {
+    if let Some(refused) = refuse_foreign_app(&state, &method, &uri, &headers, &app_id) {
         return refused;
     }
     let Some(target) = (state.lookup)(&app_id) else {
@@ -217,7 +219,7 @@ async fn serve_asset(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Some(refused) = refuse_foreign_app(&state, &method, &headers, &app_id) {
+    if let Some(refused) = refuse_foreign_app(&state, &method, &uri, &headers, &app_id) {
         return refused;
     }
     let Some(target) = (state.lookup)(&app_id) else {

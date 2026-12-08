@@ -37,7 +37,8 @@ impl WorkspaceAppsRegistry {
 
     /// The webview-only URL of an app instance (its own browser site); see `origin::frame_url`.
     pub(in super::super) fn app_frame_url(&self, app_id: &str, serve_url: &str) -> String {
-        origin::frame_url(self.sites.strategy(), app_id, serve_url)
+        let site_port = self.sites.site_port(&SiteKey::App(app_id.to_string()));
+        origin::frame_url(self.sites.strategy(), app_id, serve_url, site_port)
     }
 
     pub(super) fn restore_serve_url(

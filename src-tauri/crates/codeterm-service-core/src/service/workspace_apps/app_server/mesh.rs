@@ -201,7 +201,7 @@ async fn serve_mesh_content(
         peer: peer_id.clone(),
         app: app_id.clone(),
     };
-    if let Some(refused) = refuse_foreign_site(&state.gate, &method, &headers, &site) {
+    if let Some(refused) = refuse_foreign_site(&state.gate, &method, &uri, &headers, &site) {
         return refused;
     }
     let Some(upstream_method) = map_proxy_method(&method) else {

@@ -133,13 +133,26 @@ pub fn app_base_url(serve_url: &str, app_id: &str) -> Option<String> {
 /// curl): it names a loopback IP the OS resolver always resolves. `frame_url` is for the webview
 /// only: on the shared listener it names the app's own `*.localhost` site, which only the
 /// browser engine resolves. Dedicated sites are already their own IP origin, so both coincide.
-pub fn frame_url(strategy: AppSiteStrategy, app_id: &str, serve_url: &str) -> String {
+pub fn frame_url(
+    strategy: AppSiteStrategy,
+    app_id: &str,
+    serve_url: &str,
+    site_port: Option<u16>,
+) -> String {
     if strategy != AppSiteStrategy::LocalhostSubdomain {
         return serve_url.to_string();
     }
     let Ok(mut parsed) = url::Url::parse(serve_url) else {
         return serve_url.to_string();
     };
+    // Only the app tree Domios serves moves; an external `url` app keeps its own server's URL.
+    let served_here = site_port.is_some()
+        && parsed.port() == site_port
+        && parsed.host_str().is_some_and(is_loopback_literal)
+        && app_base_url(serve_url, app_id).is_some();
+    if !served_here {
+        return serve_url.to_string();
+    }
     let host = localhost_site_host(&SiteKey::App(app_id.to_string()));
     match parsed.set_host(Some(&host)) {
         Ok(()) => parsed.to_string(),
@@ -162,11 +175,32 @@ pub enum ListenerBinding {
     Dedicated { key: SiteKey, host: String },
 }
 
-/// Request admission for one listener. A request is served only on its own site's Host. On the
-/// shared listener a bare loopback literal is also accepted from non-browser clients (local
-/// tooling), whose resolver may not resolve `*.localhost`; dedicated sites are already addressed by IP.
-/// Remote (Mesh) apps get no tooling address: their proxy signs as the Owner and exists only for
-/// frames. Host routing separates browser sites; it is not authentication against local processes.
+/// Who sent a request, judged from its Fetch Metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestKind {
+    /// Local tooling (curl, Node fetch, app CLIs, agents): no `Sec-Fetch-Site`, no `Origin`.
+    Tooling,
+    /// A browser loading a page or frame (a GET/HEAD navigation).
+    BrowserPage,
+    /// Any other browser request (a subresource, a fetch, a write).
+    BrowserResource,
+}
+
+/// The gate's decision for one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Admit,
+    /// A browser page asked for on another host of this listener: load it on its own site
+    /// (this origin) instead, so every app document lives on its own site.
+    Redirect(String),
+    Misdirected,
+}
+
+/// Request admission for one listener. An app's documents load only on its own site's Host, so
+/// apps never share an origin. On the shared listener a loopback literal also serves local tooling
+/// (whose resolver may not resolve `*.localhost`) and cross-origin browser reads, and a page
+/// opened there is redirected to its own site. Host routing separates browser sites; it is not
+/// authentication against local processes, which are trusted.
 #[derive(Clone, Debug)]
 pub struct SiteGate {
     pub binding: ListenerBinding,
@@ -174,46 +208,62 @@ pub struct SiteGate {
 }
 
 impl SiteGate {
-    pub fn admits(&self, authority: Option<&str>, key: &SiteKey, from_browser: bool) -> bool {
+    pub fn admission(
+        &self,
+        authority: Option<&str>,
+        key: &SiteKey,
+        kind: RequestKind,
+    ) -> Admission {
         let Some(host) = self.request_host(authority) else {
-            return false;
+            return Admission::Misdirected;
         };
-        if matches!(key, SiteKey::App(_)) && self.admits_tooling(&host, from_browser) {
-            return true;
-        }
-        match &self.binding {
+        let own_site = match &self.binding {
             ListenerBinding::Shared => host == localhost_site_host(key),
             ListenerBinding::Dedicated {
                 key: own,
                 host: own_host,
             } => own == key && &host == own_host,
+        };
+        if own_site {
+            return Admission::Admit;
+        }
+        let shared = self.binding == ListenerBinding::Shared;
+        let loopback = shared && is_loopback_literal(&host);
+        match kind {
+            // A read from another origin: the same-origin policy keeps the response from the page.
+            RequestKind::Tooling | RequestKind::BrowserResource if loopback => Admission::Admit,
+            RequestKind::BrowserPage if loopback || (shared && is_site_host(&host)) => {
+                Admission::Redirect(format!("http://{}:{}", localhost_site_host(key), self.port))
+            }
+            _ => Admission::Misdirected,
         }
     }
 
-    /// Shared assets (the bridge script) are served on any site of this listener.
-    pub fn admits_any_site(&self, authority: Option<&str>, from_browser: bool) -> bool {
+    #[cfg(test)]
+    pub fn admits(&self, authority: Option<&str>, key: &SiteKey, kind: RequestKind) -> bool {
+        self.admission(authority, key, kind) == Admission::Admit
+    }
+
+    /// Shared assets (the bridge script) are served on every host of this listener.
+    pub fn admits_any_site(&self, authority: Option<&str>) -> bool {
         let Some(host) = self.request_host(authority) else {
             return false;
         };
-        if self.admits_tooling(&host, from_browser) {
-            return true;
-        }
         match &self.binding {
-            ListenerBinding::Shared => host
-                .strip_suffix(LOCALHOST_SUFFIX)
-                .is_some_and(is_dns_label),
+            ListenerBinding::Shared => is_loopback_literal(&host) || is_site_host(&host),
             ListenerBinding::Dedicated { host: own_host, .. } => &host == own_host,
         }
-    }
-
-    fn admits_tooling(&self, host: &str, from_browser: bool) -> bool {
-        self.binding == ListenerBinding::Shared && !from_browser && is_loopback_literal(host)
     }
 
     fn request_host(&self, authority: Option<&str>) -> Option<String> {
         let (host, port) = split_authority(authority?)?;
         (port == self.port).then(|| host.to_ascii_lowercase())
     }
+}
+
+fn is_site_host(host: &str) -> bool {
+    host.strip_suffix(LOCALHOST_SUFFIX)
+        .is_some_and(is_dns_label)
 }
 
 fn is_loopback_literal(host: &str) -> bool {

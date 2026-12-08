@@ -791,7 +791,7 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
         assert_eq!(mesh_origin, format!("http://{host}:{mesh_port}"));
     }
     // The OS resolver may not resolve `*.localhost`, so connect by IP and name the site in Host.
-    // A remote app has no tooling address: only its own site's Host reaches the Mesh proxy.
+    // Local tooling (an agent's curl) reaches a remote app through the loopback IP as well.
     let site_host = mesh_origin.trim_start_matches("http://").to_string();
     let origin = format!("http://127.0.0.1:{mesh_port}");
     if cfg!(windows) {
@@ -802,11 +802,7 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
             .send()
             .await
             .unwrap();
-        assert_eq!(
-            tooling.status(),
-            421,
-            "no tooling bypass for the Owner-signed proxy"
-        );
+        assert_eq!(tooling.status(), 200, "local tooling reaches remote apps");
     } else {
         assert_eq!(
             mesh_origin, origin,

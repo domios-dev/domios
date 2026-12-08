@@ -113,49 +113,76 @@ fn stable_port_follows_the_instance_api_port() {
 
 #[test]
 fn shared_gate_serves_a_site_only_on_its_own_host() {
+    use RequestKind::{BrowserPage, BrowserResource, Tooling};
     let gate = shared(4100);
     let a = app("app_0000000a");
-    assert!(gate.admits(Some("app-0000000a.localhost:4100"), &a, true));
-    assert!(gate.admits(Some("APP-A.localhost:4100"), &a, true));
-    assert!(
-        !gate.admits(Some("app-0000000b.localhost:4100"), &a, true),
-        "another app's site"
+    let own_site = Admission::Redirect("http://app-0000000a.localhost:4100".into());
+    for kind in [Tooling, BrowserPage, BrowserResource] {
+        assert!(gate.admits(Some("app-0000000a.localhost:4100"), &a, kind));
+        assert!(gate.admits(Some("APP-0000000A.localhost:4100"), &a, kind));
+        assert!(!gate.admits(Some("app-0000000a.localhost:4101"), &a, kind));
+        assert!(!gate.admits(Some("app-0000000a.localhost"), &a, kind));
+        assert!(!gate.admits(None, &a, kind));
+    }
+    // Another app's site never serves A's content to a browser (it would share B's origin); a
+    // page asked for there is sent to A's own site.
+    let on_b = Some("app-0000000b.localhost:4100");
+    assert_eq!(
+        gate.admission(on_b, &a, BrowserResource),
+        Admission::Misdirected
     );
-    assert!(
-        !gate.admits(Some("rebound.example:4100"), &a, true),
-        "DNS rebinding"
-    );
-    assert!(!gate.admits(Some("app-0000000a.localhost:4101"), &a, true));
-    assert!(!gate.admits(Some("app-0000000a.localhost"), &a, true));
-    assert!(!gate.admits(None, &a, false));
+    assert_eq!(gate.admission(on_b, &a, BrowserPage), own_site);
+    for kind in [Tooling, BrowserPage, BrowserResource] {
+        assert_eq!(
+            gate.admission(Some("rebound.example:4100"), &a, kind),
+            Admission::Misdirected,
+            "DNS rebinding"
+        );
+    }
 
     let remote = mesh("peer", "app_r");
     let remote_host = format!("{}:4100", localhost_site_host(&remote));
-    assert!(gate.admits(Some(&remote_host), &remote, true));
-    assert!(!gate.admits(Some(&remote_host), &mesh("peer", "other"), true));
-    assert!(!gate.admits(Some("app-0000000a.localhost:4100"), &remote, true));
+    assert!(gate.admits(Some(&remote_host), &remote, BrowserResource));
+    assert!(!gate.admits(Some(&remote_host), &mesh("peer", "other"), BrowserResource));
+    assert!(!gate.admits(
+        Some("app-0000000a.localhost:4100"),
+        &remote,
+        BrowserResource
+    ));
 }
 
 #[test]
-fn loopback_literals_are_for_local_tooling_never_for_browser_documents() {
+fn loopback_literals_serve_tooling_and_reads_and_send_pages_to_their_own_site() {
+    use RequestKind::{BrowserPage, BrowserResource, Tooling};
     let gate = shared(4100);
     let a = app("app_0000000a");
+    let remote = mesh("peer", "app_r");
     for literal in ["127.0.0.1:4100", "[::1]:4100", "localhost:4100"] {
-        assert!(gate.admits(Some(literal), &a, false), "{literal}");
-        assert!(
-            !gate.admits(Some(literal), &a, true),
-            "{literal} from a browser"
-        );
-        assert!(gate.admits_any_site(Some(literal), false));
-        assert!(!gate.admits_any_site(Some(literal), true));
+        for key in [&a, &remote] {
+            assert!(
+                gate.admits(Some(literal), key, Tooling),
+                "{literal} tooling"
+            );
+            assert!(
+                gate.admits(Some(literal), key, BrowserResource),
+                "{literal} read"
+            );
+            assert_eq!(
+                gate.admission(Some(literal), key, BrowserPage),
+                Admission::Redirect(format!("http://{}:4100", localhost_site_host(key))),
+                "{literal} page"
+            );
+        }
+        assert!(gate.admits_any_site(Some(literal)));
     }
-    assert!(gate.admits_any_site(Some("app-0000000a.localhost:4100"), true));
-    assert!(gate.admits_any_site(Some("mesh-0123abcd.localhost:4100"), true));
-    assert!(!gate.admits_any_site(Some("evil.example:4100"), true));
+    assert!(gate.admits_any_site(Some("app-0000000a.localhost:4100")));
+    assert!(gate.admits_any_site(Some("mesh-0123abcd.localhost:4100")));
+    assert!(!gate.admits_any_site(Some("evil.example:4100")));
 }
 
 #[test]
 fn dedicated_gate_serves_only_its_own_site_on_its_own_address() {
+    use RequestKind::{BrowserPage, BrowserResource, Tooling};
     let gate = SiteGate {
         binding: ListenerBinding::Dedicated {
             key: app("app_0000000a"),
@@ -163,11 +190,16 @@ fn dedicated_gate_serves_only_its_own_site_on_its_own_address() {
         },
         port: 9,
     };
-    assert!(gate.admits(Some("127.0.4.2:9"), &app("app_0000000a"), true));
-    assert!(!gate.admits(Some("127.0.4.2:9"), &app("app_0000000b"), true));
-    assert!(!gate.admits(Some("127.0.4.3:9"), &app("app_0000000a"), true));
-    assert!(gate.admits_any_site(Some("127.0.4.2:9"), true));
-    assert!(!gate.admits_any_site(Some("app-0000000a.localhost:9"), true));
+    for kind in [Tooling, BrowserPage, BrowserResource] {
+        assert!(gate.admits(Some("127.0.4.2:9"), &app("app_0000000a"), kind));
+        assert_eq!(
+            gate.admission(Some("127.0.4.2:9"), &app("app_0000000b"), kind),
+            Admission::Misdirected
+        );
+        assert!(!gate.admits(Some("127.0.4.3:9"), &app("app_0000000a"), kind));
+    }
+    assert!(gate.admits_any_site(Some("127.0.4.2:9")));
+    assert!(!gate.admits_any_site(Some("app-0000000a.localhost:9")));
 
     let mac = SiteGate {
         binding: ListenerBinding::Dedicated {
@@ -176,8 +208,8 @@ fn dedicated_gate_serves_only_its_own_site_on_its_own_address() {
         },
         port: 9,
     };
-    assert!(mac.admits(Some("127.0.0.1:9"), &app("app_0000000a"), true));
-    assert!(!mac.admits(Some("127.0.0.1:9"), &app("app_0000000b"), true));
+    assert!(mac.admits(Some("127.0.0.1:9"), &app("app_0000000a"), BrowserPage));
+    assert!(!mac.admits(Some("127.0.0.1:9"), &app("app_0000000b"), Tooling));
 }
 
 #[test]
@@ -192,8 +224,9 @@ fn tooling_serve_url_and_its_browser_frame_url() {
         app_serve_url(&tooling, "app_0000000a", ""),
         "http://127.0.0.1:4100/apps/app_0000000a/"
     );
+    let windows = AppSiteStrategy::LocalhostSubdomain;
     assert_eq!(
-        frame_url(AppSiteStrategy::LocalhostSubdomain, "app_0000000a", &serve),
+        frame_url(windows, "app_0000000a", &serve, Some(4100)),
         "http://app-0000000a.localhost:4100/apps/app_0000000a/index.html?x=1"
     );
     for strategy in [
@@ -202,21 +235,25 @@ fn tooling_serve_url_and_its_browser_frame_url() {
     ] {
         let own = "http://127.0.4.2:4100/apps/app_0000000a/";
         assert_eq!(
-            frame_url(strategy, "app_0000000a", own),
+            frame_url(strategy, "app_0000000a", own, Some(4100)),
             own,
             "already its own origin"
         );
     }
-    for unusable in ["", "not a url"] {
+    // An external `url` app is framed at its own server, never moved onto an app site.
+    for external in [
+        "http://127.0.0.1:5173/",
+        "http://localhost:3000/dashboard",
+        "http://127.0.0.1:5173/apps/app_0000000a/",
+        "",
+        "not a url",
+    ] {
         assert_eq!(
-            frame_url(
-                AppSiteStrategy::LocalhostSubdomain,
-                "app_0000000a",
-                unusable
-            ),
-            unusable
+            frame_url(windows, "app_0000000a", external, Some(4100)),
+            external
         );
     }
+    assert_eq!(frame_url(windows, "app_0000000a", &serve, None), serve);
 }
 
 #[test]

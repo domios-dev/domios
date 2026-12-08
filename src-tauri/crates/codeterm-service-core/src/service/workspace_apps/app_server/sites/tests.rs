@@ -35,10 +35,18 @@ fn app(id: &str) -> SiteKey {
     SiteKey::App(id.to_string())
 }
 
+fn no_redirect_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
 /// `browser`: the Domios host framing the page (a cross-site iframe navigation). Otherwise the
 /// headers Node's fetch sends, which carry no `Sec-Fetch-Site` and no `Origin`.
 async fn status(port: u16, path: &str, host: &str, browser: bool) -> u16 {
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = no_redirect_client();
     let mut request = client
         .get(format!("http://127.0.0.1:{port}{path}"))
         .header("host", host);
@@ -53,6 +61,21 @@ async fn status(port: u16, path: &str, host: &str, browser: bool) -> u16 {
     request.send().await.unwrap().status().as_u16()
 }
 
+/// Where a browser opening `path` on `host` is sent.
+async fn location(port: u16, path: &str, host: &str) -> String {
+    let response = no_redirect_client()
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .header("host", host)
+        .header("sec-fetch-site", "none")
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-dest", "document")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 307);
+    response.headers()["location"].to_str().unwrap().to_string()
+}
+
 /// A request a browser document sends to `path`, with the given Fetch Metadata.
 async fn browser_request(
     port: u16,
@@ -61,7 +84,7 @@ async fn browser_request(
     host: &str,
     metadata: &[(&str, &str)],
 ) -> u16 {
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = no_redirect_client();
     let mut request = client
         .request(method, format!("http://127.0.0.1:{port}{path}"))
         .header("host", host);
@@ -110,23 +133,52 @@ async fn localhost_sites_share_one_listener_and_each_is_served_only_on_its_own_h
         status(port, "/__domios/bridge.js", &host_a, true).await,
         200
     );
+    // App B is never served on app A's site (it would share A's origin): a resource is refused
+    // and a page is sent to B's own site.
+    let b_page = "/apps/app_0000000b/index.html";
     assert_eq!(
-        status(port, "/apps/app_0000000b/index.html", &host_a, true).await,
-        421,
-        "app B is never served on app A's site"
+        browser_request(
+            port,
+            reqwest::Method::GET,
+            b_page,
+            &host_a,
+            &[("sec-fetch-site", "same-origin")]
+        )
+        .await,
+        421
+    );
+    assert_eq!(
+        status(port, b_page, &host_a, true).await,
+        307,
+        "a page for B goes to B's site"
+    );
+    assert_eq!(
+        location(port, b_page, &host_a).await,
+        format!("http://app-0000000b.localhost:{port}{b_page}")
     );
     assert_eq!(
         status(port, "/mesh-apps/peer/app_r/", &host_a, true).await,
-        421
+        307
     );
+    // The tooling URL: processes are served; a browser opening it (an agent's Browser surface,
+    // a pasted link) lands on the app's own site, query included.
     let loopback = format!("127.0.0.1:{port}");
-    assert_eq!(
-        status(port, "/apps/app_0000000a/index.html", &loopback, true).await,
-        421
-    );
     assert_eq!(
         status(port, "/apps/app_0000000a/index.html", &loopback, false).await,
         200
+    );
+    assert_eq!(
+        status(port, "/mesh-apps/peer/app_r/", &loopback, false).await,
+        503,
+        "remote apps pass the gate for local tooling (no Mesh transport in this fixture)"
+    );
+    assert_eq!(
+        status(port, "/apps/app_0000000a/index.html", &loopback, true).await,
+        307
+    );
+    assert_eq!(
+        location(port, "/apps/app_0000000a/index.html?x=1", &loopback).await,
+        format!("http://app-0000000a.localhost:{port}/apps/app_0000000a/index.html?x=1")
     );
     assert_eq!(
         status(
@@ -220,7 +272,7 @@ async fn dedicated_sites_get_their_own_listener_and_are_reclaimed_only_after_reg
 }
 
 #[tokio::test]
-async fn browsers_may_cross_sites_only_to_load_a_page_never_to_write_or_fetch() {
+async fn browsers_may_read_across_sites_but_only_the_app_itself_may_write() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("index.html"), "<h1>A</h1>").unwrap();
     let rt = tokio::runtime::Handle::current();
@@ -265,14 +317,15 @@ async fn browsers_may_cross_sites_only_to_load_a_page_never_to_write_or_fetch() 
         .await,
         200
     );
-    // Another site reading the app with fetch, or embedding it as a subresource: refused.
+    // Reads from another site are served; the same-origin policy keeps the body from that page
+    // unless the app grants CORS. Apps, Canvas and the host may show each other's media.
     assert_eq!(
         browser_request(port, get.clone(), page, &host, &cross("cors", "empty")).await,
-        403
+        200
     );
     assert_eq!(
         browser_request(port, get.clone(), page, &host, &cross("no-cors", "image")).await,
-        403
+        200
     );
     // A cross-site form or no-cors text/plain POST (the canvas-board / backend CSRF vector).
     assert_eq!(
@@ -349,6 +402,29 @@ async fn browsers_may_cross_sites_only_to_load_a_page_never_to_write_or_fetch() 
             "/__domios/bridge.js",
             &host,
             &cross("no-cors", "script")
+        )
+        .await,
+        200
+    );
+    assert_eq!(
+        browser_request(
+            port,
+            post.clone(),
+            "/__domios/bridge.js",
+            &host,
+            &cross("no-cors", "empty")
+        )
+        .await,
+        403
+    );
+    // A page on another site writing to the app through its tooling URL is refused the same way.
+    assert_eq!(
+        browser_request(
+            port,
+            post.clone(),
+            page,
+            &format!("127.0.0.1:{port}"),
+            &cross("no-cors", "empty")
         )
         .await,
         403
