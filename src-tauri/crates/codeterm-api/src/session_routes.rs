@@ -669,6 +669,7 @@ pub async fn resume_session_api(
         team_id: None,
         creator_tab_id: None,
         ownership: None,
+        remote_origin_peer_id: None,
         model: body.model.clone(),
         speed: None,
         planned_model: None,

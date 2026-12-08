@@ -128,6 +128,11 @@ pub(super) fn dispatch(
                 };
                 refuse(error, &spawn)
             })?;
+            codeterm_service_core::service::inherit_remote_origin_agent_spawn(
+                svc,
+                &mut spawn_params,
+                None,
+            );
             svc.validate_agent_spawn_workspace(&spawn_params)
                 .map_err(|error| refuse(super::model_errors::spawn_rpc_error(error), &spawn))?;
             codeterm_service_core::service::spawn::validate_agent_model(

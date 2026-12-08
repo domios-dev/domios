@@ -53,6 +53,7 @@ pub(super) fn into_params(
         team_id: body.team_id,
         creator_tab_id: body.creator_tab_id,
         ownership,
+        remote_origin_peer_id: None,
         model: body.model,
         speed: body.speed,
         planned_model: None,

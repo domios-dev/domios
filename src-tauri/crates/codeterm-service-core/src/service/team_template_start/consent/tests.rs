@@ -171,3 +171,53 @@ fn community_consent_uses_the_same_durable_exact_package_record() {
         ));
     }
 }
+
+#[test]
+fn consent_ledger_records_actor_across_restart_and_reads_legacy_owner_marker() {
+    let directory = tempfile::tempdir().unwrap();
+    let ledger = ConsentLedger::persistent(directory.path().into());
+    let id = "plugin-install:demo:1.0.0:deadbeef";
+    let agent_actor = ConsentActor::AgentTab {
+        tab_id: "tab-agent-1".into(),
+    };
+    ledger.accept_identity_by(id, agent_actor.clone()).unwrap();
+    assert!(ledger.accepted_identity(id));
+    assert!(!ledger.accepted_by_owner(id));
+    assert_eq!(ledger.accepted_actor(id), Some(agent_actor.clone()));
+
+    let reopened = ConsentLedger::persistent(directory.path().into());
+    assert_eq!(reopened.accepted_actor(id), Some(agent_actor));
+    assert!(!reopened.accepted_by_owner(id));
+
+    reopened.accept_identity(id).unwrap();
+    assert_eq!(reopened.accepted_actor(id), Some(ConsentActor::Owner));
+    assert!(reopened.accepted_by_owner(id));
+
+    let legacy_id = "dompl:legacy-hash";
+    std::fs::write(
+        directory.path().join(safe_identity_key(legacy_id)),
+        b"accepted",
+    )
+    .unwrap();
+    assert_eq!(
+        reopened.accepted_actor(legacy_id),
+        Some(ConsentActor::Owner)
+    );
+    assert!(reopened.accepted_by_owner(legacy_id));
+
+    assert!(reopened
+        .accept_identity_by(
+            "plugin-install:empty:1.0.0:00",
+            ConsentActor::AgentTab {
+                tab_id: "   ".into(),
+            },
+        )
+        .is_err());
+    let corrupt_id = "dompl:empty-tab";
+    std::fs::write(
+        directory.path().join(safe_identity_key(corrupt_id)),
+        br#"{"status":"accepted","actor":{"kind":"agent_tab","tab_id":""}}"#,
+    )
+    .unwrap();
+    assert_eq!(reopened.accepted_actor(corrupt_id), None);
+}

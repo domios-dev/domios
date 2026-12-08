@@ -273,6 +273,14 @@ impl ServiceContext {
                     tab.cwd = Some(dir.clone());
                 }
             }
+            super::spawn::inherit_remote_origin_from_callers(
+                &mut mux,
+                &result,
+                &[
+                    spec.creator_tab_id.as_deref(),
+                    spec.parent_tab_id.as_deref(),
+                ],
+            );
             let _ = mux.set_tab_description(&result, spec.description.clone());
             match &team_membership {
                 Some(ShellTeam::Local(attachment)) => {

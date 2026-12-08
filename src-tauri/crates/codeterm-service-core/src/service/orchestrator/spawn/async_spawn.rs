@@ -52,6 +52,7 @@ impl ServiceContext {
         self.neighbors()
             .inherit_neighbor_agent_spawn(&mut params)
             .await?;
+        crate::service::spawn::inherit_remote_origin_agent_spawn(self, &mut params, None);
         self.validate_remote_spawn(&params)?;
         crate::service::execution_sandbox::enforce_delegation_ceiling(self, &params, None)?;
         let general_admission =
@@ -302,6 +303,15 @@ impl ServiceContext {
                     initialize_ordinary_pty_agent_tab(tab, &params);
                     tab.taskless_authorized_gates = params.authorized_gates.clone();
                 }
+                crate::service::spawn::inherit_remote_origin_from_callers(
+                    &mut mux,
+                    &result,
+                    &[
+                        params.spawned_by_tab_id.as_deref(),
+                        params.creator_tab_id.as_deref(),
+                        params.parent_tab_id.as_deref(),
+                    ],
+                );
                 if params.activate.unwrap_or(false) {
                     mux.set_tab_focus_requested(&result, true);
                 }

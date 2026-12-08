@@ -17,7 +17,7 @@ mod refusal_log;
 pub(crate) mod remote;
 pub use actor::{ActorHeaders, AgentHeaders, RequestActor};
 mod tab;
-pub(crate) use tab::{actor_ref, caller_claim, tab_caller};
+pub(crate) use tab::{actor_ref, caller_claim, refuse_non_full_controller_tab, tab_caller};
 #[cfg(test)]
 mod neighbor_tests;
 #[cfg(test)]

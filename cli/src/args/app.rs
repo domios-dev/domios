@@ -327,7 +327,7 @@ pub enum AppAction {
         /// Launch the imported app immediately into the target scope
         #[arg(long)]
         launch: bool,
-        /// Confirm and install the package (agents cannot use --yes when host commands require owner consent)
+        /// Confirm and install the package (including packages with setup or backend host commands)
         #[arg(long)]
         yes: bool,
     },
@@ -344,7 +344,7 @@ pub enum AppAction {
         /// Tab ID when --scope tab (defaults to the calling tab)
         #[arg(long, value_name = "TAB_ID")]
         tab: Option<String>,
-        /// Approve owner consent when installing an official channel app that runs a backend or requests host permissions from an owner shell (agent tabs install official channel apps without --yes)
+        /// Approve consent when installing an official channel app that runs a backend or requests host permissions from an owner shell
         #[arg(long)]
         yes: bool,
     },

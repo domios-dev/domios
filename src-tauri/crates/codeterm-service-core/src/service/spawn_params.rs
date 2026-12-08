@@ -343,6 +343,10 @@ impl SpawnTabSpec {
             team_id: self.team_id.clone(),
             creator_tab_id: self.creator_tab_id.clone(),
             ownership: None,
+            remote_origin_peer_id: self
+                .chatbackend_launch
+                .as_ref()
+                .and_then(|metadata| metadata.params.remote_origin_peer_id.clone()),
             model: agent.model.clone(),
             speed: self
                 .chatbackend_launch

@@ -260,8 +260,8 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/unfork` | `{slug}` | Owner only. Delete the fork of a bundled app; every surface falls back to the bundled app and the slug's app data is kept. |
 | POST | `/api/apps/export` | `DomappExportRequest` | Export a saved, core, or bundled Workspace App as a `.domapp` (`domios.package/1`) package to disk or inline base64. |
 | GET | `/api/apps/saved/{slug}/export` | `?workspace_id=` | Download a saved, core, or bundled Workspace App as a binary `.domapp` (`domios.package/1`) archive. |
-| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` (`domios.package/1`) archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue owner `new_grants` consent `decision_id` when host commands are present. |
-| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` (`domios.package/1`) package with staging-then-swap and owner `new_grants` consent for host commands. |
+| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` (`domios.package/1`) archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue a `new_grants` consent `decision_id` when host commands are present (omitted for confined tabs). |
+| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` (`domios.package/1`) package with staging-then-swap and `new_grants` confirmation for host commands (recording the actor in the consent ledger; confined tabs and non-Full peers refused). |
 | POST | `/api/apps/install` | `InstallWorkspaceAppRequest` | Install an existing saved Workspace App slug into a target scope. |
 | POST | `/api/apps/uninstall` | `UninstallWorkspaceAppRequest` | Uninstall a saved Workspace App slug from a scope (refuses bundled team/plugin apps). |
 | POST | `/api/apps/{app_id}/save` | `SaveWorkspaceAppRequest` | Save or hot-upgrade a running app into the global Apps catalog under a slug. |
@@ -330,4 +330,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 278 -->
+<!-- revision: 279 -->

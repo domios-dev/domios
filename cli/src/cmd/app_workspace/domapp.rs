@@ -178,7 +178,7 @@ pub(super) fn format_domapp_http_error(status: u16, mut data: Value) -> Option<C
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .unwrap_or_else(|| {
-                    "Owner consent (new_grants) is required before running app host commands"
+                    "Confirmation (new_grants) is required before running app host commands"
                         .to_string()
                 });
             data["http_status"] = json!(status);
@@ -312,12 +312,12 @@ pub(super) fn import_preview_lines(value: &Value) -> Vec<String> {
             .unwrap_or(false);
         let has_decision = consent.get("decision_id").and_then(Value::as_str).is_some();
         if required && !accepted {
-            lines.push("consent: owner approval required (new_grants)".to_string());
+            lines.push("consent: confirmation required (new_grants)".to_string());
             if has_decision {
                 lines.push("hint: run again with --yes to approve and install".to_string());
             } else {
                 lines.push(
-                    "hint: ask the owner to import this package from the Store or owner CLI"
+                    "hint: import unavailable for this caller (confined launch profile or insufficient access)"
                         .to_string(),
                 );
             }

@@ -40,6 +40,7 @@ fn chatbackend_leaf(tab_id: &str, plugin_id: &str, session_id: &str) -> SplitNod
         report_target_tab_id: None,
         report_target_mesh_peer: None,
         ownership: None,
+        remote_origin_peer_id: None,
         can_spawn: false,
         depth: 0,
         chat_view: Some(true),
