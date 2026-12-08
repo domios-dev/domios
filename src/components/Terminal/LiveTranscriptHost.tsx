@@ -72,6 +72,7 @@ let nextGlobalSnapshotVersion = 0;
 let nextSnapshotEpochSeq = 0;
 const EMPTY_BOUND_SESSIONS: ReadonlyArray<{ app: ActiveAppInstance; tab: Tab }> = [];
 const EMPTY_TAB_ID_SET: ReadonlySet<string> = new Set();
+const EMPTY_LIVE_TRANSCRIPT_APPS: ReadonlyArray<ActiveAppInstance> = [];
 
 function boundSessionsEqual(
   left: ReadonlyArray<{ app: ActiveAppInstance; tab: Tab }>,
@@ -178,10 +179,10 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
   const allApps = useAllApps(true);
   const allAppsRef = useRef(allApps.active);
   allAppsRef.current = allApps.active;
-  const liveTranscriptApps = useMemo(
-    () => allApps.active.filter((app) => isLiveTranscriptApp(app)),
-    [allApps.active],
-  );
+  const liveTranscriptApps = useMemo(() => {
+    const filtered = allApps.active.filter((app) => isLiveTranscriptApp(app));
+    return filtered.length === 0 ? EMPTY_LIVE_TRANSCRIPT_APPS : filtered;
+  }, [allApps.active]);
   const [autoStartByTab, setAutoStartByTab] = useState<Record<string, number>>({});
   const [activeCaptureByTab, setActiveCaptureByTab] = useState<Record<string, boolean>>({});
   const [indicatorByTab, setIndicatorByTab] = useState<Record<string, LiveTranscriptIndicatorState>>({});

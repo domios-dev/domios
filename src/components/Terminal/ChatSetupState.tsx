@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import { RestoreStatePanel } from "./RestoreStatePanel";
 import { restoreStageView, transcriptLoadingStageView, type RestoreStageView } from "../../lib/restoreStageView";
 import { DeferredPresence } from "../shared/DeferredPresence";
@@ -60,7 +60,7 @@ interface ChatSetupStateProps {
   inLog?: boolean;
 }
 
-export function ChatSetupState({
+export const ChatSetupState = memo(function ChatSetupState({
   visible = true,
   frozenRestore,
   waitingMessages = 0,
@@ -256,4 +256,4 @@ export function ChatSetupState({
     </div>
     </DeferredPresence>
   );
-}
+});
