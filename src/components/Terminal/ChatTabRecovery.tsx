@@ -31,7 +31,13 @@ export function ChatTabRecovery({ tabId, tab, activity, restartable, composerErr
   const lastMessage: NormalizedChatMessage | undefined = messages[messages.length - 1];
   const refusedModel = lastMessage?.systemSubtype === "model_unavailable" ? lastMessage : null;
   const model = (refusedModel?.toolInput as { model?: unknown } | undefined)?.model;
-  const composerRaw = composerError?.raw.trim() ? redactSecrets(composerError.raw.trim()) : "";
+  const rawTrimmed = composerError?.raw.trim() ?? "";
+  const redactedRaw = rawTrimmed ? redactSecrets(rawTrimmed) : "";
+  const composerRaw = redactedRaw
+    && redactedRaw !== composerError?.title.trim()
+    && redactedRaw !== composerError?.detail.trim()
+    ? redactedRaw
+    : "";
   return <>
     {restartable && activity.failure?.recovery === "restart" && <StripFailureRecovery tabId={tabId} label={activity.failure.label} />}
     <LostTurnRecovery tab={tab} messages={messages} working={activity.kind === "working"} providerName={providerName} onResend={onResend} />

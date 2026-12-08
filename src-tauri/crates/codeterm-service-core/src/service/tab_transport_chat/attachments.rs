@@ -18,7 +18,7 @@ fn base64_encoded_len(raw_len: usize) -> usize {
     raw_len.div_ceil(3) * 4
 }
 
-fn mime_type_for(kind: &str, path: &str) -> &'static str {
+pub(in crate::service) fn attachment_mime_type(kind: &str, path: &str) -> &'static str {
     let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match kind {
         "image" => match extension.as_str() {
@@ -97,7 +97,7 @@ pub(super) fn extract_attachments(
             if !capabilities.image_paths {
                 continue;
             }
-            let mime_type = mime_type_for("image", &path);
+            let mime_type = attachment_mime_type("image", &path);
             let data = read_inline_image_base64(Path::new(&path), remaining_data_bytes);
             attachments.push(ChatAttachment {
                 id: format!("attachment:{path}"),
@@ -107,7 +107,7 @@ pub(super) fn extract_attachments(
                 path: Some(path),
             });
         } else if capabilities.file_paths {
-            let mime_type = mime_type_for(&kind, &path);
+            let mime_type = attachment_mime_type(&kind, &path);
             attachments.push(ChatAttachment {
                 id: format!("attachment:{path}"),
                 mime_type: mime_type.into(),

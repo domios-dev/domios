@@ -13,7 +13,7 @@ use crate::agent::chat_types::StructuredChat;
 use crate::chatbackend::ChatBackendProvider;
 use crate::multiplexer::commands::MuxState;
 mod activity;
-mod attachments;
+pub(in crate::service) mod attachments;
 mod close;
 mod inbound;
 mod liveness;
@@ -750,7 +750,24 @@ impl ServiceContext {
         let (plugin_id, session_id) = self
             .tab_chat_backing(tab_id)
             .ok_or("chatBackend Tab lost its backing")?;
-        self.chatbackend_send(&plugin_id, &session_id, input)
+        let staged_input;
+        let effective_input = match input {
+            super::messenger::AgentInput::Framed(frame)
+                if frame.provenance() != super::messenger::InputProvenance::Neighbor =>
+            {
+                let body = frame.to_frame().body;
+                let staged = self.stage_chatbackend_attachments_best_effort(tab_id, body.clone());
+                if staged != body {
+                    staged_input =
+                        super::messenger::AgentInput::Framed(frame.clone().with_body(staged));
+                    &staged_input
+                } else {
+                    input
+                }
+            }
+            _ => input,
+        };
+        self.chatbackend_send(&plugin_id, &session_id, effective_input)
     }
 
     pub(crate) fn captured_chat_identity(

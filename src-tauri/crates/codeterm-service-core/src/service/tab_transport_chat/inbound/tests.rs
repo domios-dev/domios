@@ -1014,3 +1014,60 @@ fn file_path_only_chat_backend_delivers_image_as_saved_file_path_without_inline_
     assert_eq!(paths.len(), 1);
     assert_eq!(std::fs::read(&paths[0]).unwrap(), png_bytes);
 }
+
+#[test]
+fn nested_frame_missing_attachment_warns_without_failing_and_inbox_copy_enforces_limit() {
+    use codeterm_plugin::provider::AttachmentCapabilities;
+
+    let (fixture, tab, session, backend) = fixture_with_attachments(AttachmentCapabilities {
+        file_paths: true,
+        inline_text: true,
+        image_paths: true,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let missing_nested = dir.path().join("deleted-quoted.png");
+    let nested_input = format!(
+        r#"<domios from="tab" tab="other">quoted <domios type="attachment" kind="image" path="{}" /></domios> follow up"#,
+        missing_nested.display()
+    );
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("nested-missing-1".into()))
+        .unwrap();
+    let send_id = reservation.send_id.clone();
+    fixture
+        .service
+        .prepare_and_admit_user_send(reservation, HumanInput::composer(nested_input), false)
+        .unwrap();
+    await_owner_idle(&fixture, &tab);
+    {
+        let mut state = backend.state.lock();
+        state.done = true;
+        state.boundary = Some(idle(&session, "boundary-nonce", 2));
+    }
+    poll(&fixture, &tab, &session);
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Sent
+    );
+    let consumed = backend.state.lock().consumed.clone();
+    assert_eq!(consumed.len(), 1);
+    assert!(consumed[0].claims[0]
+        .text
+        .contains(&missing_nested.display().to_string()));
+
+    let inbox = dir.path().join("inbox");
+    let oversized = dir.path().join("oversized.png");
+    std::fs::write(&oversized, [0u8; 32]).unwrap();
+    let err = crate::service::agent_runtime::transport::image_input::stage_file_into_inbox(
+        &oversized, &inbox, "image", 8,
+    )
+    .unwrap_err();
+    assert!(err.contains("8 byte limit"), "{err}");
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0);
+}

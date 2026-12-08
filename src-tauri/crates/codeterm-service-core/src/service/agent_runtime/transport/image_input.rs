@@ -8,7 +8,7 @@ use codeterm_plugin::agent_runtime::{
 };
 use codeterm_wire::envelope::{parse_envelope_spans, MessageSegment};
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::ops::Range;
 use std::path::Path;
 
@@ -246,7 +246,7 @@ fn stage_attachments(
         let target_path = if let Some(existing) = staged_map.get(&old_path) {
             existing.clone()
         } else {
-            match stage_file_into_inbox(Path::new(&old_path), inbox, prefix) {
+            match stage_file_into_inbox(Path::new(&old_path), inbox, prefix, MAX_SOURCE_BYTES) {
                 Ok(staged) => {
                     staged_map.insert(old_path.clone(), staged.clone());
                     staged
@@ -275,6 +275,7 @@ pub(in crate::service) fn stage_file_into_inbox(
     source: &Path,
     inbox: &Path,
     prefix: &str,
+    limit: u64,
 ) -> Result<String, String> {
     std::fs::create_dir_all(inbox).map_err(|error| error.to_string())?;
     let canonical_inbox = inbox.canonicalize().map_err(|error| error.to_string())?;
@@ -287,10 +288,14 @@ pub(in crate::service) fn stage_file_into_inbox(
     }
     let name = staged_filename(source, prefix);
     let target = canonical_inbox.join(&name);
-    let mut src = std::fs::File::open(&canonical_source).map_err(|error| error.to_string())?;
+    let src = std::fs::File::open(&canonical_source).map_err(|error| error.to_string())?;
     let mut temp =
         tempfile::NamedTempFile::new_in(&canonical_inbox).map_err(|error| error.to_string())?;
-    std::io::copy(&mut src, temp.as_file_mut()).map_err(|error| error.to_string())?;
+    let copied = std::io::copy(&mut src.take(limit.saturating_add(1)), temp.as_file_mut())
+        .map_err(|error| error.to_string())?;
+    if copied > limit {
+        return Err(format!("file exceeds the {limit} byte limit"));
+    }
     temp.as_file_mut()
         .flush()
         .map_err(|error| error.to_string())?;

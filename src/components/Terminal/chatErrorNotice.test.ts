@@ -111,6 +111,27 @@ it("exposes a Details toggle on composer send failures that reveals the redacted
     })));
     const plainCard = host.querySelector('[data-testid="chat-composer-error"]')!;
     expect([...plainCard.querySelectorAll("button")].some(button => button.textContent?.trim() === "Details")).toBe(false);
+
+    for (const duplicated of [
+      { title: "That didn't go through", detail: "Try again.", raw: "That didn't go through" },
+      { title: "That didn't go through", detail: "Same cause.", raw: "Same cause." },
+    ]) {
+      await act(async () => root.render(createElement(ChatTabRecovery, {
+        tabId: "details-tab",
+        tab: null,
+        activity: tabActivity(null, null),
+        restartable: false,
+        composerError: duplicated,
+        onDismissError: () => notice.dismiss(),
+        bindingSessionId: null,
+        canRepair: false,
+        heldElsewhere: 0,
+        messages: [],
+        providerName: "Rotterdom",
+      })));
+      const dupCard = host.querySelector('[data-testid="chat-composer-error"]')!;
+      expect([...dupCard.querySelectorAll("button")].some(button => button.textContent?.trim() === "Details")).toBe(false);
+    }
   } finally {
     await act(async () => root.unmount());
     host.remove();

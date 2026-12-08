@@ -74,23 +74,61 @@ impl ServiceContext {
                 }
             }
             let mut evidence = if runtime.is_none() && bound.is_none() {
-                let mux = self.mux.read();
-                let tab = mux.get_tab(tab_id).ok_or("chat backend tab is absent")?;
-                if !tab.restored_from_snapshot
-                    || tab.session_binding_nonce != nonce
-                    || !matches!(&tab.backing, TabBacking::ChatBackend {
-                        plugin_id: current_plugin, session_id: current_session,
-                    } if current_plugin == &plugin_id && current_session == &session_id)
-                    || guards.sessions.lock().values().any(|session| session.tab_id == tab_id)
-                {
+                let unproven = {
+                    let mux = self.mux.read();
+                    let tab = mux.get_tab(tab_id).ok_or("chat backend tab is absent")?;
+                    !tab.restored_from_snapshot
+                        || tab.session_binding_nonce != nonce
+                        || !matches!(&tab.backing, TabBacking::ChatBackend {
+                            plugin_id: current_plugin, session_id: current_session,
+                        } if current_plugin == &plugin_id && current_session == &session_id)
+                        || guards
+                            .sessions
+                            .lock()
+                            .values()
+                            .any(|session| session.tab_id == tab_id)
+                };
+                if unproven {
                     if strict {
                         return Err(format!(
                             "chat backend absence is unproven; inspect with `domios tab inspect --tab {tab_id} --lifecycle` and recover with `domios agent restart --tab {tab_id}`"
                         ));
                     }
                     log::warn!(
-                        "[tab-close] tab={tab_id} plugin={plugin_id} session={session_id} no live runtime or bound session found; allowing tab close"
+                        "[tab-close] tab={tab_id} plugin={plugin_id} session={session_id} no live runtime or bound session found; retiring residual adapter state and allowing tab close"
                     );
+                    if let Some(provider) = self.chatbackend_registry.get(&plugin_id) {
+                        provider.retire_session(&session_id);
+                    }
+                    let orphan_entries: Vec<((String, String), Arc<super::liveness::BoundSession>)> = {
+                        let mut sessions = guards.sessions.lock();
+                        let keys: Vec<(String, String)> = sessions
+                            .iter()
+                            .filter(|(_, session)| session.tab_id == tab_id)
+                            .map(|(entry_key, _)| entry_key.clone())
+                            .collect();
+                        keys.into_iter()
+                            .filter_map(|entry_key| {
+                                sessions
+                                    .remove(&entry_key)
+                                    .map(|session| (entry_key, session))
+                            })
+                            .collect()
+                    };
+                    for ((orphan_plugin, orphan_session), orphan_bound) in orphan_entries {
+                        orphan_bound.fail("chat backend session is closing");
+                        orphan_bound.provider.retire_session(&orphan_session);
+                        let _ = super::inbound::settlement::expire_queued(
+                            self,
+                            tab_id,
+                            Some(&orphan_bound.binding_nonce),
+                            "chat_backend_recipient_changed_before_write",
+                        );
+                        crate::service::tab_chat::chatbackend_history::ChatBackendHistory::release(
+                            &orphan_plugin,
+                            &orphan_session,
+                        );
+                    }
                     ChatBackendCloseEvidence::UnconfirmedOwnerClose
                 } else {
                     ChatBackendCloseEvidence::RestoredRuntimeAbsent

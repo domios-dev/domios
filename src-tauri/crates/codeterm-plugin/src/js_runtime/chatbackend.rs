@@ -637,8 +637,15 @@ impl ChatBackendProvider for JsChatBackend {
             Some(instructions) => vec![json!(session_id), json!(instructions)],
             None => vec![json!(session_id)],
         };
-        let receipt: ChatBackendCompactReceipt = call_json(&call.vm, "compactSession", &args)
-            .map_err(|error| map_err("compactSession", error))?;
+        let (cancellation, deadline) = super::call_deadline::LongCall::Compaction.interrupt();
+        let receipt: ChatBackendCompactReceipt = super::vm::call_json_interruptible(
+            &call.vm,
+            "compactSession",
+            &args,
+            cancellation,
+            deadline,
+        )
+        .map_err(|error| map_err("compactSession", error))?;
         if receipt.session_id != session_id {
             return Err(ChatBackendError::Call(
                 "compactSession returned a foreign session receipt".into(),

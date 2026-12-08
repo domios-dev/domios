@@ -40,12 +40,13 @@ pub struct ChatBackendCloseReceipt {
     pub process_exited: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatBackendCompactReceipt {
     pub session_id: String,
     pub compacted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub summary_tokens: Option<u64>,
 }
 
@@ -306,9 +307,7 @@ pub trait ChatBackendProvider: Send + Sync {
 
     /// Release host-side session state after an unconfirmed close so owner tab
     /// closure never leaks a session VM or invokes `closeSession` a second time.
-    fn retire_session(&self, session_id: &str) {
-        let _ = self.close_session(session_id);
-    }
+    fn retire_session(&self, _session_id: &str) {}
 
     /// Models this backend offers, for the tab's model picker.
     fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError>;
