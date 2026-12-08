@@ -37,8 +37,8 @@ fn assert_full_grid_equivalent(raw: &str, sizes: &[(u16, u16)], label: &str) {
 }
 
 fn recorded_chunks() -> Vec<(String, String)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/fixtures/agent-state");
+    let root =
+        crate::test_support::fixture_manifest_dir().join("../../../tests/fixtures/agent-state");
     let mut chunks = Vec::new();
     for provider in std::fs::read_dir(&root).unwrap() {
         let provider = provider.unwrap().path();

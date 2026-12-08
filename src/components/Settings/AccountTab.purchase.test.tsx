@@ -6,6 +6,7 @@ import { MultiplexerActionsContext, type MultiplexerActionsContextType } from ".
 import { NotificationToastContainer } from "../Notifications/NotificationToast";
 import { desktopCatalogFixture } from "../billing/desktopBilling.testdata";
 import { PURCHASES_DEFAULT } from "../billing/purchaseSwitch";
+import { __resetWebEventsForTest } from "../../lib/webEvents";
 
 const daemon = vi.hoisted(() => {
   const state = {
@@ -117,6 +118,8 @@ afterEach(async () => {
   root = null;
   host.remove();
   vi.useRealTimers();
+  // The event stream's reconnect timer must not outlive the test environment.
+  __resetWebEventsForTest();
 });
 
 /** Purchase flows mount with purchase on, so they keep working for when it returns; the shipped default has its own tests. */
