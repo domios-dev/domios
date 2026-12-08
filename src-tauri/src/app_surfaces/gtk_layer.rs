@@ -1,9 +1,10 @@
 //! Linux: tauri packs child webviews into the window's vertical box, where bounds have no effect.
-//! The host webview moves once into a GtkOverlay; every app webview becomes an overlay child,
-//! start-aligned and placed by its margins and size request. Everything here runs on the main
-//! thread, which also owns (and drops) every GTK object kept below.
+//! The host webview moves once into a GtkOverlay; every app webview becomes an overlay child that
+//! fills the overlay and is inset to its slot by margins on all four sides. A start-aligned child
+//! would get its natural size, which for WebKit is its last content size: it could grow but never
+//! shrink. Everything here runs on the main thread, which also owns (and drops) every GTK object.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use codeterm_client_shell::app_runtime::AppHandle;
@@ -11,16 +12,28 @@ use gtk::prelude::*;
 use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
 
 use super::commands::{emit_stopped, CallerWebview};
-use super::registry::{logical_per_device_pixel, HostViewport, SurfaceSyncEntry};
+use super::registry::{edge_insets, logical_per_device_pixel, HostViewport, SurfaceSyncEntry};
+
+/// A slot in GTK logical pixels relative to the overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SlotRect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
 
 struct Surface {
     widget: gtk::Widget,
     view: webkit2gtk::WebView,
+    slot: Option<SlotRect>,
 }
 
 thread_local! {
     static LAYER: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
     static SURFACES: RefCell<HashMap<String, Surface>> = RefCell::new(HashMap::new());
+    /// The overlay size the end and bottom insets were computed for.
+    static INSET_BASIS: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
 }
 
 /// Moves a new child webview into the overlay layer and reports its content process crashes.
@@ -60,6 +73,14 @@ fn ensure_layer(host: &webkit2gtk::WebView) -> Result<(), String> {
         .and_then(|parent| parent.downcast::<gtk::Box>().ok())
         .ok_or_else(|| "app surface: host webview is not inside the window box".to_string())?;
     let overlay = gtk::Overlay::new();
+    // End and bottom insets depend on the overlay size; a window resize that moves no slot (a
+    // floating app) still has to refit them. Changing margins inside an allocation is deferred.
+    overlay.connect_size_allocate(|overlay, allocation| {
+        if INSET_BASIS.with(Cell::get) != (allocation.width(), allocation.height()) {
+            let overlay = overlay.clone();
+            gtk::glib::idle_add_local_once(move || refit_all(&overlay));
+        }
+    });
     container.remove(&host_widget);
     overlay.add(&host_widget);
     container.pack_start(&overlay, true, true, 0);
@@ -84,8 +105,9 @@ fn attach(
     {
         parent.remove(&widget);
     }
-    widget.set_halign(gtk::Align::Start);
-    widget.set_valign(gtk::Align::Start);
+    widget.set_halign(gtk::Align::Fill);
+    widget.set_valign(gtk::Align::Fill);
+    widget.set_size_request(-1, -1);
     widget.hide();
     overlay.add_overlay(&widget);
     view.connect_web_process_terminated(move |_, reason| {
@@ -102,80 +124,102 @@ fn attach(
             Surface {
                 widget,
                 view: view.clone(),
+                slot: None,
             },
         )
     });
     Ok(())
 }
 
-/// Main thread only. GTK places overlay children in logical pixels. Widgets are taken out of the
-/// surface map first, because GTK may run handlers that reach it while they change.
+/// Main thread only. Widgets are changed after the surface map is released, because GTK may run
+/// handlers that reach it while they change.
 pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)], viewport: Option<HostViewport>) {
     let Some(overlay) = LAYER.with(|layer| layer.borrow().clone()) else {
         return;
     };
-    let widgets: Vec<(&str, gtk::Widget, &SurfaceSyncEntry)> = SURFACES.with(|surfaces| {
-        let surfaces = surfaces.borrow();
-        placements
-            .iter()
-            .filter_map(|(label, entry)| {
-                let surface = surfaces.get(label)?;
-                Some((label.as_str(), surface.widget.clone(), entry))
-            })
-            .collect()
-    });
-    let measure = || {
-        let host_width = overlay.child().map_or(0, |host| host.allocated_width());
-        (
-            host_width,
-            logical_per_device_pixel(host_width, viewport, overlay.scale_factor()),
-        )
-    };
-    let (mut host_width, mut factor) = measure();
-    place(&widgets, factor);
+    let factor = scale_of(&overlay, viewport);
+    place(&overlay, placements, factor);
     lay_out(&overlay);
     // The host itself may have been allocated only now (first pass at startup): place again with
     // the scale it really has.
-    let (settled_width, settled_factor) = measure();
-    if (settled_factor - factor).abs() > 1e-4 {
-        (host_width, factor) = (settled_width, settled_factor);
-        place(&widgets, factor);
+    let settled = scale_of(&overlay, viewport);
+    if (settled - factor).abs() > 1e-4 {
+        place(&overlay, placements, settled);
         lay_out(&overlay);
     }
     if super::probe_enabled() {
-        for (label, widget, entry) in &widgets {
-            log::info!(
-                target: "app_surfaces",
-                "gtk {label} visible={} placement={:?} factor={factor:.4} host_width={host_width} viewport={viewport:?} mapped={} allocated={}x{}",
-                entry.visible,
-                entry.bounds.to_physical(),
-                widget.is_mapped(),
-                widget.allocated_width(),
-                widget.allocated_height(),
-            );
+        log_placements(&overlay, placements, settled, viewport);
+    }
+}
+
+fn scale_of(overlay: &gtk::Overlay, viewport: Option<HostViewport>) -> f64 {
+    let host_width = overlay.child().map_or(0, |host| host.allocated_width());
+    logical_per_device_pixel(host_width, viewport, overlay.scale_factor())
+}
+
+fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], factor: f64) {
+    let logical = |value: f64| (value * factor).round() as i32;
+    let changes: Vec<(gtk::Widget, Option<SlotRect>, bool)> = SURFACES.with(|surfaces| {
+        let mut surfaces = surfaces.borrow_mut();
+        placements
+            .iter()
+            .filter_map(|(label, entry)| {
+                let surface = surfaces.get_mut(label)?;
+                let slot = entry.bounds.to_physical().map(|placement| SlotRect {
+                    x: logical(f64::from(placement.x)),
+                    y: logical(f64::from(placement.y)),
+                    width: logical(f64::from(placement.width)).max(1),
+                    height: logical(f64::from(placement.height)).max(1),
+                });
+                if slot.is_some() {
+                    surface.slot = slot;
+                }
+                Some((surface.widget.clone(), slot, entry.visible))
+            })
+            .collect()
+    });
+    let basis = overlay_size(overlay);
+    for (widget, slot, visible) in changes {
+        if !visible {
+            widget.hide();
+        }
+        if let Some(slot) = slot {
+            inset(&widget, slot, basis);
+        }
+        if visible && slot.is_some() {
+            widget.show_all();
         }
     }
 }
 
-fn place(widgets: &[(&str, gtk::Widget, &SurfaceSyncEntry)], factor: f64) {
-    let logical = |value: f64| (value * factor).round() as i32;
-    for (_, widget, entry) in widgets {
-        let placement = entry.bounds.to_physical();
-        if !entry.visible {
-            widget.hide();
-        }
-        if let Some(placement) = placement {
-            widget.set_margin_start(logical(f64::from(placement.x)).max(0));
-            widget.set_margin_top(logical(f64::from(placement.y)).max(0));
-            widget.set_size_request(
-                logical(f64::from(placement.width)).max(1),
-                logical(f64::from(placement.height)).max(1),
-            );
-        }
-        if entry.visible && placement.is_some() {
-            widget.show_all();
-        }
+/// The overlay changed size: every placed surface gets insets for the new size.
+fn refit_all(overlay: &gtk::Overlay) {
+    let placed: Vec<(gtk::Widget, SlotRect)> = SURFACES.with(|surfaces| {
+        surfaces
+            .borrow()
+            .values()
+            .filter_map(|surface| Some((surface.widget.clone(), surface.slot?)))
+            .collect()
+    });
+    let basis = overlay_size(overlay);
+    for (widget, slot) in placed {
+        inset(&widget, slot, basis);
     }
+}
+
+fn overlay_size(overlay: &gtk::Overlay) -> (i32, i32) {
+    let size = (overlay.allocated_width(), overlay.allocated_height());
+    INSET_BASIS.with(|basis| basis.set(size));
+    size
+}
+
+fn inset(widget: &gtk::Widget, slot: SlotRect, (width, height): (i32, i32)) {
+    let (start, end) = edge_insets(slot.x, slot.width, width);
+    let (top, bottom) = edge_insets(slot.y, slot.height, height);
+    widget.set_margin_start(start);
+    widget.set_margin_end(end);
+    widget.set_margin_top(top);
+    widget.set_margin_bottom(bottom);
 }
 
 /// GTK lays out on its next frame, which a window that is not drawing yet (startup) never
@@ -186,6 +230,39 @@ fn lay_out(overlay: &gtk::Overlay) {
         .and_then(|toplevel| toplevel.downcast::<gtk::Container>().ok())
     {
         window.check_resize();
+    }
+}
+
+fn log_placements(
+    overlay: &gtk::Overlay,
+    placements: &[(String, SurfaceSyncEntry)],
+    factor: f64,
+    viewport: Option<HostViewport>,
+) {
+    let widgets: Vec<(&str, bool, gtk::Widget, Option<SlotRect>)> = SURFACES.with(|surfaces| {
+        let surfaces = surfaces.borrow();
+        placements
+            .iter()
+            .filter_map(|(label, entry)| {
+                let surface = surfaces.get(label)?;
+                Some((
+                    label.as_str(),
+                    entry.visible,
+                    surface.widget.clone(),
+                    surface.slot,
+                ))
+            })
+            .collect()
+    });
+    let overlay_size = (overlay.allocated_width(), overlay.allocated_height());
+    for (label, visible, widget, slot) in widgets {
+        log::info!(
+            target: "app_surfaces",
+            "gtk {label} visible={visible} slot={slot:?} factor={factor:.4} overlay={overlay_size:?} viewport={viewport:?} mapped={} allocated={}x{}",
+            widget.is_mapped(),
+            widget.allocated_width(),
+            widget.allocated_height(),
+        );
     }
 }
 

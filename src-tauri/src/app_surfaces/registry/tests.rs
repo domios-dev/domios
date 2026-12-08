@@ -155,3 +155,15 @@ fn gtk_placement_follows_the_host_widget_not_the_display_scale() {
     assert!((logical_per_device_pixel(0, viewport, 2) - 0.5).abs() < 1e-9);
     assert!((logical_per_device_pixel(2352, None, 1) - 1.0).abs() < 1e-9);
 }
+
+#[test]
+fn gtk_insets_give_the_slot_its_exact_size_and_cut_it_at_the_window_edge() {
+    // Inside the window: the slot gets exactly its length, however large WebKit's natural size is.
+    assert_eq!(edge_insets(765, 435, 1200), (765, 0));
+    assert_eq!(edge_insets(66, 215, 800), (66, 519));
+    // Past the right edge or above the top: only the visible part remains.
+    assert_eq!(edge_insets(1000, 458, 1200), (1000, 0));
+    assert_eq!(edge_insets(-40, 300, 800), (0, 540));
+    // Wholly outside: one pixel, never a negative size.
+    assert_eq!(edge_insets(1500, 200, 1200), (1199, 0));
+}

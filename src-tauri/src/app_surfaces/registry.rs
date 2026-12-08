@@ -136,6 +136,17 @@ pub(crate) fn logical_per_device_pixel(
     }
 }
 
+/// Insets that place a slot inside a fill-aligned GTK child of `available` length. Margins cannot be
+/// negative, so a slot past an edge is cut to its visible part; at least one pixel stays, as GTK
+/// refuses a negative content size.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+pub(crate) fn edge_insets(origin: i32, length: i32, available: i32) -> (i32, i32) {
+    let available = available.max(1);
+    let leading = origin.clamp(0, available - 1);
+    let trailing = (available - origin - length).clamp(0, available - leading - 1);
+    (leading, trailing)
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(crate) struct SurfaceSyncEntry {
     pub(crate) key: String,
