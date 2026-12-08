@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
+import type { ExtendedState } from "../../store/multiplexer/tree";
 import { tabsRecordEqual } from "../../store/multiplexer/selectors";
 import { usePlans } from "../Canvas/usePlans";
 import { usePlansApiOptional, useSidebarPlansOptional, usePlanIndexOptional } from "../Canvas/PlansProvider";
@@ -10,9 +11,9 @@ import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 
 /** Cheap plan-index gate: true once any plan references the tab, before full plans load. */
 export function useTabHasPlan(tabId: string): boolean {
-  const tabs = useMuxSelector((s) => s.tabs, tabsRecordEqual);
   const { index } = usePlanIndexOptional();
-  return useMemo(() => findPlanIndexForTab(index, tabId, tabs).length > 0, [index, tabId, tabs]);
+  // Selects the boolean itself: another tab's status tick must not re-render every composer header.
+  return useMuxSelector(useCallback((s: ExtendedState) => findPlanIndexForTab(index, tabId, s.tabs).length > 0, [index, tabId]));
 }
 
 export function useResolvedTabActivity(tabId: string, workspaceId: string | null, enabled = true) {
