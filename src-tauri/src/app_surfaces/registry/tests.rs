@@ -167,3 +167,30 @@ fn gtk_insets_give_the_slot_its_exact_size_and_cut_it_at_the_window_edge() {
     // Wholly outside: one pixel, never a negative size.
     assert_eq!(edge_insets(1500, 200, 1200), (1199, 0));
 }
+
+#[test]
+fn gtk_app_webviews_map_only_inside_a_committed_slot_of_a_laid_out_overlay() {
+    let laid_out = (1200, 800);
+    // No slot yet, or an overlay not allocated yet: mapping would cover the whole window.
+    assert_eq!(
+        gtk_mapping(false, laid_out, true, false),
+        GtkMapping::Unmapped
+    );
+    assert_eq!(
+        gtk_mapping(false, laid_out, false, true),
+        GtkMapping::Unmapped
+    );
+    assert_eq!(gtk_mapping(true, (1, 1), true, false), GtkMapping::Unmapped);
+    assert_eq!(gtk_mapping(true, (0, 0), false, true), GtkMapping::Unmapped);
+    // With a slot: shown when visible, transparent only for a still, otherwise unmapped.
+    assert_eq!(gtk_mapping(true, laid_out, true, false), GtkMapping::Shown);
+    assert_eq!(gtk_mapping(true, laid_out, true, true), GtkMapping::Shown);
+    assert_eq!(
+        gtk_mapping(true, laid_out, false, true),
+        GtkMapping::Transparent
+    );
+    assert_eq!(
+        gtk_mapping(true, laid_out, false, false),
+        GtkMapping::Unmapped
+    );
+}

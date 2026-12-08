@@ -136,6 +136,35 @@ pub(crate) fn logical_per_device_pixel(
     }
 }
 
+/// How a GTK app webview may be on screen. A fill-aligned child without a committed slot, or in an
+/// overlay not laid out yet, covers the whole window, so it is never mapped then.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GtkMapping {
+    Unmapped,
+    Shown,
+    /// Mapped at its slot fully transparent and input-transparent while a still is taken.
+    Transparent,
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+pub(crate) fn gtk_mapping(
+    slot_committed: bool,
+    overlay_size: (i32, i32),
+    visible: bool,
+    capturing: bool,
+) -> GtkMapping {
+    if !slot_committed || overlay_size.0 <= 1 || overlay_size.1 <= 1 {
+        GtkMapping::Unmapped
+    } else if visible {
+        GtkMapping::Shown
+    } else if capturing {
+        GtkMapping::Transparent
+    } else {
+        GtkMapping::Unmapped
+    }
+}
+
 /// Insets that place a slot inside a fill-aligned GTK child of `available` length. Margins cannot be
 /// negative, so a slot past an edge is cut to its visible part; at least one pixel stays, as GTK
 /// refuses a negative content size.

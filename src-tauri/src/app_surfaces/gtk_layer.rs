@@ -12,7 +12,9 @@ use gtk::prelude::*;
 use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
 
 use super::commands::{emit_stopped, CallerWebview};
-use super::registry::{edge_insets, logical_per_device_pixel, HostViewport, SurfaceSyncEntry};
+use super::registry::{
+    edge_insets, gtk_mapping, logical_per_device_pixel, GtkMapping, HostViewport, SurfaceSyncEntry,
+};
 
 /// A slot in GTK logical pixels relative to the overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +112,9 @@ fn attach(
     widget.set_halign(gtk::Align::Fill);
     widget.set_valign(gtk::Align::Fill);
     widget.set_size_request(-1, -1);
+    // The window's own show-all at startup must not map an app webview that has no slot yet: it
+    // would fill the whole window. Only placement shows it.
+    widget.set_no_show_all(true);
     widget.hide();
     overlay.add_overlay(&widget);
     view.connect_web_process_terminated(move |_, reason| {
@@ -162,42 +167,53 @@ fn scale_of(overlay: &gtk::Overlay, viewport: Option<HostViewport>) -> f64 {
 
 fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], factor: f64) {
     let logical = |value: f64| (value * factor).round() as i32;
-    let changes: Vec<(gtk::Widget, Option<SlotRect>, bool, bool)> = SURFACES.with(|surfaces| {
-        let mut surfaces = surfaces.borrow_mut();
-        placements
-            .iter()
-            .filter_map(|(label, entry)| {
-                let surface = surfaces.get_mut(label)?;
-                let slot = entry.bounds.to_physical().map(|placement| SlotRect {
-                    x: logical(f64::from(placement.x)),
-                    y: logical(f64::from(placement.y)),
-                    width: logical(f64::from(placement.width)).max(1),
-                    height: logical(f64::from(placement.height)).max(1),
-                });
-                if slot.is_some() {
-                    surface.slot = slot;
-                }
-                let priming = surface.priming;
-                if entry.visible {
-                    surface.priming = false;
-                }
-                Some((surface.widget.clone(), slot, entry.visible, priming))
-            })
-            .collect()
-    });
+    if overlay.allocated_width() <= 1 || overlay.allocated_height() <= 1 {
+        lay_out(overlay);
+    }
+    let changes: Vec<(gtk::Widget, Option<SlotRect>, bool, bool, bool)> =
+        SURFACES.with(|surfaces| {
+            let mut surfaces = surfaces.borrow_mut();
+            placements
+                .iter()
+                .filter_map(|(label, entry)| {
+                    let surface = surfaces.get_mut(label)?;
+                    let slot = entry.bounds.to_physical().map(|placement| SlotRect {
+                        x: logical(f64::from(placement.x)),
+                        y: logical(f64::from(placement.y)),
+                        width: logical(f64::from(placement.width)).max(1),
+                        height: logical(f64::from(placement.height)).max(1),
+                    });
+                    if slot.is_some() {
+                        surface.slot = slot;
+                    }
+                    let priming = surface.priming;
+                    if entry.visible {
+                        surface.priming = false;
+                    }
+                    Some((
+                        surface.widget.clone(),
+                        slot,
+                        surface.slot.is_some(),
+                        entry.visible,
+                        priming,
+                    ))
+                })
+                .collect()
+        });
     let basis = overlay_size(overlay);
-    for (widget, slot, visible, priming) in changes {
-        if !visible && !priming {
+    for (widget, slot, committed, visible, priming) in changes {
+        let mapping = gtk_mapping(committed, basis, visible, priming);
+        if mapping == GtkMapping::Unmapped {
             widget.hide();
-        }
-        if visible && priming {
-            reveal(overlay, &widget);
         }
         if let Some(slot) = slot {
             inset(&widget, slot, basis);
         }
-        if visible && slot.is_some() {
-            widget.show_all();
+        if mapping == GtkMapping::Shown {
+            if priming {
+                reveal(overlay, &widget);
+            }
+            widget.show();
         }
     }
 }
@@ -217,22 +233,30 @@ fn prime(label: &str) -> bool {
     let Some(overlay) = LAYER.with(|layer| layer.borrow().clone()) else {
         return false;
     };
-    let widget = SURFACES.with(|surfaces| {
+    // Insets are only right against an allocated overlay.
+    lay_out(&overlay);
+    let basis = overlay_size(&overlay);
+    let candidate = SURFACES.with(|surfaces| {
         let mut surfaces = surfaces.borrow_mut();
         let surface = surfaces.get_mut(label)?;
-        if surface.priming || surface.widget.is_mapped() || surface.slot.is_none() {
+        let slot = surface.slot?;
+        if surface.priming
+            || surface.widget.is_mapped()
+            || gtk_mapping(true, basis, false, true) != GtkMapping::Transparent
+        {
             return None;
         }
         surface.priming = true;
-        Some(surface.widget.clone())
+        Some((surface.widget.clone(), slot))
     });
-    let Some(widget) = widget else {
+    let Some((widget, slot)) = candidate else {
         return false;
     };
+    inset(&widget, slot, basis);
+    // Transparent and input-transparent before the first map, so no frame shows it over host UI.
     widget.set_opacity(0.0);
-    // Input reaches whatever lies below (a floating app), not the invisible view.
     overlay.set_overlay_pass_through(&widget, true);
-    widget.show_all();
+    widget.show();
     lay_out(&overlay);
     true
 }
