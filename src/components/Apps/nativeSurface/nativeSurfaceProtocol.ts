@@ -25,8 +25,37 @@ export interface EmbeddedSurfaceState {
   fontSize: string;
 }
 
+/**
+ * The child page has no daemon connection: the app bridge's daemon calls and events go through
+ * the host, limited to what the bridge uses.
+ */
+export const RELAYED_CLIENT_METHODS = [
+  "setState",
+  "dropFiles",
+  "revealPath",
+  "submitInspectResult",
+  "updateInspectFrame",
+  "openLink",
+] as const;
+export type RelayedClientMethod = (typeof RELAYED_CLIENT_METHODS)[number];
+export const RELAYED_COMMANDS = ["chat_send_text"] as const;
+export type RelayedCommand = (typeof RELAYED_COMMANDS)[number];
+export const RELAYED_EVENTS = [
+  "workspace-app-message",
+  "workspace-app-drop-progress",
+  "workspace-app-inspect-request",
+] as const;
+export type RelayedEvent = (typeof RELAYED_EVENTS)[number];
+
+export type DaemonCall =
+  | { op: "client"; method: RelayedClientMethod; peerId: string | null; args: unknown[] }
+  | { op: "invoke"; cmd: RelayedCommand; args: Record<string, unknown> };
+
 export type HostToChildMessage =
   | { kind: "state"; state: EmbeddedSurfaceState }
+  | { kind: "daemon-result"; callId: number; ok: true; value: unknown }
+  | { kind: "daemon-result"; callId: number; ok: false; error: string }
+  | { kind: "daemon-event"; subId: number; payload: unknown }
   | { kind: "ping"; seq: number }
   | { kind: "inspect"; requestId: number; timeoutMs: number }
   | { kind: "focus-app" };
@@ -52,7 +81,10 @@ export type ChildToHostMessage =
   | { kind: "open-app-placement"; appId: string; peerId: string | null }
   | { kind: "shortcut"; shortcut: ForwardedShortcut }
   | { kind: "focused" }
-  | { kind: "release-focus" };
+  | { kind: "release-focus" }
+  | { kind: "daemon-call"; callId: number; call: DaemonCall }
+  | { kind: "daemon-listen"; subId: number; event: RelayedEvent; peerId: string | null }
+  | { kind: "daemon-unlisten"; subId: number };
 
 /** What the native shell delivers to the host: the sender's identity comes from its webview label. */
 export interface ChildToHostEnvelope {
@@ -81,6 +113,32 @@ function parseShortcut(value: unknown): ForwardedShortcut | null {
     altKey: altKey as boolean,
     shiftKey: shiftKey as boolean,
   };
+}
+
+function oneOf<T extends string>(allowed: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value);
+}
+
+function parsePeerId(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" && value.length > 0 && value.length <= 200 ? value : undefined;
+}
+
+const MAX_RELAYED_ARGS = 4;
+
+export function parseDaemonCall(value: unknown): DaemonCall | null {
+  if (!isRecord(value)) return null;
+  if (value.op === "client") {
+    const peerId = parsePeerId(value.peerId);
+    if (!oneOf(RELAYED_CLIENT_METHODS, value.method) || peerId === undefined) return null;
+    if (!Array.isArray(value.args) || value.args.length > MAX_RELAYED_ARGS) return null;
+    return { op: "client", method: value.method, peerId, args: value.args };
+  }
+  if (value.op === "invoke") {
+    if (!oneOf(RELAYED_COMMANDS, value.cmd) || !isRecord(value.args)) return null;
+    return { op: "invoke", cmd: value.cmd, args: value.args };
+  }
+  return null;
 }
 
 /** Rebuilds a typed message from untrusted JSON, keeping only the declared fields. */
@@ -122,6 +180,17 @@ export function parseChildToHostMessage(value: unknown): ChildToHostMessage | nu
       const shortcut = parseShortcut(value.shortcut);
       return shortcut ? { kind: "shortcut", shortcut } : null;
     }
+    case "daemon-call": {
+      const call = parseDaemonCall(value.call);
+      return isFiniteInt(value.callId) && call ? { kind: "daemon-call", callId: value.callId, call } : null;
+    }
+    case "daemon-listen": {
+      const peerId = parsePeerId(value.peerId);
+      if (!isFiniteInt(value.subId) || !oneOf(RELAYED_EVENTS, value.event) || peerId === undefined) return null;
+      return { kind: "daemon-listen", subId: value.subId, event: value.event, peerId };
+    }
+    case "daemon-unlisten":
+      return isFiniteInt(value.subId) ? { kind: "daemon-unlisten", subId: value.subId } : null;
     default:
       return null;
   }
@@ -142,6 +211,12 @@ export function parseHostToChildMessage(value: unknown): HostToChildMessage | nu
         : null;
     case "focus-app":
       return { kind: "focus-app" };
+    case "daemon-result":
+      if (!isFiniteInt(value.callId)) return null;
+      if (value.ok === true) return { kind: "daemon-result", callId: value.callId, ok: true, value: value.value };
+      return typeof value.error === "string" ? { kind: "daemon-result", callId: value.callId, ok: false, error: value.error } : null;
+    case "daemon-event":
+      return isFiniteInt(value.subId) ? { kind: "daemon-event", subId: value.subId, payload: value.payload } : null;
     default:
       return null;
   }

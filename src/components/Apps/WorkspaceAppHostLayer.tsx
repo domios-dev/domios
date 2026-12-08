@@ -21,7 +21,8 @@ import {
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
-import { traceDockEvent } from "./dockZoneTrace";
+import { traceDockEvent, useMountMembershipTrace } from "./dockZoneTrace";
+import { unlistedAppFate } from "./appMountMembership";
 import { appSurfaceVisible } from "./appSurfaceVisibility";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
@@ -542,8 +543,9 @@ export function WorkspaceAppHostLayer({
     };
   }, []);
 
-  const { activeAppsById, appPeerById } = useMemo(() => {
+  const { activeAppsById, appPeerById, keptFromEntry } = useMemo(() => {
     const map = new Map<string, ActiveAppInstance>();
+    const keptFromEntry: string[] = [];
     const peers = new Map<string, string>();
     const authoritativeWorkspaces = new Set<string>();
     const mergeApp = (app: ActiveAppInstance, ownerPeer: string | null = null) => {
@@ -580,16 +582,20 @@ export function WorkspaceAppHostLayer({
     for (const [appId, cached] of lastKnownAppsRef.current.entries()) {
       if (map.has(appId)) continue;
       const rememberedPeer = workspaceAppsSelectionStore.getAppPeer(appId);
-      if (!rememberedPeer && authoritativeWorkspaces.has(cached.workspace_id)) {
+      const fate = unlistedAppFate({
+        entryMode: windowState.entries[appId]?.mode ?? null,
+        remotePeer: Boolean(rememberedPeer),
+        absentFromLoadedFeed: authoritativeWorkspaces.has(cached.workspace_id),
+      });
+      if (!fate.keep) {
         lastKnownAppsRef.current.delete(appId);
-      } else if (windowState.entries[appId]) {
-        map.set(appId, cached);
-        if (rememberedPeer) peers.set(appId, rememberedPeer);
-      } else {
-        lastKnownAppsRef.current.delete(appId);
+        continue;
       }
+      map.set(appId, cached);
+      if (rememberedPeer) peers.set(appId, rememberedPeer);
+      if (fate.fromEntry) keptFromEntry.push(appId);
     }
-    return { activeAppsById: map, appPeerById: peers };
+    return { activeAppsById: map, appPeerById: peers, keptFromEntry };
   }, [
     allAppsFeed.active,
     primaryWorkspaceId,
@@ -605,6 +611,8 @@ export function WorkspaceAppHostLayer({
     extraPeerFeeds,
     windowState.entries,
   ]);
+
+  useMountMembershipTrace(primaryWorkspaceId, windowState.entries, activeAppsById, keptFromEntry);
 
   const appPeerByIdRef = useRef(appPeerById);
   appPeerByIdRef.current = appPeerById;

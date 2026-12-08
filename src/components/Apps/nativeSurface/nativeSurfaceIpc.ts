@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEV_BUILD } from "../../../lib/devBuild";
+import { handleSurfaceDaemonMessage, resetSurfaceDaemonRelay } from "./nativeSurfaceDaemonHost";
 import type { NativeSurfaceSyncEntry } from "./nativeSurfaceModel";
 import {
   EVENT_CHILD_TO_HOST,
@@ -64,6 +65,7 @@ export function mountNativeSurface(params: MountNativeSurfaceParams): Promise<vo
 }
 
 export function unmountNativeSurface(key: string): Promise<void> {
+  resetSurfaceDaemonRelay(key);
   return invoke("app_surface_unmount", { key });
 }
 
@@ -102,6 +104,10 @@ export async function snapshotNativeSurface(key: string): Promise<Blob | null> {
   }
 }
 
+function relayToChild(key: string, message: HostToChildMessage): void {
+  void postToNativeSurface(key, message).catch(() => undefined);
+}
+
 type ChildMessageHandler = (message: ChildToHostMessage) => void;
 const childHandlers = new Map<string, Set<ChildMessageHandler>>();
 let childListen: Promise<void> | null = null;
@@ -113,6 +119,10 @@ function ensureChildListener(): void {
     if (!envelope || typeof envelope.key !== "string") return;
     const message = parseChildToHostMessage(envelope.message);
     if (!message) return;
+    // The relay serves the surface whether or not a slot is mounted for it right now.
+    if (handleSurfaceDaemonMessage(envelope.key, message, relayToChild)) return;
+    // A page load (first, or after a crash) starts without subscriptions.
+    if (message.kind === "ready") resetSurfaceDaemonRelay(envelope.key);
     for (const handler of childHandlers.get(envelope.key) ?? []) handler(message);
   }).then(() => undefined);
 }
