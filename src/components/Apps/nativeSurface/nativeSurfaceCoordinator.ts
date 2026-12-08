@@ -9,6 +9,7 @@
  * - host cover (area Ask, "stopped · Reload"), or a move or resize of the slot in progress.
  * Covering takes a snapshot of the live webview first, then hides the webview and shows the
  * snapshot in the slot, so the swap is invisible; the webview goes live again once the cover ends.
+ * A surface covered straight from hidden or under a drag gets its still once nothing moves.
  * Host UI that floats above app slots without a portal must carry `data-host-layer`.
  */
 import {
@@ -109,6 +110,8 @@ class NativeSurfaceCoordinator {
   private readonly movedDuringInteraction = new Set<string>();
   private readonly awaitingLive = new Set<string>();
   private readonly revealArmed = new Set<string>();
+  /** Covered without a still (from hidden, or under a drag): one is taken once things are at rest. */
+  private readonly stillWanted = new Set<string>();
   /** Shell commands run concurrently, so a mount waits for the same key's unmount to finish. */
   private readonly unmounting = new Map<string, Promise<void>>();
   private frame: number | null = null;
@@ -204,6 +207,7 @@ class NativeSurfaceCoordinator {
     this.states.delete(key);
     this.awaitingLive.delete(key);
     this.movedDuringInteraction.delete(key);
+    this.stillWanted.delete(key);
   }
 
   private get interactionActive(): boolean {
@@ -352,6 +356,7 @@ class NativeSurfaceCoordinator {
         if (previousPhase === "live" && this.interactionActive && presentation.reason === "overlay") {
           // Something is being dragged over it: waiting for a snapshot would draw it over the drag.
           state.phase = "covered";
+          this.stillWanted.add(key);
         } else if (previousPhase === "live") {
           state.phase = "covering";
           // Without a snapshot the slot shows its background while covered; it never stays live under host UI.
@@ -363,9 +368,15 @@ class NativeSurfaceCoordinator {
           });
         } else if (previousPhase === "hidden") {
           state.phase = "covered";
+          if (presentation.reason === "overlay") this.stillWanted.add(key);
         }
       } else {
         state.phase = presentation.kind;
+        this.stillWanted.delete(key);
+      }
+      if (state.phase === "covered" && !this.interactionActive && this.ready.has(key) && this.stillWanted.delete(key)) {
+        // The webview is already hidden; its still comes from WebKit without a screen update.
+        void registration.captureSnapshot().catch(() => undefined);
       }
       decided.push({ registration, state, presentation, previousPhase, z });
     }

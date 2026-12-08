@@ -340,7 +340,14 @@ pub(crate) async fn app_surface_snapshot(
 ) -> Result<tauri::ipc::Response, String> {
     require_host(&webview)?;
     let label = surface_label(&key)?;
-    native::snapshot(&app, &label)
-        .await
-        .map(tauri::ipc::Response::new)
+    let started = std::time::Instant::now();
+    let still = native::snapshot(&app, &label).await;
+    if super::probe_enabled() {
+        let outcome = match &still {
+            Ok(bytes) => format!("{} bytes", bytes.len()),
+            Err(error) => format!("failed: {error}"),
+        };
+        log::info!(target: "app_surfaces", "still {label} after {} ms: {outcome}", started.elapsed().as_millis());
+    }
+    still.map(tauri::ipc::Response::new)
 }
