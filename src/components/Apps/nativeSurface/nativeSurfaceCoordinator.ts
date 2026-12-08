@@ -67,6 +67,13 @@ interface DecidedSurface {
   z: number;
 }
 
+/** A busy or hung page answers a snapshot late; host UI never waits longer than this for it. */
+const COVER_SNAPSHOT_DEADLINE_MS = 120;
+
+function coverDeadline(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, COVER_SNAPSHOT_DEADLINE_MS));
+}
+
 function rectOf(element: Element): CssRect {
   const rect = element.getBoundingClientRect();
   return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
@@ -342,10 +349,14 @@ class NativeSurfaceCoordinator {
 
       const previousPhase = state.phase;
       if (presentation.kind === "covered") {
-        if (previousPhase === "live") {
+        if (previousPhase === "live" && this.interactionActive && presentation.reason === "overlay") {
+          // Something is being dragged over it: waiting for a snapshot would draw it over the drag.
+          state.phase = "covered";
+        } else if (previousPhase === "live") {
           state.phase = "covering";
           // Without a snapshot the slot shows its background while covered; it never stays live under host UI.
-          void registration.captureSnapshot().catch(() => undefined).then(() => {
+          const snapshot = registration.captureSnapshot().catch(() => undefined);
+          void Promise.race([snapshot, coverDeadline()]).then(() => {
             if (state.phase !== "covering" || this.states.get(key) !== state) return;
             state.phase = "covered";
             this.invalidate();

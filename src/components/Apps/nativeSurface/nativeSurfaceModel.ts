@@ -141,11 +141,11 @@ export function syncEntryFor(
   if (presentation.kind === "live") {
     return { key, bounds: snapToDevicePixels(presentation.rect, devicePixelRatio), visible: true };
   }
-  // Hidden webviews keep their last bounds so showing them again never flashes at a stale size.
+  // An off-screen webview keeps its bounds: resizing it per frame makes WebKit relayout and
+  // repaint a page nobody sees (a busy one stalls the host). Going live moves it, then shows it.
   const bounds =
-    presentation.kind === "covered"
-      ? snapToDevicePixels(presentation.rect, devicePixelRatio)
-      : (previous?.bounds ?? { x: 0, y: 0, width: 0, height: 0 });
+    previous?.bounds ??
+    (presentation.kind === "covered" ? snapToDevicePixels(presentation.rect, devicePixelRatio) : { x: 0, y: 0, width: 0, height: 0 });
   return { key, bounds, visible: false };
 }
 

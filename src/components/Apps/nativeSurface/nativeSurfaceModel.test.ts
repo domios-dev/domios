@@ -146,13 +146,15 @@ describe("surfacesHeldOverCovering", () => {
 });
 
 describe("sync entries", () => {
-  it("keeps the previous bounds for a hidden surface and snaps live bounds", () => {
+  it("never moves or resizes a webview that is off screen, and snaps live bounds", () => {
     const live = syncEntryFor("k", { kind: "live", rect: slot }, 2, undefined);
     expect(live).toEqual({ key: "k", bounds: { x: 200, y: 100, width: 800, height: 600 }, visible: true });
     const hidden = syncEntryFor("k", { kind: "hidden" }, 2, live);
     expect(hidden).toEqual({ ...live, visible: false });
-    const covered = syncEntryFor("k", { kind: "covered", rect: { ...slot, x: 110 }, reason: "overlay" }, 2, live);
-    expect(covered).toEqual({ key: "k", bounds: { x: 220, y: 100, width: 800, height: 600 }, visible: false });
+    const covered = syncEntryFor("k", { kind: "covered", rect: { ...slot, x: 110, width: 500 }, reason: "moving" }, 2, live);
+    expect(covered).toEqual({ ...live, visible: false });
+    const firstCovered = syncEntryFor("k", { kind: "covered", rect: { ...slot, x: 110 }, reason: "overlay" }, 2, undefined);
+    expect(firstCovered).toEqual({ key: "k", bounds: { x: 220, y: 100, width: 800, height: 600 }, visible: false });
   });
 
   it("sends only entries whose native state changed", () => {

@@ -36,8 +36,8 @@ pub(crate) fn host_document_replaced(app: &codeterm_client_shell::app_runtime::A
     let _ = app;
 }
 
-/// Main thread. The main window is gone and took its child webviews with it; only the
-/// bookkeeping is left to drop.
+/// Main thread. The main window is gone and takes its child webviews with it; their content
+/// processes are ended (a hung page would outlive the client) and the bookkeeping dropped.
 pub(crate) fn host_window_destroyed(app: &codeterm_client_shell::app_runtime::AppHandle) {
     #[cfg(not(windows))]
     commands::close_all(app, commands::SurfaceTeardown::ForgetOnly);

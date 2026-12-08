@@ -104,14 +104,51 @@ pub(super) fn focus(app: &AppHandle, label: &str) -> Result<(), String> {
         .map_err(|error| format!("app surface: focus failed: {error}"))
 }
 
+/// A page that hangs never notices its view closing, so its content process is ended first.
 pub(super) fn close(app: &AppHandle, label: &str) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     super::gtk_layer::release(app, label)?;
     match app.get_webview(label) {
-        Some(child) => child
-            .close()
-            .map_err(|error| format!("app surface: close failed: {error}")),
+        Some(child) => {
+            #[cfg(target_os = "macos")]
+            end_content_process(&child);
+            child
+                .close()
+                .map_err(|error| format!("app surface: close failed: {error}"))
+        }
         None => Ok(()),
+    }
+}
+
+/// WebKit's own `_killWebContentProcess`; a WebKit without it, or one that throws, leaves the
+/// process to WebKit's normal teardown and only logs.
+#[cfg(target_os = "macos")]
+fn end_content_process(child: &CallerWebview) {
+    let label = child.label().to_owned();
+    let scheduled = child.with_webview(move |platform| {
+        let view = platform.inner().cast::<objc2::runtime::AnyObject>();
+        // SAFETY: wry hands out the live WKWebView of this child on the main thread.
+        let Some(view) = (unsafe { view.as_ref() }) else {
+            return;
+        };
+        let ended = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            let responds: bool =
+                objc2::msg_send![view, respondsToSelector: objc2::sel!(_killWebContentProcess)];
+            if responds {
+                let () = objc2::msg_send![view, _killWebContentProcess];
+            }
+            responds
+        }));
+        match ended {
+            Ok(true) => {}
+            Ok(false) => log::warn!(target: "app_surfaces", "{label}: WebKit cannot end its content process"),
+            Err(exception) => {
+                log::error!(target: "app_surfaces", "{label}: ending the content process raised {exception:?}")
+            }
+        }
+    });
+    if let Err(error) = scheduled {
+        log::warn!(target: "app_surfaces", "content process of {} not ended: {error}", child.label());
     }
 }
 
@@ -123,10 +160,20 @@ pub(super) fn surface_labels(app: &AppHandle) -> Vec<String> {
         .collect()
 }
 
-/// Main thread. The host window is gone; drop what the platform layer kept of it.
-pub(super) fn forget_host_window() {
+/// Main thread. The host window is gone; end the content processes of any child webview still
+/// alive and drop what the platform layer kept of the window.
+pub(super) fn forget_host_window(app: &AppHandle) {
     #[cfg(all(unix, not(target_os = "macos")))]
-    super::gtk_layer::reset();
+    {
+        let _ = app;
+        super::gtk_layer::reset();
+    }
+    #[cfg(target_os = "macos")]
+    for label in surface_labels(app) {
+        if let Some(child) = app.get_webview(&label) {
+            end_content_process(&child);
+        }
+    }
 }
 
 /// DEV probe: child webviews that exist right now.

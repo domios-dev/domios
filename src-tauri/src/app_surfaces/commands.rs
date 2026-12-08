@@ -66,7 +66,7 @@ pub(crate) fn close_all(app: &AppHandle, teardown: SurfaceTeardown) {
                 }
             }
         }
-        SurfaceTeardown::ForgetOnly => native::forget_host_window(),
+        SurfaceTeardown::ForgetOnly => native::forget_host_window(app),
     }
 }
 
