@@ -7,7 +7,9 @@ import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { SidebarShellRow, type SidebarOwnerTabRowProps } from "./SidebarShellRow";
 import { surfaceAttachmentsByOwner } from "./surfaceAttachmentModel";
-import { generalInventorySections, generalWorkspaceJobs, projectUtilityShells } from "../General/generalOverviewModel";
+import { generalInventorySections, generalWorkspaceJobs, peerInventorySections, projectUtilityShells } from "../General/generalOverviewModel";
+import { requestOpenJob } from "../Jobs/openJobEvent";
+import { usePeerJobs } from "../Jobs/usePeerJobs";
 import { ServiceDrawer, type DrawerState } from "../MeshPanel/ServiceDrawer";
 import { useMeshData, type MeshDataResult } from "../MeshPanel/useMeshData";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
@@ -90,6 +92,8 @@ export interface GeneralInventoryProps {
   folded?: boolean;
   /** Opens the machine's services in the main area. */
   onShowServices?: () => void;
+  /** A paired machine's General: its own jobs and services, read over the mesh. */
+  peer?: { peerId: string; name: string };
 }
 
 export interface GeneralInventoryAppsProp {
@@ -98,7 +102,7 @@ export interface GeneralInventoryAppsProp {
   allActive?: readonly ActiveAppInstance[];
 }
 
-export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onShowServices: _onShowServices, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
+export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onShowServices: _onShowServices, peer, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
   inventory: MeshDataResult;
   jobs: readonly MergedJob[];
   apps?: GeneralInventoryAppsProp;
@@ -116,8 +120,10 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   };
   const appCount = apps?.active.length ?? 0;
   const foldId = useId();
-  const sections = generalInventorySections({ resources: inventory.services, loading: inventory.loading, error: inventory.error }, inventory.thisMachine.name);
-  const shells = projectUtilityShells(workspaces, tabs, teams, generalWorkspaceId);
+  const snapshot = { resources: inventory.services, loading: inventory.loading, error: inventory.error };
+  const sections = peer ? peerInventorySections(snapshot, peer.peerId, peer.name) : generalInventorySections(snapshot, inventory.thisMachine.name);
+  // Another machine's shells are its own tabs; this list only knows this machine's.
+  const shells = peer ? [] : projectUtilityShells(workspaces, tabs, teams, generalWorkspaceId);
   const localJobs = generalWorkspaceJobs(jobs, generalWorkspaceId);
   const attachmentsByOwner = surfaceAttachmentsByOwner(Object.values(tabs));
   const resourceRows = (rows: typeof sections.services.rows) => rows.map((row) => <li key={row.resourceKey}>
@@ -163,7 +169,10 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   </>;
   const jobRows = <>
       {localJobs.map((job) => <li key={`${job.kind}:${mergedJobId(job)}`}>
-        {job.kind === "cron" ? <SidebarCronRow job={job.cron} tabs={tabs} onDeleted={onJobsChanged} />
+        {peer && job.kind === "cron" ? <SidebarResourceRow name={job.title} state={jobStateLabel(job.state)} icon={<Clock3 size={11} aria-hidden="true" />}
+            accessibleName={`Open job ${job.title} on ${peer.name}`}
+            onOpen={() => requestOpenJob({ workspaceId: generalWorkspaceId, target: { teamId: null, cronId: job.cron.id }, peerId: peer.peerId, peerName: peer.name })} />
+          : job.kind === "cron" ? <SidebarCronRow job={job.cron} tabs={tabs} onDeleted={onJobsChanged} />
           : <SidebarResourceRow name={job.title} state={jobStateLabel(job.state)} icon={<Clock3 size={11} aria-hidden="true" />}
             accessibleName={`Open job ${job.title}`} onOpen={() => onOpenJob(job)}
             actions={<DropdownMenu className="sidebar-team-cron-menu" menuLabel="Job actions"
@@ -190,7 +199,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   ] as const).filter((tile) => tile.count > 0);
   return <div className="min-w-0">
     {folded ? <div className="sidebar-general-fold min-w-0">
-      {tiles.length > 0 && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
+      {tiles.length > 0 && <div className="sidebar-general-tiles" role="group" aria-label={peer?.name ?? "This machine"}>
         {tiles.map((tile) => <button key={tile.key} type="button" data-testid={tile.testId} className="sidebar-general-tile"
           aria-expanded={selectedTile === tile.key} aria-controls={`${foldId}-${tile.key}`} onClick={() => toggleTile(tile.key)}
           title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
@@ -210,4 +219,16 @@ export function GeneralInventory(props: GeneralInventoryProps) {
   const allApps = useAllApps();
   const generalApps = filterAppsByScope(allApps.active, allApps.saved, { kind: "general" });
   return <GeneralInventorySections {...props} inventory={inventory} jobs={jobs} apps={{ active: generalApps.active, saved: generalApps.saved, allActive: allApps.active }} jobsFailed={failed} onJobsChanged={refresh} />;
+}
+
+/** The same tiles for a paired machine: its General's scheduled jobs (each opens on that machine) and its services. */
+export function RemoteGeneralInventory({ peerId, name, online, ...props }: GeneralInventoryProps & { peerId: string; name: string; online: boolean }) {
+  const inventory = useMeshData(0);
+  const remote = usePeerJobs(peerId, online);
+  // Only scheduled jobs: they are the ones another machine can open from here.
+  const jobs = useMemo(() => (remote.data?.jobs ?? []).filter((job) => job.kind === "cron"), [remote.data]);
+  const peer = useMemo(() => ({ peerId, name }), [peerId, name]);
+  // Without an open General session the sidebar has no id for that machine's General; its own snapshot does.
+  const generalWorkspaceId = props.generalWorkspaceId || remote.data?.workspaces.find((workspace) => workspace.protected)?.id || "";
+  return <GeneralInventorySections {...props} generalWorkspaceId={generalWorkspaceId} peer={peer} inventory={inventory} jobs={jobs} jobsFailed={remote.failed} onJobsChanged={remote.refresh} />;
 }

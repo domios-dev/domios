@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import type { Workspace } from "../../lib/types";
 import type { JobsOpenScope } from "../Jobs/jobsLayout";
 import type { JobsTarget } from "../Jobs/JobsView";
-import { GeneralInventory } from "./GeneralInventory";
+import { GeneralInventory, RemoteGeneralInventory } from "./GeneralInventory";
 import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
 import { GeneralWorkspaceTabs } from "./GeneralWorkspaceTabs";
 import {
@@ -286,6 +286,21 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
         onRenameTab={actions.renameTab}
         onNavigate={actions.activateTab}
       /></div>
+      {selectedPeer && <RemoteGeneralInventory
+        key={selectedPeer.peerId}
+        folded
+        peerId={selectedPeer.peerId}
+        name={selectedPeer.name}
+        online={selectedPeerReachable}
+        generalWorkspaceId={selectedPeerGeneralWorkspaceId}
+        workspaces={workspaces}
+        teams={data.teams}
+        tabs={data.tabs}
+        touchMode={data.touchMode}
+        onCloseTab={actions.closeTab}
+        onRenameTab={actions.renameTab}
+        onNavigate={actions.activateTab}
+      />}
       </div>
     </section>
   );
