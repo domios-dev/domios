@@ -617,21 +617,27 @@ async fn owner_mesh_relay_and_content_routes_succeed_while_remote_agents_and_res
     let (status, local_origin) = send_json(
         &h.state,
         Method::GET,
-        "/api/apps/local-origin",
+        "/api/apps/local-origin?peer=peer-a&app=app_r",
         Some(OWNER_TOKEN),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "local-origin: {local_origin}");
+    let mesh_port = h
+        .state
+        .svc
+        .workspace_apps()
+        .mesh_app_site_port("peer-a", "app_r")
+        .expect("the remote app has its own site");
     assert!(local_origin["origin"]
         .as_str()
         .unwrap()
-        .starts_with("http://127.0.0.1:"));
+        .ends_with(&format!(":{mesh_port}")));
 
     let (status, _) = send_json(
         &h.state,
         Method::GET,
-        "/api/apps/local-origin",
+        "/api/apps/local-origin?peer=peer-a&app=app_r",
         Some(&owner_mesh_token()),
         None,
     )
@@ -641,7 +647,7 @@ async fn owner_mesh_relay_and_content_routes_succeed_while_remote_agents_and_res
     let (status, _) = send_json(
         &h.state,
         Method::GET,
-        "/api/apps/local-origin",
+        "/api/apps/local-origin?peer=peer-a&app=app_r",
         Some(&h.tab_a_token),
         None,
     )

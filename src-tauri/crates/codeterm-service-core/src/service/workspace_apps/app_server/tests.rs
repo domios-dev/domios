@@ -12,6 +12,15 @@ use tower::ServiceExt;
 
 use super::*;
 
+const TOOLING_HOST: &str = "127.0.0.1:4100";
+
+fn tooling_gate() -> Arc<origin::SiteGate> {
+    Arc::new(origin::SiteGate {
+        binding: origin::ListenerBinding::Shared,
+        port: 4100,
+    })
+}
+
 #[tokio::test]
 async fn proxy_managed_backend_strips_set_cookie_and_service_worker_allowed() {
     let upstream_router = Router::new().route(
@@ -107,6 +116,7 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         lookup,
         mesh: Arc::new(Mutex::new(None)),
         svc: std::sync::Weak::new(),
+        gate: tooling_gate(),
     });
 
     // Dir app: mount route returns 502 with stderr detail instead of 404.
@@ -114,6 +124,7 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         .clone()
         .oneshot(
             Request::builder()
+                .header(header::HOST, TOOLING_HOST)
                 .uri("/apps/dir-app/api/ping")
                 .body(Body::empty())
                 .unwrap(),
@@ -133,6 +144,7 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         .clone()
         .oneshot(
             Request::builder()
+                .header(header::HOST, TOOLING_HOST)
                 .uri("/apps/dir-app/index.html")
                 .body(Body::empty())
                 .unwrap(),
@@ -146,6 +158,7 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         .clone()
         .oneshot(
             Request::builder()
+                .header(header::HOST, TOOLING_HOST)
                 .uri("/apps/backend-app/")
                 .body(Body::empty())
                 .unwrap(),
@@ -159,6 +172,7 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
     let sub_resp = app
         .oneshot(
             Request::builder()
+                .header(header::HOST, TOOLING_HOST)
                 .uri("/apps/backend-app/dashboard")
                 .body(Body::empty())
                 .unwrap(),
@@ -185,11 +199,13 @@ async fn core_backend_mount_reports_unavailable_without_hiding_static_routes() {
         lookup,
         mesh: Arc::new(Mutex::new(None)),
         svc: std::sync::Weak::new(),
+        gate: tooling_gate(),
     });
     let api = app
         .clone()
         .oneshot(
             Request::builder()
+                .header(header::HOST, TOOLING_HOST)
                 .uri("/apps/test/api/health")
                 .body(Body::empty())
                 .unwrap(),
@@ -200,6 +216,7 @@ async fn core_backend_mount_reports_unavailable_without_hiding_static_routes() {
     let asset = app
         .oneshot(
             Request::builder()
+                .header(header::HOST, TOOLING_HOST)
                 .uri("/apps/test/assets/main.js")
                 .body(Body::empty())
                 .unwrap(),

@@ -629,6 +629,7 @@ describe("Live Transcript built-in Workspace App", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameWindow,
+          origin: "http://127.0.0.1:49999",
           data: { protocol: DOMIOS_APP_PROTOCOL, type: "domios:ready" },
         }),
       );
@@ -639,6 +640,7 @@ describe("Live Transcript built-in Workspace App", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameWindow,
+          origin: "http://127.0.0.1:49999",
           data: {
             protocol: DOMIOS_APP_PROTOCOL,
             type: "domios:action",
@@ -650,6 +652,7 @@ describe("Live Transcript built-in Workspace App", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameWindow,
+          origin: "http://127.0.0.1:49999",
           data: {
             protocol: DOMIOS_APP_PROTOCOL,
             type: "domios:action",

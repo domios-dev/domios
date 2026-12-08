@@ -94,7 +94,7 @@ const METRICS_VIEW: AppEmbedSpec = {
 function makeCatalog(overrides?: Partial<EmbedAppsCatalogSnapshot>): EmbedAppsCatalogSnapshot {
   return {
     loaded: true,
-    localAppOrigin: "http://127.0.0.1:49000",
+    remoteAppOrigins: {},
     active: [
       {
         app_id: "app_canvas_1",

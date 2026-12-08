@@ -62,22 +62,11 @@ impl WorkspaceAppsRegistry {
         source: &WorkspaceAppSource,
     ) -> Result<String, WorkspaceAppError> {
         match source {
-            WorkspaceAppSource::Dir { entry, .. } => {
-                let port = self.ensure_server_port(svc)?;
-                Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}"))
+            WorkspaceAppSource::Dir { entry, .. } | WorkspaceAppSource::Core { entry, .. } => {
+                self.app_serve_url(svc, app_id, entry)
             }
-            WorkspaceAppSource::Backend => {
-                let port = self.ensure_server_port(svc)?;
-                Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/"))
-            }
-            WorkspaceAppSource::Builtin { .. } => {
-                let port = self.ensure_server_port(svc)?;
-                Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/index.html"))
-            }
-            WorkspaceAppSource::Core { entry, .. } => {
-                let port = self.ensure_server_port(svc)?;
-                Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}"))
-            }
+            WorkspaceAppSource::Backend => self.app_serve_url(svc, app_id, ""),
+            WorkspaceAppSource::Builtin { .. } => self.app_serve_url(svc, app_id, "index.html"),
             WorkspaceAppSource::Url { url, .. } => Ok(url.clone()),
             WorkspaceAppSource::Surface { .. } => Ok(String::new()),
         }

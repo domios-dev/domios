@@ -104,34 +104,42 @@ const EMPTY_SNAPSHOT: WorkspaceAppsSnapshot = {
   error: null,
 };
 
-let cachedLocalOrigin: string | null = null;
-let localOriginInFlight: Promise<string> | null = null;
+const cachedLocalOrigins = new Map<string, string>();
+const localOriginsInFlight = new Map<string, Promise<string>>();
 
 export function __setWorkspaceAppsClientForTest(override: WorkspaceAppsClientOverride | null): void {
   setWorkspaceAppsClientOverride(override);
-  cachedLocalOrigin = null;
-  localOriginInFlight = null;
+  cachedLocalOrigins.clear();
+  localOriginsInFlight.clear();
 }
 
-export function peekLocalWorkspaceAppOrigin(): string | null {
-  return cachedLocalOrigin;
+function remoteAppKey(peerId: string, appId: string): string {
+  return `${peerId}\u0000${appId}`;
 }
 
-export function getLocalWorkspaceAppOrigin(): Promise<string> {
-  if (cachedLocalOrigin) return Promise.resolve(cachedLocalOrigin);
-  if (localOriginInFlight) return localOriginInFlight;
+/** Cached local origin of a remote (Mesh) app; each remote app is its own site. */
+export function peekLocalWorkspaceAppOrigin(peerId: string, appId: string): string | null {
+  return cachedLocalOrigins.get(remoteAppKey(peerId, appId)) ?? null;
+}
+
+export function getLocalWorkspaceAppOrigin(peerId: string, appId: string): Promise<string> {
+  const key = remoteAppKey(peerId, appId);
+  const cached = cachedLocalOrigins.get(key);
+  if (cached) return Promise.resolve(cached);
+  const inFlight = localOriginsInFlight.get(key);
+  if (inFlight) return inFlight;
   const epoch = storeEpoch;
   const pending = resolveWorkspaceAppsClient()
-    .localOrigin()
+    .localOrigin(peerId, appId)
     .then((origin) => {
       const normalized = origin.replace(/\/+$/, "");
-      if (epoch === storeEpoch) cachedLocalOrigin = normalized;
+      if (epoch === storeEpoch) cachedLocalOrigins.set(key, normalized);
       return normalized;
     })
     .finally(() => {
-      if (localOriginInFlight === pending) localOriginInFlight = null;
+      if (localOriginsInFlight.get(key) === pending) localOriginsInFlight.delete(key);
     });
-  localOriginInFlight = pending;
+  localOriginsInFlight.set(key, pending);
   return pending;
 }
 
@@ -756,8 +764,8 @@ export function __seedWorkspaceAppsForTest(
 export function __resetWorkspaceAppsStoreForTest(): void {
   storeEpoch += 1;
   setWorkspaceAppsClientOverride(null);
-  cachedLocalOrigin = null;
-  localOriginInFlight = null;
+  cachedLocalOrigins.clear();
+  localOriginsInFlight.clear();
   entries.clear();
   for (const sub of peerRailSubscriptions.values()) sub.stop();
   peerRailSubscriptions.clear();

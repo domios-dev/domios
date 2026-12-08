@@ -51,7 +51,8 @@ export interface EmbedSavedAppLike {
 export interface EmbedAppsCatalogSnapshot {
   active: readonly EmbedActiveAppLike[];
   saved: readonly EmbedSavedAppLike[];
-  localAppOrigin: string | null;
+  /** Daemon-issued local origin per remote (Mesh) app id; empty for local tabs. */
+  remoteAppOrigins: Readonly<Record<string, string>>;
   loaded: boolean;
 }
 
@@ -200,7 +201,7 @@ export function buildChatEmbedUrl(
   view: Pick<AppEmbedSpec, "id" | "route">,
   params: Record<string, unknown>,
   peerId: string | null | undefined,
-  localAppOrigin: string | null,
+  remoteAppOrigin: string | null,
 ): { iframeUrl: string; targetOrigin: string } | null {
   const cleanRoute = view.route.trim().replace(/^\/+/, "");
   const [routePathRaw, routeQueryRaw] = cleanRoute.split("?", 2);
@@ -211,8 +212,8 @@ export function buildChatEmbedUrl(
   let basePrefix: string;
 
   if (peerId) {
-    if (!localAppOrigin) return null;
-    baseOrigin = localAppOrigin.replace(/\/+$/, "");
+    if (!remoteAppOrigin) return null;
+    baseOrigin = remoteAppOrigin;
     basePrefix = `/mesh-apps/${encodeURIComponent(peerId)}/${encodeURIComponent(instance.app_id)}`;
   } else {
     try {
@@ -380,7 +381,13 @@ export function resolveChatEmbed(input: {
     };
   }
 
-  const built = buildChatEmbedUrl(bestActive, view, params, tabScope.peerId, catalog.localAppOrigin);
+  const built = buildChatEmbedUrl(
+    bestActive,
+    view,
+    params,
+    tabScope.peerId,
+    catalog.remoteAppOrigins[bestActive.app_id] ?? null,
+  );
   if (!built) {
     return {
       status: "loading",

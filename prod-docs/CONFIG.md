@@ -123,6 +123,8 @@ enabled = true                   # Local orchestration-economics ledger; false o
 # Optional per-machine apps folder for apps/, apps-data/ and runtime/apps/ (default: <data_dir>).
 # Change via Settings -> General -> Apps folder, `domios app root set <PATH>`, or `domios config set apps.root <PATH>`.
 # root = "/path/to/domios-apps"
+# Port of the Workspace App origins (default: api.port + 10000; 0 = ephemeral each start).
+# origin_port = 17685
 ```
 
 ## Terminal transport diagnostics
@@ -248,4 +250,8 @@ Docs vectors build only on the first enabled hybrid-doc search. With docs hybrid
 
 Changing `apps.root` through **Settings → General → Apps folder**, `domios app root set <PATH>` (`--default` to reset), or `domios config set apps.root <PATH>` runs a verified safe move: running app backends stop, files copy and verify by count, byte size, and SHA-256 hash, the root switches atomically, and backends restart on the new folder. The previous folder is kept intact until the owner clicks **Delete** in Settings. Moving back onto it (including `--default`) replaces it with the current files as long as it is unchanged since the move; an edited folder is refused. Targets inside the current folder, non-empty unrelated folders, and unwritable locations are refused with typed errors. Only the owner or the local General agent (only when asked by the owner) may change `apps.root`; other agent tabs are refused (`403`). Inspect the active paths with `domios app root show` or `domios config get apps.root`.
 
-<!-- revision: 139 -->
+## App origin port
+
+Each Workspace App runs on its own origin. Origins are named by the app's id and share one port, `apps.origin_port`, so an app keeps its origin, and with it its browser storage, across restarts. When the key is unset, the port is `api.port + 10000` (prod 17685, DEV 17686). Set it with `domios config set apps.origin_port <PORT>` (owner or local General agent; `null` restores the default, `0` picks an ephemeral port every start). The new port takes effect on the next Domios start. If the port is taken, apps run on an ephemeral port for that run, and their storage starts fresh. The daemon log and `domios app root show` (`origin_port_warning`) both report the fallback.
+
+<!-- revision: 140 -->

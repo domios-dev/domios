@@ -567,7 +567,7 @@ test("chatEmbedActionModel enforces one-in-flight guard (no timers), gesture gat
 test("chatEmbedResolver resolves two distinct apps generically, enforces scopes, fallbacks, and Mesh URL proxy", () => {
   const catalog: EmbedAppsCatalogSnapshot = {
     loaded: true,
-    localAppOrigin: "http://127.0.0.1:49000",
+    remoteAppOrigins: {},
     active: [
       {
         app_id: "app_canvas_1",
@@ -675,7 +675,7 @@ test("a board embed runs only on the instance of the board's owner scope", () =>
   const resolve = (ownerScope: { kind: "tab"; tab_id: string } | null, active: ReturnType<typeof instance>[]) =>
     resolveChatEmbed({
       appSlug: "canvas", viewId: "board", params: { boardId: "b" }, tabScope: { tabId: "viewer" }, ownerScope,
-      catalog: { active, saved: [{ slug: "canvas", title: "Canvas", embeds: [CANVAS_BOARD_VIEW] }], localAppOrigin: null, loaded: true },
+      catalog: { active, saved: [{ slug: "canvas", title: "Canvas", embeds: [CANVAS_BOARD_VIEW] }], remoteAppOrigins: {}, loaded: true },
     });
   const general = instance("general", { kind: "general" });
   const owner = { kind: "tab" as const, tab_id: "author" };

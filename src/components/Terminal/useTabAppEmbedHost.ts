@@ -89,34 +89,36 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
   }, []);
 
   const apps = useAllApps(input.isActive, explicitPeerId);
-  const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
-    effectivePeerId ? peekLocalWorkspaceAppOrigin() : null,
-  );
+  const [remoteAppOrigins, setRemoteAppOrigins] = useState<Readonly<Record<string, string>>>({});
 
   useEffect(() => {
     if (!effectivePeerId || !input.isActive) return;
-    const cached = peekLocalWorkspaceAppOrigin();
-    if (cached) {
-      setLocalAppOrigin(cached);
-      return;
-    }
     let cancelled = false;
-    void getLocalWorkspaceAppOrigin()
-      .then((origin) => {
-        if (!cancelled) setLocalAppOrigin(origin);
-      })
-      .catch(() => undefined);
+    const record = (appId: string, origin: string) =>
+      setRemoteAppOrigins((prev) => (prev[appId] === origin ? prev : { ...prev, [appId]: origin }));
+    for (const instance of apps.active) {
+      const cached = peekLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id);
+      if (cached) {
+        record(instance.app_id, cached);
+        continue;
+      }
+      void getLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id)
+        .then((origin) => {
+          if (!cancelled) record(instance.app_id, origin);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       cancelled = true;
     };
-  }, [effectivePeerId, input.isActive]);
+  }, [apps.active, effectivePeerId, input.isActive]);
 
   const catalogFeed = useMemo(
     () =>
       createValueFeed<EmbedAppsCatalogSnapshot>({
         active: [],
         saved: [],
-        localAppOrigin: null,
+        remoteAppOrigins: {},
         loaded: false,
       }),
     [],
@@ -126,10 +128,10 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
     catalogFeed.set({
       active: apps.active,
       saved: apps.saved,
-      localAppOrigin,
+      remoteAppOrigins,
       loaded: apps.loaded,
     });
-  }, [apps.active, apps.loaded, apps.saved, catalogFeed, localAppOrigin]);
+  }, [apps.active, apps.loaded, apps.saved, catalogFeed, remoteAppOrigins]);
 
   const inputRef = useRef(input);
   inputRef.current = input;

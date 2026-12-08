@@ -66,6 +66,7 @@ import {
 } from "./workspaceAppHostModel";
 import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
+import { isAppSurfaceCrash, subscribeAppSurfaceCrashed } from "./appSurfaceFaults";
 import {
   appSurface,
   createEmptyDockZones,
@@ -169,7 +170,7 @@ export function WorkspaceAppView({
   const explicitPeerId = normalizeAppPeerId(peerId);
   const remotePeerId = explicitPeerId ?? relayTarget()?.id ?? null;
   const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
-    remotePeerId ? peekLocalWorkspaceAppOrigin() : null,
+    remotePeerId ? peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id) : null,
   );
   const [originError, setOriginError] = useState<string | null>(null);
 
@@ -193,15 +194,16 @@ export function WorkspaceAppView({
       setOriginError(null);
       return;
     }
-    const cached = peekLocalWorkspaceAppOrigin();
+    const cached = peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id);
     if (cached) {
       setLocalAppOrigin(cached);
       setOriginError(null);
       return;
     }
     let cancelled = false;
+    setLocalAppOrigin(null);
     setOriginError(null);
-    void getLocalWorkspaceAppOrigin()
+    void getLocalWorkspaceAppOrigin(remotePeerId, app.app_id)
       .then((origin) => {
         if (!cancelled) setLocalAppOrigin(origin);
       })
@@ -211,7 +213,7 @@ export function WorkspaceAppView({
     return () => {
       cancelled = true;
     };
-  }, [isSurface, remotePeerId]);
+  }, [isSurface, remotePeerId, app.app_id]);
 
   useEffect(() => {
     return () => {
@@ -327,6 +329,23 @@ export function WorkspaceAppView({
   });
   pendingReadyRef.current = handlePendingReady;
   activeReadyRef.current = handleActiveReady;
+  // Hidden apps are display:none so the webview stops rendering them (rAF and WebGL loops halt).
+  const framesHidden = surfaceVisible === false;
+  const exitingFrameKey = frames.find((frame) => frame.role === "exiting")?.key;
+  useEffect(() => {
+    if (framesHidden && exitingFrameKey) handleExitingTransitionEnd(exitingFrameKey, "opacity");
+  }, [framesHidden, exitingFrameKey, handleExitingTransitionEnd]);
+
+  // A crash is tied to the load it happened in; any reload (new nonce) clears it.
+  const [stoppedAtNonce, setStoppedAtNonce] = useState<number | null>(null);
+  const appStopped = stoppedAtNonce === reloadNonce;
+  const crashServeUrl = resolvedUrls?.serveUrl ?? null;
+  useEffect(() => {
+    if (!crashServeUrl) return;
+    return subscribeAppSurfaceCrashed((event) => {
+      if (isAppSurfaceCrash(event, app.app_id, crashServeUrl)) setStoppedAtNonce(reloadNonce);
+    });
+  }, [app.app_id, crashServeUrl, reloadNonce]);
 
   // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
   const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
@@ -925,7 +944,7 @@ export function WorkspaceAppView({
                 aria-hidden={isPending || isExiting ? true : undefined}
                 tabIndex={isPending || isExiting ? -1 : undefined}
                 className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
-                style={shieldFrame ? { pointerEvents: "none" } : undefined}
+                style={framesHidden ? { display: "none" } : shieldFrame ? { pointerEvents: "none" } : undefined}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
                 allow="autoplay; fullscreen; pointer-lock"
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}
@@ -953,6 +972,14 @@ export function WorkspaceAppView({
         )}
         {canAreaAsk && (
           <WorkspaceAppAreaAskLayer app={app} ask={areaAsk} onError={setActionError} />
+        )}
+        {appStopped && (
+          <div role="alert" data-testid="workspace-app-stopped" className="workspace-app-stopped">
+            <span>{app.title} stopped</span>
+            <button type="button" onClick={() => setReloadNonce((count) => count + 1)}>
+              Reload
+            </button>
+          </div>
         )}
       </div>
 

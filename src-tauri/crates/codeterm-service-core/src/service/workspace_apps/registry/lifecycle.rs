@@ -93,7 +93,8 @@ impl WorkspaceAppsRegistry {
             managed_backend,
             backend_base_dir,
         } = publication;
-        scope::with_app_lifecycle_commit(
+        let app_id = instance.app_id.clone();
+        let committed = scope::with_app_lifecycle_commit(
             svc,
             identities,
             caller_tab_id,
@@ -180,7 +181,9 @@ impl WorkspaceAppsRegistry {
                 self.persist_app(svc, &instance.app_id);
                 Ok(None)
             },
-        )
+        );
+        self.publish_app_site(&app_id);
+        committed
     }
 
     pub fn resolve_content_scope(&self, app_id: &str) -> Option<AppScope> {
@@ -261,7 +264,8 @@ impl WorkspaceAppsRegistry {
             managed_backend,
             backend_base_dir,
         } = publication;
-        scope::with_app_lifecycle_commit(
+        let app_id = instance.app_id.clone();
+        let committed = scope::with_app_lifecycle_commit(
             svc,
             identities,
             caller_tab_id,
@@ -328,7 +332,9 @@ impl WorkspaceAppsRegistry {
                 self.persist_app(svc, &instance.app_id);
                 Ok(())
             },
-        )
+        );
+        self.publish_app_site(&app_id);
+        committed
     }
 
     pub(crate) fn stop_backends_for_saved_dir(

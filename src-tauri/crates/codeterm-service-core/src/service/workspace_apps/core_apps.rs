@@ -676,12 +676,12 @@ pub(super) fn core_launch_source(
     slug: String,
     entry: String,
     app_id: &str,
-    port: u16,
+    app_origin: &str,
     data_dir: &Path,
     has_backend: bool,
 ) -> Result<(WorkspaceAppSource, String, Option<PathBuf>), WorkspaceAppError> {
     let entry = validate_entry(&entry)?;
-    let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
+    let serve_url = super::app_server::origin::app_serve_url(app_origin, app_id, &entry);
     let base = has_backend
         .then(|| materialize_core_runtime(svc, &slug, data_dir))
         .transpose()?;

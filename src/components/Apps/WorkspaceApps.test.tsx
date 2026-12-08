@@ -710,7 +710,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { protocol: "domios.app/99", type: "domios:send", text: "wrong protocol version" },
-          source: fakeFrameWindow,
+          source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
         }),
       );
       window.dispatchEvent(
@@ -729,7 +729,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { protocol: "domios.app/1", type: "domios:ready" },
-          source: fakeFrameWindow,
+          source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
         }),
       );
     });
@@ -766,13 +766,13 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { protocol: "domios.app/1", type: "domios:state", state: { zoom: 1 } },
-          source: fakeFrameWindow,
+          source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
         }),
       );
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "domios:state", state: { zoom: 2 } },
-          source: fakeFrameWindow,
+          source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
         }),
       );
       vi.advanceTimersByTime(300);
@@ -784,7 +784,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { protocol: "domios.app/1", type: "domios:action", action: "export_sprite", payload: { format: "png" } },
-          source: fakeFrameWindow,
+          source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
         }),
       );
       await Promise.resolve();
@@ -855,7 +855,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "domios:send", text: "please help" },
-          source: fakeFrameWindow,
+          source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
         }),
       );
     });
@@ -891,7 +891,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
 
     let resolveOrigin!: (origin: string) => void;
     const localOriginSpy = vi.fn(
-      () =>
+      (_peerId: string, _appId: string) =>
         new Promise<string>((resolve) => {
           resolveOrigin = resolve;
         }),
@@ -911,7 +911,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
 
     // Must NEVER mount an iframe pointed at the remote peer's 127.0.0.1:49999 before local origin resolves.
     expect(host.querySelector("iframe")).toBeNull();
-    expect(localOriginSpy).toHaveBeenCalledTimes(1);
+    expect(localOriginSpy.mock.calls).toEqual([["peer-blackstar", remoteDirApp.app_id]]);
 
     await act(async () => {
       resolveOrigin("http://127.0.0.1:54321");
@@ -1130,7 +1130,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         window.dispatchEvent(
           new MessageEvent("message", {
             data: { protocol: "domios.app/1", type: "domios:reveal", id: 1, path: "clip.mp4", gesture: true },
-            source: fakeFrameWindow,
+            source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
           }),
         );
         await Promise.resolve();
@@ -1152,7 +1152,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         window.dispatchEvent(
           new MessageEvent("message", {
             data: { protocol: "domios.app/1", type: "domios:reveal", id: 2, path: "clip.mp4" },
-            source: fakeFrameWindow,
+            source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
           }),
         );
         await Promise.resolve();
@@ -1173,7 +1173,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         window.dispatchEvent(
           new MessageEvent("message", {
             data: { protocol: "domios.app/1", type: "domios:reveal", id: 3, path: "clip.mp4" },
-            source: fakeFrameWindow,
+            source: fakeFrameWindow, origin: "http://127.0.0.1:45123",
           }),
         );
         await Promise.resolve();

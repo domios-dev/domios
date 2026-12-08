@@ -6,6 +6,10 @@ pub struct AppsConfig {
     pub root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_root: Option<String>,
+    /// Port of the Workspace App origins. Unset: `api.port + 10000`; `0`: a new ephemeral port
+    /// each start (app storage does not persist across restarts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_port: Option<u16>,
 }
 
 impl AppsConfig {

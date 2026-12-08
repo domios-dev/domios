@@ -26,6 +26,7 @@ mod browser_runtime;
 mod domapp;
 mod errors;
 mod focus;
+pub(crate) mod origin_port;
 pub(crate) mod root;
 mod source;
 use errors::{map_error, Refusal, RouteResult};
@@ -760,13 +761,26 @@ async fn delete_saved_app(
     .await
 }
 
-async fn local_origin(State(state): State<AppState>) -> RouteResult {
+#[derive(Deserialize)]
+struct MeshAppOriginQuery {
+    peer: String,
+    app: String,
+}
+
+/// Local origin under which a remote (Mesh) app is shown; each remote app is its own site.
+async fn local_origin(
+    State(state): State<AppState>,
+    Query(query): Query<MeshAppOriginQuery>,
+) -> RouteResult {
     let svc = state.svc.clone();
     let mesh = state.mesh.clone();
     run_blocking(move || {
-        let origin = svc
-            .workspace_apps()
-            .ensure_server_origin(&svc, Some(mesh))?;
+        let origin = svc.workspace_apps().ensure_mesh_app_origin(
+            &svc,
+            Some(mesh),
+            &query.peer,
+            &query.app,
+        )?;
         Ok(json!({ "origin": origin }))
     })
     .await

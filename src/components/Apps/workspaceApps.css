@@ -898,6 +898,29 @@
   white-space: nowrap;
 }
 
+.workspace-app-stopped {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ct-fg-muted, var(--ct-fg));
+  background: var(--ct-bg);
+}
+
+.workspace-app-stopped button {
+  padding: 4px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
 .workspace-app-notice.is-warn {
   border-color: color-mix(in srgb, var(--ct-yellow, #d29922) 55%, var(--ct-border));
 }

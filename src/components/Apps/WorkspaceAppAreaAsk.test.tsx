@@ -237,6 +237,7 @@ describe("WorkspaceAppView area Ask", () => {
           window.dispatchEvent(
             new MessageEvent("message", {
               source: fakeFrameWindow as unknown as MessageEventSource,
+              origin: "http://127.0.0.1:45123",
               data: {
                 protocol: "domios.app/1",
                 type: "domios:inspect-result",
@@ -507,6 +508,7 @@ describe("WorkspaceAppView area Ask", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameA as unknown as MessageEventSource,
+          origin: "http://127.0.0.1:45123",
           data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
         }),
       );
@@ -518,6 +520,7 @@ describe("WorkspaceAppView area Ask", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameA as unknown as MessageEventSource,
+          origin: "http://127.0.0.1:45123",
           data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
         }),
       );

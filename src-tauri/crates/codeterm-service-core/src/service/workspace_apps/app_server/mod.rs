@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -26,9 +25,13 @@ use crate::MeshStateHandle;
 
 mod bridge;
 mod mesh;
+pub mod origin;
+mod sites;
 
 pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
 pub use mesh::proxy_local_url_content;
+pub use origin::loopback_equivalent;
+pub use sites::{AppSitePool, OriginPortFallback, OriginPortStatus};
 
 const STREAM_CHUNK_BYTES: usize = 65536;
 pub(super) const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -77,6 +80,7 @@ pub(super) struct AppServerState {
     pub(super) lookup: AppTargetLookup,
     pub(super) mesh: MeshStateSlot,
     pub(super) svc: std::sync::Weak<ServiceContext>,
+    pub(super) gate: Arc<origin::SiteGate>,
 }
 
 pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -90,7 +94,7 @@ pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::n
 
 pub struct AppServerHandle {
     port: u16,
-    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    shutdown: Vec<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl AppServerHandle {
@@ -101,52 +105,15 @@ impl AppServerHandle {
 
 impl Drop for AppServerHandle {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
+        for tx in self.shutdown.drain(..) {
             let _ = tx.send(());
         }
     }
 }
 
-pub fn start_app_server(
-    rt: &tokio::runtime::Handle,
-    lookup: AppTargetLookup,
-    mesh: MeshStateSlot,
-    svc: std::sync::Weak<ServiceContext>,
-) -> Result<AppServerHandle, WorkspaceAppError> {
-    let std_listener = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .map_err(|e| WorkspaceAppError::Internal(format!("bind isolated app server: {e}")))?;
-    let port = std_listener
-        .local_addr()
-        .map_err(|e| WorkspaceAppError::Internal(format!("read app server port: {e}")))?
-        .port();
-    std_listener
-        .set_nonblocking(true)
-        .map_err(|e| WorkspaceAppError::Internal(format!("configure app server socket: {e}")))?;
-
-    let _guard = rt.enter();
-    let listener = tokio::net::TcpListener::from_std(std_listener)
-        .map_err(|e| WorkspaceAppError::Internal(format!("adopt app server listener: {e}")))?;
-
-    let router = build_router(AppServerState { lookup, mesh, svc });
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    rt.spawn(async move {
-        let server = axum::serve(listener, router).with_graceful_shutdown(async move {
-            let _ = shutdown_rx.await;
-        });
-        if let Err(error) = server.await {
-            log::warn!("[workspace-apps] isolated app server exited: {error}");
-        }
-    });
-
-    Ok(AppServerHandle {
-        port,
-        shutdown: Some(shutdown_tx),
-    })
-}
-
 fn build_router(state: AppServerState) -> Router {
     Router::new()
-        .route(BRIDGE_SCRIPT_PATH, get(bridge::serve_bridge_js))
+        .route(BRIDGE_SCRIPT_PATH, get(serve_bridge_asset))
         .route("/apps/{app_id}", any(serve_entry))
         .route("/apps/{app_id}/", any(serve_entry))
         .route("/apps/{app_id}/{*rel_path}", any(serve_asset))
@@ -174,6 +141,25 @@ pub fn matches_backend_mount(rel_path: &str, mount: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+async fn serve_bridge_asset(State(state): State<AppServerState>, headers: HeaderMap) -> Response {
+    if let Some(refused) = sites::refuse_foreign_asset(&state.gate, &headers) {
+        return refused;
+    }
+    bridge::serve_bridge_js().await
+}
+
+fn refuse_foreign_app(
+    state: &AppServerState,
+    headers: &HeaderMap,
+    app_id: &str,
+) -> Option<Response> {
+    sites::refuse_foreign_site(
+        &state.gate,
+        headers,
+        &origin::SiteKey::App(app_id.to_string()),
+    )
+}
+
 async fn serve_entry(
     State(state): State<AppServerState>,
     AxumPath(app_id): AxumPath<String>,
@@ -182,6 +168,9 @@ async fn serve_entry(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(refused) = refuse_foreign_app(&state, &headers, &app_id) {
+        return refused;
+    }
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
@@ -216,6 +205,9 @@ async fn serve_asset(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(refused) = refuse_foreign_app(&state, &headers, &app_id) {
+        return refused;
+    }
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
