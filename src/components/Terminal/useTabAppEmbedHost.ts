@@ -137,13 +137,13 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
   // An embed frames an app only once the native shell admits its origin (see appFrameAdmission).
   const admissionVersion = useAppFrameAdmissionVersion();
   useLayoutEffect(() => {
-    const frameable = (url: string) => {
+    const frameable = (url: string, urlSource = false) => {
       const origin = appTargetOrigin(url);
-      if (origin && !isAppFrameOriginAdmitted(origin)) void admitAppFrameOrigin(origin);
+      if (origin && !isAppFrameOriginAdmitted(origin)) void admitAppFrameOrigin(origin, urlSource);
       return origin !== null && isAppFrameOriginAdmitted(origin);
     };
     catalogFeed.set({
-      active: apps.active.map((app) => (frameable(app.frame_url) ? app : { ...app, frame_url: "" })),
+      active: apps.active.map((app) => (frameable(app.frame_url, app.source.kind === "url") ? app : { ...app, frame_url: "" })),
       saved: apps.saved,
       remoteAppOrigins: Object.fromEntries(Object.entries(remoteAppOrigins).filter(([, origin]) => frameable(origin))),
       loaded: apps.loaded,

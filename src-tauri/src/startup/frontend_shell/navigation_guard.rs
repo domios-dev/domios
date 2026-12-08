@@ -90,8 +90,8 @@ impl ShellNavigationGuard {
     }
 
     /// Admits a Workspace App site for frame navigations; false when `raw` is not one.
-    pub(super) fn admit_app_frame_origin(&self, raw: &str) -> bool {
-        let Some(origin) = app_frame_origin(raw) else {
+    pub(super) fn admit_app_frame_origin(&self, raw: &str, url_source: bool) -> bool {
+        let Some(origin) = app_frame_origin(raw, url_source) else {
             return false;
         };
         let mut state = self.state.lock();
@@ -207,8 +207,9 @@ fn is_srcdoc_subframe_url(url: &Url) -> bool {
 
 /// The origin of a Workspace App site the daemon serves: `http`, an explicit port, no
 /// credentials, and a loopback IPv4 literal (Linux own addresses, macOS own ports) or an
-/// `app-`/`mesh-` `*.localhost` label (Windows). Anything else is never admitted.
-pub(super) fn app_frame_origin(raw: &str) -> Option<String> {
+/// `app-`/`mesh-` `*.localhost` label (Windows). A `url` app pointing at a local dev server may
+/// also name `localhost` or `[::1]`. Anything else (external sites) is never admitted.
+pub(super) fn app_frame_origin(raw: &str, url_source: bool) -> Option<String> {
     let url = Url::parse(raw.trim()).ok()?;
     if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
         return None;
@@ -217,6 +218,7 @@ pub(super) fn app_frame_origin(raw: &str) -> Option<String> {
     let host = url.host_str()?;
     let app_site = match host.parse::<Ipv4Addr>() {
         Ok(ip) => ip.is_loopback(),
+        Err(_) if url_source && matches!(host, "localhost" | "[::1]") => true,
         Err(_) => host.strip_suffix(".localhost").is_some_and(|label| {
             (label.starts_with("app-") || label.starts_with("mesh-")) && !label.contains('.')
         }),
