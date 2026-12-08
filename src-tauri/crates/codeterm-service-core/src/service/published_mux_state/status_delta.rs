@@ -1,3 +1,4 @@
+use codeterm_types::pty::AgentLiveState;
 use serde_json::{json, Map, Value};
 
 pub(super) fn equal_except(a: &Value, b: &Value, ignored: &[&str]) -> bool {
@@ -14,11 +15,37 @@ pub(super) fn equal_except(a: &Value, b: &Value, ignored: &[&str]) -> bool {
     }
 }
 
-pub(super) fn event(base: u64, before: &Value, generation: u64, after: &Value) -> Value {
-    status_changes(before, after).map_or_else(
-        || json!({"generation": generation}),
-        |tabs| json!({"generation": generation, "base_generation": base, "status_deltas": tabs}),
+/// The client event for a change, plus `Some(ticker_only)` when it is a status
+/// delta; `None` means clients refetch the whole state.
+pub(super) fn frame(
+    base: u64,
+    before: &Value,
+    generation: u64,
+    after: &Value,
+) -> (Value, Option<bool>) {
+    let Some(tabs) = status_changes(before, after) else {
+        return (json!({"generation": generation}), None);
+    };
+    let ticker_only = before.get("tab_statuses") == after.get("tab_statuses")
+        && tabs.keys().all(|id| ticker_only_tab(before, after, id));
+    (
+        json!({"generation": generation, "base_generation": base, "status_deltas": tabs}),
+        Some(ticker_only),
     )
+}
+
+fn ticker_only_tab(before: &Value, after: &Value, id: &str) -> bool {
+    let tab = |state: &Value| state.get("tabs").and_then(|tabs| tabs.get(id)).cloned();
+    let (Some(old), Some(new)) = (tab(before), tab(after)) else {
+        return false;
+    };
+    let durable = |tab: &Value| {
+        serde_json::from_value::<AgentLiveState>(tab.get("agent_state")?.clone())
+            .ok()
+            .map(|state| state.durable())
+    };
+    old.get("last_active_at_ms") == new.get("last_active_at_ms")
+        && durable(&old).is_some_and(|old| Some(old) == durable(&new))
 }
 
 fn status_changes(before: &Value, after: &Value) -> Option<Map<String, Value>> {
