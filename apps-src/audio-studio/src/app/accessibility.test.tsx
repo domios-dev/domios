@@ -26,7 +26,8 @@ it('names interactive controls and identifies regions as app panels and sheets o
   const doc = createFixtureDoc();
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision }] });
+    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision, dir: '/ws/projects/demo' }] });
+    if (url.endsWith('/config')) return Response.json({ ok: true, configPath: '/ws/aus.config.json', workspaceDir: '/ws', projectsRoot: './projects', projectsDir: '/ws/projects', projectsDirPinned: false });
     if (url.endsWith('/projects/demo')) return Response.json(doc);
     if (url.endsWith('/renders')) return Response.json({ renders: [42, 41].map((revision) => ({ schema: 'aus.render/1', project: 'demo', revision, path: `demo/${revision}/mix.wav`, durationSec: 32, sampleRate: 48000, bitDepth: 24, loudnessLufs: -14, peakDbfs: -1, stems: [], renderedAt: '', sha256: 'a' })) });
     if (url.includes('/log?')) return Response.json({ entries: [{ entryId: 'edit1', revision: 42, actor: { kind: 'agent' }, summary: 'Updated tone', changedIds: ['clip1'] }] });
@@ -50,6 +51,12 @@ it('names interactive controls and identifies regions as app panels and sheets o
   expect(screen.getByTestId('ab-side-b').textContent).toContain('rev 42');
   fireEvent.click(screen.getByRole('button', { name: 'Switch project' }));
   expectNamed(container);
+  fireEvent.click(screen.getByRole('button', { name: `More for ${doc.title}` }));
+  expectNamed(container);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete project' }));
+  expect(screen.getByRole('alertdialog', { name: `Delete ${doc.title}` })).toBeTruthy();
+  expectNamed(container);
+  fireEvent.keyDown(window, { key: 'Escape' });
   fireEvent.click(screen.getByRole('button', { name: 'Switch project' }));
 
   for (const key of ['1', '2', '3']) fireEvent.keyDown(window, { key, altKey: true });
@@ -60,11 +67,15 @@ it('names interactive controls and identifies regions as app panels and sheets o
   expect(screen.getByRole('button', { name: 'Mute Bass' }).getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByRole('button', { name: 'Solo Bass' }).getAttribute('aria-pressed')).toBe('false');
   expect(container.querySelector('[data-agent-id="clip:clip1"]')?.getAttribute('aria-label')).toMatch(/unselected, bar 1$/);
-  // The lean surface currently supplies no app context menus or settings button.
+  // The lean surface supplies no app context menus; Settings opens its right-side sheet.
   fireEvent.contextMenu(container.querySelector('[data-agent-id="timeline"]')!);
   fireEvent.contextMenu(container.querySelector('[data-agent-id="track:lane1"]')!);
   expect(screen.queryByRole('menu')).toBeNull();
-  expect(screen.queryByRole('button', { name: /settings/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+  await waitFor(() => expect(container.querySelector('[data-agent-id="settings-sheet"]')).not.toBeNull());
+  expectNamed(container);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(container.querySelector('[data-agent-id="settings-sheet"]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Select track Bass' }));
   expect(container.querySelector('[data-agent-id="inspector-mix"]')).not.toBeNull();
   expectNamed(container);
@@ -86,7 +97,8 @@ it('keeps bare lane deep links working with canonical lane region IDs', async ()
   const doc = createFixtureDoc();
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision }] });
+    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision, dir: '/ws/projects/demo' }] });
+    if (url.endsWith('/config')) return Response.json({ ok: true, configPath: '/ws/aus.config.json', workspaceDir: '/ws', projectsRoot: './projects', projectsDir: '/ws/projects', projectsDirPinned: false });
     if (url.endsWith('/projects/demo')) return Response.json(doc);
     if (url.endsWith('/renders')) return Response.json({ renders: [] });
     return Response.json({});
@@ -101,7 +113,8 @@ it('retains the backend reason for a failed owner render', async () => {
   const doc = createFixtureDoc();
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision }] });
+    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision, dir: '/ws/projects/demo' }] });
+    if (url.endsWith('/config')) return Response.json({ ok: true, configPath: '/ws/aus.config.json', workspaceDir: '/ws', projectsRoot: './projects', projectsDir: '/ws/projects', projectsDirPinned: false });
     if (url.endsWith('/projects/demo')) return Response.json(doc);
     if (url.endsWith('/renders')) return Response.json({ renders: [] });
     if (url.endsWith('/render') && init?.method === 'POST') return Response.json({ message: 'Disk is full' }, { status: 500 });
@@ -134,7 +147,8 @@ it('identifies the lanes region in an empty project', async () => {
   const doc = createFixtureDoc({ lanes: [], clips: [] });
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision }] });
+    if (url.endsWith('/projects')) return Response.json({ projects: [{ slug: doc.slug, title: doc.title, revision: doc.revision, dir: '/ws/projects/demo' }] });
+    if (url.endsWith('/config')) return Response.json({ ok: true, configPath: '/ws/aus.config.json', workspaceDir: '/ws', projectsRoot: './projects', projectsDir: '/ws/projects', projectsDirPinned: false });
     if (url.endsWith('/projects/demo')) return Response.json(doc);
     if (url.endsWith('/renders')) return Response.json({ renders: [] });
     return Response.json({ error: 'not_found' }, { status: 404 });

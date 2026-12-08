@@ -41,6 +41,7 @@ export interface ExtendedProjectStore extends ProjectStore {
   getAsks(slug: string): Promise<import('../src/shared/contract').Ask[]>;
   getVersioned(slug: string): Promise<{ doc: ProjectDoc; signature: string }>;
   remove(slug: string): Promise<void>;
+  invalidateRoot(): void;
   setHandlers(handlers: ReadonlyMap<string, OpHandler<any>>): void;
 }
 
@@ -64,16 +65,20 @@ export function createProjectStore(opts: {
   const locks = new Map<string, Promise<unknown>>();
   const docCache = new LRUCache<string, { signature: string; doc: ProjectDoc }>({ max: 128 });
   const metadataCache = new Map<string, { signature: string; slug: string; title: string; revision: number }>();
+  let rootGeneration = 0;
   const signature = (info: { ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
     `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
-  const remember = (slug: string, key: string, doc: ProjectDoc) => {
+  const remember = (slug: string, key: string, doc: ProjectDoc, gen = rootGeneration) => {
     const entry = { signature: key, doc };
-    docCache.set(slug, entry);
-    metadataCache.set(slug, { signature: key, slug: doc.slug, title: doc.title, revision: doc.revision });
+    if (gen === rootGeneration) {
+      docCache.set(slug, entry);
+      metadataCache.set(slug, { signature: key, slug: doc.slug, title: doc.title, revision: doc.revision });
+    }
     return entry;
   };
-  async function rememberWritten(slug: string, doc: ProjectDoc): Promise<void> {
-    remember(slug, signature(await fs.stat(docPath(slug), { bigint: true })), doc);
+  async function rememberWritten(slug: string, doc: ProjectDoc, gen = rootGeneration): Promise<void> {
+    if (gen !== rootGeneration) return;
+    remember(slug, signature(await fs.stat(docPath(slug), { bigint: true })), doc, gen);
   }
 
 
@@ -106,22 +111,30 @@ export function createProjectStore(opts: {
 
 
   async function readDocVersioned(slug: string): Promise<{ doc: ProjectDoc; signature: string }> {
-    const filePath = docPath(slug);
+    const gen = rootGeneration;
+    const projectDir = dir(slug);
+    const filePath = path.join(projectDir, 'head.json');
     try {
       const current = signature(await fs.stat(filePath, { bigint: true }));
-      const cached = docCache.get(slug);
+      const cached = gen === rootGeneration ? docCache.get(slug) : undefined;
       if (cached?.signature === current) {
-        return remember(slug, current, cached.doc);
+        return remember(slug, current, cached.doc, gen);
       }
-      const { doc } = await readProjectDocument(dir(slug));
+      const { doc } = await readProjectDocument(projectDir);
       const currentHead = signature(await fs.stat(filePath, { bigint: true }));
       if (currentHead !== current) return readDocVersioned(slug);
       const { asks: _legacyAsks, ...project } = doc as ProjectDoc & { asks?: unknown };
       project.samples = project.samples.map(({ analysisId: _legacyAnalysis, ...sample }: ProjectDoc['samples'][number] & { analysisId?: unknown }) => sample);
-      return remember(slug, currentHead, project as ProjectDoc);
+      return remember(slug, currentHead, project as ProjectDoc, gen);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' && !(await projectExists(dir(slug)))) { docCache.delete(slug); metadataCache.delete(slug); throw new NotFoundError('project_not_found', `Project "${slug}" was not found.`); }
+      if (code === 'ENOENT' && !(await projectExists(projectDir))) {
+        if (gen === rootGeneration) {
+          docCache.delete(slug);
+          metadataCache.delete(slug);
+        }
+        throw new NotFoundError('project_not_found', `Project "${slug}" was not found.`);
+      }
       throw err;
     }
   }
@@ -136,25 +149,36 @@ export function createProjectStore(opts: {
       handlers = nextHandlers;
     },
 
+    invalidateRoot() {
+      rootGeneration += 1;
+      docCache.clear();
+      metadataCache.clear();
+    },
+
     dir,
 
     async list() {
+      const gen = rootGeneration;
+      const root = config.projectsRoot;
       let entries;
       try {
-        entries = await fs.readdir(config.projectsRoot, { withFileTypes: true });
+        entries = await fs.readdir(root, { withFileTypes: true });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
         throw err;
       }
       const directories = entries.filter((entry) => entry.isDirectory() && SLUG_REGEX.test(entry.name));
       const existing = new Set(directories.map((entry) => entry.name));
-      for (const slug of metadataCache.keys()) if (!existing.has(slug)) { metadataCache.delete(slug); docCache.delete(slug); }
+      if (gen === rootGeneration) {
+        for (const slug of metadataCache.keys()) if (!existing.has(slug)) { metadataCache.delete(slug); docCache.delete(slug); }
+      }
       const projects = (await Promise.all(directories.map(async (entry) => {
         try {
-          const info = await fs.stat(docPath(entry.name), { bigint: true });
+          const projectDir = path.join(root, entry.name);
+          const info = await fs.stat(path.join(projectDir, 'head.json'), { bigint: true });
           const key = signature(info);
-          const located = { updatedAt: Number(info.mtimeMs), dir: path.resolve(dir(entry.name)) };
-          const metadata = metadataCache.get(entry.name);
+          const located = { updatedAt: Number(info.mtimeMs), dir: path.resolve(projectDir) };
+          const metadata = gen === rootGeneration ? metadataCache.get(entry.name) : undefined;
           if (metadata?.signature === key) return { slug: metadata.slug, title: metadata.title, revision: metadata.revision, ...located };
           const doc = await readDoc(entry.name);
           return { slug: doc.slug, title: doc.title, revision: doc.revision, ...located };
@@ -342,20 +366,23 @@ export function createProjectStore(opts: {
 
     async remove(slug: string): Promise<void> {
       assertValidSlug(slug);
+      let removedDir = '';
       return withProjectLock(slug, async () => {
+        removedDir = dir(slug);
         await readDoc(slug);
         const pins = await readPins(config.renderRoot, slug);
-        if (pins.pins.length || (await readActiveRenderRevisionsLocked(dir(slug))).length || await hasLiveLaneStagesLocked(dir(slug))) {
+        if (pins.pins.length || (await readActiveRenderRevisionsLocked(removedDir)).length || await hasLiveLaneStagesLocked(removedDir)) {
           throw new ConflictError('project_in_use', 'Project has pinned or active renders.');
         }
         docCache.delete(slug);
         metadataCache.delete(slug);
         await fs.rm(path.join(config.renderRoot, slug), { recursive: true, force: true });
-        for (const entry of await fs.readdir(dir(slug))) {
-          if (entry !== '.lock') await fs.rm(path.join(dir(slug), entry), { recursive: true, force: true });
+        for (const entry of await fs.readdir(removedDir)) {
+          if (entry !== '.lock') await fs.rm(path.join(removedDir, entry), { recursive: true, force: true });
         }
       }).then(async () => {
-        await fs.rmdir(dir(slug)).catch((error: NodeJS.ErrnoException) => {
+        if (!removedDir) return;
+        await fs.rmdir(removedDir).catch((error: NodeJS.ErrnoException) => {
           if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code ?? '')) throw error;
         });
       });

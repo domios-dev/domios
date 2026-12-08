@@ -1,5 +1,5 @@
 import type React from 'react';
-import { IconCircleCheck, IconDownload, IconLayoutSidebarLeftCollapse, IconLoader2, IconLayoutSidebarRightCollapse, IconLayoutBottombarCollapse, IconPlayerPause, IconPlayerPlay, IconRepeat, IconX } from '@tabler/icons-react';
+import { IconCircleCheck, IconDownload, IconLayoutSidebarLeftCollapse, IconLoader2, IconLayoutSidebarRightCollapse, IconLayoutBottombarCollapse, IconPlayerPause, IconPlayerPlay, IconRepeat, IconSettings, IconX } from '@tabler/icons-react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { PanelDef, PanelProps } from '../shared/contract';
 import { formatRelativeTime } from '../shared/change-display.mjs';
@@ -7,6 +7,7 @@ import { AbSegment } from './AbSegment';
 import { ExportSheet, RevealPathButton } from './ExportSheet';
 import { formatBarRange, trackVocabulary } from './format';
 import { ProjectSwitcher } from './ProjectSwitcher';
+import { SettingsSheet } from './SettingsSheet';
 import { InspectorSection } from './transport/InspectorSection';
 import { getListeningRevision } from './transport/transport-state';
 import { ARRANGER_MIN_HEIGHT_PX, isAskChangeEntry, type useAppShell } from './App';
@@ -83,7 +84,16 @@ export function AppShellView({
   canPlayProject,
   arrangerDefaultHeightPx,
   ensureRenderedStems,
-  executeTransportCommand
+  executeTransportCommand,
+  settingsSheetOpen,
+  setSettingsSheetOpen,
+  studioConfig,
+  studioConfigLoading,
+  savingProjectsRoot,
+  studioConfigError,
+  clearStudioConfigError,
+  handleDeleteProject,
+  handleCommitProjectsRoot,
 }: ReturnType<typeof useAppShell>) {
   return (
     <div
@@ -103,6 +113,7 @@ export function AppShellView({
             activeTitle={doc?.title}
             onOpen={refreshProjects}
             onSelectProject={(slug) => requestProjectSwitch(slug)}
+            onDeleteProject={handleDeleteProject}
           />
           {pendingProjectSwitch && (
             <button
@@ -264,6 +275,18 @@ export function AppShellView({
               {!doc || doc.clips.length === 0 ? 'Nothing to export yet' : 'Export audio, stems or MIDI'}
             </span>
           </div>
+
+          <button
+            type="button"
+            className={`aus-btn aus-btn-icon ${settingsSheetOpen ? 'aus-btn-active' : 'aus-btn-ghost'}`}
+            aria-label="Settings"
+            aria-expanded={settingsSheetOpen}
+            title="Settings (Ctrl+,)"
+            data-testid="settings-btn"
+            onClick={() => setSettingsSheetOpen((open) => !open)}
+          >
+            <IconSettings size={15} stroke={1.75} aria-hidden="true" />
+          </button>
         </div>
       </header>
 
@@ -595,6 +618,17 @@ export function AppShellView({
         onClose={() => setExportSheetOpen(false)}
         onExport={handleExportSubmit}
         capabilities={exportCapabilities}
+      />
+
+      <SettingsSheet
+        open={settingsSheetOpen}
+        config={studioConfig}
+        loading={studioConfigLoading}
+        saving={savingProjectsRoot}
+        error={studioConfigError}
+        onClose={() => setSettingsSheetOpen(false)}
+        onCommitProjectsRoot={handleCommitProjectsRoot}
+        onClearError={clearStudioConfigError}
       />
     </div>
   );

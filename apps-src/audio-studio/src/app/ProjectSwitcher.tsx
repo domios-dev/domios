@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IconCheck, IconChevronDown, IconCopy, IconDots, IconFolder, IconFolderOpen, IconSearch } from '@tabler/icons-react';
+import { IconCheck, IconChevronDown, IconCopy, IconDots, IconFolder, IconFolderOpen, IconSearch, IconTrash } from '@tabler/icons-react';
 import type { ProjectSummary } from './api';
 import { canRevealPath, copyTextToClipboard, revealPathInFolder } from './domios';
 import { formatUpdatedAgo } from './format';
@@ -9,6 +9,7 @@ export interface ProjectSwitcherProps {
   activeSlug: string | null;
   activeTitle?: string | null;
   onSelectProject: (slug: string) => void;
+  onDeleteProject?: (slug: string) => Promise<void>;
   onOpen?: () => void;
 }
 
@@ -21,6 +22,7 @@ export function ProjectSwitcher({
   activeSlug,
   activeTitle,
   onSelectProject,
+  onDeleteProject,
   onOpen,
 }: ProjectSwitcherProps): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -28,6 +30,9 @@ export function ProjectSwitcher({
   /** Slug whose ⋯ menu is open, and a short note after an action (Copied, or why the folder could not open). */
   const [menuSlug, setMenuSlug] = useState<string | null>(null);
   const [menuNote, setMenuNote] = useState<string | null>(null);
+  const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string | null>(null);
+  const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -57,6 +62,8 @@ export function ProjectSwitcher({
     setSearch('');
     setMenuSlug(null);
     setMenuNote(null);
+    setConfirmDeleteSlug(null);
+    setDeleteError(null);
   }, []);
 
   useEffect(() => {
@@ -71,11 +78,22 @@ export function ProjectSwitcher({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        // Escape folds an open row menu first, then the switcher.
-        if (menuSlug) { setMenuSlug(null); setMenuNote(null); } else close();
+        // Escape cancels inline delete confirmation first, then closes an open row menu, then closes the switcher.
+        if (confirmDeleteSlug) {
+          if (!deletingSlug) {
+            setConfirmDeleteSlug(null);
+            setDeleteError(null);
+          }
+        } else if (menuSlug) {
+          setMenuSlug(null);
+          setMenuNote(null);
+        } else if (!deletingSlug) {
+          close();
+        }
       }
     };
     const onPointerDown = (e: MouseEvent) => {
+      if (deletingSlug) return;
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         close();
       }
@@ -86,7 +104,21 @@ export function ProjectSwitcher({
       window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [open, close, menuSlug]);
+  }, [open, close, menuSlug, confirmDeleteSlug, deletingSlug]);
+
+  const handleConfirmDelete = async (slug: string) => {
+    if (!onDeleteProject || deletingSlug) return;
+    setDeletingSlug(slug);
+    setDeleteError(null);
+    try {
+      await onDeleteProject(slug);
+      setConfirmDeleteSlug((cur) => (cur === slug ? null : cur));
+    } catch (err) {
+      setDeleteError(err instanceof Error && err.message ? err.message : 'Could not delete project.');
+    } finally {
+      setDeletingSlug((cur) => (cur === slug ? null : cur));
+    }
+  };
 
   const triggerLabel = activeItem ? activeItem.title : activeTitle || 'No project';
 
@@ -146,7 +178,51 @@ export function ProjectSwitcher({
               filtered.map((p) => {
                 const isActive = p.slug === activeSlug;
                 const menuOpen = menuSlug === p.slug;
+                const confirmingDelete = confirmDeleteSlug === p.slug;
+                const isDeleting = deletingSlug === p.slug;
                 const dir = p.dir;
+                const hasMenu = Boolean(dir || onDeleteProject);
+                if (confirmingDelete) {
+                  return (
+                    <div
+                      key={p.slug}
+                      role="alertdialog"
+                      aria-label={`Delete ${p.title}`}
+                      className="aus-project-confirm"
+                      data-testid="project-delete-confirm"
+                    >
+                      <p className="aus-project-confirm-text">
+                        Delete {p.title}? Its edits, samples and renders are removed.
+                      </p>
+                      {deleteError && (
+                        <p role="alert" className="aus-project-error" data-testid="project-delete-error">
+                          {deleteError}
+                        </p>
+                      )}
+                      <div className="aus-project-confirm-actions">
+                        <button
+                          type="button"
+                          className="aus-btn aus-btn-ghost"
+                          disabled={isDeleting}
+                          onClick={() => {
+                            setConfirmDeleteSlug(null);
+                            setDeleteError(null);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="aus-btn aus-btn-danger"
+                          disabled={isDeleting}
+                          onClick={() => void handleConfirmDelete(p.slug)}
+                        >
+                          {isDeleting ? 'Deleting…' : 'Delete project'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div key={p.slug} className={`aus-project-row${isActive ? ' is-active' : ''}${menuOpen ? ' is-menu-open' : ''}`}>
                     <button
@@ -175,7 +251,7 @@ export function ProjectSwitcher({
                         </time>
                       )}
                     </button>
-                    {dir && (
+                    {hasMenu && (
                       <button
                         type="button"
                         className="aus-project-more"
@@ -183,14 +259,19 @@ export function ProjectSwitcher({
                         aria-haspopup="menu"
                         aria-expanded={menuOpen}
                         data-testid="project-more"
-                        onClick={() => { setMenuNote(null); setMenuSlug(menuOpen ? null : p.slug); }}
+                        onClick={() => {
+                          setMenuNote(null);
+                          setConfirmDeleteSlug(null);
+                          setDeleteError(null);
+                          setMenuSlug(menuOpen ? null : p.slug);
+                        }}
                       >
                         <IconDots size={14} stroke={1.75} aria-hidden="true" />
                       </button>
                     )}
-                    {dir && menuOpen && (
+                    {hasMenu && menuOpen && (
                       <div role="menu" aria-label={`${p.title} actions`} className="aus-project-menu" data-testid="project-menu">
-                        {canRevealPath() && (
+                        {dir && canRevealPath() && (
                           <button type="button" role="menuitem" className="aus-popover-row" onClick={() => {
                             void revealPathInFolder(dir).then((res) => {
                               if (res.ok) close();
@@ -201,13 +282,31 @@ export function ProjectSwitcher({
                             <span>Show in folder</span>
                           </button>
                         )}
-                        <button type="button" role="menuitem" className="aus-popover-row" onClick={() => {
-                          void copyTextToClipboard(dir).then((ok) => setMenuNote(ok ? 'Path copied' : 'Could not copy the path'));
-                        }}>
-                          <IconCopy size={14} stroke={1.75} className="aus-muted" aria-hidden="true" />
-                          <span>Copy path</span>
-                        </button>
-                        <div className="aus-project-path aus-mono" title={dir}>{dir}</div>
+                        {dir && (
+                          <button type="button" role="menuitem" className="aus-popover-row" onClick={() => {
+                            void copyTextToClipboard(dir).then((ok) => setMenuNote(ok ? 'Path copied' : 'Could not copy the path'));
+                          }}>
+                            <IconCopy size={14} stroke={1.75} className="aus-muted" aria-hidden="true" />
+                            <span>Copy path</span>
+                          </button>
+                        )}
+                        {onDeleteProject && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="aus-popover-row is-danger"
+                            onClick={() => {
+                              setMenuSlug(null);
+                              setMenuNote(null);
+                              setDeleteError(null);
+                              setConfirmDeleteSlug(p.slug);
+                            }}
+                          >
+                            <IconTrash size={14} stroke={1.75} aria-hidden="true" />
+                            <span>Delete project</span>
+                          </button>
+                        )}
+                        {dir && <div className="aus-project-path aus-mono" title={dir}>{dir}</div>}
                         {menuNote && <div role="status" className="aus-project-note">{menuNote}</div>}
                       </div>
                     )}

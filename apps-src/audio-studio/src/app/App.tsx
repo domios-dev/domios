@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import type { Actor, PanelDef, PanelProps, ProjectDoc, RenderManifest, StudioEvent } from '../shared/contract';
 import { AppShellView } from './AppShellView';
 import { useAppTransport } from './useAppTransport';
+import { ACTIVE_PROJECT_STORAGE_KEY, useProjectLifecycle } from './useProjectLifecycle';
 import { apiGet, apiUrl, createUiApi, getProject, listProjects, type ProjectSummary } from './api';
 import type { ExportOptions } from './ExportSheet';
 import { useExportCapabilities } from './useExportCapabilities';
@@ -56,8 +57,6 @@ export type RightPanelTab = 'inspector' | 'changes';
 interface AppChangeEntry extends ChangeEntry {
   actorKind?: Actor['kind'];
 }
-
-const ACTIVE_PROJECT_STORAGE_KEY = 'aus.active-project';
 
 const ASK_SUMMARY_RE =
   /^(?:Asked|Replied to|Resolved|Reopened|Updated)\s+(?:a\s+question|\d+\s+questions?|question)$/i;
@@ -187,8 +186,7 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
   const [activeSlug, setActiveSlug] = useState<string | null>(initialOpen?.project ?? null);
   const [projectStateReady, setProjectStateReady] = useState(isEmbed);
   const explicitProjectRef = useRef(Boolean(initialOpen?.project));
-  const lastPersistedProjectRef = useRef<string | null>(null);
-  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastProjectSlugRef = useRef<string | null>(null);
   const [doc, setDoc] = useState<ProjectDoc | null>(null);
   const [panelState, setPanelState] = useState<{ slug: string | null; panels: PanelVisibility }>(() => ({ slug: activeSlug, panels: readPanelVisibility(activeSlug) }));
   const visiblePanels = panelState.slug === activeSlug ? panelState.panels : readPanelVisibility(activeSlug);
@@ -429,14 +427,41 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     return () => window.removeEventListener('aus:transport', onTransport);
   }, [executeTransportCommand]);
 
+  // Load the list without adopting its backend-context order as an owner selection.
+  const refreshProjects = useCallback(async () => {
+    try {
+      const list = await listProjects();
+      setProjects(list);
+    } catch (err) {
+      setError((err as Error).message || 'Could not load projects.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const lifecycle = useProjectLifecycle({
+    isEmbed, projectStateReady, activeSlug, activeSlugRef, docRef, lastProjectSlugRef,
+    explicitProjectRef, playRequestRef, engine, stopRaf, commitTransportState,
+    setActiveSlug, setDoc, setError, setPendingProjectSwitch, setAgentCue,
+    setSaveStatus, setUpdatedMixRevision, setPlayLoading, setExportSheetOpen, refreshProjects,
+  });
+
   // Global DAW keyboard shortcuts (CONTRACT §14.4 & §14.7)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'Comma') {
+        e.preventDefault();
+        lifecycle.setSettingsSheetOpen((open) => !open);
+        return;
+      }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isEditableTarget(e.target) && !isEditableTarget(document.activeElement)) {
         const panel = ({ '1': 'left', '2': 'right', '3': 'bottom' } as const)[e.key as '1' | '2' | '3'];
         if (panel) { e.preventDefault(); togglePanel(panel); return; }
       }
-      if (e.key === 'Escape' && !isEditableTarget(e.target)) setVisiblePanels({ left: false, right: false, bottom: false });
+      if (e.key === 'Escape' && (lifecycle.settingsSheetOpen || exportSheetOpen)) return;
+      if (e.key === 'Escape' && !isEditableTarget(e.target)) {
+        setVisiblePanels({ left: false, right: false, bottom: false });
+      }
       const currentDoc = docRef.current;
       const cur = transportRef.current;
       handleGlobalKeyDown(e, {
@@ -451,7 +476,7 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [executeTransportCommand, togglePanel, setVisiblePanels]);
+  }, [executeTransportCommand, togglePanel, setVisiblePanels, lifecycle.settingsSheetOpen, lifecycle.setSettingsSheetOpen, exportSheetOpen]);
 
   // Subscribe to `cue` open handle (CONTRACT §14.5) — NEVER auto-plays or moves playhead!
   useEffect(() => {
@@ -480,23 +505,6 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     return () => { cancelled = true; };
   }, [isEmbed, persistedProject]);
 
-  useEffect(() => {
-    if (isEmbed || !projectStateReady) return;
-    try {
-      if (activeSlug) window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, activeSlug);
-      else window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
-    } catch { /* Storage is optional. */ }
-    if (!activeSlug || lastPersistedProjectRef.current === activeSlug) return;
-    lastPersistedProjectRef.current = activeSlug;
-    const project = activeSlug;
-    persistQueueRef.current = persistQueueRef.current.then(async () => {
-      await fetch(apiUrl('ui-state'), {
-        method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ lastProject: project }),
-      });
-    }).catch(() => {});
-  }, [activeSlug, isEmbed, projectStateReady]);
-
   const requestProjectSwitch = useCallback((project: string, target?: string, agent = false) => {
     explicitProjectRef.current = true;
     if (transportRef.current.playing && transportRef.current.source === 'project') {
@@ -508,24 +516,11 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     setPendingProjectSwitch(null);
   }, []);
 
-  // Load the list without adopting its backend-context order as an owner selection.
-  const refreshProjects = useCallback(async () => {
-    try {
-      const list = await listProjects();
-      setProjects(list);
-    } catch (err) {
-      setError((err as Error).message || 'Could not load projects.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     void refreshProjects();
   }, [refreshProjects]);
 
   // Load active project document whenever activeSlug changes (preserving playhead on same-project rev bumps).
-  const lastProjectSlugRef = useRef<string | null>(null);
   const refreshDoc = useCallback(
     async (slugToLoad: string) => {
       try {
@@ -1186,7 +1181,8 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     canPlayProject,
     arrangerDefaultHeightPx,
     ensureRenderedStems,
-    executeTransportCommand
+    executeTransportCommand,
+    ...lifecycle,
   };
 }
 
