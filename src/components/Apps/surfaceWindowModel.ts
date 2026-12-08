@@ -30,7 +30,7 @@ import {
   isDockZone,
   normalizeZoneRatios,
   resizeZoneRatios,
-  ZONE_MAX_SURFACES,
+  zoneHasRoomFor,
   type DockPlacementAction,
   type DockPlacementActor,
   type DockZone,
@@ -117,7 +117,7 @@ function nextTimestamp(explicitNow?: number): number {
   return logicalClock;
 }
 
-function workspaceSlotKey(workspaceId: string | null | undefined): string {
+export function workspaceSlotKey(workspaceId: string | null | undefined): string {
   const trimmed = workspaceId?.trim();
   return trimmed ? trimmed : DEFAULT_WORKSPACE_KEY;
 }
@@ -314,7 +314,6 @@ export function createInitialWindowState(
           if (!surface) continue;
           const key = surfaceKey(surface);
           if (seenInWs.has(key)) continue;
-          if (order.length >= ZONE_MAX_SURFACES[zone]) break;
           seenInWs.add(key);
           order.push(key);
           const existing = entries[key];
@@ -428,6 +427,8 @@ export interface DockSurfaceOptions {
   position?: DockRightPosition;
   viewport?: ViewportSize;
   now?: number;
+  /** Which zone keys take a slot; defaults to keys with a docked entry. */
+  isLiveKey?: (key: string) => boolean;
 }
 
 export function dockSurface(
@@ -441,13 +442,9 @@ export function dockSurface(
   const key = surfaceKey(surface);
   const existing = state.entries[key];
   const currentZone = findSurfaceZone(state.zones, key);
-  const targetZoneState = state.zones[zone];
-  const alreadyInTarget = currentZone === zone;
-
+  const isLiveKey = options.isLiveKey ?? ((k: string) => state.entries[k]?.mode === "docked");
   // Refuse docking into a full zone (Iris §3 & §5: full zones accept no new drops).
-  if (!alreadyInTarget && targetZoneState.order.length >= ZONE_MAX_SURFACES[zone]) {
-    return state;
-  }
+  if (!zoneHasRoomFor(zone, state.zones[zone].order, key, isLiveKey)) return state;
 
   const now = nextTimestamp(options.now);
   const nextEntries: Record<string, SurfaceWindowEntry> = { ...state.entries };
@@ -1088,7 +1085,7 @@ export function setSurfaceWorkspace(
   };
 }
 
-function pruneKeysFromZonesMap(zones: DockZonesMap, removed: ReadonlySet<string>): DockZonesMap {
+export function pruneKeysFromZonesMap(zones: DockZonesMap, removed: ReadonlySet<string>): DockZonesMap {
   let next: DockZonesMap | null = null;
   for (const zone of DOCK_ZONES) {
     const z = zones[zone];

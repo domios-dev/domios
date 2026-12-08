@@ -75,6 +75,7 @@ import {
   type DockZonesMap,
   type WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
+import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 import "./workspaceApps.css";
 import "./appFrameSwap.css";
 
@@ -491,6 +492,9 @@ export function WorkspaceAppView({
     appId: app.app_id,
     dockZone: mode === "docked" ? (dockZone ?? null) : "right",
     zones: zones ?? createEmptyDockZones(),
+    zoneHasRoom: zones
+      ? (zone) => workspaceAppWindowStore.zoneHasRoomFor(zone, appSurface(app.app_id))
+      : undefined,
     split: moreMenuOpen ? splitMenuState(appSurface(app.app_id)) : undefined,
     onSplit: (edge) => splitBesideMain(appSurface(app.app_id), app.workspace_id, edge),
     agentTabs,

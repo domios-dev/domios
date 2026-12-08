@@ -41,6 +41,8 @@ export interface BuildMoreMenuEntriesInput {
   /** Null for a split pane, which is in no dock zone. */
   dockZone: DockZone | null;
   zones: DockZonesMap;
+  /** Live-only zone capacity; defaults to counting every key in the zone. */
+  zoneHasRoom?: (zone: DockZone) => boolean;
   split?: SplitMenuState;
   onSplit: (edge: "right" | "bottom") => void;
   agentTabs: readonly WorkspaceAppAgentTab[];
@@ -65,6 +67,7 @@ export function buildMoreMenuEntries({
   appId,
   dockZone,
   zones,
+  zoneHasRoom,
   split,
   onSplit,
   agentTabs,
@@ -93,7 +96,8 @@ export function buildMoreMenuEntries({
         const moveItems: DropdownMenuEntry[] = DOCK_ZONES.map((zone) => {
           const isCurrent = zone === dockZone;
           const cap = ZONE_MAX_SURFACES[zone];
-          const isFull = !isCurrent && zones[zone].order.length >= cap;
+          const hasRoom = zoneHasRoom ? zoneHasRoom(zone) : zones[zone].order.length < cap;
+          const isFull = !isCurrent && !hasRoom;
           return {
             label: ZONE_LABELS[zone],
             selected: isCurrent,

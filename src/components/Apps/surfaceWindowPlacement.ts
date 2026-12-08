@@ -2,6 +2,7 @@ import { DEFAULT_VIEWPORT, type ViewportSize } from "./surfaceWindowGeometry";
 import {
   ZONE_MAX_SURFACES,
   findSurfaceZone,
+  zoneHasRoomFor,
   type DockPlacementAction,
   type DockPlacementActor,
   type DockZone,
@@ -34,6 +35,8 @@ export interface AgentPlacementRequest {
   authorized?: boolean;
   viewport?: ViewportSize;
   now?: number;
+  /** Which zone keys take a slot; defaults to keys with a docked entry. */
+  isLiveKey?: (key: string) => boolean;
 }
 
 export type AgentPlacementResult =
@@ -77,21 +80,22 @@ export function applyPlacementRequest(
     const zone: DockZone = request.zone ?? "right";
     const currentZone = findSurfaceZone(state.zones, key);
     const zoneState = state.zones[zone];
-    if (currentZone !== zone && zoneState.order.length >= ZONE_MAX_SURFACES[zone]) {
-      return {
-        ok: false,
-        error: "zone_full",
-        message: `Dock zone '${zone}' already holds ${ZONE_MAX_SURFACES[zone]} apps`,
-        state,
-      };
-    }
+    const isLiveKey = request.isLiveKey ?? ((k: string) => state.entries[k]?.mode === "docked");
+    const zoneFull: AgentPlacementResult = {
+      ok: false,
+      error: "zone_full",
+      message: `Dock zone '${zone}' already holds ${ZONE_MAX_SURFACES[zone]} apps`,
+      state,
+    };
+    if (!zoneHasRoomFor(zone, zoneState.order, key, isLiveKey)) return zoneFull;
     const wasZoneCollapsed =
       zoneState.order.length > 0 &&
       zoneState.order.every((k) => zoneState.hidden.includes(k));
     const wasSelfHidden = currentZone === zone && zoneState.hidden.includes(key);
     const reopenedCollapsed = wasZoneCollapsed || wasSelfHidden;
 
-    const docked = dockSurface(state, surface, request.workspaceId, zone, { viewport, now });
+    const docked = dockSurface(state, surface, request.workspaceId, zone, { viewport, now, isLiveKey });
+    if (findSurfaceZone(docked.zones, key) !== zone) return zoneFull;
     const event: DockPlacementEventRecord = {
       action: "dock",
       appId: request.appId,

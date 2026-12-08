@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -7,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import type { Tab, Workspace } from "../../lib/types";
+import type { Notification } from "../../lib/notificationTypes";
+import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 import {
   useAllApps,
   useWorkspaceApps,
@@ -373,10 +376,16 @@ export function WorkspaceAppHostLayer({
     return Array.from(set).sort().join(",");
   }, [extraPeerIds, selectedPeerId]);
 
+  const muxActions = useContext(MultiplexerActionsContext);
+  const handlePlacementRefused = useCallback(
+    (notice: Omit<Notification, "timestamp" | "read">) => muxActions?.upsertToast(notice),
+    [muxActions],
+  );
   useWorkspaceAppPlacementSync({
     subscribedPeersKey,
     activeWorkspaceIdRef,
     getViewport: currentViewport,
+    onRefused: handlePlacementRefused,
   });
 
   const targetWorkspaceId = selection.activeAppWorkspaceId;
@@ -859,6 +868,37 @@ export function WorkspaceAppHostLayer({
 
   const activeAppsByIdRef = useRef(activeAppsById);
   activeAppsByIdRef.current = activeAppsById;
+
+  // Re-run on feed changes only, so layout edits never prune against a feed that predates them.
+  useEffect(() => {
+    if (!allAppsFeed.loaded) {
+      workspaceAppWindowStore.syncOpenSurfaces("app", null, { prune: false });
+      return;
+    }
+    const openApps = new Set(activeAppsByIdRef.current.keys());
+    for (const entry of Object.values(workspaceAppWindowStore.get().entries)) {
+      if (entry.surfaceKind === "app" && workspaceAppsSelectionStore.getAppPeer(entry.surfaceId)) {
+        openApps.add(entry.surfaceId);
+      }
+    }
+    workspaceAppWindowStore.syncOpenSurfaces("app", openApps, {
+      prune: pruneGateOpenRef.current && !allAppsFeed.loading,
+    });
+  }, [
+    allAppsFeed.active,
+    allAppsFeed.loaded,
+    allAppsFeed.loading,
+    primaryFeed.active,
+    extraFeeds,
+    extraPeerFeeds,
+    selectedPeerAllAppsFeed.active,
+  ]);
+
+  useEffect(() => {
+    workspaceAppWindowStore.syncOpenSurfaces("tab", navigationReady ? new Set(Object.keys(tabs)) : null, {
+      prune: navigationReady && tabPruneGateOpenRef.current,
+    });
+  }, [navigationReady, tabs]);
 
   useEffect(() => {
     return surfaceDragOverlayStore.registerAppTearOffHandler((appId, bounds, dragHandoff) => {

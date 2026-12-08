@@ -32,6 +32,7 @@ import {
   undockSurfaceToFull,
   unsnapDockedSurfaceToFloating,
   updateSurfaceFloatingRect,
+  zoneHasRoomFor,
   type AgentPlacementRequest,
   type AgentPlacementResult,
   type DetachedAppBounds,
@@ -69,6 +70,12 @@ import {
   type RestoreGeometry,
 } from "./placementMemoryModel";
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
+import {
+  OPEN_SURFACES_UNKNOWN,
+  isLiveDockKey,
+  pruneClosedDockKeys,
+  type OpenSurfaces,
+} from "./dockLiveness";
 
 export const DOCK_LAYOUT_STORAGE_KEY = "codeterm.dockLayout.v3";
 
@@ -139,6 +146,8 @@ const initial = hydrateState();
 let state: SurfaceWindowState = initial.hydrated;
 let restoredAppIds: Set<string> = initial.restoredAppIds;
 let restoredTabIds: Set<string> = initial.restoredTabIds;
+let openSurfaces: OpenSurfaces = OPEN_SURFACES_UNKNOWN;
+const isLiveKey = (key: string): boolean => isLiveDockKey(state, openSurfaces, key);
 const listeners = new Set<() => void>();
 const placementRestoreListeners = new Set<(appId: string) => void>();
 
@@ -202,9 +211,11 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
     dockZone: DockZone = "right",
   ): void {
-    commit(setSurfaceWindowMode(state, surface, workspaceId, mode, viewport, dockZone), {
-      persist: true,
-    });
+    const next =
+      mode === "docked"
+        ? dockSurface(state, surface, workspaceId, dockZone, { viewport, isLiveKey })
+        : setSurfaceWindowMode(state, surface, workspaceId, mode, viewport, dockZone);
+    commit(next, { persist: true });
   },
   setMode(
     appId: string,
@@ -213,9 +224,7 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
     dockZone: DockZone = "right",
   ): void {
-    commit(setSurfaceWindowMode(state, appSurface(appId), workspaceId, mode, viewport, dockZone), {
-      persist: true,
-    });
+    workspaceAppWindowStore.setSurfaceMode(appSurface(appId), workspaceId, mode, viewport, dockZone);
   },
   dockSurface(
     surface: SurfaceRef,
@@ -226,6 +235,7 @@ export const workspaceAppWindowStore = {
     commit(
       dockSurface(state, surface, workspaceId, zone, {
         viewport: currentViewport(),
+        isLiveKey,
         ...options,
       }),
       { persist: true },
@@ -336,6 +346,7 @@ export const workspaceAppWindowStore = {
   applyPlacement(request: AgentPlacementRequest): AgentPlacementResult {
     const result = applyPlacementRequest(state, {
       viewport: currentViewport(),
+      isLiveKey,
       ...request,
     });
     if (result.ok) {
@@ -547,6 +558,21 @@ export const workspaceAppWindowStore = {
   removeApp(appId: string): void {
     workspaceAppWindowStore.removeSurface(appSurface(appId));
   },
+  /** Whether a dock zone can take this surface, counting only open docked surfaces. */
+  zoneHasRoomFor(zone: DockZone, surface: SurfaceRef): boolean {
+    return zoneHasRoomFor(zone, state.zones[zone].order, surfaceKey(surface), isLiveKey);
+  },
+  /** Records which surfaces of a kind are open; with prune, drops closed ones' keys from every zone. */
+  syncOpenSurfaces(
+    kind: SurfaceKind,
+    ids: ReadonlySet<string> | null,
+    options: { prune: boolean },
+  ): void {
+    openSurfaces = kind === "tab" ? { ...openSurfaces, tabs: ids } : { ...openSurfaces, apps: ids };
+    if (!options.prune || ids === null) return;
+    const known: OpenSurfaces = kind === "tab" ? { apps: null, tabs: ids } : { apps: ids, tabs: null };
+    commit(rememberRemoved(state, pruneClosedDockKeys(state, known)), { persist: true });
+  },
   pruneWorkspaceSurfaces(
     kind: SurfaceKind,
     workspaceId: string,
@@ -572,6 +598,7 @@ export const workspaceAppWindowStore = {
     }
     restoredAppIds = new Set();
     restoredTabIds = new Set();
+    openSurfaces = OPEN_SURFACES_UNKNOWN;
     state = createInitialWindowState(null);
     emit();
   },
