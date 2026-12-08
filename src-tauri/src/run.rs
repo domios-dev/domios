@@ -553,24 +553,23 @@ fn client_resource_root(
     if let Some(directory) = std::env::var_os("DOMIOS_UPDATE_ROLLBACK") {
         return Ok(std::path::PathBuf::from(directory).join("rollback/resources"));
     }
-    match app.path().resource_dir() {
-        Ok(dir) => Ok(dir),
-        Err(error) => {
-            #[cfg(all(target_os = "macos", debug_assertions))]
-            if let Ok(exe) = std::env::current_exe() {
-                if let Some(candidate) = exe
-                    .parent()
-                    .and_then(|dir| dir.parent())
-                    .map(|dir| dir.join("lib/codeterm"))
-                {
-                    if candidate.join("server-component.json").is_file() {
-                        return Ok(candidate);
-                    }
-                }
-            }
-            Err(io::Error::other(error))
-        }
+    #[cfg(all(unix, debug_assertions))]
+    if let Some(staged) = staged_dev_resource_root() {
+        return Ok(staged);
     }
+    app.path().resource_dir().map_err(io::Error::other)
+}
+
+/// DEV runtimes stage `bin/<client>` next to `lib/codeterm` (scripts/dev-native-layout.mjs), which
+/// is not where Tauri looks for an installed product's resources on Linux or outside an app bundle.
+#[cfg(all(unix, debug_assertions))]
+fn staged_dev_resource_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let candidate = exe.parent()?.parent()?.join("lib/codeterm");
+    candidate
+        .join("server-component.json")
+        .is_file()
+        .then_some(candidate)
 }
 
 fn load_client_components(

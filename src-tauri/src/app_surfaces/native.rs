@@ -60,9 +60,10 @@ pub(super) async fn create(
     Ok(())
 }
 
+#[cfg(not(all(unix, not(target_os = "macos"))))]
 fn log_failure(result: tauri::Result<()>, label: &str, action: &str) {
     if let Err(error) = result {
-        log::debug!("[app-surfaces] {action} {label} failed: {error}");
+        log::debug!(target: "app_surfaces", "{action} {label} failed: {error}");
     }
 }
 
