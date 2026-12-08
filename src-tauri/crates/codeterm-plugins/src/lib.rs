@@ -49,9 +49,9 @@ mod staging;
 mod state;
 mod types;
 pub use types::{
-    CachedChannelSnapshot, ChannelAppEntry, ChannelDiffRow, ChannelKind, ChannelListRow,
-    ChannelManifest, ChannelPlugin, InstallSource, InstalledPluginRow,
-    OFFICIAL_PLUGIN_CHANNEL_NAME,
+    canonical_identifier_eq, is_official_channel_name, CachedChannelSnapshot, ChannelAppEntry,
+    ChannelDiffRow, ChannelKind, ChannelListRow, ChannelManifest, ChannelPlugin, InstallSource,
+    InstalledPluginRow, OFFICIAL_PLUGIN_CHANNEL_NAME,
 };
 pub mod snapshot_contracts;
 mod update;
@@ -325,7 +325,13 @@ pub fn retire_unshipped_system_plugins(ctx: PluginCtx) -> Result<Vec<String>, St
 
 pub fn cleanup_stale_staging(ctx: PluginCtx) -> Result<(), String> {
     let _guard = enter_ctx(ctx);
-    staging::cleanup_stale(&plugins_root())
+    let plugin_result = staging::cleanup_stale(&plugins_root());
+    let channel_result = staging::cleanup_stale_channels(&channels_root());
+    match (plugin_result, channel_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(plugins_err), Err(channels_err)) => Err(format!("{plugins_err}; {channels_err}")),
+    }
 }
 
 /// Checks whether `id` may be installed as a third-party local `.dompl` package:

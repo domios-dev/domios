@@ -65,6 +65,101 @@ fn windows_sharing_error(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
+#[cfg(windows)]
+pub(super) fn rename_dir_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut watcher: Option<retry::ChangeRetry> = None;
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if attempts < 4 && windows_sharing_error(&error) => {
+                if watcher.is_none() {
+                    watcher = retry::ChangeRetry::new(from).ok();
+                    continue;
+                }
+                if watcher
+                    .as_ref()
+                    .is_some_and(|retry| retry.changed(from, to))
+                {
+                    continue;
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(super) fn rename_dir_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+pub(super) fn swap_channel_dir_with_commit<T>(
+    staging: &Path,
+    final_path: &Path,
+    commit: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let has_previous = final_path
+        .try_exists()
+        .map_err(|e| format!("inspect channel cache {}: {e}", final_path.display()))?;
+    let backup = has_previous.then(|| {
+        final_path.with_file_name(format!(
+            ".{}-old-{}",
+            final_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("channel"),
+            uuid::Uuid::new_v4()
+        ))
+    });
+    if let Some(backup) = backup.as_deref() {
+        rename_dir_with_retry(final_path, backup)
+            .map_err(|e| format!("stash old channel cache: {e}"))?;
+    }
+    if let Err(error) = rename_dir_with_retry(staging, final_path) {
+        let rollback = backup
+            .as_deref()
+            .and_then(|backup| rename_dir_with_retry(backup, final_path).err());
+        return Err(match rollback {
+            Some(rb) => format!("replace channel cache: {error}; restore previous cache: {rb}"),
+            None => format!("replace channel cache: {error}"),
+        });
+    }
+    match commit() {
+        Ok(value) => {
+            if let Some(backup) = backup.as_deref() {
+                if let Err(error) = std::fs::remove_dir_all(backup) {
+                    log::warn!(
+                        "[plugin-channel] remove previous channel backup {}: {error}; startup will clean it",
+                        backup.display()
+                    );
+                }
+            }
+            Ok(value)
+        }
+        Err(error) => {
+            let withdraw = rename_dir_with_retry(final_path, staging).err();
+            let restore = if withdraw.is_none() {
+                backup
+                    .as_deref()
+                    .and_then(|backup| rename_dir_with_retry(backup, final_path).err())
+            } else {
+                None
+            };
+            let mut msg = error;
+            if let Some(withdraw) = withdraw {
+                msg.push_str(&format!("; withdraw new channel cache: {withdraw}"));
+            }
+            if let Some(restore) = restore {
+                msg.push_str(&format!("; restore previous channel cache: {restore}"));
+            }
+            Err(msg)
+        }
+    }
+}
+
 pub(super) fn activate(staging: &Path, destination: &Path) -> Result<(), String> {
     activate_with_reload(staging, destination, &mut || Ok(()))
 }

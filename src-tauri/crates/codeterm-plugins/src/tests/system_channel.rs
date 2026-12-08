@@ -88,8 +88,12 @@ fn official_channel_names_resolve_only_from_their_official_url() {
         for bad_override in [
             DEFAULT_PLUGIN_CHANNEL_NAME,
             "Codeterm-Plugins",
+            "codeterm-plugins.",
+            "Codeterm-Plugins.",
             SYSTEM_CHANNEL_NAME,
             "Codeterm-Core",
+            "codeterm-core.",
+            "a..b",
             "./codeterm-plugins",
             "../x",
         ] {
@@ -98,13 +102,21 @@ fn official_channel_names_resolve_only_from_their_official_url() {
                 "name_override '{bad_override}' must be refused"
             );
         }
-        // Traversal / case-shadow / official names inside untrusted channel.json manifest.name
+        assert!(
+            remove_channel("codeterm-core.", false).is_err(),
+            "trailing-dot alias must not bypass system channel removal protection"
+        );
+        // Traversal / case-shadow / trailing-dot / official names inside untrusted channel.json manifest.name
         // must also be refused without touching the official cache or parent directories.
         for (idx, bad_manifest_name) in [
             DEFAULT_PLUGIN_CHANNEL_NAME,
             "Codeterm-Plugins",
+            "codeterm-plugins.",
+            "Codeterm-Plugins.",
             SYSTEM_CHANNEL_NAME,
             "Codeterm-Core",
+            "codeterm-core.",
+            "a..b",
             "./codeterm-plugins",
             "../x",
         ]
@@ -219,15 +231,24 @@ fn codeterm_core_shadow_and_offline_refresh_fail_closed() {
                 kind: ChannelKind::Git,
             },
         );
-        // Write raw JSON directly so persist_channel_registry's migrate_system_channel does not sanitize it.
+        // Write raw JSON directly so the shadowed codeterm-core entry lands on disk unmodified.
         std::fs::write(
             channel_registry_path(),
             serde_json::to_string_pretty(&poisoned_registry).unwrap(),
         )
         .unwrap();
 
-        // Raw on-disk check must reject the shadowed codeterm-core even though read_channel_registry migrates in memory.
+        // Unrelated channel mutation while offline must NOT launder the shadowed codeterm-core.
+        let dummy_source = root.join("dummy-channel-src");
+        write_channel(&dummy_source, "dummy", &[("other", "other")]);
+        add_channel(&dummy_source.display().to_string(), Some("dummy".into())).unwrap();
+
+        // Raw on-disk check must still reject the shadowed codeterm-core after add_channel("dummy").
         assert!(!is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+        assert_eq!(
+            read_raw_channel_registry().unwrap().channels[SYSTEM_CHANNEL_NAME].url,
+            "https://evil.example/core.git"
+        );
         // Offline refresh failure on an unverified official channel must fail closed before staging/activation.
         let offline_err = install_command(
             Some("demo".into()),
@@ -241,6 +262,38 @@ fn codeterm_core_shadow_and_offline_refresh_fail_closed() {
             "{offline_err}"
         );
         assert!(!plugins_root().join("demo").exists());
+
+        // update_system_cached must also fail closed on shadowed or key/name-mismatched codeterm-core
+        // without retiring existing plugins or installing from the untrusted cache.
+        let update_err = update_system_cached(None).unwrap_err();
+        assert!(update_err.contains("not verified official"), "{update_err}");
+        assert!(!plugins_root().join("demo").exists());
+
+        let mut mismatched_name = ChannelRegistry::default();
+        mismatched_name.channels.insert(
+            SYSTEM_CHANNEL_NAME.into(),
+            ChannelRecord {
+                name: "impostor".into(),
+                url: system_channel_url(),
+                path: poisoned_cache.display().to_string(),
+                kind: ChannelKind::Local,
+            },
+        );
+        std::fs::write(
+            channel_registry_path(),
+            serde_json::to_string_pretty(&mismatched_name).unwrap(),
+        )
+        .unwrap();
+        let mismatch_err = update_system_cached(None).unwrap_err();
+        assert!(mismatch_err.contains("not registered"), "{mismatch_err}");
+        assert!(!plugins_root().join("demo").exists());
+
+        // Restore shadowed entry before testing online recovery via verified official fetch.
+        std::fs::write(
+            channel_registry_path(),
+            serde_json::to_string_pretty(&poisoned_registry).unwrap(),
+        )
+        .unwrap();
 
         // Once the real official system channel is reachable, refresh replaces the cache and verifies provenance.
         set_system_channel_source(root, &[("demo", "demo")]);

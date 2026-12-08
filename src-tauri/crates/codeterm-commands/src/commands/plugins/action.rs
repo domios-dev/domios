@@ -5,9 +5,7 @@ use std::sync::Arc;
 use codeterm_service_core::service::ServiceContext;
 
 use super::cli::run_plugin_action_in;
-use super::snapshot::build_snapshot;
-
-const PROTECTED_PLUGIN_CHANNELS: [&str; 2] = ["codeterm-core", "codeterm-plugins"];
+use super::snapshot::build_snapshot_in;
 
 type SnapshotRebuild = Arc<dyn Fn() -> Result<Value, String> + Send + Sync + 'static>;
 
@@ -70,7 +68,13 @@ pub(crate) async fn plugin_manager_snapshot_for_service(
     lifetime: impl Send + Sync + 'static,
 ) -> Result<Value, String> {
     cached_plugin_snapshot_with_lifetime(
-        Arc::new(move || build_snapshot(None, Some(svc.chatbackend_registry.as_ref()))),
+        Arc::new(move || {
+            build_snapshot_in(
+                svc.data_dir(),
+                None,
+                Some(svc.chatbackend_registry.as_ref()),
+            )
+        }),
         lifetime,
     )
     .await
@@ -206,7 +210,11 @@ pub fn run_action(action: PluginManagerAction, svc: &ServiceContext) -> Result<V
             action.allowed,
             action.permission_source,
         )?;
-        return build_snapshot(Some(output), Some(svc.chatbackend_registry.as_ref()));
+        return build_snapshot_in(
+            svc.data_dir(),
+            Some(output),
+            Some(svc.chatbackend_registry.as_ref()),
+        );
     }
     if action.kind == "remove-channel" {
         let channel = action
@@ -241,9 +249,9 @@ pub fn run_action(action: PluginManagerAction, svc: &ServiceContext) -> Result<V
             && action
                 .channel
                 .as_deref()
-                .is_none_or(|c| c == "codeterm-core")
+                .is_none_or(|c| codeterm_plugins::canonical_identifier_eq(c, "codeterm-core"))
         {
-            if let Err(error) = super::cli::with_install_lifecycle(|| {
+            if let Err(error) = super::cli::with_install_lifecycle_in(svc.data_dir(), || {
                 codeterm_plugins::sync_core_cached(codeterm_plugins::PluginCtx {
                     data_root: svc.data_dir().to_path_buf(),
                     version: codeterm_build_info::installed_version().map(str::to_string),
@@ -274,9 +282,13 @@ pub fn run_action(action: PluginManagerAction, svc: &ServiceContext) -> Result<V
         // Action responses are authoritative UI state. Recompute before snapshotting so
         // install/update/remove and channel actions cannot return their pre-action drift.
         if action_refreshes_catalog(&action.kind) {
-            super::snapshot::refresh_channel_diff_now();
+            super::snapshot::refresh_channel_diff_now_in(svc.data_dir());
         }
-        let snapshot = build_snapshot(Some(output), Some(svc.chatbackend_registry.as_ref()))?;
+        let snapshot = build_snapshot_in(
+            svc.data_dir(),
+            Some(output),
+            Some(svc.chatbackend_registry.as_ref()),
+        )?;
         crate::update::discovery::publish_plugin_snapshot(&svc.ui, &snapshot);
         Ok(snapshot)
     })();
@@ -388,9 +400,7 @@ fn plugin_action_activity(action: &PluginManagerAction) -> Result<PluginActionAc
 }
 
 fn is_protected_channel(channel: &str) -> bool {
-    PROTECTED_PLUGIN_CHANNELS
-        .iter()
-        .any(|protected| protected.eq_ignore_ascii_case(channel))
+    codeterm_plugins::is_official_channel_name(channel)
 }
 
 fn reject_flag_like(field: &str, value: &str) -> Result<(), String> {

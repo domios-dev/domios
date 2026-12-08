@@ -545,8 +545,14 @@ fn plugin_manager_to_plugin_action_rejects_flag_smuggling_and_protects_official_
         assert!(error.contains("must not start with '-'"), "{error}");
     }
 
-    // Protected official channels cannot be removed under mixed case either.
-    for protected in ["Codeterm-Plugins", "Codeterm-Core"] {
+    // Protected official channels cannot be removed under mixed case or trailing-dot aliases either.
+    for protected in [
+        "Codeterm-Plugins",
+        "Codeterm-Core",
+        "codeterm-plugins.",
+        "codeterm-core.",
+        "Codeterm-Plugins.",
+    ] {
         let error = plugin_manager_to_plugin_action(&make(
             "remove-channel",
             None,

@@ -635,3 +635,213 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
     .unwrap();
     assert_eq!(installed_manifest["version"], "1.0.0");
 }
+
+static OFFICIAL_CHANNEL_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct EnvRestoreGuard(Vec<(&'static str, Option<String>)>);
+
+impl EnvRestoreGuard {
+    fn set(pairs: &[(&'static str, String)]) -> Self {
+        let mut previous = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            previous.push((*key, std::env::var(key).ok()));
+            std::env::set_var(key, value);
+        }
+        Self(previous)
+    }
+}
+
+impl Drop for EnvRestoreGuard {
+    fn drop(&mut self) {
+        for (key, value) in self.0.drain(..) {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn agent_official_channel_install_through_plugin_action_route_succeeds() {
+    use crate::auth::{AuthenticatedOrigin, CallerIdentity};
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+        routing::post,
+        Extension, Router,
+    };
+    use codeterm_service_core::{
+        multiplexer::state::MultiplexerState, service::tab_credentials::TabCaller,
+        service::test_fixture::ServiceFixture,
+    };
+    use std::fs;
+    use tower::ServiceExt;
+
+    let _env_lock = OFFICIAL_CHANNEL_ENV_LOCK.lock().await;
+    codeterm_build_info::install_version("1.24.0");
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let data_root = fixture.service.data_dir().to_path_buf();
+
+    let write_official_backend_plugin = |dir: &std::path::Path, id: &str| {
+        fs::create_dir_all(dir.join("app")).unwrap();
+        fs::write(dir.join("app/index.html"), "<html>official</html>").unwrap();
+        fs::write(dir.join("app/server.mjs"), "// backend\n").unwrap();
+        fs::write(dir.join("plugin.js"), "module.exports = {};\n").unwrap();
+        fs::write(
+            dir.join("plugin.json"),
+            serde_json::json!({
+                "id": id,
+                "version": "1.0.0",
+                "hostApi": 2,
+                "displayName": id,
+                "entry": "plugin.js",
+                "permissions": { "secrets": true },
+                "apps": [{
+                    "slug": id,
+                    "title": id,
+                    "description": "Official backend app",
+                    "icon": "layout",
+                    "dir": "app",
+                    "entry": "index.html",
+                    "backend": { "command": "node", "args": ["app/server.mjs"], "mount": "/api" }
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+
+    let official_plugins_src = data_root.join("official-plugins-src");
+    write_official_backend_plugin(
+        &official_plugins_src.join("official-backend"),
+        "official-backend",
+    );
+    fs::write(
+        official_plugins_src.join("channel.json"),
+        serde_json::json!({
+            "schemaVersion": 1,
+            "name": "codeterm-plugins",
+            "plugins": [{
+                "id": "official-backend",
+                "path": "official-backend",
+                "version": "1.0.0"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let official_core_src = data_root.join("official-core-src");
+    write_official_backend_plugin(
+        &official_core_src.join("official-core-backend"),
+        "official-core-backend",
+    );
+    fs::write(
+        official_core_src.join("channel.json"),
+        serde_json::json!({
+            "schemaVersion": 1,
+            "name": "codeterm-core",
+            "plugins": [{
+                "id": "official-core-backend",
+                "path": "official-core-backend",
+                "version": "1.0.0"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let _env_guard = EnvRestoreGuard::set(&[
+        (
+            "CODETERM_PLUGIN_CHANNEL_URL",
+            official_plugins_src.display().to_string(),
+        ),
+        (
+            "CODETERM_SYSTEM_PLUGIN_CHANNEL_URL",
+            format!("file://{}", official_core_src.display()),
+        ),
+    ]);
+
+    let ctx = codeterm_plugins::PluginCtx {
+        data_root: data_root.clone(),
+        version: Some("1.24.0".into()),
+    };
+    codeterm_plugins::run(
+        ctx,
+        codeterm_plugins::PluginAction::Channel(
+            codeterm_plugins::PluginChannelAction::EnsureDefault,
+        ),
+    )
+    .unwrap();
+
+    let router = Router::new()
+        .route(
+            "/api/plugins/action",
+            post(crate::web_routes::plugin_action),
+        )
+        .with_state(crate::test_support::app_state(&fixture));
+
+    let send_agent = |payload: serde_json::Value| {
+        let app = router.clone();
+        async move {
+            let req = Request::post("/api/plugins/action")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap();
+            let resp = app
+                .layer(Extension(AuthenticatedOrigin::Agent))
+                .layer(Extension(CallerIdentity::Tab(TabCaller {
+                    tab_id: "agent-tab".into(),
+                    binding_nonce: "nonce".into(),
+                })))
+                .oneshot(req)
+                .await
+                .unwrap();
+            let status = resp.status();
+            let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+
+    // Agent install of an official codeterm-plugins backend + sensitive-permission plugin succeeds.
+    let (status, body) = send_agent(serde_json::json!({
+        "kind": "install",
+        "pluginId": "official-backend",
+        "channel": "codeterm-plugins"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let snapshot: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(snapshot["lastOutput"]["ok"], true);
+    assert_eq!(snapshot["lastOutput"]["id"], "official-backend");
+    assert!(data_root
+        .join("plugins/official-backend/plugin.json")
+        .is_file());
+    let install_record: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(data_root.join("plugins/official-backend/.codeterm-install.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(install_record["source"]["kind"], "channel");
+    assert_eq!(install_record["source"]["channel"], "codeterm-plugins");
+
+    // Agent install of an official codeterm-core backend plugin also succeeds without 403.
+    let (status, body) = send_agent(serde_json::json!({
+        "kind": "install",
+        "pluginId": "official-core-backend",
+        "channel": "codeterm-core"
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(data_root
+        .join("plugins/official-core-backend/plugin.json")
+        .is_file());
+    let core_record: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(data_root.join("plugins/official-core-backend/.codeterm-install.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(core_record["source"]["kind"], "system_channel");
+    assert_eq!(core_record["source"]["channel"], "codeterm-core");
+}

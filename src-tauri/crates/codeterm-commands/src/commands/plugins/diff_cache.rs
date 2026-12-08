@@ -203,7 +203,10 @@ static DIFF: DiffCache = DiffCache::new();
 
 /// Cold snapshots run the producer on the existing blocking snapshot worker so
 /// the first response is complete. Warm stale snapshots refresh in background.
-pub(super) fn cached_diff(produce: fn() -> Result<Value, String>) -> Value {
+pub(super) fn cached_diff<P>(produce: P) -> Value
+where
+    P: Fn() -> Result<Value, String> + Send + 'static,
+{
     if DIFF.cached_value().is_none() {
         return DIFF.read_cold(produce);
     }
@@ -222,7 +225,10 @@ pub(super) fn invalidate_diff() {
 /// explicit "refresh channels" action uses this so the snapshot it returns (and the next
 /// passive GET) serve freshly-fetched channels instead of a stale background value.
 /// Passive snapshot reads keep using the background [`cached_diff`] path.
-pub(super) fn refresh_diff_now(produce: fn() -> Result<Value, String>) -> Value {
+pub(super) fn refresh_diff_now<P>(produce: P) -> Value
+where
+    P: Fn() -> Result<Value, String>,
+{
     DIFF.refresh_now(produce)
 }
 

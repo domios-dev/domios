@@ -13,7 +13,11 @@ pub(super) fn check_third_party_import_id_allowed(id: &str) -> Result<(), String
     for channel_name in OFFICIAL_CHANNEL_NAMES {
         let cache_dir = channels_root().join(channel_name);
         if let Ok(manifest) = read_channel_manifest(&cache_dir) {
-            if manifest.plugins.iter().any(|plugin| plugin.id == id_str) {
+            if manifest
+                .plugins
+                .iter()
+                .any(|plugin| canonical_identifier_eq(&plugin.id, id_str))
+            {
                 return Err(format!(
                     "Plugin id '{id_str}' belongs to the official '{channel_name}' channel and cannot be installed from a .dompl package."
                 ));
@@ -23,9 +27,7 @@ pub(super) fn check_third_party_import_id_allowed(id: &str) -> Result<(), String
     if let Ok(Some(record)) = read_install_record_if_present(id_str) {
         let is_official_install = match &record.source {
             InstallSource::SystemChannel { .. } => true,
-            InstallSource::Channel { channel, .. } => {
-                OFFICIAL_CHANNEL_NAMES.contains(&channel.as_str())
-            }
+            InstallSource::Channel { channel, .. } => is_official_channel_name(channel),
             InstallSource::Dir { .. } => false,
         };
         if is_official_install {

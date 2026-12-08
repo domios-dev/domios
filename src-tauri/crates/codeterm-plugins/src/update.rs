@@ -106,12 +106,20 @@ pub(super) fn update_system_command(id: Option<String>) -> Result<serde_json::Va
 }
 
 pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Value, String> {
-    let reg = read_channel_registry()?;
-    let channel = reg
+    let reg = read_raw_channel_registry()?;
+    if !reg
         .channels
         .get(SYSTEM_CHANNEL_NAME)
-        .ok_or_else(|| format!("channel '{SYSTEM_CHANNEL_NAME}' not registered"))?;
-    let channel_path = PathBuf::from(&channel.path);
+        .is_some_and(|entry| entry.name == SYSTEM_CHANNEL_NAME)
+    {
+        return Err(format!("channel '{SYSTEM_CHANNEL_NAME}' not registered"));
+    }
+    if !is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME) {
+        return Err(format!(
+            "channel '{SYSTEM_CHANNEL_NAME}' is not verified official; refusing system update"
+        ));
+    }
+    let channel_path = channels_root().join(SYSTEM_CHANNEL_NAME);
     let manifest = read_channel_manifest(&channel_path)?;
     if manifest.name != SYSTEM_CHANNEL_NAME {
         return Err(format!(
@@ -119,11 +127,7 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
             manifest.name
         ));
     }
-    let staged_provenance = if is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME) {
-        StagedInstallProvenance::OfficialChannel
-    } else {
-        StagedInstallProvenance::ThirdParty
-    };
+    let staged_provenance = StagedInstallProvenance::OfficialChannel;
     // The bundle is authoritative: a stale or older channel never retires what this build ships.
     let mut current_ids: Vec<String> = manifest
         .plugins
@@ -238,6 +242,11 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
 }
 
 pub(super) fn ensure_system_channel() -> Result<(), String> {
+    let _guard = lock_channel_cache()?;
+    ensure_system_channel_locked()
+}
+
+pub(super) fn ensure_system_channel_locked() -> Result<(), String> {
     let url = system_channel_url();
     let needs_add = match read_raw_channel_registry() {
         Ok(reg) => match reg.channels.get(SYSTEM_CHANNEL_NAME) {
@@ -249,7 +258,7 @@ pub(super) fn ensure_system_channel() -> Result<(), String> {
     if !needs_add {
         return Ok(());
     }
-    let value = add_channel(&url, Some(SYSTEM_CHANNEL_NAME.to_string()))?;
+    let value = add_channel_locked(&url, Some(SYSTEM_CHANNEL_NAME.to_string()))?;
     if value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         let reg = read_raw_channel_registry().unwrap_or_default();
         if reg
@@ -271,12 +280,7 @@ pub(super) fn ensure_system_channel() -> Result<(), String> {
 /// invoke it best-effort so an offline launch is a silent no-op (retried next
 /// time the marketplace is queried).
 pub(super) fn ensure_default_plugin_channel() -> Result<(), String> {
-    // Every snapshot calls this; under rapid polling many threads would clone the same
-    // missing channel at once. try_lock: one ensure in flight, a slow clone stalls nobody.
-    static ENSURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let Ok(_guard) = ENSURE_LOCK.try_lock() else {
-        return Ok(());
-    };
+    let _guard = lock_channel_cache()?;
     let url = default_plugin_channel_url();
     let needs_add = match read_raw_channel_registry() {
         Ok(reg) => match reg.channels.get(DEFAULT_PLUGIN_CHANNEL_NAME) {
@@ -288,6 +292,6 @@ pub(super) fn ensure_default_plugin_channel() -> Result<(), String> {
     if !needs_add {
         return Ok(());
     }
-    add_channel(&url, Some(DEFAULT_PLUGIN_CHANNEL_NAME.to_string()))?;
+    add_channel_locked(&url, Some(DEFAULT_PLUGIN_CHANNEL_NAME.to_string()))?;
     Ok(())
 }
