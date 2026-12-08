@@ -195,7 +195,7 @@ async fn local_or_owner_mesh_only(request: Request, next: Next) -> AxumResponse 
             StatusCode::FORBIDDEN,
             Json(json!({
                 "error": "local_only",
-                "message": "Workspace apps require a local caller or paired owner Mesh session"
+                "message": "Workspace apps require a local caller or paired Full-access owner Mesh session"
             })),
         )
             .into_response();
@@ -252,7 +252,7 @@ fn caller_tab_id(caller: &CallerIdentity, headers: &HeaderMap) -> Result<Option<
             StatusCode::FORBIDDEN,
             Json(json!({
                 "error": "local_only",
-                "message": "Workspace apps require a local caller or paired owner Mesh session"
+                "message": "Workspace apps require a local caller or paired Full-access owner Mesh session"
             })),
         )),
     }
@@ -542,6 +542,7 @@ async fn install_app(
     Json(req): Json<InstallWorkspaceAppRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    domapp::check_install_caller(&state, tab_id.as_deref())?;
     let svc = state.svc.clone();
     run_blocking(move || {
         let saved = svc.workspace_apps().install(&svc, tab_id.as_deref(), req)?;

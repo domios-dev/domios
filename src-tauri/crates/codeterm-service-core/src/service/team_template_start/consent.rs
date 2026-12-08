@@ -1,13 +1,54 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use codeterm_team_package::contracts::{declared_asks, ConsentReason, TemplateProvenance};
 use codeterm_team_package::Package;
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const MAX_DECISIONS: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConsentActor {
+    Owner,
+    AgentTab { tab_id: String },
+}
+
+impl ConsentActor {
+    pub fn from_tab_id(tab_id: Option<&str>) -> Self {
+        match tab_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => Self::AgentTab {
+                tab_id: id.to_string(),
+            },
+            None => Self::Owner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PersistedConsent {
+    status: String,
+    actor: ConsentActor,
+}
+
+fn parse_persisted_consent(bytes: &[u8]) -> Option<ConsentActor> {
+    if bytes == b"accepted" {
+        return Some(ConsentActor::Owner);
+    }
+    let record: PersistedConsent = serde_json::from_slice(bytes).ok()?;
+    if record.status != "accepted" {
+        return None;
+    }
+    if let ConsentActor::AgentTab { ref tab_id } = record.actor {
+        if tab_id.trim().is_empty() {
+            return None;
+        }
+    }
+    Some(record.actor)
+}
 
 fn identity(package: &Package) -> String {
     let mut hash = Sha256::new();
@@ -30,7 +71,7 @@ struct Issued {
 #[derive(Default)]
 pub struct ConsentLedger {
     issued: Mutex<VecDeque<Issued>>,
-    accepted: Mutex<Vec<String>>,
+    accepted: Mutex<HashMap<String, ConsentActor>>,
     root: Option<PathBuf>,
 }
 
@@ -107,35 +148,56 @@ impl ConsentLedger {
         self.admits_identity(decision_id, &identity(package), reasons)
     }
 
-    pub fn accepted_identity(&self, identity: &str) -> bool {
+    pub fn accepted_actor(&self, identity: &str) -> Option<ConsentActor> {
         let key = safe_identity_key(identity);
         match &self.root {
-            Some(root) => std::fs::read(root.join(&key)).is_ok_and(|bytes| bytes == b"accepted"),
-            None => self.accepted.lock().contains(&key),
+            Some(root) => std::fs::read(root.join(&key))
+                .ok()
+                .and_then(|bytes| parse_persisted_consent(&bytes)),
+            None => self.accepted.lock().get(&key).cloned(),
         }
+    }
+
+    pub fn accepted_identity(&self, identity: &str) -> bool {
+        self.accepted_actor(identity).is_some()
+    }
+
+    pub fn accepted_by_owner(&self, identity: &str) -> bool {
+        self.accepted_actor(identity) == Some(ConsentActor::Owner)
     }
 
     pub fn accepted(&self, package: &Package) -> bool {
         self.accepted_identity(&identity(package))
     }
 
-    pub fn accept_identity(&self, identity: &str) -> Result<(), String> {
+    pub fn accept_identity_by(&self, identity: &str, actor: ConsentActor) -> Result<(), String> {
+        if let ConsentActor::AgentTab { ref tab_id } = actor {
+            if tab_id.trim().is_empty() {
+                return Err("agent tab actor requires a non-empty tab_id".to_string());
+            }
+        }
         let key = safe_identity_key(identity);
         match &self.root {
             Some(root) => {
                 std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
                 codeterm_util::safe_tree::refuse_linked_ancestors(root)?;
-                codeterm_util::atomic_write::write_atomic(&root.join(key), b"accepted")
+                let payload = serde_json::to_vec(&PersistedConsent {
+                    status: "accepted".to_string(),
+                    actor,
+                })
+                .map_err(|error| error.to_string())?;
+                codeterm_util::atomic_write::write_atomic(&root.join(key), &payload)
                     .map_err(|error| error.to_string())
             }
             None => {
-                let mut accepted = self.accepted.lock();
-                if !accepted.contains(&key) {
-                    accepted.push(key);
-                }
+                self.accepted.lock().insert(key, actor);
                 Ok(())
             }
         }
+    }
+
+    pub fn accept_identity(&self, identity: &str) -> Result<(), String> {
+        self.accept_identity_by(identity, ConsentActor::Owner)
     }
 
     pub fn accept(&self, package: &Package) -> Result<(), String> {

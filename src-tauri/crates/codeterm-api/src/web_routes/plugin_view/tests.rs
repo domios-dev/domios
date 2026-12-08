@@ -316,7 +316,7 @@ async fn native_load_reregistration_requires_owner_original_scope_and_provider_r
 }
 
 #[test]
-fn plugin_action_guard_gates_every_non_owner_origin() {
+fn plugin_action_caller_classifier_allows_owner_and_local_agent_and_refuses_non_full_peers() {
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
     use axum::http::HeaderValue;
     use codeterm_service_core::mesh::types::AccessLevel;
@@ -339,41 +339,58 @@ fn plugin_action_guard_gates_every_non_owner_origin() {
         access_level: AccessLevel::ReadOnly,
         relay_protocol_version: 2,
     };
+    let peer_isolated = CallerIdentity::Peer {
+        instance_id: "peer-iso".into(),
+        access_level: AccessLevel::AgentIsolated,
+        relay_protocol_version: 2,
+    };
     let service = CallerIdentity::ServicePush {
         service_id: "svc-1".into(),
     };
 
-    // Only authenticated Local+Owner or Peer(Full)+Owner without a tab header skips the guard.
-    assert!(!plugin_action_requires_agent_guard(
-        Some(&CallerIdentity::Local),
-        Some(&AuthenticatedOrigin::Owner),
-        &empty,
-    ));
-    assert!(!plugin_action_requires_agent_guard(
-        Some(&peer_full),
-        Some(&AuthenticatedOrigin::Owner),
-        &empty,
-    ));
-
-    // Every agent, relayed, limited-peer, tab-header, service, or missing-origin caller is guarded.
-    for (caller, origin, headers) in [
-        (
+    assert_eq!(
+        classify_plugin_action_caller(
+            Some(&CallerIdentity::Local),
+            Some(&AuthenticatedOrigin::Owner),
+            &empty,
+        ),
+        PluginActionAccess::Owner
+    );
+    assert_eq!(
+        classify_plugin_action_caller(Some(&peer_full), Some(&AuthenticatedOrigin::Owner), &empty,),
+        PluginActionAccess::Owner
+    );
+    assert_eq!(
+        classify_plugin_action_caller(Some(&tab_caller), Some(&AuthenticatedOrigin::Agent), &empty,),
+        PluginActionAccess::LocalAgent {
+            tab_id: "tab-1".into(),
+        }
+    );
+    assert_eq!(
+        classify_plugin_action_caller(
             Some(&CallerIdentity::Local),
             Some(&AuthenticatedOrigin::Owner),
             &tab_headers,
         ),
+        PluginActionAccess::LocalAgent {
+            tab_id: "tab-1".into(),
+        }
+    );
+
+    for peer in [&peer_readonly, &peer_isolated] {
+        match classify_plugin_action_caller(Some(peer), Some(&AuthenticatedOrigin::Owner), &empty) {
+            PluginActionAccess::Refused(msg) => assert!(msg.contains("Full access"), "{msg}"),
+            other => panic!("expected Refused for non-Full peer {peer:?}, got {other:?}"),
+        }
+    }
+
+    for (caller, origin, headers) in [
         (
             Some(&peer_full),
             Some(&AuthenticatedOrigin::Owner),
             &tab_headers,
         ),
-        (Some(&tab_caller), Some(&AuthenticatedOrigin::Agent), &empty),
         (Some(&peer_full), Some(&AuthenticatedOrigin::Agent), &empty),
-        (
-            Some(&peer_readonly),
-            Some(&AuthenticatedOrigin::Owner),
-            &empty,
-        ),
         (
             Some(&CallerIdentity::Relayed),
             Some(&AuthenticatedOrigin::Agent),
@@ -389,14 +406,17 @@ fn plugin_action_guard_gates_every_non_owner_origin() {
         (None, None, &empty),
     ] {
         assert!(
-            plugin_action_requires_agent_guard(caller, origin, headers),
-            "expected agent guard for caller={caller:?} origin={origin:?} headers={headers:?}"
+            matches!(
+                classify_plugin_action_caller(caller, origin, headers),
+                PluginActionAccess::Refused(_)
+            ),
+            "expected Refused for caller={caller:?} origin={origin:?} headers={headers:?}"
         );
     }
 }
 
 #[tokio::test]
-async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less_update_and_peer_relayed_origins(
+async fn plugin_action_route_allows_unconfined_local_agent_sources_and_refuses_confined_non_full_and_reserved(
 ) {
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
     use axum::{
@@ -406,15 +426,47 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
         Extension, Router,
     };
     use codeterm_service_core::{
-        mesh::types::AccessLevel, multiplexer::state::MultiplexerState,
-        service::tab_credentials::TabCaller, service::test_fixture::ServiceFixture,
+        mesh::types::AccessLevel,
+        multiplexer::{state::MultiplexerState, types::NeighborAuthority},
+        service::{
+            tab_credentials::TabCaller,
+            team_template_start::{ConsentActor, ConsentLedger},
+            test_fixture::ServiceFixture,
+            workspace_apps::channel_apps::plugin_install_consent_identity,
+        },
     };
+    use codeterm_types::plan::{ExecutionIntent, ExecutionSandboxPolicy};
     use std::fs;
     use tower::ServiceExt;
 
     codeterm_build_info::install_version("1.24.0");
-    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let mut mux = MultiplexerState::empty();
+    let ws = mux.create_workspace("Work".into(), None);
+    let unconfined_tab = mux.create_tab(&ws.id).unwrap();
+    let confined_tab = mux.create_tab(&ws.id).unwrap();
+    let neighbor_tab = mux.create_tab(&ws.id).unwrap();
+    let fixture = ServiceFixture::new(mux);
     let data_root = fixture.service.data_dir().to_path_buf();
+    {
+        let mut live_mux = fixture.service.mux.write();
+        if let Some(tab) = live_mux.get_tab_mut(&confined_tab) {
+            tab.restorable_launch.execution_sandbox = Some(ExecutionSandboxPolicy {
+                intent: ExecutionIntent::ReadOnly,
+                cwd: data_root.display().to_string(),
+                launch_args: Vec::new(),
+                runtime_mode: None,
+                writable_roots: Vec::new(),
+                environment: Default::default(),
+            });
+        }
+        if let Some(tab) = live_mux.get_tab_mut(&neighbor_tab) {
+            tab.neighbor_authority = Some(NeighborAuthority {
+                uid: "neighbor-uid".into(),
+                friendship_id: "friend-1".into(),
+                root_tab_id: None,
+            });
+        }
+    }
     let router = Router::new()
         .route(
             "/api/plugins/action",
@@ -435,6 +487,10 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
                 "hostApi": 2,
                 "displayName": id,
                 "entry": "plugin.js",
+                "permissions": {
+                    "secrets": true,
+                    "subprocess": { "allow": ["git"] }
+                },
                 "apps": [{
                     "slug": id,
                     "title": id,
@@ -480,7 +536,13 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
 
     let comm_src = data_root.join("community-channel-src");
     write_backend_plugin(&comm_src.join("comm-backend"), "comm-backend", "1.0.0");
+    write_backend_plugin(
+        &comm_src.join("comm-channelless"),
+        "comm-channelless",
+        "1.0.0",
+    );
     write_static_plugin(&comm_src.join("comm-upgrade"), "comm-upgrade", "1.0.0");
+    write_backend_plugin(&comm_src.join("browser"), "browser", "9.9.9");
     fs::write(
         comm_src.join("channel.json"),
         serde_json::json!({
@@ -488,7 +550,9 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
             "name": "community",
             "plugins": [
                 { "id": "comm-backend", "path": "comm-backend", "version": "1.0.0" },
-                { "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.0.0" }
+                { "id": "comm-channelless", "path": "comm-channelless", "version": "1.0.0" },
+                { "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.0.0" },
+                { "id": "browser", "path": "browser", "version": "9.9.9" }
             ]
         })
         .to_string(),
@@ -516,7 +580,6 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
         },
     )
     .unwrap();
-    // Upgrade comm-upgrade in community channel to v1.1 with a backend command.
     write_backend_plugin(&comm_src.join("comm-upgrade"), "comm-upgrade", "1.1.0");
     fs::write(
         comm_src.join("channel.json"),
@@ -525,7 +588,9 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
             "name": "community",
             "plugins": [
                 { "id": "comm-backend", "path": "comm-backend", "version": "1.0.0" },
-                { "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.1.0" }
+                { "id": "comm-channelless", "path": "comm-channelless", "version": "1.0.0" },
+                { "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.1.0" },
+                { "id": "browser", "path": "browser", "version": "9.9.9" }
             ]
         })
         .to_string(),
@@ -551,21 +616,26 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
         }
     };
 
-    let tab_agent = || {
+    let tab_agent = |id: &str| {
         CallerIdentity::Tab(TabCaller {
-            tab_id: "agent-tab".into(),
+            tab_id: id.into(),
             binding_nonce: "nonce".into(),
         })
     };
-    let peer_agent = || CallerIdentity::Peer {
-        instance_id: "peer-1".into(),
-        access_level: AccessLevel::Full,
+    let peer_readonly = || CallerIdentity::Peer {
+        instance_id: "peer-ro".into(),
+        access_level: AccessLevel::ReadOnly,
+        relay_protocol_version: 2,
+    };
+    let peer_isolated = || CallerIdentity::Peer {
+        instance_id: "peer-iso".into(),
+        access_level: AccessLevel::AgentIsolated,
         relay_protocol_version: 2,
     };
 
     // 1. Flag smuggling (`pluginId: "--from-dir"`) is rejected before execution.
     let (status, body) = send(
-        tab_agent(),
+        tab_agent(&unconfined_tab),
         AuthenticatedOrigin::Agent,
         serde_json::json!({
             "kind": "install",
@@ -581,45 +651,137 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
     );
     assert!(body.contains("must not start with '-'"), "{body}");
 
-    // 2. `--from-dir` (even paired with official channel) returns 403 consent_required across
-    //    Tab+Agent, Peer(Full)+Agent, and Relayed+Agent origins.
-    for caller in [tab_agent(), peer_agent(), CallerIdentity::Relayed] {
+    // 2. Confined/restricted tabs, non-Full peers, and Relayed callers are refused 403.
+    for (caller, origin, expected) in [
+        (
+            tab_agent(&confined_tab),
+            AuthenticatedOrigin::Agent,
+            "confined",
+        ),
+        (
+            tab_agent(&neighbor_tab),
+            AuthenticatedOrigin::Agent,
+            "neighbor",
+        ),
+        (peer_readonly(), AuthenticatedOrigin::Owner, "Full access"),
+        (peer_isolated(), AuthenticatedOrigin::Owner, "Full access"),
+        (
+            CallerIdentity::Relayed,
+            AuthenticatedOrigin::Agent,
+            "Full-access",
+        ),
+    ] {
         let (status, body) = send(
             caller,
-            AuthenticatedOrigin::Agent,
+            origin,
             serde_json::json!({
                 "kind": "install",
-                "fromDir": local_backend.display().to_string(),
-                "channel": "codeterm-plugins"
+                "fromDir": local_backend.display().to_string()
             }),
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-        assert!(body.contains("consent_required"), "{body}");
+        assert!(
+            body.contains(expected),
+            "expected '{expected}' in refusal body: {body}"
+        );
         assert!(!data_root.join("plugins/local-backend").exists());
     }
 
-    // 3. Explicit user-channel install and channel-less user-channel install return 403 consent_required.
+    // 3. Reserved system plugin ids and codeterm-core channel shadowing remain refused 403.
     for payload in [
         serde_json::json!({
             "kind": "install",
-            "pluginId": "comm-backend",
-            "channel": "community"
+            "fromDir": local_backend.display().to_string(),
+            "idOverride": "browser"
         }),
         serde_json::json!({
             "kind": "install",
-            "pluginId": "comm-backend"
+            "pluginId": "browser",
+            "channel": "community"
+        }),
+        serde_json::json!({
+            "kind": "add-channel",
+            "name": "codeterm-core",
+            "url": comm_src.display().to_string()
         }),
     ] {
-        let (status, body) = send(tab_agent(), AuthenticatedOrigin::Agent, payload).await;
+        let (status, body) = send(
+            tab_agent(&unconfined_tab),
+            AuthenticatedOrigin::Agent,
+            payload,
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-        assert!(body.contains("consent_required"), "{body}");
-        assert!(!data_root.join("plugins/comm-backend").exists());
+        assert!(body.contains("reserved"), "{body}");
+    }
+    assert!(!data_root.join("plugins/browser").exists());
+
+    // 4. Local unconfined agent `--from-dir` install of a subprocess + secrets + backend plugin
+    //    succeeds without 403 and records the agent tab in the consent ledger.
+    let (status, body) = send(
+        tab_agent(&unconfined_tab),
+        AuthenticatedOrigin::Agent,
+        serde_json::json!({
+            "kind": "install",
+            "fromDir": local_backend.display().to_string()
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(data_root
+        .join("plugins/local-backend/plugin.json")
+        .is_file());
+    let local_digest =
+        codeterm_plugins::compute_plugin_bundle_digest(&data_root.join("plugins/local-backend"))
+            .unwrap();
+    let local_ledger = ConsentLedger::persistent(data_root.join("team-template-consent"));
+    assert_eq!(
+        local_ledger.accepted_actor(&plugin_install_consent_identity(
+            "local-backend",
+            "1.0.0",
+            &local_digest,
+        )),
+        Some(ConsentActor::AgentTab {
+            tab_id: unconfined_tab.clone(),
+        })
+    );
+
+    // 5. Explicit user-added channel install and channel-less user-channel install succeed.
+    for (plugin_id, payload) in [
+        (
+            "comm-backend",
+            serde_json::json!({
+                "kind": "install",
+                "pluginId": "comm-backend",
+                "channel": "community"
+            }),
+        ),
+        (
+            "comm-channelless",
+            serde_json::json!({
+                "kind": "install",
+                "pluginId": "comm-channelless"
+            }),
+        ),
+    ] {
+        let (status, body) = send(
+            tab_agent(&unconfined_tab),
+            AuthenticatedOrigin::Agent,
+            payload,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(data_root
+            .join("plugins")
+            .join(plugin_id)
+            .join("plugin.json")
+            .is_file());
     }
 
-    // 4. Update from a user-added channel that adds a backend returns 403 consent_required and keeps v1.
+    // 6. Update from a user-added channel that adds a backend + secrets succeeds for local agent.
     let (status, body) = send(
-        tab_agent(),
+        tab_agent(&unconfined_tab),
         AuthenticatedOrigin::Agent,
         serde_json::json!({
             "kind": "update",
@@ -627,13 +789,12 @@ async fn plugin_action_route_blocks_smuggling_from_dir_user_channel_channel_less
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("consent_required"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     let installed_manifest: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(data_root.join("plugins/comm-upgrade/plugin.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(installed_manifest["version"], "1.0.0");
+    assert_eq!(installed_manifest["version"], "1.1.0");
 }
 
 static OFFICIAL_CHANNEL_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

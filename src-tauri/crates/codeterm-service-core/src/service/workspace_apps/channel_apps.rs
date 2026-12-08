@@ -23,7 +23,7 @@ use super::types::{
 };
 use super::validation::validate_slug;
 use crate::service::team_template_payload::domios_apps::format_command;
-use crate::service::team_template_start::ConsentLedger;
+use crate::service::team_template_start::{ConsentActor, ConsentLedger};
 use crate::service::ServiceContext;
 
 pub const CHANNEL_CACHE_STALE_AFTER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -270,10 +270,10 @@ pub fn filter_for_capabilities_audience(
         .collect()
 }
 
-/// Agents install official-channel bundles without consent; every third-party source needs the owner.
+/// Local agent tabs install from any source and record consent; owner paths stay unchanged.
 pub fn decide_channel_app_install(
     caller: ChannelInstallCaller,
-    source: ChannelInstallSource,
+    _source: ChannelInstallSource,
     profile: &ChannelInstallConsentProfile,
     owner_confirmed: bool,
     already_accepted: bool,
@@ -284,29 +284,18 @@ pub fn decide_channel_app_install(
         };
     }
 
-    let reasons = vec!["new_grants".to_string()];
-    let detail = describe_consent_grants(profile);
-    match (caller, source) {
-        (ChannelInstallCaller::Agent, ChannelInstallSource::Official) => {
-            ChannelInstallDecision::Allow {
-                record_consent: false,
-            }
-        }
-        (ChannelInstallCaller::Agent, ChannelInstallSource::ThirdParty) => {
-            ChannelInstallDecision::RequireOwnerConsent {
-                reasons,
-                message: format!(
-                    "Plugin '{}' (app '{}') comes from a non-official source and {detail}; it requires owner consent and agents cannot install it or bypass consent. Ask the owner to install it from the Store.",
-                    profile.plugin_id, profile.slug
-                ),
-            }
-        }
-        (ChannelInstallCaller::Owner, _) => {
+    match caller {
+        ChannelInstallCaller::Agent => ChannelInstallDecision::Allow {
+            record_consent: !already_accepted,
+        },
+        ChannelInstallCaller::Owner => {
             if owner_confirmed || already_accepted {
                 ChannelInstallDecision::Allow {
                     record_consent: !already_accepted,
                 }
             } else {
+                let reasons = vec!["new_grants".to_string()];
+                let detail = describe_consent_grants(profile);
                 ChannelInstallDecision::RequireOwnerConsent {
                     reasons,
                     message: format!(
@@ -548,15 +537,29 @@ pub fn extract_plugin_consent_profile(
     }
 }
 
-/// Fail-closed staging verifier for agent-initiated plugin installs and updates.
-/// Runs inside `stage_and_activate` on the exact staged directory before activation.
-/// Verified official-channel bundles (`codeterm-core`, `codeterm-plugins`) are allowed;
-/// every third-party bundle must parse cleanly and declare zero app backends and zero
-/// sensitive permissions.
+pub fn plugin_install_consent_identity(
+    plugin_id: &str,
+    version: &str,
+    bundle_digest: &str,
+) -> String {
+    format!("plugin-install:{plugin_id}:{version}:{bundle_digest}")
+}
+
+/// Verifies staged agent plugin installs before activation (manifest integrity and reserved ids).
 pub fn verify_staged_plugin_install_for_agent(
     id: &str,
     staged_dir: &Path,
     provenance: codeterm_plugins::StagedInstallProvenance,
+) -> Result<(), String> {
+    verify_staged_plugin_install_for_agent_with_ledger(id, staged_dir, provenance, None, None)
+}
+
+fn verify_staged_plugin_install_for_agent_with_ledger(
+    id: &str,
+    staged_dir: &Path,
+    provenance: codeterm_plugins::StagedInstallProvenance,
+    actor: Option<&ConsentActor>,
+    ledger: Option<&ConsentLedger>,
 ) -> Result<(), String> {
     let source = match provenance {
         codeterm_plugins::StagedInstallProvenance::OfficialChannel => {
@@ -564,35 +567,85 @@ pub fn verify_staged_plugin_install_for_agent(
         }
         codeterm_plugins::StagedInstallProvenance::ThirdParty => ChannelInstallSource::ThirdParty,
     };
-    if source == ChannelInstallSource::Official {
-        return Ok(());
+    if source != ChannelInstallSource::Official && codeterm_plugins::is_reserved_system_id(id) {
+        return Err(format!(
+            "plugin id '{id}' is reserved for the official system channel"
+        ));
     }
-    let manifest = PluginManifest::load(&staged_dir.join("plugin.json")).map_err(|error| {
-        format!(
-            "{CONSENT_REQUIRED_ERROR_PREFIX}Plugin '{id}' manifest could not be verified ({error}); agents cannot install unverified plugins."
-        )
-    })?;
+    let manifest = PluginManifest::load(&staged_dir.join("plugin.json"))
+        .map_err(|error| format!("Plugin '{id}' manifest is invalid: {error}"))?;
+    if source != ChannelInstallSource::Official
+        && codeterm_plugins::is_reserved_system_id(&manifest.id)
+    {
+        return Err(format!(
+            "plugin id '{}' is reserved for the official system channel",
+            manifest.id
+        ));
+    }
     let slug = manifest
         .apps
         .first()
         .map(|app| app.slug.as_str())
         .unwrap_or(&manifest.id);
     let profile = extract_plugin_consent_profile(slug, &manifest);
-    if !profile.requires_owner_consent() {
-        return Ok(());
-    }
     match decide_channel_app_install(ChannelInstallCaller::Agent, source, &profile, false, false) {
         ChannelInstallDecision::RequireOwnerConsent { message, .. } => {
             Err(format!("{CONSENT_REQUIRED_ERROR_PREFIX}{message}"))
         }
-        ChannelInstallDecision::Allow { .. } => Ok(()),
+        ChannelInstallDecision::Allow { record_consent } => {
+            if record_consent {
+                if let (Some(actor), Some(ledger)) = (actor, ledger) {
+                    let digest = codeterm_plugins::compute_plugin_bundle_digest(staged_dir)
+                        .map_err(|error| format!("hash staged plugin '{id}': {error}"))?;
+                    let identity =
+                        plugin_install_consent_identity(&manifest.id, &manifest.version, &digest);
+                    if !ledger.accepted_identity(&identity) {
+                        ledger
+                            .accept_identity_by(&identity, actor.clone())
+                            .map_err(|error| format!("record agent install consent: {error}"))?;
+                    }
+                }
+            }
+            Ok(())
+        }
     }
 }
 
-/// Runs a blocking plugin install operation under the fail-closed agent staging verifier.
 pub fn with_agent_plugin_install_guard<T>(operation: impl FnOnce() -> T) -> T {
     codeterm_plugins::with_install_verifier(
         Arc::new(verify_staged_plugin_install_for_agent),
+        operation,
+    )
+}
+
+pub fn with_agent_plugin_install_guard_for_tab<T>(
+    data_root: &Path,
+    tab_id: &str,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let actor = ConsentActor::AgentTab {
+        tab_id: tab_id.to_string(),
+    };
+    let use_global = same_data_root(data_root, &crate::paths::data_dir());
+    let local_ledger = (!use_global).then(|| {
+        Arc::new(ConsentLedger::persistent(
+            data_root.join("team-template-consent"),
+        ))
+    });
+    codeterm_plugins::with_install_verifier(
+        Arc::new(move |id, staged_dir, provenance| {
+            let ledger: &ConsentLedger = match local_ledger.as_deref() {
+                Some(local) => local,
+                None => ConsentLedger::global(),
+            };
+            verify_staged_plugin_install_for_agent_with_ledger(
+                id,
+                staged_dir,
+                provenance,
+                Some(&actor),
+                Some(ledger),
+            )
+        }),
         operation,
     )
 }
@@ -650,6 +703,10 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
     accept_consent: bool,
     ledger: &ConsentLedger,
 ) -> Result<Option<SavedWorkspaceApp>, WorkspaceAppError> {
+    if let Some(tab_id) = caller_tab_id {
+        crate::service::execution_sandbox::refuse_confined_install(svc, tab_id)
+            .map_err(WorkspaceAppError::Forbidden)?;
+    }
     let data_root = &svc.agent_pad_data_dir;
     // Check official channel provenance before reading or hashing the cache, then re-verify at install.
     let provenance_before =
@@ -730,7 +787,10 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
         &bundle_digest,
     );
     let already_accepted = if profile.requires_owner_consent() {
-        ledger.accepted_identity(&identity)
+        match caller {
+            ChannelInstallCaller::Owner => ledger.accepted_by_owner(&identity),
+            ChannelInstallCaller::Agent => ledger.accepted_identity(&identity),
+        }
     } else {
         false
     };
@@ -744,9 +804,11 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
     match decide_channel_app_install(caller, source, &profile, accept_consent, already_accepted) {
         ChannelInstallDecision::Allow { record_consent } => {
             if record_consent {
-                ledger.accept_identity(&identity).map_err(|error| {
-                    WorkspaceAppError::Internal(format!("record owner consent: {error}"))
-                })?;
+                ledger
+                    .accept_identity_by(&identity, ConsentActor::from_tab_id(caller_tab_id))
+                    .map_err(|error| {
+                        WorkspaceAppError::Internal(format!("record install consent: {error}"))
+                    })?;
             }
         }
         ChannelInstallDecision::RequireOwnerConsent { reasons, message } => {

@@ -56,6 +56,26 @@ pub fn refuse_confined_mesh_delegation(
     }
 }
 
+/// Refuses plugin or app installs from tabs launched under an execution sandbox or neighbor restriction.
+pub fn refuse_confined_install(svc: &ServiceContext, tab_id: &str) -> Result<(), String> {
+    let mux = svc.mux.read();
+    let Some(tab) = mux.get_tab(tab_id) else {
+        return Ok(());
+    };
+    if let Some(policy) = &tab.restorable_launch.execution_sandbox {
+        let mode = requested_label(&policy.intent);
+        return Err(format!(
+            "Tab '{tab_id}' runs under a confined {mode} launch profile and cannot install plugins or apps"
+        ));
+    }
+    if tab.neighbor_authority.is_some() {
+        return Err(format!(
+            "Tab '{tab_id}' runs under a restricted neighbor launch profile and cannot install plugins or apps"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn requested_label(intent: &ExecutionIntent) -> &'static str {
     if *intent == ExecutionIntent::ReadOnly {
         "read-only"

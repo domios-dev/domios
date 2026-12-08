@@ -328,7 +328,7 @@ pub(super) struct PluginEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) error: Option<String>,
 }
-pub(super) fn is_reserved_system_id(id: &str) -> bool {
+pub fn is_reserved_system_id(id: &str) -> bool {
     SYSTEM_PLUGIN_IDS
         .iter()
         .any(|reserved| canonical_identifier_eq(id, reserved))

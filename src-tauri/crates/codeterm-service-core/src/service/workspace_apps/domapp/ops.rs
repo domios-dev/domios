@@ -18,7 +18,7 @@ use crate::service::team_template_payload::domios_apps::{
 use crate::service::team_template_payload::service_port::{
     inferred_app_setup, read_app_tree_with_limits, sanitize_backend_env,
 };
-use crate::service::team_template_start::ConsentLedger;
+use crate::service::team_template_start::{ConsentActor, ConsentLedger};
 use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::capabilities::{
     is_scope_visible, skill_doc_preview_from_bytes, CallerScopeVisibility,
@@ -435,11 +435,18 @@ impl WorkspaceAppsRegistry {
         let (resolved_slug, slug_collision) =
             resolve_import_slug(svc, &pkg.manifest.slug, req.slug.as_deref())?;
 
+        let confined = caller_tab_id.is_some_and(|tab_id| {
+            crate::service::execution_sandbox::refuse_confined_install(svc, tab_id).is_err()
+        });
         let reasons = consent_reasons_for_package(&pkg);
         let identity = consent_identity(&pkg);
-        let accepted = reasons.is_empty() || ledger.accepted_identity(&identity);
-        // Only the owner receives a consent decision_id; agents can never mint consent for host commands.
-        let decision_id = if caller_tab_id.is_none() && !reasons.is_empty() && !accepted {
+        let accepted = reasons.is_empty()
+            || if caller_tab_id.is_none() {
+                ledger.accepted_by_owner(&identity)
+            } else {
+                ledger.accepted_identity(&identity)
+            };
+        let decision_id = if !confined && !reasons.is_empty() && !accepted {
             Some(ledger.issue_for_identity(&identity, &reasons))
         } else {
             None
@@ -527,6 +534,10 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
         ledger: &ConsentLedger,
     ) -> Result<DomappImportResponse, WorkspaceAppError> {
+        if let Some(tab_id) = caller_tab_id {
+            crate::service::execution_sandbox::refuse_confined_install(svc, tab_id)
+                .map_err(WorkspaceAppError::Forbidden)?;
+        }
         let pkg = read_domapp(archive_bytes)?;
 
         let effective_scope = match req.scope {
@@ -545,24 +556,25 @@ impl WorkspaceAppsRegistry {
 
         let reasons = consent_reasons_for_package(&pkg);
         let identity = consent_identity(&pkg);
-        if !reasons.is_empty() && !ledger.accepted_identity(&identity) {
+        let already_accepted = if caller_tab_id.is_none() {
+            ledger.accepted_by_owner(&identity)
+        } else {
+            ledger.accepted_identity(&identity)
+        };
+        if !reasons.is_empty() && !already_accepted {
             let reason_labels: Vec<String> =
                 reasons.iter().copied().map(consent_reason_label).collect();
-            if caller_tab_id.is_some() {
-                return Err(WorkspaceAppError::ConsentRequired {
-                    reasons: reason_labels,
-                    message: "This .domapp package runs host commands (setup or backend) and requires owner consent; agents cannot skip consent with --yes.".into(),
-                });
-            }
             if !ledger.admits_identity(req.decision_id.as_deref(), &identity, &reasons) {
                 return Err(WorkspaceAppError::ConsentRequired {
                     reasons: reason_labels,
-                    message: "Owner consent (new_grants) is required before running app host commands; preview and confirm first.".into(),
+                    message: "Confirmation (new_grants) is required before running app host commands; preview and confirm with --yes first.".into(),
                 });
             }
-            ledger.accept_identity(&identity).map_err(|error| {
-                WorkspaceAppError::Internal(format!("record owner consent: {error}"))
-            })?;
+            ledger
+                .accept_identity_by(&identity, ConsentActor::from_tab_id(caller_tab_id))
+                .map_err(|error| {
+                    WorkspaceAppError::Internal(format!("record install consent: {error}"))
+                })?;
         }
 
         let requested_slug = req

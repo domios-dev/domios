@@ -138,8 +138,28 @@ fn human_output_and_http_errors_surface_commands_secrets_and_consent() {
     assert!(rendered.contains("setup: npm ci --omit=dev --ignore-scripts"));
     assert!(rendered.contains("backend: node server.mjs"));
     assert!(rendered.contains("secrets: OPENAI_API_KEY"));
-    assert!(rendered.contains("consent: owner approval required (new_grants)"));
-    assert!(rendered.contains("ask the owner"));
+    assert!(rendered.contains("consent: confirmation required (new_grants)"));
+    assert!(rendered.contains("confined launch profile"));
+
+    let with_decision = human_lines(
+        &preview_action,
+        &json!({
+            "slug": "tool",
+            "resolved_slug": "tool",
+            "slug_collision": false,
+            "title": "Tool",
+            "file_count": 1,
+            "total_bytes": 64,
+            "consent": {
+                "required": true,
+                "accepted": false,
+                "reasons": ["new_grants"],
+                "decision_id": "consent_123"
+            }
+        }),
+    )
+    .join("\n");
+    assert!(with_decision.contains("run again with --yes"));
 
     let consent_err = format_http_error(
         &preview_action,

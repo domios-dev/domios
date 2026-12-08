@@ -22,7 +22,7 @@ use crate::service::package_container::{
 };
 use crate::service::team_template_payload::domios_apps::format_command;
 use crate::service::team_template_payload::service_port::read_app_tree_with_limits;
-use crate::service::team_template_start::ConsentLedger;
+use crate::service::team_template_start::{ConsentActor, ConsentLedger};
 use crate::service::workspace_apps::capabilities::skill_doc_preview_from_bytes;
 use crate::service::workspace_apps::registry::clean_display_path;
 use crate::service::workspace_apps::team_apps::safe_stage_path;
@@ -630,12 +630,18 @@ pub fn preview_dompl_import_with_ledger(
         Err(reason) => (false, Some(reason)),
     };
 
+    let confined = caller_tab_id.is_some_and(|tab_id| {
+        crate::service::execution_sandbox::refuse_confined_install(svc, tab_id).is_err()
+    });
     let sensitive_permissions = summarize_sensitive_permissions(&manifest);
     let reasons = consent_reasons_for_plugin(&manifest, &sensitive_permissions);
     let identity = consent_identity(&pkg);
-    // Every unsigned third-party plugin requires explicit owner consent; agents never mint a decision_id.
-    let accepted = ledger.accepted_identity(&identity);
-    let decision_id = if caller_tab_id.is_none() && compatible && !accepted {
+    let accepted = if caller_tab_id.is_none() {
+        ledger.accepted_by_owner(&identity)
+    } else {
+        ledger.accepted_identity(&identity)
+    };
+    let decision_id = if !confined && compatible && !accepted {
         Some(ledger.issue_for_identity(&identity, &reasons))
     } else {
         None
@@ -707,6 +713,10 @@ pub fn import_dompl_with_ledger(
     req: PluginPackageImportRequest,
     ledger: &ConsentLedger,
 ) -> Result<PluginPackageImportResponse, PluginPackageError> {
+    if let Some(tab_id) = caller_tab_id {
+        crate::service::execution_sandbox::refuse_confined_install(svc, tab_id)
+            .map_err(PluginPackageError::Forbidden)?;
+    }
     let (pkg, staging, validated) = validate_staged_dompl(svc, archive_bytes)?;
     let manifest = validated.manifest;
     let host_version = codeterm_build_info::version().to_string();
@@ -726,22 +736,23 @@ pub fn import_dompl_with_ledger(
     let reason_labels: Vec<String> = reasons.iter().copied().map(consent_reason_label).collect();
     let identity = consent_identity(&pkg);
 
-    if caller_tab_id.is_some() {
-        return Err(PluginPackageError::ConsentRequired {
-            reasons: reason_labels,
-            message: "Installing a .dompl plugin requires explicit owner consent; agents can preview but never accept.".into(),
-        });
-    }
-    if !ledger.accepted_identity(&identity) {
+    let already_accepted = if caller_tab_id.is_none() {
+        ledger.accepted_by_owner(&identity)
+    } else {
+        ledger.accepted_identity(&identity)
+    };
+    if !already_accepted {
         if !ledger.admits_identity(req.decision_id.as_deref(), &identity, &reasons) {
             return Err(PluginPackageError::ConsentRequired {
                 reasons: reason_labels,
-                message: "Explicit owner consent is required before installing a .dompl plugin; preview and confirm first.".into(),
+                message: "Explicit confirmation is required before installing a .dompl plugin; preview and confirm with --accept first.".into(),
             });
         }
-        ledger.accept_identity(&identity).map_err(|error| {
-            PluginPackageError::Internal(format!("record owner consent: {error}"))
-        })?;
+        ledger
+            .accept_identity_by(&identity, ConsentActor::from_tab_id(caller_tab_id))
+            .map_err(|error| {
+                PluginPackageError::Internal(format!("record install consent: {error}"))
+            })?;
     }
 
     let ctx = codeterm_plugins::PluginCtx {

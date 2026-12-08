@@ -47,6 +47,34 @@ pub(crate) fn caller_claim(
     }
 }
 
+pub(crate) fn refuse_non_full_controller_tab(
+    state: &AppState,
+    tab_id: &str,
+) -> Result<(), &'static str> {
+    let controller = state
+        .svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .and_then(|tab| tab.ownership.as_ref())
+        .map(|owner| owner.peer_id.clone());
+    if controller.is_some_and(|peer| {
+        state
+            .mesh
+            .lock()
+            .paired_peers
+            .get(&peer)
+            .is_none_or(|peer| {
+                peer.access_level != codeterm_service_core::mesh::types::AccessLevel::Full
+            })
+    }) {
+        return Err(
+            "Tabs controlled by a mesh peer below Full access cannot install plugins or apps",
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn actor_ref(
     state: &AppState,
     headers: &HeaderMap,

@@ -335,6 +335,16 @@ pub(super) async fn preview_import(
     .await
 }
 
+pub(super) fn check_install_caller(state: &AppState, tab_id: Option<&str>) -> Result<(), Refusal> {
+    if let Some(tab) = tab_id {
+        codeterm_service_core::service::execution_sandbox_refuse_confined_install(&state.svc, tab)
+            .map_err(|msg| map_error(WorkspaceAppError::Forbidden(msg)))?;
+        crate::auth::refuse_non_full_controller_tab(state, tab)
+            .map_err(|msg| map_error(WorkspaceAppError::Forbidden(msg.into())))?;
+    }
+    Ok(())
+}
+
 pub(super) async fn confirm_import(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
@@ -343,6 +353,7 @@ pub(super) async fn confirm_import(
     request: Request,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    check_install_caller(&state, tab_id.as_deref())?;
     let (bytes, req) = extract_import_payload(&state, tab_id.as_deref(), query, request).await?;
     let svc = state.svc.clone();
     let api_port = state.api_port;

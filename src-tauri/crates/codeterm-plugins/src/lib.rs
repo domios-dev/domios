@@ -49,9 +49,10 @@ mod staging;
 mod state;
 mod types;
 pub use types::{
-    canonical_identifier_eq, is_official_channel_name, CachedChannelSnapshot, ChannelAppEntry,
-    ChannelDiffRow, ChannelKind, ChannelListRow, ChannelManifest, ChannelPlugin, InstallSource,
-    InstalledPluginRow, OFFICIAL_PLUGIN_CHANNEL_NAME,
+    canonical_identifier_eq, is_official_channel_name, is_reserved_system_id,
+    CachedChannelSnapshot, ChannelAppEntry, ChannelDiffRow, ChannelKind, ChannelListRow,
+    ChannelManifest, ChannelPlugin, InstallSource, InstalledPluginRow,
+    OFFICIAL_PLUGIN_CHANNEL_NAME,
 };
 pub mod snapshot_contracts;
 mod update;
