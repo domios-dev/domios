@@ -298,7 +298,7 @@ async fn capture_platform_region(
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    let full_png = tokio::time::timeout(CAPTURE_TIMEOUT, rx)
+    let full_png = tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview capture".to_string())?
         .map_err(|_| "capture_window_region: capture channel closed".to_string())??;
@@ -467,7 +467,7 @@ async fn capture_platform_region(
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    let full_png = tokio::time::timeout(CAPTURE_TIMEOUT, rx)
+    let full_png = tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview snapshot".to_string())?
         .map_err(|_| "capture_window_region: snapshot channel closed".to_string())??;
