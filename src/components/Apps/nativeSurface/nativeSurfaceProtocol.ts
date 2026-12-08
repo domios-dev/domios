@@ -42,7 +42,7 @@ export interface ForwardedShortcut {
 
 export type ChildToHostMessage =
   | { kind: "ready" }
-  /** The app's frame loaded: a still taken before now may show nothing of it. */
+  /** The app's frame loaded or the page took a new size: a still taken before now may be stale. */
   | { kind: "content-ready" }
   | { kind: "alive"; seq: number }
   | { kind: "ask-shortcut" }

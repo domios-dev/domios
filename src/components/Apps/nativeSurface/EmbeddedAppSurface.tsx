@@ -54,6 +54,9 @@ export function EmbeddedAppSurface() {
           return;
       }
     };
+    // A webview first sized for a still lays the page out again; a still taken before is stale.
+    const onResize = () => send({ kind: "content-ready" });
+    window.addEventListener("resize", onResize);
     void subscribeHostMessages(onMessage).then((unlisten) => {
       if (disposed) {
         unlisten();
@@ -64,6 +67,7 @@ export function EmbeddedAppSurface() {
     });
     return () => {
       disposed = true;
+      window.removeEventListener("resize", onResize);
       release?.();
     };
   }, []);

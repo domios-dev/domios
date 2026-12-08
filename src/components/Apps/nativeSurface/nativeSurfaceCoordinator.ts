@@ -136,6 +136,9 @@ class NativeSurfaceCoordinator {
     this.install();
     this.registrations.set(registration.key, registration);
     this.pendingOrphans.delete(registration.key);
+    // A new slot instance starts without a still, whatever the previous one showed.
+    this.stillSize.delete(registration.key);
+    this.stillWanted.add(registration.key);
     this.resizeObserver?.observe(registration.slot);
     if (!this.mounted.has(registration.key)) this.mount(mount);
     this.invalidate();
@@ -407,6 +410,7 @@ class NativeSurfaceCoordinator {
       ) {
         // Taken once this pass's bounds are applied; the hidden webview renders without a screen update.
         this.stillSize.set(key, { width: presentation.rect.width, height: presentation.rect.height });
+        this.capturing.add(key);
         stills.push(registration);
       }
       decided.push({ registration, state, presentation, previousPhase, z });
@@ -462,7 +466,6 @@ class NativeSurfaceCoordinator {
     const takeStills = () => {
       for (const registration of stills) {
         const key = registration.key;
-        this.capturing.add(key);
         void registration
           .captureSnapshot()
           .catch(() => undefined)
