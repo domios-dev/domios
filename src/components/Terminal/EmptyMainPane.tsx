@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Plus } from "lucide-react";
+import { GripVertical, Plus, SquareDashed } from "lucide-react";
 import type { Tab } from "../../lib/types";
 import { useTabProvider } from "../../lib/useTabProvider";
 import { TerminalIcon } from "../Icons";
@@ -41,33 +41,52 @@ export function EmptyMainPane({ candidates, tabs, onOpenTab, onPlaceTab }: Empty
   });
   return (
     <section className="empty-main-pane" aria-label="Empty pane" data-testid="empty-main-pane">
-      <div className="empty-main-pane-body">
-        <Button variant="accent" className="empty-main-pane-open" onClick={onOpenTab} data-testid="empty-main-pane-open">
+      <div className="empty-main-pane-card">
+        <header className="empty-main-pane-head">
+          <span className="empty-main-pane-mark" aria-hidden="true">
+            <SquareDashed size={16} strokeWidth={1.75} />
+          </span>
+          <div>
+            <h2>This pane is free</h2>
+            <p>Open a new tab here or bring back one you have.</p>
+          </div>
+        </header>
+        <Button variant="primary" className="empty-main-pane-open" onClick={onOpenTab} data-testid="empty-main-pane-open">
           <Plus size={14} aria-hidden="true" />
           Open a tab here
         </Button>
         {rows.length > 0 && (
           <div className="empty-main-pane-tabs">
             <p id={listLabelId} className="empty-main-pane-label">
-              Or show one of this workspace’s tabs
+              In this workspace
             </p>
             <ul aria-labelledby={listLabelId}>
-              {rows.map(({ candidate, tab }) => (
-                <li key={candidate.tabId}>
-                  <button
-                    type="button"
-                    className="empty-main-pane-row"
-                    onClick={() => onPlaceTab(candidate.workspaceId, candidate.tabId)}
-                  >
-                    <PaneTabIcon tab={tab} />
-                    <span className="empty-main-pane-title">{tab.title || "Untitled tab"}</span>
-                  </button>
-                </li>
-              ))}
+              {rows.map(({ candidate, tab }) => {
+                const title = tab.title || "Untitled tab";
+                return (
+                  <li key={candidate.tabId}>
+                    <button
+                      type="button"
+                      className="empty-main-pane-row"
+                      aria-label={`Show ${title} here`}
+                      onClick={() => onPlaceTab(candidate.workspaceId, candidate.tabId)}
+                    >
+                      <PaneTabIcon tab={tab} />
+                      <span className="empty-main-pane-title">{title}</span>
+                      <span className="empty-main-pane-show" aria-hidden="true">
+                        Show here
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
-        <p className="empty-main-pane-hint">Or drag a tab or app here from the sidebar.</p>
+        <p className="empty-main-pane-hint">
+          <GripVertical size={12} aria-hidden="true" />
+          Or drag a tab or app here from the sidebar.
+        </p>
       </div>
     </section>
   );

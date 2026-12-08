@@ -49,10 +49,10 @@ describe("EmptyMainPane", () => {
     expect(onOpenTab).toHaveBeenCalledTimes(1);
 
     const list = container.querySelector("ul")!;
-    expect(accessibleName(list)).toBe("Or show one of this workspace’s tabs");
-    expect(Array.from(list.querySelectorAll("li button")).map(accessibleName)).toEqual(["Build", "Reviewer"]);
+    expect(accessibleName(list)).toBe("In this workspace");
+    expect(Array.from(list.querySelectorAll("li button")).map(accessibleName)).toEqual(["Show Build here", "Show Reviewer here"]);
 
-    act(() => getByRole(list, "button", "Reviewer").click());
+    act(() => getByRole(list, "button", "Show Reviewer here").click());
     expect(onPlaceTab).toHaveBeenCalledWith("ws", "b");
   });
 

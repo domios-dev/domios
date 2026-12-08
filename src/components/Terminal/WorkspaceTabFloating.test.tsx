@@ -765,7 +765,7 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
     const pane = emptyPane()!;
     expect(pane).not.toBeNull();
     const choices = Array.from(pane.querySelectorAll<HTMLButtonElement>("button"));
-    expect(choices.map((button) => button.textContent?.trim())).toEqual(["Open a tab here", "Shell B"]);
+    expect(choices.map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim())).toEqual(["Open a tab here", "Show Shell B here"]);
 
     await act(async () => choices[0].click());
     expect(onNewTab).toHaveBeenCalledTimes(1);
