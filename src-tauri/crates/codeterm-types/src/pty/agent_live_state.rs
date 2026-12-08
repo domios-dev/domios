@@ -57,14 +57,16 @@ pub struct AgentLiveState {
 
 impl AgentLiveState {
     /// The state without its live working ticker (status line, phase, running
-    /// elapsed time), which repaints every second and is never restored.
+    /// elapsed time), which repaints every second while Working and is never restored.
+    /// Outside Working these fields carry outcomes (interrupted, failed, errors) and stay.
     pub fn durable(&self) -> Self {
+        if self.state != TimelineState::Working {
+            return self.clone();
+        }
         Self {
             status_line: None,
             phase: None,
-            elapsed_ms: (self.state != TimelineState::Working)
-                .then_some(self.elapsed_ms)
-                .flatten(),
+            elapsed_ms: None,
             ..self.clone()
         }
     }

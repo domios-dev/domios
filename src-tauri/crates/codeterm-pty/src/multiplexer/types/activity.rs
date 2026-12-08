@@ -69,6 +69,8 @@ mod tests {
         }
         .into();
         idle.elapsed_ms = Some(2_000);
+        idle.phase = Some("interrupted".into());
+        idle.status_line = Some("Interrupted by user".into());
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.store_agent_state(idle.clone());
         assert_ne!(tab.last_active_at_ms, Some(7));
