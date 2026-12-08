@@ -414,6 +414,19 @@ fn events_sse_filtered(
     )
 }
 
+/// DEV: when an app event leaves the bus for this client's stream (see `[mux-timing]`).
+fn trace_app_event(se: &crate::events::SeqEvent) {
+    if let crate::events::SystemEvent::Generic { event_type, .. } = &se.event {
+        if event_type.starts_with("workspace-app-") {
+            log::debug!(
+                "[mux-timing] events-yield seq={} type={event_type} at_us={}",
+                se.seq,
+                crate::stream_mux::unix_micros()
+            );
+        }
+    }
+}
+
 fn events_sse_filtered_with_scope(
     events: crate::events::EventBroadcasterState,
     q: EventsStreamQuery,
@@ -476,6 +489,7 @@ fn events_sse_filtered_with_scope(
                     }
                     replayed_max = se.seq;
                     if !se.public || !event_matches_tab(&se.event, tab_id.as_deref()) || !visible(&se.event) { continue; }
+                    trace_app_event(&se);
                     yield Ok(event_frame(&se, previous, peer_scope.then_some(boot.as_str())));
                     previous = Some(previous.map_or(se.seq, |seq| seq.max(se.seq)));
                 }

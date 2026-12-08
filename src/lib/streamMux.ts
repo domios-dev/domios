@@ -34,6 +34,11 @@ class MuxCapacityError extends SseCapacityError {
   }
 }
 
+/** WebKitGTK can hold the newest chunk of a fetch stream until more bytes arrive; the daemon then pads each burst. */
+const HOLDS_STREAM_TAIL = typeof navigator !== "undefined"
+  && /\bLinux\b/.test(navigator.userAgent) && /AppleWebKit/.test(navigator.userAgent)
+  && !/Chrome|Chromium|Android/.test(navigator.userAgent);
+
 export class OutcomeUnknown extends Error {
   constructor(public method: string, public path: string, cause?: string) {
     super("The daemon request may have completed; reconcile its status before sending again" + (cause ? ` (${cause})` : ""));
@@ -429,7 +434,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     const owner = uid(), started = Date.now();
     let sawFrame = false;
     current = owner;
-    closeStream = transport().subscribe("/api/stream-mux?session=" + owner, (_name, value) => {
+    closeStream = transport().subscribe("/api/stream-mux?session=" + owner + (HOLDS_STREAM_TAIL ? "&flush=true" : ""), (_name, value) => {
       if (current !== owner) return;
       sawFrame = true; route(value);
     }, {

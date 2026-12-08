@@ -138,13 +138,21 @@ impl Model {
         self.bulk_credit = self.bulk_credit.max(received.min(self.bulk_sent));
     }
 
-    pub fn pop(&mut self) -> Option<Bytes> {
-        // A closed window holds only credited RPC data; bulk streams keep their round-robin turn.
+    /// A closed window holds only credited RPC data; bulk streams keep their round-robin turn.
+    fn bulk_pick(&self) -> Option<usize> {
         let open = self.bulk_open();
-        let bulk_pick = self
-            .bulk
+        self.bulk
             .iter()
-            .position(|id| open || self.channels.get(id).is_some_and(|channel| channel.stream));
+            .position(|id| open || self.channels.get(id).is_some_and(|channel| channel.stream))
+    }
+
+    /// Whether `pop` would return a frame now.
+    pub fn has_ready(&self) -> bool {
+        !self.interactive.is_empty() || self.bulk_pick().is_some()
+    }
+
+    pub fn pop(&mut self) -> Option<Bytes> {
+        let bulk_pick = self.bulk_pick();
         let id = if !self.interactive.is_empty()
             && (self.burst < INTERACTIVE_BURST || bulk_pick.is_none())
         {
