@@ -40,7 +40,7 @@ export function usePersistentDraft(
           : { scope, value: nextValue, saveUnavailable: nextSaveUnavailable },
       );
     };
-    const stop = persistence.subscribe(sync);
+    const stop = persistence.subscribe(sync, scope);
     void persistence.initialize().then(() => {
       if (!active) return;
       const restored = readDraft(scope, persistence);
@@ -63,11 +63,12 @@ export function usePersistentDraft(
   const edit = useCallback((next: string) => {
     editFrontendDraft(scope, next);
     persistence.edit(scope, next);
-    setState(previous => ({
-      scope,
-      value: next,
-      saveUnavailable: previous.scope === scope ? previous.saveUnavailable : persistence.repeatedlyFailed(scope),
-    }));
+    setState(previous => {
+      const nextSaveUnavailable = previous.scope === scope ? previous.saveUnavailable : persistence.repeatedlyFailed(scope);
+      return previous.scope === scope && previous.value === next && previous.saveUnavailable === nextSaveUnavailable
+        ? previous
+        : { scope, value: next, saveUnavailable: nextSaveUnavailable };
+    });
   }, [scope, persistence]);
   return [value, edit, { saveUnavailable }];
 }

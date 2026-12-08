@@ -1,9 +1,41 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefCallback } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefCallback } from "react";
 import { usePhoneViewport } from "../../hooks/useSidebarViewport";
 import { AgentIcon } from "../AgentIcon";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { SidebarSelectedRowContext, type SidebarSelectedRow } from "./sidebarSelectedRow";
 import { useSidebarSelectionCue } from "./useSidebarSelectionCue";
+
+interface SidebarRowRegistry {
+  register(row: SidebarSelectedRow): () => void;
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): readonly SidebarSelectedRow[];
+}
+
+function createSidebarRowRegistry(): SidebarRowRegistry {
+  let rows: readonly SidebarSelectedRow[] = [];
+  const listeners = new Set<() => void>();
+  const emit = () => { for (const listener of listeners) listener(); };
+  return {
+    register(row) {
+      rows = [...rows, row];
+      emit();
+      return () => {
+        const next = rows.filter(candidate => candidate !== row);
+        if (next.length !== rows.length) {
+          rows = next;
+          emit();
+        }
+      };
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    getSnapshot() {
+      return rows;
+    },
+  };
+}
 
 interface SidebarScrollLayoutProps {
   activeTabId: string | null;
@@ -14,11 +46,10 @@ interface SidebarScrollLayoutProps {
 export function SidebarScrollLayout({ activeTabId, children, scrollRef }: SidebarScrollLayoutProps) {
   const phone = usePhoneViewport();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [rows, setRows] = useState<SidebarSelectedRow[]>([]);
-  const registerRow = useCallback((row: SidebarSelectedRow) => {
-    setRows(previous => [...previous, row]);
-    return () => setRows(previous => previous.filter(candidate => candidate !== row));
-  }, []);
+  const registryRef = useRef<SidebarRowRegistry | null>(null);
+  if (!registryRef.current) registryRef.current = createSidebarRowRegistry();
+  const registry = registryRef.current;
+  const registerRow = useCallback((row: SidebarSelectedRow) => registry.register(row), [registry]);
   const attachScrollRoot = useCallback((element: HTMLDivElement | null) => {
     setRoot(element);
     const detach = scrollRef(element);
@@ -34,13 +65,14 @@ export function SidebarScrollLayout({ activeTabId, children, scrollRef }: Sideba
         {children(phone ? undefined : attachScrollRoot)}
       </SidebarSelectedRowContext.Provider>
     </div>
-    <SidebarSelectionCue root={root} activeTabId={activeTabId} rows={rows} />
+    <SidebarSelectionCue root={root} activeTabId={activeTabId} registry={registry} />
   </>;
 }
 
-function SidebarSelectionCue({ root, activeTabId, rows }: {
-  root: HTMLElement | null; activeTabId: string | null; rows: readonly SidebarSelectedRow[];
+const SidebarSelectionCue = memo(function SidebarSelectionCue({ root, activeTabId, registry }: {
+  root: HTMLElement | null; activeTabId: string | null; registry: SidebarRowRegistry;
 }) {
+  const rows = useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot);
   const cue = useSidebarSelectionCue(root, activeTabId, rows);
   const reducedMotion = usePrefersReducedMotion();
   const keyboardReveal = useRef<SidebarSelectedRow | null>(null);
@@ -79,4 +111,4 @@ function SidebarSelectionCue({ root, activeTabId, rows }: {
       {content}
     </button> : <span className="ct-sidebar-selection-cue__pill" aria-hidden="true">{content}</span>}
   </div>;
-}
+});

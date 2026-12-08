@@ -392,13 +392,23 @@ function MarkdownProse({
     [fontScale, h1Text, h2Text, h3Text, localArtifacts, inlineParagraphs],
   );
   const splitParts = parts;
-  const cacheKey = JSON.stringify([renderedText, fontScale ?? null, localArtifacts, interactivePreviews, sourcePositions, inlineParagraphs, Boolean(planLinks?.onOpenPlan), splitParts ? partContext?.id ?? null : null, sourceOffset]);
+  const cacheKey = markdownRenderCacheKey(
+    renderedText,
+    fontScale ?? null,
+    localArtifacts,
+    interactivePreviews,
+    sourcePositions,
+    inlineParagraphs,
+    Boolean(planLinks?.onOpenPlan),
+    splitParts ? partContext?.id ?? null : null,
+    sourceOffset,
+  );
   const cachedKeyRef = useRef<string | null>(null);
   const rendered = useMemo(() => {
     const previousKey = cachedKeyRef.current;
     cachedKeyRef.current = cacheKey;
     if (previousKey !== null && previousKey !== cacheKey) forgetMarkdownRender(previousKey);
-    return cachedMarkdownRender(cacheKey, renderedText.length, () => ReactMarkdown({
+    return cachedMarkdownRender(cacheKey, renderedText, () => ReactMarkdown({
       urlTransform: (url, key) => markdownUrlTransform(url, key, localArtifacts),
       remarkPlugins: REMARK_PLUGINS,
       rehypePlugins: [...(rehypePlugins ?? []), ...(interactivePreviews ? [rehypePlanRefs] : []), ...(splitParts ? [rehypeMessageParts(splitParts)] : [])],
@@ -406,26 +416,59 @@ function MarkdownProse({
       children: renderedText,
     }));
   }, [cacheKey, renderedText, rehypePlugins, splitParts, components, planLinks?.onOpenPlan, interactivePreviews]);
-  return <InteractivePreviewsContext.Provider value={interactivePreviews}><MarkdownPlanLinksContext.Provider value={planLinks ?? {}}><MarkdownFenceContext.Provider value={{ fences, pending: pendingFence, original: normalized.start }}>{inlineParagraphs && text.match(/^\s*/)?.[0]}{rendered}{inlineParagraphs && text.trim() && text.match(/\s*$/)?.[0]}</MarkdownFenceContext.Provider></MarkdownPlanLinksContext.Provider></InteractivePreviewsContext.Provider>;
+  const planLinksValue = planLinks ?? EMPTY_PLAN_LINKS;
+  const fenceContextValue = useMemo(
+    () => ({ fences, pending: pendingFence, original: normalized.start }),
+    [fences, pendingFence, normalized.start],
+  );
+  return <InteractivePreviewsContext.Provider value={interactivePreviews}><MarkdownPlanLinksContext.Provider value={planLinksValue}><MarkdownFenceContext.Provider value={fenceContextValue}>{inlineParagraphs && text.match(/^\s*/)?.[0]}{rendered}{inlineParagraphs && text.trim() && text.match(/\s*$/)?.[0]}</MarkdownFenceContext.Provider></MarkdownPlanLinksContext.Provider></InteractivePreviewsContext.Provider>;
 }
 
+const EMPTY_PLAN_LINKS: MarkdownPlanLinks = {};
 const REMARK_PLUGINS = [remarkGfm, remarkCachedParse, remarkBareDomains, remarkCodeMetadata, remarkReferenceMarkers];
-const MARKDOWN_RENDER_CACHE_ENTRIES = 3000;
-const MARKDOWN_RENDER_CACHE_CHARS = 500_000;
-const markdownRenderCache = new Map<string, { element: React.ReactElement; chars: number }>();
+const MARKDOWN_RENDER_CACHE_ENTRIES = 256;
+const MARKDOWN_RENDER_CACHE_CHARS = 150_000;
+const markdownRenderCache = new Map<string, { element: React.ReactElement; text: string; chars: number }>();
 let markdownRenderCacheChars = 0;
 
+function hashMarkdownText(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+  }
+  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+function markdownRenderCacheKey(
+  text: string,
+  fontScale: number | null,
+  localArtifacts: boolean,
+  interactivePreviews: boolean,
+  sourcePositions: boolean,
+  inlineParagraphs: boolean,
+  hasOpenPlan: boolean,
+  partId: string | null,
+  sourceOffset: number,
+): string {
+  return `${hashMarkdownText(text)}|${fontScale ?? ""}|${+localArtifacts}${+interactivePreviews}${+sourcePositions}${+inlineParagraphs}${+hasOpenPlan}|${partId ?? ""}|${sourceOffset}`;
+}
+
 // Remounting a transcript (tab switch, reopened panel) would otherwise re-parse every message; elements are immutable and safe to reuse.
-function cachedMarkdownRender(key: string, chars: number, render: () => React.ReactElement): React.ReactElement {
+function cachedMarkdownRender(key: string, text: string, render: () => React.ReactElement): React.ReactElement {
   const hit = markdownRenderCache.get(key);
-  if (hit) {
+  if (hit && hit.text === text) {
     markdownRenderCache.delete(key);
     markdownRenderCache.set(key, hit);
     return hit.element;
   }
   const element = render();
+  const chars = text.length;
   if (chars > MARKDOWN_RENDER_CACHE_CHARS / 10) return element;
-  markdownRenderCache.set(key, { element, chars });
+  if (hit) markdownRenderCacheChars -= hit.chars;
+  markdownRenderCache.set(key, { element, text, chars });
   markdownRenderCacheChars += chars;
   while (markdownRenderCache.size > MARKDOWN_RENDER_CACHE_ENTRIES || markdownRenderCacheChars > MARKDOWN_RENDER_CACHE_CHARS) {
     const oldest = markdownRenderCache.keys().next().value;

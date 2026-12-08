@@ -48,6 +48,14 @@ export interface TabAppEmbedHostInput {
   observeChatSendStatus: (status: ChatSendStatus) => void;
 }
 
+function readEmbedManagerStats() {
+  return {
+    ...chatEmbedManager.getStats(),
+    ...embedBridgeRouter.getDiagnostics(),
+    liveSlotKeys: chatEmbedManager.getLiveSlotKeys(),
+  };
+}
+
 /**
  * Per-tab adapter connecting `<ds-app>` chat embeds to the global cross-tab `chatEmbedManager`,
  * workspace apps catalog (local or Owner Mesh), tracked owner sends, and `open-link` deep links.
@@ -73,15 +81,11 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
     };
   }, [input.tabId]);
 
-  // Expose lightweight telemetry hook in DEV / E2E builds for the load test oracle.
+  // Expose lightweight telemetry hook in DEV / E2E builds without capturing per-tab closure scope.
   useEffect(() => {
     const isE2e = typeof window !== "undefined" && window.location.search.includes("e2e=1");
     if (!DEV_BUILD && !isE2e) return;
-    window.__domiosEmbedManagerStats = () => ({
-      ...chatEmbedManager.getStats(),
-      ...embedBridgeRouter.getDiagnostics(),
-      liveSlotKeys: chatEmbedManager.getLiveSlotKeys(),
-    });
+    window.__domiosEmbedManagerStats ??= readEmbedManagerStats;
   }, []);
 
   const apps = useAllApps(input.isActive, explicitPeerId);

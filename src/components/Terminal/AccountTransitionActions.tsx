@@ -1,21 +1,22 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { Tab } from "../../lib/types";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { useTabAccounts } from "../../hooks/useAccountSelectors";
-import { useMultiplexer, useMuxState } from "../../store/multiplexer/hooks";
+import { useMultiplexer } from "../../store/multiplexer/hooks";
+import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { managedTabPresentation } from "../../lib/managedTab";
 
-export function AccountTransitionActions({tab}:{tab:Tab}) {
+export const AccountTransitionActions = memo(function AccountTransitionActions({tab}:{tab:Tab}) {
   const descriptor=useAgentDescriptor(tab.agent_type);
   return descriptor?.accounts && !tab.remote_peer_id
     ? <AccountTransition key={`${tab.id}:${tab.session_binding_nonce}`} tab={tab} displayName={descriptor.display_name}/>:null;
-}
+});
 
 function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   const accounts=useTabAccounts(tab);
   const {spawnAgentTab,selectTabByTab}=useMultiplexer();
-  const state=useMuxState();
+  const muxStore=useMuxStateStore();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const transition=accounts.transition;
@@ -46,7 +47,7 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
     try {
       if(supported && transition.turnId)await accounts.continueOn(next,transition.turnId);
       else {
-        const workspace=state.workspaces.find(workspace=>workspace.tabs.includes(tab.id));
+        const workspace=muxStore.getState().workspaces.find(workspace=>workspace.tabs.includes(tab.id));
         if(!workspace || !tab.agent_type)throw new Error("The tab workspace is unavailable");
         const created=await spawnAgentTab(workspace.id,tab.agent_type,tab.cwd ?? undefined,undefined,undefined,undefined,undefined,undefined,undefined,next);
         if(created)await selectTabByTab(created.workspaceId,created.tabId);

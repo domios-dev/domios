@@ -1,7 +1,7 @@
 import { runtimeActivityLabel } from "../../lib/agentRuntimeTiming";
 import { activityCommand, statusActivityLabel, type ActivityTool } from "../../../packages/plugin-sdk/src/activityLabel";
 import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { RotateCw, Square, Terminal, X } from "lucide-react";
 import { ActivityDots } from "../shared/ActivityDots";
 import { FloatingTooltip } from "../shared/FloatingTooltip";
@@ -30,7 +30,7 @@ export function agentIdentity(providerName?: string | null, model?: string | nul
   return [providerName?.trim(), model?.trim(), effort].filter(Boolean).join(" · ");
 }
 
-export function AgentStateIndicator({
+export const AgentStateIndicator = memo(function AgentStateIndicator({
   activity,
   tab,
   runtimeState,
@@ -214,4 +214,4 @@ export function AgentStateIndicator({
       )}
     </div>
   );
-}
+});
