@@ -86,8 +86,9 @@ export function focusNativeSurface(key: string): Promise<void> {
 }
 
 /** A hung or reloaded-after-crash child: the shell broadcasts the shared app-crash event for it. */
-export function reportNativeSurfaceStopped(key: string): Promise<void> {
-  return invoke("app_surface_report_stopped", { key });
+/** `unresponsive`: the page stopped answering, so the shell also ends its busy content process. */
+export function reportNativeSurfaceStopped(key: string, unresponsive = false): Promise<void> {
+  return invoke("app_surface_report_stopped", { key, unresponsive });
 }
 
 /** PNG of the child webview's current content, or null when it cannot answer quickly (hung, hidden). */

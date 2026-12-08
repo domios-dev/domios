@@ -209,9 +209,10 @@ export function NativeAppSurfaceSlot({
     lastAliveAtRef.current = Date.now();
     const timer = setInterval(() => {
       if (isSurfaceUnresponsive({ now: Date.now(), lastAliveAt: lastAliveAtRef.current, timeoutMs: UNRESPONSIVE_AFTER_MS, watching: true })) {
-        // The shell broadcasts the shared crash event; the view turns it into "stopped · Reload".
+        // The shell broadcasts the shared crash event (the view turns it into "stopped · Reload")
+        // and ends the hung content process, which would otherwise spin until Reload.
         lastAliveAtRef.current = Date.now();
-        void reportNativeSurfaceStopped(surfaceKey).catch(() => undefined);
+        void reportNativeSurfaceStopped(surfaceKey, true).catch(() => undefined);
         return;
       }
       pingSeqRef.current += 1;

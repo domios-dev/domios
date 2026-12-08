@@ -325,14 +325,18 @@ pub(crate) async fn app_surface_report_stopped(
     app: AppHandle,
     webview: CallerWebview,
     key: String,
+    unresponsive: Option<bool>,
 ) -> Result<(), String> {
     require_host(&webview)?;
-    let app_id = registry()
+    let (app_id, label) = registry()
         .lock()
         .get(&key)
-        .map(|record| record.app_id.clone())
+        .map(|record| (record.app_id.clone(), record.label.clone()))
         .ok_or_else(|| "app surface: unknown surface".to_string())?;
     emit_stopped(&app, &app_id);
+    if unresponsive == Some(true) {
+        native::end_process(&app, &label);
+    }
     Ok(())
 }
 

@@ -191,7 +191,7 @@ fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], fact
             widget.hide();
         }
         if visible && priming {
-            reveal(&widget);
+            reveal(overlay, &widget);
         }
         if let Some(slot) = slot {
             inset(&widget, slot, basis);
@@ -203,7 +203,7 @@ fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], fact
 }
 
 /// A covered surface that was never shown has no size, so WebKit cannot render a still of it. It
-/// is mapped at its slot fully transparent and ignoring input until the still is taken.
+/// is mapped at its slot fully transparent and input-transparent until the still is taken.
 pub(super) async fn prime_for_still(app: &AppHandle, label: &str) -> bool {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let label = label.to_owned();
@@ -230,7 +230,8 @@ fn prime(label: &str) -> bool {
         return false;
     };
     widget.set_opacity(0.0);
-    widget.set_sensitive(false);
+    // Input reaches whatever lies below (a floating app), not the invisible view.
+    overlay.set_overlay_pass_through(&widget, true);
     widget.show_all();
     lay_out(&overlay);
     true
@@ -245,16 +246,34 @@ pub(super) fn end_still(app: &AppHandle, label: &str) {
             let surface = surfaces.get_mut(&label)?;
             std::mem::take(&mut surface.priming).then(|| surface.widget.clone())
         });
-        if let Some(widget) = widget {
+        let overlay = LAYER.with(|layer| layer.borrow().clone());
+        if let (Some(widget), Some(overlay)) = (widget, overlay) {
             widget.hide();
-            reveal(&widget);
+            reveal(&overlay, &widget);
         }
     });
 }
 
-fn reveal(widget: &gtk::Widget) {
+fn reveal(overlay: &gtk::Overlay, widget: &gtk::Widget) {
     widget.set_opacity(1.0);
-    widget.set_sensitive(true);
+    overlay.set_overlay_pass_through(widget, false);
+}
+
+/// Main thread soon. Ends the content process of a page that stopped answering; the view stays
+/// until Reload recreates it.
+pub(super) fn terminate(app: &AppHandle, label: &str) {
+    let label = label.to_owned();
+    let _ = app.run_on_main_thread(move || {
+        let view = SURFACES.with(|surfaces| {
+            surfaces
+                .borrow()
+                .get(&label)
+                .map(|surface| surface.view.clone())
+        });
+        if let Some(view) = view {
+            view.terminate_web_process();
+        }
+    });
 }
 
 /// The overlay changed size: every placed surface gets insets for the new size.

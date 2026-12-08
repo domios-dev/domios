@@ -186,6 +186,19 @@ fn kill_if_web_content(pid: libc::pid_t) -> bool {
     is_web_content && unsafe { libc::kill(pid, libc::SIGKILL) } == 0
 }
 
+/// A page that stopped answering keeps its content process busy until the user reloads; the
+/// host ends it as soon as it declares the app stopped.
+pub(super) fn end_process(app: &AppHandle, label: &str) {
+    #[cfg(target_os = "macos")]
+    if let Some(child) = app.get_webview(label) {
+        end_content_process(&child);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    super::gtk_layer::terminate(app, label);
+    #[cfg(not(unix))]
+    let _ = (app, label);
+}
+
 /// Child webviews that exist right now, whatever the registry believes.
 pub(super) fn surface_labels(app: &AppHandle) -> Vec<String> {
     app.webviews()
