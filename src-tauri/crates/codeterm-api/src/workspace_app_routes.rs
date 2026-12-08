@@ -12,30 +12,30 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, AskWorkspaceAppRequest, BindWorkspaceAppRequest, DockWorkspaceAppRequest,
-        DropError, ForkWorkspaceAppRequest, InspectAppQuery, LaunchWorkspaceAppRequest,
-        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
-        RevealPathError, SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest,
-        UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest, UpdateInspectFrameRequest,
-        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
-        DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
+        app_server, deep_link::emit_app_open, AskWorkspaceAppRequest, BindWorkspaceAppRequest,
+        DockWorkspaceAppRequest, DropError, ForkWorkspaceAppRequest, InspectAppQuery,
+        LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
+        PostWorkspaceAppBody, RevealPathError, SetWorkspaceAppOpenHandlesRequest,
+        SubmitInspectResultRequest, UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest,
+        UpdateInspectFrameRequest, UpdateWorkspaceAppStateBody, WorkspaceAppError,
+        WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
     },
 };
 
 mod browser_runtime;
 mod domapp;
+mod errors;
+mod focus;
 pub(crate) mod root;
 mod source;
+use errors::{map_error, Refusal, RouteResult};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
     routes::AppState,
 };
-
-type Refusal = (StatusCode, Json<Value>);
-type RouteResult = Result<Json<Value>, Refusal>;
 
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
@@ -257,119 +257,6 @@ fn caller_tab_id(caller: &CallerIdentity, headers: &HeaderMap) -> Result<Option<
     }
 }
 
-fn map_error(error: WorkspaceAppError) -> Refusal {
-    match error {
-        WorkspaceAppError::AppAlreadyRunning {
-            app_id,
-            controller_tab_id,
-            controller_tab_title,
-        } => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": "app_already_running",
-                "app_id": app_id,
-                "controller_tab_id": controller_tab_id,
-                "controller_tab_title": controller_tab_title,
-            })),
-        ),
-        WorkspaceAppError::ControlledByAnotherTab {
-            controller_tab_id,
-            controller_tab_title,
-        } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_controlled_by_another_tab",
-                "controller_tab_id": controller_tab_id,
-                "controller_tab_title": controller_tab_title,
-            })),
-        ),
-        WorkspaceAppError::AppBundledWithTeam {
-            bundled_by_team,
-            message,
-        } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_bundled_with_team",
-                "bundled_by_team": bundled_by_team,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::AppBundledWithPlugin {
-            bundled_by_plugin,
-            message,
-        } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_bundled_with_plugin",
-                "bundled_by_plugin": bundled_by_plugin,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::AppIsCore { slug, message } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_is_core",
-                "slug": slug,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::AppNotAvailable {
-            slug,
-            install_hint,
-            message,
-        } => (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "ok": false,
-                "error": "app_not_available",
-                "slug": slug,
-                "install_hint": install_hint,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::ConsentRequired { reasons, message } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "consent_required",
-                "reasons": reasons,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::InvalidPackage(message) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "error": "invalid_package", "message": message })),
-        ),
-        WorkspaceAppError::PayloadTooLarge(message) => (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({ "error": "payload_too_large", "message": message })),
-        ),
-        WorkspaceAppError::OwnerOnly(message) => (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "owner_only", "message": message })),
-        ),
-        WorkspaceAppError::Forbidden(message) => (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "forbidden", "message": message })),
-        ),
-        WorkspaceAppError::NotFound(message) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "not_found", "message": message })),
-        ),
-        WorkspaceAppError::BadRequest(message) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "invalid_request", "message": message })),
-        ),
-        WorkspaceAppError::BackendStartFailed(message) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": "backend_start_failed", "message": message })),
-        ),
-        WorkspaceAppError::Internal(message) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "internal_error", "message": message })),
-        ),
-    }
-}
-
 async fn run_blocking<T: Serialize + Send + 'static>(
     work: impl FnOnce() -> Result<T, WorkspaceAppError> + Send + 'static,
 ) -> RouteResult {
@@ -429,13 +316,15 @@ async fn open_app(
     if req.save || req.backend.is_some() {
         domapp::check_install_caller(&state, tab_id.as_deref())?;
     }
+    let should_focus =
+        focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::Open);
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
         let instance = svc
             .workspace_apps()
             .open(&svc, tab_id.as_deref(), req, api_port)?;
-        codeterm_service_core::service::workspace_apps::deep_link::emit_app_focus(&svc, &instance);
+        emit_app_open(&svc, &instance, should_focus);
         Ok(instance)
     })
     .await
@@ -448,6 +337,8 @@ async fn launch_app(
     Json(body): Json<LaunchAppBody>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    let should_focus =
+        focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::Launch);
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
@@ -455,9 +346,7 @@ async fn launch_app(
             svc.workspace_apps()
                 .launch(&svc, tab_id.as_deref(), body.request, api_port)?;
         if body.reveal {
-            codeterm_service_core::service::workspace_apps::deep_link::emit_app_focus(
-                &svc, &instance,
-            );
+            emit_app_open(&svc, &instance, should_focus);
         }
         Ok(instance)
     })
@@ -471,11 +360,18 @@ async fn open_app_link(
     Json(req): Json<OpenAppLinkRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    let should_focus =
+        focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::OpenLink);
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
-        svc.workspace_apps()
-            .open_link(&svc, tab_id.as_deref(), req, api_port)
+        svc.workspace_apps().open_link_with_focus(
+            &svc,
+            tab_id.as_deref(),
+            req,
+            api_port,
+            should_focus,
+        )
     })
     .await
 }
@@ -806,6 +702,11 @@ async fn focus_app(
     Path(app_id): Path<String>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    if !focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::Focus) {
+        return Err(map_error(WorkspaceAppError::Forbidden(
+            "Caller is not permitted to focus workspace apps".into(),
+        )));
+    }
     let svc = state.svc.clone();
     run_blocking(move || svc.workspace_apps().focus(&svc, tab_id.as_deref(), &app_id)).await
 }

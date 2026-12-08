@@ -140,6 +140,7 @@ let state: SurfaceWindowState = initial.hydrated;
 let restoredAppIds: Set<string> = initial.restoredAppIds;
 let restoredTabIds: Set<string> = initial.restoredTabIds;
 const listeners = new Set<() => void>();
+const placementRestoreListeners = new Set<(appId: string) => void>();
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -525,6 +526,15 @@ export const workspaceAppWindowStore = {
     const result = restoreLastPlacement(state, surface, workspaceId, identity, geometry);
     if (result) commit(result.state, { persist: true });
     return result;
+  },
+  requestPlacementRestore(appId: string): void {
+    for (const listener of placementRestoreListeners) listener(appId);
+  },
+  subscribePlacementRestore(listener: (appId: string) => void): () => void {
+    placementRestoreListeners.add(listener);
+    return () => {
+      placementRestoreListeners.delete(listener);
+    };
   },
   resetLayout(workspaceId: string): void {
     const result = resetWorkspaceLayout(state, workspaceId);

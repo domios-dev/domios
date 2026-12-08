@@ -254,6 +254,7 @@ function openPeerLink(
               workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",
               slug: typeof data.slug === "string" ? data.slug : "",
               reused: data.reused === true,
+              focus: data.focus === true,
               handle: typeof data.handle === "string" ? data.handle : "open",
               object: typeof data.object === "string" ? data.object : "",
               sender_tab_id: typeof data.sender_tab_id === "string" ? data.sender_tab_id : null,
