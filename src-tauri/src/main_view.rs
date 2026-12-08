@@ -26,7 +26,12 @@ pub(crate) fn remember(window: &WebviewWindow) {
 
 /// The live main view, or None while no main webview exists.
 pub(crate) fn main_view(app: &AppHandle) -> Option<WebviewWindow> {
+    // Windows has no child webviews (iframe backend), so its main window stays a webview window;
+    // the multi-webview lookup exists only where tauri's `unstable` feature is enabled.
+    #[cfg(not(windows))]
     app.get_webview(MAIN_VIEW_LABEL)?;
+    #[cfg(windows)]
+    app.get_webview_window(MAIN_VIEW_LABEL)?;
     app.try_state::<MainViewSlot>()?.0.lock().clone()
 }
 
