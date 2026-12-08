@@ -32,7 +32,6 @@ export interface NativeAppSurfaceSlotProps {
   hostCover: boolean;
   /** The view shows "stopped · Reload" for this load; the webview steps aside for it. */
   stopped: boolean;
-  reloadNonce: number;
   chromeRef: RefObject<HTMLElement | null>;
 }
 
@@ -62,7 +61,6 @@ export function NativeAppSurfaceSlot({
   zIndex,
   hostCover,
   stopped,
-  reloadNonce,
   chromeRef,
 }: NativeAppSurfaceSlotProps) {
   const slotRef = useRef<HTMLDivElement | null>(null);
@@ -168,21 +166,18 @@ export function NativeAppSurfaceSlot({
     return unsubscribe;
   }, [surfaceKey]);
 
-  // A stopped surface comes back only through Reload, which recreates just this webview; a reload of
-  // a healthy surface reaches the child as a new frame key and swaps the frame seamlessly instead.
-  const reloadSeenRef = useRef(reloadNonce);
+  // A stop clears only on a reload (Reload in the view or `app reload`, both a new frame key), and
+  // its webview is dead: recreate just this one. A healthy surface swaps the frame seamlessly instead.
   const stoppedBeforeRef = useRef(stopped);
   useEffect(() => {
     const wasStopped = stoppedBeforeRef.current;
     stoppedBeforeRef.current = stopped;
-    if (reloadSeenRef.current === reloadNonce) return;
-    reloadSeenRef.current = reloadNonce;
-    if (!wasStopped) return;
+    if (!wasStopped || stopped) return;
     setChildReady(false);
     expectReadyRef.current = true;
     replaceSnapshot(null);
     nativeSurfaceCoordinator.recreate(mountParams());
-  }, [reloadNonce, stopped, mountParams, replaceSnapshot]);
+  }, [stopped, mountParams, replaceSnapshot]);
 
   useEffect(() => {
     if (!childReady || !frame) return;

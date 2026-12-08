@@ -55,6 +55,8 @@ export type HostToChildMessage =
   | { kind: "state"; state: EmbeddedSurfaceState }
   | { kind: "daemon-result"; callId: number; ok: true; value: unknown }
   | { kind: "daemon-result"; callId: number; ok: false; error: string }
+  | { kind: "daemon-subscribed"; subId: number; ok: true }
+  | { kind: "daemon-subscribed"; subId: number; ok: false; error: string }
   | { kind: "daemon-event"; subId: number; payload: unknown }
   | { kind: "ping"; seq: number }
   | { kind: "inspect"; requestId: number; timeoutMs: number }
@@ -82,9 +84,9 @@ export type ChildToHostMessage =
   | { kind: "shortcut"; shortcut: ForwardedShortcut }
   | { kind: "focused" }
   | { kind: "release-focus" }
-  | { kind: "daemon-call"; callId: number; call: DaemonCall }
-  | { kind: "daemon-listen"; subId: number; event: RelayedEvent; peerId: string | null }
-  | { kind: "daemon-unlisten"; subId: number };
+  | { kind: "daemon-call"; page: string; callId: number; call: DaemonCall }
+  | { kind: "daemon-listen"; page: string; subId: number; event: RelayedEvent; peerId: string | null }
+  | { kind: "daemon-unlisten"; page: string; subId: number };
 
 /** What the native shell delivers to the host: the sender's identity comes from its webview label. */
 export interface ChildToHostEnvelope {
@@ -125,6 +127,11 @@ function parsePeerId(value: unknown): string | null | undefined {
 }
 
 const MAX_RELAYED_ARGS = 4;
+
+/** Each page load names itself, so the host tells a reloaded page's requests from its predecessor's. */
+function isPageId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 64;
+}
 
 export function parseDaemonCall(value: unknown): DaemonCall | null {
   if (!isRecord(value)) return null;
@@ -182,15 +189,19 @@ export function parseChildToHostMessage(value: unknown): ChildToHostMessage | nu
     }
     case "daemon-call": {
       const call = parseDaemonCall(value.call);
-      return isFiniteInt(value.callId) && call ? { kind: "daemon-call", callId: value.callId, call } : null;
+      if (!isPageId(value.page) || !isFiniteInt(value.callId) || !call) return null;
+      return { kind: "daemon-call", page: value.page, callId: value.callId, call };
     }
     case "daemon-listen": {
       const peerId = parsePeerId(value.peerId);
-      if (!isFiniteInt(value.subId) || !oneOf(RELAYED_EVENTS, value.event) || peerId === undefined) return null;
-      return { kind: "daemon-listen", subId: value.subId, event: value.event, peerId };
+      if (!isPageId(value.page) || !isFiniteInt(value.subId) || !oneOf(RELAYED_EVENTS, value.event) || peerId === undefined) {
+        return null;
+      }
+      return { kind: "daemon-listen", page: value.page, subId: value.subId, event: value.event, peerId };
     }
     case "daemon-unlisten":
-      return isFiniteInt(value.subId) ? { kind: "daemon-unlisten", subId: value.subId } : null;
+      if (!isPageId(value.page) || !isFiniteInt(value.subId)) return null;
+      return { kind: "daemon-unlisten", page: value.page, subId: value.subId };
     default:
       return null;
   }
@@ -215,6 +226,10 @@ export function parseHostToChildMessage(value: unknown): HostToChildMessage | nu
       if (!isFiniteInt(value.callId)) return null;
       if (value.ok === true) return { kind: "daemon-result", callId: value.callId, ok: true, value: value.value };
       return typeof value.error === "string" ? { kind: "daemon-result", callId: value.callId, ok: false, error: value.error } : null;
+    case "daemon-subscribed":
+      if (!isFiniteInt(value.subId)) return null;
+      if (value.ok === true) return { kind: "daemon-subscribed", subId: value.subId, ok: true };
+      return typeof value.error === "string" ? { kind: "daemon-subscribed", subId: value.subId, ok: false, error: value.error } : null;
     case "daemon-event":
       return isFiniteInt(value.subId) ? { kind: "daemon-event", subId: value.subId, payload: value.payload } : null;
     default:

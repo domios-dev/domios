@@ -8,6 +8,8 @@ export interface UnlistedAppInput {
   remotePeer: boolean;
   /** A loaded feed of the app's workspace does not list it. */
   absentFromLoadedFeed: boolean;
+  /** A loaded feed that lacks it listed it earlier this session: it saw the app close. */
+  listedEarlierByThatFeed: boolean;
 }
 
 export type UnlistedAppFate =
@@ -15,15 +17,93 @@ export type UnlistedAppFate =
   | { keep: false; reason: "closed-in-loaded-feed" | "no-window-entry" };
 
 /**
- * A docked or floating app stays mounted from its persisted window entry and last known
- * instance: feeds lag behind (a new app, a workspace switch), and the gated prunes remove the
- * entry of an app that really closed. Other apps leave once a loaded feed no longer lists them.
+ * A loaded feed that once listed an app and no longer does saw it close. A docked or floating
+ * app such a feed never listed is newer than the feed (a new app, a workspace switch) and stays
+ * mounted from its window entry. Mesh peers' apps are never closed by this machine's feeds.
  */
 export function unlistedAppFate(input: UnlistedAppInput): UnlistedAppFate {
-  if (input.entryMode === "docked" || input.entryMode === "floating") {
-    return { keep: true, fromEntry: input.absentFromLoadedFeed && !input.remotePeer };
+  if (input.absentFromLoadedFeed && !input.remotePeer) {
+    if (!input.listedEarlierByThatFeed && (input.entryMode === "docked" || input.entryMode === "floating")) {
+      return { keep: true, fromEntry: true };
+    }
+    return { keep: false, reason: "closed-in-loaded-feed" };
   }
-  if (input.absentFromLoadedFeed && !input.remotePeer) return { keep: false, reason: "closed-in-loaded-feed" };
   if (input.entryMode !== null) return { keep: true, fromEntry: false };
   return { keep: false, reason: "no-window-entry" };
+}
+
+/** Which loaded feeds have listed which apps this session; kept after a close so every prune sees it. */
+export class FeedListings {
+  private readonly byApp = new Map<string, Set<string>>();
+
+  record(workspaceId: string, appIds: Iterable<string>): void {
+    for (const appId of appIds) {
+      const workspaces = this.byApp.get(appId) ?? new Set<string>();
+      workspaces.add(workspaceId);
+      this.byApp.set(appId, workspaces);
+    }
+  }
+
+  listed(appId: string, workspaceId: string): boolean {
+    return this.byApp.get(appId)?.has(workspaceId) ?? false;
+  }
+}
+
+/** The listing key of the feed of every local app, across workspaces. */
+export const ALL_APPS_FEED = "*";
+
+/**
+ * What the loaded feeds say about an app none of them lists now: its workspace's feed, if
+ * loaded, lacks it; the all-apps feed lacks it and counts only if it listed the app before.
+ */
+export function unlistedAppEvidence(
+  listings: FeedListings,
+  appId: string,
+  workspaceId: string | null,
+  workspaceFeedLoaded: boolean,
+  allAppsFeedLoaded: boolean,
+): Pick<UnlistedAppInput, "absentFromLoadedFeed" | "listedEarlierByThatFeed"> {
+  const byWorkspace = workspaceFeedLoaded && workspaceId !== null;
+  const byAllApps = allAppsFeedLoaded && listings.listed(appId, ALL_APPS_FEED);
+  return {
+    absentFromLoadedFeed: byWorkspace || byAllApps,
+    listedEarlierByThatFeed: (byWorkspace && listings.listed(appId, workspaceId)) || byAllApps,
+  };
+}
+
+interface PrunableEntry {
+  surfaceKind: string;
+  surfaceId: string;
+  workspaceId?: string | null;
+}
+
+export interface FeedPruneInput {
+  entries: Readonly<Record<string, PrunableEntry>>;
+  /** Only entries of this workspace; undefined for every app entry. */
+  workspaceId?: string;
+  feedKey: string;
+  feedAppIds: ReadonlySet<string>;
+  listings: FeedListings;
+  /** Apps whose entries came from the saved layout: they predate this host, so a loaded feed knows them. */
+  restoredAppIds: ReadonlySet<string>;
+  isRemote: (appId: string) => boolean;
+}
+
+/**
+ * A feed prunes only what it affirmatively no longer has: an app it lacks and either listed
+ * earlier this session or that predates this host. A feed that never saw an app (stale, or
+ * scoped differently) cannot remove it. `keep` is the feed's apps plus every other entry.
+ */
+export function feedPrunePlan(input: FeedPruneInput): { closed: Set<string>; keep: string[] } {
+  const closed = new Set<string>();
+  const keep = new Set(input.feedAppIds);
+  for (const entry of Object.values(input.entries)) {
+    if (entry.surfaceKind !== "app") continue;
+    if (input.workspaceId !== undefined && entry.workspaceId !== input.workspaceId) continue;
+    const appId = entry.surfaceId;
+    const known = input.listings.listed(appId, input.feedKey) || input.restoredAppIds.has(appId);
+    if (!input.feedAppIds.has(appId) && known && !input.isRemote(appId)) closed.add(appId);
+    else keep.add(appId);
+  }
+  return { closed, keep: [...keep] };
 }

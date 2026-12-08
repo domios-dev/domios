@@ -1,33 +1,124 @@
 import { describe, expect, it } from "vitest";
-import { unlistedAppFate } from "./appMountMembership";
+import {
+  ALL_APPS_FEED,
+  FeedListings,
+  feedPrunePlan,
+  unlistedAppEvidence,
+  unlistedAppFate,
+  type FeedPruneInput,
+  type UnlistedAppInput,
+} from "./appMountMembership";
+import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
+
+/** An app of workspace W with a window entry, absent from W's loaded feed; no restore gate is involved. */
+function fateAfter(listings: FeedListings, entryMode: WorkspaceAppWindowMode, remotePeer = false) {
+  const input: UnlistedAppInput = {
+    entryMode,
+    remotePeer,
+    absentFromLoadedFeed: true,
+    listedEarlierByThatFeed: listings.listed("X", "W"),
+  };
+  return unlistedAppFate(input);
+}
 
 describe("unlisted app membership", () => {
-  it("keeps a floating or docked app mounted from its entry while a loaded feed lags", () => {
-    expect(unlistedAppFate({ entryMode: "floating", remotePeer: false, absentFromLoadedFeed: true })).toEqual({
-      keep: true,
-      fromEntry: true,
-    });
-    expect(unlistedAppFate({ entryMode: "docked", remotePeer: false, absentFromLoadedFeed: false })).toEqual({
-      keep: true,
-      fromEntry: false,
-    });
+  it("keeps a fresh floating or docked app its workspace feed has not listed yet", () => {
+    const listings = new FeedListings();
+    expect(fateAfter(listings, "floating")).toEqual({ keep: true, fromEntry: true });
+    expect(fateAfter(listings, "docked")).toEqual({ keep: true, fromEntry: true });
+  });
+
+  it("unmounts a floating app once a feed that listed it drops it", () => {
+    const listings = new FeedListings();
+    listings.record("W", ["X"]);
+    expect(fateAfter(listings, "floating")).toEqual({ keep: false, reason: "closed-in-loaded-feed" });
+    expect(fateAfter(listings, "docked")).toEqual({ keep: false, reason: "closed-in-loaded-feed" });
+  });
+
+  it("does not count another workspace's listing as this feed knowing the app", () => {
+    const listings = new FeedListings();
+    listings.record("V", ["X"]);
+    expect(fateAfter(listings, "floating")).toEqual({ keep: true, fromEntry: true });
   });
 
   it("drops an app a loaded feed no longer lists when nothing places it", () => {
-    expect(unlistedAppFate({ entryMode: "full", remotePeer: false, absentFromLoadedFeed: true })).toEqual({
-      keep: false,
-      reason: "closed-in-loaded-feed",
-    });
-    expect(unlistedAppFate({ entryMode: null, remotePeer: false, absentFromLoadedFeed: false })).toEqual({
-      keep: false,
-      reason: "no-window-entry",
-    });
+    expect(fateAfter(new FeedListings(), "full")).toEqual({ keep: false, reason: "closed-in-loaded-feed" });
+    expect(
+      unlistedAppFate({ entryMode: null, remotePeer: false, absentFromLoadedFeed: false, listedEarlierByThatFeed: false }),
+    ).toEqual({ keep: false, reason: "no-window-entry" });
   });
 
   it("never lets this machine's feeds close a mesh peer's app", () => {
-    expect(unlistedAppFate({ entryMode: "full", remotePeer: true, absentFromLoadedFeed: true })).toEqual({
-      keep: true,
-      fromEntry: false,
+    const listings = new FeedListings();
+    listings.record("W", ["X"]);
+    expect(fateAfter(listings, "floating", true)).toEqual({ keep: true, fromEntry: false });
+  });
+});
+
+describe("unlisted app evidence", () => {
+  it("lets the all-apps feed close an app only once it listed it", () => {
+    const listings = new FeedListings();
+    expect(unlistedAppEvidence(listings, "X", null, false, true)).toEqual({
+      absentFromLoadedFeed: false,
+      listedEarlierByThatFeed: false,
     });
+    listings.record(ALL_APPS_FEED, ["X"]);
+    expect(unlistedAppEvidence(listings, "X", null, false, true)).toEqual({
+      absentFromLoadedFeed: true,
+      listedEarlierByThatFeed: true,
+    });
+  });
+
+  it("reads a loaded workspace feed's listing for the app's own workspace", () => {
+    const listings = new FeedListings();
+    expect(unlistedAppEvidence(listings, "X", "W", true, false)).toEqual({
+      absentFromLoadedFeed: true,
+      listedEarlierByThatFeed: false,
+    });
+    listings.record("W", ["X"]);
+    expect(unlistedAppEvidence(listings, "X", "W", true, false).listedEarlierByThatFeed).toBe(true);
+  });
+});
+
+describe("feed prune plan", () => {
+  const entry = (surfaceId: string, workspaceId: string | null = "Probe") => ({ surfaceKind: "app", surfaceId, workspaceId });
+  const plan = (overrides: Partial<FeedPruneInput>) =>
+    feedPrunePlan({
+      entries: { a: entry("old"), b: entry("fresh"), c: entry("elsewhere", "Other"), d: entry("peer") },
+      workspaceId: "Probe",
+      feedKey: "Probe",
+      feedAppIds: new Set(),
+      listings: new FeedListings(),
+      restoredAppIds: new Set(),
+      isRemote: (appId) => appId === "peer",
+      ...overrides,
+    });
+
+  it("never prunes an app created after the host loaded that a stale feed has not listed", () => {
+    const result = plan({ feedAppIds: new Set(["probe-app"]) });
+    expect([...result.closed]).toEqual([]);
+    expect(result.keep).toEqual(expect.arrayContaining(["probe-app", "old", "fresh", "peer"]));
+  });
+
+  it("prunes an app the feed listed earlier, or one restored from the saved layout, once the feed lacks it", () => {
+    const listings = new FeedListings();
+    listings.record("Probe", ["fresh"]);
+    const result = plan({ listings, restoredAppIds: new Set(["old"]) });
+    expect([...result.closed].sort()).toEqual(["fresh", "old"]);
+    expect(result.keep).toEqual(["peer"]);
+  });
+
+  it("keeps what the feed lists, and a mesh peer's app whatever this machine's feed says", () => {
+    const listings = new FeedListings();
+    listings.record("Probe", ["fresh", "peer"]);
+    const result = plan({ listings, feedAppIds: new Set(["fresh"]), restoredAppIds: new Set(["peer"]) });
+    expect([...result.closed]).toEqual([]);
+  });
+
+  it("spans every workspace's entries for the all-apps feed", () => {
+    const listings = new FeedListings();
+    listings.record(ALL_APPS_FEED, ["elsewhere"]);
+    const result = plan({ workspaceId: undefined, feedKey: ALL_APPS_FEED, listings });
+    expect([...result.closed]).toEqual(["elsewhere"]);
   });
 });
