@@ -13,6 +13,7 @@ use serde_json::json;
 
 pub(super) mod session;
 
+use super::host_api::PluginSandbox;
 use super::vm::{call_json, PluginVm, VmError};
 use super::PluginManifest;
 use crate::chatbackend_provider::inbound::{MAX_INBOUND_BYTES, MAX_INBOUND_CLAIMS};
@@ -201,10 +202,21 @@ impl JsChatBackend {
         self.vm.grant_tab_workspace(pad);
     }
 
+    /// Re-grant the session's cwd and pad before each call, since other sessions can
+    /// evict them from the sandbox's bounded root list; the filesystem is read once.
     fn refresh_session_workspace(&self, session_id: &str) {
+        let Some(roots) = self
+            .sessions
+            .lock()
+            .get(session_id)
+            .map(|runtime| runtime.workspace_roots.clone())
+        else {
+            return;
+        };
         let cwd = self.session_cwd.lock().get(session_id).cloned();
-        if let Some(cwd) = cwd {
-            self.vm.grant_tab_workspace(&cwd);
+        if let Some(root) = cwd.and_then(|cwd| roots.root(&cwd, PluginSandbox::tab_workspace_root))
+        {
+            self.vm.grant_tab_workspace_root(root);
         }
         let pad = self
             .session_exec_env
@@ -213,8 +225,14 @@ impl JsChatBackend {
             .and_then(|env| env.get("CODETERM_PAD_DIR"))
             .filter(|pad| !pad.is_empty())
             .map(PathBuf::from);
-        if let Some(pad) = pad {
-            self.grant_session_pad(&pad);
+        let pad_root = pad.and_then(|pad| {
+            roots.root(&pad, |pad| {
+                let _ = std::fs::create_dir_all(pad);
+                PluginSandbox::tab_workspace_root(pad)
+            })
+        });
+        if let Some(root) = pad_root {
+            self.vm.grant_tab_workspace_root(root);
         }
     }
 
@@ -536,6 +554,7 @@ impl ChatBackendProvider for JsChatBackend {
             let runtime = session::SessionRuntime {
                 vm: session_vm,
                 wake,
+                workspace_roots: Arc::default(),
             };
             sessions.insert(session_id.clone(), runtime);
         }

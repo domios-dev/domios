@@ -200,7 +200,8 @@ const plugin = {
     const ENTER = "DQ==";  // \r
     const steps: string[] = [];
     const target = optionIndex > 0 ? optionIndex : 0;
-    const promptShape = screen && isVerticalPrompt(String(screen)) ? "vertical" : (lastPromptShape as "horizontal" | "vertical");
+    // The screen decides the shape; the last parse is only a fallback when no screen is given.
+    const promptShape = screen ? (isVerticalPrompt(String(screen)) ? "vertical" : "horizontal") : lastPromptShape;
     if (promptShape === "vertical") {
       const current = screen ? verticalPromptHighlightIndex(String(screen)) : -1;
       const start = current >= 0 ? current : 0;

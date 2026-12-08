@@ -64,8 +64,11 @@ function optionRow(row: string): OptionRow {
   return { focused: pointed !== null, label: stripIndex(pointed !== null ? pointed : row) };
 }
 
-function leadsWith(label: string, word: string): boolean {
-  return new RegExp("^" + word + "(?:$|[, .])", "i").test(label);
+// Literals compile once; a per-call `new RegExp` recompiled on every screen parse.
+const LEADING_WORD = { yes: /^yes(?:$|[, .])/i, no: /^no(?:$|[, .])/i } as const;
+
+function leadsWith(label: string, word: keyof typeof LEADING_WORD): boolean {
+  return LEADING_WORD[word].test(label);
 }
 
 // `null` when no trust dialog is shown; `[]` holds a trust dialog whose shape

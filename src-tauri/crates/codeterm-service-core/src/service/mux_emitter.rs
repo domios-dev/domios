@@ -173,15 +173,18 @@ pub(super) fn emit_snapshot(service: &ServiceContext, causes: u64) {
         &service.agent_tracker,
         &service.agent_registry,
     );
+    let mut desk_unchanged = false;
     let unchanged = match service
         .ext::<Arc<PublishedMuxState>>()
-        .publish_change(snapshot.generation, &snapshot)
+        .publish_frame(snapshot.generation, &snapshot)
     {
-        Ok(Some(signal)) => {
+        Ok(Some(frame)) => {
+            // A pure status batch that only moved a working ticker leaves the desk as it was.
+            desk_unchanged = frame.ticker_only && causes == MuxEmitCause::TabStatus.bit();
             service
                 .events
-                .publish_generic("mux-state-changed", signal.clone());
-            service.events.broadcast("mux-state-changed", signal);
+                .publish_generic("mux-state-changed", frame.event.clone());
+            service.events.broadcast("mux-state-changed", frame.event);
             false
         }
         Ok(None) => {
@@ -193,7 +196,7 @@ pub(super) fn emit_snapshot(service: &ServiceContext, causes: u64) {
             false
         }
     };
-    if !unchanged {
+    if !unchanged && !desk_unchanged {
         if let Err(error) = super::session_persist::submit_session_snapshot_with_intent(
             service,
             &service.mux,

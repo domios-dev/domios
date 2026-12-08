@@ -1,6 +1,6 @@
 {
   "id": "cursor",
-  "version": "1.4.12",
+  "version": "1.4.13",
   "minCodeterm": "1.23.3",
   "hostApi": 2,
   "displayName": "Cursor",

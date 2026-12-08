@@ -1,7 +1,7 @@
 use arc_swap::ArcSwap;
 use bytes::Bytes;
 use serde::Serialize;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 mod status_delta;
 
@@ -18,21 +18,43 @@ struct Snapshot {
     generation: u64,
     /// Newest generation offered, which may carry content identical to `json`.
     latest: u64,
-    json: Bytes,
+    /// Encoded once, on first need: clients apply status frames as deltas, so a
+    /// working ticker's per-second values are usually never read whole.
+    json: Arc<OnceLock<Bytes>>,
     value: Arc<serde_json::Value>,
 }
 
 impl Snapshot {
     fn new(generation: u64, value: &impl Serialize) -> Result<Self, serde_json::Error> {
-        let value = Arc::new(serde_json::to_value(value)?);
-        let json = encode(value.as_ref())?;
-        Ok(Self {
+        Ok(Self::of(generation, Arc::new(serde_json::to_value(value)?)))
+    }
+
+    fn of(generation: u64, value: Arc<serde_json::Value>) -> Self {
+        Self {
             generation,
             latest: generation,
-            json,
+            json: Arc::default(),
             value,
-        })
+        }
     }
+
+    fn json(&self) -> Bytes {
+        self.json
+            .get_or_init(|| {
+                encode(&self.value).unwrap_or_else(|error| {
+                    log::error!("[mux-snapshot] encoding failed: {error}");
+                    Bytes::from_static(b"null")
+                })
+            })
+            .clone()
+    }
+}
+
+/// One published mux change: the event clients receive, and whether it only
+/// moved a working ticker, which the desk does not persist.
+pub(super) struct PublishedFrame {
+    pub(super) event: serde_json::Value,
+    pub(super) ticker_only: bool,
 }
 
 pub(crate) struct PublishedMuxState {
@@ -63,7 +85,7 @@ impl PublishedMuxState {
     }
 
     pub(super) fn read(&self) -> Bytes {
-        self.current.load().json.clone()
+        self.current.load().json()
     }
 
     pub(super) fn read_value(&self) -> serde_json::Value {
@@ -72,22 +94,28 @@ impl PublishedMuxState {
 
     pub(crate) fn read_versioned(&self) -> (u64, Bytes) {
         let snapshot = self.current.load();
-        (snapshot.generation, snapshot.json.clone())
+        (snapshot.generation, snapshot.json())
     }
 
-    pub(super) fn publish_change(
+    /// The current snapshot's bytes only if already encoded; never serializes.
+    pub(crate) fn read_encoded(&self) -> Option<(u64, Bytes)> {
+        let snapshot = self.current.load();
+        let json = snapshot.json.get()?.clone();
+        Some((snapshot.generation, json))
+    }
+
+    pub(super) fn publish_frame(
         &self,
         generation: u64,
         value: &impl Serialize,
-    ) -> Result<Option<serde_json::Value>, serde_json::Error> {
+    ) -> Result<Option<PublishedFrame>, serde_json::Error> {
         if generation <= self.current.load().latest {
             return Ok(None);
         }
         let value = Arc::new(serde_json::to_value(value)?);
-        let mut encoded: Option<Arc<Snapshot>> = None;
-        let mut error = None;
+        let mut changed: Option<Arc<Snapshot>> = None;
         let previous = self.current.rcu(|current| {
-            if generation <= current.latest || error.is_some() {
+            if generation <= current.latest {
                 current.clone()
             } else if status_delta::equal_except(&value, &current.value, &["generation"]) {
                 Arc::new(Snapshot {
@@ -97,33 +125,38 @@ impl PublishedMuxState {
                     value: current.value.clone(),
                 })
             } else {
-                if let Some(encoded) = &encoded {
-                    return encoded.clone();
-                }
-                match encode(&value) {
-                    Ok(json) => {
-                        let next = Arc::new(Snapshot {
-                            generation,
-                            latest: generation,
-                            json,
-                            value: value.clone(),
-                        });
-                        encoded = Some(next.clone());
-                        next
-                    }
-                    Err(failure) => {
-                        error = Some(failure);
-                        current.clone()
-                    }
-                }
+                changed
+                    .get_or_insert_with(|| Arc::new(Snapshot::of(generation, value.clone())))
+                    .clone()
             }
         });
-        if let Some(error) = error {
-            return Err(error);
+        if generation <= previous.latest
+            || status_delta::equal_except(&value, &previous.value, &["generation"])
+        {
+            return Ok(None);
         }
-        Ok((generation > previous.latest
-            && !status_delta::equal_except(&value, &previous.value, &["generation"]))
-        .then(|| status_delta::event(previous.generation, &previous.value, generation, &value)))
+        let (event, ticker_only) =
+            status_delta::frame(previous.generation, &previous.value, generation, &value);
+        if ticker_only.is_none() {
+            // Clients refetch a structural change; encode it here, not on the reader's request.
+            if let Some(next) = &changed {
+                next.json();
+            }
+        }
+        Ok(Some(PublishedFrame {
+            event,
+            ticker_only: ticker_only.unwrap_or(false),
+        }))
+    }
+
+    #[cfg(test)]
+    pub(super) fn publish_change(
+        &self,
+        generation: u64,
+        value: &impl Serialize,
+    ) -> Result<Option<serde_json::Value>, serde_json::Error> {
+        self.publish_frame(generation, value)
+            .map(|frame| frame.map(|frame| frame.event))
     }
 
     #[cfg(test)]
@@ -138,8 +171,15 @@ impl PublishedMuxState {
 }
 
 impl super::ServiceContext {
+    /// Published bytes, encoding them first if a status frame deferred that; the
+    /// encode is O(state), so async callers use `published_mux_state_encoded` first.
     pub fn published_mux_state_versioned(&self) -> (u64, Bytes) {
         self.ext::<Arc<PublishedMuxState>>().read_versioned()
+    }
+
+    /// Published bytes only when already encoded: a cheap read safe on the async runtime.
+    pub fn published_mux_state_encoded(&self) -> Option<(u64, Bytes)> {
+        self.ext::<Arc<PublishedMuxState>>().read_encoded()
     }
 
     pub fn published_mux_state(&self) -> Bytes {

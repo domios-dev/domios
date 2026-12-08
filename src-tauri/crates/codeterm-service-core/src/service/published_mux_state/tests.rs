@@ -124,6 +124,89 @@ fn silent_emits_reuse_the_published_payload_without_json_encoding() {
 }
 
 #[test]
+fn working_ticker_frames_defer_encoding_and_are_ticker_only() {
+    let encodings = || JSON_ENCODINGS.with(|count| count.get());
+    let ticking = |generation: u64, elapsed: u64, last_active: u64| {
+        let mut snapshot = status_snapshot(generation);
+        snapshot["tabs"]["a"]["agent_state"] = json!({
+            "state": "working", "status_line": format!("Working {elapsed}ms"), "elapsed_ms": elapsed
+        });
+        snapshot["tabs"]["a"]["last_active_at_ms"] = json!(last_active);
+        snapshot
+    };
+    let published = PublishedMuxState::new(1, &ticking(1, 1_000, 7)).unwrap();
+    published.read();
+    let before = encodings();
+    let frame = published
+        .publish_frame(2, &ticking(2, 2_000, 7))
+        .unwrap()
+        .unwrap();
+    assert!(frame.ticker_only);
+    assert_eq!(
+        frame.event["status_deltas"]["a"]["agent_state"]["elapsed_ms"],
+        2_000
+    );
+    assert_eq!(encodings(), before);
+    assert!(published.read_encoded().is_none());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&published.read()).unwrap(),
+        ticking(2, 2_000, 7)
+    );
+    assert_eq!(published.read_versioned().0, 2);
+    assert_eq!(
+        published.read_encoded().map(|(generation, _)| generation),
+        Some(2)
+    );
+    assert_eq!(encodings(), before + 1);
+
+    let activity = published
+        .publish_frame(3, &ticking(3, 3_000, 8))
+        .unwrap()
+        .unwrap();
+    assert!(!activity.ticker_only);
+    let mut outcome = ticking(4, 3_000, 8);
+    outcome["tabs"]["a"]["agent_state"] =
+        json!({"state": "idle", "phase": "interrupted", "elapsed_ms": 3_000});
+    assert!(
+        !published
+            .publish_frame(4, &outcome)
+            .unwrap()
+            .unwrap()
+            .ticker_only
+    );
+}
+
+#[test]
+fn activity_on_any_tab_or_an_empty_delta_is_not_ticker_only() {
+    let snapshot = |generation: u64, elapsed: u64, b_active: u64| {
+        let mut snapshot = status_snapshot(generation);
+        snapshot["tabs"]["a"]["agent_state"] = json!({"state": "working", "elapsed_ms": elapsed});
+        snapshot["tabs"]["b"]["last_active_at_ms"] = json!(b_active);
+        snapshot
+    };
+    let published = PublishedMuxState::new(1, &snapshot(1, 1_000, 7)).unwrap();
+
+    let other_tab_active = published
+        .publish_frame(2, &snapshot(2, 2_000, 8))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        other_tab_active.event["status_deltas"]
+            .as_object()
+            .map(|tabs| tabs.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["a".to_string()])
+    );
+    assert!(!other_tab_active.ticker_only);
+
+    let only_activity = published
+        .publish_frame(3, &snapshot(3, 2_000, 9))
+        .unwrap()
+        .unwrap();
+    assert_eq!(only_activity.event["status_deltas"], json!({}));
+    assert!(!only_activity.ticker_only);
+}
+
+#[test]
 fn already_fenced_emits_never_serialize_the_offered_snapshot() {
     struct Unexpected;
     impl Serialize for Unexpected {

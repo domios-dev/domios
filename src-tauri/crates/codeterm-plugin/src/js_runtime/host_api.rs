@@ -519,19 +519,27 @@ impl PluginSandbox {
     /// and also grants writes when the plugin holds the persisted `project_write`
     /// grant. Callers must only pass host-owned tab cwds, never plugin-authored values.
     pub(in crate::js_runtime) fn grant_tab_workspace(&self, cwd: &Path) {
+        if let Some(root) = Self::tab_workspace_root(cwd) {
+            self.grant_tab_workspace_root(root);
+        }
+    }
+
+    /// The canonical directory a host-owned tab workspace path grants, or `None`
+    /// when it is relative, climbs with `..`, or is not an existing directory.
+    pub(in crate::js_runtime) fn tab_workspace_root(cwd: &Path) -> Option<PathBuf> {
         if !cwd.is_absolute()
             || cwd
                 .components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
         {
-            return;
+            return None;
         }
-        let Ok(canonical) = std::fs::canonicalize(cwd) else {
-            return;
-        };
-        if !canonical.is_dir() {
-            return;
-        }
+        let canonical = std::fs::canonicalize(cwd).ok()?;
+        canonical.is_dir().then_some(canonical)
+    }
+
+    /// Grant a root already resolved by `tab_workspace_root`, without touching the filesystem.
+    pub(in crate::js_runtime) fn grant_tab_workspace_root(&self, canonical: PathBuf) {
         if !self.unrestricted {
             let mut reads = self.granted_read_roots.lock();
             Self::push_granted_root(&mut reads, canonical.clone());

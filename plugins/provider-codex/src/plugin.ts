@@ -226,6 +226,8 @@ const plugin = {
 
   updatePromptSafeChoice,
 
+  pureScreenParsers: () => true,
+
   parsePrompt(text: string): ParsedPrompt | null {
     return parseCodexPrompt(String(text || ""));
   },

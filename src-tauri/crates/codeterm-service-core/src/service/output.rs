@@ -86,8 +86,7 @@ fn store_agent_state_and_record_turn_resume_edge(
     {
         return (false, false);
     }
-    tab.record_activity();
-    tab.agent_state = Some(new_state);
+    tab.store_agent_state(new_state);
     let mark_changed = start_epoch.is_some_and(|start_epoch| {
         crate::service::turn_resume::record_turn_resume_edge_if_active(
             tab,
@@ -342,7 +341,18 @@ impl ServiceContext {
                     || trust_candidate
                     || trust_prompt_candidate
                     || update_candidate;
-                let (native_prompt_input, mut clean_text) = {
+                let structured = if check_screen {
+                    self.structured_pending_prompt(
+                        pid,
+                        at,
+                        tab_cwd.as_deref(),
+                        agent_session_id.as_deref(),
+                    )
+                } else {
+                    None
+                };
+                // The attributed screen is a full cell copy; only a structured prompt reads it.
+                let (native_prompt_input, has_screen, mut clean_text) = {
                     let screen_state = self.screen_state.existing(pty_id);
                     let screen_state = screen_state.as_ref().map(|screen| screen.lock());
                     let clean_text = if check_screen {
@@ -356,22 +366,18 @@ impl ServiceContext {
                     } else {
                         None
                     };
-                    (
-                        screen_state
-                            .as_ref()
-                            .and_then(|screen| screen.native_prompt_input()),
-                        clean_text,
-                    )
-                };
-                let structured = if check_screen {
-                    self.structured_pending_prompt(
-                        pid,
-                        at,
-                        tab_cwd.as_deref(),
-                        agent_session_id.as_deref(),
-                    )
-                } else {
-                    None
+                    let native_prompt_input = structured
+                        .is_some()
+                        .then(|| {
+                            screen_state
+                                .as_ref()
+                                .and_then(|screen| screen.native_prompt_input())
+                        })
+                        .flatten();
+                    let has_screen = screen_state
+                        .as_ref()
+                        .is_some_and(|screen| screen.has_screen());
+                    (native_prompt_input, has_screen, clean_text)
                 };
                 if model_owned && !command_owned && structured.is_none() && screen_changed {
                     if let Some(screen) = changed_screen
@@ -460,7 +466,7 @@ impl ServiceContext {
                     self.prompt_detector.lock().evaluate_pty_output_parsed(
                         pid,
                         check_screen || prompt_signal,
-                        clean_text.is_some() || native_prompt_input.is_some(),
+                        clean_text.is_some() || has_screen,
                         parsed,
                     )
                 };
@@ -614,11 +620,8 @@ impl ServiceContext {
             let Some((lines, tail)) = screen_state.lines_and_tail(LIVE_TAIL_ROWS) else {
                 return;
             };
-            let cursor_hidden = screen_state
-                .native_prompt_input()
-                .map(|input| input.cursor_hidden)
-                .unwrap_or(false);
             let cursor_state = screen_state.cursor_input_state();
+            let cursor_hidden = cursor_state.is_some_and(|(_alt, visible, _row, _rows)| !visible);
             let composer_ready = if composer_position
                 == crate::agent::provider::ComposerCursorPosition::PromptLine
             {

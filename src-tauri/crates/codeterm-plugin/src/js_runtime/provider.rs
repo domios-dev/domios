@@ -14,6 +14,7 @@ mod profile_limits;
 mod prompt_parse;
 mod reply_relay;
 mod runtime_hooks;
+mod screen_memo;
 mod self_update;
 mod session_content;
 mod session_delta;
@@ -61,6 +62,7 @@ pub struct JsProvider {
     descriptor_snapshot: Option<descriptor::DescriptorSnapshot>,
     static_capabilities: static_capabilities::Snapshot,
     session_delta_failure: parking_lot::Mutex<Option<session_delta::Failure>>,
+    screen_memo: screen_memo::ScreenMemo,
 }
 
 impl JsProvider {
@@ -118,6 +120,7 @@ impl JsProvider {
             descriptor_snapshot: None,
             static_capabilities,
             session_delta_failure: parking_lot::Mutex::new(None),
+            screen_memo: screen_memo::ScreenMemo::default(),
         };
         provider.refresh_descriptor();
         provider
@@ -191,6 +194,19 @@ impl JsProvider {
                 None
             }
         }
+    }
+
+    /// A screen parser call, memoized on the exact screen text only when the
+    /// plugin declares `pureScreenParsers`. The outer `None` means not exported
+    /// or failed; the inner one is a JS `null`.
+    fn try_call_screen(&self, method: &'static str, screen: &str) -> Option<Option<Value>> {
+        let call = || self.try_call::<Value>(method, &[json!(screen)]);
+        let value = if self.static_capabilities.pure_screen_parsers {
+            self.screen_memo.get_or_compute(method, screen, call)
+        } else {
+            call()
+        };
+        value.map(|value| (!value.is_null()).then_some(value))
     }
 
     fn try_call_records<R: for<'de> Deserialize<'de>>(

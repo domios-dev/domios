@@ -126,6 +126,8 @@ export interface AgentProvider {
   sessionResume?(): SessionResumeCapability;
   authStatusProbe?(): import("./gen/AuthStatusProbe").AuthStatusProbe | null;
   tracksBackgroundWork?(): boolean;
+  /** True when parsePrompt and parseDirectoryTrustPrompt read only their screen argument: no module state, host calls or clock. The host then reuses a result for an identical screen. */
+  pureScreenParsers?(): boolean;
   parseBackgroundWork?(record: unknown): import("./gen/BackgroundWorkObservation").BackgroundWorkObservation[];
   parseBackgroundToolCalls?(record: unknown): import("./gen/BackgroundToolCall").BackgroundToolCall[];
   reasoningEffortLaunchArgsForModel?(model: string | null, effort: string): string[];

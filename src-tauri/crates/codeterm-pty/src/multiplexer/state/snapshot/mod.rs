@@ -213,7 +213,7 @@ impl MultiplexerState {
                     provisioned_cwd: normalized_snapshot_cwd(p.provisioned_cwd.as_deref()),
                     session_binding_nonce: p.session_binding_nonce.clone(),
                     reported_session_binding_nonce: p.reported_session_binding_nonce.clone(),
-                    agent_state: p.agent_state.clone(),
+                    agent_state: p.agent_state.as_ref().map(|state| state.durable()),
                     turn_resume: p.turn_resume.clone(),
                     boot_stage: p.boot_stage,
                     boot_failure_reason: p.boot_failure_reason.clone(),
