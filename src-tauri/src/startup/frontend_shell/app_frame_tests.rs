@@ -113,3 +113,38 @@ fn url_apps_on_a_local_dev_server_may_name_localhost() {
     assert_eq!(app_frame_origin("http://localhost:5173", false), None);
     assert_eq!(app_frame_origin("http://[::1]:8080", false), None);
 }
+
+#[test]
+fn app_surface_webviews_keep_their_embed_page_and_app_frames_and_send_links_out() {
+    let embed = Url::parse("http://127.0.0.1:7686/app-embed.html").unwrap();
+    let decide = |raw: &str, app_frame: bool| {
+        app_surface_navigation_decision(&Url::parse(raw).unwrap(), &embed, None, app_frame)
+    };
+    let embed_load = decide("http://127.0.0.1:7686/app-embed.html#ready", false);
+    assert!(embed_load.allowed && !embed_load.open_externally);
+    let app_frame = decide(
+        "http://app-0123456789abcdef0123456789abcdef.localhost:17685/apps/a/",
+        true,
+    );
+    assert!(app_frame.allowed && !app_frame.open_externally);
+    assert!(decide("about:srcdoc", false).allowed);
+
+    let host_page = decide("http://127.0.0.1:7686/index.html", false);
+    assert!(
+        !host_page.allowed && !host_page.open_externally,
+        "no other host document"
+    );
+    let unknown_site = decide("http://127.0.0.1:51234/apps/b/", false);
+    assert!(!unknown_site.allowed, "an unadmitted site never loads");
+    let external = decide("https://example.com/docs", false);
+    assert!(
+        !external.allowed && external.open_externally,
+        "links leave for the OS browser"
+    );
+
+    let bundled = Url::parse("http://tauri.localhost/app-embed.html").unwrap();
+    let shown = Url::parse("tauri://localhost/app-embed.html").unwrap();
+    assert!(app_surface_navigation_decision(&shown, &bundled, None, false).allowed);
+    let opaque = Url::parse("tauri://localhost/other.html").unwrap();
+    assert!(!app_surface_navigation_decision(&opaque, &bundled, None, false).allowed);
+}

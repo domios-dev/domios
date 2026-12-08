@@ -11,12 +11,11 @@ import {
   subscribeNativeSurfaceMessages,
   type MountNativeSurfaceParams,
 } from "./nativeSurfaceIpc";
-import { isSurfaceUnresponsive } from "./nativeSurfaceModel";
+import { livenessAnswered, livenessTick, startLiveness, type LivenessConfig } from "./nativeSurfaceModel";
 import type { EmbeddedSurfaceState } from "./nativeSurfaceProtocol";
 
 /** Liveness bounds a hung or crashed child page; it never gates rendering. */
-const PING_INTERVAL_MS = 5_000;
-const UNRESPONSIVE_AFTER_MS = 15_000;
+const LIVENESS: LivenessConfig = { intervalMs: 5_000, missLimit: 3 };
 
 export interface NativeAppSurfaceSlotProps {
   surfaceKey: string;
@@ -73,8 +72,7 @@ export function NativeAppSurfaceSlot({
   const [mountError, setMountError] = useState<string | null>(null);
   const snapshotUrlRef = useRef<string | null>(null);
   const phaseRef = useRef<CoverPhase>("hidden");
-  const lastAliveAtRef = useRef(0);
-  const pingSeqRef = useRef(0);
+  const livenessRef = useRef(startLiveness(0));
 
   const live = useRef({ visible, zIndex, hostCover, stopped });
   live.current = { visible, zIndex, hostCover, stopped };
@@ -152,7 +150,7 @@ export function NativeAppSurfaceSlot({
     expectReadyRef.current = true;
     const unsubscribe = subscribeNativeSurfaceMessages(surfaceKey, (message) => {
       if (message.kind === "ready" || message.kind === "alive") {
-        lastAliveAtRef.current = Date.now();
+        livenessRef.current = livenessAnswered(livenessRef.current, message.kind === "alive" ? message.seq : null);
         if (message.kind === "ready" && !expectReadyRef.current) {
           void reportNativeSurfaceStopped(surfaceKey).catch(() => undefined);
         }
@@ -206,18 +204,18 @@ export function NativeAppSurfaceSlot({
 
   useEffect(() => {
     if (!childReady || !visible || stopped) return;
-    lastAliveAtRef.current = Date.now();
+    livenessRef.current = startLiveness(Date.now(), livenessRef.current.lastSeq);
     const timer = setInterval(() => {
-      if (isSurfaceUnresponsive({ now: Date.now(), lastAliveAt: lastAliveAtRef.current, timeoutMs: UNRESPONSIVE_AFTER_MS, watching: true })) {
+      const step = livenessTick(livenessRef.current, Date.now(), LIVENESS);
+      livenessRef.current = step.state;
+      if (step.action.kind === "hung") {
         // The shell broadcasts the shared crash event (the view turns it into "stopped · Reload")
         // and ends the hung content process, which would otherwise spin until Reload.
-        lastAliveAtRef.current = Date.now();
         void reportNativeSurfaceStopped(surfaceKey, true).catch(() => undefined);
         return;
       }
-      pingSeqRef.current += 1;
-      void postToNativeSurface(surfaceKey, { kind: "ping", seq: pingSeqRef.current }).catch(() => undefined);
-    }, PING_INTERVAL_MS);
+      void postToNativeSurface(surfaceKey, { kind: "ping", seq: step.action.seq }).catch(() => undefined);
+    }, LIVENESS.intervalMs);
     return () => clearInterval(timer);
   }, [childReady, visible, stopped, surfaceKey]);
 

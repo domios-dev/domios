@@ -104,7 +104,7 @@ function overlayRects(element: Element): CssRect[] {
  * One host-wide pass per animation frame measures every app slot and host layer, decides each
  * surface's presentation, and sends only changed native placements in a single batch.
  */
-class NativeSurfaceCoordinator {
+export class NativeSurfaceCoordinator {
   private readonly registrations = new Map<string, NativeSurfaceRegistration>();
   private readonly states = new Map<string, KeyState>();
   private readonly mounted = new Set<string>();
@@ -122,6 +122,9 @@ class NativeSurfaceCoordinator {
   private readonly stillSize = new Map<string, { width: number; height: number }>();
   /** Shell commands run concurrently, so a mount waits for the same key's unmount to finish. */
   private readonly unmounting = new Map<string, Promise<void>>();
+  /** The newest mount of each key; an older mount's late result must not touch the newer one. */
+  private readonly mountTokens = new Map<string, number>();
+  private nextMountToken = 0;
   private frame: number | null = null;
   private flushQueued = false;
   private pointerActive = false;
@@ -196,15 +199,22 @@ class NativeSurfaceCoordinator {
   private mount(params: MountNativeSurfaceParams): void {
     const key = params.key;
     this.mounted.add(key);
+    const token = ++this.nextMountToken;
+    this.mountTokens.set(key, token);
+    const current = () => this.mountTokens.get(key) === token;
     const afterUnmount = this.unmounting.get(key) ?? Promise.resolve();
     afterUnmount
-      .then(() => (this.mounted.has(key) ? mountNativeSurface(params) : undefined))
+      .then(() => (current() ? mountNativeSurface(params) : undefined))
       .then(() => {
-        if (!this.mounted.has(key)) return;
+        if (!current()) return;
+        // The new webview has no placement yet, whatever the previous one was sent.
+        this.lastSent.delete(key);
         this.ready.add(key);
         this.invalidate();
       })
       .catch((error: unknown) => {
+        if (!current()) return;
+        this.mountTokens.delete(key);
         this.mounted.delete(key);
         const message = error instanceof Error ? error.message : String(error);
         this.registrations.get(key)?.onMountError(message);
@@ -212,6 +222,7 @@ class NativeSurfaceCoordinator {
   }
 
   private forget(key: string): void {
+    this.mountTokens.delete(key);
     this.mounted.delete(key);
     this.ready.delete(key);
     this.lastSent.delete(key);

@@ -205,7 +205,10 @@ pub(crate) async fn app_surface_sync(
     }
     let main_thread_app = app.clone();
     app.run_on_main_thread(move || apply_pending(&main_thread_app))
-        .map_err(|error| format!("app surface: placement not scheduled: {error}"))
+        .map_err(|error| {
+            pending().lock().unschedule();
+            format!("app surface: placement not scheduled: {error}")
+        })
 }
 
 /// Main thread: one pass applies the newest placement of every surface that changed.

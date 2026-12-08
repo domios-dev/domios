@@ -221,8 +221,14 @@ impl PendingSync {
         self.entries.retain(|entry| entry.key != key);
     }
 
+    /// The scheduled pass will never run (its main thread is gone); the next merge schedules one.
+    pub(crate) fn unschedule(&mut self) {
+        self.scheduled = false;
+    }
+
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.scheduled = false;
     }
 }
 

@@ -185,15 +185,15 @@ export function WorkspaceAppHostLayer({
     }
   }, [activeWorkspaceId]);
 
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
   const settledWorkspaceIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeWorkspaceId) return;
     const previous = settledWorkspaceIdRef.current;
     settledWorkspaceIdRef.current = activeWorkspaceId;
-    if (appSelectionLeftBehind(selectionRef.current, previous, activeWorkspaceId)) {
-      traceDockEvent({ cause: "app-tab-left-behind", app: selectionRef.current.activeAppId, from: previous, to: activeWorkspaceId });
+    // Read from the store: a ref assigned during render may hold a render that never committed.
+    const current = workspaceAppsSelectionStore.get();
+    if (appSelectionLeftBehind(current, previous, activeWorkspaceId)) {
+      traceDockEvent({ cause: "app-tab-left-behind", app: current.activeAppId, from: previous, to: activeWorkspaceId });
       workspaceAppsSelectionStore.close();
     }
   }, [activeWorkspaceId]);

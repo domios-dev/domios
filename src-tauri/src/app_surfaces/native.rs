@@ -28,6 +28,10 @@ pub(super) async fn create(
         "app-surface",
         super::surface_capability_json,
     );
+    let navigation_app = app.clone();
+    let navigation_embed = target.clone();
+    let popup_app = app.clone();
+    let popup_embed = target.clone();
     let mut builder = WebviewBuilder::new(
         &record.label,
         crate::app_windows::webview_url_for_detached(&target),
@@ -38,27 +42,104 @@ pub(super) async fn create(
     .focused(false)
     .accept_first_mouse(true)
     // Apps receive file drops the way web pages do, not as shell drop events.
-    .disable_drag_drop_handler();
+    .disable_drag_drop_handler()
+    // Only app frames navigate inside the embed page; links and popups open in the OS browser.
+    .on_navigation(move |url| {
+        crate::startup::frontend_shell::app_surface_navigation_allowed(
+            &navigation_app,
+            url,
+            &navigation_embed,
+        )
+    })
+    .on_new_window(move |url, _features| {
+        crate::startup::frontend_shell::open_app_surface_link(&popup_app, &url, &popup_embed);
+        tauri::webview::NewWindowResponse::Deny
+    });
     if let Some(script) = crate::app_windows::detached_bootstrap_script(app, &target) {
         builder = builder.initialization_script(&script);
     }
     let window = host.window();
-    let child = tauri::async_runtime::spawn_blocking(move || {
-        window.add_child(
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let main_app = app.clone();
+        let host = host.clone();
+        let app_id = record.app_id.clone();
+        app.run_on_main_thread(move || {
+            let _ = sender.send(create_and_adopt(
+                &main_app, &window, builder, &host, &app_id,
+            ));
+        })
+        .map_err(|error| format!("app surface: create not scheduled: {error}"))?;
+        receiver
+            .await
+            .map_err(|_| "app surface: create was dropped".to_string())?
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let child = tauri::async_runtime::spawn_blocking(move || {
+            window.add_child(
+                builder,
+                PhysicalPosition::new(0, 0),
+                PhysicalSize::new(1u32, 1u32),
+            )
+        })
+        .await
+        .map_err(|error| format!("app surface: create task failed: {error}"))?
+        .map_err(|error| format!("app surface: webview not created: {error}"))?;
+        let created = CloseOnError(Some(child.clone()));
+        child
+            .hide()
+            .map_err(|error| format!("app surface: webview not hidden: {error}"))?;
+        created.disarm();
+        Ok(())
+    }
+}
+
+/// Main thread. The webview joins the overlay in the turn that created it: GTK never lays out
+/// the window box with it inside, which would resize the host page (and its terminals) once.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn create_and_adopt(
+    app: &AppHandle,
+    window: &tauri::Window<codeterm_client_shell::app_runtime::Runtime>,
+    builder: WebviewBuilder<codeterm_client_shell::app_runtime::Runtime>,
+    host: &CallerWebview,
+    app_id: &str,
+) -> Result<(), String> {
+    let child = window
+        .add_child(
             builder,
             PhysicalPosition::new(0, 0),
             PhysicalSize::new(1u32, 1u32),
         )
-    })
-    .await
-    .map_err(|error| format!("app surface: create task failed: {error}"))?
-    .map_err(|error| format!("app surface: webview not created: {error}"))?;
+        .map_err(|error| format!("app surface: webview not created: {error}"))?;
+    let created = CloseOnError(Some(child.clone()));
     child
         .hide()
         .map_err(|error| format!("app surface: webview not hidden: {error}"))?;
-    #[cfg(all(unix, not(target_os = "macos")))]
-    super::gtk_layer::adopt(app, host, &child, &record.app_id).await?;
+    super::gtk_layer::adopt(app, host, &child, app_id)?;
+    created.disarm();
     Ok(())
+}
+
+/// A child webview whose mount failed after it was created is closed, so neither it nor its
+/// content process outlives the failure.
+struct CloseOnError(Option<CallerWebview>);
+
+impl CloseOnError {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for CloseOnError {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.take() {
+            if let Err(error) = child.close() {
+                log::warn!(target: "app_surfaces", "failed surface {} not closed: {error}", child.label());
+            }
+        }
+    }
 }
 
 #[cfg(not(all(unix, not(target_os = "macos"))))]
@@ -170,8 +251,14 @@ fn end_content_process(child: &CallerWebview) {
     }
 }
 
-/// Kills `pid` only while it is still a WebKit WebContent process, so a pid already reused by
-/// something else is left alone.
+#[cfg(target_os = "macos")]
+extern "C" {
+    /// libSystem: the process macOS holds responsible for `pid` (the app owning an XPC service).
+    fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
+}
+
+/// Kills `pid` only while it is still a WebKit WebContent process this app is responsible for,
+/// so a pid already reused by something else, or another app's page, is left alone.
 #[cfg(target_os = "macos")]
 fn kill_if_web_content(pid: libc::pid_t) -> bool {
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -182,8 +269,15 @@ fn kill_if_web_content(pid: libc::pid_t) -> bool {
     };
     let is_web_content = std::str::from_utf8(&path[..written.min(path.len())])
         .is_ok_and(|path| path.contains("com.apple.WebKit.WebContent"));
+    // SAFETY: a plain query of process attributes by pid.
+    let ours = is_web_content
+        && unsafe { responsibility_get_pid_responsible_for_pid(pid) }
+            == std::process::id() as libc::pid_t;
+    if super::probe_enabled() && is_web_content && !ours {
+        log::info!(target: "app_surfaces", "content process pid={pid} is not this app's; not signalled");
+    }
     // SAFETY: plain signal delivery to a process of this user.
-    is_web_content && unsafe { libc::kill(pid, libc::SIGKILL) } == 0
+    ours && unsafe { libc::kill(pid, libc::SIGKILL) } == 0
 }
 
 /// A page that stopped answering keeps its content process busy until the user reloads; the

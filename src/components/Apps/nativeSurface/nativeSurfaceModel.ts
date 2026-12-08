@@ -191,16 +191,47 @@ export function orphanedSurfaceKeys(
   return orphaned;
 }
 
-export interface LivenessInput {
-  now: number;
-  lastAliveAt: number;
-  timeoutMs: number;
-  /** Only a visible, loaded surface is expected to answer. */
-  watching: boolean;
+export interface LivenessConfig {
+  intervalMs: number;
+  /** Consecutive unanswered pings that make a surface hung. */
+  missLimit: number;
 }
 
-export function isSurfaceUnresponsive(input: LivenessInput): boolean {
-  return input.watching && input.now - input.lastAliveAt > input.timeoutMs;
+export interface LivenessState {
+  /** The oldest ping still unanswered; any answer to it or a later ping clears it. */
+  outstanding: { seq: number; sentAt: number } | null;
+  missed: number;
+  lastSeq: number;
+  lastTickAt: number;
+}
+
+export type LivenessAction = { kind: "ping"; seq: number } | { kind: "hung" };
+
+export function startLiveness(now: number, lastSeq = 0): LivenessState {
+  return { outstanding: null, missed: 0, lastSeq, lastTickAt: now };
+}
+
+/**
+ * One watchdog tick. Only time with a ping outstanding counts. A tick far later than the interval
+ * means the host itself was suspended (sleep, App Nap, a throttled timer), so it starts over.
+ */
+export function livenessTick(state: LivenessState, now: number, config: LivenessConfig): { state: LivenessState; action: LivenessAction } {
+  const suspended = now - state.lastTickAt > config.intervalMs * 2;
+  const pingAnswerable = state.outstanding !== null && now - state.outstanding.sentAt >= config.intervalMs / 2;
+  const missed = suspended ? 0 : pingAnswerable ? state.missed + 1 : state.missed;
+  if (missed >= config.missLimit) {
+    return { state: startLiveness(now, state.lastSeq), action: { kind: "hung" } };
+  }
+  const seq = state.lastSeq + 1;
+  const outstanding = suspended || state.outstanding === null ? { seq, sentAt: now } : state.outstanding;
+  return { state: { outstanding, missed, lastSeq: seq, lastTickAt: now }, action: { kind: "ping", seq } };
+}
+
+/** An answer: `seq` from an alive message, null for a page load (which proves the page runs). */
+export function livenessAnswered(state: LivenessState, seq: number | null): LivenessState {
+  if (state.outstanding === null) return state;
+  if (seq !== null && seq < state.outstanding.seq) return state;
+  return { ...state, outstanding: null, missed: 0 };
 }
 
 export function nativeSurfaceKey(appId: string, peerId: string | null): string {
