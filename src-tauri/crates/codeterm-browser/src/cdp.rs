@@ -2,6 +2,7 @@ use super::cdp_wire::{
     decode_document_incoming, decode_incoming, discard_value, encode_request, response_id,
     CdpEvent, EventFilter, Incoming, ProtocolError, SessionFilter,
 };
+use super::emulation_gate::{batch_access, EmulationGate, GateGuard};
 use super::launch::validate_loopback_endpoint;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
@@ -423,11 +424,11 @@ impl CdpClient {
             .get("sessionId")
             .and_then(Value::as_str)
             .ok_or_else(|| CdpError::Malformed("attachToTarget returned no sessionId".into()))?;
-        Ok(PageChannel {
-            client: self.clone(),
-            session_id: session_id.to_string(),
-            target_id: target_id.to_string(),
-        })
+        Ok(PageChannel::new(
+            self.clone(),
+            session_id.to_string(),
+            target_id.to_string(),
+        ))
     }
 }
 
@@ -586,9 +587,31 @@ pub struct PageChannel {
     client: CdpClient,
     session_id: String,
     target_id: String,
+    emulation_gate: EmulationGate,
 }
 
 impl PageChannel {
+    fn new(client: CdpClient, session_id: String, target_id: String) -> Self {
+        Self {
+            client,
+            session_id,
+            target_id,
+            emulation_gate: EmulationGate::default(),
+        }
+    }
+
+    /// Every capture, metrics change and input on this session passes this one gate.
+    async fn enter_emulation_gate(
+        &self,
+        methods: &[&str],
+        deadline: Duration,
+    ) -> Result<GateGuard<'_>, CdpError> {
+        let access = batch_access(methods.iter().copied());
+        tokio::time::timeout(deadline, self.emulation_gate.enter(access))
+            .await
+            .map_err(|_| CdpError::Deadline(methods.join(",")))
+    }
+
     pub fn same_page(&self, other: &Self) -> bool {
         self.client.same_connection(&other.client)
             && self.session_id == other.session_id
@@ -613,6 +636,10 @@ impl PageChannel {
     }
 
     pub async fn send_batch(&self, commands: Vec<(&str, Value)>) -> Result<Vec<Value>, CdpError> {
+        let methods: Vec<&str> = commands.iter().map(|(method, _)| *method).collect();
+        let _gate = self
+            .enter_emulation_gate(&methods, COMMAND_DEADLINE)
+            .await?;
         self.client
             .0
             .send_batch_to(
@@ -632,6 +659,7 @@ impl PageChannel {
         params: Value,
         deadline: Duration,
     ) -> Reply {
+        let _gate = self.enter_emulation_gate(&[method], deadline).await?;
         self.client
             .send_to(Some(&self.session_id), method, params, deadline)
             .await

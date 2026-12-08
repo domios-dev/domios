@@ -31,11 +31,11 @@ fn session_event(method: &str, params: Value) -> Message {
 async fn browser_nav_input_screencast_and_cursor_share_one_connection_under_load() {
     let chrome = fake_chrome().await;
     let events = chrome.outbound.clone();
-    let page = PageChannel {
-        client: CdpClient::connect(&chrome.endpoint).await.unwrap(),
-        session_id: "S1".into(),
-        target_id: "T1".into(),
-    };
+    let page = PageChannel::new(
+        CdpClient::connect(&chrome.endpoint).await.unwrap(),
+        "S1".into(),
+        "T1".into(),
+    );
     let methods: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
     let responder = tokio::spawn({
         let methods = methods.clone();

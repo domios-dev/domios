@@ -76,11 +76,7 @@ impl FakeChrome {
 async fn browser_cdp_completion_correlates_withheld_navigation_response_and_load() {
     let mut chrome = fake_chrome().await;
     let client = CdpClient::connect(&chrome.endpoint).await.unwrap();
-    let page = PageChannel {
-        client,
-        session_id: "session".into(),
-        target_id: "target".into(),
-    };
+    let page = PageChannel::new(client, "session".into(), "target".into());
     let observing = tokio::spawn({
         let page = page.clone();
         async move { crate::completion::ActionCompletion::observe(&page).await }
@@ -341,11 +337,7 @@ fn browser_cdp_websocket_reports_capacity_error_over_cap() {
 async fn browser_cdp_input_batch_sends_every_phase_before_any_reply() {
     let mut chrome = fake_chrome().await;
     let client = CdpClient::connect(&chrome.endpoint).await.unwrap();
-    let page = PageChannel {
-        client,
-        session_id: "input".into(),
-        target_id: "target".into(),
-    };
+    let page = PageChannel::new(client, "input".into(), "target".into());
     let sent = tokio::spawn(async move {
         page.send_batch(vec![
             ("Input.dispatchMouseEvent", json!({"type": "mousePressed"})),
