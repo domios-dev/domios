@@ -487,7 +487,6 @@ fn default_channel_url_change_preserves_installed_plugin_updates() {
         let installed = read_install_record("demo").unwrap();
         std::env::set_var("CODETERM_PLUGIN_CHANNEL_URL", &new_source);
         let registration = ensure_default_plugin_channel();
-        restore_env("CODETERM_PLUGIN_CHANNEL_URL", previous_default);
         registration.unwrap();
         let registry = read_channel_registry().unwrap();
         let channel = registry.channels.get(DEFAULT_PLUGIN_CHANNEL_NAME).unwrap();
@@ -497,7 +496,10 @@ fn default_channel_url_change_preserves_installed_plugin_updates() {
             installed.version
         );
         std::fs::remove_dir_all(&old_source).unwrap();
-        update_one("demo").unwrap();
+        // The update resolves the official URL from the env, so restore only afterwards.
+        let update = update_one("demo");
+        restore_env("CODETERM_PLUGIN_CHANNEL_URL", previous_default);
+        update.unwrap();
         let updated = read_install_record("demo").unwrap();
         assert_eq!(updated.version.as_deref(), Some("1.1.0"));
         assert!(matches!(

@@ -108,6 +108,7 @@ fn remote_origin_survives_ownership_release_and_inherits_to_children_and_descend
     let child_tab = mux.create_tab(&ws.id).unwrap();
     let grandchild_tab = mux.create_tab(&ws.id).unwrap();
     let fixture = ServiceFixture::new(mux);
+    fixture.install_seeded_storage_desk();
 
     let root_params = SpawnAgentParams {
         ownership: Some(RemoteOwnership {

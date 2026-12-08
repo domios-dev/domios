@@ -66,6 +66,7 @@ fn setup() -> Harness {
         });
     }
     let fixture = ServiceFixture::new(mux);
+    fixture.install_seeded_storage_desk();
     let mut state = app_state(&fixture);
     state.api_port = 8124;
     state.config.lock().api.token = Some(OWNER_TOKEN.into());

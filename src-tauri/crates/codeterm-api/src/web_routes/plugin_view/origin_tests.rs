@@ -29,6 +29,7 @@ async fn remote_origin_refused_before_and_after_release_ownership_and_in_childre
     let custom_tab = mux.create_tab(&ws.id).unwrap();
     let child_tab = mux.create_tab(&ws.id).unwrap();
     let fixture = ServiceFixture::new(mux);
+    fixture.install_seeded_storage_desk();
     let data_root = fixture.service.data_dir().to_path_buf();
     let state = crate::test_support::app_state(&fixture);
 
