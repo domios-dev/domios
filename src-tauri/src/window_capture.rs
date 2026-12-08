@@ -182,6 +182,23 @@ pub(crate) async fn capture_webview_viewport(
     webview: tauri::Webview<Runtime>,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
+    // WebKitGTK snapshots the view's visible area itself; tauri's size of an app webview placed
+    // by the GTK overlay layer is not its allocation.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        capture_gtk_visible(webview, timeout).await
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        capture_sized_viewport(webview, timeout).await
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_sized_viewport(
+    webview: tauri::Webview<Runtime>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let scale = webview.window().scale_factor().unwrap_or(1.0);
     let size = webview
         .size()
@@ -197,10 +214,7 @@ pub(crate) async fn capture_webview_viewport(
     })?;
     // A covered app's webview is hidden right after this request, so its snapshot cannot wait
     // for a screen update that a hidden view never gets.
-    #[cfg(target_os = "macos")]
-    return capture_macos_region(webview, region, timeout, false).await;
-    #[cfg(not(target_os = "macos"))]
-    capture_platform_region(webview, region, scale, timeout).await
+    capture_macos_region(webview, region, timeout, false).await
 }
 
 #[cfg(windows)]
@@ -446,6 +460,21 @@ async fn capture_platform_region(
     scale: f64,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
+    let full_png = capture_gtk_visible(webview, timeout).await?;
+    if region.covers_viewport() {
+        return Ok(full_png);
+    }
+
+    tokio::task::spawn_blocking(move || crop_png_region(&full_png, region, scale))
+        .await
+        .map_err(|err| format!("capture_window_region: crop task failed: {err}"))?
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+async fn capture_gtk_visible(
+    webview: tauri::Webview<Runtime>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
     use parking_lot::Mutex;
@@ -489,17 +518,10 @@ async fn capture_platform_region(
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    let full_png = tokio::time::timeout(timeout, rx)
+    tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview snapshot".to_string())?
-        .map_err(|_| "capture_window_region: snapshot channel closed".to_string())??;
-    if region.covers_viewport() {
-        return Ok(full_png);
-    }
-
-    tokio::task::spawn_blocking(move || crop_png_region(&full_png, region, scale))
-        .await
-        .map_err(|err| format!("capture_window_region: crop task failed: {err}"))?
+        .map_err(|_| "capture_window_region: snapshot channel closed".to_string())?
 }
 
 #[cfg(not(any(windows, unix)))]

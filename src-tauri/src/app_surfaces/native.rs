@@ -220,5 +220,17 @@ pub(super) async fn snapshot(app: &AppHandle, label: &str) -> Result<Vec<u8>, St
     let child = app
         .get_webview(label)
         .ok_or_else(|| format!("app surface: webview '{label}' not found"))?;
-    crate::window_capture::capture_webview_viewport(child, SNAPSHOT_TIMEOUT).await
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let primed = super::gtk_layer::prime_for_still(app, label).await;
+        let still = crate::window_capture::capture_webview_viewport(child, SNAPSHOT_TIMEOUT).await;
+        if primed {
+            super::gtk_layer::end_still(app, label);
+        }
+        still
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        crate::window_capture::capture_webview_viewport(child, SNAPSHOT_TIMEOUT).await
+    }
 }

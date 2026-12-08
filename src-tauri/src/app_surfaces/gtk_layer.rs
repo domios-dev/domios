@@ -27,6 +27,8 @@ struct Surface {
     widget: gtk::Widget,
     view: webkit2gtk::WebView,
     slot: Option<SlotRect>,
+    /// Mapped invisibly at its slot only so WebKit can render a still of it.
+    priming: bool,
 }
 
 thread_local! {
@@ -125,6 +127,7 @@ fn attach(
                 widget,
                 view: view.clone(),
                 slot: None,
+                priming: false,
             },
         )
     });
@@ -159,7 +162,7 @@ fn scale_of(overlay: &gtk::Overlay, viewport: Option<HostViewport>) -> f64 {
 
 fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], factor: f64) {
     let logical = |value: f64| (value * factor).round() as i32;
-    let changes: Vec<(gtk::Widget, Option<SlotRect>, bool)> = SURFACES.with(|surfaces| {
+    let changes: Vec<(gtk::Widget, Option<SlotRect>, bool, bool)> = SURFACES.with(|surfaces| {
         let mut surfaces = surfaces.borrow_mut();
         placements
             .iter()
@@ -174,14 +177,21 @@ fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], fact
                 if slot.is_some() {
                     surface.slot = slot;
                 }
-                Some((surface.widget.clone(), slot, entry.visible))
+                let priming = surface.priming;
+                if entry.visible {
+                    surface.priming = false;
+                }
+                Some((surface.widget.clone(), slot, entry.visible, priming))
             })
             .collect()
     });
     let basis = overlay_size(overlay);
-    for (widget, slot, visible) in changes {
-        if !visible {
+    for (widget, slot, visible, priming) in changes {
+        if !visible && !priming {
             widget.hide();
+        }
+        if visible && priming {
+            reveal(&widget);
         }
         if let Some(slot) = slot {
             inset(&widget, slot, basis);
@@ -190,6 +200,61 @@ fn place(overlay: &gtk::Overlay, placements: &[(String, SurfaceSyncEntry)], fact
             widget.show_all();
         }
     }
+}
+
+/// A covered surface that was never shown has no size, so WebKit cannot render a still of it. It
+/// is mapped at its slot fully transparent and ignoring input until the still is taken.
+pub(super) async fn prime_for_still(app: &AppHandle, label: &str) -> bool {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let label = label.to_owned();
+    let scheduled = app.run_on_main_thread(move || {
+        let _ = sender.send(prime(&label));
+    });
+    scheduled.is_ok() && receiver.await.unwrap_or(false)
+}
+
+fn prime(label: &str) -> bool {
+    let Some(overlay) = LAYER.with(|layer| layer.borrow().clone()) else {
+        return false;
+    };
+    let widget = SURFACES.with(|surfaces| {
+        let mut surfaces = surfaces.borrow_mut();
+        let surface = surfaces.get_mut(label)?;
+        if surface.priming || surface.widget.is_mapped() || surface.slot.is_none() {
+            return None;
+        }
+        surface.priming = true;
+        Some(surface.widget.clone())
+    });
+    let Some(widget) = widget else {
+        return false;
+    };
+    widget.set_opacity(0.0);
+    widget.set_sensitive(false);
+    widget.show_all();
+    lay_out(&overlay);
+    true
+}
+
+/// The still is taken: a primed surface goes back to hidden unless a placement showed it meanwhile.
+pub(super) fn end_still(app: &AppHandle, label: &str) {
+    let label = label.to_owned();
+    let _ = app.run_on_main_thread(move || {
+        let widget = SURFACES.with(|surfaces| {
+            let mut surfaces = surfaces.borrow_mut();
+            let surface = surfaces.get_mut(&label)?;
+            std::mem::take(&mut surface.priming).then(|| surface.widget.clone())
+        });
+        if let Some(widget) = widget {
+            widget.hide();
+            reveal(&widget);
+        }
+    });
+}
+
+fn reveal(widget: &gtk::Widget) {
+    widget.set_opacity(1.0);
+    widget.set_sensitive(true);
 }
 
 /// The overlay changed size: every placed surface gets insets for the new size.
