@@ -22,9 +22,11 @@ fn shared(port: u16) -> SiteGate {
 
 #[test]
 fn every_app_and_remote_app_gets_its_own_stable_localhost_site() {
-    assert_eq!(
-        localhost_site_host(&app("app_55e49901")),
-        "app-55e49901.localhost"
+    let own = localhost_site_host(&app("app_55e49901"));
+    assert_eq!(own, localhost_site_host(&app("app_55e49901")), "stable");
+    assert!(
+        own.ends_with(".localhost") && !own.contains("55e49901"),
+        "{own}"
     );
     assert_ne!(
         localhost_site_host(&app("app_55e49901")),
@@ -49,10 +51,10 @@ fn every_app_and_remote_app_gets_its_own_stable_localhost_site() {
 }
 
 #[test]
-fn only_canonical_app_ids_keep_a_readable_label_and_label_shapes_never_collide() {
-    assert_eq!(app_host_label("app_0123abcd"), "app-0123abcd");
-    let hashed = |label: &str| label.starts_with("apph-") && label.len() == 5 + 32;
+fn labels_never_reveal_the_app_id_and_shapes_never_collide() {
+    let hashed = |label: &str| label.starts_with("app-") && label.len() == 4 + 32;
     for raw in [
+        "app_0123abcd",
         "App With Space",
         "a.b",
         "-lead",
@@ -60,26 +62,24 @@ fn only_canonical_app_ids_keep_a_readable_label_and_label_shapes_never_collide()
         "",
         "mesh-0123",
         "app-0123abcd",
-        "APP_0123ABCD",
-        "app_0123abcde",
-        "app_0123abcg",
     ] {
         let label = app_host_label(raw);
         assert!(hashed(&label), "{raw:?} -> {label}");
+        assert!(
+            raw.is_empty() || !label.contains(raw),
+            "{raw:?} leaks into {label}"
+        );
         assert_eq!(label, app_host_label(raw), "stable");
     }
-    // `_` vs `-` and case no longer fold two ids onto one site.
+    // `_` vs `-` and case never fold two ids onto one site.
     assert_ne!(app_host_label("my_app"), app_host_label("my-app"));
     assert_ne!(app_host_label("my_app"), app_host_label("MY_APP"));
-    assert_ne!(
-        app_host_label("app-0123abcd"),
-        app_host_label("app_0123abcd")
-    );
     let remote = mesh_app_host_label("peer", "app_0123abcd");
     assert!(
         remote.starts_with("mesh-") && remote.len() == 5 + 32,
         "{remote}"
     );
+    assert_ne!(remote, app_host_label("app_0123abcd"));
 }
 
 #[test]
@@ -116,17 +116,20 @@ fn shared_gate_serves_a_site_only_on_its_own_host() {
     use RequestKind::{BrowserPage, BrowserResource, Tooling};
     let gate = shared(4100);
     let a = app("app_0000000a");
-    let own_site = Admission::Redirect("http://app-0000000a.localhost:4100".into());
+    let host_a = format!("{}:4100", localhost_site_host(&a));
+    let host_b = format!("{}:4100", localhost_site_host(&app("app_0000000b")));
+    let own_site = Admission::Redirect(format!("http://{host_a}"));
     for kind in [Tooling, BrowserPage, BrowserResource] {
-        assert!(gate.admits(Some("app-0000000a.localhost:4100"), &a, kind));
-        assert!(gate.admits(Some("APP-0000000A.localhost:4100"), &a, kind));
-        assert!(!gate.admits(Some("app-0000000a.localhost:4101"), &a, kind));
-        assert!(!gate.admits(Some("app-0000000a.localhost"), &a, kind));
+        assert!(gate.admits(Some(&host_a), &a, kind));
+        assert!(gate.admits(Some(&host_a.to_ascii_uppercase()), &a, kind));
+        let other_port = host_a.replace(":4100", ":4101");
+        assert!(!gate.admits(Some(&other_port), &a, kind));
+        assert!(!gate.admits(Some(&localhost_site_host(&a)), &a, kind));
         assert!(!gate.admits(None, &a, kind));
     }
     // Another app's site never serves A's content to a browser (it would share B's origin); a
     // page asked for there is sent to A's own site.
-    let on_b = Some("app-0000000b.localhost:4100");
+    let on_b = Some(host_b.as_str());
     assert_eq!(
         gate.admission(on_b, &a, BrowserResource),
         Admission::Misdirected
@@ -227,7 +230,10 @@ fn tooling_serve_url_and_its_browser_frame_url() {
     let windows = AppSiteStrategy::LocalhostSubdomain;
     assert_eq!(
         frame_url(windows, "app_0000000a", &serve, Some(4100)),
-        "http://app-0000000a.localhost:4100/apps/app_0000000a/index.html?x=1"
+        format!(
+            "http://{}:4100/apps/app_0000000a/index.html?x=1",
+            localhost_site_host(&app("app_0000000a"))
+        )
     );
     for strategy in [
         AppSiteStrategy::LoopbackAddress,

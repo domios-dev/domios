@@ -31,6 +31,11 @@ fn state(root: PathBuf) -> AppServerState {
     }
 }
 
+/// The `*.localhost` host of an app's own site.
+fn site(id: &str) -> String {
+    origin::localhost_site_host(&app(id))
+}
+
 fn app(id: &str) -> SiteKey {
     SiteKey::App(id.to_string())
 }
@@ -110,8 +115,14 @@ async fn localhost_sites_share_one_listener_and_each_is_served_only_on_its_own_h
     };
     let remote = pool.ensure(&rt, st(), remote_key.clone(), None).unwrap();
     let port = pool.site_port(&app("app_0000000a")).unwrap();
-    assert_eq!(a.frame, format!("http://app-0000000a.localhost:{port}"));
-    assert_eq!(b.frame, format!("http://app-0000000b.localhost:{port}"));
+    assert_eq!(
+        a.frame,
+        format!("http://{site_a}:{port}", site_a = site("app_0000000a"))
+    );
+    assert_eq!(
+        b.frame,
+        format!("http://{site_b}:{port}", site_b = site("app_0000000b"))
+    );
     assert_eq!(
         a.tooling,
         format!("http://127.0.0.1:{port}"),
@@ -124,7 +135,7 @@ async fn localhost_sites_share_one_listener_and_each_is_served_only_on_its_own_h
     );
     assert_eq!(pool.dedicated_site_count(), 0);
 
-    let host_a = format!("app-0000000a.localhost:{port}");
+    let host_a = format!("{site_a}:{port}", site_a = site("app_0000000a"));
     assert_eq!(
         status(port, "/apps/app_0000000a/index.html", &host_a, true).await,
         200
@@ -154,7 +165,10 @@ async fn localhost_sites_share_one_listener_and_each_is_served_only_on_its_own_h
     );
     assert_eq!(
         location(port, b_page, &host_a).await,
-        format!("http://app-0000000b.localhost:{port}{b_page}")
+        format!(
+            "http://{site_b}:{port}{b_page}",
+            site_b = site("app_0000000b")
+        )
     );
     assert_eq!(
         status(port, "/mesh-apps/peer/app_r/", &host_a, true).await,
@@ -178,7 +192,10 @@ async fn localhost_sites_share_one_listener_and_each_is_served_only_on_its_own_h
     );
     assert_eq!(
         location(port, "/apps/app_0000000a/index.html?x=1", &loopback).await,
-        format!("http://app-0000000a.localhost:{port}/apps/app_0000000a/index.html?x=1")
+        format!(
+            "http://{site_a}:{port}/apps/app_0000000a/index.html?x=1",
+            site_a = site("app_0000000a")
+        )
     );
     assert_eq!(
         status(
@@ -217,7 +234,7 @@ async fn shared_listener_takes_the_stable_port_when_it_is_free() {
         .unwrap();
     assert_eq!(
         origin.frame,
-        format!("http://app-0000000a.localhost:{free}")
+        format!("http://{site_a}:{free}", site_a = site("app_0000000a"))
     );
     assert_eq!(origin.tooling, format!("http://127.0.0.1:{free}"));
 }
@@ -285,7 +302,7 @@ async fn browsers_may_read_across_sites_but_only_the_app_itself_may_write() {
     )
     .unwrap();
     let port = pool.site_port(&app("app_0000000a")).unwrap();
-    let host = format!("app-0000000a.localhost:{port}");
+    let host = format!("{site_a}:{port}", site_a = site("app_0000000a"));
     let page = "/apps/app_0000000a/index.html";
     let get = reqwest::Method::GET;
     let post = reqwest::Method::POST;
@@ -495,6 +512,17 @@ async fn closing_and_failed_launches_release_listeners_and_remote_sites_are_boun
         pool.site_port(&mesh(1)).is_none(),
         "the least recently used goes first"
     );
+
+    // A site a live frame still shows is never evicted; released, it is LRU again.
+    pool.hold(&mesh(2), "frame_1");
+    pool.ensure(&rt, st(), mesh(MAX_MESH_SITES + 1), None)
+        .unwrap();
+    assert!(pool.site_port(&mesh(2)).is_some(), "a shown site is kept");
+    assert!(pool.site_port(&mesh(3)).is_none(), "the next oldest goes");
+    pool.unhold(&mesh(2), "frame_1");
+    pool.ensure(&rt, st(), mesh(MAX_MESH_SITES + 2), None)
+        .unwrap();
+    assert!(pool.site_port(&mesh(2)).is_none(), "released, it ages out");
 
     pool.reclaim(|key| !matches!(key, SiteKey::MeshApp { .. }));
     assert_eq!(

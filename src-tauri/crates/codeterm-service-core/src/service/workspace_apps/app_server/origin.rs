@@ -47,28 +47,20 @@ pub enum SiteKey {
 }
 
 const LOCALHOST_SUFFIX: &str = ".localhost";
-/// Label shapes never overlap: `app-<8 hex>` only for canonical ids, `apph-<32 hex>` for every
-/// other app id and `mesh-<32 hex>` for remote apps, so no id can claim another site's label.
-const CANONICAL_APP_PREFIX: &str = "app_";
-const CANONICAL_LABEL_PREFIX: &str = "app-";
-const HASHED_APP_LABEL_PREFIX: &str = "apph-";
+/// Labels are SHA-256 digests, `app-<32 hex>` for apps and `mesh-<32 hex>` for remote apps, so an
+/// origin (sent in `Origin`/`Referer` to third parties) never reveals an app id, and the two
+/// shapes never collide.
+const APP_HOST_PREFIX: &str = "app-";
 const MESH_HOST_PREFIX: &str = "mesh-";
-const CANONICAL_ID_HEX: usize = 8;
 const LABEL_DIGEST_BYTES: usize = 16;
 const STABLE_PORT_OFFSET: u16 = 10_000;
 const FIRST_LOOPBACK_SLOT: u32 = 2;
 const LOOPBACK_SLOTS: u32 = 0xFEFE;
 
-/// DNS label of an app id. Canonical ids (`app_` + 8 lowercase hex) keep a readable label; any
-/// other id gets a SHA-256 label in its own reserved shape.
+/// DNS label of an app id.
 pub fn app_host_label(app_id: &str) -> String {
-    match canonical_app_hex(app_id) {
-        Some(hex) => format!("{CANONICAL_LABEL_PREFIX}{hex}"),
-        None => format!(
-            "{HASHED_APP_LABEL_PREFIX}{}",
-            hex_digest(&site_key_bytes(&SiteKey::App(app_id.to_string())))
-        ),
-    }
+    let key = SiteKey::App(app_id.to_string());
+    format!("{APP_HOST_PREFIX}{}", hex_digest(&site_key_bytes(&key)))
 }
 
 pub fn mesh_app_host_label(peer: &str, app: &str) -> String {
@@ -278,15 +270,6 @@ fn split_authority(authority: &str) -> Option<(&str, u16)> {
         authority.rsplit_once(':')?
     };
     Some((host, port.parse().ok()?))
-}
-
-fn canonical_app_hex(app_id: &str) -> Option<&str> {
-    let hex = app_id.strip_prefix(CANONICAL_APP_PREFIX)?;
-    let canonical = hex.len() == CANONICAL_ID_HEX
-        && hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    canonical.then_some(hex)
 }
 
 /// Unambiguous encoding of a site key: a kind tag, then the length-prefixed peer, then the app.

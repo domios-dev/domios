@@ -6,10 +6,20 @@ use axum::{
 pub const BRIDGE_SCRIPT_PATH: &str = "/__domios/bridge.js";
 const BRIDGE_SCRIPT_TAG: &str = "<script src=\"/__domios/bridge.js\"></script>";
 
-pub const BRIDGE_JS: &str = include_str!("bridge.js");
+/// Served only through [`bridge_js_for`], bound to this instance's Domios UI.
+const BRIDGE_JS: &str = include_str!("bridge.js");
+/// Replaced with the JSON list of Domios UI origins the bridge may talk to.
+const HOST_ORIGINS_PLACEHOLDER: &str = "/*__DOMIOS_HOST_ORIGINS__*/[]";
 
-pub(super) async fn serve_bridge_js() -> Response {
-    let mut response = (StatusCode::OK, BRIDGE_JS).into_response();
+/// The bridge script bound to this instance's Domios UI origins.
+pub(super) fn bridge_js_for(host_origins: &[String]) -> String {
+    let origins = serde_json::to_string(host_origins).unwrap_or_else(|_| "[]".into());
+    BRIDGE_JS.replacen(HOST_ORIGINS_PLACEHOLDER, &origins, 1)
+}
+
+pub(super) async fn serve_bridge_js(host_origins: &super::AppHostOrigins) -> Response {
+    let script = bridge_js_for(host_origins.origins());
+    let mut response = (StatusCode::OK, script).into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

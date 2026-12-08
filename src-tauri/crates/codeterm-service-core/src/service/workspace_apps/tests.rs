@@ -775,6 +775,7 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
             Some(mesh.clone()),
             "peer-blackstar",
             "app_remote",
+            None,
         )
         .expect("isolated origin");
     let mesh_port = apps

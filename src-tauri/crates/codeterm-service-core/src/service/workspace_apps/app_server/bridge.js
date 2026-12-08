@@ -1,6 +1,10 @@
 (function () {
   if (window.domios && window.domios.__bridgeReady) return;
   var PROTOCOL = "domios.app/1";
+  // Domios UI origins of this instance (filled in by the app server); the bridge talks to no one else.
+  var HOST_ORIGINS = /*__DOMIOS_HOST_ORIGINS__*/[];
+  var hostOrigin = null;
+  var keepAliveLease = false;
   var pathMatch = /^\/(?:apps|mesh-apps\/[^/]+)\/([^/]+)/.exec(window.location.pathname || "");
   var appId = pathMatch ? decodeURIComponent(pathMatch[1]) : null;
   var appBasePath = pathMatch ? pathMatch[0] + "/" : "/";
@@ -241,12 +245,32 @@
     }
   }
 
+  function isHostOrigin(origin) {
+    return HOST_ORIGINS.indexOf(origin) >= 0;
+  }
+
+  function knownHostOrigin() {
+    if (hostOrigin) return hostOrigin;
+    try {
+      var ancestors = window.location.ancestorOrigins;
+      if (ancestors && ancestors.length > 0 && isHostOrigin(ancestors[0])) return ancestors[0];
+    } catch (_) {}
+    return null;
+  }
+
   function post(message) {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage(message, "*");
+    if (!window.parent || window.parent === window) return false;
+    var target = knownHostOrigin();
+    if (target) {
+      window.parent.postMessage(message, target);
       return true;
     }
-    return false;
+    // Before the host has spoken, address each Domios origin; the browser delivers to the real one.
+    if (HOST_ORIGINS.length === 0) return false;
+    HOST_ORIGINS.forEach(function (origin) {
+      try { window.parent.postMessage(message, origin); } catch (_) {}
+    });
+    return true;
   }
 
   function emitDrag(event) {
@@ -1071,6 +1095,8 @@
 
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent) return;
+    if (!isHostOrigin(event.origin)) return;
+    hostOrigin = event.origin;
     var data = event.data;
     if (!data || typeof data !== "object") return;
     if (data.protocol && data.protocol !== PROTOCOL) return;
@@ -1103,6 +1129,10 @@
       }
       if (data.theme && typeof data.theme === "object") {
         applyTheme(data.theme);
+      }
+      // The host resets the lease for every new document; restate one taken before init.
+      if (keepAliveLease) {
+        post({ protocol: PROTOCOL, type: "domios:keepalive", active: true });
       }
     } else if (data.type === "domios:theme") {
       applyTheme(data.theme);
@@ -1301,7 +1331,8 @@
     // Hidden apps stop rendering. Hold this lease only while work must run at full timer rate
     // when hidden (an export, an audio scheduler); release it when done.
     keepAliveWhenHidden: function (active) {
-      return post({ protocol: PROTOCOL, type: "domios:keepalive", active: active !== false });
+      keepAliveLease = active !== false;
+      return post({ protocol: PROTOCOL, type: "domios:keepalive", active: keepAliveLease });
     },
     action: function (action, payload) {
       post({ protocol: PROTOCOL, type: "domios:action", action: String(action), payload: payload });

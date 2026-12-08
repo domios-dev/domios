@@ -25,6 +25,8 @@ import {
   bindWorkspaceApp,
   closeWorkspaceApp,
   getLocalWorkspaceAppOrigin,
+  nextRemoteFrameId,
+  releaseLocalWorkspaceAppOrigin,
   normalizeAppPeerId,
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
@@ -199,31 +201,31 @@ export function WorkspaceAppView({
     setLiveSurfaceState(null);
   }, [app.app_id]);
 
+  // Every open and Reload asks the daemon again (a site can move after eviction or a re-pair)
+  // and holds the site for this frame until it goes away.
   useEffect(() => {
     if (isSurface || !remotePeerId) {
       setOriginError(null);
       return;
     }
-    const cached = peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id);
-    if (cached) {
-      setLocalAppOrigin(cached);
-      setOriginError(null);
-      return;
-    }
     let cancelled = false;
-    setLocalAppOrigin(null);
+    const frameId = nextRemoteFrameId();
+    setLocalAppOrigin(peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id));
     setOriginError(null);
-    void getLocalWorkspaceAppOrigin(remotePeerId, app.app_id)
+    void getLocalWorkspaceAppOrigin(remotePeerId, app.app_id, frameId)
       .then((origin) => {
         if (!cancelled) setLocalAppOrigin(origin);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setOriginError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return;
+        setLocalAppOrigin(null);
+        setOriginError(err instanceof Error ? err.message : String(err));
       });
     return () => {
       cancelled = true;
+      releaseLocalWorkspaceAppOrigin(remotePeerId, app.app_id, frameId);
     };
-  }, [isSurface, remotePeerId, app.app_id]);
+  }, [isSurface, remotePeerId, app.app_id, reloadNonce]);
 
   useEffect(() => {
     return () => {

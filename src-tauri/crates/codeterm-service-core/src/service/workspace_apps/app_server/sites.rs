@@ -20,6 +20,9 @@ const LOOPBACK_ADDRESS_ATTEMPTS: u32 = 16;
 const MAX_IDLE_UNPUBLISHED_SITES: usize = 256;
 /// Remote (Mesh) apps shown at once with their own listener; least recently used go first.
 const MAX_MESH_SITES: usize = 32;
+/// Live frames remembered per remote-app site (and sites held at once); a held site is never evicted.
+const MAX_HELD_FRAMES_PER_SITE: usize = 64;
+const MAX_HELD_SITES: usize = 4 * MAX_MESH_SITES;
 
 /// Refuses a request for `key` sent to another app's site, and a browser write from another
 /// origin. A browser page asked for on another host of this listener is redirected to its own site.
@@ -301,6 +304,8 @@ struct PoolInner {
     shared: Option<AppServerHandle>,
     shared_fallback: Option<OriginPortFallback>,
     dedicated: HashMap<SiteKey, DedicatedSite>,
+    /// Live frames showing a remote-app site.
+    held: HashMap<SiteKey, HashSet<String>>,
     seq: u64,
 }
 
@@ -310,20 +315,28 @@ impl PoolInner {
         self.seq
     }
 
-    /// Drops the least recently used remote-app sites beyond the bound.
+    /// Drops the least recently used remote-app sites beyond the bound; a site a live frame
+    /// still shows counts toward the bound but is never dropped.
     fn evict_mesh_sites(&mut self, keep: usize) -> Vec<DedicatedSite> {
-        let mut mesh: Vec<(u64, SiteKey)> = self
+        let total = self
             .dedicated
-            .iter()
-            .filter(|(key, _)| matches!(key, SiteKey::MeshApp { .. }))
-            .map(|(key, site)| (site.seq, key.clone()))
-            .collect();
-        if mesh.len() <= keep {
+            .keys()
+            .filter(|key| matches!(key, SiteKey::MeshApp { .. }))
+            .count();
+        if total <= keep {
             return Vec::new();
         }
-        mesh.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-        mesh.into_iter()
-            .skip(keep)
+        let mut idle: Vec<(u64, SiteKey)> = self
+            .dedicated
+            .iter()
+            .filter(|(key, _)| {
+                matches!(key, SiteKey::MeshApp { .. }) && !self.held.contains_key(*key)
+            })
+            .map(|(key, site)| (site.seq, key.clone()))
+            .collect();
+        idle.sort_unstable_by_key(|(seq, _)| *seq);
+        idle.into_iter()
+            .take(total - keep)
             .filter_map(|(_, key)| self.dedicated.remove(&key))
             .collect()
     }
@@ -503,6 +516,36 @@ impl AppSitePool {
         drop(removed);
     }
 
+    /// Marks a remote-app site as shown by a live frame, so it is not evicted while shown.
+    pub fn hold(&self, key: &SiteKey, frame_id: &str) {
+        if self.strategy == AppSiteStrategy::LocalhostSubdomain {
+            return;
+        }
+        let mut inner = self.inner.lock();
+        if !inner.held.contains_key(key) && inner.held.len() >= MAX_HELD_SITES {
+            return;
+        }
+        let frames = inner.held.entry(key.clone()).or_default();
+        if frames.len() < MAX_HELD_FRAMES_PER_SITE {
+            frames.insert(frame_id.to_string());
+        }
+    }
+
+    /// The frame no longer shows the site; it may be evicted again once no frame holds it.
+    pub fn unhold(&self, key: &SiteKey, frame_id: &str) {
+        let mut inner = self.inner.lock();
+        let unheld = match inner.held.get_mut(key) {
+            Some(frames) => {
+                frames.remove(frame_id);
+                frames.is_empty()
+            }
+            None => false,
+        };
+        if unheld {
+            inner.held.remove(key);
+        }
+    }
+
     /// Stops dedicated listeners whose site is gone. `is_active` runs outside the pool lock.
     /// App sites without a finished registration (launches in flight) are kept up to a bound,
     /// newest first; remote-app sites live while `is_active` holds (their peer is paired).
@@ -539,6 +582,7 @@ impl AppSitePool {
         }
         let removed: Vec<DedicatedSite> = {
             let mut inner = self.inner.lock();
+            inner.held.retain(|key, _| !gone.contains(key));
             let keys: Vec<SiteKey> = inner
                 .dedicated
                 .iter()

@@ -8,12 +8,12 @@ use futures_util::StreamExt;
 use url::Url;
 
 use super::super::validation::{validate_local_url, validate_path_segment};
+use super::backend_proxy::{
+    encode_path_segment, encode_rel_path, map_proxy_method, validate_proxy_rel_path,
+};
 use super::origin::SiteKey;
 use super::sites::refuse_foreign_site;
-use super::{
-    encode_path_segment, encode_rel_path, map_proxy_method, text_status, validate_proxy_rel_path,
-    AppServerState, LOOPBACK_PROXY_CLIENT, MAX_PROXY_BODY_BYTES,
-};
+use super::{text_status, AppServerState, LOOPBACK_PROXY_CLIENT, MAX_PROXY_BODY_BYTES};
 use crate::MeshStateHandle;
 
 fn extract_forward_range(

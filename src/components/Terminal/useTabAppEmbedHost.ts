@@ -10,6 +10,8 @@ import { createValueFeed } from "../../lib/chatBlocks/valueFeed";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import {
   getLocalWorkspaceAppOrigin,
+  nextRemoteFrameId,
+  releaseLocalWorkspaceAppOrigin,
   launchWorkspaceApp,
   peekLocalWorkspaceAppOrigin,
   useAllApps,
@@ -96,13 +98,12 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
     let cancelled = false;
     const record = (appId: string, origin: string) =>
       setRemoteAppOrigins((prev) => (prev[appId] === origin ? prev : { ...prev, [appId]: origin }));
+    // Ask the daemon every time (sites can move) and hold each embedded app's site while shown.
+    const frameId = nextRemoteFrameId();
     for (const instance of apps.active) {
       const cached = peekLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id);
-      if (cached) {
-        record(instance.app_id, cached);
-        continue;
-      }
-      void getLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id)
+      if (cached) record(instance.app_id, cached);
+      void getLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id, frameId)
         .then((origin) => {
           if (!cancelled) record(instance.app_id, origin);
         })
@@ -110,6 +111,9 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
     }
     return () => {
       cancelled = true;
+      for (const instance of apps.active) {
+        releaseLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id, frameId);
+      }
     };
   }, [apps.active, effectivePeerId, input.isActive]);
 

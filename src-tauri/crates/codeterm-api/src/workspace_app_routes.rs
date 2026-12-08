@@ -40,7 +40,10 @@ use crate::{
 
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
-        .route("/api/apps/local-origin", get(local_origin))
+        .route(
+            "/api/apps/local-origin",
+            get(local_origin).delete(release_local_origin_frame),
+        )
         .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
         .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
         .route(
@@ -765,6 +768,9 @@ async fn delete_saved_app(
 struct MeshAppOriginQuery {
     peer: String,
     app: String,
+    /// The frame showing the app; its site stays up until the frame releases it.
+    #[serde(default)]
+    frame: Option<String>,
 }
 
 /// Local origin under which a remote (Mesh) app is shown; each remote app is its own site.
@@ -780,8 +786,24 @@ async fn local_origin(
             Some(mesh),
             &query.peer,
             &query.app,
+            query.frame.as_deref(),
         )?;
         Ok(json!({ "origin": origin }))
+    })
+    .await
+}
+
+/// The frame no longer shows the remote app.
+async fn release_local_origin_frame(
+    State(state): State<AppState>,
+    Query(query): Query<MeshAppOriginQuery>,
+) -> RouteResult {
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        let frame = query.frame.as_deref().unwrap_or_default();
+        svc.workspace_apps()
+            .release_mesh_app_frame(&query.peer, &query.app, frame)?;
+        Ok(json!({ "ok": true }))
     })
     .await
 }
