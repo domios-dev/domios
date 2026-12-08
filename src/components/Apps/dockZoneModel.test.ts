@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyPlacementRequest,
   appSurface,
+  clampOuterDividerValue,
   computeZoneDropPreview,
   createInitialWindowState,
   defaultBottomRowHeight,
@@ -215,6 +216,35 @@ describe("dockZoneModel — geometry solver (Iris §1, §2, §6, §7)", () => {
     assertExactTiling(paired, SHELL_1440, "corner snapped back");
   });
 
+  it("lets the right zone drag to near full width and stops exactly at Main's minimum, then refits on shrink", () => {
+    const SHELL_1920: ShellBounds = { left: 0, top: 38, width: 1920, height: 1042 };
+    const VP_1920 = { width: 1920, height: 1080 };
+    let state = createInitialWindowState(null, VP_1920, SHELL_1920, "ws-1");
+    state = dockSurface(state, appSurface("a-right"), "ws-1", "right", { viewport: VP_1920, now: 10 });
+    const live = new Set(["a-right"]);
+    const solve = (zones: SurfaceWindowState["zones"], shell = SHELL_1920, viewport = VP_1920) =>
+      solveDockLayout({ shell, sidebarWidth: SIDEBAR_W, zones, liveKeys: live, viewport });
+
+    const areaW = SHELL_1920.width - SIDEBAR_W;
+    const divider = solve(state.zones).outerDividers.find((d) => d.track === "right")!;
+    expect(divider.max).toBe(areaW - DOCK_DIVIDER_SIZE - MAIN_MIN_WIDTH);
+
+    const dragged = clampOuterDividerValue(divider, areaW - 10);
+    state = setZoneTrackSize(state, "right", dragged, VP_1920, SHELL_1920.height);
+    const wide = solve(state.zones);
+    expect(wide.mainRect.width).toBe(MAIN_MIN_WIDTH);
+    expect(wide.zoneRects.right!.width).toBe(areaW - DOCK_DIVIDER_SIZE - MAIN_MIN_WIDTH);
+    // Past both former caps: 720px and 60% of the viewport.
+    expect(wide.zoneRects.right!.width).toBeGreaterThan(VP_1920.width * 0.6);
+    assertExactTiling(wide, SHELL_1920, "right dragged to Main minimum");
+
+    const SHELL_SMALL: ShellBounds = { left: 0, top: 38, width: 1100, height: 700 };
+    const shrunk = solve(state.zones, SHELL_SMALL, { width: 1100, height: 738 });
+    expect(shrunk.mainRect.width).toBe(MAIN_MIN_WIDTH);
+    expect(shrunk.zoneRects.right!.width).toBe(SHELL_SMALL.width - SIDEBAR_W - DOCK_DIVIDER_SIZE - MAIN_MIN_WIDTH);
+    assertExactTiling(shrunk, SHELL_SMALL, "persisted wide right refits on shrink");
+  });
+
   it("enforces clamp order at 1280x800 with every zone maximized and restores saved sizes on regrow", () => {
     const SHELL_1280: ShellBounds = { left: 0, top: 38, width: 1280, height: 762 };
     const VP_1280 = { width: 1280, height: 800 };
@@ -225,7 +255,7 @@ describe("dockZoneModel — geometry solver (Iris §1, §2, §6, §7)", () => {
     state = dockSurface(state, appSurface("a-top"), "ws-1", "top", { viewport: VP_1280, now: 30 });
     state = dockSurface(state, appSurface("a-corner"), "ws-1", "bottom-right", { viewport: VP_1280, now: 40 });
 
-    // Maximize every zone to its upper bound at 1280x800 first: Main still keeps >= 480x240.
+    // Size every zone large (sized for 1920x1080) and solve at 1280x800: Main still keeps >= 480x240.
     const VP_1920 = { width: 1920, height: 1080 };
     const SHELL_1920: ShellBounds = { left: 0, top: 38, width: 1920, height: 1042 };
     const maxedState = setZoneTrackSize(
