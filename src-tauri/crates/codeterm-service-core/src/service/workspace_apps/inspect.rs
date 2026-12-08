@@ -628,6 +628,11 @@ impl WorkspaceAppsRegistry {
             .inspect
             .begin_request(&instance.app_id, &target.frame_id);
 
+        log::debug!(
+            "[mux-timing] emit type=workspace-app-inspect-request app={} request={request_id} at_us={}",
+            instance.app_id,
+            crate::startup::boot_timing::timestamp_us()
+        );
         svc.ui.emit(
             "workspace-app-inspect-request",
             json!({

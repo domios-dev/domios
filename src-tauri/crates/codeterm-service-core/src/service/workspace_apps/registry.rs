@@ -120,6 +120,10 @@ pub(super) fn emit_app_message(
     sender_tab_title: Option<&str>,
     payload: Value,
 ) {
+    log::debug!(
+        "[mux-timing] emit type=workspace-app-message app={app_id} at_us={}",
+        crate::startup::boot_timing::timestamp_us()
+    );
     svc.ui.emit(
         "workspace-app-message",
         json!({

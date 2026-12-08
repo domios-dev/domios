@@ -241,6 +241,34 @@ async fn reserve(
 #[derive(serde::Deserialize)]
 pub(crate) struct MuxSessionQuery {
     pub session: String,
+    /// The client's HTTP stack may hold the newest chunk until more bytes arrive (WebKitGTK).
+    #[serde(default)]
+    pub flush: bool,
+}
+
+/// A comment chunk after the last ready frame: whatever a client holds back is this, not a frame.
+const FLUSH_PAD: &[u8] = b":\n\n";
+
+/// DEV: when an app event frame leaves for the socket, to split daemon from transport delay.
+fn trace_app_frame(bytes: &[u8]) {
+    const MARK: &[u8] = b"workspace-app-";
+    if !log::log_enabled!(log::Level::Debug) || bytes.len() > 16 * 1024 {
+        return;
+    }
+    if bytes.windows(MARK.len()).any(|window| window == MARK) {
+        log::debug!(
+            "[mux-timing] mux-write bytes={} at_us={}",
+            bytes.len(),
+            unix_micros()
+        );
+    }
+}
+
+pub(crate) fn unix_micros() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros()
 }
 
 pub(crate) async fn stream_mux_open(
@@ -251,6 +279,7 @@ pub(crate) async fn stream_mux_open(
         return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
     }
     let owner = owner(&headers)?;
+    let flush = query.flush;
     let (scheduler, mut receiver) = Scheduler::new();
     let session_id = query.session.clone();
     let registered = scheduler.clone();
@@ -278,7 +307,13 @@ pub(crate) async fn stream_mux_open(
     let stream = async_stream::stream! {
         let _guard = guard;
         yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b": mux\n\n"));
-        while let Some(bytes) = receiver.recv().await { yield Ok(bytes); }
+        while let Some(bytes) = receiver.recv().await {
+            trace_app_frame(&bytes);
+            yield Ok(bytes);
+            if flush && receiver.idle() {
+                yield Ok(axum::body::Bytes::from_static(FLUSH_PAD));
+            }
+        }
     };
     let mut response = Response::new(Body::from_stream(stream));
     let headers = response.headers_mut();
