@@ -343,12 +343,12 @@ fn embedded_system_ids() -> &'static EmbeddedSystemIds {
         assert_eq!(manifest.name, SYSTEM_CHANNEL_NAME);
 
         let mut plugins: Vec<String> = manifest.plugins.into_iter().map(|p| p.id).collect();
+        plugins.sort();
         let current_ids: BTreeSet<_> = plugins.iter().map(String::as_str).collect();
         assert_eq!(current_ids.len(), plugins.len());
         for id in &plugins {
             PluginId::parse(id.clone()).expect("system plugin ids must be valid");
         }
-        plugins.sort();
 
         let mut retired = manifest.retired;
         let unique_ids: BTreeSet<_> = retired.iter().map(String::as_str).collect();
