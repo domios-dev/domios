@@ -842,6 +842,16 @@
   padding-left: 30px;
 }
 
+/* A concierge is a full row under its friend, not a surface chip: the shared chip layout shrink-wraps it, and a
+   row is an inline-size container, so it collapsed to its padding with its menu stacked under it. */
+.sidebar-neighbors-section .sidebar-surface-owner > .sidebar-surface-attachments.sidebar-surface-attachments {
+  display: block;
+  padding: 0;
+}
+.sidebar-neighbors-section .sidebar-surface-attachment > .sidebar-neighbor-concierge.sidebar-neighbor-concierge {
+  display: flex;
+}
+
 .neighbor-permissions {
   display: flex;
   flex-direction: column;
