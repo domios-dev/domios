@@ -2,7 +2,7 @@ use super::cdp_wire::{
     decode_document_incoming, decode_incoming, discard_value, encode_request, response_id,
     CdpEvent, EventFilter, Incoming, ProtocolError, SessionFilter,
 };
-use super::emulation_gate::{batch_access, EmulationGate, GateGuard};
+use super::emulation_gate::{batch_access, gate_access, EmulationGate, EmulationHold, GateAccess};
 use super::launch::validate_loopback_endpoint;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
@@ -58,6 +58,13 @@ type Reply = Result<Value, CdpError>;
 struct PendingReply {
     sender: oneshot::Sender<Reply>,
     document: bool,
+    held: Option<HeldEmulation>,
+}
+
+/// Outlives an abandoned caller until Chrome answers, its session detaches or the socket closes.
+struct HeldEmulation {
+    _hold: EmulationHold,
+    session_id: Option<String>,
 }
 
 struct Subscriber {
@@ -93,7 +100,13 @@ impl Drop for PendingRequests {
         if let Some(client) = self.client.upgrade() {
             let mut state = client.state.lock();
             for id in &self.ids {
-                state.pending.remove(id);
+                if state
+                    .pending
+                    .get(id)
+                    .is_some_and(|reply| reply.held.is_none())
+                {
+                    state.pending.remove(id);
+                }
             }
         }
     }
@@ -113,9 +126,36 @@ impl Inner {
                 }
             }
             Incoming::Event(event) => {
+                if let Some(session_id) = detached_session(&event) {
+                    self.release_session(session_id, "page session detached");
+                }
                 let event = Arc::new(event);
                 self.fan_out(event.clone());
             }
+        }
+    }
+
+    /// Named profiles share one socket, so a detached session releases only its own holds.
+    fn release_session(&self, session_id: &str, reason: &str) {
+        let released: Vec<PendingReply> = {
+            let mut state = self.state.lock();
+            let ids: Vec<u64> = state
+                .pending
+                .iter()
+                .filter(|(_, reply)| {
+                    reply
+                        .held
+                        .as_ref()
+                        .is_some_and(|held| held.session_id.as_deref() == Some(session_id))
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter()
+                .filter_map(|id| state.pending.remove(id))
+                .collect()
+        };
+        for reply in released {
+            let _ = reply.sender.send(Err(CdpError::Closed(reason.to_string())));
         }
     }
 
@@ -158,6 +198,44 @@ impl Inner {
             let _ = reply.sender.send(Err(CdpError::Closed(reason.to_string())));
         }
         self.closed.send_replace(Some(reason.to_string()));
+    }
+}
+
+fn detached_session(event: &CdpEvent) -> Option<&str> {
+    match event.method.as_str() {
+        "Target.detachedFromTarget" => event.params.get("sessionId").and_then(Value::as_str),
+        "Inspector.detached" => event.session_id.as_deref(),
+        _ => None,
+    }
+}
+
+/// A capture Chrome never answers would hold the gate forever. Detaching the session drops
+/// Chrome's emulation handler with it; failing that, the socket closes. Never a silent release.
+async fn abandon_wedged(inner: Weak<Inner>, id: u64, session_id: Option<String>, at: Instant) {
+    tokio::time::sleep_until(at).await;
+    let Some(owner) = inner.upgrade() else {
+        return;
+    };
+    if !owner.state.lock().pending.contains_key(&id) {
+        return;
+    }
+    let Some(session_id) = session_id else {
+        owner.close("an emulation-exclusive browser command never completed");
+        return;
+    };
+    log::warn!("[browser-cdp] emulation-exclusive command {id} wedged; detaching {session_id}");
+    let detach = encode_request(
+        owner.next_id.fetch_add(1, Ordering::Relaxed),
+        "Target.detachFromTarget",
+        json!({ "sessionId": session_id }),
+        None,
+    );
+    // Queued ahead of anything the release admits, so Chrome refuses that work on a dead session.
+    match owner.outgoing.try_send(vec![Message::text(detach)]) {
+        Ok(()) => {
+            owner.release_session(&session_id, "page session detached after a wedged capture")
+        }
+        Err(_) => owner.close("could not detach a session wedged in a capture"),
     }
 }
 
@@ -228,7 +306,23 @@ impl SocketConnection {
         commands: Vec<(String, Value)>,
         deadline: Duration,
     ) -> Result<Vec<Value>, CdpError> {
-        let until = Instant::now() + deadline;
+        self.dispatch(session_id, commands, deadline, None).await
+    }
+
+    async fn dispatch(
+        &self,
+        session_id: Option<&str>,
+        commands: Vec<(String, Value)>,
+        deadline: Duration,
+        hold: Option<EmulationHold>,
+    ) -> Result<Vec<Value>, CdpError> {
+        let start = Instant::now();
+        let until = start + deadline;
+        let mut held = hold.map(|hold| HeldEmulation {
+            _hold: hold,
+            session_id: session_id.map(str::to_string),
+        });
+        let mut held_id = None;
         let mut ids = Vec::with_capacity(commands.len());
         let mut responses = Vec::with_capacity(commands.len());
         let mut messages = Vec::with_capacity(commands.len());
@@ -240,11 +334,16 @@ impl SocketConnection {
             for (method, params) in commands {
                 let id = self.0.next_id.fetch_add(1, Ordering::Relaxed);
                 let (reply, response) = oneshot::channel();
+                let entry_hold = held.take();
+                if entry_hold.is_some() {
+                    held_id = Some(id);
+                }
                 state.pending.insert(
                     id,
                     PendingReply {
                         sender: reply,
                         document: method == "DOM.getDocument",
+                        held: entry_hold,
                     },
                 );
                 ids.push(id);
@@ -259,15 +358,33 @@ impl SocketConnection {
             ids,
         };
         async {
-            tokio::time::timeout_at(until, self.0.outgoing.send(messages))
+            let queued = tokio::time::timeout_at(until, self.0.outgoing.send(messages))
                 .await
-                .map_err(|_| CdpError::Deadline("input batch queue".into()))?
-                .map_err(|_| {
-                    CdpError::Closed(
-                        self.close_reason()
-                            .unwrap_or_else(|| "writer stopped".into()),
-                    )
-                })?;
+                .map_err(|_| CdpError::Deadline("input batch queue".into()))
+                .and_then(|sent| {
+                    sent.map_err(|_| {
+                        CdpError::Closed(
+                            self.close_reason()
+                                .unwrap_or_else(|| "writer stopped".into()),
+                        )
+                    })
+                });
+            if let Err(error) = queued {
+                // Chrome never saw the command, so its emulation is untouched.
+                if let Some(id) = held_id {
+                    let unsent = self.0.state.lock().pending.remove(&id);
+                    drop(unsent);
+                }
+                return Err(error);
+            }
+            if let Some(id) = held_id {
+                tokio::spawn(abandon_wedged(
+                    Arc::downgrade(&self.0),
+                    id,
+                    session_id.map(str::to_string),
+                    start + deadline.max(COMMAND_DEADLINE),
+                ));
+            }
             futures_util::future::try_join_all(responses.into_iter().map(
                 |(method, response)| async move {
                     tokio::time::timeout_at(until, response)
@@ -334,6 +451,18 @@ pub trait CdpConnection: Send + Sync {
         )
         .await
     }
+    /// One emulation-exclusive command; `hold` must outlive Chrome's work, not the caller's wait.
+    async fn send_holding(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+        deadline: Duration,
+        hold: EmulationHold,
+    ) -> Reply {
+        let _hold = hold;
+        self.send_to(session_id, method, params, deadline).await
+    }
 }
 
 #[async_trait::async_trait]
@@ -366,6 +495,23 @@ impl CdpConnection for SocketConnection {
         deadline: Duration,
     ) -> Result<Vec<Value>, CdpError> {
         SocketConnection::send_batch_to(self, session_id, commands, deadline).await
+    }
+    async fn send_holding(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+        deadline: Duration,
+        hold: EmulationHold,
+    ) -> Reply {
+        self.dispatch(
+            session_id,
+            vec![(method.to_string(), params)],
+            deadline,
+            Some(hold),
+        )
+        .await
+        .map(|mut replies| replies.remove(0))
     }
 }
 
@@ -581,6 +727,20 @@ impl Drop for EventStream {
     }
 }
 
+async fn wait_gate<T>(
+    entry: impl std::future::Future<Output = T>,
+    until: Instant,
+    method: &str,
+) -> Result<T, CdpError> {
+    tokio::time::timeout_at(until, entry)
+        .await
+        .map_err(|_| CdpError::Deadline(method.to_string()))
+}
+
+fn remaining(until: Instant) -> Duration {
+    until.saturating_duration_since(Instant::now())
+}
+
 /// A CDP handle bound to one page session: the only surface a plugin is granted.
 #[derive(Clone)]
 pub struct PageChannel {
@@ -600,16 +760,32 @@ impl PageChannel {
         }
     }
 
-    /// Every capture, metrics change and input on this session passes this one gate.
-    async fn enter_emulation_gate(
+    /// Every capture, metrics change and input on this session passes the emulation gate; the
+    /// wait and the reply share one deadline.
+    async fn send_gated(
         &self,
-        methods: &[&str],
+        access: GateAccess,
+        method: &str,
+        params: Value,
         deadline: Duration,
-    ) -> Result<GateGuard<'_>, CdpError> {
-        let access = batch_access(methods.iter().copied());
-        tokio::time::timeout(deadline, self.emulation_gate.enter(access))
-            .await
-            .map_err(|_| CdpError::Deadline(methods.join(",")))
+    ) -> Reply {
+        let until = Instant::now() + deadline;
+        let session = Some(self.session_id.as_str());
+        match access {
+            GateAccess::Shared => {
+                let _input = wait_gate(self.emulation_gate.shared(), until, method).await?;
+                self.client
+                    .send_to(session, method, params, remaining(until))
+                    .await
+            }
+            GateAccess::Exclusive => {
+                let hold = wait_gate(self.emulation_gate.exclusive(), until, method).await?;
+                self.client
+                    .0
+                    .send_holding(session, method, params, remaining(until), hold)
+                    .await
+            }
+        }
     }
 
     pub fn same_page(&self, other: &Self) -> bool {
@@ -635,21 +811,31 @@ impl PageChannel {
             .await
     }
 
+    /// Pipelined in order. Captures and metrics changes never pipeline: they go through `send`.
     pub async fn send_batch(&self, commands: Vec<(&str, Value)>) -> Result<Vec<Value>, CdpError> {
-        let methods: Vec<&str> = commands.iter().map(|(method, _)| *method).collect();
-        let _gate = self
-            .enter_emulation_gate(&methods, COMMAND_DEADLINE)
-            .await?;
+        let access = batch_access(commands.iter().map(|(method, _)| *method));
+        if access == Some(GateAccess::Exclusive) {
+            return Err(CdpError::Malformed(
+                "captures and device-metrics changes cannot be batched".into(),
+            ));
+        }
+        let commands = commands
+            .into_iter()
+            .map(|(method, params)| (method.to_string(), params))
+            .collect();
+        let session = Some(self.session_id.as_str());
+        let Some(GateAccess::Shared) = access else {
+            return self
+                .client
+                .0
+                .send_batch_to(session, commands, COMMAND_DEADLINE)
+                .await;
+        };
+        let until = Instant::now() + COMMAND_DEADLINE;
+        let _input = wait_gate(self.emulation_gate.shared(), until, "Input batch").await?;
         self.client
             .0
-            .send_batch_to(
-                Some(&self.session_id),
-                commands
-                    .into_iter()
-                    .map(|(method, params)| (method.to_string(), params))
-                    .collect(),
-                COMMAND_DEADLINE,
-            )
+            .send_batch_to(session, commands, remaining(until))
             .await
     }
 
@@ -659,10 +845,14 @@ impl PageChannel {
         params: Value,
         deadline: Duration,
     ) -> Reply {
-        let _gate = self.enter_emulation_gate(&[method], deadline).await?;
-        self.client
-            .send_to(Some(&self.session_id), method, params, deadline)
-            .await
+        match gate_access(method) {
+            None => {
+                self.client
+                    .send_to(Some(&self.session_id), method, params, deadline)
+                    .await
+            }
+            Some(access) => self.send_gated(access, method, params, deadline).await,
+        }
     }
 
     pub async fn send_browser(&self, method: &str, params: Value) -> Reply {

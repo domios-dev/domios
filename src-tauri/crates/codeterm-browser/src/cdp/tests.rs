@@ -1,6 +1,7 @@
 use super::*;
 use tokio::net::TcpListener;
 
+mod emulation;
 mod load;
 
 struct FakeChrome {

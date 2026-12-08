@@ -2,7 +2,7 @@ mod capture;
 pub mod cdp;
 pub mod cdp_wire;
 pub mod completion;
-mod emulation_gate;
+pub mod emulation_gate;
 pub mod identity;
 pub mod launch;
 pub mod locator;
