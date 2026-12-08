@@ -945,7 +945,7 @@ pub fn tab_current_transcript_snapshot(
             let path = chatbackend_history::session_path(provider.id(), &session_id);
             let mut rows = chatbackend_rows(provider.as_ref(), &session_id, &path)?;
             history_gap::continue_in_backend_log(
-                provider.supports_history_page(),
+                svc.chatbackend_pages_history(tab_id, &session_id),
                 &session_id,
                 &mut rows,
             );

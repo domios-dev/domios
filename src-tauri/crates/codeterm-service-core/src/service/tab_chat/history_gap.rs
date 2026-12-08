@@ -226,7 +226,13 @@ pub fn page(
             page_scoped(svc, owner, provider_id, source, session_id, before_offset)
         });
     }
-    page_scoped(svc, owner, provider_id, source, session_id, before_offset)
+    let current_log = matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend;
+    let mut rows = page_scoped(svc, owner, provider_id, source, session_id, before_offset)?;
+    if current_log {
+        let pages = svc.chatbackend_pages_history(tab_id, session_id);
+        backend_log::continue_below(pages, session_id, &mut rows);
+    }
+    Ok(rows)
 }
 
 fn page_scoped(
@@ -388,13 +394,6 @@ fn page_scoped(
     } else {
         messages
     };
-    if matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend {
-        let pages = svc
-            .chatbackend_registry
-            .get(&provider_id)
-            .is_some_and(|provider| provider.supports_history_page());
-        backend_log::continue_below(pages, session_id, &mut rows);
-    }
     if let Owner::CurrentVisit(_, expected) = &owner {
         if !svc.mux.read().get_tab(&expected.id).is_some_and(|tab| {
             crate::service::messenger::switch_handoff::same_binding(expected, tab)

@@ -7,7 +7,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
-/// One decoded window of a file; `offset + bytes` is always a valid next read offset.
+/// One decoded window of a file; `offset + bytes` is always a valid next read offset,
+/// and a window of at least 4 bytes always advances it.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct FileRange {
@@ -37,7 +38,11 @@ pub(super) fn size(path: &Path) -> Option<u64> {
 /// Reads `[offset, offset + max_bytes)` with a seek, never the whole file.
 pub(super) fn read(path: &Path, offset: u64, max_bytes: u64) -> Option<FileRange> {
     // Checked before opening so a FIFO or device path never blocks the open.
-    let size = size(path)?;
+    size(path)?;
+    let mut file = File::open(path).ok()?;
+    // The handle's own metadata: the path may have been replaced or truncated since.
+    let metadata = file.metadata().ok().filter(|metadata| metadata.is_file())?;
+    let size = metadata.len();
     if offset >= size {
         return Some(FileRange {
             text: String::new(),
@@ -47,11 +52,20 @@ pub(super) fn read(path: &Path, offset: u64, max_bytes: u64) -> Option<FileRange
             eof: true,
         });
     }
-    let mut file = File::open(path).ok()?;
     file.seek(SeekFrom::Start(offset)).ok()?;
-    let want = max_bytes.min(size - offset);
+    read_window(file, offset, max_bytes.min(size - offset), size)
+}
+
+/// Reads up to `want` bytes; a file that shrank under the read ends where the read did.
+fn read_window(reader: impl Read, offset: u64, want: u64, size: u64) -> Option<FileRange> {
     let mut buffer = Vec::with_capacity(want as usize);
-    file.take(want).read_to_end(&mut buffer).ok()?;
+    reader.take(want).read_to_end(&mut buffer).ok()?;
+    let read = buffer.len() as u64;
+    let size = if read < want {
+        offset.saturating_add(read)
+    } else {
+        size
+    };
     Some(window(&buffer, offset, size))
 }
 
@@ -67,10 +81,11 @@ fn complete_prefix(bytes: &[u8]) -> usize {
         if is_continuation(byte) {
             continue;
         }
+        // Only valid starters wait for more bytes; C0, C1 and F5..FF decode as U+FFFD.
         let needed = match byte {
-            0xC0..=0xDF => 2,
+            0xC2..=0xDF => 2,
             0xE0..=0xEF => 3,
-            0xF0..=0xF7 => 4,
+            0xF0..=0xF4 => 4,
             _ => 1,
         };
         return if needed > back { len - back } else { len };
@@ -91,20 +106,20 @@ pub(super) fn window(buffer: &[u8], offset: u64, size: u64) -> FileRange {
         0
     };
     let body = &buffer[lead..];
-    let reaches_eof = offset + buffer.len() as u64 >= size;
+    let reaches_eof = offset.saturating_add(buffer.len() as u64) >= size;
     let keep = if reaches_eof {
         body.len()
     } else {
         complete_prefix(body)
     };
-    let start = offset + lead as u64;
+    let start = offset.saturating_add(lead as u64);
     let bytes = keep as u64;
     FileRange {
         text: String::from_utf8_lossy(&body[..keep]).into_owned(),
         offset: start,
         bytes,
         size,
-        eof: start + bytes >= size,
+        eof: start.saturating_add(bytes) >= size,
     }
 }
 

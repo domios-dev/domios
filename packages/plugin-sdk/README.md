@@ -119,8 +119,10 @@ never reads or rewrites whole. Older hosts lack them, so detect each one with
   `readFileTail`) from `offset` with a seek and returns
   `{text, offset, bytes, size, eof}` or `null` for a denied, missing or
   non-regular file. A start inside a code point moves `offset` forward; a window
-  that ends inside one leaves it out of `bytes`. Continue at `offset + bytes`.
-  Other invalid bytes decode as U+FFFD.
+  that ends inside one leaves it out of `bytes`. Continue at `offset + bytes`;
+  `maxBytes` of 4 or more always advances it. Other invalid bytes decode as
+  U+FFFD. A file that shrinks under the read reports `eof: true` where the read
+  ended.
 - `fileSize(path)` returns the byte size of a readable regular file, or `null`.
 
 Ordinary calls have bounded admission, an absolute operation deadline and
@@ -479,14 +481,15 @@ a restore.
 A backend that keeps its transcript in its own append-only log declares
 `capabilities.chatBackend.historyPage: true` and exports
 `historyPage(sessionId, cursor, limit)`, returning `{messages, cursor}`. The host
-calls it only when the reader scrolls to the top of the tab, one request at a
-time, never on a timer. `cursor: null` asks for rows older than `poll` still
+calls it on scroll to top, or once to fill a short view: one page per request,
+one request at a time, never on a timer, and only for an awake tab's open session. `cursor: null` asks for rows older than `poll` still
 returns; each page holds rows strictly older than its cursor, oldest first, with
 the `id`s they had live, and `cursor: null` in the reply means nothing older
 remains. `limit` is 1 to 200; a page may exceed it by 16 rows to keep one record
-whole. Cursors are opaque and valid only while the session stays open; throw
+whole. Cursors are opaque and valid only for the session open that issued them; throw
 `"session is not open"` or `"invalid cursor"` for a foreign request. The host
-refuses an oversized page, an empty cursor or a cursor that does not advance.
+refuses an oversized page, an empty cursor or a cursor that does not advance,
+and drops history-gap rows a page carries: gap rows are host-owned.
 
 ### Persisted ChatBackend input boundaries
 

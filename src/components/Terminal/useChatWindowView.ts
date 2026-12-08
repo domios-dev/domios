@@ -1,4 +1,4 @@
-import { useChatHistoryGaps } from "./useChatHistoryGaps";
+import { isBackendLogGap, useChatHistoryGaps } from "./useChatHistoryGaps";
 import { mergeAccountNoticeRows } from "./accountNoticeRows";
 import { useContextCompaction } from "./useContextCompaction";
 import { projectCompactionRows } from "./contextCompactionModel";
@@ -410,9 +410,12 @@ export function useChatWindowView({
   useEffect(() => {
     if (!historyReady || initialFillRef.current || transcript.authority == null || backfillInFlightRef.current) return;
     if (allTimelineItems.length >= CHAT_PAGE_SIZE || !canBackfillOlder) return;
+    // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
+    if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
     initialFillRef.current = true;
     void loadOlder(true);
-  }, [allTimelineItems.length, attachmentGeneration, canBackfillOlder, historyReady, loadOlder, transcript.authority, windowKey]);
+  }, [allTimelineItems.length, attachmentGeneration, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
+    transcript.authority, windowKey]);
 
   // A detached reader resting on the frozen bottom edge of a deep-history page gets the newer rows below it.
   const revealNewer = useLatestCallback(() => {

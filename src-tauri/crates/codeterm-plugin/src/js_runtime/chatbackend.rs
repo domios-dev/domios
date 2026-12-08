@@ -880,6 +880,7 @@ impl ChatBackendProvider for JsChatBackend {
             ));
         }
         let limit = history_page::clamp_limit(limit);
+        self.refresh_session_workspace(session_id);
         let call = self.session_call(session_id);
         let page: HistoryPage = call_json(
             &call.vm,

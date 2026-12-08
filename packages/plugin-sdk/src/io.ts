@@ -24,7 +24,7 @@ export interface HostIoFs {
   readFile(path: string): HostIoSteps<string | null>;
   readFileHead(path: string, maxBytes: number): HostIoSteps<string | null>;
   readFileTail(path: string, maxBytes: number): HostIoSteps<string | null>;
-  /** Hosts before 1.24.1 lack it; detect with `typeof host.io.fs.readFileRange === "function"`. `maxBytes` is at most 4 MiB. */
+  /** Hosts before 1.24.1 lack it; detect with `typeof host.io.fs.readFileRange === "function"`. `maxBytes` is at most 4 MiB; 4 or more always advances `offset + bytes`. */
   readFileRange?(path: string, offset: number, maxBytes: number): HostIoSteps<FileRange | null>;
   /** Hosts before 1.24.1 lack it; `null` for a missing, denied or non-regular file. */
   fileSize?(path: string): HostIoSteps<number | null>;

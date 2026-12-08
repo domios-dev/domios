@@ -8,6 +8,7 @@ use crate::agent::chat_types::{ChatMsg, ChatTimelineMarker, StructuredChat};
 use crate::agent::provider::ModelInfo;
 use crate::chatbackend::history_page::HistoryPage;
 use crate::chatbackend::{ChatBackendError, ChatBackendProvider};
+use crate::multiplexer::commands::MuxState;
 use crate::multiplexer::types::TabBacking;
 use crate::service::tab_chat::history_gap;
 use crate::service::test_fixture::ServiceFixture;
@@ -16,9 +17,13 @@ const PLUGIN: &str = "history-page-fixture";
 const ROWS: usize = 8;
 
 /// A backend log of rows `r0..r7` paged three at a time by an opaque `"before:N"` cursor.
+/// Each page also carries a plugin-authored gap row the host must not trust.
+#[derive(Default)]
 struct PagedLog {
     requests: Mutex<Vec<(String, Option<String>, usize)>>,
     stuck: bool,
+    /// Reopens the tab (a new binding nonce) while the page is being read.
+    reopen_during_call: Mutex<Option<(MuxState, String)>>,
 }
 
 impl ChatBackendProvider for PagedLog {
@@ -39,6 +44,9 @@ impl ChatBackendProvider for PagedLog {
         self.requests
             .lock()
             .push((session_id.into(), cursor.map(str::to_owned), limit));
+        if let Some((mux, tab)) = self.reopen_during_call.lock().take() {
+            mux.write().get_tab_mut(&tab).unwrap().session_binding_nonce = Some("nonce-2".into());
+        }
         if self.stuck {
             return Ok(HistoryPage {
                 messages: Vec::new(),
@@ -49,14 +57,22 @@ impl ChatBackendProvider for PagedLog {
             .and_then(|cursor| cursor.strip_prefix("before:")?.parse().ok())
             .unwrap_or(ROWS);
         let start = end.saturating_sub(3);
+        let authored_gap = ChatMsg {
+            id: "plugin-gap".into(),
+            ..history_gap::marker(
+                crate::agent::chat_types::ChatHistorySource::BackendLog,
+                session_id,
+                0,
+            )
+        };
         Ok(HistoryPage {
-            messages: (start..end)
-                .map(|i| ChatMsg {
+            messages: std::iter::once(authored_gap)
+                .chain((start..end).map(|i| ChatMsg {
                     id: format!("r{i}"),
                     kind: "assistant".into(),
                     content: format!("row {i}"),
                     ..Default::default()
-                })
+                }))
                 .collect(),
             cursor: (start > 0).then(|| format!("before:{start}")),
         })
@@ -87,8 +103,8 @@ fn bound(stuck: bool) -> (ServiceFixture, String, Arc<PagedLog>, Arc<BoundSessio
     let (mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
     let backend = Arc::new(PagedLog {
-        requests: Mutex::new(Vec::new()),
         stuck,
+        ..Default::default()
     });
     let svc = &fixture.service;
     svc.chatbackend_registry
@@ -137,6 +153,10 @@ fn scroll_pages_walk_the_backend_log_once_through_gap_rows() {
             .filter(|row| gap_cursor(row).is_none())
             .map(|row| row.id.clone())
             .collect();
+        assert!(
+            rows.iter().all(|row| row.id != "plugin-gap"),
+            "plugin-authored gap rows never reach the transcript"
+        );
         pages.push(ids);
         match next {
             Some(next) => cursor = next,
@@ -156,21 +176,64 @@ fn scroll_pages_walk_the_backend_log_once_through_gap_rows() {
         .all(|(session, _, limit)| session == "s1" && *limit == 100));
 }
 
+fn refused(svc: &crate::service::ServiceContext, tab: &str) -> String {
+    let error = history_gap::backend_log_page(svc, tab, "s1", None).unwrap_err();
+    assert!(
+        !svc.chatbackend_pages_history(tab, "s1"),
+        "a host window does not continue into a log it cannot page: {error}"
+    );
+    error
+}
+
 #[test]
 fn backend_log_pages_refuse_foreign_failed_and_stuck_sessions() {
     let (fixture, tab, _, session) = bound(false);
+    assert!(fixture.service.chatbackend_pages_history(&tab, "s1"));
     assert!(history_gap::backend_log_page(&fixture.service, &tab, "other", None).is_err());
-    assert!(fixture
-        .service
-        .chatbackend_history_page("unknown-plugin", "s1", None, 100)
-        .is_err());
     session.fail("fixture failure");
-    assert!(history_gap::backend_log_page(&fixture.service, &tab, "s1", None).is_err());
+    assert_eq!(refused(&fixture.service, &tab), "fixture failure");
 
     let (stuck, tab, _, _) = bound(true);
     let error =
         history_gap::backend_log_page(&stuck.service, &tab, "s1", Some("before:4")).unwrap_err();
     assert!(error.contains("did not advance"), "{error}");
+}
+
+#[test]
+fn backend_log_pages_only_the_open_that_issued_the_cursor() {
+    let (frozen, tab, backend, _) = bound(false);
+    frozen.service.mux.write().get_tab_mut(&tab).unwrap().frozen = true;
+    assert!(refused(&frozen.service, &tab).contains("live tab"));
+    assert!(
+        backend.requests.lock().is_empty(),
+        "a sleeping tab never calls the plugin"
+    );
+
+    let (reopened, tab, _, _) = bound(false);
+    reopened
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .session_binding_nonce = Some("nonce-2".into());
+    assert!(refused(&reopened.service, &tab).contains("live tab"));
+
+    let (retiring, tab, _, session) = bound(false);
+    assert!(session.begin_retire());
+    assert!(refused(&retiring.service, &tab).contains("live tab"));
+
+    let (removed, tab, _, _) = bound(false);
+    removed.service.chatbackend_registry.unregister(PLUGIN);
+    refused(&removed.service, &tab);
+
+    let (racing, tab, backend, _) = bound(false);
+    *backend.reopen_during_call.lock() = Some((racing.service.mux.clone(), tab.clone()));
+    let error = history_gap::backend_log_page(&racing.service, &tab, "s1", None).unwrap_err();
+    assert!(
+        error.contains("live tab"),
+        "a page read across a reopen is dropped: {error}"
+    );
 }
 
 #[test]

@@ -46,6 +46,30 @@ fn window_decodes_invalid_bytes_lossily_and_counts_raw_bytes() {
 }
 
 #[test]
+fn window_keeps_trailing_bytes_that_can_never_start_a_code_point() {
+    for invalid in [0xC0, 0xC1, 0xF5, 0xFF] {
+        assert_eq!(
+            window(&[b'a', invalid], 0, 10),
+            range("a\u{FFFD}", 0, 2, 10, false),
+            "{invalid:#x} is decoded now, not held back for bytes that cannot complete it"
+        );
+    }
+}
+
+#[test]
+fn a_file_that_shrinks_under_the_read_ends_where_the_read_did() {
+    assert_eq!(
+        read_window(&b"ab"[..], 10, 5, 100).unwrap(),
+        range("ab", 10, 2, 12, true),
+        "sequential readers stop instead of retrying a stale size"
+    );
+    assert_eq!(
+        read_window(&b""[..], 10, 5, 100).unwrap(),
+        range("", 10, 0, 10, true)
+    );
+}
+
+#[test]
 fn chained_windows_cover_every_byte_exactly_once() {
     let text = format!("{CLEF}é-ascii-{CLEF}ж{CLEF}").repeat(37);
     let data = text.as_bytes();

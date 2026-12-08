@@ -559,7 +559,7 @@ export interface ChatBackend {
     sessionId: string,
     cursor?: string | null,
   ): (Omit<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>, "messages" | "done"> & {messages: NormalizedChatMessage[]; done?: NonNullable<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>["done"]>});
-  // Called on scroll-to-top only when the manifest declares `capabilities.chatBackend.historyPage: true`.
+  // Called on scroll to top, or once to fill a short view, only when the manifest declares `capabilities.chatBackend.historyPage: true`.
   // `cursor: null` asks for rows older than `poll` still returns; `limit` is 1..200 and a page may exceed it by 16 rows.
   historyPage?(sessionId: string, cursor: string | null, limit: number): ChatBackendHistoryPage;
   // Confirmed respawn requires an exact session receipt after all owned processes exit.
