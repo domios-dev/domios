@@ -17,6 +17,8 @@ const tabs = {
   unbound: { role: 'Worker' },
   orchestrator: { role: 'Orchestrator' },
   manager: { role: 'release_manager', task_binding: bound },
+  qa: { role: 'Worker', role_profile: 'qa', task_binding: bound },
+  qaWorkerShell: utility('qa'),
   qaShell: utility('orchestrator'),
   humanShell: utility(undefined),
   workerShell: utility('worker'),

@@ -20,6 +20,8 @@ export const isRustCompileOperation = (operation) =>
   RUST_COMPILE_OPERATIONS.has(operation) || (/^check($|-)/.test(operation) && operation !== 'check-queue-probe');
 
 const isWorkerRole = (role) => ['worker', 'reviewer'].includes(String(role ?? '').toLowerCase());
+// QA and release managers own the wave's canonical build even while task-bound.
+const isBuildOwner = (tab) => ['qa', 'release_manager'].includes(String(tab.role_profile ?? '').toLowerCase());
 
 // A utility shell carries no role of its own, so it answers for the tab that created it.
 export function decideBuildCaller({ operation, tabId, env = {}, inspect }) {
@@ -30,7 +32,7 @@ export function decideBuildCaller({ operation, tabId, env = {}, inspect }) {
     if (!tab) {
       return hop === 0 && isWorkerRole(env.CODETERM_ROLE) && env.CODETERM_TASK_ID ? 'refuse' : 'allow';
     }
-    if (isWorkerRole(tab.role)) return tab.task_binding ? 'refuse' : 'allow';
+    if (isWorkerRole(tab.role)) return tab.task_binding && !isBuildOwner(tab) ? 'refuse' : 'allow';
     if (tab.role || !tab.utility_created_at) return 'allow';
     id = tab.spawned_by_tab_id;
   }
