@@ -1,6 +1,6 @@
 {
   "id": "chat-preprocessor",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "minCodeterm": "1.19.0",
   "hostApi": 2,
   "displayName": "Chat Preprocessor",

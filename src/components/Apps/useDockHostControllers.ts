@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { DEV_BUILD } from "../../lib/devBuild";
+import type { Notification } from "../../lib/notificationTypes";
 import {
   resolveAppScope,
   subscribeWorkspaceAppPlacement,
@@ -24,6 +26,7 @@ import {
 } from "./workspaceAppNativeWindows";
 import {
   ZONE_AXIS,
+  clampOuterDividerValue,
   normalizeDockZone,
   resizeZoneRatios,
   type DockLayoutSolution,
@@ -38,12 +41,32 @@ import {
 } from "./surfaceWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
+/** The owner-visible notice for a server-confirmed placement the layout could not apply. */
+export function placementRefusalNotice(
+  event: WorkspaceAppPlacementEvent,
+  message: string,
+): Omit<Notification, "timestamp" | "read"> {
+  const who = event.actor === "owner" ? "" : " from an agent";
+  return {
+    id: `workspace-app-placement-refused-${event.app_id}`,
+    title: `Could not ${event.action} app`,
+    body: `${message}. The ${event.action} request${who} was not applied.`,
+    severity: "Warning",
+    tab_id: event.caller_tab_id ?? null,
+    workspace_id: event.workspace_id || null,
+  };
+}
+
 export function useWorkspaceAppPlacementSync(params: {
   subscribedPeersKey: string;
   activeWorkspaceIdRef: MutableRefObject<string | null>;
   getViewport: () => ViewportSize;
+  /** The server already answered the caller, so a refusal must surface to the owner here. */
+  onRefused: (notice: Omit<Notification, "timestamp" | "read">) => void;
 }): void {
   const { subscribedPeersKey, activeWorkspaceIdRef, getViewport } = params;
+  const onRefusedRef = useRef(params.onRefused);
+  onRefusedRef.current = params.onRefused;
 
   useEffect(() => {
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
@@ -67,7 +90,11 @@ export function useWorkspaceAppPlacementSync(params: {
         viewport: getViewport(),
         now: event.ts,
       });
-      if (!result.ok) return;
+      if (!result.ok) {
+        if (DEV_BUILD) console.warn("[workspace-apps] placement refused:", event, result.error);
+        onRefusedRef.current(placementRefusalNotice(event, result.message));
+        return;
+      }
       // One instance, one view: a torn-off app placed back in the host leaves its OS window.
       if (wasDetached && !workspaceAppWindowStore.isDetached(appId)) {
         markRememberedDetachedState(appId, false);
@@ -160,9 +187,13 @@ export function useDockDividerControllers(params: {
             : divider.track === "right"
               ? startX - moveEvent.clientX
               : startY - moveEvent.clientY;
-        workspaceAppWindowStore.setZoneTrackSize(divider.track, startValue + delta, vp, bounds.height, {
-          persist: false,
-        });
+        workspaceAppWindowStore.setZoneTrackSize(
+          divider.track,
+          clampOuterDividerValue(divider, startValue + delta),
+          vp,
+          bounds.height,
+          { persist: false },
+        );
       };
 
       const finish = () => {
@@ -192,16 +223,18 @@ export function useDockDividerControllers(params: {
 
   const handleOuterDividerStep = useCallback(
     (track: OuterDividerTrack, deltaPx: number) => {
-      const current = dockLayoutRef.current.effectiveSizes;
+      const layout = dockLayoutRef.current;
+      const current = layout.effectiveSizes;
       const base =
         track === "top"
           ? current.topHeight
           : track === "right"
             ? current.rightColWidth
             : current.bottomRowHeight;
+      const divider = layout.outerDividers.find((spec) => spec.track === track);
       workspaceAppWindowStore.setZoneTrackSize(
         track,
-        base + deltaPx,
+        divider ? clampOuterDividerValue(divider, base + deltaPx) : base + deltaPx,
         getViewport(),
         getShellBounds().height,
       );
@@ -223,6 +256,8 @@ export function useDockDividerControllers(params: {
       const startY = event.clientY;
       const startRight = dockLayoutRef.current.effectiveSizes.rightColWidth;
       const startBottom = dockLayoutRef.current.effectiveSizes.bottomRowHeight;
+      const rightDivider = dockLayoutRef.current.outerDividers.find((spec) => spec.track === "right");
+      const bottomDivider = dockLayoutRef.current.outerDividers.find((spec) => spec.track === "bottom");
       const bounds = getShellBounds();
       const vp = getViewport();
 
@@ -238,8 +273,10 @@ export function useDockDividerControllers(params: {
         ) {
           return;
         }
-        const nextRight = startRight + (startX - moveEvent.clientX);
-        const nextBottom = startBottom + (startY - moveEvent.clientY);
+        const rawRight = startRight + (startX - moveEvent.clientX);
+        const rawBottom = startBottom + (startY - moveEvent.clientY);
+        const nextRight = rightDivider ? clampOuterDividerValue(rightDivider, rawRight) : rawRight;
+        const nextBottom = bottomDivider ? clampOuterDividerValue(bottomDivider, rawBottom) : rawBottom;
         workspaceAppWindowStore.resizeCrossJunction(nextRight, nextBottom, vp, bounds.height, {
           persist: false,
         });

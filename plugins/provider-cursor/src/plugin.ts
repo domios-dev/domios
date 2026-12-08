@@ -3,6 +3,7 @@ import { ioEncoded, type HostIoSteps } from "@codeterm/plugin-sdk";
 import type { LaunchParams, ModelInfo, ParsedPrompt, PluginModule } from "@codeterm/plugin-sdk";
 import { recordedTextDiff } from "@codeterm/plugin-sdk";
 import { cursorLaunchCommand, detectCursorLaunchSession } from "./launchSession";
+import { cleanToolText } from "../../provider-shared/textCut";
 
 const TITLE_RE = /cursor/i;
 // Structural fingerprints of the cursor-agent TUI — functional UI strings, not vendor-churned marketing copy.
@@ -647,11 +648,6 @@ function extractCanonicalEdits(input: Record<string, unknown>): Array<{ path: st
   return single ? [single] : [];
 }
 
-function cleanToolText(value: string, fallback: string): string {
-  const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
-  if (!text) return fallback;
-  return text.length > 120 ? text.slice(0, 117) + "..." : text;
-}
 
 // Strip cursor's `<user_query>` framing and `[REDACTED]` markers, then collapse the blank-line runs left behind.
 function cleanText(raw: string, role: string): string {

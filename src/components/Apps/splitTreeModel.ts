@@ -301,6 +301,15 @@ function place(node: SplitNode, rect: SplitRect, out: SplitLayout): void {
   });
 }
 
+/** The tree without dead or owner-hidden leaves, before any fit-driven auto-hiding. */
+export function visibleSplitTree(tree: SplitNode, liveKeys?: ReadonlySet<string>): SplitNode {
+  let visible = normalizeSplitTree(tree, liveKeys);
+  for (const leaf of splitLeaves(visible)) {
+    if (leaf.hidden) visible = removeSplitLeaf(visible, leaf.key);
+  }
+  return visible;
+}
+
 /**
  * Solves pane rects inside `rect`. Dead and hidden keys are skipped for this view only, and the
  * newest panes are hidden until the rest fit. Divider paths refer to the solved (pruned) tree.
@@ -310,10 +319,7 @@ export function solveSplitLayout(
   rect: SplitRect,
   liveKeys?: ReadonlySet<string>,
 ): SplitLayout & { tree: SplitNode } {
-  let visible = normalizeSplitTree(tree, liveKeys);
-  for (const leaf of splitLeaves(visible)) {
-    if (leaf.hidden) visible = removeSplitLeaf(visible, leaf.key);
-  }
+  let visible = visibleSplitTree(tree, liveKeys);
   const autoHiddenKeys: string[] = [];
   while (!fitsInside(visible, rect)) {
     const candidates = splitLeaves(visible).filter((leaf) => leaf.key !== MAIN_LEAF);

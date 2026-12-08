@@ -4,6 +4,7 @@ import {binding, modelContextLimit} from "./runtimeState";
 import {contentId, toolId, v2Content} from "./runtimeV2Projection";
 import {partialJsonObject} from "./runtimeLiveWork";
 import {v2Prompt} from "./runtimeV2Requests";
+import {tailUnits} from "../../provider-shared/textCut";
 import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
 import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, observeDurable, promotedInputs, type V2InputState} from "./runtimeV2Input";
@@ -41,7 +42,7 @@ function toolRow(message:string, part:Record<string,unknown>, seq:number, finish
 function storedPart(part:Record<string,unknown>):Record<string,unknown> {
   const state=object(part.state), metadata=object(state.metadata);
   if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
-  return {...part,state:{...state,metadata:{...metadata,output:metadata.output.slice(-STATE_OUTPUT_CHARS)}}};
+  return {...part,state:{...state,metadata:{...metadata,output:tailUnits(metadata.output,STATE_OUTPUT_CHARS)}}};
 }
 export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly RuntimeFrame[]):RuntimeReduction {
   const loginEvents=v2LoginEvents(ctx,frames);

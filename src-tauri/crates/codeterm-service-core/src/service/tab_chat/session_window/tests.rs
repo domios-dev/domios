@@ -196,6 +196,10 @@ impl AgentProvider for WindowProvider {
             });
         };
         self.bytes.fetch_add(chunk.bytes.len(), Ordering::Relaxed);
+        // Stands in for a plugin whose result for one record cannot be decoded.
+        if String::from_utf8_lossy(&chunk.bytes).contains("poison") {
+            return None;
+        }
         let mut messages: Vec<RichMessage> = String::from_utf8_lossy(&chunk.bytes)
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
@@ -416,6 +420,53 @@ fn backfill_reads_one_megabyte_of_complete_records_without_a_second_raw_copy() {
     assert_eq!(page.start_offset % fx.per_record, 0);
     assert!(fx.bytes.load(Ordering::Relaxed) as u64 <= BACKFILL_PAGE_BYTES);
     assert_eq!(fx.reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn one_unparseable_record_does_not_empty_the_snapshot_or_backfill_window() {
+    let fx = fixture("poisoned", 40, 16);
+    let text = std::fs::read_to_string(&fx.path).unwrap();
+    let poisoned = text.replacen("00000017pppppp", "00000017poison", 1);
+    assert_ne!(poisoned, text);
+    std::fs::write(&fx.path, poisoned).unwrap();
+
+    let snap = snapshot(&fx.registry, "window-test", &fx.path);
+    assert_eq!(snap.end_offset, fx.total);
+    assert_eq!(snap.messages.len(), 39);
+    assert!(snap
+        .messages
+        .iter()
+        .all(|row| !text_of(row).starts_with("00000017")));
+
+    let page = parse_page_before(&fx.registry, "window-test", &fx.path, fx.total).unwrap();
+    assert_eq!(page.end_offset, fx.total);
+    assert_eq!(page.messages.len(), 39);
+}
+
+#[test]
+fn a_chunk_failing_whole_after_earlier_rows_parsed_is_skipped_not_returned_as_an_error() {
+    let pad = 512;
+    let per = pad as u64 + 8 + 12;
+    let count = ((DELTA_CHUNK_BYTES + DELTA_CHUNK_BYTES / 2) / per) as usize;
+    let fx = fixture("late-failure", count, pad);
+    let first_chunk = (DELTA_CHUNK_BYTES / fx.per_record) as usize;
+    let mut text = std::fs::read_to_string(&fx.path).unwrap();
+    // Poisons both halves of the second chunk and its first record, so that chunk fails whole.
+    for index in [first_chunk, count - 1] {
+        let clean = format!("{index:08}pppppp");
+        assert!(text.contains(&clean));
+        text = text.replacen(&clean, &format!("{index:08}poison"), 1);
+    }
+    std::fs::write(&fx.path, text).unwrap();
+
+    let (rows, end) = try_parse_window(&fx.registry, "window-test", &fx.path, 0, fx.total).unwrap();
+    assert_eq!(rows.len(), first_chunk);
+    assert_eq!(end, fx.total);
+    assert_eq!(
+        fx.reads.load(Ordering::Relaxed),
+        5,
+        "first chunk, failed chunk, its two halves and one probe record"
+    );
 }
 
 #[test]

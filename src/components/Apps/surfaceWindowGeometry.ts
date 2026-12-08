@@ -51,9 +51,10 @@ export const FLOATING_BASE_Z_INDEX = 45;
 export const FLOATING_MAX_Z_INDEX = 54;
 export const RIGHT_DOCK_SNAP_EDGE_PX = 72;
 
+export const MAIN_MIN_WIDTH = 480;
+export const MAIN_MIN_HEIGHT = 240;
+
 export const MIN_SPLIT_WIDTH = 320;
-export const MAX_SPLIT_WIDTH = 720;
-export const MAX_SPLIT_VIEWPORT_RATIO = 0.6;
 export const DEFAULT_SPLIT_WIDTH = 440;
 export const SPLIT_DIVIDER_WIDTH = 5;
 
@@ -311,13 +312,11 @@ export function shouldSnapToRightDock(pointerX: number, viewportWidth: number): 
   return pointerX >= viewportWidth - RIGHT_DOCK_SNAP_EDGE_PX;
 }
 
+/** A split may grow until the main area beside it reaches its own minimum width. */
 export function clampSplitWidth(width: number, viewportWidth: number): number {
   const safeWidth = finiteOr(width, DEFAULT_SPLIT_WIDTH);
-  const maxByViewport =
-    Number.isFinite(viewportWidth) && viewportWidth > 0
-      ? Math.floor(viewportWidth * MAX_SPLIT_VIEWPORT_RATIO)
-      : MAX_SPLIT_WIDTH;
-  const upperBound = Math.max(MIN_SPLIT_WIDTH, Math.min(MAX_SPLIT_WIDTH, maxByViewport));
+  const safeViewport = finiteOr(viewportWidth, DEFAULT_VIEWPORT.width);
+  const upperBound = Math.max(MIN_SPLIT_WIDTH, safeViewport - SPLIT_DIVIDER_WIDTH - MAIN_MIN_WIDTH);
   return Math.max(MIN_SPLIT_WIDTH, Math.min(upperBound, Math.round(safeWidth)));
 }
 

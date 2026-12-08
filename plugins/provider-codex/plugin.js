@@ -1211,6 +1211,25 @@ function cloudExports(hostRef) {
   };
 }
 
+// plugins/provider-shared/textCut.ts
+var isHigh = (unit) => unit >= 55296 && unit <= 56319;
+var isLow = (unit) => unit >= 56320 && unit <= 57343;
+function headUnits(text8, units) {
+  if (units >= text8.length) return text8;
+  const end = Math.max(0, units);
+  return end > 0 && isHigh(text8.charCodeAt(end - 1)) && isLow(text8.charCodeAt(end)) ? text8.slice(0, end - 1) : text8.slice(0, end);
+}
+function clipCodePoints(text8, limit, marker = "\u2026") {
+  if (text8.length <= limit) return text8;
+  let kept = 0;
+  let count2 = 0;
+  for (const point of text8) {
+    if (++count2 > limit) break;
+    if (count2 <= limit - [...marker].length) kept += point.length;
+  }
+  return count2 > limit ? text8.slice(0, kept) + marker : text8;
+}
+
 // plugins/provider-codex/src/agentTask.ts
 var runs = /* @__PURE__ */ new Map();
 function failed(error) {
@@ -1246,7 +1265,7 @@ function readResult(result, maxTokens) {
   }
   if (result.truncated || result.outputTooLarge) return failed("Codex task transcript exceeded the capture limit");
   if (result.done !== true || result.code !== 0 || result.error) {
-    return failed(result.error?.slice(0, 512) ?? "Codex task process failed");
+    return failed(result.error != null ? headUnits(result.error, 512) : "Codex task process failed");
   }
   let threadId;
   let text8;
@@ -1340,7 +1359,7 @@ ${input.input}` : input.task,
       if (run.job) yield* ioValue({ op: "execClose", job: run.job });
       return interrupted;
     }
-    if (!jobId) return failed(error?.slice(0, 512) ?? "Codex task could not start");
+    if (!jobId) return failed(error != null ? headUnits(error, 512) : "Codex task could not start");
     const result = yield* ioValue({ op: "awaitJob", job: jobId });
     return stopped(run) ?? readResult(result, input.maxTokens);
   } catch {
@@ -1379,7 +1398,7 @@ function boundedString(value) {
   );
   const bytes2 = utf8Bytes2(scrubbed);
   if (bytes2 <= STRING_BYTES) return scrubbed;
-  return `${scrubbed.slice(0, 2048)}
+  return `${headUnits(scrubbed, 2048)}
 [content truncated: ${bytes2} bytes total]`;
 }
 function sanitizeHistory(value) {
@@ -1656,7 +1675,7 @@ var MAX_TITLE_CHARS = 48;
 function clip2(value) {
   const compact2 = value.replace(/\s+/g, " ").trim();
   if (compact2.length <= MAX_TITLE_CHARS) return compact2;
-  return compact2.substring(0, MAX_TITLE_CHARS - 3).trimEnd() + "...";
+  return headUnits(compact2, MAX_TITLE_CHARS - 3).trimEnd() + "...";
 }
 function text3(value) {
   return typeof value === "string" ? value : "";
@@ -2115,7 +2134,7 @@ function compactCommand(command) {
 }
 function clipSummary(value, limit = MAX_SUMMARY_CHARS) {
   if (value.length <= limit) return value;
-  return value.substring(0, Math.max(1, limit - 3)).trimEnd() + "...";
+  return headUnits(value, Math.max(1, limit - 3)).trimEnd() + "...";
 }
 function commandSummary(commands) {
   const compact2 = commands.map(compactCommand).filter(Boolean);
@@ -2630,7 +2649,7 @@ function loginResponse(state, value) {
 function loginFailureReason(message, fallback) {
   const reason = typeof message === "string" ? message.replace(/\bhttps?:\/\/\S+/gi, "<link>").replace(/\s+/g, " ").trim() : "";
   if (!reason) return fallback;
-  return `${fallback.replace(/\. Try again\.$/, "")}: ${reason.length > 240 ? `${reason.slice(0, 239)}\u2026` : reason}`;
+  return `${fallback.replace(/\. Try again\.$/, "")}: ${reason.length > 240 ? `${headUnits(reason, 239)}\u2026` : reason}`;
 }
 function loginCompleted(value) {
   const loginId = text2(value.loginId);
@@ -3289,7 +3308,7 @@ var SUMMARY_CHARS = 160;
 var DETAIL_CHARS = 400;
 function clip3(value, limit) {
   const line = value.replace(/\s+/g, " ").trim();
-  return line.length > limit ? `${line.slice(0, limit - 1)}\u2026` : line;
+  return clipCodePoints(line, limit);
 }
 function firstLines(value) {
   const lines = (value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -6217,9 +6236,9 @@ function parseAppServerSession(raw) {
   const init = responses[1];
   if (!init) {
     if (stderrIndicatesMissingAppServer(stderr)) {
-      return { kind: "unavailable", reason: "codex CLI does not support app-server: " + stderr.slice(0, 400) };
+      return { kind: "unavailable", reason: "codex CLI does not support app-server: " + headUnits(stderr, 400) };
     }
-    return { kind: "failed", reason: "codex app-server exited before responding" + (stderr ? ": " + stderr.slice(0, 400) : "") };
+    return { kind: "failed", reason: "codex app-server exited before responding" + (stderr ? ": " + headUnits(stderr, 400) : "") };
   }
   if (init.error) {
     if (isMethodNotFound(init.error)) return { kind: "unavailable", reason: "codex app-server does not support initialize" };

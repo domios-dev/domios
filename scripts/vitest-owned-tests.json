@@ -554,6 +554,7 @@
   "src/components/Apps/useSeamlessAppFrame.test.tsx",
   "src/components/Apps/WorkspaceAppWindowModes.test.tsx",
   "src/components/Apps/dockZoneModel.test.ts",
+  "src/components/Apps/dockLiveness.test.ts",
   "src/components/Apps/splitTreeModel.test.ts",
   "src/components/Apps/WorkspaceAppSplit.test.tsx",
   "src/components/Apps/DockZones.test.tsx",

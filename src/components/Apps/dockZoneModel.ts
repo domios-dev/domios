@@ -2,6 +2,8 @@ import {
   DOCKED_STACK_DIVIDER_HEIGHT,
   equalDockedRatios,
   finiteOr,
+  MAIN_MIN_HEIGHT,
+  MAIN_MIN_WIDTH,
   MIN_DOCKED_PANE_HEIGHT,
   normalizeDockedRatios,
   resizeDockedStackRatios,
@@ -14,6 +16,8 @@ import {
   MAIN_LEAF,
   removeSplitLeaf,
   solveSplitLayout,
+  splitMinSize,
+  visibleSplitTree,
   type SplitDividerSpec,
   type SplitNode,
 } from "./splitTreeModel";
@@ -34,6 +38,19 @@ export const ZONE_MAX_SURFACES: Readonly<Record<DockZone, number>> = {
   "bottom-right": 2,
 };
 
+/** Only live keys take a slot: a closed or undocked surface's stale key never blocks a dock. */
+export function zoneHasRoomFor(
+  zone: DockZone,
+  order: readonly string[],
+  key: string,
+  isLiveKey: (key: string) => boolean,
+): boolean {
+  if (order.includes(key)) return true;
+  let live = 0;
+  for (const k of order) if (isLiveKey(k)) live += 1;
+  return live < ZONE_MAX_SURFACES[zone];
+}
+
 export const ZONE_AXIS: Readonly<Record<DockZone, DockZoneAxis>> = {
   top: "horizontal",
   right: "vertical",
@@ -51,21 +68,14 @@ export const ZONE_LABELS: Readonly<Record<DockZone, string>> = {
 export const DOCK_DIVIDER_SIZE = SPLIT_DIVIDER_WIDTH;
 export const CROSS_JUNCTION_SIZE = 9;
 
-export const MAIN_MIN_WIDTH = 480;
-export const MAIN_MIN_HEIGHT = 240;
-
 export const MIN_TOP_HEIGHT = 120;
-export const MAX_TOP_HEIGHT_RATIO = 0.4;
 export const DEFAULT_TOP_MIN_HEIGHT = 140;
 export const DEFAULT_TOP_MAX_HEIGHT = 240;
 export const DEFAULT_TOP_HEIGHT_RATIO = 0.2;
 
 export const MIN_RIGHT_WIDTH = 320;
-export const MAX_RIGHT_WIDTH = 720;
-export const MAX_RIGHT_VIEWPORT_RATIO = 0.6;
 
 export const MIN_BOTTOM_HEIGHT = 140;
-export const MAX_BOTTOM_HEIGHT_RATIO = 0.5;
 export const DEFAULT_BOTTOM_MIN_HEIGHT = 200;
 export const DEFAULT_BOTTOM_MAX_HEIGHT = 320;
 export const DEFAULT_BOTTOM_HEIGHT_RATIO = 0.28;
@@ -276,41 +286,37 @@ export function defaultBottomRowHeight(shellHeight: number): number {
   return Math.max(DEFAULT_BOTTOM_MIN_HEIGHT, Math.min(DEFAULT_BOTTOM_MAX_HEIGHT, target));
 }
 
-export function maxTopHeight(shellHeight: number): number {
-  const safe = Math.max(MIN_TOP_HEIGHT, finiteOr(shellHeight, 800));
-  return Math.max(MIN_TOP_HEIGHT, Math.floor(safe * MAX_TOP_HEIGHT_RATIO));
-}
-
-export function maxRightColWidth(viewportWidth: number): number {
-  const safe = Math.max(MIN_RIGHT_WIDTH, finiteOr(viewportWidth, 1440));
-  const byRatio = Math.floor(safe * MAX_RIGHT_VIEWPORT_RATIO);
-  return Math.max(MIN_RIGHT_WIDTH, Math.min(MAX_RIGHT_WIDTH, byRatio));
-}
-
-export function maxBottomRowHeight(shellHeight: number): number {
-  const safe = Math.max(MIN_BOTTOM_HEIGHT, finiteOr(shellHeight, 800));
-  return Math.max(MIN_BOTTOM_HEIGHT, Math.floor(safe * MAX_BOTTOM_HEIGHT_RATIO));
+// Track sizes keep only their own minimum; the span bound just rejects garbage. The layout
+// solver limits each track by the minimums of the panes across its divider.
+function clampTrackSize(size: number, fallback: number, min: number, span: number): number {
+  const upper = Number.isFinite(span) ? Math.max(min, Math.round(span)) : Number.POSITIVE_INFINITY;
+  return Math.max(min, Math.min(upper, Math.round(finiteOr(size, fallback))));
 }
 
 export function clampTopHeight(height: number, shellHeight: number): number {
-  const upper = maxTopHeight(shellHeight);
-  return Math.max(MIN_TOP_HEIGHT, Math.min(upper, Math.round(finiteOr(height, defaultTopHeight(shellHeight)))));
+  return clampTrackSize(height, defaultTopHeight(shellHeight), MIN_TOP_HEIGHT, shellHeight);
 }
 
 export function clampRightColWidth(width: number, viewportWidth: number): number {
-  const upper = maxRightColWidth(viewportWidth);
-  return Math.max(
-    MIN_RIGHT_WIDTH,
-    Math.min(upper, Math.round(finiteOr(width, defaultRightColWidth(viewportWidth)))),
-  );
+  return clampTrackSize(width, defaultRightColWidth(viewportWidth), MIN_RIGHT_WIDTH, viewportWidth);
 }
 
 export function clampBottomRowHeight(height: number, shellHeight: number): number {
-  const upper = maxBottomRowHeight(shellHeight);
-  return Math.max(
-    MIN_BOTTOM_HEIGHT,
-    Math.min(upper, Math.round(finiteOr(height, defaultBottomRowHeight(shellHeight)))),
-  );
+  return clampTrackSize(height, defaultBottomRowHeight(shellHeight), MIN_BOTTOM_HEIGHT, shellHeight);
+}
+
+/** Smallest span a docked stack of `count` panes needs along its zone axis. */
+export function zoneStackMinSpan(zone: DockZone, count: number): number {
+  if (count <= 0) return 0;
+  return count * minPaneSizeForZone(zone) + (count - 1) * DOCK_DIVIDER_SIZE;
+}
+
+/** Clamps a dragged outer-divider value to the bounds the current layout allows. */
+export function clampOuterDividerValue(
+  divider: Pick<OuterDividerSpec, "min" | "max" | "value">,
+  value: number,
+): number {
+  return Math.max(divider.min, Math.min(divider.max, Math.round(finiteOr(value, divider.value))));
 }
 
 export interface LayoutRect {
@@ -453,6 +459,12 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     "bottom-right": visibleKeysInZone(input.zones["bottom-right"], input.liveKeys),
   };
 
+  const splitLiveKeys = new Set([...input.liveKeys, MAIN_LEAF]);
+  const splitMin = splitMinSize(visibleSplitTree(input.zones.split, splitLiveKeys));
+  // Docks shrink to keep the centre cell's split panes visible; only Main's own minimum hides docks.
+  const centerMinW = Math.max(MAIN_MIN_WIDTH, splitMin.width);
+  const centerMinH = Math.max(MAIN_MIN_HEIGHT, splitMin.height);
+
   const autoHiddenZones = new Set<DockZone>();
   let hasTop = false;
   let hasRight = false;
@@ -500,7 +512,7 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     // Horizontal clamping (shrink corner/right toward MIN_RIGHT_WIDTH).
     const bottomAndCornerOnly = !hasRight && hasBottom && hasCorner;
     if (needsRightTrack) {
-      const minLeftShare = bottomAndCornerOnly ? MIN_HORIZONTAL_PANE_WIDTH : MAIN_MIN_WIDTH;
+      const minLeftShare = bottomAndCornerOnly ? MIN_HORIZONTAL_PANE_WIDTH : centerMinW;
       const leftShare = areaW - rightW - DOCK_DIVIDER_SIZE;
       if (leftShare < minLeftShare) {
         const shrinkable = Math.max(0, rightW - MIN_RIGHT_WIDTH);
@@ -513,8 +525,8 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     const bottomOverhead = hasBottom ? bottomH + DOCK_DIVIDER_SIZE : 0;
     let mainH = shellH - topOverhead - bottomOverhead;
 
-    if (mainH < MAIN_MIN_HEIGHT) {
-      let deficit = MAIN_MIN_HEIGHT - mainH;
+    if (mainH < centerMinH) {
+      let deficit = centerMinH - mainH;
       if (hasTop && deficit > 0) {
         const cut = Math.min(deficit, Math.max(0, topH - MIN_TOP_HEIGHT));
         topH -= cut;
@@ -585,6 +597,29 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   const bodyTop = hasTop ? topH + DOCK_DIVIDER_SIZE : 0;
   const bodyH = Math.max(1, shellH - bodyTop);
 
+  // No fixed caps: each divider moves until the panes across it reach their own minimums.
+  const cornerFallbackAsRight = !hasRight && !hasBottom && hasCorner;
+  const stackMin = (zone: DockZone): number => zoneStackMinSpan(zone, baseVisible[zone].keys.length);
+  const leftOfRightMin = Math.max(
+    hasRight || cornerFallbackAsRight ? centerMinW : 0,
+    hasBottom ? stackMin("bottom") : 0,
+  );
+  const rightMax = Math.max(MIN_RIGHT_WIDTH, rightW, areaW - DOCK_DIVIDER_SIZE - leftOfRightMin);
+  const aboveBottomMin = Math.max(centerMinH, hasRight && hasCorner ? stackMin("right") : 0);
+  const bottomMax = Math.max(MIN_BOTTOM_HEIGHT, bottomH, bodyH - DOCK_DIVIDER_SIZE - aboveBottomMin);
+  const cornerMax = Math.max(MIN_CORNER_HEIGHT, bottomH, bodyH - DOCK_DIVIDER_SIZE - stackMin("right"));
+  const mainColumnMin = centerMinH + (hasBottom ? bottomH + DOCK_DIVIDER_SIZE : 0);
+  const sideColumnMin = hasRight
+    ? stackMin("right") + (hasCorner ? DOCK_DIVIDER_SIZE + bottomH : 0)
+    : cornerFallbackAsRight
+      ? stackMin("bottom-right")
+      : 0;
+  const topMax = Math.max(
+    MIN_TOP_HEIGHT,
+    topH,
+    shellH - DOCK_DIVIDER_SIZE - Math.max(mainColumnMin, sideColumnMin),
+  );
+
   if (hasTop) {
     zoneRects.top = { left: 0, top: 0, width: shellW, height: topH };
     outerDividers.push({
@@ -594,7 +629,7 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
       rect: { left: 0, top: topH, width: shellW, height: DOCK_DIVIDER_SIZE },
       value: topH,
       min: MIN_TOP_HEIGHT,
-      max: maxTopHeight(shellH),
+      max: topMax,
     });
   }
 
@@ -606,9 +641,6 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   };
 
   let mainRect: LayoutRect;
-  const cornerFallbackAsRight = !hasRight && !hasBottom && hasCorner;
-  const rightMax = maxRightColWidth(input.viewport.width);
-  const bottomMax = maxBottomRowHeight(shellH);
 
   if (!hasRight && !hasBottom && !hasCorner) {
     mainRect = { left: areaLeft, top: bodyTop, width: areaW, height: bodyH };
@@ -738,7 +770,7 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
         rect: { left: rightLeft, top: bodyTop + rightH, width: actualRightW, height: DOCK_DIVIDER_SIZE },
         value: actualCornerH,
         min: MIN_CORNER_HEIGHT,
-        max: Math.max(MIN_CORNER_HEIGHT, bodyH - DOCK_DIVIDER_SIZE - MIN_VERTICAL_PANE_HEIGHT),
+        max: cornerMax,
       },
     );
   } else if (!hasRight && hasBottom && hasCorner) {
@@ -914,9 +946,7 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     }
   }
 
-  const split = solveSplitLayout(input.zones.split, mainRect, input.liveKeys.size > 0
-    ? new Set([...input.liveKeys, MAIN_LEAF])
-    : new Set([MAIN_LEAF]));
+  const split = solveSplitLayout(input.zones.split, mainRect, splitLiveKeys);
   for (const [key, paneRect] of split.leafRects) {
     if (key === MAIN_LEAF) continue;
     slotsByKey.set(key, {
@@ -993,8 +1023,7 @@ export function computeZoneDropPreview(input: {
 }): ZoneDropTarget {
   const { shell, sidebarWidth, zones, liveKeys, viewport, zone, movingKey } = input;
   const existingOrder = zones[zone].order;
-  const alreadyInZone = existingOrder.includes(movingKey);
-  const full = !alreadyInZone && existingOrder.length >= ZONE_MAX_SURFACES[zone];
+  const full = !zoneHasRoomFor(zone, existingOrder, movingKey, (k) => liveKeys.has(k));
 
   if (full) {
     const currentSolution = solveDockLayout({ shell, sidebarWidth, zones, liveKeys, viewport });

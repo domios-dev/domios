@@ -42,6 +42,15 @@ function defineProviderIo(source, io) {
   return exports;
 }
 
+// plugins/provider-shared/textCut.ts
+var isHigh = (unit) => unit >= 55296 && unit <= 56319;
+var isLow = (unit) => unit >= 56320 && unit <= 57343;
+function headUnits(text, units) {
+  if (units >= text.length) return text;
+  const end = Math.max(0, units);
+  return end > 0 && isHigh(text.charCodeAt(end - 1)) && isLow(text.charCodeAt(end)) ? text.slice(0, end - 1) : text.slice(0, end);
+}
+
 // plugins/chat-preprocessor/src/plugin.ts
 var SYSTEM_MEM_RECALL_ID = "mem-recall";
 function currentHost() {
@@ -71,7 +80,7 @@ function asPosition(value) {
 function compactSnippet(text, maxChars) {
   const oneLine = text.replace(/\s+/g, " ").trim();
   if (oneLine.length <= maxChars) return oneLine;
-  return `${oneLine.slice(0, Math.max(0, maxChars - 1)).trimEnd()}\u2026`;
+  return `${headUnits(oneLine, maxChars - 1).trimEnd()}\u2026`;
 }
 function formatMemBlock(text, settings, overrides, hits = []) {
   const k = asNumber(overrides?.k ?? settings.memK, 3, 1, 8);

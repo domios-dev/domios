@@ -138,6 +138,24 @@ fn returning_undefined_becomes_null_in_rust() {
 }
 
 #[test]
+fn lone_surrogates_in_a_result_decode_to_replacement_characters() {
+    let vm = fixture(
+        r#"
+        module.exports.default = {
+            cut() {
+                const text = "a\u{1F600}b";
+                return { head: text.slice(0, 2), tail: text.slice(2), whole: text };
+            }
+        };
+    "#,
+    );
+    let out: serde_json::Value = call_json(&vm, "cut", &[]).unwrap();
+    assert_eq!(out["head"], "a\u{FFFD}");
+    assert_eq!(out["tail"], "\u{FFFD}b");
+    assert_eq!(out["whole"], "a\u{1F600}b");
+}
+
+#[test]
 fn promise_return_rejected() {
     let vm = fixture(
         r#"
