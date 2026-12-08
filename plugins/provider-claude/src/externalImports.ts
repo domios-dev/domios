@@ -1,12 +1,15 @@
 import type { ParsedPrompt } from "@codeterm/plugin-sdk";
+import { trimFrameEdges } from "./frameEdges";
 
 export interface ExternalImportsPrompt extends ParsedPrompt {
   focusedIndex: number;
 }
 
 export function claudeExternalImportsPrompt(screen: string): ExternalImportsPrompt | null {
+  // The required title row names CLAUDE.md; skip the row scan when no row can.
+  if (String(screen || "").toLowerCase().indexOf("claude.md") === -1) return null;
   const rows = String(screen || "").replace(/\r\n?/g, "\n").split("\n")
-    .map((row) => row.replace(/^[\s│┃║─━═]+|[\s│┃║─━═]+$/g, ""));
+    .map((row) => trimFrameEdges(row, "│┃║─━═"));
   while (rows.length && !rows[rows.length - 1]) rows.pop();
   const footer = rows.length - 1;
   if (!/^Enter\s+to\s+confirm\s*[·•]\s*Esc\s+to\s+cancel$/i.test(rows[footer] || "")) return null;
