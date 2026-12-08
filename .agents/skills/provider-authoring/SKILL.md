@@ -15,6 +15,13 @@ never edit generated bundles or downgrade a newer installed channel release.
 Legacy synchronous APIs remain explicitly non-cancellable for external plugins
 in 1.19; their separate migration precedes removal.
 
+Chat backends with append-only transcripts use the optional `host.io.fs.appendFile`,
+`readFileRange` and `fileSize` (feature-detect each; fallbacks stay for older hosts)
+and page older rows through `historyPage` behind `capabilities.chatBackend.historyPage`.
+The SDK README sections *Append-only logs* and *ChatBackend history paging* hold the
+contract. Prove a new host primitive with sandbox refusals and UTF-8 range boundaries,
+and the verb with native/JS parity (`js_runtime/chatbackend/history_page_tests.rs`).
+
 `agentRuntime.localImagePaths: true` lets a native runtime read host image paths.
 The host checks complete files within the chat attachment byte budget without
 base64-inlining them into runtime claims and hook arguments. Omission keeps

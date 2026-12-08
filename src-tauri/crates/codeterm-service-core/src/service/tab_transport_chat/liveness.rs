@@ -98,6 +98,10 @@ impl BoundSession {
         self.retiring.store(false, Ordering::SeqCst);
     }
 
+    pub(super) fn retiring(&self) -> bool {
+        self.retiring.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn current(&self) -> Result<(), String> {
         if let Some(reason) = &self.state.lock().failure {
             return Err(reason.clone());

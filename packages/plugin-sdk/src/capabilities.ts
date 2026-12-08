@@ -522,8 +522,9 @@ export interface ChatBackendOpenSessionCtx {
 // Live state of an open session (mirrors Rust ChatSessionInfo). `model` absent ⇒ no per-session model.
 export type ChatSessionInfo = OptionalWireFields<import("./gen/ChatSessionInfo").ChatSessionInfo, "model">;
 
-// `spawnable` makes the backend user-openable; `watcher` opts into host-driven watcher ticks; `compact` opts into manual compaction.
-export type ChatBackendCapability = OptionalWireCases<import("./gen/ChatBackendCapability").ChatBackendCapability, "spawnable" | "watcher" | "sessionConfig" | "agentTasks" | "contextOwner" | "compact">;
+// `spawnable` makes the backend user-openable; `watcher` opts into host-driven watcher ticks; `compact` opts into manual compaction;
+// `historyPage` lets the host page older rows of the backend's own log on scroll-to-top.
+export type ChatBackendCapability = OptionalWireCases<import("./gen/ChatBackendCapability").ChatBackendCapability, "spawnable" | "watcher" | "sessionConfig" | "agentTasks" | "contextOwner" | "compact" | "historyPage">;
 
 export type AgentTaskInput = import("./gen/AgentTaskInput").AgentTaskInput;
 
@@ -532,6 +533,12 @@ export type AgentTaskResult = OptionalWireFields<import("./gen/AgentTaskResult")
 export type ChatBackendCloseReceipt = import("./gen/ChatBackendCloseReceipt").ChatBackendCloseReceipt;
 
 export type {InboundBoundary, InboundBoundaryIdentity, InboundBoundaryClaim, ConsumeInboundBoundary, InboundBoundaryReceipt, ChatBackendCompactReceipt} from "./chatBackend";
+
+// Rows strictly older than the request cursor, oldest first, with their live `id`s; `cursor: null` = no older rows.
+export interface ChatBackendHistoryPage {
+  messages: NormalizedChatMessage[];
+  cursor: string | null;
+}
 
 export interface ChatBackend {
   completedUsage?(sessionId: string): CompletedUsage[];
@@ -553,6 +560,9 @@ export interface ChatBackend {
     sessionId: string,
     cursor?: string | null,
   ): (Omit<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>, "messages" | "done"> & {messages: NormalizedChatMessage[]; done?: NonNullable<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>["done"]>});
+  // Called on scroll to top, or once to fill a short view, only when the manifest declares `capabilities.chatBackend.historyPage: true`.
+  // `cursor: null` asks for rows older than `poll` still returns; `limit` is 1..200 and a page may exceed it by 16 rows.
+  historyPage?(sessionId: string, cursor: string | null, limit: number): ChatBackendHistoryPage;
   // Confirmed respawn requires an exact session receipt after all owned processes exit.
   closeSession(sessionId: string): void | ChatBackendCloseReceipt;
   listModels?(): Model[];

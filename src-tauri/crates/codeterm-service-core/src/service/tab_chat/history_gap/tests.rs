@@ -28,6 +28,7 @@ fn only_a_truncated_window_gets_a_gap_naming_its_own_source_and_offset() {
             source: ChatHistorySource::ProviderSession,
             session_id: "s".into(),
             before_offset: 42,
+            cursor: None,
         })
     );
     assert_eq!(gapped[1].id, "row");

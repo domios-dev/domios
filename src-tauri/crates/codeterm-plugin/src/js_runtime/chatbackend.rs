@@ -16,6 +16,7 @@ pub(super) mod session;
 use super::host_api::PluginSandbox;
 use super::vm::{call_json, PluginVm, VmError};
 use super::PluginManifest;
+use crate::chatbackend_provider::history_page::{self, HistoryPage};
 use crate::chatbackend_provider::inbound::{
     attachment_data_bytes, MAX_INBOUND_ATTACHMENTS, MAX_INBOUND_ATTACHMENT_BYTES,
     MAX_INBOUND_BYTES, MAX_INBOUND_CLAIMS,
@@ -65,6 +66,7 @@ pub struct JsChatBackend {
     context_owner: ContextOwner,
     agent_tasks: bool,
     compact: bool,
+    history_page: bool,
     attachments: crate::provider::AttachmentCapabilities,
     general_agent_offer_when_absent: bool,
     remote_task: Option<crate::remote_tasks::RemoteTaskCapability>,
@@ -154,6 +156,7 @@ impl JsChatBackend {
             context_owner: ContextOwner::Plugin,
             agent_tasks: false,
             compact: false,
+            history_page: false,
             attachments: crate::provider::AttachmentCapabilities::default(),
             general_agent_offer_when_absent: false,
             remote_task: None,
@@ -185,6 +188,7 @@ impl JsChatBackend {
             context_owner: manifest.capabilities.chat_backend.context_owner(),
             agent_tasks: manifest.capabilities.chat_backend.agent_tasks,
             compact: manifest.capabilities.chat_backend.compact,
+            history_page: manifest.capabilities.chat_backend.history_page,
             attachments: manifest.capabilities.attachments,
             general_agent_offer_when_absent: manifest.general_agent_offer_when_absent,
             remote_task: manifest.capabilities.remote_task.clone(),
@@ -867,6 +871,36 @@ impl ChatBackendProvider for JsChatBackend {
         })
     }
 
+    fn supports_history_page(&self) -> bool {
+        self.history_page && super::vm::has_method(&self.vm, "historyPage")
+    }
+
+    fn history_page(
+        &self,
+        session_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<HistoryPage, ChatBackendError> {
+        if !self.supports_history_page() {
+            return Err(ChatBackendError::Call(
+                "this chatBackend does not page older history".into(),
+            ));
+        }
+        let limit = history_page::clamp_limit(limit);
+        self.refresh_session_workspace(session_id);
+        let call = self.session_call(session_id);
+        let page: HistoryPage = call_json(
+            &call.vm,
+            "historyPage",
+            &[json!(session_id), json!(cursor), json!(limit)],
+        )
+        .map_err(|error| map_err("historyPage", error))?;
+        drop(call);
+        let mut page = page.bounded(limit).map_err(ChatBackendError::Call)?;
+        self.normalize_plugin_origins(&mut page.messages);
+        Ok(page)
+    }
+
     fn supports_completed_usage(&self) -> bool {
         super::vm::has_method(&self.vm, "completedUsage")
     }
@@ -1050,6 +1084,8 @@ impl ChatBackendProvider for JsChatBackend {
     }
 }
 
+#[cfg(test)]
+mod history_page_tests;
 #[cfg(test)]
 mod tests;
 

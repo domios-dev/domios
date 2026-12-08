@@ -7,6 +7,9 @@ use crate::service::ServiceContext;
 
 pub const SUBTYPE: &str = "history_gap";
 
+mod backend_log;
+pub use backend_log::{continue_below as continue_in_backend_log, page as backend_log_page};
+
 pub(super) fn visit_key(id: &str, session: &str) -> String {
     format!("visit:{id}:{session}")
 }
@@ -54,6 +57,7 @@ pub fn marker(source: ChatHistorySource, session_id: &str, before_offset: u64) -
             source,
             session_id: session_id.into(),
             before_offset,
+            cursor: None,
         }),
         ..Default::default()
     }
@@ -109,7 +113,9 @@ fn owner(
             return Err("History visit identity is ambiguous".into());
         }
         let transport = match source {
-            ChatHistorySource::ChatBackend => ContextEpochTransport::ChatBackend,
+            ChatHistorySource::ChatBackend | ChatHistorySource::BackendLog => {
+                ContextEpochTransport::ChatBackend
+            }
             ChatHistorySource::ProviderSession => ContextEpochTransport::AgentProvider,
         };
         if archive.transport != transport {
@@ -171,7 +177,9 @@ fn owner(
         }
     }
     let transport = match source {
-        ChatHistorySource::ChatBackend => ContextEpochTransport::ChatBackend,
+        ChatHistorySource::ChatBackend | ChatHistorySource::BackendLog => {
+            ContextEpochTransport::ChatBackend
+        }
         ChatHistorySource::ProviderSession => ContextEpochTransport::AgentProvider,
     };
     tab.context_epoch_archives
@@ -218,7 +226,13 @@ pub fn page(
             page_scoped(svc, owner, provider_id, source, session_id, before_offset)
         });
     }
-    page_scoped(svc, owner, provider_id, source, session_id, before_offset)
+    let current_log = matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend;
+    let mut rows = page_scoped(svc, owner, provider_id, source, session_id, before_offset)?;
+    if current_log {
+        let pages = svc.chatbackend_pages_history(tab_id, session_id);
+        backend_log::continue_below(pages, session_id, &mut rows);
+    }
+    Ok(rows)
 }
 
 fn page_scoped(
@@ -265,6 +279,9 @@ fn page_scoped(
                 .keep_last(super::snapshot_rows::SNAPSHOT_ROW_LIMIT);
                 (window.start_offset, window.messages)
             }
+        }
+        ChatHistorySource::BackendLog => {
+            return Err("Backend log history pages by cursor".into());
         }
         ChatHistorySource::ProviderSession => {
             let (provider, cwd) = match &owner {

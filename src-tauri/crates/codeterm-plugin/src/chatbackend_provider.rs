@@ -1,3 +1,4 @@
+pub mod history_page;
 pub mod inbound;
 
 use std::collections::{HashMap, HashSet};
@@ -278,6 +279,23 @@ pub trait ChatBackendProvider: Send + Sync {
         session_id: &str,
         cursor: Option<&str>,
     ) -> Result<StructuredChat, ChatBackendError>;
+
+    fn supports_history_page(&self) -> bool {
+        false
+    }
+
+    /// Rows older than `cursor` from the backend's own log; `None` starts below what `poll` holds.
+    fn history_page(
+        &self,
+        session_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<history_page::HistoryPage, ChatBackendError> {
+        let _ = (session_id, cursor, limit);
+        Err(ChatBackendError::Call(
+            "this chatBackend does not page older history".into(),
+        ))
+    }
 
     fn supports_completed_usage(&self) -> bool {
         false

@@ -11,7 +11,11 @@ use crate::routes::AppState;
 pub struct ChatHistoryBody {
     source: codeterm_service_core::agent::chat_types::ChatHistorySource,
     session_id: String,
+    #[serde(default)]
     before_offset: u64,
+    /// Opaque `historyPage` cursor of a `backend_log` gap; absent asks for its first page.
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
 /// One older page behind a history gap row; the session must belong to the tab.
@@ -23,13 +27,19 @@ pub async fn chat_raw_history(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let svc = state.svc.clone();
     let messages = tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab_chat::history_gap::page(
-            &svc,
-            &tab_id,
-            body.source,
-            &body.session_id,
-            body.before_offset,
-        )
+        use codeterm_service_core::agent::chat_types::ChatHistorySource;
+        use codeterm_service_core::service::tab_chat::history_gap;
+        match body.source {
+            ChatHistorySource::BackendLog => history_gap::backend_log_page(
+                &svc,
+                &tab_id,
+                &body.session_id,
+                body.cursor.as_deref(),
+            ),
+            source => {
+                history_gap::page(&svc, &tab_id, source, &body.session_id, body.before_offset)
+            }
+        }
         .map(|messages| serde_json::json!({ "messages": messages }))
     })
     .await

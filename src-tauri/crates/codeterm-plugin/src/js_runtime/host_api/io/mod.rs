@@ -11,6 +11,7 @@ use super::super::{
 use super::{current_file_lock_resources, FileLockCallScope, PluginSandbox};
 
 mod admission;
+mod file_range;
 mod filesystem;
 mod protocol;
 mod service;
@@ -338,6 +339,8 @@ fn execute(
     }
 }
 
+#[cfg(test)]
+mod append_log_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
