@@ -41,8 +41,16 @@ fn recorded_chunks() -> Vec<(String, String)> {
         .join("../../../tests/fixtures/agent-state");
     let mut chunks = Vec::new();
     for provider in std::fs::read_dir(&root).unwrap() {
-        for case in std::fs::read_dir(provider.unwrap().path()).unwrap() {
-            let cast = case.unwrap().path().join("recording.cast");
+        let provider = provider.unwrap().path();
+        if !provider.is_dir() {
+            continue;
+        }
+        for case in std::fs::read_dir(provider).unwrap() {
+            let case = case.unwrap().path();
+            if !case.is_dir() {
+                continue;
+            }
+            let cast = case.join("recording.cast");
             let Ok(text) = std::fs::read_to_string(&cast) else {
                 continue;
             };
@@ -161,6 +169,12 @@ const TOKENS: &[&str] = &[
     "\x1b[",
     "\x1b",
     "\x1b[12",
+    "\x1b[20;5f",
+    "\x1bD",
+    "\x1bE",
+    "\x1b#8",
+    "\x1b[50b",
+    "\x1b[?1047h",
 ];
 
 #[test]

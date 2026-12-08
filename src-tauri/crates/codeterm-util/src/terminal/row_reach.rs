@@ -56,14 +56,16 @@ impl vte::Perform for RowReach {
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
-        if !intermediates.is_empty() {
-            return;
-        }
-        match byte {
+        match (intermediates, byte) {
+            // DECALN fills every row; vt100 0.16 ignores it, a later version may not.
+            ([b'#'], b'8') => self.height_dependent = true,
+            (_, _) if !intermediates.is_empty() => {}
             // DECRC restores a row already reached and any column.
-            b'8' => self.column_climb += self.cols,
+            (_, b'8') => self.column_climb += self.cols,
+            // IND and NEL move down one row (unhandled by vt100 0.16; bounded anyway).
+            (_, b'D' | b'E') => self.row_climb += 1,
             // RI scrolls the whole grid down at the top row.
-            b'M' => self.height_dependent = true,
+            (_, b'M') => self.height_dependent = true,
             _ => {}
         }
     }
@@ -79,7 +81,10 @@ impl vte::Perform for RowReach {
             None => match action {
                 'B' | 'E' => self.row_climb += u64::from(first_param(params, 1)),
                 'C' | 'G' => self.column_climb += u64::from(first_param(params, 1)).min(self.cols),
-                'H' => {
+                // REP prints the previous character again, up to two columns each.
+                'b' => self.column_climb += 2 * u64::from(first_param(params, 1)),
+                // HVP is CUP under another final byte; vt100 0.16 ignores it.
+                'H' | 'f' => {
                     let mut groups = params.iter();
                     let row = canonical(groups.next(), 1);
                     let col = canonical(groups.next(), 1);
@@ -98,7 +103,7 @@ impl vte::Perform for RowReach {
                 // Origin mode and the alternate grids depend on the grid height.
                 if params
                     .iter()
-                    .any(|group| matches!(group.first(), Some(6 | 47 | 1049)))
+                    .any(|group| matches!(group.first(), Some(6 | 47 | 1047 | 1049)))
                 {
                     self.height_dependent = true;
                 }

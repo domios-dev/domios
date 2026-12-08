@@ -3,7 +3,7 @@ import { trimFrameEdges } from "../src/frameEdges";
 
 // The replaced regex is the oracle: the linear trim must agree on every row shape.
 const GLYPH_SETS = ["│┃║─━═", "│┃║╭╮╰╯┌┐└┘╔╗╚╝─━═"];
-const ALPHABET = [" ", "\t", " ", " ", "　", "﻿", "\r", "\n", "\u0085", "​",
+const ALPHABET = [" ", "\t", " ", " ", "　", "﻿", "\r", "\n", "\u0085", " ", " ", "😀","​",
   "│", "║", "─", "━", "╭", "╯", "┐", "a", "Z", "1", "?", ":", "❯", "\\", "[", "]", "^", "-"];
 
 function oracle(row: string, glyphs: string): string {
