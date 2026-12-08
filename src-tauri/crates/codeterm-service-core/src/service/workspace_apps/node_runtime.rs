@@ -110,6 +110,7 @@ pub(super) fn launch_backend(
     slug: &str,
     app_dir: Option<PathBuf>,
     data_dir: &std::path::Path,
+    serve_url: &str,
 ) -> Result<LaunchedBackend, super::types::WorkspaceAppError> {
     let requirement = for_backend(source, core, spec)
         .map_err(super::types::WorkspaceAppError::BackendStartFailed)?;
@@ -128,6 +129,7 @@ pub(super) fn launch_backend(
         app_dir.as_deref(),
         None,
         data_dir,
+        Some(serve_url),
     )?;
     let runtime = backend.runtime_info();
     Ok((Some(backend), Some(base), Some(runtime)))

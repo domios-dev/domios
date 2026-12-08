@@ -160,6 +160,7 @@ impl WorkspaceAppsRegistry {
                         saved_app.bundled_by_plugin_name.clone();
                     entry.instance.source = saved_app.source.clone();
                     entry.instance.backend = saved_app.backend.clone();
+                    entry.instance.frame_url = self.app_frame_url(id, &new_serve_url);
                     entry.instance.serve_url = new_serve_url;
                     entry.instance.revision = entry.instance.revision.saturating_add(1);
                     entry.watch_generation = entry.watch_generation.saturating_add(1);
@@ -208,6 +209,7 @@ impl WorkspaceAppsRegistry {
                     base_dir.as_deref(),
                     fallback_base.as_deref(),
                     apps_paths.root(),
+                    Some(&upgraded_snapshot.serve_url),
                 ) {
                     Ok((new_backend, resolved_base)) => {
                         let runtime = new_backend.runtime_info();
@@ -629,6 +631,7 @@ impl WorkspaceAppsRegistry {
                 app_dir_opt.as_deref(),
                 backend_fallback_dir.as_deref(),
                 data_dir,
+                Some(&serve_url),
             )?;
             (Some(b), Some(base))
         } else {
@@ -660,6 +663,7 @@ impl WorkspaceAppsRegistry {
             source: saved_app.source,
             backend: saved_app.backend,
             backend_runtime,
+            frame_url: self.app_frame_url(&new_app_id, &serve_url),
             serve_url,
             controller_tab_id: target.controller_tab_id,
             controller_tab_title: target.controller_tab_title,

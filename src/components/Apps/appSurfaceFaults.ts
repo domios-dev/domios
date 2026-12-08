@@ -9,10 +9,10 @@ export interface AppSurfaceCrashedEvent {
   origins: readonly string[];
 }
 
-export function isAppSurfaceCrash(event: AppSurfaceCrashedEvent, appId: string, serveUrl: string): boolean {
+export function isAppSurfaceCrash(event: AppSurfaceCrashedEvent, appId: string, frameUrl: string): boolean {
   if (event.app_ids.includes(appId)) return true;
-  const origin = appTargetOrigin(serveUrl);
-  return origin !== "*" && event.origins.includes(origin);
+  const origin = appTargetOrigin(frameUrl);
+  return origin !== null && event.origins.includes(origin);
 }
 
 type Handler = (event: AppSurfaceCrashedEvent) => void;

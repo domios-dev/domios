@@ -37,7 +37,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     icon: "sparkles",
     saved: false,
     source: { kind: "dir", path: "/tmp/demo" },
-    serve_url: "http://127.0.0.1:49000/apps/app-1/index.html",
+    serve_url: "http://127.0.0.1:49000/apps/app-1/index.html", frame_url: "http://127.0.0.1:49000/apps/app-1/index.html",
     controller_tab_id: "tab-1",
     controller_tab_title: "Codex",
     scope: { kind: "tab", tab_id: "tab-1" },

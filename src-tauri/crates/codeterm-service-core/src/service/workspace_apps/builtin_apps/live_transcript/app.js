@@ -40,7 +40,9 @@
     manualDraft: { trigger: null, provider: null, model: null },
     settingsDraft: { trigger: null, externalTab: null, provider: null, model: null },
     localFeedback: null,
-    followTail: true
+    followTail: true,
+    savedScrollTop: 0,
+    scrollRestorePending: false
   };
 
   var docScrollEl = null;
@@ -717,8 +719,24 @@
     return "Off";
   }
 
+  // A hidden frame (display:none) has no layout: scroll reads are 0 and writes are lost, so the
+  // position is kept from real scrolls only and re-applied once the frame is shown again.
+  function applyScroll(doc, snap) {
+    if (!doc || doc.clientHeight === 0) {
+      state.scrollRestorePending = true;
+      return;
+    }
+    state.scrollRestorePending = false;
+    if (state.followTail && !(snap && snap.hasLater)) doc.scrollTop = doc.scrollHeight;
+    else doc.scrollTop = state.savedScrollTop;
+  }
+
+  window.addEventListener("resize", function () {
+    if (state.scrollRestorePending && docScrollEl) applyScroll(docScrollEl, state.snapshot);
+  });
+
   function render() {
-    var prevScrollTop = docScrollEl ? docScrollEl.scrollTop : 0;
+    if (docScrollEl && docScrollEl.clientHeight > 0) state.savedScrollTop = docScrollEl.scrollTop;
     var snap = state.snapshot;
     root.textContent = "";
 
@@ -845,8 +863,10 @@
       "aria-label": settings ? "Transcript settings" : "Transcript text"
     });
     doc.addEventListener("scroll", function () {
+      if (doc.clientHeight === 0) return;
       var atBottom = doc.scrollHeight - doc.clientHeight - doc.scrollTop <= 2;
       state.followTail = atBottom;
+      state.savedScrollTop = doc.scrollTop;
     });
     docScrollEl = doc;
 
@@ -1084,10 +1104,7 @@
     ]);
     root.appendChild(footer);
 
-    if (!settings) {
-      if (state.followTail && !snap.hasLater) doc.scrollTop = doc.scrollHeight;
-      else doc.scrollTop = prevScrollTop;
-    }
+    if (!settings) applyScroll(doc, snap);
   }
 
   function handlePayload(payload) {

@@ -334,7 +334,7 @@ async function mountSendAndStopHarness(options?: {
         open_handles: [LIVE_TRANSCRIPT_HANDLE],
         saved: true,
         source: { kind: "builtin", id: LIVE_TRANSCRIPT_SLUG },
-        serve_url: `http://127.0.0.1:49999/apps/app_lt_${seq - 1}/index.html`,
+        serve_url: `http://127.0.0.1:49999/apps/app_lt_${seq - 1}/index.html`, frame_url: `http://127.0.0.1:49999/apps/app_lt_${seq - 1}/index.html`,
         controller_tab_id: tabId,
         controller_tab_title: "Dante",
         scope,

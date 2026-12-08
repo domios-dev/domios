@@ -82,6 +82,7 @@ import {
   type ExtraWorkspaceSnapshot,
 } from "./workspaceAppHostFeeds";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 
 export { WorkspaceAppSurface, useWorkspaceAppWindowState, type WorkspaceAppSurfaceProps };
 

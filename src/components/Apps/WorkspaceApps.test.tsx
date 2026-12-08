@@ -51,7 +51,7 @@ function makeActiveApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppIns
     icon: "sparkles",
     saved: false,
     source: { kind: "dir", path: "/tmp/sprite-studio" },
-    serve_url: "http://127.0.0.1:45123/index.html?view=main",
+    serve_url: "http://127.0.0.1:45123/index.html?view=main", frame_url: "http://127.0.0.1:45123/index.html?view=main",
     controller_tab_id: "tab-main",
     controller_tab_title: "Main",
     revision: 1,
@@ -869,23 +869,23 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     const remoteDirApp = makeActiveApp({
       app_id: "app_1234",
       source: { kind: "dir", path: "/work/game", entry: "dist/index.html" },
-      serve_url: "http://127.0.0.1:49999/apps/app_1234/dist/index.html?view=scene",
+      serve_url: "http://127.0.0.1:49999/apps/app_1234/dist/index.html?view=scene", frame_url: "http://127.0.0.1:49999/apps/app_1234/dist/index.html?view=scene",
       revision: 3,
     });
     const remoteUrlApp = makeActiveApp({
       app_id: "app_5678",
       source: { kind: "url", url: "http://127.0.0.1:5173/editor?mode=3d" },
-      serve_url: "http://127.0.0.1:5173/editor?mode=3d",
+      serve_url: "http://127.0.0.1:5173/editor?mode=3d", frame_url: "http://127.0.0.1:5173/editor?mode=3d",
       revision: 2,
     });
 
     expect(resolveWorkspaceAppIframeUrl(remoteDirApp, "peer-blackstar", null)).toBeNull();
     expect(resolveWorkspaceAppIframeUrl(remoteDirApp, "peer-blackstar", "http://127.0.0.1:54321")).toEqual({
-      serveUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_1234/dist/index.html?view=scene",
+      frameUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_1234/dist/index.html?view=scene",
       iframeUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_1234/dist/index.html?view=scene&rev=3",
     });
     expect(resolveWorkspaceAppIframeUrl(remoteUrlApp, "peer-blackstar", "http://127.0.0.1:54321")).toEqual({
-      serveUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_5678/editor?mode=3d",
+      frameUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_5678/editor?mode=3d",
       iframeUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_5678/editor?mode=3d&rev=2",
     });
 
@@ -964,7 +964,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       saved: true,
       title: "PC Monitor v1",
       revision: 1,
-      serve_url: "http://127.0.0.1:45123/apps/app-hot-1/index.html",
+      serve_url: "http://127.0.0.1:45123/apps/app-hot-1/index.html", frame_url: "http://127.0.0.1:45123/apps/app-hot-1/index.html",
     });
     const v2 = { ...v1, title: "PC Monitor v2", revision: 2 };
     __setWorkspaceAppsClientForTest({
@@ -1014,7 +1014,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
 
     const app = makeActiveApp({
       app_id: "app-theme-1",
-      serve_url: "http://127.0.0.1:45123/apps/app-theme-1/index.html",
+      serve_url: "http://127.0.0.1:45123/apps/app-theme-1/index.html", frame_url: "http://127.0.0.1:45123/apps/app-theme-1/index.html",
     });
     const host = await renderNode(<WorkspaceAppView app={app} agentTabs={[]} />);
     const iframe = host.querySelector("iframe") as HTMLIFrameElement;

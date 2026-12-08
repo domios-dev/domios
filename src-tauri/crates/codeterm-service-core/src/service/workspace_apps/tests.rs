@@ -189,16 +189,21 @@ async fn isolated_server_serves_bridge_injected_html_range_206_and_refuses_trave
         served.path(),
         format!("/apps/{}/index.html", instance.app_id)
     );
+    // serve_url is for processes (OS-resolvable); frame_url is the app's own browser site.
+    let framed = url::Url::parse(&instance.frame_url).unwrap();
+    assert_eq!(framed.port(), Some(port));
+    assert_eq!(framed.path(), served.path());
     if cfg!(windows) {
+        assert_eq!(served.host_str(), Some("127.0.0.1"));
         let expected = format!(
             "{}.localhost",
             super::app_server::origin::app_host_label(&instance.app_id)
         );
-        assert_eq!(served.host_str(), Some(expected.as_str()));
+        assert_eq!(framed.host_str(), Some(expected.as_str()));
+    } else {
+        assert_eq!(instance.frame_url, instance.serve_url);
     }
-    let site = super::app_server::loopback_equivalent(&served.origin().ascii_serialization())
-        .trim_end_matches('/')
-        .to_string();
+    let site = served.origin().ascii_serialization();
 
     let app_dir = match &instance.source {
         WorkspaceAppSource::Dir { path, .. } => std::path::PathBuf::from(path),
@@ -235,11 +240,7 @@ async fn isolated_server_serves_bridge_injected_html_range_206_and_refuses_trave
     assert!(bridge_body.contains("onHandle"));
     assert!(bridge_body.contains("openHandles"));
 
-    let html_res = client
-        .get(super::app_server::loopback_equivalent(&instance.serve_url))
-        .send()
-        .await
-        .unwrap();
+    let html_res = client.get(&instance.serve_url).send().await.unwrap();
     assert_eq!(html_res.status(), 200);
     assert_eq!(html_res.headers().get("cache-control").unwrap(), "no-store");
     let html_body = html_res.text().await.unwrap();
@@ -292,12 +293,17 @@ async fn isolated_server_serves_bridge_injected_html_range_206_and_refuses_trave
 }
 
 async fn raw_http_status(site: &str, raw_path: &str) -> u16 {
+    raw_http_status_on(site, site.trim_start_matches("http://"), raw_path).await
+}
+
+/// Raw request to `site` (an IP origin) naming `host` in the Host header.
+async fn raw_http_status_on(site: &str, host: &str, raw_path: &str) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let authority = site.trim_start_matches("http://");
     let mut stream = tokio::net::TcpStream::connect(authority)
         .await
         .expect("connect to app site");
-    let req = format!("GET {raw_path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET {raw_path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     stream
         .write_all(req.as_bytes())
         .await
@@ -784,15 +790,36 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
         );
         assert_eq!(mesh_origin, format!("http://{host}:{mesh_port}"));
     }
-    let origin = super::app_server::loopback_equivalent(&mesh_origin)
-        .trim_end_matches('/')
-        .to_string();
+    // The OS resolver may not resolve `*.localhost`, so connect by IP and name the site in Host.
+    // A remote app has no tooling address: only its own site's Host reaches the Mesh proxy.
+    let site_host = mesh_origin.trim_start_matches("http://").to_string();
+    let origin = format!("http://127.0.0.1:{mesh_port}");
+    if cfg!(windows) {
+        let tooling = reqwest::Client::new()
+            .get(format!(
+                "{origin}/mesh-apps/peer-blackstar/app_remote/model.glb"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            tooling.status(),
+            421,
+            "no tooling bypass for the Owner-signed proxy"
+        );
+    } else {
+        assert_eq!(
+            mesh_origin, origin,
+            "a dedicated site is addressed by its own IP"
+        );
+    }
 
     let client = reqwest::Client::new();
     let resp = client
         .get(format!(
             "{origin}/mesh-apps/peer-blackstar/app_remote/model.glb"
         ))
+        .header("host", &site_host)
         .header("range", "bytes=2-5")
         .send()
         .await
@@ -808,8 +835,9 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
     assert!(resp.headers().get("set-cookie").is_none());
     assert_eq!(resp.bytes().await.unwrap().as_ref(), b"2345");
 
-    let traversal_status = raw_http_status(
+    let traversal_status = raw_http_status_on(
         &origin,
+        &site_host,
         "/mesh-apps/peer-blackstar/app_remote/%2e%2e/secret.txt",
     )
     .await;
@@ -819,16 +847,19 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
         .get(format!(
             "{origin}/mesh-apps/unknown-peer/app_remote/index.html"
         ))
+        .header("host", &site_host)
         .send()
         .await
         .unwrap();
-    // Shared listener (Windows): tooling reaches the route and the peer is unknown. Dedicated
-    // listener (macOS/Linux): another remote app's path is never served on this site.
-    let expected = if cfg!(windows) { 404 } else { 421 };
-    assert_eq!(unknown_peer.status(), expected);
+    assert_eq!(
+        unknown_peer.status(),
+        421,
+        "another remote app's path is never served on this site"
+    );
 
     let bridge_res = client
         .get(format!("{origin}/__domios/bridge.js"))
+        .header("host", &site_host)
         .send()
         .await
         .unwrap();

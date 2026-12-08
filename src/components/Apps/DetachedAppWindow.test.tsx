@@ -62,7 +62,7 @@ function makeActiveApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppIns
     open_handles: ["alert"],
     saved: false,
     source: { kind: "dir", path: "/tmp/pc-monitor" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: "tab-dante",
     controller_tab_title: "Dante",
     revision: 1,

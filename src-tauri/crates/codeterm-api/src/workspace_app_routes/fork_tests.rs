@@ -222,9 +222,7 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(launched_fork["forked_from"]["slug"], "canvas");
-    let serve_url = codeterm_service_core::service::workspace_apps::app_server::loopback_equivalent(
-        launched_fork["serve_url"].as_str().unwrap(),
-    );
+    let serve_url = launched_fork["serve_url"].as_str().unwrap();
     let boards_url = format!(
         "{}api/boards",
         serve_url.strip_suffix("index.html").unwrap()

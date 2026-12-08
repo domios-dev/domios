@@ -136,7 +136,7 @@ async function copyWorkspaceAppUrl(app: ActiveAppInstance, peerId?: string | nul
     remoteAppOrigin = await getLocalWorkspaceAppOrigin(remotePeerId, app.app_id).catch(() => null);
   }
   const resolved = resolveWorkspaceAppIframeUrl(app, remotePeerId, remoteAppOrigin);
-  const urlToCopy = resolved?.iframeUrl ?? app.serve_url;
+  const urlToCopy = resolved?.iframeUrl ?? app.frame_url;
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(urlToCopy).catch(() => undefined);
   }

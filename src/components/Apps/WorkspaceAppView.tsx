@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -77,6 +78,7 @@ import {
   type WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 import "./appFrameSwap.css";
 
 export type WorkspaceAppAgentTab = AppAskTabCandidate;
@@ -118,6 +120,14 @@ export interface WorkspaceAppViewProps {
   surfaceVisible?: boolean;
   surfaceZIndex?: number;
   surfaceTestHooks?: SurfaceHostTestHooks;
+}
+
+/**
+ * A hidden app is not rendered (display:none stops its animation frames and throttles timers).
+ * An app holding the keepalive lease is only made invisible, so its timers keep full rate.
+ */
+function hiddenFrameStyle(keepAlive: boolean): CSSProperties {
+  return keepAlive ? { visibility: "hidden", pointerEvents: "none" } : { display: "none" };
 }
 
 export function WorkspaceAppView({
@@ -242,10 +252,10 @@ export function WorkspaceAppView({
     [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
   );
   const bridgeApp = useMemo(
-    () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
+    () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
   );
-  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice } = useWorkspaceAppBridge(
+  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice, keepAliveWhenHidden } = useWorkspaceAppBridge(
     bridgeApp,
     controllerLabel,
     {
@@ -336,16 +346,17 @@ export function WorkspaceAppView({
     if (framesHidden && exitingFrameKey) handleExitingTransitionEnd(exitingFrameKey, "opacity");
   }, [framesHidden, exitingFrameKey, handleExitingTransitionEnd]);
 
-  // A crash is tied to the load it happened in; any reload (new nonce) clears it.
-  const [stoppedAtNonce, setStoppedAtNonce] = useState<number | null>(null);
-  const appStopped = stoppedAtNonce === reloadNonce;
-  const crashServeUrl = resolvedUrls?.serveUrl ?? null;
+  // A crash belongs to one frame: any new frame (Reload, a revision reload, another app) clears it.
+  const frameKey = `${app.app_id}:${app.revision}:${reloadNonce}`;
+  const [stoppedFrameKey, setStoppedFrameKey] = useState<string | null>(null);
+  const appStopped = stoppedFrameKey === frameKey;
+  const crashFrameUrl = resolvedUrls?.frameUrl ?? null;
   useEffect(() => {
-    if (!crashServeUrl) return;
+    if (!crashFrameUrl) return;
     return subscribeAppSurfaceCrashed((event) => {
-      if (isAppSurfaceCrash(event, app.app_id, crashServeUrl)) setStoppedAtNonce(reloadNonce);
+      if (isAppSurfaceCrash(event, app.app_id, crashFrameUrl)) setStoppedFrameKey(frameKey);
     });
-  }, [app.app_id, crashServeUrl, reloadNonce]);
+  }, [app.app_id, crashFrameUrl, frameKey]);
 
   // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
   const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
@@ -411,7 +422,7 @@ export function WorkspaceAppView({
   const handleCopyLink = async () => {
     const urlToCopy = isSurface
       ? resolveSurfaceAppCopyUrl(app, liveSurfaceState?.url)
-      : (resolvedUrls?.iframeUrl ?? app.serve_url);
+      : (resolvedUrls?.iframeUrl ?? app.frame_url);
     if (!urlToCopy) {
       showLocalNotice("No page URL yet");
       return;
@@ -944,7 +955,7 @@ export function WorkspaceAppView({
                 aria-hidden={isPending || isExiting ? true : undefined}
                 tabIndex={isPending || isExiting ? -1 : undefined}
                 className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
-                style={framesHidden ? { display: "none" } : shieldFrame ? { pointerEvents: "none" } : undefined}
+                style={framesHidden ? hiddenFrameStyle(keepAliveWhenHidden) : shieldFrame ? { pointerEvents: "none" } : undefined}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
                 allow="autoplay; fullscreen; pointer-lock"
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}

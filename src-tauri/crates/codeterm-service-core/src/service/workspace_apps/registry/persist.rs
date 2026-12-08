@@ -826,6 +826,7 @@ impl WorkspaceAppsRegistry {
                     app_dir_opt.as_deref(),
                     fallback_base.as_deref(),
                     apps_root,
+                    Some(&serve_url),
                 ) {
                     Ok((backend, base)) => {
                         let runtime = backend.runtime_info();
@@ -900,6 +901,7 @@ impl WorkspaceAppsRegistry {
                 source,
                 backend: decoded.backend_spec,
                 backend_runtime,
+                frame_url: self.app_frame_url(&row.app_id, &serve_url),
                 serve_url,
                 controller_tab_id: row.controller_tab_id,
                 controller_tab_title: row.controller_tab_title,

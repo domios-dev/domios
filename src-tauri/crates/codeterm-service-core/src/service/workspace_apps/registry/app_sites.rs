@@ -1,12 +1,16 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::super::app_server::origin::{self, app_serve_url, ListenerBinding, SiteGate, SiteKey};
+use super::super::app_server::origin::{
+    self, app_serve_url, ListenerBinding, SiteGate, SiteKey, SiteOrigins,
+};
 use super::super::app_server::{
     AppServerState, AppServerTarget, BackendProxyTarget, OriginPortStatus,
 };
 use super::super::core_apps;
 use super::super::types::{WorkspaceAppError, WorkspaceAppSource};
+use super::super::validation::validate_path_segment;
 use super::WorkspaceAppsRegistry;
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -19,7 +23,8 @@ fn preferred_origin_port(svc: &ServiceContext) -> Option<u16> {
 }
 
 impl WorkspaceAppsRegistry {
-    /// `serve_url` for a locally served app: its own site, then the `/apps/<id>/` tree.
+    /// `serve_url` (for processes) of a locally served app: its site's tooling origin, then the
+    /// `/apps/<id>/` tree. Frames use [`Self::app_frame_url`] of the same URL.
     pub(in super::super) fn app_serve_url(
         &self,
         svc: &ServiceContext,
@@ -28,6 +33,11 @@ impl WorkspaceAppsRegistry {
     ) -> Result<String, WorkspaceAppError> {
         let origin = self.ensure_app_origin(svc, app_id)?;
         Ok(app_serve_url(&origin, app_id, entry))
+    }
+
+    /// The webview-only URL of an app instance (its own browser site); see `origin::frame_url`.
+    pub(in super::super) fn app_frame_url(&self, app_id: &str, serve_url: &str) -> String {
+        origin::frame_url(self.sites.strategy(), app_id, serve_url)
     }
 
     pub(super) fn restore_serve_url(
@@ -50,15 +60,14 @@ impl WorkspaceAppsRegistry {
         svc: &ServiceContext,
         app_id: &str,
     ) -> Result<String, WorkspaceAppError> {
-        let inner = Arc::clone(&self.inner);
-        self.sites.reclaim(|key| match key {
-            SiteKey::App(id) => inner.lock().active.contains_key(id),
-            SiteKey::MeshApp { .. } => false,
-        });
-        self.ensure_site(svc, SiteKey::App(app_id.to_string()))
+        self.reclaim_sites();
+        Ok(self
+            .ensure_site(svc, SiteKey::App(app_id.to_string()))?
+            .tooling)
     }
 
-    /// Origin under which this machine shows `peer`'s remote app `app`.
+    /// Browser origin under which this machine frames `peer`'s remote app `app`. Only paired
+    /// peers get a site; remote-app sites are bounded and the least recently used go first.
     pub fn ensure_mesh_app_origin(
         &self,
         svc: &ServiceContext,
@@ -66,21 +75,58 @@ impl WorkspaceAppsRegistry {
         peer: &str,
         app: &str,
     ) -> Result<String, WorkspaceAppError> {
+        validate_path_segment(peer, "peer")?;
+        validate_path_segment(app, "app")?;
         if let Some(handle) = mesh {
             *self.mesh.lock() = Some(handle);
         }
-        self.ensure_site(
-            svc,
-            SiteKey::MeshApp {
-                peer: peer.to_string(),
-                app: app.to_string(),
-            },
-        )
+        let paired = self.paired_peers();
+        if !paired.as_ref().is_some_and(|peers| peers.contains(peer)) {
+            return Err(WorkspaceAppError::NotFound(format!(
+                "Peer '{peer}' is not paired"
+            )));
+        }
+        self.reclaim_sites();
+        let key = SiteKey::MeshApp {
+            peer: peer.to_string(),
+            app: app.to_string(),
+        };
+        Ok(self.ensure_site(svc, key)?.frame)
+    }
+
+    /// Stops the listeners of sites whose app is gone or whose peer is no longer paired.
+    fn reclaim_sites(&self) {
+        let paired = self.paired_peers().unwrap_or_default();
+        let inner = Arc::clone(&self.inner);
+        self.sites.reclaim(|key| match key {
+            SiteKey::App(id) => inner.lock().active.contains_key(id),
+            SiteKey::MeshApp { peer, .. } => paired.contains(peer),
+        });
+    }
+
+    fn paired_peers(&self) -> Option<HashSet<String>> {
+        let handle = self.mesh.lock().clone()?;
+        let mesh = handle.lock();
+        Some(mesh.paired_peers.keys().cloned().collect())
     }
 
     /// Called once a registration attempt finishes, so the app's site is reclaimed when the app is gone.
     pub(in super::super) fn publish_app_site(&self, app_id: &str) {
         self.sites.publish(&SiteKey::App(app_id.to_string()));
+    }
+
+    /// Stops a closed app's own listener (Linux/macOS) right away.
+    pub(in super::super) fn release_app_site(&self, app_id: &str) {
+        self.sites.release(&SiteKey::App(app_id.to_string()));
+    }
+
+    /// Guard for an open/launch in progress: if the attempt ends without registering `app_id`,
+    /// the site started for it is released instead of lingering until the next reclaim.
+    pub(in super::super) fn app_site_lease(&self, app_id: &str) -> AppSiteLease<'_> {
+        AppSiteLease {
+            registry: self,
+            app_id: app_id.to_string(),
+        }
     }
 
     pub fn app_site_port(&self, app_id: &str) -> Option<u16> {
@@ -98,7 +144,11 @@ impl WorkspaceAppsRegistry {
         self.sites.origin_port_status(preferred_origin_port(svc))
     }
 
-    fn ensure_site(&self, svc: &ServiceContext, key: SiteKey) -> Result<String, WorkspaceAppError> {
+    fn ensure_site(
+        &self,
+        svc: &ServiceContext,
+        key: SiteKey,
+    ) -> Result<SiteOrigins, WorkspaceAppError> {
         self.sites.ensure(
             &svc.rt,
             self.app_server_state(svc),
@@ -171,6 +221,22 @@ impl WorkspaceAppsRegistry {
                 binding: ListenerBinding::Shared,
                 port: 0,
             }),
+        }
+    }
+}
+
+pub(in super::super) struct AppSiteLease<'a> {
+    registry: &'a WorkspaceAppsRegistry,
+    app_id: String,
+}
+
+impl Drop for AppSiteLease<'_> {
+    fn drop(&mut self) {
+        let registered = self.registry.inner.lock().active.contains_key(&self.app_id);
+        if registered {
+            self.registry.publish_app_site(&self.app_id);
+        } else {
+            self.registry.release_app_site(&self.app_id);
         }
     }
 }

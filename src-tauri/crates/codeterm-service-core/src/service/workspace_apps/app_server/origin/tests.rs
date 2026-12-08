@@ -49,7 +49,9 @@ fn every_app_and_remote_app_gets_its_own_stable_localhost_site() {
 }
 
 #[test]
-fn app_ids_that_are_not_dns_labels_or_mimic_remote_sites_get_hashed_labels() {
+fn only_canonical_app_ids_keep_a_readable_label_and_label_shapes_never_collide() {
+    assert_eq!(app_host_label("app_0123abcd"), "app-0123abcd");
+    let hashed = |label: &str| label.starts_with("apph-") && label.len() == 5 + 32;
     for raw in [
         "App With Space",
         "a.b",
@@ -57,24 +59,36 @@ fn app_ids_that_are_not_dns_labels_or_mimic_remote_sites_get_hashed_labels() {
         &"x".repeat(80),
         "",
         "mesh-0123",
-        "MESH_x",
+        "app-0123abcd",
+        "APP_0123ABCD",
+        "app_0123abcde",
+        "app_0123abcg",
     ] {
         let label = app_host_label(raw);
-        assert!(
-            label.starts_with("app-") && label.len() == 20,
-            "{raw:?} -> {label}"
-        );
-        assert_eq!(label, app_host_label(raw));
+        assert!(hashed(&label), "{raw:?} -> {label}");
+        assert_eq!(label, app_host_label(raw), "stable");
     }
+    // `_` vs `-` and case no longer fold two ids onto one site.
+    assert_ne!(app_host_label("my_app"), app_host_label("my-app"));
+    assert_ne!(app_host_label("my_app"), app_host_label("MY_APP"));
+    assert_ne!(
+        app_host_label("app-0123abcd"),
+        app_host_label("app_0123abcd")
+    );
+    let remote = mesh_app_host_label("peer", "app_0123abcd");
+    assert!(
+        remote.starts_with("mesh-") && remote.len() == 5 + 32,
+        "{remote}"
+    );
 }
 
 #[test]
 fn linux_addresses_are_stable_per_site_avoid_127_0_0_1_and_probe_on_collision() {
-    let key = app("app_a");
+    let key = app("app_0000000a");
     let first = loopback_site_address(&key, 0);
     assert_eq!(first, loopback_site_address(&key, 0));
     assert_ne!(first, loopback_site_address(&key, 1));
-    assert_ne!(first, loopback_site_address(&app("app_b"), 0));
+    assert_ne!(first, loopback_site_address(&app("app_0000000b"), 0));
     for attempt in 0..5_000 {
         let ip = loopback_site_address(&key, attempt);
         assert_ne!(ip, Ipv4Addr::LOCALHOST);
@@ -100,32 +114,32 @@ fn stable_port_follows_the_instance_api_port() {
 #[test]
 fn shared_gate_serves_a_site_only_on_its_own_host() {
     let gate = shared(4100);
-    let a = app("app_a");
-    assert!(gate.admits(Some("app-a.localhost:4100"), &a, true));
+    let a = app("app_0000000a");
+    assert!(gate.admits(Some("app-0000000a.localhost:4100"), &a, true));
     assert!(gate.admits(Some("APP-A.localhost:4100"), &a, true));
     assert!(
-        !gate.admits(Some("app-b.localhost:4100"), &a, true),
+        !gate.admits(Some("app-0000000b.localhost:4100"), &a, true),
         "another app's site"
     );
     assert!(
         !gate.admits(Some("rebound.example:4100"), &a, true),
         "DNS rebinding"
     );
-    assert!(!gate.admits(Some("app-a.localhost:4101"), &a, true));
-    assert!(!gate.admits(Some("app-a.localhost"), &a, true));
+    assert!(!gate.admits(Some("app-0000000a.localhost:4101"), &a, true));
+    assert!(!gate.admits(Some("app-0000000a.localhost"), &a, true));
     assert!(!gate.admits(None, &a, false));
 
     let remote = mesh("peer", "app_r");
     let remote_host = format!("{}:4100", localhost_site_host(&remote));
     assert!(gate.admits(Some(&remote_host), &remote, true));
     assert!(!gate.admits(Some(&remote_host), &mesh("peer", "other"), true));
-    assert!(!gate.admits(Some("app-a.localhost:4100"), &remote, true));
+    assert!(!gate.admits(Some("app-0000000a.localhost:4100"), &remote, true));
 }
 
 #[test]
 fn loopback_literals_are_for_local_tooling_never_for_browser_documents() {
     let gate = shared(4100);
-    let a = app("app_a");
+    let a = app("app_0000000a");
     for literal in ["127.0.0.1:4100", "[::1]:4100", "localhost:4100"] {
         assert!(gate.admits(Some(literal), &a, false), "{literal}");
         assert!(
@@ -135,7 +149,7 @@ fn loopback_literals_are_for_local_tooling_never_for_browser_documents() {
         assert!(gate.admits_any_site(Some(literal), false));
         assert!(!gate.admits_any_site(Some(literal), true));
     }
-    assert!(gate.admits_any_site(Some("app-a.localhost:4100"), true));
+    assert!(gate.admits_any_site(Some("app-0000000a.localhost:4100"), true));
     assert!(gate.admits_any_site(Some("mesh-0123abcd.localhost:4100"), true));
     assert!(!gate.admits_any_site(Some("evil.example:4100"), true));
 }
@@ -144,48 +158,82 @@ fn loopback_literals_are_for_local_tooling_never_for_browser_documents() {
 fn dedicated_gate_serves_only_its_own_site_on_its_own_address() {
     let gate = SiteGate {
         binding: ListenerBinding::Dedicated {
-            key: app("app_a"),
+            key: app("app_0000000a"),
             host: "127.0.4.2".into(),
         },
         port: 9,
     };
-    assert!(gate.admits(Some("127.0.4.2:9"), &app("app_a"), true));
-    assert!(!gate.admits(Some("127.0.4.2:9"), &app("app_b"), true));
-    assert!(!gate.admits(Some("127.0.4.3:9"), &app("app_a"), true));
+    assert!(gate.admits(Some("127.0.4.2:9"), &app("app_0000000a"), true));
+    assert!(!gate.admits(Some("127.0.4.2:9"), &app("app_0000000b"), true));
+    assert!(!gate.admits(Some("127.0.4.3:9"), &app("app_0000000a"), true));
     assert!(gate.admits_any_site(Some("127.0.4.2:9"), true));
-    assert!(!gate.admits_any_site(Some("app-a.localhost:9"), true));
+    assert!(!gate.admits_any_site(Some("app-0000000a.localhost:9"), true));
 
     let mac = SiteGate {
         binding: ListenerBinding::Dedicated {
-            key: app("app_a"),
+            key: app("app_0000000a"),
             host: "127.0.0.1".into(),
         },
         port: 9,
     };
-    assert!(mac.admits(Some("127.0.0.1:9"), &app("app_a"), true));
-    assert!(!mac.admits(Some("127.0.0.1:9"), &app("app_b"), true));
+    assert!(mac.admits(Some("127.0.0.1:9"), &app("app_0000000a"), true));
+    assert!(!mac.admits(Some("127.0.0.1:9"), &app("app_0000000b"), true));
 }
 
 #[test]
-fn serve_urls_and_loopback_equivalents() {
-    let origin = site_origin("app-a.localhost", 4100);
+fn tooling_serve_url_and_its_browser_frame_url() {
+    let tooling = site_origin("127.0.0.1", 4100);
+    let serve = app_serve_url(&tooling, "app_0000000a", "index.html?x=1");
     assert_eq!(
-        app_serve_url(&origin, "app_a", "index.html"),
-        "http://app-a.localhost:4100/apps/app_a/index.html"
+        serve,
+        "http://127.0.0.1:4100/apps/app_0000000a/index.html?x=1"
     );
     assert_eq!(
-        app_serve_url(&origin, "app_a", ""),
-        "http://app-a.localhost:4100/apps/app_a/"
+        app_serve_url(&tooling, "app_0000000a", ""),
+        "http://127.0.0.1:4100/apps/app_0000000a/"
     );
     assert_eq!(
-        loopback_equivalent("http://app-a.localhost:4100/apps/app_a/index.html?x=1"),
-        "http://127.0.0.1:4100/apps/app_a/index.html?x=1"
+        frame_url(AppSiteStrategy::LocalhostSubdomain, "app_0000000a", &serve),
+        "http://app-0000000a.localhost:4100/apps/app_0000000a/index.html?x=1"
     );
-    for unchanged in [
-        "http://127.0.0.2:9/apps/a/",
-        "http://example.com:9/",
-        "not a url",
+    for strategy in [
+        AppSiteStrategy::LoopbackAddress,
+        AppSiteStrategy::LoopbackPort,
     ] {
-        assert_eq!(loopback_equivalent(unchanged), unchanged);
+        let own = "http://127.0.4.2:4100/apps/app_0000000a/";
+        assert_eq!(
+            frame_url(strategy, "app_0000000a", own),
+            own,
+            "already its own origin"
+        );
     }
+    for unusable in ["", "not a url"] {
+        assert_eq!(
+            frame_url(
+                AppSiteStrategy::LocalhostSubdomain,
+                "app_0000000a",
+                unusable
+            ),
+            unusable
+        );
+    }
+}
+
+#[test]
+fn app_base_url_is_the_app_tree_of_its_serve_url() {
+    assert_eq!(
+        app_base_url(
+            "http://127.0.0.1:4100/apps/app_0000000a/index.html?x=1",
+            "app_0000000a"
+        ),
+        Some("http://127.0.0.1:4100/apps/app_0000000a/".to_string())
+    );
+    assert_eq!(
+        app_base_url("http://127.0.0.1:4100/apps/app_0000000a/", "app_0000000a"),
+        Some("http://127.0.0.1:4100/apps/app_0000000a/".to_string())
+    );
+    assert_eq!(
+        app_base_url("http://127.0.0.1:5173/editor", "app_0000000a"),
+        None
+    );
 }

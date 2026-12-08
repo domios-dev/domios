@@ -3,7 +3,7 @@ use std::fs;
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
-use super::app_server::{loopback_equivalent, matches_backend_mount};
+use super::app_server::matches_backend_mount;
 use super::backend::is_http_2xx_or_3xx;
 use super::store;
 use super::types::{
@@ -330,18 +330,14 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
     let initial_port = runtime.port.expect("allocated backend port");
 
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let html_resp = client
-        .get(loopback_equivalent(&opened.serve_url))
-        .send()
-        .await
-        .unwrap();
+    let html_resp = client.get(&opened.serve_url).send().await.unwrap();
     assert_eq!(html_resp.status(), 200);
     let html = html_resp.text().await.unwrap();
     assert!(html.contains("/__domios/bridge.js"));
     assert!(html.contains("Static UI"));
 
-    let opened_url = loopback_equivalent(&opened.serve_url);
-    let base_app_url = opened_url
+    let base_app_url = opened
+        .serve_url
         .trim_end_matches("index.html")
         .trim_end_matches('/');
     let ping_resp = client
@@ -355,6 +351,8 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
     assert_eq!(ping_json["query"], "hello");
     assert_eq!(ping_json["appId"], opened.app_id);
     assert_eq!(ping_json["custom"], "enabled");
+
+    super::backend_site_tests::assert_tooling_and_frame_sites(&client, &opened, base_app_url).await;
 
     let echo_resp = client
         .post(format!("{base_app_url}/api/echo"))
@@ -458,8 +456,8 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
         .as_ref()
         .and_then(|r| r.port)
         .expect("launched port");
-    let launched_url = loopback_equivalent(&launched.serve_url);
-    let launch_base = launched_url
+    let launch_base = launched
+        .serve_url
         .trim_end_matches("index.html")
         .trim_end_matches('/');
     let launch_ping: serde_json::Value = client
@@ -523,7 +521,7 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
     .expect("open pure backend app");
     assert_eq!(pure_app.source, WorkspaceAppSource::Backend);
     let pure_html = client
-        .get(loopback_equivalent(&pure_app.serve_url))
+        .get(&pure_app.serve_url)
         .send()
         .await
         .unwrap()
@@ -817,7 +815,7 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     for inst in [&inst_gen, &inst_team] {
         let html = client
-            .get(loopback_equivalent(&inst.serve_url))
+            .get(&inst.serve_url)
             .send()
             .await
             .unwrap()
@@ -825,8 +823,8 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
             .await
             .unwrap();
         assert!(html.contains("Monitor v1"));
-        let inst_url = loopback_equivalent(&inst.serve_url);
-        let base = inst_url
+        let base = inst
+            .serve_url
             .trim_end_matches("index.html")
             .trim_end_matches('/');
         let api: serde_json::Value = client
@@ -910,7 +908,7 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
         assert!(rt.port.is_some());
 
         let html = client
-            .get(loopback_equivalent(&live.serve_url))
+            .get(&live.serve_url)
             .send()
             .await
             .unwrap()
@@ -920,8 +918,8 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
         assert!(html.contains("/__domios/bridge.js"));
         assert!(html.contains("Monitor v2"));
 
-        let live_url = loopback_equivalent(&live.serve_url);
-        let base = live_url
+        let base = live
+            .serve_url
             .trim_end_matches("index.html")
             .trim_end_matches('/');
         let api: serde_json::Value = client
@@ -1124,7 +1122,7 @@ async fn save_over_existing_slug_fans_out_reload_and_restarts_sibling_backend() 
         let rt = live.backend_runtime.as_ref().expect("backend_runtime");
         assert_eq!(rt.status, AppBackendStatus::Running);
         let html = client
-            .get(loopback_equivalent(&live.serve_url))
+            .get(&live.serve_url)
             .send()
             .await
             .unwrap()
@@ -1133,8 +1131,8 @@ async fn save_over_existing_slug_fans_out_reload_and_restarts_sibling_backend() 
             .unwrap();
         assert!(html.contains("Office v2"));
 
-        let live_url = loopback_equivalent(&live.serve_url);
-        let base = live_url
+        let base = live
+            .serve_url
             .trim_end_matches("index.html")
             .trim_end_matches('/');
         let api: serde_json::Value = client

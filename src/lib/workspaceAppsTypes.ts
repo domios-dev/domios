@@ -301,7 +301,10 @@ export interface ActiveAppInstance {
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
   backend_runtime?: AppBackendRuntimeInfo | null;
+  /** App URL for processes (CLIs, agents); never framed. */
   serve_url: string;
+  /** The same app on its own browser site, issued by the daemon; the only URL a frame loads. */
+  frame_url: string;
   controller_tab_id: string | null;
   controller_tab_title?: string | null;
   scope?: AppScope;

@@ -32,6 +32,8 @@ export interface EmbedActiveAppLike {
   open_handles?: string[];
   embeds?: readonly AppEmbedSpec[] | null;
   serve_url: string;
+  /** Browser-site URL of a locally served app; embeds frame this, never `serve_url`. */
+  frame_url: string;
   revision: number;
   state?: unknown;
   backend_runtime?: { status: string; error?: string | null } | null;
@@ -197,7 +199,7 @@ function sameScope(a: EmbedAppScope | null | undefined, b: EmbedAppScope): boole
  * declared on `route` and working identically locally and over Owner Mesh.
  */
 export function buildChatEmbedUrl(
-  instance: Pick<EmbedActiveAppLike, "app_id" | "serve_url" | "revision">,
+  instance: Pick<EmbedActiveAppLike, "app_id" | "frame_url" | "revision">,
   view: Pick<AppEmbedSpec, "id" | "route">,
   params: Record<string, unknown>,
   peerId: string | null | undefined,
@@ -217,7 +219,7 @@ export function buildChatEmbedUrl(
     basePrefix = `/mesh-apps/${encodeURIComponent(peerId)}/${encodeURIComponent(instance.app_id)}`;
   } else {
     try {
-      const parsed = new URL(instance.serve_url);
+      const parsed = new URL(instance.frame_url);
       baseOrigin = parsed.origin;
       const appPathMatch = /^(\/apps\/[^/]+)/.exec(parsed.pathname);
       basePrefix = appPathMatch ? appPathMatch[1] : "";

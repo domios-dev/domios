@@ -51,7 +51,7 @@ function sampleInstance(appId = "app_b1", slug = "audio-studio"): ActiveAppInsta
     title: "Audio Studio",
     saved: true,
     source: { kind: "dir", path: "/tmp/audio-studio", entry: "index.html" },
-    serve_url: `http://127.0.0.1:4123/apps/${appId}/index.html`,
+    serve_url: `http://127.0.0.1:4123/apps/${appId}/index.html`, frame_url: `http://127.0.0.1:4123/apps/${appId}/index.html`,
     controller_tab_id: null,
     scope: { kind: "team", team_id: "team-1" },
     revision: 1,
