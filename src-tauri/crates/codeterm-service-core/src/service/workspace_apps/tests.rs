@@ -802,7 +802,11 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
     // The OS resolver may not resolve `*.localhost`, so connect by IP and name the site in Host.
     // Local tooling (an agent's curl) reaches a remote app through the loopback IP as well.
     let site_host = mesh_origin.trim_start_matches("http://").to_string();
-    let origin = format!("http://127.0.0.1:{mesh_port}");
+    let origin = if cfg!(windows) {
+        format!("http://127.0.0.1:{mesh_port}")
+    } else {
+        mesh_origin.clone()
+    };
     if cfg!(windows) {
         let tooling = reqwest::Client::new()
             .get(format!(
@@ -813,10 +817,16 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
             .unwrap();
         assert_eq!(tooling.status(), 200, "local tooling reaches remote apps");
         assert_eq!(tooling.text().await.unwrap(), "0123456789");
+    } else if cfg!(target_os = "linux") {
+        assert!(
+            site_host.starts_with("127.0.") && !site_host.starts_with("127.0.0.1:"),
+            "a dedicated Linux site is addressed by its own loopback IP: {site_host}"
+        );
     } else {
         assert_eq!(
-            mesh_origin, origin,
-            "a dedicated site is addressed by its own IP"
+            mesh_origin,
+            format!("http://127.0.0.1:{mesh_port}"),
+            "a dedicated macOS site is addressed by its own port"
         );
     }
 
