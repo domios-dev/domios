@@ -91,7 +91,8 @@ struct ClientLogger(NonBlockingLog);
 
 impl log::Log for ClientLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target() == "native_updater" && metadata.level() <= log::Level::Info
+        matches!(metadata.target(), "native_updater" | "app_surfaces")
+            && metadata.level() <= log::Level::Info
     }
 
     fn log(&self, record: &log::Record<'_>) {

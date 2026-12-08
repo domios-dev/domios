@@ -2,13 +2,11 @@
 //! frontend which app origins died so only those apps show "App stopped" and reload.
 //! Windows (WebView2) reports it natively; other platforms report from their own app surfaces.
 
-#[cfg(windows)]
 use serde::Serialize;
 
-#[cfg(windows)]
+/// Emitted on Windows by the WebView2 frame-crash handler and elsewhere by native app surfaces.
 pub(crate) const EVENT_APP_SURFACE_CRASHED: &str = "workspace-app-surface-crashed";
 
-#[cfg(windows)]
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub(crate) struct AppSurfaceCrashed {
     pub app_ids: Vec<String>,
@@ -16,6 +14,7 @@ pub(crate) struct AppSurfaceCrashed {
 }
 
 /// Origins (scheme://host:port) of the failed frames' URLs, deduplicated, invalid URLs dropped.
+/// Native app surfaces name their app directly, so only WebView2 frame crashes need origins.
 #[cfg(any(windows, test))]
 pub(crate) fn crashed_frame_origins<'a>(sources: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut origins: Vec<String> = Vec::new();

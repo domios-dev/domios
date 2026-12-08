@@ -152,7 +152,7 @@ fn frontend_shell_contract_confines_navigation_and_remote_capabilities() {
         capability["remote"]["urls"],
         serde_json::json!(["http://127.0.0.1:7686/*"])
     );
-    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    assert_eq!(capability["webviews"], serde_json::json!(["main"]));
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn frontend_shell_contract_limits_native_permissions_to_the_exact_frontend_origi
         let capability: serde_json::Value =
             serde_json::from_str(&daemon_capability(origin).unwrap()).unwrap();
         assert_eq!(capability["local"], false);
-        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+        assert_eq!(capability["webviews"], serde_json::json!(["main"]));
         assert_eq!(
             capability["remote"]["urls"],
             serde_json::json!([format!("{origin}/*")])

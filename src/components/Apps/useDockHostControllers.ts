@@ -17,6 +17,7 @@ import {
 } from "../../lib/workspaceApps";
 import type { TearOffDragHandoff } from "./workspaceAppEdgeSnapModel";
 import {
+  closeWorkspaceAppWindow,
   getRememberedDetachedApp,
   isNativeDesktopAppWindowsSupported,
   markRememberedDetachedState,
@@ -76,6 +77,7 @@ export function useWorkspaceAppPlacementSync(params: {
       }
       const zone = normalizeDockZone(event.zone) ?? undefined;
       const target = event.target === "floating" ? "floating" : "tab";
+      const wasDetached = workspaceAppWindowStore.isDetached(appId);
       const result = workspaceAppWindowStore.applyPlacement({
         action: event.action,
         appId,
@@ -92,6 +94,11 @@ export function useWorkspaceAppPlacementSync(params: {
         if (DEV_BUILD) console.warn("[workspace-apps] placement refused:", event, result.error);
         onRefusedRef.current(placementRefusalNotice(event, result.message));
         return;
+      }
+      // One instance, one view: a torn-off app placed back in the host leaves its OS window.
+      if (wasDetached && !workspaceAppWindowStore.isDetached(appId)) {
+        markRememberedDetachedState(appId, false);
+        void closeWorkspaceAppWindow(appId).catch(() => undefined);
       }
       if (event.action === "dock") {
         workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);

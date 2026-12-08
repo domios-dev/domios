@@ -394,6 +394,12 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
       onPointerDown={() => {
         if (mode === "floating") onBringToFront(app.app_id);
       }}
+      // A click inside a native child webview never reaches the host; its slot takes focus instead.
+      onFocusCapture={(event) => {
+        if (mode === "floating" && event.target instanceof HTMLElement && event.target.hasAttribute("data-native-app-surface")) {
+          onBringToFront(app.app_id);
+        }
+      }}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && event.animationName === "app-surface-morph-restore") {
           clearMorphRestoring();

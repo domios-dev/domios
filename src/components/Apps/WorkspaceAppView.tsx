@@ -3,7 +3,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -71,6 +70,9 @@ import {
 import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import { isAppSurfaceCrash, subscribeAppSurfaceCrashed } from "./appSurfaceFaults";
+import { APP_FRAME_ALLOW, APP_FRAME_SANDBOX, hiddenFrameStyle } from "./appSurfaceHost";
+import { NativeAppSurfaceSlot } from "./nativeSurface/NativeAppSurfaceSlot";
+import { useNativeAppSurface } from "./nativeSurface/useNativeAppSurface";
 import {
   appSurface,
   createEmptyDockZones,
@@ -124,14 +126,6 @@ export interface WorkspaceAppViewProps {
   surfaceVisible?: boolean;
   surfaceZIndex?: number;
   surfaceTestHooks?: SurfaceHostTestHooks;
-}
-
-/**
- * A hidden app is not rendered (display:none stops its animation frames and throttles timers).
- * An app holding the keepalive lease is only made invisible, so its timers keep full rate.
- */
-function hiddenFrameStyle(keepAlive: boolean): CSSProperties {
-  return keepAlive ? { visibility: "hidden", pointerEvents: "none" } : { display: "none" };
 }
 
 export function WorkspaceAppView({
@@ -263,11 +257,18 @@ export function WorkspaceAppView({
     () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
   );
+  const native = useNativeAppSurface({
+    appId: app.app_id,
+    peerId: remotePeerId,
+    isSurface,
+    mode,
+    onAskShortcut: () => onAskShortcutRef.current(),
+  });
   const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice, keepAliveWhenHidden } = useWorkspaceAppBridge(
     bridgeApp,
     controllerLabel,
     {
-      enabled: !isSurface,
+      enabled: !isSurface && native.backend === "iframe",
       peerId: explicitPeerId,
       mode,
       surfaceVisible,
@@ -301,13 +302,13 @@ export function WorkspaceAppView({
     agentTabs,
     generalTab,
     iframeRef,
-    captureTargetRef: isSurface ? bodyWrapRef : undefined,
+    captureTargetRef: isSurface || native.active ? bodyWrapRef : undefined,
     containerRef: rootRef,
     stateOverride: askStateOverride,
     enabled: canAreaAsk && surfaceVisible !== false,
     allowUnfocusedDocumentShortcut: mode === "detached",
     onBeforeToggle: () => closeAllMenus(),
-    requestInspectSnapshot,
+    requestInspectSnapshot: native.requestInspectSnapshot ?? requestInspectSnapshot,
     onNotice: showLocalNotice,
     onError: setActionError,
     captureDeps: askCaptureDeps,
@@ -340,7 +341,7 @@ export function WorkspaceAppView({
     handleExitingTransitionEnd,
     handleHairlineTransitionEnd,
   } = useSeamlessAppFrame({
-    target: frameTarget,
+    target: native.backend === "iframe" ? frameTarget : null,
     activeIframeRef: iframeRef,
     pendingIframeRef,
     onFrameReady: handleIframeLoad,
@@ -370,7 +371,7 @@ export function WorkspaceAppView({
   const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
   const healthIndicator = resolveFrameHealthIndicator({
     appTitle: app.title,
-    failedReload,
+    failedReload: failedReload ?? native.failedReload,
     backendRuntime: app.backend_runtime,
   });
 
@@ -501,7 +502,7 @@ export function WorkspaceAppView({
   const isCompactMode = isFloating || isDocked;
   const dragRegionProps = isDetached ? ({ "data-tauri-drag-region": "" } as const) : undefined;
   const showPopOutButton = (canPopOut ?? isNativeDesktopAppWindowsSupported()) && !isDetached;
-  const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
+  const activeNotice = notice ?? native.notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
 
   const triggerDockRight = (position?: DockRightPosition) => {
     closeAllMenus();
@@ -951,7 +952,23 @@ export function WorkspaceAppView({
             testHooks={surfaceTestHooks}
             onLiveStateChange={setLiveSurfaceState}
           />
-        ) : resolvedUrls && frameAdmitted ? (
+        ) : resolvedUrls && native.active ? (
+          <NativeAppSurfaceSlot
+            surfaceKey={native.surfaceKey}
+            app={bridgeApp}
+            bridgePeerId={explicitPeerId}
+            frame={frameTarget}
+            controllerLabel={controllerLabel}
+            mode={mode}
+            visible={surfaceVisible !== false}
+            windowFocused={windowFocused}
+            zIndex={surfaceZIndex ?? (isFloating ? 45 : 26)}
+            hostCover={areaAsk.active}
+            stopped={appStopped}
+            reloadNonce={reloadNonce}
+            chromeRef={rootRef}
+          />
+        ) : resolvedUrls && native.backend === "pending" ? null : resolvedUrls && frameAdmitted ? (
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";
@@ -967,8 +984,8 @@ export function WorkspaceAppView({
                 tabIndex={isPending || isExiting ? -1 : undefined}
                 className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
                 style={framesHidden ? hiddenFrameStyle(keepAliveWhenHidden) : shieldFrame ? { pointerEvents: "none" } : undefined}
-                sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
-                allow="autoplay; fullscreen; pointer-lock"
+                sandbox={APP_FRAME_SANDBOX}
+                allow={APP_FRAME_ALLOW}
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}
                 onError={() => handleFrameError(frame.role, frame.key)}
                 onTransitionEnd={

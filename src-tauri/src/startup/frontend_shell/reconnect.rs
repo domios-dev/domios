@@ -473,7 +473,7 @@ async fn show_failure(
         supervisor.reconnect.incident.lock().waiting = false;
         if let Some(window) = handle
             .get_webview_window("starting")
-            .or_else(|| handle.get_webview_window("main"))
+            .or_else(|| crate::main_view::main_view(&handle))
         {
             surfaces::show_start_failure_recorded(&window, &detail);
         }

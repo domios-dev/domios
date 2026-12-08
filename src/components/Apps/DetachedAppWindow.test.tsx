@@ -184,7 +184,8 @@ describe("DetachedAppWindow frameless chrome", () => {
     expect(closeWindow).toHaveBeenCalledWith("app-pending");
   });
 
-  it("shows collapsed Details on fetch error without auto-closing the detached window", async () => {
+  it("keeps loading through an early fetch error, then shows collapsed Details without auto-closing", async () => {
+    vi.useFakeTimers();
     const closeWindow = vi.fn(async () => true);
     __setNativeAppWindowsAdapterForTest(makeAdapter(closeWindow));
     __setWorkspaceAppsClientForTest({
@@ -197,6 +198,11 @@ describe("DetachedAppWindow frameless chrome", () => {
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
+    });
+
+    expect(host.textContent).not.toContain("Couldn't reach Domios to load this app.");
+    await act(async () => {
+      vi.advanceTimersByTime(8_000);
     });
 
     expect(closeWindow).not.toHaveBeenCalled();

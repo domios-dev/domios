@@ -167,8 +167,10 @@ export function DetachedAppWindow({
     }
   }, [app?.title]);
 
+  // A window torn off a moment ago can fail its first fetch before its connection is up; the
+  // feed refreshes on app events, so an error only counts once the load deadline has passed.
   useEffect(() => {
-    if (app || allAppsFeed.loaded || allAppsFeed.error) {
+    if (app || (allAppsFeed.loaded && !allAppsFeed.error)) {
       setLoadTimedOut(false);
       return;
     }
@@ -276,7 +278,7 @@ export function DetachedAppWindow({
   ) : undefined;
 
   const windowFrame = frameState.platform === "linux" && !frameState.maximized ? "inset" : "none";
-  const loadFailed = !app && (Boolean(allAppsFeed.error) || (loadTimedOut && !allAppsFeed.loaded));
+  const loadFailed = !app && loadTimedOut;
 
   return (
     <div

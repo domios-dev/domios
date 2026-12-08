@@ -84,7 +84,7 @@ pub(super) async fn retry_once(
     let Some(attachment) = attachment else {
         return reinitialize_client(app, false, manual).await;
     };
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = crate::main_view::main_view(&app) else {
         drop(attachment);
         return reinitialize_client(app, false, manual).await;
     };
@@ -120,7 +120,7 @@ async fn recover_attachment(
     recreate: bool,
 ) -> Result<(), FrontendFailure> {
     ensure_server_attachment(&app, expected)?;
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = crate::main_view::main_view(&app) else {
         crate::deep_links::register_deep_links(&app).map_err(|error| error.to_string())?;
         run_on_main_thread(app.clone(), |handle| {
             crate::startup::desktop_lifecycle::show_or_create(&handle)

@@ -9,6 +9,12 @@ pub(crate) fn handle_window_event(
         crate::app_windows::handle_detached_window_event(window, event);
         return;
     }
+    if window.label() == crate::main_view::MAIN_VIEW_LABEL
+        && matches!(event, tauri::WindowEvent::Destroyed)
+    {
+        crate::main_view::forget(window.app_handle());
+        crate::app_surfaces::host_window_destroyed(window.app_handle());
+    }
     if window.label() == "main"
         && matches!(event, tauri::WindowEvent::Destroyed)
         && crate::app_windows::should_close_detached_windows_on_main_destroyed(

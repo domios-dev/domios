@@ -527,6 +527,7 @@ pub fn create_window(
                 navigation_identity(payload.url())
             );
             if payload.event() == tauri::webview::PageLoadEvent::Started {
+                crate::app_surfaces::host_document_replaced(window.app_handle());
                 observe_navigation(
                     window,
                     payload.url().clone(),
@@ -578,6 +579,7 @@ pub fn create_window(
         .build()
     {
         Ok(window) => {
+            crate::main_view::remember(&window);
             initial_document::supervise(app.clone(), view_generation);
             Ok(window)
         }
@@ -641,7 +643,7 @@ static ON_RECOVERY_SURFACE: AtomicBool = AtomicBool::new(false);
 static ON_START_FAILURE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn rebind_active_view(app: &codeterm_client_shell::app_runtime::AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = crate::main_view::main_view(app) else {
         return;
     };
     let Ok(url) = window.url() else {
@@ -670,7 +672,7 @@ pub(crate) fn server_disconnected(
 ) {
     if let Some(window) = app
         .get_webview_window("starting")
-        .or_else(|| app.get_webview_window("main"))
+        .or_else(|| crate::main_view::main_view(&app))
     {
         show_unavailable(
             &window,
@@ -700,8 +702,7 @@ pub(super) fn run_shell_action(app: &codeterm_client_shell::app_runtime::AppHand
         return;
     };
     // Retry and Quit act on the application, so no window lookup can swallow the click.
-    let window = app
-        .get_webview_window("main")
+    let window = crate::main_view::main_view(app)
         .filter(|window| window.is_visible().unwrap_or(false))
         .or_else(|| app.get_webview_window("starting"));
     let outcome = match (action, window) {
@@ -908,6 +909,7 @@ fn observe_navigation(
                         crate::host_ports::native_client::startup_reached(
                             crate::host_ports::native_client::ClientStartupStage::DeskInteractive,
                         );
+                        crate::app_surfaces::host_interactive(&handle);
                         reconnect::root_ready(&handle, generation);
                     }
                     Ok(())
@@ -1021,7 +1023,7 @@ pub fn start(app: codeterm_client_shell::app_runtime::AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let epoch = *windows.borrow_and_update();
-            if let Some(window) = app.get_webview_window("main").filter(|_| epoch.available) {
+            if let Some(window) = crate::main_view::main_view(&app).filter(|_| epoch.available) {
                 let attachment = app
                     .try_state::<ServerApiAttachmentSlot>()
                     .and_then(|slot| slot.current());

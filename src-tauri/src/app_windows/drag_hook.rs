@@ -335,7 +335,7 @@ fn read_main_window_metrics(window: &WebviewWindow) -> Option<MainWindowMetrics>
         UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsWindowVisible},
     };
 
-    let main_window = window.app_handle().get_webview_window("main")?;
+    let main_window = crate::main_view::main_view(window.app_handle())?;
     let main_hwnd = main_window.hwnd().ok().map(|raw| raw.0 as HWND);
     let visible = match main_hwnd {
         Some(hwnd) => unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 },

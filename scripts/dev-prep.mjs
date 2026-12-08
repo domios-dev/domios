@@ -46,6 +46,7 @@ const inputPathspecs = [
   "pnpm-workspace.yaml",
   "rust-toolchain.toml",
   "index.html",
+  "app-embed.html",
   "tsconfig.json",
   "tsconfig.node.json",
   "vite.config.mts",

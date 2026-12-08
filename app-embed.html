@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Workspace App</title>
+    <!-- One native child webview per Workspace App: a lean page that hosts only the app frame and its bridge. -->
+    <script>
+      (function () {
+        try {
+          var vars = JSON.parse(localStorage.getItem("codeterm-theme-css-v1") || "null");
+          if (!vars || typeof vars !== "object") return;
+          var root = document.documentElement;
+          Object.keys(vars).forEach(function (key) {
+            if (key.indexOf("--ct-") === 0 && typeof vars[key] === "string") root.style.setProperty(key, vars[key]);
+          });
+        } catch (_) {
+          /* first-paint theme cache is best effort */
+        }
+      })();
+    </script>
+    <style>
+      html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ct-bg, #0d1117); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/appEmbed.tsx"></script>
+  </body>
+</html>

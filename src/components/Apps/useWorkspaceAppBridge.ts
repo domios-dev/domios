@@ -84,6 +84,8 @@ export interface WorkspaceAppBridgeOptions {
   onPendingReady?: () => void;
   onActiveReady?: () => void;
   onAskShortcut?: () => void;
+  /** Places and focuses an app this one opened; an embedded child page forwards it to the host. */
+  onOpenAppPlacement?: (instance: ActiveAppInstance, peerId: string | null) => void;
 }
 
 export function useWorkspaceAppBridge(
@@ -115,6 +117,8 @@ export function useWorkspaceAppBridge(
   onActiveReadyRef.current = options?.onActiveReady;
   const onAskShortcutRef = useRef(options?.onAskShortcut);
   onAskShortcutRef.current = options?.onAskShortcut;
+  const onOpenAppPlacementRef = useRef(options?.onOpenAppPlacement);
+  onOpenAppPlacementRef.current = options?.onOpenAppPlacement;
   const readySeenRef = useRef(false);
   const frameReadyForMessagesRef = useRef(false);
   const messageListenerReadyRef = useRef(false);
@@ -493,7 +497,8 @@ export function useWorkspaceAppBridge(
               payload: buildLinkPayloadFromRequest(opened.object, data.payload),
             });
             if (modeRef.current !== "detached") {
-              applyOpenAppPlacementAndFocus(opened.instance, targetPeer);
+              const place = onOpenAppPlacementRef.current ?? applyOpenAppPlacementAndFocus;
+              place(opened.instance, targetPeer);
             }
           },
         }).then((outcome) => {

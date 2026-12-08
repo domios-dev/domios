@@ -11,6 +11,7 @@ import type { Tab, Workspace } from "../../lib/types";
 import type { Notification } from "../../lib/notificationTypes";
 import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 import {
+  appSelectionLeftBehind,
   useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
@@ -20,6 +21,8 @@ import {
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
+import { traceDockEvent } from "./dockZoneTrace";
+import { appSurfaceVisible } from "./appSurfaceVisibility";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
@@ -179,6 +182,19 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (activeWorkspaceId) {
       workspaceAppWindowStore.setActiveWorkspace(activeWorkspaceId);
+    }
+  }, [activeWorkspaceId]);
+
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const settledWorkspaceIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    const previous = settledWorkspaceIdRef.current;
+    settledWorkspaceIdRef.current = activeWorkspaceId;
+    if (appSelectionLeftBehind(selectionRef.current, previous, activeWorkspaceId)) {
+      traceDockEvent({ cause: "app-tab-left-behind", app: selectionRef.current.activeAppId, from: previous, to: activeWorkspaceId });
+      workspaceAppsSelectionStore.close();
     }
   }, [activeWorkspaceId]);
 
@@ -756,12 +772,13 @@ export function WorkspaceAppHostLayer({
         zIndex: 45,
       };
       const edgeAnchor: StickyEdgeAnchor | null = entry?.edgeAnchor ?? null;
-      const visible =
-        mode === "floating"
-          ? true
-          : mode === "docked"
-            ? navigationReady && mainView === "workspace" && dockLayout.slotsByKey.has(appId)
-            : navigationReady && mainView === "workspace" && selection.activeAppId === app.app_id;
+      const visible = appSurfaceVisible({
+        mode,
+        navigationReady,
+        workspaceViewShown: mainView === "workspace",
+        hasDockSlot: dockLayout.slotsByKey.has(appId),
+        selected: selection.activeAppId === app.app_id,
+      });
       items.push({ app, mode, dockZone, floating, edgeAnchor, visible });
     }
     return items;

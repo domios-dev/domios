@@ -51,7 +51,9 @@ export function playOneShotFocusHighlight(surface: HTMLElement): void {
 }
 
 export function moveKeyboardFocusToSurface(surface: HTMLElement): void {
-  const focusTarget = surface.querySelector<HTMLElement>("iframe, [data-testid='stream-surface']");
+  const focusTarget = surface.querySelector<HTMLElement>(
+    "iframe, [data-testid='stream-surface'], [data-native-app-surface]",
+  );
   if (focusTarget && typeof focusTarget.focus === "function") {
     focusTarget.focus({ preventScroll: true });
     if (document.activeElement === focusTarget) return;

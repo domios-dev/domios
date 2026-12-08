@@ -76,7 +76,7 @@ fn is_safe_id_segment(segment: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-fn is_valid_app_id(app_id: &str) -> bool {
+pub(crate) fn is_valid_app_id(app_id: &str) -> bool {
     if app_id.is_empty() || app_id.len() > MAX_APP_ID_LEN {
         return false;
     }
@@ -383,9 +383,8 @@ fn read_window_info(app_id: &str, window: &Window) -> Option<DetachedAppWindowIn
     })
 }
 
-fn resolve_base_frontend_url(app: &AppHandle) -> Result<Url, String> {
-    if let Some(url) = app
-        .get_webview_window("main")
+pub(crate) fn resolve_base_frontend_url(app: &AppHandle) -> Result<Url, String> {
+    if let Some(url) = crate::main_view::main_view(app)
         .and_then(|window| window.url().ok())
         .filter(|url| matches!(url.scheme(), "http" | "https" | "tauri"))
     {
@@ -409,7 +408,7 @@ fn resolve_base_frontend_url(app: &AppHandle) -> Result<Url, String> {
         .map_err(|error| format!("Could not resolve frontend URL for detached app window: {error}"))
 }
 
-fn detached_bootstrap_script(app: &AppHandle, target_url: &Url) -> Option<String> {
+pub(crate) fn detached_bootstrap_script(app: &AppHandle, target_url: &Url) -> Option<String> {
     let attachment = app
         .try_state::<ServerApiAttachmentSlot>()
         .and_then(|slot| slot.current())?;
@@ -489,18 +488,30 @@ pub(crate) fn detached_window_capability_json(
 }
 
 fn ensure_detached_window_capabilities(app: &AppHandle, target_url: &Url) {
+    ensure_runtime_capabilities(app, target_url, "detached", detached_window_capability_json);
+}
+
+/// Installs, once per scope and origin, the runtime capability that lets secondary shell pages
+/// (detached windows, app surfaces) reach native commands from the page origin they load.
+pub(crate) fn ensure_runtime_capabilities(
+    app: &AppHandle,
+    target_url: &Url,
+    scope: &str,
+    capability_json: fn(&str, Option<&str>) -> Result<String, serde_json::Error>,
+) {
     let installed = INSTALLED_CAPABILITIES.get_or_init(|| parking_lot::Mutex::new(HashSet::new()));
     let mut keys = installed.lock();
-    if !keys.contains("local") {
-        match detached_window_capability_json("detached-app-shell-local", None)
+    let local_key = format!("{scope}:local");
+    if !keys.contains(&local_key) {
+        match capability_json(&format!("{scope}-app-shell-local"), None)
             .map_err(|error| error.to_string())
             .and_then(|json| app.add_capability(json).map_err(|error| error.to_string()))
         {
             Ok(()) => {
-                keys.insert("local".to_owned());
+                keys.insert(local_key);
             }
             Err(error) => {
-                log::debug!("[app-windows] local capability registration skipped: {error}");
+                log::debug!("[app-windows] {scope} local capability registration skipped: {error}");
             }
         }
     }
@@ -508,17 +519,20 @@ fn ensure_detached_window_capabilities(app: &AppHandle, target_url: &Url) {
         && target_url.host_str() != Some("tauri.localhost")
     {
         let origin = target_url.origin().ascii_serialization();
-        if !keys.contains(&origin) {
-            let identifier = format!("detached-app-shell-remote-{}", keys.len());
-            match detached_window_capability_json(&identifier, Some(&origin))
+        let origin_key = format!("{scope}:{origin}");
+        if !keys.contains(&origin_key) {
+            let identifier = format!("{scope}-app-shell-remote-{}", keys.len());
+            match capability_json(&identifier, Some(&origin))
                 .map_err(|error| error.to_string())
                 .and_then(|json| app.add_capability(json).map_err(|error| error.to_string()))
             {
                 Ok(()) => {
-                    keys.insert(origin);
+                    keys.insert(origin_key);
                 }
                 Err(error) => {
-                    log::debug!("[app-windows] remote capability registration skipped: {error}");
+                    log::debug!(
+                        "[app-windows] {scope} remote capability registration skipped: {error}"
+                    );
                 }
             }
         }

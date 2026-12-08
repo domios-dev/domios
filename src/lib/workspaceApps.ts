@@ -79,6 +79,7 @@ export {
   type PartitionedWorkspaceApps,
 } from "./workspaceAppsScope";
 export {
+  appSelectionLeftBehind,
   resolveAppPeerKey,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,

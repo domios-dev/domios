@@ -76,6 +76,7 @@ import {
   pruneClosedDockKeys,
   type OpenSurfaces,
 } from "./dockLiveness";
+import { traceDockZones } from "./dockZoneTrace";
 
 export const DOCK_LAYOUT_STORAGE_KEY = "codeterm.dockLayout.v3";
 
@@ -155,9 +156,10 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function commit(next: SurfaceWindowState, options: { persist?: boolean } = {}): void {
+function commit(next: SurfaceWindowState, options: { persist?: boolean; cause?: string } = {}): void {
   if (next === state) return;
   const shouldPersist = options.persist ?? true;
+  traceDockZones(options.cause ?? "placement", state, next);
   state = next;
   if (shouldPersist) {
     persistDockLayout(next);
@@ -196,13 +198,14 @@ export const workspaceAppWindowStore = {
     activeWorkspaceId = state.activeWorkspaceId,
   ): void {
     const next = hydrateState(viewport, shellRect, activeWorkspaceId);
+    traceDockZones("rehydrate", state, next.hydrated);
     state = next.hydrated;
     restoredAppIds = next.restoredAppIds;
     restoredTabIds = next.restoredTabIds;
     emit();
   },
   setActiveWorkspace(workspaceId: string): void {
-    commit(setActiveWorkspace(state, workspaceId), { persist: false });
+    commit(setActiveWorkspace(state, workspaceId), { persist: false, cause: "switch" });
   },
   setSurfaceMode(
     surface: SurfaceRef,
@@ -571,7 +574,7 @@ export const workspaceAppWindowStore = {
     openSurfaces = kind === "tab" ? { ...openSurfaces, tabs: ids } : { ...openSurfaces, apps: ids };
     if (!options.prune || ids === null) return;
     const known: OpenSurfaces = kind === "tab" ? { apps: null, tabs: ids } : { apps: ids, tabs: null };
-    commit(rememberRemoved(state, pruneClosedDockKeys(state, known)), { persist: true });
+    commit(rememberRemoved(state, pruneClosedDockKeys(state, known)), { persist: true, cause: `prune-closed-${kind}` });
   },
   pruneWorkspaceSurfaces(
     kind: SurfaceKind,
@@ -580,6 +583,7 @@ export const workspaceAppWindowStore = {
   ): void {
     commit(rememberRemoved(state, pruneClosedSurfaceWindows(state, kind, workspaceId, activeSurfaceIds)), {
       persist: true,
+      cause: `prune-workspace-${kind}:${workspaceId}`,
     });
   },
   pruneWorkspaceApps(workspaceId: string, activeAppIds: readonly string[]): void {

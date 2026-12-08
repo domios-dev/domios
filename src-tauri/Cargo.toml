@@ -63,7 +63,8 @@ sha2 = { version = "0.10", features = ["asm"] }
 codeterm-crash = { path = "crates/codeterm-crash" }
 block2 = "0.6"
 core-foundation = "0.10"
-objc2 = "0.6"
+libc = "0.2"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSView", "NSResponder", "NSPasteboard", "NSImage", "NSBitmapImageRep", "NSImageRep"] }
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSString"] }
@@ -76,7 +77,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 cairo-rs = { version = "0.18", features = ["png"] }
+gtk = "0.18"
 webkit2gtk = "2.0"
+
+# Native per-app child webviews (Window::add_child); Windows keeps app iframes.
+[target.'cfg(not(windows))'.dependencies]
+tauri = { version = "2", features = ["unstable"] }
 
 [features]
 dev-updater-allowlocal = ["codeterm-client-shell/dev-updater-allowlocal"]

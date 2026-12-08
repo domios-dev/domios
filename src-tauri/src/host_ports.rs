@@ -132,13 +132,13 @@ impl ClientRootRenderLatch {
 /// subframe navigations through the main view's navigation guard. Other windows have no guard.
 #[tauri::command]
 pub(crate) fn admit_app_frame_origin(
-    window: codeterm_client_shell::app_runtime::WebviewWindow,
+    webview: crate::main_view::CallerWebview,
     origin: String,
     url_source: Option<bool>,
 ) -> bool {
-    window.label() == "main"
+    webview.label() == crate::main_view::MAIN_VIEW_LABEL
         && crate::startup::frontend_shell::admit_app_frame_origin(
-            &window.app_handle(),
+            webview.app_handle(),
             &origin,
             url_source == Some(true),
         )
@@ -146,24 +146,27 @@ pub(crate) fn admit_app_frame_origin(
 
 #[tauri::command]
 pub(crate) async fn frontend_view_root_ready(
-    window: codeterm_client_shell::app_runtime::WebviewWindow,
+    webview: crate::main_view::CallerWebview,
     view_generation: u64,
     navigation_generation: u64,
 ) -> Result<bool, String> {
-    if window.label() != "main" || view_generation == 0 || navigation_generation == 0 {
+    if webview.label() != crate::main_view::MAIN_VIEW_LABEL
+        || view_generation == 0
+        || navigation_generation == 0
+    {
         return Ok(false);
     }
     let generation = ClientViewGeneration {
         view: view_generation,
         navigation: navigation_generation,
     };
-    let url = window.url().map_err(|error| error.to_string())?;
-    if !crate::startup::frontend_shell::active_view_matches(&window.app_handle(), generation.view)
+    let url = webview.url().map_err(|error| error.to_string())?;
+    if !crate::startup::frontend_shell::active_view_matches(webview.app_handle(), generation.view)
         || webview_diagnostics::root_generation_from_url(&url) != Some(generation)
     {
         return Ok(false);
     }
-    let app = window.app_handle();
+    let app = webview.app_handle();
     let latch = app
         .try_state::<ClientRootRenderLatch>()
         .ok_or_else(|| "Native root-render observer is unavailable".to_string())?;
@@ -178,16 +181,16 @@ pub(crate) async fn frontend_view_root_ready(
 
 #[tauri::command]
 pub(crate) async fn native_terminal_output_flow(
-    window: codeterm_client_shell::app_runtime::WebviewWindow,
+    webview: crate::main_view::CallerWebview,
     update: codeterm_types::native_host::NativeOutputFlow,
 ) -> Result<bool, String> {
-    if window.label() != "main" {
+    if webview.label() != crate::main_view::MAIN_VIEW_LABEL {
         return Err("Primary native view required".into());
     }
     if cfg!(windows) {
         return Ok(false);
     }
-    let app = window.app_handle();
+    let app = webview.app_handle();
     app.try_state::<native_client::NativeHostClientSlot>()
         .ok_or("Native host unavailable")?
         .report_output_flow(None, update)
@@ -195,19 +198,19 @@ pub(crate) async fn native_terminal_output_flow(
 
 #[tauri::command]
 pub(crate) fn native_webview_diagnostics_snapshot(
-    window: codeterm_client_shell::app_runtime::WebviewWindow,
+    webview: crate::main_view::CallerWebview,
 ) -> Option<codeterm_types::native_host::NativeWebviewDiagnosticsSnapshot> {
-    if window.label() != "main" {
+    if webview.label() != crate::main_view::MAIN_VIEW_LABEL {
         return None;
     }
-    let app = window.app_handle();
-    let url = window.url().ok()?;
+    let app = webview.app_handle();
+    let url = webview.url().ok()?;
     let generation = app
         .try_state::<ClientRootRenderLatch>()?
         .acknowledged_generation(&url.origin().ascii_serialization())?;
     if webview_diagnostics::root_generation_from_url(&url)
         .is_some_and(|supplied| supplied != generation)
-        || !crate::startup::frontend_shell::active_view_matches(&app, generation.view)
+        || !crate::startup::frontend_shell::active_view_matches(app, generation.view)
     {
         return None;
     }

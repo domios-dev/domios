@@ -12,7 +12,7 @@ const pluginTooling = new Set([
 ]);
 
 const frontendFiles = new Set([
-  "index.html", "vite.config.mts", "vitest.config.ts", "package.json",
+  "index.html", "app-embed.html", "vite.config.mts", "vitest.config.ts", "package.json",
   "pnpm-lock.yaml", "pnpm-workspace.yaml", "frontend-release-contract.json",
   "biome.json", "knip.json", "scripts/vitest-owned-tests.json",
   "scripts/run-ts-unit-tests.mjs",
