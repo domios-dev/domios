@@ -2,6 +2,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { __setNativeShellForAppFramesForTest } from "../../lib/appFrameAdmission";
+
+const shellInvoke = vi.hoisted(() => ({
+  handler: (async () => undefined) as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>,
+}));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: (cmd: string, args?: Record<string, unknown>) => shellInvoke.handler(cmd, args),
+}));
 import { clearRelayTarget, setRelayTarget } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
@@ -68,6 +77,8 @@ afterEach(async () => {
   __setInvokeForTest(null);
   __setListenForTest(null);
   clearRelayTarget();
+  __setNativeShellForAppFramesForTest(null);
+  shellInvoke.handler = async () => undefined;
 });
 
 describe("app identity", () => {
@@ -237,5 +248,28 @@ describe("remote app sites", () => {
     await render(remote);
     expect(localOrigin).toHaveBeenCalledTimes(2);
     expect(localOrigin.mock.calls[1][2]).not.toBe(firstFrame);
+  });
+});
+
+describe("native shell navigation guard", () => {
+  it("mounts an app frame only after the shell admits the app's site", async () => {
+    let admit!: (ok: boolean) => void;
+    const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+    shellInvoke.handler = (cmd, args) => {
+      calls.push([cmd, args]);
+      return new Promise((resolve) => {
+        admit = resolve;
+      });
+    };
+    __setNativeShellForAppFramesForTest(true);
+
+    const host = await render(makeApp());
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(calls).toEqual([["admit_app_frame_origin", { origin: SITE_A }]]);
+
+    await act(async () => {
+      admit(true);
+    });
+    expect(host.querySelector("iframe")?.getAttribute("src")).toContain(SITE_A);
   });
 });

@@ -51,7 +51,8 @@ import { buildMoreMenuEntries, WorkspaceAppHealthControl } from "./WorkspaceAppH
 import { splitBesideMain, splitMenuState } from "./splitDropActions";
 import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
 import type { AppAskTabCandidate } from "./workspaceAppAskModel";
-import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import { appTargetOrigin, resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import { useAppFrameOriginAdmitted } from "../../lib/appFrameAdmission";
 import {
   buildWorkspaceAppMoreMenuModel,
   resolveAskButtonChrome,
@@ -253,6 +254,7 @@ export function WorkspaceAppView({
     () => (isSurface ? null : resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce)),
     [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
   );
+  const frameAdmitted = useAppFrameOriginAdmitted(resolvedUrls ? appTargetOrigin(resolvedUrls.frameUrl) : null);
   const bridgeApp = useMemo(
     () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
@@ -311,7 +313,7 @@ export function WorkspaceAppView({
     closeAllMenus();
     areaAsk.toggleAsk();
   };
-  const iframeUrl = resolvedUrls?.iframeUrl ?? null;
+  const iframeUrl = frameAdmitted ? (resolvedUrls?.iframeUrl ?? null) : null;
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
     const identityKey = `${app.app_id}:${remotePeerId ?? "self"}`;
@@ -942,7 +944,7 @@ export function WorkspaceAppView({
             testHooks={surfaceTestHooks}
             onLiveStateChange={setLiveSurfaceState}
           />
-        ) : resolvedUrls ? (
+        ) : resolvedUrls && frameAdmitted ? (
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";

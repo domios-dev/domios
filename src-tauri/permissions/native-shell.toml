@@ -2,6 +2,7 @@
 identifier = "allow-native-shell"
 description = "Allows the registered native shell commands in the main window."
 commands.allow = [
+  "admit_app_frame_origin",
   "frontend_view_root_ready",
   "native_terminal_output_flow",
   "open_workspace_app_window",
