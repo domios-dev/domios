@@ -1,0 +1,219 @@
+.workspace-app-header {
+  position: relative;
+}
+
+.workspace-app-iframe-wrap {
+  overflow: hidden;
+}
+
+.workspace-app-iframe.is-layered {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--ct-bg);
+}
+
+.workspace-app-iframe.is-pending {
+  z-index: 1;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.workspace-app-iframe.is-active {
+  z-index: 2;
+  opacity: 1;
+}
+
+.workspace-app-iframe.is-exiting {
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+}
+
+.app-frame-hairline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 1;
+  animation: app-frame-hairline-fade-in 120ms ease forwards;
+  transition: opacity 120ms ease;
+}
+
+.app-frame-hairline.is-leaving {
+  animation: none;
+  opacity: 0;
+}
+
+.app-frame-hairline-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 30%;
+  height: 100%;
+  background: color-mix(in srgb, var(--ct-accent) 60%, transparent);
+  animation: app-frame-hairline-travel 1.2s linear infinite;
+}
+
+@keyframes app-frame-hairline-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes app-frame-hairline-travel {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(333.333%);
+  }
+}
+
+.app-frame-hairline.is-reduced-motion {
+  animation: none;
+  transition: none;
+}
+
+.app-frame-hairline.is-reduced-motion .app-frame-hairline-bar {
+  width: 100%;
+  background: color-mix(in srgb, var(--ct-accent) 40%, transparent);
+  animation: none;
+  transform: none;
+}
+
+.app-frame-stale-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.app-frame-stale-btn:hover,
+.app-frame-stale-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
+  color: var(--ct-fg);
+}
+
+.app-frame-stale-btn:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.app-frame-stale-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-warn);
+  flex-shrink: 0;
+}
+
+.app-frame-stale-popover {
+  min-width: 260px;
+  max-width: 320px;
+  padding: 12px;
+  gap: 10px;
+}
+
+.app-frame-stale-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ct-fg);
+}
+
+.app-frame-stale-popover .ct-btn-outline.app-frame-reload-btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  border-color: var(--ct-border);
+  align-self: flex-start;
+}
+
+.app-frame-stale-popover .ct-btn-outline.app-frame-reload-btn:hover {
+  border-color: var(--ct-border);
+  background: var(--ct-hover);
+}
+
+.app-frame-stale-details {
+  width: 100%;
+  font-size: 12px;
+  color: var(--ct-muted-fg);
+  text-align: left;
+}
+
+.app-frame-stale-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.app-frame-stale-summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-frame-stale-chevron {
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+
+.app-frame-stale-details[open] .app-frame-stale-chevron {
+  transform: rotate(90deg);
+}
+
+.app-frame-stale-pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-bg);
+  color: var(--ct-fg);
+  font-family: var(--ct-font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-app-iframe.is-exiting,
+  .app-frame-hairline,
+  .app-frame-stale-btn,
+  .app-frame-stale-chevron {
+    transition: none;
+    animation: none;
+  }
+
+  .app-frame-hairline-bar {
+    width: 100%;
+    background: color-mix(in srgb, var(--ct-accent) 40%, transparent);
+    animation: none;
+    transform: none;
+  }
+}

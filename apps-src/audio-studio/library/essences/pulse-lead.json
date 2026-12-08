@@ -1,0 +1,57 @@
+{
+  "id": "pulse-lead",
+  "name": "Pulse width lead",
+  "tags": [
+    "lead",
+    "pulse",
+    "hollow"
+  ],
+  "technique": "pulse-width subtractive synthesis",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.amp.velocity", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.keytrack", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.lfo.depth", "knob: native:subtractive.lfo.rate", "knob: native:subtractive.lfo.target", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.pw", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.osc2.detune", "knob: native:subtractive.osc2.level", "knob: native:subtractive.osc2.pw", "knob: native:subtractive.osc2.wave"],
+  "formulas": [
+    "s(t) = +1 if frac(ft) < width else -1"
+  ],
+  "why": "Pulse width changes the harmonic balance, leaving a focused lead with space around it.",
+  "params": {
+    "osc1.pw": {
+      "min": 0.15,
+      "max": 0.5,
+      "default": 0.3
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.006,
+        "d": 0.18,
+        "s": 0.8,
+        "r": 0.22,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.75,
+      "osc1.wave": "pulse",
+      "osc1.level": 0.85,
+      "osc2.wave": "pulse",
+      "osc2.level": 0.45,
+      "osc2.pw": 0.28,
+      "osc2.detune": 5,
+      "filter.type": "lowpass",
+      "filter.cutoff": 3600,
+      "filter.q": 0.8,
+      "filter.keytrack": 0.5,
+      "lfo.target": "pitch",
+      "lfo.rate": 5.5,
+      "lfo.depth": 0.06,
+      "osc1.pw": 0.3
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

@@ -16,6 +16,7 @@ mod cloud_wake_tests;
 mod observation_limit;
 pub(crate) mod origin;
 mod peer_asset;
+mod peer_media;
 mod peer_rail;
 mod peer_stream;
 mod peer_stream_backoff;
@@ -41,6 +42,8 @@ pub(crate) fn register_extensions(builder: &mut codeterm_service_core::service::
 #[cfg(test)]
 use peer_asset::is_relay_asset_path;
 pub use peer_asset::mesh_relay_asset;
+pub(crate) use peer_media::is_relay_media_path;
+pub use peer_media::mesh_relay_media;
 #[cfg(test)]
 use peer_stream::is_streamable_relay_path;
 pub use peer_stream::mesh_relay_stream;
@@ -345,12 +348,7 @@ pub async fn mesh_relay_to_peer(
         caller::bind(caller, &req.method, &req.path, &mut req.body)
             .map_err(|message| (StatusCode::FORBIDDEN, message))?;
     }
-    let is_login_code = path_guard::is_runtime_login_code_relay(&req.method, &req.path, &req.body);
-    path_guard::refuse_non_owner_login_code(
-        matches!(identity, crate::auth::CallerIdentity::Local),
-        is_login_code,
-        &mut req.body,
-    )?;
+    let is_login_code = path_guard::preflight_outbound(&identity, &headers, &mut req)?;
     if let Some(early) = cloud_wake::preflight_cloud_wake(&state, &headers, &req).await? {
         if is_login_code {
             path_guard::zeroize_login_body(&mut req.body);
@@ -403,8 +401,19 @@ pub async fn mesh_relay_to_peer(
             req.body,
         )
         .await?;
+        member_hooks::note(
+            &state,
+            &peer_id,
+            &req.method,
+            &req.path,
+            &analytics_body,
+            &resp,
+        )
+        .await;
         analytics::record_remote_spawn(&state, &req.method, &req.path, &analytics_body, &resp);
-        return Ok(answered_by(resp));
+        return Ok(answered_by(
+            super::chat_segments::hydrate_if_needed(&req.path, resp).await,
+        ));
     }
     let transport =
         cloud_producer::ReadyOutboundTransport::prepare(&state, &peer_id, &peer_name, transport)?;
@@ -535,36 +544,14 @@ pub async fn mesh_relay_to_peer(
         return Ok(answered_by(held));
     }
 
-    // sidebar ghosts it under the report target immediately (no report yet).
-    if let Some((report_to, remote_tab, title, model)) =
-        spawn_registration_from_relay(&cmd.method, &cmd.path, &cmd.body, &resp)
-    {
-        if let Ok(orchestrator) = crate::routes::resolve_tab_async(&state, &report_to).await {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let workers = state.svc.remote_workers.clone();
-            let orchestrator_tab = orchestrator.clone();
-            let peer_label = peer_name.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                workers.record_spawn(
-                    &orchestrator_tab,
-                    &peer_label,
-                    &remote_tab,
-                    &title,
-                    model,
-                    now_ms,
-                );
-            })
-            .await;
-            state.svc.emit_remote_workers_changed(&orchestrator);
-        }
-    }
+    member_hooks::register_spawn(&state, &peer_name, &cmd, &resp).await;
+    member_hooks::note(&state, &peer_id, &cmd.method, &cmd.path, &cmd.body, &resp).await;
 
     analytics::record_remote_spawn(&state, &cmd.method, &cmd.path, &cmd.body, &resp);
 
-    Ok(answered_by(resp))
+    Ok(answered_by(
+        super::chat_segments::hydrate_if_needed(&cmd.path, resp).await,
+    ))
 }
 
 pub async fn mesh_relay(
@@ -1154,6 +1141,7 @@ fn copy_content_type(from: &reqwest::Response, fallback: &'static str) -> Header
         .unwrap_or_else(|| HeaderValue::from_static(fallback))
 }
 
+mod member_hooks;
 mod path_guard;
 mod peer_authorization;
 mod peer_resolution;

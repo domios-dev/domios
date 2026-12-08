@@ -18,15 +18,18 @@
 }
 
 .ct-user-bubble-row {
-  --ct-bubble-max: min(40rem, 85%);
+  --ct-bubble-max: 100%;
   --ct-delivery-space: 7px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  max-width: var(--ct-bubble-max);
+}
+
+.ct-user-bubble-row:has(> .ct-delivery:not(.ct-delivery--inline)) {
   max-width: min(var(--ct-bubble-max), calc(100% - var(--ct-delivery-space) - 8px));
 }
 
 @container (max-width: 479px) {
-  .ct-user-bubble-row { --ct-bubble-max: 88%; }
   .ct-user-bubble { --ct-bubble-pad-x: 14px; }
 }
 
@@ -176,3 +179,47 @@
   .ct-delivery__dot { animation: none; opacity: 0.8; }
   .ct-delivery__dot::before { animation: none; opacity: 0; }
 }
+
+/* Queue: messages still waiting for the agent sit under one "Queued" line, a little quieter than delivered ones.
+   The next to go shows; later ones fold under "N more queued". The line says it, so the row drops its own
+   waiting dot and the card its done tick. */
+.ct-chat-queue-divider { margin-top: 6px; }
+.ct-chat-queue-divider [role="separator"] { margin-bottom: 8px; }
+.ct-chat-queued { opacity: 0.72; transition: opacity 160ms ease; }
+.ct-chat-queued:hover, .ct-chat-queued:focus-within { opacity: 1; }
+.ct-chat-queued .ct-delivery[data-state="queued"],
+.ct-chat-queued .ct-tool-status-icon { visibility: hidden; }
+.ct-chat-queued[data-fresh] { animation: ct-queue-drop 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.ct-chat-queue-count { display: inline-block; animation: ct-queue-roll 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.ct-chat-queue-more {
+  display: block;
+  margin: -2px auto 10px;
+  width: 100%;
+  max-width: 56rem;
+  padding: 2px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ct-muted-fg);
+}
+.ct-chat-queue-more:hover { color: var(--ct-fg); }
+.ct-chat-queue-more:focus-visible { outline: 1px solid var(--ct-accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Joining the queue: the card settles into place from just above, as if dropped onto the stack. */
+@keyframes ct-queue-drop {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 0.72; transform: none; }
+}
+/* A count change: the new number rolls down into place and settles from full brightness to the quiet tone. */
+@keyframes ct-queue-roll {
+  from { opacity: 0; transform: translateY(-0.6em); color: var(--ct-fg); }
+  60% { opacity: 1; transform: none; color: var(--ct-fg); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-chat-queued[data-fresh], .ct-chat-queue-count { animation: none; }
+}
+/* The fold link fades in when a second message joins, instead of popping into place. */
+.ct-chat-queue-more { animation: ct-queue-fade 200ms ease-out both; }
+@keyframes ct-queue-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ct-chat-queue-more { animation: none; } }

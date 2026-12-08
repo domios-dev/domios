@@ -85,12 +85,13 @@ for (const name of ["fenced example", "unclosed tag", "indented tag is content",
   const parse = claudePlugin.parseSessionDelta;
   assert.ok(parse, "bundled provider exposes session parsing");
   const delta = parse(records.map((record) => JSON.stringify(record)).join("\n") + "\n") as {
-    messages: Array<{ role: string; uuid: string; blocks: Array<{ kind: string; data: { text?: string } }> }>;
+    messages: Array<{ role: string; uuid: string; blocks: Array<{ kind: string; data: { text?: string; subtype?: string } }> }>;
   };
-  const expected = [
-    { record: records[0], name: "/model", args: undefined },
-    { record: records[2], name: "/effort", args: "low" },
-  ];
+  const modelEcho = delta.messages.find((message) => message.uuid === records[0].uuid);
+  assert.ok(modelEcho);
+  assert.equal(modelEcho.role, "system");
+  assert.equal(modelEcho.blocks[0].data.subtype, "model_switch_command");
+  const expected = [{ record: records[2], name: "/effort", args: "low" }];
   assert.equal(delta.messages.length, records.length);
   for (const { record, name, args } of expected) {
     const rich = delta.messages.find((message) => message.uuid === record.uuid);

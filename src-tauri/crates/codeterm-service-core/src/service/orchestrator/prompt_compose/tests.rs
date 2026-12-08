@@ -2,6 +2,21 @@ use super::{agent_system_prompt, spawn_onboarding_task, worker_agent_system_prom
 use crate::service::orchestrator::types::SpawnAgentParams;
 
 #[test]
+fn shared_section_refresh_keeps_current_and_unrecognized_prompts_unchanged() {
+    let current = agent_system_prompt(None);
+    let composed = agent_system_prompt(Some("opaque-contract-5e"));
+    assert_eq!(
+        super::refresh_shared_prompt_sections(&composed, &current),
+        composed
+    );
+    let opaque = "opaque-head-5e\n\n## opaque-heading-5e\n\nopaque-body-5e";
+    assert_eq!(
+        super::refresh_shared_prompt_sections(opaque, &current),
+        opaque
+    );
+}
+
+#[test]
 fn read_only_pty_brief_selects_the_stdin_reporting_fragment_once() {
     let params = SpawnAgentParams {
         role: Some("Worker".into()),
@@ -587,5 +602,168 @@ fn worker_kind_prompt_reaches_task_bound_and_taskless_launches() {
                 assert_eq!(prompt.matches("opaque-assignment").count(), 1);
             }
         }
+    }
+}
+
+#[test]
+fn core_apps_section_reaches_managers_and_roleless_but_never_leaks_managers_only_to_workers() {
+    use include_dir::{Dir, DirEntry, File};
+
+    static MGR_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "mgr-board/domios-app.json",
+            br#"{"title":"Mgr Board","description":"Manager-only planning board","icon":"layout","audience":"managers"}"#,
+        )),
+        DirEntry::File(File::new("mgr-board/index.html", b"<html></html>")),
+    ];
+    static ALL_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "all-pad/domios-app.json",
+            br#"{"title":"All Pad","description":"Shared pad for every role","icon":"sparkles","audience":"all"}"#,
+        )),
+        DirEntry::File(File::new("all-pad/index.html", b"<html></html>")),
+    ];
+    static MGR_ONLY_ROOT: Dir<'static> =
+        Dir::new("", &[DirEntry::Dir(Dir::new("mgr-board", MGR_ENTRIES))]);
+    static MIXED_ROOT: Dir<'static> = Dir::new(
+        "",
+        &[
+            DirEntry::Dir(Dir::new("mgr-board", MGR_ENTRIES)),
+            DirEntry::Dir(Dir::new("all-pad", ALL_ENTRIES)),
+        ],
+    );
+
+    {
+        let _guard = crate::service::workspace_apps::core_apps::install_for_test(
+            &[(
+                "mgr-board",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            )],
+            &MGR_ONLY_ROOT,
+        );
+        for (role, profile) in [
+            (Some("Orchestrator"), None),
+            (Some("Manager"), Some("planner")),
+            (Some("Manager"), Some("cartographer")),
+            (Some("Manager"), Some("curator")),
+            (None, None),
+        ] {
+            let prompt =
+                super::role_onboarding_task(Some("opaque-task"), role, profile, None).unwrap();
+            assert!(
+                prompt.contains("Core apps:\n- mgr-board (Mgr Board):"),
+                "{role:?}/{profile:?} must receive managers core app"
+            );
+        }
+        let worker =
+            super::role_onboarding_task(Some("opaque-task"), Some("Worker"), None, None).unwrap();
+        assert!(
+            !worker.contains("Core apps:"),
+            "worker must not receive Core apps heading when only managers apps exist"
+        );
+        assert!(
+            !worker.contains("mgr-board"),
+            "managers-only core app must never leak into worker prompt"
+        );
+        assert!(worker.contains(crate::prompts::PLUGIN_DISCOVERY_RULE.trim()));
+    }
+
+    {
+        let _guard = crate::service::workspace_apps::core_apps::install_for_test(
+            &[
+                (
+                    "mgr-board",
+                    "0000000000000000000000000000000000000000000000000000000000000000",
+                ),
+                (
+                    "all-pad",
+                    "1111111111111111111111111111111111111111111111111111111111111111",
+                ),
+            ],
+            &MIXED_ROOT,
+        );
+        let orch =
+            super::role_onboarding_task(Some("opaque-task"), Some("Orchestrator"), None, None)
+                .unwrap();
+        assert!(orch.contains("mgr-board"));
+        assert!(orch.contains("all-pad"));
+
+        let worker =
+            super::role_onboarding_task(Some("opaque-task"), Some("Worker"), None, None).unwrap();
+        assert!(worker.contains("all-pad"));
+        assert!(!worker.contains("mgr-board"));
+    }
+}
+
+fn register_team(planning_enabled: bool) -> String {
+    use codeterm_team_package::{RoleKind, RoleStart, StartMode};
+    use codeterm_types::team::role_registration::{PinnedPackage, RoleRegistration};
+    let team_id = codeterm_types::team::Team::mint_id();
+    for (kind, name) in [
+        (RoleKind::Manager, "orchestrator"),
+        (RoleKind::Worker, "opaque_specialist"),
+    ] {
+        crate::service::team_roles::TeamRoleStore::global()
+            .register(RoleRegistration {
+                team_id: team_id.clone(),
+                kind,
+                name: name.into(),
+                label: name.into(),
+                description: None,
+                start: RoleStart::Mode(if kind == RoleKind::Manager {
+                    StartMode::WithTeam
+                } else {
+                    StartMode::OnDemand
+                }),
+                package: PinnedPackage {
+                    name: "dev.example/opaque".into(),
+                    version: "1.0.0".into(),
+                },
+                instructions: format!("opaque-{name}-prose"),
+                model: None,
+                reasoning: None,
+                consent_decision_id: None,
+                files: Vec::new(),
+                skills: Vec::new(),
+                specialization: None,
+                planning_enabled,
+                registered_at: 1,
+            })
+            .unwrap();
+    }
+    team_id
+}
+
+#[test]
+fn planless_team_orchestrator_prompt_drops_plan_guidance_for_direct_worker_spawns() {
+    let plan_flags = crate::prompts::PLAN_TASK_FLAGS.trim();
+    let planless = crate::prompts::PLANLESS_TEAM.trim();
+    for planning in [true, false] {
+        let team_id = register_team(planning);
+        let launch = super::role_onboarding_task(
+            Some("opaque-goal"),
+            Some("Orchestrator"),
+            None,
+            Some(&team_id),
+        )
+        .unwrap();
+        let bootstrap = crate::service::role_identity::ManagerBootstrapInputs {
+            role: "Orchestrator".into(),
+            role_kind: "orchestrator".into(),
+            team_id: team_id.clone(),
+            team_name: "opaque-team".into(),
+            plan_id: "opaque-plan-id".into(),
+            project: "opaque-project".into(),
+            coordination: None,
+        }
+        .compose();
+        for prompt in [&launch, &bootstrap] {
+            assert_eq!(prompt.matches("opaque-orchestrator-prose").count(), 1);
+            assert!(prompt.contains("opaque_specialist"), "{prompt}");
+            assert_eq!(prompt.contains(plan_flags), planning, "{prompt}");
+            assert_eq!(prompt.matches(planless).count(), usize::from(!planning));
+        }
+        assert_eq!(bootstrap.contains("opaque-plan-id"), planning);
+        assert_eq!(launch.matches("opaque-goal").count(), 1);
     }
 }

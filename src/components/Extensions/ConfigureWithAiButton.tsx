@@ -16,7 +16,7 @@ export function ConfigureWithAiButton({ entry }: { entry: CatalogEntry }) {
   return (
     <div className="relative">
       <Button
-        variant="primary"
+        variant="ghost"
         size="sm"
         data-testid="extensions-configure-ai"
         data-plugin-id={entry.id}
@@ -38,7 +38,7 @@ export function ConfigureWithAiButton({ entry }: { entry: CatalogEntry }) {
             }
           })();
         }}
-        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
+        className="store-ai-ghost-btn inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs"
         title={`Start an AI agent that walks you through setting up ${entry.displayName}`}
       >
         <Sparkles size={13} aria-hidden="true" />

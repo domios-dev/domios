@@ -23,6 +23,7 @@ mod status_view;
 mod tab;
 mod tab_runtime;
 mod task_keys;
+mod unique_titles;
 mod wire_snapshot;
 mod workspace;
 
@@ -33,7 +34,7 @@ pub use closed::{
     RECENTLY_CLOSED_CAP, RECENTLY_CLOSED_VIEW_LIMIT,
 };
 pub use locks::{LimitGateChange, MuxLocks};
-pub use snapshot::SnapshotMergeReport;
+pub use snapshot::{is_shutdown_failure, SnapshotMergeReport};
 pub use status_view::{
     effective_tab_status, resolved_tab_status, snapshot_with_status_until, tab_status_label,
 };
@@ -431,6 +432,8 @@ impl MultiplexerState {
             chat_view: false,
             pending_prompt: None,
             pending_prompt_kind: None,
+            pending_prompt_text_entry: false,
+            pending_prompt_link: None,
             agent_state: None,
             turn_resume: None,
             auto_approve: false,
@@ -440,6 +443,7 @@ impl MultiplexerState {
             connected_services: vec![],
             agent_set_at: None,
             exit_suspected_at: None,
+            lost_turn: None,
             agent_booting: false,
             hidden: false,
             audience: Default::default(),

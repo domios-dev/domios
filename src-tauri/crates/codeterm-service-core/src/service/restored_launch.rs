@@ -78,6 +78,10 @@ pub(crate) fn capture_tab_launch_parameters(
         selected_session_mode: previous.and_then(|launch| launch.selected_session_mode.clone()),
         execution_sandbox: previous.and_then(|launch| launch.execution_sandbox.clone()),
         exited_chat_binding: previous.and_then(|launch| launch.exited_chat_binding.clone()),
+        session_store: previous
+            .and_then(|launch| launch.session_store.as_ref())
+            .filter(|store| store.provider == capture.provider_id)
+            .cloned(),
         captured: true,
         requested_model: capture.requested_model,
         model: capture.model,
@@ -137,14 +141,18 @@ pub fn restored_launch_task(
 ) -> (bool, Option<String>) {
     let prompt_capable = launch_prompt_capable(registry, provider_id);
     let task = if prompt_capable {
-        launch.identity_instructions.clone().or_else(|| {
-            crate::service::orchestrator::restorable_identity_task(
-                None,
-                role,
-                role_profile,
-                team_id,
-            )
-        })
+        let current = crate::service::orchestrator::restorable_identity_task(
+            None,
+            role,
+            role_profile,
+            team_id,
+        );
+        match (launch.identity_instructions.as_deref(), current) {
+            (Some(saved), Some(current)) => {
+                Some(crate::service::orchestrator::refresh_shared_prompt_sections(saved, &current))
+            }
+            (saved, current) => saved.map(str::to_owned).or(current),
+        }
     } else {
         crate::service::orchestrator::provider_launch_task(
             registry,

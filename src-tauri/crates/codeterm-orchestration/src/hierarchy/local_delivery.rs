@@ -2,6 +2,7 @@ use codeterm_service_core::agent::reports::{
     AgentReport, AgentReportHostMetadata, ReportDetails, ReportModelIdentity, ReportStatus,
 };
 use codeterm_service_core::plan::TaskExecutionReportSnapshot;
+use codeterm_service_core::service::messenger::Delivery;
 use codeterm_service_core::service::{RejectedTaskTransition, ServiceContext};
 use codeterm_types::agent::ReportOutcomeClass;
 
@@ -105,6 +106,7 @@ pub(super) fn record_and_emit_report(
     report
 }
 
+/// Returns the retained send id while the report frame is held before its write.
 pub(super) fn deliver_local_report_via_gateway(
     svc: &ServiceContext,
     target_id: &str,
@@ -112,7 +114,7 @@ pub(super) fn deliver_local_report_via_gateway(
     from_tab_id: &str,
     model: Option<String>,
     report: &AgentReport,
-) {
+) -> Option<String> {
     let mut envelope =
         codeterm_service_core::service::messenger::MessageEnvelope::report(from_title, from_tab_id)
             .model(model);
@@ -133,15 +135,21 @@ pub(super) fn deliver_local_report_via_gateway(
         &report.inject_body(),
         codeterm_service_core::service::message_gateway::DeliveryClass::AgentTraffic,
     ) {
-        Ok(
-            codeterm_service_core::service::messenger::Delivery::Pending { delivery_id }
-            | codeterm_service_core::service::messenger::Delivery::Unconfirmed { delivery_id },
-        ) => {
+        Ok(Delivery::Pending { delivery_id }) => {
             log::warn!(
                 "[report] target={} outcome=pending delivery={}",
                 target_id,
                 delivery_id
             );
+            super::report_supersede::held_send_id(svc, target_id, Delivery::Pending { delivery_id })
+        }
+        Ok(Delivery::Unconfirmed { delivery_id }) => {
+            log::warn!(
+                "[report] target={} outcome=pending delivery={}",
+                target_id,
+                delivery_id
+            );
+            None
         }
         Ok(delivery) => {
             svc.report_store.lock().mark_delivered(&report.id);
@@ -150,10 +158,12 @@ pub(super) fn deliver_local_report_via_gateway(
                 target_id,
                 delivery
             );
+            None
         }
         Err(error) => {
             svc.report_store.lock().release_delivery(&report.id);
             log::warn!("[report] target={} deliver: {}", target_id, error);
+            None
         }
     }
 }

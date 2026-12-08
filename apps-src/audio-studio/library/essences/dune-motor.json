@@ -1,0 +1,45 @@
+{
+  "id": "dune-motor",
+  "name": "Calculator motor",
+  "tags": [
+    "formula",
+    "dune",
+    "motor"
+  ],
+  "technique": "bundled WAM pitch functions",
+  "knobReferences": ["knob: wam:dune-calc.bpm", "knob: wam:dune-calc.bright", "knob: wam:dune-calc.gain", "knob: wam:dune-calc.layer"],
+  "formulas": [
+    "y = -1 + 3a/12; gate = frac(2x) < 0.55 + 0.3a"
+  ],
+  "why": "A sparse accented pulse creates drive beneath sustained harmony.",
+  "params": {
+    "gain": {
+      "min": 0.1,
+      "max": 0.5,
+      "default": 0.3
+    },
+    "bright": {
+      "min": 0.2,
+      "max": 0.8,
+      "default": 0.5
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "dune-calc",
+    "state": {
+      "layer": 2,
+      "bpm": 84,
+      "gain": 0.3,
+      "bright": 0.5
+    },
+    "note": 40
+  },
+  "references": [
+    {
+      "source": "Audio Studio dune-calc processor",
+      "note": "MIT; five original processor layers"
+    }
+  ],
+  "licence": "MIT"
+}

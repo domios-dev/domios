@@ -59,7 +59,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -107,7 +110,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -150,7 +156,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -197,7 +206,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -244,7 +256,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -292,7 +307,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -335,7 +353,10 @@
           "result": {
             "kind": "initialized",
             "binaryVersion": "0.0.1",
-            "agentName": "Wire Agent"
+            "agentName": "Wire Agent",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {
@@ -353,7 +374,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {
@@ -371,7 +395,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {
@@ -391,7 +418,10 @@
           "result": {
             "kind": "initialized",
             "binaryVersion": "0.0.1",
-            "agentName": "wire-agent"
+            "agentName": "wire-agent",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {
@@ -409,7 +439,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {
@@ -427,7 +460,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {

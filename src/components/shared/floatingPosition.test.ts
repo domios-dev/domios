@@ -47,6 +47,37 @@ assert.deepEqual([centeredTip.left, centeredTip.top, centeredTip.align], [8, 216
 const centeredMid = anchoredPopoverPosition({ left: 180, right: 210, top: 300, bottom: 320 }, { width: 100, height: 40 }, phone, "bottom-center");
 assert.equal(centeredMid.left, 145);
 
+const shiftedMidMenu = anchoredPopoverPosition(
+  { left: 320, right: 344, top: 180, bottom: 204 },
+  { width: 220, height: 300 },
+  { width: 400, height: 400 },
+  "bottom-end",
+  { gap: 2, shift: true },
+);
+assert.ok(shiftedMidMenu.maxHeight >= 300, "a 9-item menu shifts within a 400px viewport instead of scrolling");
+assert.ok(shiftedMidMenu.top >= 8 && shiftedMidMenu.top + 300 <= 392, "a shifted menu stays inside the viewport margins");
+
+const shiftedTopMenu = anchoredPopoverPosition(
+  { left: 320, right: 344, top: 5, bottom: 29 },
+  { width: 220, height: 300 },
+  { width: 400, height: 400 },
+  "bottom-end",
+  { gap: 2, shift: true },
+);
+assert.equal(shiftedTopMenu.side, "bottom");
+assert.equal(shiftedTopMenu.top, 31);
+assert.ok(shiftedTopMenu.maxHeight > 300, "a fitting shifted menu keeps breathing room below without subpixel clipping");
+
+const shiftedTinyViewport = anchoredPopoverPosition(
+  { left: 320, right: 344, top: 100, bottom: 124 },
+  { width: 220, height: 300 },
+  { width: 400, height: 240 },
+  "bottom-end",
+  { gap: 2, shift: true },
+);
+assert.equal(shiftedTinyViewport.top, 8);
+assert.equal(shiftedTinyViewport.maxHeight, 224, "when scroll is genuinely needed, shift uses the full usable viewport height");
+
 const placements: FloatingPlacement[] = ["bottom-start", "bottom-center", "bottom-end", "top-start", "top-center", "top-end"];
 const viewports: FloatingViewport[] = [
   { width: 390, height: 844 },

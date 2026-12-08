@@ -102,6 +102,39 @@ export const enHelpContent: HelpLocaleContent = {
       ],
     },
     {
+      id: "teams",
+      title: "Teams & Team Packs",
+      subtitle: "Portable AI teams you can save, share, and launch anywhere",
+      blocks: [
+        {
+          type: "paragraph",
+          text: "A Team brings every piece of an effort into one cohesive unit: an Orchestrator, Planners, specialist Managers (such as Curator or Cartographer), Workers, Memory, Skills, Blueprints, and bundled Apps. Instead of rebuilding that setup from scratch each time, you can package a working Team as a portable Team Pack.",
+        },
+        {
+          type: "paragraph",
+          text: "Team Packs follow the Agentic Team Protocol (ATP) in three forms: a .team ZIP archive, a folder, or a single .team.yaml file. Bake a live Team with Save as template or domios team distill, export and share it with teammates or across your own machines, or launch ready-made packs directly from Store › Teams.",
+        },
+        {
+          type: "list",
+          items: [
+            "Everything travels together — role instructions, knowledge files, seeded memory, plan skills, Blueprints, and Team-scoped Apps.",
+            "Standard ATP with bundled Apps — Domios declares bundled Team Apps in the x-domios vendor extension while keeping app files under apps/<slug>/ in standard files:, so packs remain 100% compatible with standard ATP validators.",
+            "Clean, consent-gated packaging — baking automatically strips heavy build artifacts and dependencies (node_modules, .venv, build caches) while keeping manifests and lockfiles, and installs dependencies only after your explicit consent at Team start.",
+          ],
+        },
+        {
+          type: "tip",
+          text: "Browse ready-made packs in Store › Teams, or run domios team distill --dry-run to preview the exact YAML, bundled apps, and scrub report before saving.",
+        },
+        {
+          type: "ask",
+          label: "Ask the General Agent: help me package a Team with an app",
+          question:
+            "A user is reading the Domios guide (Teams & Team Packs section) and pressed 'Ask the agent'. Check which Teams and Team-scoped Apps exist on this machine, explain briefly how to attach a Team-scoped app and bake the Team into a .team pack with domios team distill, and offer to run a --dry-run preview first. Do not write or export anything yet.",
+        },
+      ],
+    },
+    {
       id: "plans",
       title: "Plans",
       subtitle: "Durable orchestration state for multi-step work",
@@ -192,6 +225,40 @@ export const enHelpContent: HelpLocaleContent = {
       ],
     },
     {
+      id: "apps",
+      title: "Apps",
+      subtitle: "Interactive web apps your agents build, theme, and control",
+      blocks: [
+        {
+          type: "paragraph",
+          text: "Workspace Apps are full-viewport interactive web UIs — dashboards, 3D scenes, media editors, inspectors, and custom tools — built on the fly by your agents or bundled directly with plugins and Teams. Each app runs on an isolated loopback origin with a live bridge so agents can push updates and read state without touching Domios internals.",
+        },
+        {
+          type: "paragraph",
+          text: "Every app belongs to one of three scopes — Tab (tethered to one agent tab), Team (shared across all members of a Team), or General (shared across General) — and saved apps live in Store › Apps so you can relaunch or install them anywhere. When an app needs server-side logic, Managed Backends let it ship a local Node, Python, or Rust backend whose process lifecycle, loopback port, and ./api/* proxy Domios manages automatically, with no stray terminal shells and zero zombie processes on Stop.",
+        },
+        {
+          type: "list",
+          items: [
+            "Live theme sync — apps automatically inherit Domios's Dark, Light, and custom themes via --ct-* CSS variables with zero reload.",
+            "In-place hot-upgrade — saving over an existing slug reloads every running instance across every window without creating duplicates.",
+            "Flexible viewing — open an app in a tab, stack up to 3 apps vertically in the right dock with draggable splitters, pop out into a detached OS window, or view and control remote machine apps over Owner Mesh.",
+            "Plugin-bundled apps — plugins can ship built-in apps in Store › Apps that install, reload, and clean up automatically alongside the plugin.",
+          ],
+        },
+        {
+          type: "tip",
+          text: "Find saved and bundled apps in Store › Apps. Agents can read the full authoring, bridge, and Managed Backend reference with domios docs WORKSPACE-APPS.",
+        },
+        {
+          type: "ask",
+          label: "Ask the General Agent: build a small live dashboard app for this machine",
+          question:
+            "A user is reading the Domios guide (Apps section) and pressed 'Ask the agent'. Propose one small, useful live dashboard Workspace App tailored to what is on this machine (mentioning its scope and whether a Managed Backend fits), and ask if they would like you to build and open it. Do not create any files yet.",
+        },
+      ],
+    },
+    {
       id: "memory",
       title: "Memory",
       subtitle: "Facts, skills, and recall across sessions",
@@ -224,11 +291,11 @@ export const enHelpContent: HelpLocaleContent = {
     {
       id: "supporter-agent",
       title: "Spinal Cord",
-      subtitle: "Useful memories, watched tabs and bounded recovery",
+      subtitle: "Useful memories, prompt handling and bounded recovery",
       blocks: [
         {
           type: "paragraph",
-          text: "The Spinal Cord helps Domios put useful memories first, notice stuck tabs and recover the General Agent within limits. Once an adapter is connected, it works automatically. There are no feature switches. Without a connected adapter, memory search and tabs work as before.",
+          text: "The Spinal Cord helps Domios put useful memories first, interpret blocking prompts and support bounded recovery. Once an adapter is connected, it works automatically. There are no feature switches. Without a connected adapter, memory search and tabs work as before.",
         },
         { type: "heading", text: "What it does for you" },
         {
@@ -238,9 +305,8 @@ export const enHelpContent: HelpLocaleContent = {
         { type: "figure", figureId: "supporter-recall" },
         {
           type: "paragraph",
-          text: "Watch tabs. It looks at recent tab text when something changes and helps Domios notice a sign-in prompt, an unavailable model or a crash. Domios checks its own evidence before taking action.",
+          text: "Handle blocking prompts. Domios can ask the adapter about a possible prompt and checks provider evidence before acting. Sign-in and unavailable models need your attention.",
         },
-        { type: "figure", figureId: "supporter-tab-state" },
         {
           type: "paragraph",
           text: "Recover the General Agent. Domios can resume it after a confirmed crash or try a restart when startup fails. It makes at most two automatic restarts in one recovery episode, then stops and tells you. Automatic recovery starts only after its accuracy check passes; until then it asks you. Sign-in, unavailable models and uncovered folder trust need your decision; tool permissions follow the tab's own policy.",
@@ -252,7 +318,7 @@ export const enHelpContent: HelpLocaleContent = {
         { type: "heading", text: "Budget and fallback" },
         {
           type: "paragraph",
-          text: "Model requests have no cap by default. An optional positive supporter.calls_per_hour value sets a shared rolling hourly cap; 0 also means no cap. A search can use more than one request. Jev usage is charged to your TypeSafe account; local models use your machine. Settings > Agents shows requests per hour and day and today's and this month's estimated Jev spend. Domios alerts once if Jev reports the account is out of credit. When an explicit request cap is reached, memory returns its normal results and tab observations pause until capacity is available.",
+          text: "Model requests have no cap by default. An optional positive supporter.calls_per_hour value sets a shared rolling hourly cap; 0 also means no cap. A search can use more than one request. Jev usage is charged to your TypeSafe account; local models use your machine. Settings > Agents shows requests per hour and day and today's and this month's estimated Jev spend. Domios alerts once if Jev reports the account is out of credit. When an explicit request cap is reached, memory returns its normal results and model-assisted prompt handling falls back to provider checks.",
         },
         { type: "heading", text: "Connect an adapter" },
         {

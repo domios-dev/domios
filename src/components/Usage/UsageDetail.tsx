@@ -23,13 +23,16 @@ import { UsageGauge, type GaugeMarker } from "./UsageGauge";
 import { unreportedBillingLabel, visibleUsageMetrics } from "./metrics";
 import { staleBannerCopy } from "./staleBanner";
 import { useUsageMachine } from "../../hooks/usageMachine";
+import { ContextUsageSection } from "./ContextUsageDetail";
+import type { ContextUsage } from "./contextUsage";
 
 interface UsageDetailProps {
   snapshot: UsageSnapshot;
+  context?: ContextUsage | null;
   accountCreditsLabel?: string|null;
   resetSection?: import("react").ReactNode;
   onRefresh: () => Promise<void>;
-  onOpenHistory: () => void;
+  onOpenHistory?: () => void;
 }
 
 const SPARK_W = 280;
@@ -50,23 +53,25 @@ function StaleBanner({ snapshot, now }: { snapshot: UsageSnapshot; now: number }
   );
 }
 
-export function UsageDetail({ snapshot, accountCreditsLabel, onRefresh, onOpenHistory, resetSection }: UsageDetailProps) {
+export function UsageDetail({ snapshot, context, accountCreditsLabel, onRefresh, onOpenHistory, resetSection }: UsageDetailProps) {
   const peerId = useUsageMachine();
+  const showHistory = onOpenHistory !== undefined;
   const [refreshing, setRefreshing] = useState(false);
   const refreshStartRef = useRef<number>(0);
   // Open-count gating is centralized in config (bounded writes: stops at MAX)
   // so the intro hint fades out consistently across clients, not per-browser.
   const showIntroHints = useMemo(() => {
-    if (peerId) return false;
+    if (peerId || !showHistory) return false;
     const opens = (getCachedConfig()?.ui?.usage_intro_hint_opens as number | undefined) ?? 0;
     if (opens < INTRO_HINT_MAX_OPENS) void setUiSettings({ usage_intro_hint_opens: opens + 1 });
     return opens < INTRO_HINT_MAX_OPENS;
-  }, [peerId]);
+  }, [peerId, showHistory]);
   const since = useMemo(() => Date.now() - EIGHT_DAYS_MS, []);
   const { rows } = useUsageHistory({
     provider: snapshot.provider,
     accountId: snapshot.account_id,
     sinceMs: since,
+    enabled: showHistory,
   });
 
   const sessionState = classify(snapshot.session_pct);
@@ -101,6 +106,7 @@ export function UsageDetail({ snapshot, accountCreditsLabel, onRefresh, onOpenHi
   const { projection } = useUsageProjection({
     provider: snapshot.provider,
     accountId: snapshot.account_id,
+    enabled: showHistory,
   });
   const bucketProj = projection?.weekly
     ? {
@@ -146,6 +152,8 @@ export function UsageDetail({ snapshot, accountCreditsLabel, onRefresh, onOpenHi
 
       {isStale && <StaleBanner snapshot={snapshot} now={now} />}
 
+      {context && <ContextUsageSection usage={context} now={now} />}
+
       {billingLabel && <div role="status">{billingLabel}</div>}
 
       {metrics.map((metric) => (
@@ -165,7 +173,7 @@ export function UsageDetail({ snapshot, accountCreditsLabel, onRefresh, onOpenHi
       <UsageScopedLimits details={snapshot.usage_details} now={now} />
       <UsageAllowanceRows details={snapshot.usage_details} now={now} />
       <UsageAccountCreditsRow label={accountCreditsLabel} />
-      <MiniWeekBars buckets={buckets} />
+      {showHistory && <MiniWeekBars buckets={buckets} />}
 
       {resetSection}
       <div className="ct-usage-foot">
@@ -173,17 +181,17 @@ export function UsageDetail({ snapshot, accountCreditsLabel, onRefresh, onOpenHi
           <span className="pulse ct-live-pulse" />
           <span>last updated {formatRelative(now, snapshot.captured_at)}</span>
         </span>
-        <button type="button" className="link" onClick={onOpenHistory}>
+        {onOpenHistory && <button type="button" className="link" onClick={onOpenHistory}>
           <span>Full view</span>
           <ArrowRight size={11} />
-        </button>
+        </button>}
       </div>
     </div>
   );
 }
 
 // the cycle spend and reset instead of the gauge/projection machinery.
-export function UsageSpendDetail({ snapshot, accountCreditsLabel, onRefresh, resetSection, balance, spendCaption = "spent this cycle" }:
+export function UsageSpendDetail({ snapshot, context, accountCreditsLabel, onRefresh, resetSection, balance, spendCaption = "spent this cycle" }:
   Omit<UsageDetailProps, "onOpenHistory"> & { balance?: { title: string; amount: string } | null; spendCaption?: string }) {
   const [refreshing, setRefreshing] = useState(false);
   const refreshStartRef = useRef<number>(0);
@@ -232,6 +240,8 @@ export function UsageSpendDetail({ snapshot, accountCreditsLabel, onRefresh, res
       </div>
 
       {isStale && <StaleBanner snapshot={snapshot} now={now} />}
+
+      {context && <ContextUsageSection usage={context} now={now} />}
 
       <div className="ct-usage-spend">
         {balance && <div><span className="amount balance">{balance.amount}</span>{" "}<span className="caption">left</span></div>}

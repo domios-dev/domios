@@ -10,8 +10,10 @@ pub fn open_folder(path: String) -> Result<(), String> {
     if resolved.exists() {
         #[cfg(target_os = "windows")]
         {
-            let _ = std::process::Command::new("explorer")
-                .arg(&resolved)
+            let clean = codeterm_paths::strip_verbatim_prefix(&resolved.to_string_lossy())
+                .replace('/', "\\");
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(&clean)
                 .spawn();
         }
         #[cfg(target_os = "macos")]

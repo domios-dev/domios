@@ -5,7 +5,8 @@ mod async_call;
 mod binary_digest;
 pub use async_call::spawn_blocking;
 pub(super) use async_call::{
-    call_json_async, call_json_async_until, with_blocking_operation_interruptible,
+    call_json_async, call_json_async_until, call_json_sensitive_async,
+    with_blocking_operation_interruptible,
 };
 mod call_mutex;
 mod connection;
@@ -16,6 +17,7 @@ mod operation_tests;
 #[cfg(test)]
 mod raw_arguments_test;
 mod runtime_hook;
+mod session_fork;
 mod timing;
 pub(crate) use runtime_hook::call_runtime_hook;
 
@@ -33,6 +35,7 @@ const INVOKE_HELPERS: &str = r#"
 globalThis.__ct_call_args__ = function () {
     if (Array.isArray(globalThis.__ct_object_args__)) return globalThis.__ct_object_args__;
     var args = JSON.parse(globalThis.__ct_args__);
+    delete globalThis.__ct_args__;
     if (typeof globalThis.__ct_raw_arg__ === 'string') args.push(globalThis.__ct_raw_arg__);
     return args;
 };
@@ -45,6 +48,9 @@ globalThis.__ct_invoke__ = function () {
     if (out && typeof out.then === 'function') {
         throw new Error(m + ' returned a Promise; plugin methods must be synchronous');
     }
+    if (out && typeof out.next === 'function' && typeof host === 'object' && host !== null && host.io && typeof host.io.run === 'function') {
+        out = host.io.run(out);
+    }
     return JSON.stringify(out === undefined ? null : out);
 };
 globalThis.__ct_invoke_strict__ = function () {
@@ -55,6 +61,9 @@ globalThis.__ct_invoke_strict__ = function () {
     var out = fn.apply(p, globalThis.__ct_call_args__());
     if (out && typeof out.then === 'function') {
         throw new Error(m + ' returned a Promise; plugin methods must be synchronous');
+    }
+    if (out && typeof out.next === 'function' && typeof host === 'object' && host !== null && host.io && typeof host.io.run === 'function') {
+        out = host.io.run(out);
     }
     if (out === undefined) { return '{"__ctUndefined__":true}'; }
     return JSON.stringify(out);
@@ -192,6 +201,8 @@ pub struct PluginVm {
     binary_digest: binary_digest::BinaryDigestCache,
     bundle_dir: Option<std::path::PathBuf>,
     dictation_generation: std::sync::atomic::AtomicU64,
+    /// A chatBackend session's VM: it borrows its plugin VM's sandbox, transfers and sqlite pool.
+    session_fork: bool,
 }
 
 struct Inner {
@@ -350,6 +361,8 @@ impl PluginVm {
                     .and_then(|value| value.as_str())
                     .map(str::to_owned)
             });
+        let runtime_identity = uuid::Uuid::new_v4().simple().to_string();
+        sandbox.set_vm_instance(&runtime_identity);
         Ok(Self {
             connection: Mutex::new(connection::ConnectionSnapshot::default()),
             bundle_access: crate::bundle_access::BundleAccess::for_plugin(plugin_id),
@@ -366,11 +379,12 @@ impl PluginVm {
             }),
             sandbox,
             plugin_id: plugin_id.to_string(),
-            runtime_identity: uuid::Uuid::new_v4().simple().to_string(),
+            runtime_identity,
             cli_binary,
             binary_digest: binary_digest::BinaryDigestCache::default(),
             bundle_dir: None,
             dictation_generation: std::sync::atomic::AtomicU64::new(0),
+            session_fork: false,
         })
     }
 
@@ -439,6 +453,20 @@ impl PluginVm {
         self.sandbox.local_recording_allowed()
     }
 
+    pub fn declared_secrets_granted(&self) -> bool {
+        self.sandbox.declared_secrets_allowed()
+    }
+
+    pub fn settings_json(&self) -> String {
+        self.sandbox.settings_json()
+    }
+
+    pub(super) fn run_gc_best_effort(&self) {
+        if let Some(guard) = self.inner.try_lock() {
+            guard._rt.run_gc();
+        }
+    }
+
     /// How many sandbox capabilities this plugin has been denied. Snapshot it
     /// around a plugin call: a rise means the call failed because the plugin is
     /// confined, which is a state a user has to be told about rather than a
@@ -452,12 +480,22 @@ impl PluginVm {
         self.sandbox.grant_cwd_read_root(cwd);
     }
 
+    /// Record a host-supplied tab workspace cwd as a sandbox read root, and as a
+    /// write root when the plugin holds the persisted `project_write` grant.
+    pub fn grant_tab_workspace(&self, cwd: &Path) {
+        self.sandbox.grant_tab_workspace(cwd);
+    }
+
     /// Re-stamp the plugin's settings into the existing sandbox without rebuilding the
     /// VM, so a config-only reload preserves in-memory state (open chatBackend sessions).
     pub fn reload_settings(&self, settings_json: String) {
+        let disabled = super::host_exec::settings_disables_plugin(&settings_json);
         self.sandbox.set_settings(settings_json);
         self.dictation_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if disabled {
+            super::host_exec::drop_plugin_jobs(self.sandbox.plugin_id());
+        }
     }
 
     /// Re-load the plugin from a fresh source string. Used by the
@@ -506,6 +544,7 @@ impl PluginVm {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         drop(inner);
         *self.runtime_inner.lock() = None;
+        super::host_exec::drop_plugin_jobs(self.sandbox.plugin_id());
         super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
         Ok(())
     }
@@ -513,12 +552,16 @@ impl PluginVm {
 
 impl Drop for PluginVm {
     fn drop(&mut self) {
-        super::host_transfer::revoke(&self.sandbox);
+        if !self.session_fork {
+            super::host_transfer::revoke(&self.sandbox);
+        }
         // The sandbox's id, not the VM's: that is what `host.exec`/`host.fetch`
         // keyed the jobs by when the plugin started them.
-        super::host_net::drop_plugin_jobs(self.sandbox.plugin_id());
-        super::host_exec::drop_plugin_jobs(self.sandbox.plugin_id());
-        super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
+        super::host_net::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
+        super::host_exec::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
+        if !self.session_fork {
+            super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
+        }
     }
 }
 
@@ -663,6 +706,24 @@ pub(super) fn call_in_operation<R: serde::de::DeserializeOwned>(
     let args = Arguments::prepare(method, args)
         .map_err(|error| VmError::ArgSerialize(method.into(), error))?;
     call_prepared_blocking(vm, method, &args, false, context)
+}
+
+pub(super) fn call_sensitive_in_operation<R: serde::de::DeserializeOwned>(
+    vm: &PluginVm,
+    method: &str,
+    args: &mut [serde_json::Value],
+    context: std::sync::Arc<operation::Context>,
+) -> Result<R, VmError> {
+    context.check()?;
+    let prepared = Arguments::prepare_sensitive(args)
+        .map_err(|error| VmError::ArgSerialize(method.into(), error))?;
+    for arg in args.iter_mut() {
+        crate::plugin_input::zeroize_json_value(arg);
+    }
+    let result = call_prepared_blocking(vm, method, &prepared, true, context);
+    drop(prepared);
+    vm.run_gc_best_effort();
+    result
 }
 
 pub(super) fn call_records<R: serde::de::DeserializeOwned>(
@@ -874,6 +935,7 @@ fn enter_call(
                 .catch(&ctx)
                 .map_err(|e| VmError::Script(format!("{method}: {e:?}")))
         })();
+        let _ = globals.remove("__ct_args__");
         let _ = globals.remove("__ct_raw_arg__");
         let _ = globals.remove("__ct_object_args__");
         result
@@ -909,11 +971,13 @@ fn resume_call(
             })
             .catch(&ctx)
             .map_err(|e| VmError::Script(format!("__ct_resume__ missing: {e:?}")))?;
-        let result: String = resume
-            .call(())
+        let result = resume
+            .call::<_, String>(())
             .catch(&ctx)
-            .map_err(|e| VmError::Script(format!("{method}: {e:?}")))?;
-        Ok(result)
+            .map_err(|e| VmError::Script(format!("{method}: {e:?}")));
+        let _ = globals.remove("__ct_await_k__");
+        let _ = globals.remove("__ct_await_result__");
+        result
     });
     inner.check()?;
     result

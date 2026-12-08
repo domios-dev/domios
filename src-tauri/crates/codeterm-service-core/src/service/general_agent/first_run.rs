@@ -160,9 +160,10 @@ fn prepare_first_run_general(
     mux: &mut crate::multiplexer::state::MultiplexerState,
     default_chat_view: bool,
     chat_backend_provider: Option<&str>,
+    name: &str,
 ) -> Result<usize, String> {
     close_first_run_tabs(mux)?;
-    let closed = ensure_general_workspace_without_persist(mux, default_chat_view);
+    let closed = ensure_general_workspace_without_persist(mux, default_chat_view, name);
     let tab = mux
         .resolve_tab_id(GENERAL_ALIAS)
         .ok_or("General tab is unavailable")?;
@@ -195,10 +196,11 @@ pub fn complete_first_run_core(
     config: &crate::config::ConfigState,
     provider_id: &str,
 ) -> Result<(), String> {
-    super::validate_general_agent_provider(&svc.agent_registry, provider_id)?;
-    let (default_chat_view, mem, mux, pty, screen_state) = {
+    super::validate_general_agent_provider(&svc.agent_registry, provider_id, None)?;
+    let (default_chat_view, general_name, mem, mux, pty, screen_state) = {
         let mut snapshot = config.lock().clone();
         snapshot.general_agent.agent_provider = provider_id.to_string();
+        snapshot.general_agent.launch_profile = None;
         snapshot.general_agent.first_run_complete = true;
         let default_chat_view =
             default_chat_view_for_provider(&snapshot, &svc.agent_registry, provider_id);
@@ -207,6 +209,7 @@ pub fn complete_first_run_core(
         })?;
         (
             default_chat_view,
+            snapshot.general_agent.name.clone(),
             svc.mem.clone(),
             svc.mux.clone(),
             svc.pty.clone(),
@@ -222,8 +225,12 @@ pub fn complete_first_run_core(
         crate::service::agent_runtime::engine::requested(svc, provider_id).then_some(provider_id);
     let (close_result, history_batch) = {
         let mut mux_guard = mux.write();
-        let result =
-            prepare_first_run_general(&mut mux_guard, default_chat_view, chat_backend_provider);
+        let result = prepare_first_run_general(
+            &mut mux_guard,
+            default_chat_view,
+            chat_backend_provider,
+            &general_name,
+        );
         (result, mux_guard.take_closed_history_batch())
     };
     if let Some(batch) = history_batch {

@@ -99,9 +99,11 @@ export function AccountMachineCard({ node, busy, now, actions, hint }: { node: A
       <div role="status" aria-busy={node.row.connecting || undefined} className="text-[12px] text-[var(--ct-muted-fg)]">{node.row.connecting ? <BusyState inline label={node.detail} phase="work" /> : node.detail}</div>
       <DuplicateMachineNameHint name={node.name} others={node.row.sameNameOthers} peerId={node.row.pairInstanceId ?? undefined}
         rename={node.row.online && node.row.target && node.row.pairInstanceId && actions.onRename ? { displayName: node.row.displayName, save: next => actions.onRename!(node.row, next) } : undefined} />
-      {seen && <div className={UI_TEXT.metaMuted}>Last seen {seen}</div>}
       {hint}
-      <SessionControls row={node.row} busy={busy} actions={actions} />
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        {seen ? <div className={UI_TEXT.metaMuted}>{node.row.status === "expired" ? `Expired ${seen}` : `Last seen ${seen}`}</div> : <span />}
+        <SessionControls row={node.row} busy={busy} actions={actions} />
+      </div>
       {action && (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {action?.kind === "plans" && (

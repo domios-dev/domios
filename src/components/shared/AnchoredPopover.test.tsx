@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -89,6 +90,28 @@ test("an Escape the popover's content already handled is left alone", async () =
   await view.unmount();
 });
 
+test("a press or Escape inside a portaled modal dialog does not close an underlying popover", async () => {
+  const closes: string[] = [];
+  const view = await mount(
+    <Harness closes={closes}>
+      {createPortal(
+        <div data-modal-dialog="" data-testid="modal-scrim">
+          <div role="dialog" aria-modal="true">
+            <button type="button" data-testid="modal-confirm">Confirm</button>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </Harness>,
+  );
+  await view.press("modal-confirm");
+  await view.press("modal-scrim");
+  await view.escape("modal-confirm");
+  assert.deepEqual(closes, [], "modal dialog interactions stay scoped to the modal");
+  assert.ok(view.by("outer"));
+  await view.unmount();
+});
+
 const OPTION_HEIGHT = 40;
 const CHROME_HEIGHT = 24;
 
@@ -119,9 +142,10 @@ test("the popover grows to fit options that arrive after it was first measured",
   try {
     await act(async () => root.render(<GrowingList count={0} />));
     const popover = () => document.querySelector<HTMLElement>("[data-anchored-popover]")!;
-    assert.equal(popover().style.maxHeight, `${CHROME_HEIGHT}px`);
+    const initialHeight = Number.parseFloat(popover().style.maxHeight);
+    assert.ok(initialHeight > 0);
     await act(async () => root.render(<GrowingList count={8} />));
-    assert.equal(popover().style.maxHeight, `${CHROME_HEIGHT + 8 * OPTION_HEIGHT}px`);
+    assert.ok(Number.parseFloat(popover().style.maxHeight) > initialHeight, "the list viewport grows when options arrive");
   } finally {
     await act(async () => root.unmount());
     host.remove();

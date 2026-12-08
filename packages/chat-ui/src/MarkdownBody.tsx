@@ -3,6 +3,7 @@ import { MarkdownPlanLinksContext, MarkdownPlanRef, rehypePlanRefs, remarkRefere
 import { localArtifactOpeningAvailable, openLocalArtifact } from "./localArtifactLoader";
 import { boundedMessageLayout } from "./boundedMessageModel";
 import { BoundedMessageContent } from "./BoundedMessageContent";
+import { stableContentHash, usePersistedRowUiState } from "./chatRowUiState";
 import React, { useMemo, useContext, useRef, useState, useId } from "react";
 import type { SlashCommand, EditPair, DsFenceSpan } from "@codeterm/chat-core";
 import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides } from "@codeterm/chat-core";
@@ -67,6 +68,12 @@ function wrapsCodeElement(node: unknown): boolean {
   const children = (node as { children?: Array<{ type?: string; tagName?: string }> } | undefined)?.children;
   if (!children) return true;
   return children.some((child) => child.type === "element" && child.tagName === "code");
+}
+
+function hasYoutubeNode(node: unknown): boolean {
+  const children = (node as { children?: Array<{ type?: string; properties?: Record<string, unknown>; children?: unknown[] }> } | undefined)?.children;
+  if (!children) return false;
+  return children.some((child) => (child.type === "element" && child.properties?.["data-youtube"] !== undefined) || hasYoutubeNode(child));
 }
 
 function isBlockCodeNode(node: unknown): boolean {
@@ -146,6 +153,7 @@ function MarkdownCode({
       maxHeight={language.toLowerCase() === "mermaid" ? MERMAID_BLOCK_MAX_HEIGHT : CODE_BLOCK_DEFAULT_MAX_HEIGHT}
       collapsible
       collapseAfterLines={LONG_CODE_PREVIEW_LINES}
+      stateKey={start >= 0 ? `code:${start}:${language}` : `code:${language}:${stableContentHash(plainCode)}`}
     />
   );
 }
@@ -280,9 +288,11 @@ function MarkdownProse({
         h6: ({ node: _node, ...props }) => (
           <h6 className="text-xs font-semibold mt-1 mb-0.5" style={{ color: "var(--ct-muted-fg)" }} {...props} />
         ),
-        p: ({ node: _node, children, ...props }) => inlineParagraphs
+        p: ({ node, children, ...props }) => inlineParagraphs
           ? <span className={`whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</span>
-          : <p className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</p>,
+          : hasYoutubeNode(node)
+            ? <div className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</div>
+            : <p className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</p>,
         ul: ({ node: _node, ...props }) => <ul className="my-1.5 list-disc pl-5 marker:text-[var(--ct-muted-fg)]" {...props} />,
         ol: ({ node, ...props }) => {
           const count = node?.children.filter((child) => child.type === "element" && child.tagName === "li").length ?? 0;
@@ -595,8 +605,15 @@ export function LongArtifact({
 }) {
   const lines = lineCount(text);
   const hasFullView = isLargeArtifact(text);
-  const [showAll, setShowAll] = React.useState(false);
-  React.useEffect(() => setShowAll(false), [expanded, text]);
+  const [showAll, setShowAll] = usePersistedRowUiState<boolean>(`longArtifact:${label}:showAll`, false);
+  const prevStateRef = useRef({ expanded, text });
+  React.useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { expanded, text };
+    if ((prev.expanded && !expanded) || prev.text !== text) {
+      setShowAll(false);
+    }
+  }, [expanded, text, setShowAll]);
   const visibleText = hasFullView && !showAll ? longArtifactContentPreview(text) : text;
   return (
     <ExpandableReader label={label}>{(fullscreen) => (

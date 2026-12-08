@@ -21,7 +21,12 @@ interface Candidate {
 const HEADER_LIMIT = 16_384;
 const JSON_BODY_KINDS: readonly DsKind[] = ["tasks"];
 const JSON_CLOSE_KINDS: readonly DsKind[] = ["tasks", "canvas"];
-const previewFileCount = (block: DsBlock) => block.kind === "image" ? block.sources.length : block.kind === "page" || block.kind === "document" || block.kind === "canvas" ? 1 : 0;
+const previewFileCount = (block: DsBlock) =>
+  block.kind === "image" ? block.sources.length
+  : block.kind === "compare" ? 2
+  : block.kind === "video" || block.kind === "model3d" ? (block.poster ? 2 : 1)
+  : block.kind === "page" || block.kind === "document" || block.kind === "canvas" || block.kind === "audio" ? 1
+  : 0;
 const INERT_NAMES = ["context", "quoted-context", "quoted_context", "handoff", "provider-handoff", "provider_handoff", "environment_context", "system-reminder", "instructions", "INSTRUCTIONS", "previous_messages", "conversation_history", "tool_result", "tool_output", "transcript", "pasted_content"];
 
 const closesInert = (line: string, name: string) => new RegExp(`</${name}(?:\\s[^>]*)?>`).test(line);
@@ -205,8 +210,8 @@ export class DsBlockScanner {
       const literalIndent = listMarker?.length ?? indent;
       const rest = line.slice(literalIndent);
       if (!this.literalLine && !this.htmlOpaque && htmlData && (start === 0 || this.source[start - 1] === "\n") && !this.inert.length && !this.inlineTicks && indent < 4 && !/^(?: {4}|\t)/.test(line) && rest.startsWith("<")) {
-        const possible = DS_KINDS.some((kind) => `<ds-${kind}`.startsWith(rest)) || /^<ds-[a-z]+(?=[\t\n\f\r />])/.test(rest);
-        const name = /^<ds-([a-z]+)(?=[\t\n\f\r />]|$)/.exec(rest)?.[1];
+        const possible = DS_KINDS.some((kind) => `<ds-${kind}`.startsWith(rest)) || /^<ds-[a-z][a-z0-9]*(?=[\t\n\f\r />])/.test(rest);
+        const name = /^<ds-([a-z][a-z0-9]*)(?=[\t\n\f\r />]|$)/.exec(rest)?.[1];
         if (possible && (name === undefined || isDsKind(name) || DS_KINDS.some((kind) => `<ds-${kind}`.startsWith(rest)))) {
           if (listMarker) { this.list = true; this.listIndent = listMarker.trimStart().startsWith(">") ? 0 : listMarker.length; }
           const restoreProse = this.proseStart; const restoreParts = this.parts.length; const restoreFences = this.proseFences;
@@ -239,7 +244,7 @@ export class DsBlockScanner {
         if (c.header.length <= HEADER_LIMIT) c.header += char;
         else c.invalid = true;
         if (!c.kind) {
-          const name = /^<ds-([a-z]+)(?=[\t\n\f\r />])/.exec(c.header)?.[1];
+          const name = /^<ds-([a-z][a-z0-9]*)(?=[\t\n\f\r />])/.exec(c.header)?.[1];
           if (name && isDsKind(name)) c.kind = name;
           else if (!DS_KINDS.some((kind) => `<ds-${kind}`.startsWith(c.header))) {
             this.candidate = null;

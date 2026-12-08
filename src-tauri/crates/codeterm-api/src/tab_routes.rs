@@ -169,7 +169,7 @@ pub async fn list_tabs(
     let mut tabs = codeterm_service_core::service::remote_tabs::ordinary_tab_projection(
         &state.mesh,
         state.svc.remote_workers.as_ref(),
-        state.svc.remote_teams.as_ref(),
+        &state.svc,
         local,
         requested_workspace.as_deref(),
     )
@@ -752,10 +752,10 @@ pub async fn rename_tab(
     Path(raw_tab_id): Path<String>,
     Json(body): Json<RenameTabBody>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
-    codeterm_service_core::service::tab::validate_tab_title(&body.title).map_err(|_| {
+    codeterm_service_core::service::tab::validate_manual_tab_title(&body.title).map_err(|_| {
         (
             StatusCode::BAD_REQUEST,
-            codeterm_service_core::service::tab::TAB_TITLE_ERROR,
+            codeterm_service_core::service::tab::MANUAL_TAB_TITLE_ERROR,
         )
             .into_response()
     })?;

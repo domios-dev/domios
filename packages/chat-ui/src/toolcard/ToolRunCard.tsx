@@ -1,11 +1,12 @@
 import { toolCallSummaryLine, type ToolEvent } from "@codeterm/chat-core";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
 import { ThoughtLine } from "./ThoughtLine";
 import { StatusGlyph, statusName, type RenderStreamAction } from "./ToolActivityStream";
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { isLiveToolEvent } from "./LivePreview";
 import { toolEventVisual } from "./toolVisualModel";
 
 const OPEN_MEMBERS_BY_RUN = new Map<string, Set<string>>();
@@ -98,8 +99,8 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               onClick={() => setMemberOpen(key, true)}
               className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
               style={{
-                color: isError ? "var(--ct-red)" : "var(--ct-fg)",
-                background: isError ? "color-mix(in srgb, var(--ct-red) 6%, transparent)" : undefined,
+                // The status glyph says it failed; the row itself stays calm.
+                color: isError ? "var(--ct-muted-fg)" : "var(--ct-fg)",
               }}
             >
               <StatusGlyph status={member.status} />
@@ -113,11 +114,16 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
     );
   };
 
+  // The call running now (newest first), shown under a collapsed group's header so the group says what it does.
+  const liveMember = [...toolRun.members].reverse().find(isLiveToolEvent);
+  const liveOrdinal = liveMember ? ordinalById.get(liveMember.id) ?? 1 : 0;
+  const mixed = toolRun.failedCount > 0 && toolRun.failedCount < toolRun.members.length && event.status === "error";
   return (
     <RowMenuIsolate>
       <section
         data-testid="chat-tool-run"
         data-tool-status={event.status}
+        data-live={liveMember ? true : undefined}
         data-tool-kind={toolRun.kind}
         data-expanded={expanded}
         aria-label={heading}
@@ -141,21 +147,18 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
                 <span className="min-w-0 truncate">{displayName}</span>
                 <span className="shrink-0 whitespace-pre" style={{ color: "var(--ct-muted-fg)" }}>{` × ${count}`}</span>
               </span>
-              {toolRun.runningCount > 0 && (
-                <span data-testid="chat-tool-run-running" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>
-                  {toolRun.runningCount > 1 ? `${toolRun.runningCount} running` : "running"}
-                </span>
+              {/* No "N running" word: the count is in "× N", and the spinner, the flow line and the current call
+                  below already say it is running. */}
+              {!expanded && liveMember && (
+                <span data-testid="chat-tool-run-now" aria-hidden="true" className="ct-live-line">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
               )}
               {toolRun.failedCount > 0 && (
                 <span
                   data-testid="chat-tool-run-failures"
-                  className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium"
-                  style={{
-                    color: "var(--ct-red)",
-                    background: "color-mix(in srgb, var(--ct-red) 12%, transparent)",
-                  }}
+                  className="shrink-0 font-mono text-[11px]"
+                  style={{ color: "var(--ct-muted-fg)" }}
                 >
-                  {`${toolRun.failedCount} failed`}
+                  {`· ${toolRun.failedCount} failed`}
                 </span>
               )}
             </span>
@@ -163,10 +166,11 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           <span
             data-testid="chat-tool-run-status"
             role="status"
-            aria-label={statusName(event.status)}
+            aria-label={mixed ? `Done, ${toolRun.failedCount} failed` : statusName(event.status)}
             className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"
           >
-            <StatusGlyph status={event.status} />
+            {/* Some calls done, some failed: a neutral mark, neither a success tick nor an error cross. */}
+            {mixed ? <CircleMinus aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} /> : <StatusGlyph status={event.status} />}
           </span>
           <CardChevron
             expanded={expanded}
@@ -175,15 +179,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             onToggle={() => onToggle(!expanded)}
           />
         </div>
-        {!expanded && toolRun.errors.length > 0 && (
-          <ul
-            data-testid="chat-tool-run-errors"
-            aria-label={`Failed calls in ${displayName}`}
-            className="m-0 flex list-none flex-col gap-0.5 pb-1.5 pl-6 pr-2 pt-0.5"
-          >
-            {toolRun.errors.map((member) => renderMemberRow(member, "chat-tool-run-error-member"))}
-          </ul>
-        )}
+        {/* A failed call is ordinary: it stays inside its group, counted quietly in the header. */}
         <div
           id={regionId}
           role="region"

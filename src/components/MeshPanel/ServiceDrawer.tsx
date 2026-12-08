@@ -15,6 +15,7 @@ import { RELAY_PROTOCOL_VERSION } from "../../lib/types";
 import { CronDrawerSection } from "./CronDrawerSection";
 import { AddServiceWizard } from "./AddServiceWizard";
 import { CloudMachineDrawer } from "./CloudMachineDrawer";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import type { CloudPromoRedemption, CloudReceipt, CloudUsagePayload } from "../../lib/cloudMachines/types";
 import { UI_BUTTON, UI_INPUT, UI_PANEL, UI_TEXT } from "../shared/design";
 import { useEscapeDismissal } from "../shared/useEscapeDismissal";
@@ -106,6 +107,8 @@ export function ServiceDrawer({
   onAnnouncement,
   cloudDrawer,
 }: Props) {
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
+  const effectiveCloudDrawer = cloudUiEnabled ? cloudDrawer : undefined;
   const [selectedResourceKey, setSelectedResource] = useState<string | null>(null);
   const selectedResource = services.find((service) => inventoryResourceKey(service) === selectedResourceKey);
   useEffect(() => setSelectedResource(null), [state]);
@@ -126,8 +129,8 @@ export function ServiceDrawer({
 
   if (!state) return null;
 
-  if (state.kind === "cloud" && cloudDrawer) {
-    const machine = cloudDrawer.machines.find((item) => item.machine_id === state.machineId);
+  if (state.kind === "cloud" && effectiveCloudDrawer) {
+    const machine = effectiveCloudDrawer.machines.find((item) => item.machine_id === state.machineId);
     if (!machine) return null;
     const matchedPeer = peers.find(
       (candidate) =>
@@ -139,27 +142,27 @@ export function ServiceDrawer({
       <CloudMachineDrawer
         key={machine.machine_id}
         machine={machine}
-        machines={cloudDrawer.machines}
-        usage={cloudDrawer.usage}
-        planId={cloudDrawer.planId}
-        idleSleepMinutes={cloudDrawer.idleSleepMinutes}
+        machines={effectiveCloudDrawer.machines}
+        usage={effectiveCloudDrawer.usage}
+        planId={effectiveCloudDrawer.planId}
+        idleSleepMinutes={effectiveCloudDrawer.idleSleepMinutes}
         reachabilityHint={matchedPeer?.reachabilityHint}
-        busy={cloudDrawer.busyMachineId === machine.machine_id}
-        actionError={cloudDrawer.actionError}
+        busy={effectiveCloudDrawer.busyMachineId === machine.machine_id}
+        actionError={effectiveCloudDrawer.actionError}
         onClose={onClose}
-        onTopUp={cloudDrawer.onTopUp?.bind(null, machine)}
-        onRedeem={cloudDrawer.onRedeem}
-        onSleep={() => cloudDrawer.onSleep(machine.machine_id)}
-        onArchive={cloudDrawer.onArchive ? () => cloudDrawer.onArchive!(machine.machine_id) : undefined}
-        onWake={() => cloudDrawer.onWake(machine.machine_id)}
-        onDelete={() => cloudDrawer.onDelete(machine.machine_id)}
+        onTopUp={effectiveCloudDrawer.onTopUp?.bind(null, machine)}
+        onRedeem={effectiveCloudDrawer.onRedeem}
+        onSleep={() => effectiveCloudDrawer.onSleep(machine.machine_id)}
+        onArchive={effectiveCloudDrawer.onArchive ? () => effectiveCloudDrawer.onArchive!(machine.machine_id) : undefined}
+        onWake={() => effectiveCloudDrawer.onWake(machine.machine_id)}
+        onDelete={() => effectiveCloudDrawer.onDelete(machine.machine_id)}
       />
     );
   }
 
   if (state.kind === "peer") {
-    if (cloudDrawer) {
-      const cloudMatch = cloudDrawer.machines.find(
+    if (effectiveCloudDrawer) {
+      const cloudMatch = effectiveCloudDrawer.machines.find(
         (item) =>
           item.machine_id === state.id ||
           item.peer_instance_id === state.id ||
@@ -171,20 +174,20 @@ export function ServiceDrawer({
           <CloudMachineDrawer
             key={cloudMatch.machine_id}
             machine={cloudMatch}
-            machines={cloudDrawer.machines}
-            usage={cloudDrawer.usage}
-            planId={cloudDrawer.planId}
-            idleSleepMinutes={cloudDrawer.idleSleepMinutes}
+            machines={effectiveCloudDrawer.machines}
+            usage={effectiveCloudDrawer.usage}
+            planId={effectiveCloudDrawer.planId}
+            idleSleepMinutes={effectiveCloudDrawer.idleSleepMinutes}
             reachabilityHint={matchedPeer?.reachabilityHint}
-            busy={cloudDrawer.busyMachineId === cloudMatch.machine_id}
-            actionError={cloudDrawer.actionError}
+            busy={effectiveCloudDrawer.busyMachineId === cloudMatch.machine_id}
+            actionError={effectiveCloudDrawer.actionError}
             onClose={onClose}
-            onTopUp={cloudDrawer.onTopUp?.bind(null, cloudMatch)}
-            onRedeem={cloudDrawer.onRedeem}
-            onSleep={() => cloudDrawer.onSleep(cloudMatch.machine_id)}
-            onArchive={cloudDrawer.onArchive ? () => cloudDrawer.onArchive!(cloudMatch.machine_id) : undefined}
-            onWake={() => cloudDrawer.onWake(cloudMatch.machine_id)}
-            onDelete={() => cloudDrawer.onDelete(cloudMatch.machine_id)}
+            onTopUp={effectiveCloudDrawer.onTopUp?.bind(null, cloudMatch)}
+            onRedeem={effectiveCloudDrawer.onRedeem}
+            onSleep={() => effectiveCloudDrawer.onSleep(cloudMatch.machine_id)}
+            onArchive={effectiveCloudDrawer.onArchive ? () => effectiveCloudDrawer.onArchive!(cloudMatch.machine_id) : undefined}
+            onWake={() => effectiveCloudDrawer.onWake(cloudMatch.machine_id)}
+            onDelete={() => effectiveCloudDrawer.onDelete(cloudMatch.machine_id)}
           />
         );
       }

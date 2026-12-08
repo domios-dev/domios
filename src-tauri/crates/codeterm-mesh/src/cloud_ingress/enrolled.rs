@@ -291,14 +291,67 @@ pub async fn connect_enrolled_with_timeout(
     .map_err(|_| IngressError::Unavailable)?
 }
 
+/// Connects an enrolled channel, recovering an expired cloud membership once
+/// when the peer's cached membership has already expired. Returns the channel
+/// together with whether recovery ran so callers can republish the endpoint.
+pub async fn connect_enrolled_or_recover(
+    mesh: MeshState,
+    route: CloudRoute,
+    installation_id: &str,
+    timeout: Duration,
+) -> Result<(EnrolledChannel, bool), IngressError> {
+    match connect_enrolled_with_timeout(mesh.clone(), route.clone(), installation_id, timeout).await
+    {
+        Ok(channel) => Ok((channel, false)),
+        Err(IngressError::TlsFailed) => Err(IngressError::TlsFailed),
+        Err(original) => {
+            log::debug!(
+                "[cloud-ingress] attempting expired-membership recovery for {installation_id} after {}",
+                original.code()
+            );
+            match super::recover_expired_cloud(&mesh, route.clone(), installation_id).await {
+                Ok(()) => {
+                    log::debug!(
+                        "[cloud-ingress] expired-membership recovery succeeded for {installation_id}"
+                    );
+                    let channel =
+                        connect_enrolled_with_timeout(mesh, route, installation_id, timeout)
+                            .await?;
+                    Ok((channel, true))
+                }
+                Err(IngressError::Rejected) => Err(original),
+                Err(error) => {
+                    log::debug!(
+                        "[cloud-ingress] expired-membership recovery failed for {installation_id}: {}",
+                        error.code()
+                    );
+                    Err(error)
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn initiate<S: ChannelIo>(
     mesh: MeshState,
     socket: tokio_tungstenite::WebSocketStream<S>,
     installation_id: &str,
 ) -> Result<EnrolledChannel<S>, IngressError> {
-    let mut stream = EncryptedStream::handshake(socket, true).await?;
+    let mut stream = EncryptedStream::handshake(socket, true)
+        .await
+        .inspect_err(|e| {
+            log::debug!(
+                "[cloud-ingress] initiate noise_handshake failed for {installation_id}: {}",
+                e.code()
+            )
+        })?;
     let binding = stream.binding;
-    let server_signature: String = stream.read().await?;
+    let server_signature: String = stream.read().await.inspect_err(|e| {
+        log::debug!(
+            "[cloud-ingress] initiate read_server_sig failed for {installation_id}: {}",
+            e.code()
+        )
+    })?;
     let introduction = {
         let manager = mesh.lock();
         verify_intro(
@@ -306,7 +359,13 @@ pub(crate) async fn initiate<S: ChannelIo>(
             installation_id,
             &intro_digest(&binding, b"responder"),
             &server_signature,
-        )?;
+        )
+        .inspect_err(|e| {
+            log::debug!(
+                "[cloud-ingress] initiate verify_intro failed for {installation_id}: {}",
+                e.code()
+            )
+        })?;
         let local = manager.admission_context()?;
         Introduction {
             party: local.party,
@@ -315,21 +374,43 @@ pub(crate) async fn initiate<S: ChannelIo>(
                 .sign_possession(&intro_digest(&binding, b"initiator"))?,
         }
     };
-    stream.write(&introduction).await?;
-    let server: EnrolledProof = stream.read().await?;
+    stream.write(&introduction).await.inspect_err(|e| {
+        log::debug!(
+            "[cloud-ingress] initiate write_intro failed for {installation_id}: {}",
+            e.code()
+        )
+    })?;
+    let server: EnrolledProof = stream.read().await.inspect_err(|e| {
+        log::debug!(
+            "[cloud-ingress] initiate read_server_proof failed for {installation_id}: {}",
+            e.code()
+        )
+    })?;
     let (peer, proof) = {
         let manager = mesh.lock();
-        let peer = manager.verify_ingress_proof(
-            installation_id,
-            IngressRole::Responder,
-            &binding,
-            &server,
-        )?;
+        let peer = manager
+            .verify_ingress_proof(installation_id, IngressRole::Responder, &binding, &server)
+            .inspect_err(|e| {
+                log::debug!(
+                    "[cloud-ingress] initiate verify_server_proof failed for {installation_id}: {}",
+                    e.code()
+                )
+            })?;
         let proof = manager.sign_ingress_proof(&server.party, IngressRole::Initiator, &binding)?;
         (peer, proof)
     };
-    stream.write(&proof).await?;
-    stream.read::<()>().await?;
+    stream.write(&proof).await.inspect_err(|e| {
+        log::debug!(
+            "[cloud-ingress] initiate write_proof failed for {installation_id}: {}",
+            e.code()
+        )
+    })?;
+    stream.read::<()>().await.inspect_err(|e| {
+        log::debug!(
+            "[cloud-ingress] initiate read_final_ack failed for {installation_id}: {}",
+            e.code()
+        )
+    })?;
     peer.link(&mut mesh.lock(), &server)?;
     Ok(EnrolledChannel { stream, mesh, peer })
 }

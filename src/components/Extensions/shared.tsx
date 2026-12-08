@@ -34,9 +34,15 @@ export async function readApiError(r: Response, fallback: string): Promise<strin
   return j?.error?.message ?? j?.message ?? `${fallback} (${r.status})`;
 }
 
-/** Adapt a catalog entry's sanitized host icon to the shared renderer shape. */
-export function iconOf(entry: Pick<CatalogEntry, "iconSvg" | "iconColor">): PluginIconData {
-  return { icon_svg: entry.iconSvg, icon_color: entry.iconColor };
+export function iconOf(
+  entry: Pick<CatalogEntry, "iconSvg" | "iconColor"> & Partial<Pick<CatalogEntry, "id" | "displayName">>,
+): PluginIconData {
+  return {
+    id: entry.id,
+    displayName: entry.displayName,
+    icon_svg: entry.iconSvg,
+    icon_color: entry.iconColor,
+  };
 }
 
 export function GroupLabel({

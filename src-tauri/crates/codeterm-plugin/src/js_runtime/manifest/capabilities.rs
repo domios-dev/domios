@@ -340,6 +340,107 @@ impl Serialize for ChatBackendCap {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TitlebarTrayConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refresh_ms: Option<u64>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+#[serde(untagged)]
+pub(super) enum TitlebarTrayCapability {
+    Flag(bool),
+    Obj(TitlebarTrayConfig),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TitlebarTrayCap {
+    pub enabled: bool,
+    pub icon: Option<String>,
+    pub label: Option<String>,
+    pub refresh_ms: Option<u64>,
+}
+
+impl TitlebarTrayCap {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        !self.enabled
+    }
+
+    pub fn normalize(&mut self) {
+        if !self.enabled {
+            self.icon = None;
+            self.label = None;
+            self.refresh_ms = None;
+            return;
+        }
+        self.icon = crate::titlebar_tray::sanitize_optional_text(
+            self.icon.as_deref(),
+            crate::titlebar_tray::MAX_TRAY_ICON_CHARS,
+        );
+        self.label = crate::titlebar_tray::sanitize_optional_text(
+            self.label.as_deref(),
+            crate::titlebar_tray::MAX_TRAY_LABEL_CHARS,
+        );
+        self.refresh_ms = self
+            .refresh_ms
+            .map(|ms| crate::titlebar_tray::normalize_refresh_ms(Some(ms)));
+    }
+}
+
+impl<'de> Deserialize<'de> for TitlebarTrayCap {
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(match TitlebarTrayCapability::deserialize(d)? {
+            TitlebarTrayCapability::Flag(enabled) => Self {
+                enabled,
+                icon: None,
+                label: None,
+                refresh_ms: None,
+            },
+            TitlebarTrayCapability::Obj(config) => Self {
+                enabled: true,
+                icon: config.icon,
+                label: config.label,
+                refresh_ms: config.refresh_ms,
+            },
+        })
+    }
+}
+
+impl Serialize for TitlebarTrayCap {
+    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        if !self.enabled {
+            return s.serialize_bool(false);
+        }
+        if self.icon.is_none() && self.label.is_none() && self.refresh_ms.is_none() {
+            return s.serialize_bool(true);
+        }
+        TitlebarTrayConfig {
+            icon: self.icon.clone(),
+            label: self.label.clone(),
+            refresh_ms: self.refresh_ms,
+        }
+        .serialize(s)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 pub enum WebhookReceiverKind {
@@ -402,6 +503,12 @@ pub struct Capabilities {
     /// Contributes a status pill into the tab-footer bubble row.
     #[serde(default)]
     pub status_bubble: bool,
+    #[serde(
+        default,
+        rename = "titlebarTray",
+        skip_serializing_if = "TitlebarTrayCap::is_disabled"
+    )]
+    pub titlebar_tray: TitlebarTrayCap,
     /// Ships a full HTML/JS/CSS UI (`ui/index.html`), rendered in a sandboxed
     /// iframe (VS Code/Figma webview model). Talks to the host only through the
     /// permission-gated `ct.invoke` postMessage bridge → the plugin's QuickJS
@@ -440,6 +547,8 @@ pub struct Capabilities {
     /// What `pickFile` may bring in; required by, and only allowed with, that action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_inputs: Option<super::ViewInputs>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_slots: Vec<crate::plugin_input::PluginInputSlotDecl>,
     #[serde(default, flatten, skip_serializing)]
     pub(crate) unknown: std::collections::BTreeMap<String, serde_json::Value>,
 }

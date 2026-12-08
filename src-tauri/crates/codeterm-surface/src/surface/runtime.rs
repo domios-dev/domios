@@ -116,7 +116,6 @@ pub trait SurfaceRuntime: Send + Sync {
     }
 
     fn set_owner_name(&self, name: &str);
-    #[cfg(test)]
     fn state(&self) -> SurfaceState;
     /// Registers the viewer and applies its viewport only when it owns the shared page.
     async fn connect(
@@ -155,6 +154,7 @@ pub trait SurfaceRuntime: Send + Sync {
     fn browser_status(&self) -> BrowserStatus {
         BrowserStatus::Closed
     }
+    async fn recheck_browser(self: Arc<Self>) {}
     fn retire(&self) {}
     async fn dispose(&self);
     async fn close(&self) -> Result<(), SurfaceError> {
@@ -283,12 +283,41 @@ impl SurfaceRuntimeRegistry {
         }
     }
 
+    pub fn browser_settings(
+        &self,
+    ) -> Option<Arc<codeterm_browser::runtime_settings::RuntimeSettings>> {
+        self.browser.as_ref().map(|browser| browser.settings())
+    }
+
+    pub async fn recheck_browsers(&self) {
+        let runtimes: Vec<_> = self
+            .instances
+            .lock()
+            .values()
+            .filter(|instance| instance.runtime_name == super::browser::BROWSER_RUNTIME)
+            .map(|instance| instance.runtime.clone())
+            .collect();
+        let _ = futures_util::future::join_all(
+            runtimes
+                .into_iter()
+                .map(|runtime| runtime.recheck_browser()),
+        )
+        .await;
+    }
+
     pub fn browser_status(&self, tab_id: &str) -> BrowserStatus {
         self.instances
             .lock()
             .get(tab_id)
             .map(|instance| instance.runtime.browser_status())
             .unwrap_or(BrowserStatus::Closed)
+    }
+
+    pub fn surface_state(&self, tab_id: &str) -> Option<SurfaceState> {
+        self.instances
+            .lock()
+            .get(tab_id)
+            .map(|instance| instance.runtime.state())
     }
 
     pub fn runtime_names(&self) -> Vec<String> {

@@ -329,6 +329,8 @@ fn make_params(agent: &str, task: Option<&str>) -> SpawnAgentParams {
         reasoning_effort: None,
         system_prompt: None,
         regenerable_runtime_prompt: false,
+        chatbackend_prompt_layers: None,
+        chatbackend_moved_task: false,
         preset: None,
         resume_session_id: None,
         fork_session: false,

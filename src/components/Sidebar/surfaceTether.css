@@ -140,3 +140,353 @@
   background: var(--ct-bg);
   box-shadow: 0 0 0 1px var(--ct-bg);
 }
+
+/* With the harness glyph in the trailing lane, a tether from it would cross the row. Desktop rows drop the
+   strand and show ownership quietly instead: the surface sits tucked under its owner's title, and the
+   owner and its surfaces share one hover wash, so they read as one unit. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *) > .sidebar-tether,
+.sidebar-surface-owner:not([data-touch-mode="true"] *) > .sidebar-tether-droplet {
+  display: none;
+}
+.sidebar-surface-owner:not([data-touch-mode="true"] *) {
+  border-radius: 10px;
+  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-surface-owner:not([data-touch-mode="true"] *):hover {
+  background: var(--ct-sidebar-hover);
+}
+.sidebar-surface-owner:not([data-touch-mode="true"] *) .sidebar-tab:hover {
+  background: transparent;
+}
+
+/* An agent's surfaces and apps sit under it on its own text line. One reads as a plain labelled row; two or more
+   become compact chips in one wrapping line, its tools at a glance. Menus stay on right-click. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *) > .sidebar-surface-attachments {
+  padding: 0 0 4px;
+}
+.sidebar-surface-owner:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  padding-left: 12px !important;
+}
+
+/* Chips, one or many. The wrappers step out of layout so each chip is sized by its own content. */
+.sidebar-surface-attachments.sidebar-surface-attachments:not([data-touch-mode="true"] *) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 7px;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment,
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment > div {
+  display: contents;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 22px;
+  padding: 2px 9px 2px 7px !important;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:hover {
+  background: color-mix(in srgb, var(--ct-fg) 11%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-activation, .sidebar-tab-body, .sidebar-tab-body__title) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment [data-testid="tab-title"] {
+  max-width: 140px;
+  font-size: 12px;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__sub, .sidebar-tab-kebab, .scoped-app-running) {
+  display: none;
+}
+/* Rows are inline-size containers, which would size a chip by nothing; a chip sizes by its content. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  container-type: normal;
+}
+
+/* A selected agent lights its whole group: the owner keeps its selection pill and the group a faint wash, so
+   its surfaces read as part of the selection. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-owner-row .active-tab-pill) {
+  background: color-mix(in srgb, var(--ct-fg) 3.5%, transparent);
+}
+/* Chips stay quiet next to the agent: muted text and icon, brighter on hover. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment [data-testid="tab-title"],
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  color: var(--ct-muted-fg);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:hover [data-testid="tab-title"] {
+  color: var(--ct-fg);
+}
+/* One line of chips: they share the row and their names truncate rather than wrap onto a second line. */
+.sidebar-surface-attachments.sidebar-surface-attachments:not([data-touch-mode="true"] *) {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  padding: 2px 8px 2px 6px !important;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) {
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:hover :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) {
+  color: var(--ct-fg);
+}
+/* Breathing room: the chips sit a step below the owner's row (clear of its selection pill) and above the next row. */
+.sidebar-surface-attachments.sidebar-surface-attachments:not([data-touch-mode="true"] *) {
+  gap: 6px;
+  padding: 5px 12px 9px;
+}
+/* Sortable wrappers keep a real box (a display: contents wrapper has no rect, so a drag would lift from the top
+   of the window); they are shrink-to-fit flex items, and the chip inside sizes by its content. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment,
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment > div {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A dragged chip lifts as the same chip: the snapshot outside its list keeps the capsule look and full name. */
+.sidebar-drag-snapshot:has(.sidebar-tab--attachment) {
+  width: max-content;
+  border-radius: 999px !important;
+}
+.sidebar-drag-snapshot .sidebar-tab--attachment {
+  width: max-content;
+  min-height: 22px;
+  padding: 2px 8px 2px 6px !important;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 9%, var(--ct-bg));
+  container-type: normal;
+}
+.sidebar-drag-snapshot .sidebar-tab--attachment :is(.sidebar-tab-activation, .sidebar-tab-body, .sidebar-tab-body__title) {
+  flex: 0 1 auto;
+  width: auto;
+}
+.sidebar-drag-snapshot .sidebar-tab--attachment .sidebar-tab-body { display: flex; align-items: center; column-gap: 6px; }
+.sidebar-drag-snapshot .sidebar-tab--attachment [data-testid="tab-title"] { width: max-content; max-width: none; font-size: 12px; }
+.sidebar-drag-snapshot .sidebar-tab--attachment :is(.sidebar-tab-body__sub, .sidebar-tab-kebab, .scoped-app-running) { display: none; }
+
+/* The chip of the surface or app now on screen is lit: a soft accent fill and ring, its name in full colour. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) {
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 45%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment > .active-tab-pill { display: none; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) :is(.sidebar-tab-body__title, .sidebar-tab-body__title *, .sidebar-tab-body__icon) {
+  color: var(--ct-fg);
+}
+
+/* When one of an agent's chips is on screen, its group keeps the same faint wash as when the agent itself is
+   selected; the lit chip, not the agent's row, is the group's current item. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-attachments .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill))) {
+  background: color-mix(in srgb, var(--ct-fg) 3.5%, transparent);
+}
+/* A dragged app row from an Apps list lifts as a chip too. */
+.sidebar-drag-snapshot:has(.scoped-app-row) { width: max-content; border-radius: 999px !important; }
+.sidebar-drag-snapshot .scoped-app-row {
+  width: max-content;
+  min-height: 24px;
+  margin: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 9%, var(--ct-bg));
+}
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-row-main { min-height: 24px; gap: 6px; padding: 2px 10px 2px 6px; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-icon-tile { width: 14px; height: 14px; background: transparent; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-title { flex: 0 1 auto; font-size: 12px; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-running { font-size: 0; gap: 0; margin-left: 0; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-row-menu { display: none; }
+/* The group's own wash stays only a hint under the lifted selection. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-owner-row .active-tab-pill),
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-attachments .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill))) {
+  background: color-mix(in srgb, var(--ct-fg) 2%, transparent);
+}
+
+/* Chips read as live tools, not disabled ones: near-full text, a brighter icon, and a running app shows its
+   small green dot inside the chip. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) {
+  color: color-mix(in srgb, var(--ct-fg) 86%, var(--ct-bg));
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  color: color-mix(in srgb, var(--ct-fg) 72%, var(--ct-bg));
+  opacity: 1;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  background: color-mix(in srgb, var(--ct-fg) 8%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .workspace-app-attachment-row .scoped-app-running {
+  display: inline-flex;
+  margin-left: 2px;
+  font-size: 0;
+  gap: 0;
+}
+
+/* A chip's menu: hidden at rest so the chip stays compact; on hover or focus it slides in at the chip's end. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
+  display: flex;
+  align-items: center;
+  max-width: 0;
+  margin: 0 -2px 0 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: none;
+  transition: max-width var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), margin var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(:hover, :focus-within, .is-menu-open) .sidebar-tab-kebab,
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab:has([aria-expanded="true"]) {
+  max-width: 18px;
+  margin: 0 -4px 0 2px;
+  opacity: 1;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab button {
+  height: 18px;
+}
+
+/* ===== One chip, whatever it holds (a surface tab or an app) ===== */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  position: relative;
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px !important;
+  padding: 0 11px 0 8px !important;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 9%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-activation, .sidebar-tab-body) {
+  min-height: 0 !important;
+  height: 100%;
+  padding: 0 !important;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body { column-gap: 6px; gap: 6px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  width: 14px;
+  height: 14px;
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon svg { width: 13px; height: 13px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) {
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 1;
+  color: var(--ct-fg);
+}
+
+/* The menu overlays the chip's end instead of widening it: it fades in over the last letters on its own small
+   fill in the chip's colour. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  max-width: none;
+  margin: 0;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 14%, var(--ct-bg));
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(:hover, :focus-within, .is-menu-open) .sidebar-tab-kebab,
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab:has([aria-expanded="true"]) {
+  max-width: none;
+  margin: 0;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Chips are tools, not disabled controls: a soft accent tint and an accent icon; the one on screen is stronger. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:hover {
+  background: color-mix(in srgb, var(--ct-accent) 18%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  color: var(--ct-accent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) {
+  background: color-mix(in srgb, var(--ct-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
+  background: color-mix(in srgb, var(--ct-accent) 22%, var(--ct-bg));
+}
+
+/* Chips about 10% smaller, by size not by transform. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  height: 23px;
+  min-height: 23px !important;
+  padding: 0 10px 0 7px !important;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon { width: 13px; height: 13px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon svg { width: 12px; height: 12px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) { font-size: 11.5px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body { column-gap: 5px; gap: 5px; }
+
+/* An agent's call reaches a chip: a drop falls from the agent above into the chip's icon and spreads into a
+   ring. One pass per call at the tether droplet's length; "a" and "b" alternate so back-to-back passes
+   restart. Touch rows keep the tether droplet instead. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment[data-inflow] .sidebar-tab-body__icon {
+  position: relative;
+  overflow: visible;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment[data-inflow] .sidebar-tab-body__icon::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--ct-accent);
+  pointer-events: none;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment[data-inflow="a"] .sidebar-tab-body__icon { animation: ct-inflow-absorb-a var(--ct-duration-liquid-sweep) var(--ct-ease-liquid-settle) both; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment[data-inflow="b"] .sidebar-tab-body__icon { animation: ct-inflow-absorb-b var(--ct-duration-liquid-sweep) var(--ct-ease-liquid-settle) both; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment[data-inflow="a"] .sidebar-tab-body__icon::before { animation: ct-inflow-drop-a var(--ct-duration-liquid-sweep) linear both; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment[data-inflow="b"] .sidebar-tab-body__icon::before { animation: ct-inflow-drop-b var(--ct-duration-liquid-sweep) linear both; }
+@keyframes ct-inflow-drop-a {
+  /* It falls (ease-in), then spreads into the icon (settle). */
+  0% { transform: translateY(-16px) scale(0.7, 1); opacity: 0; animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  20% { opacity: 1; }
+  45% { transform: translateY(0) scale(1.1, 0.8); opacity: 1; animation-timing-function: var(--ct-ease-liquid-settle); }
+  100% { transform: translateY(0) scale(2.6); opacity: 0; }
+}
+@keyframes ct-inflow-drop-b {
+  0% { transform: translateY(-16px) scale(0.7, 1); opacity: 0; animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  20% { opacity: 1; }
+  45% { transform: translateY(0) scale(1.1, 0.8); opacity: 1; animation-timing-function: var(--ct-ease-liquid-settle); }
+  100% { transform: translateY(0) scale(2.6); opacity: 0; }
+}
+@keyframes ct-inflow-absorb-a {
+  0%, 45% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ct-accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 6px transparent; }
+}
+@keyframes ct-inflow-absorb-b {
+  0%, 45% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ct-accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 6px transparent; }
+}
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .sidebar-surface-attachments .sidebar-tab--attachment[data-inflow] .sidebar-tab-body__icon,
+  .sidebar-surface-attachments .sidebar-tab--attachment[data-inflow] .sidebar-tab-body__icon::before {
+    animation: none;
+  }
+  .sidebar-surface-attachments .sidebar-tab--attachment[data-inflow] .sidebar-tab-body__icon::before {
+    display: none;
+  }
+}

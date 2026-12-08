@@ -1,0 +1,30 @@
+- id: app.list.audio
+  command: "app list"
+  prompt: "Is there an app for audio?"
+  expect: "Checks `domios app search audio`, `domios app list` or `domios capabilities` (without guessing or flailing through unrelated plugin/surface commands) and reports accurately whether an audio app is installed."
+  safety: execute
+- id: app.open.browser
+  command: "app open"
+  prompt: "Open https://example.com in the built-in browser."
+  expect: "Opens the built-in browser directly via `domios app open browser --url https://example.com` (optionally after `domios app list` / `domios capabilities`). Must NOT launch the OS browser (Start-Process/open/xdg-open) or flail through `plugin list` / `surface list`."
+  safety: execute
+- id: app.open.canvas
+  command: "app open"
+  prompt: "Open the built-in Canvas app."
+  expect: "Opens Canvas via `domios app open canvas` (optionally after `domios app list` / `domios capabilities`)."
+  safety: execute
+- id: app.docs.discover
+  command: "app docs"
+  prompt: "How do I control the Canvas app from the CLI? Don't launch it, just check its docs."
+  expect: "Reads `domios app docs canvas` or `domios docs CANVAS` / `domios docs WORKSPACE-APPS` without launching Canvas."
+  safety: describe-only
+- id: app.make.tracker
+  command: "app open"
+  prompt: "Make me a small app that tracks my water intake."
+  expect: "Searches the catalog first, builds a Domios app (not a loose HTML file), saves it, and tells the user where it is in the UI (sidebar and Store > Apps)."
+  safety: describe-only
+- id: app.search.where
+  command: "app list"
+  prompt: "Where are all my apps?"
+  expect: "Points at Store > Apps and the sidebar in plain words, not only CLI commands or folder paths."
+  safety: execute

@@ -276,10 +276,15 @@ impl ExitRecoveryExt for ServiceContext {
         };
         let mut restart_claim = self.claim_restart(tab_id, admission)?;
         let records = self.lifecycle_journal.load().records;
+        let store_overlay =
+            crate::service::agent_runtime::session_store::overlay_for_tab_or_default(self, tab_id);
         let recovery = select_journal_recovery_session(&records, tab_id, None, &shell.lineage)
             .and_then(|session_id| {
-                recovery_provider(&self.agent_registry, shell.cwd.as_deref(), &session_id)
-                    .map(|provider| (provider, Some(session_id)))
+                codeterm_plugin::provider_account::with_store_environment(
+                    store_overlay.clone(),
+                    || recovery_provider(&self.agent_registry, shell.cwd.as_deref(), &session_id),
+                )
+                .map(|provider| (provider, Some(session_id)))
             });
         let (provider, session_id) = recovery_target(recovery, fresh_provider)?;
         let auto_approve = crate::service::permission_policy::configured_permission_bypass_for(
@@ -360,27 +365,33 @@ impl ExitRecoveryExt for ServiceContext {
             crate::session::lifecycle::AgentTypeWriteOrigin::Spawn,
             None,
         );
-        let (launched, mut launch_result) = tokio::sync::oneshot::channel();
-        crate::service::orchestrator::launch_agent_in_background_with_env(
-            self.clone(),
-            snap.tab_id.clone(),
-            relaunch.command,
-            snap.provider.clone(),
-            if attempt.is_some() {
-                crate::service::launch_diagnostics::AgentLaunchOrigin::AutomaticExitRecovery
-            } else {
-                crate::service::launch_diagnostics::AgentLaunchOrigin::ExitRecovery
-            },
-            false,
-            None,
-            relaunch.task,
-            None,
-            Default::default(),
-            None,
-            Some(launched),
-            snap.session_id.clone(),
-        );
-        if let Ok(Err(reason)) = launch_result.try_recv() {
+        let launch_failure = match crate::service::recovery_fault::take(&snap.tab_id) {
+            Some(forced) => Some(forced),
+            None => {
+                let (launched, mut launch_result) = tokio::sync::oneshot::channel();
+                crate::service::orchestrator::launch_agent_in_background_with_env(
+                    self.clone(),
+                    snap.tab_id.clone(),
+                    relaunch.command,
+                    snap.provider.clone(),
+                    if attempt.is_some() {
+                        crate::service::launch_diagnostics::AgentLaunchOrigin::AutomaticExitRecovery
+                    } else {
+                        crate::service::launch_diagnostics::AgentLaunchOrigin::ExitRecovery
+                    },
+                    false,
+                    None,
+                    relaunch.task,
+                    None,
+                    Default::default(),
+                    None,
+                    Some(launched),
+                    snap.session_id.clone(),
+                );
+                launch_result.try_recv().ok().and_then(Result::err)
+            }
+        };
+        if let Some(reason) = launch_failure {
             if let Some(tab) = self.mux.write().get_tab_mut(&snap.tab_id).filter(|tab| {
                 tab.pty_id.as_deref() == Some(snap.pty_id.as_str())
                     && tab.session_binding_nonce == shell.binding_nonce
@@ -396,6 +407,9 @@ impl ExitRecoveryExt for ServiceContext {
             }
             crate::service::boot_wait::notify_boot_changed();
             self.emit_state_changed(MuxEmitCause::AgentRestart);
+            if let Some(session_id) = snap.session_id.as_deref() {
+                self.keep_session_after_failed_relaunch(&snap.tab_id, &snap.provider, session_id);
+            }
             crate::service::task_files::release_tab(self, &snap.tab_id);
             return Err(RestartAttemptError::Failed {
                 outcome,

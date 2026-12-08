@@ -5,6 +5,7 @@ use codeterm_service_core::service::general_agent::session_contract::owns_main;
 use serde_json::json;
 
 use super::*;
+use crate::auth::CallerIdentity;
 
 pub(super) const MAX_TWEAK_BYTES: usize = 4096;
 
@@ -96,7 +97,7 @@ pub(super) fn revision(look: &AppearanceLook, active: Option<&str>) -> Result<St
     Ok(format!("{:016x}", hasher.finish()))
 }
 
-fn require_bound_main(state: &AppState, headers: &HeaderMap) -> Result<(), Refusal> {
+fn require_bound_main(state: &AppState, headers: &HeaderMap) -> Result<String, Refusal> {
     if let CallerIdentity::Tab(caller) = crate::auth::caller_identity(state, headers)? {
         let mux = state.svc.mux.read();
         if mux.get_tab(&caller.tab_id).is_some_and(|tab| {
@@ -106,7 +107,7 @@ fn require_bound_main(state: &AppState, headers: &HeaderMap) -> Result<(), Refus
                 && tab.launch_session_authenticated()
                 && tab.session_binding_nonce.as_deref() == Some(caller.binding_nonce.as_str())
         }) {
-            return Ok(());
+            return Ok(caller.tab_id.clone());
         }
     }
     Err((
@@ -128,8 +129,12 @@ pub(super) async fn apply(
 ) -> Result<Json<Receipt>, ApiRefusal> {
     crate::auth::off_runtime(&state, &headers, move |state, headers| {
         let _writer = assets.settings_writer.lock();
-        require_bound_main(state, headers)?;
+        let tab = require_bound_main(state, headers)?;
         let machine = local_machine(state, &machine)?;
+        let actor = AppearanceActor::Agent {
+            machine: machine.id.clone(),
+            tab,
+        };
         let Json(draft) = draft.map_err(|error| proposal_required(&error.body_text()))?;
         if draft.toml.len() > MAX_TWEAK_BYTES {
             return Err(bad_request("Appearance tweaks must fit in 4 KiB"));
@@ -139,7 +144,7 @@ pub(super) async fn apply(
         let id = uuid::Uuid::new_v4().simple().to_string();
         let mut refusal = None;
         let config = update_appearance(state, &assets, |config| {
-            apply_patch(config, &id, &draft.revision, patch).map_err(|error| {
+            apply_patch(config, &id, &draft.revision, patch, actor).map_err(|error| {
                 let message = error.1.clone();
                 refusal = Some(error);
                 message
@@ -159,6 +164,7 @@ fn apply_patch(
     id: &str,
     expected_revision: &str,
     patch: Patch,
+    actor: AppearanceActor,
 ) -> Result<(), Refusal> {
     let previous = AppearanceLook::from_config(config);
     if revision(&previous, config.appearance_active.as_deref())? != expected_revision {
@@ -185,6 +191,9 @@ fn apply_patch(
         previous_active: config.appearance_active.clone(),
         state: AppearanceState::Proposed,
         applied_at: None,
+        proposed_by: Some(actor.clone()),
+        applied_by: Some(actor),
+        undone_by: None,
     };
     apply_proposal(config, &mut proposal)?;
     retain_proposal(config, proposal);

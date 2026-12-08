@@ -1,5 +1,12 @@
 import { ExpandableReader } from "./ExpandableReader";
 import { BoundedMessageContent } from "./BoundedMessageContent";
+import {
+  readChatRowUiValue,
+  resolveChatRowUiKey,
+  stableContentHash,
+  useChatRowUiScope,
+  usePersistedRowUiState,
+} from "./chatRowUiState";
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useFullscreenViewer } from "./FullscreenOverlay";
 import { ChevronDown, Copy, Check } from "lucide-react";
@@ -9,6 +16,7 @@ import { themeAwarePrismStyle, SYNTAX_HIGHLIGHT_ROOT_CLASS } from "./syntaxTheme
 import { HIGHLIGHT_LINE_LIMIT, highlightSourceEligible } from "./highlightBudget";
 import { inferCodeLanguage, languageFromInfoString } from "./codeLanguage";
 import {
+  detectMermaidTheme,
   ensureMermaidInitialized,
   ensureMermaidLoaded,
   getCachedMermaidRender,
@@ -17,6 +25,7 @@ import {
   remapMermaidSvgSourceId,
   removeMermaidRenderArtifacts,
   setCachedMermaidRender,
+  type MermaidThemeMode,
 } from "./MermaidBlock";
 import { MermaidCanvas } from "./MermaidCanvas";
 
@@ -97,6 +106,7 @@ type CodeContentProps = {
   shouldDisplayMermaid: boolean;
   showMermaidFallback: boolean;
   suppressMermaidErrorOutput: boolean;
+  bodyStateKey?: string;
 
 };
 
@@ -115,11 +125,12 @@ const CodeBlockContent = React.memo(function CodeBlockContent({
   shouldDisplayMermaid,
   showMermaidFallback,
   suppressMermaidErrorOutput,
+  bodyStateKey,
 }: CodeContentProps) {
   const resolvedLanguage = language !== "text" ? language : inferCodeLanguage(null, displayedText);
   if (forcePlainText) {
     return (
-      <BoundedMessageContent collapsedHeight={maxHeight} unbounded={fullSize}
+      <BoundedMessageContent collapsedHeight={maxHeight} unbounded={fullSize} stateKey={bodyStateKey}
         className={`min-w-0 w-full max-w-full select-text ${fullSize ? "overflow-auto" : ""}`}
         style={{ maxHeight: fullSize ? "100%" : maxHeight }}
       >
@@ -141,7 +152,7 @@ const CodeBlockContent = React.memo(function CodeBlockContent({
     );
   }
   return (
-    <BoundedMessageContent collapsedHeight={maxHeight} unbounded={fullSize}
+    <BoundedMessageContent collapsedHeight={maxHeight} unbounded={fullSize} stateKey={bodyStateKey}
       className={`${SYNTAX_HIGHLIGHT_ROOT_CLASS} min-w-0 w-full max-w-full select-text ${fullSize && !reading ? "h-full overflow-hidden" : ""}`}
       style={{ maxHeight: reading ? "none" : fullSize ? "100%" : maxHeight }}
     >
@@ -200,6 +211,7 @@ export function CodeBlock({
   wrapLines = false,
   showLineNumbers = false,
   fullscreenAside,
+  stateKey,
 }: {
   text: string;
   language?: string;
@@ -210,6 +222,7 @@ export function CodeBlock({
   showLineNumbers?: boolean;
   /** Describes the code beside the fullscreen reading view (outline, ports, limits); shown when there is room. */
   fullscreenAside?: React.ReactNode;
+  stateKey?: string;
 }) {
   const outerFullscreen = useFullscreenViewer();
   const language = languageFromInfoString(infoString);
@@ -218,13 +231,28 @@ export function CodeBlock({
   const lineCountValue = codeLines.length || 1;
   const mermaidMode = language.toLowerCase() === "mermaid";
   const canCollapse = collapsible && !mermaidMode && lineCountValue > collapseAfterLines;
+  const rowScope = useChatRowUiScope();
+  const blockSlot = stateKey ?? `code:${language}:${stableContentHash(normalizedText)}`;
+  const resolvedBlockKey = resolveChatRowUiKey(rowScope, blockSlot);
   const [isMobileViewport, setIsMobileViewport] = useState(() => getMobileViewport());
-  const [expanded, setExpanded] = useState(!canCollapse);
-  const [richRequested, setRichRequested] = useState(false);
+  const defaultExpanded = !canCollapse || !isMobileViewport;
+  const expandedKey = resolvedBlockKey ? `${resolvedBlockKey}:expanded` : undefined;
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(
+    `${blockSlot}:expanded`,
+    defaultExpanded,
+    expandedKey,
+  );
+  const [richRequested, setRichRequested] = usePersistedRowUiState<boolean>(
+    `${blockSlot}:rich`,
+    false,
+    resolvedBlockKey ? `${resolvedBlockKey}:rich` : undefined,
+  );
   const [copied, setCopied] = useState(false);
   const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [mermaidLoading, setMermaidLoading] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [mermaidTheme, setMermaidTheme] = useState<MermaidThemeMode>(() => detectMermaidTheme());
   const mermaidCandidates = useMemo(() => (mermaidMode ? getMermaidRenderCandidates(normalizedText) : []), [mermaidMode, normalizedText]);
   const mermaidRenderKey = mermaidCandidates.join("\u0000");
   const highlightEligible = highlightSourceEligible(normalizedText, richRequested);
@@ -259,17 +287,34 @@ export function CodeBlock({
   }, []);
 
   useEffect(() => {
+    if (!mermaidMode || typeof document === "undefined") return;
+    const sync = () => {
+      const next = detectMermaidTheme(rootRef.current);
+      setMermaidTheme((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-ct-theme", "data-theme", "style"] });
+    const scoped = rootRef.current?.closest?.("[data-theme]");
+    if (scoped && scoped !== document.documentElement) {
+      observer.observe(scoped, { attributes: true, attributeFilter: ["data-theme"] });
+    }
+    return () => observer.disconnect();
+  }, [mermaidMode]);
+
+  useEffect(() => {
     if (!mermaidMode || !expanded || shouldUsePlainRenderer || mermaidCandidates.length === 0) {
       return;
     }
 
     const primaryCandidate = mermaidCandidates[0];
     const cachedSvgCandidate = mermaidCandidates.find((candidate) => {
-      const cached = getCachedMermaidRender(candidate);
+      const cached = getCachedMermaidRender(candidate, mermaidTheme);
       return !!cached?.svg;
     });
     if (cachedSvgCandidate) {
-      const cached = getCachedMermaidRender(cachedSvgCandidate);
+      const cached = getCachedMermaidRender(cachedSvgCandidate, mermaidTheme);
       const cachedSvg = cached!.sourceId
         ? remapMermaidSvgSourceId(cached!.svg as string, cached!.sourceId, mermaidNodeId)
         : cached!.svg;
@@ -280,13 +325,13 @@ export function CodeBlock({
     }
 
     const allCachedErrors = mermaidCandidates.every((candidate) => {
-      const cached = getCachedMermaidRender(candidate);
+      const cached = getCachedMermaidRender(candidate, mermaidTheme);
       return cached !== undefined && cached.svg === null;
     });
     if (allCachedErrors) {
       removeMermaidRenderArtifacts(mermaidNodeId);
       const firstError = mermaidCandidates
-        .map((candidate) => getCachedMermaidRender(candidate)?.error)
+        .map((candidate) => getCachedMermaidRender(candidate, mermaidTheme)?.error)
         .find((value) => value);
       setMermaidLoading(false);
       setMermaidError(firstError ?? "Mermaid parse error");
@@ -303,7 +348,7 @@ export function CodeBlock({
       try {
         await ensureMermaidLoaded();
         if (cancelled) return;
-        ensureMermaidInitialized();
+        ensureMermaidInitialized(mermaidTheme);
         const mermaid = (window as {
           mermaid?: {
             render?: (...args: unknown[]) => unknown;
@@ -314,7 +359,7 @@ export function CodeBlock({
         }
         for (const candidate of mermaidCandidates) {
           if (cancelled) return;
-          const cached = getCachedMermaidRender(candidate);
+          const cached = getCachedMermaidRender(candidate, mermaidTheme);
           if (cached?.svg === null) {
             continue;
           }
@@ -324,7 +369,7 @@ export function CodeBlock({
             removeMermaidRenderArtifacts(mermaidNodeId);
             if (cancelled) return;
             const svg = typeof rendered === "string" ? rendered : rendered.svg;
-            setCachedMermaidRender(candidate, { svg, sourceId: mermaidNodeId });
+            setCachedMermaidRender(candidate, { svg, sourceId: mermaidNodeId }, mermaidTheme);
             setMermaidSvg(svg);
             setMermaidError(null);
             return;
@@ -332,7 +377,7 @@ export function CodeBlock({
             removeMermaidRenderArtifacts(mermaidNodeId);
             const message = candidateError instanceof Error ? candidateError.message : "Mermaid parse error";
             lastError = message;
-            setCachedMermaidRender(candidate, { svg: null, error: message });
+            setCachedMermaidRender(candidate, { svg: null, error: message }, mermaidTheme);
           }
         }
       } catch (error) {
@@ -345,7 +390,7 @@ export function CodeBlock({
             const message = lastError;
             setMermaidError(message);
             if (primaryCandidate) {
-              setCachedMermaidRender(primaryCandidate, { svg: null, error: message });
+              setCachedMermaidRender(primaryCandidate, { svg: null, error: message }, mermaidTheme);
             }
           }
         }
@@ -356,16 +401,21 @@ export function CodeBlock({
       cancelled = true;
       removeMermaidRenderArtifacts(mermaidNodeId);
     };
-  }, [mermaidMode, expanded, shouldUsePlainRenderer, mermaidRenderKey, mermaidNodeId, mermaidCandidates.length]);
+  }, [mermaidMode, expanded, shouldUsePlainRenderer, mermaidRenderKey, mermaidNodeId, mermaidCandidates.length, mermaidTheme]);
 
 
+  const prevCollapseInputsRef = useRef({ canCollapse, isMobileViewport });
   useEffect(() => {
+    const prev = prevCollapseInputsRef.current;
+    prevCollapseInputsRef.current = { canCollapse, isMobileViewport };
+    if (prev.canCollapse === canCollapse && prev.isMobileViewport === isMobileViewport) return;
     if (!canCollapse) {
       setExpanded(true);
       return;
     }
+    if (expandedKey && readChatRowUiValue<boolean>(expandedKey) !== undefined) return;
     setExpanded(!isMobileViewport);
-  }, [canCollapse, isMobileViewport]);
+  }, [canCollapse, isMobileViewport, expandedKey, setExpanded]);
 
   const isCollapsed = canCollapse && !expanded;
   const displayedText = useMemo(() => {
@@ -382,7 +432,7 @@ export function CodeBlock({
   const suppressMermaidErrorOutput = mermaidMode && !shouldUsePlainRenderer && mermaidError !== null && mermaidSvg === null;
   return (
     <ExpandableReader label={mermaidMode ? "Fullscreen Mermaid diagram" : "Fullscreen code"} openerPlacement="header" onOpen={() => { setExpanded(true); setRichRequested(true); }}>{(fullscreen, opener) => (
-    <div className="min-w-0 w-full max-w-full" data-testid="chat-code-block" data-code-language={language}>
+    <div ref={rootRef} className="min-w-0 w-full max-w-full" data-testid="chat-code-block" data-code-language={language}>
       <div className="ct-reader-surface min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]" style={{ background: "var(--ct-bg)" }}>
         <div data-testid="chat-code-toolbar" className="ct-reader-row flex select-none items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] leading-4" style={{ color: "var(--ct-muted-fg)" }}>
           <span className="inline-flex min-w-0 items-baseline gap-1.5">
@@ -439,6 +489,7 @@ export function CodeBlock({
           shouldDisplayMermaid={shouldDisplayMermaid}
           showMermaidFallback={showMermaidFallback}
           suppressMermaidErrorOutput={suppressMermaidErrorOutput}
+          bodyStateKey={resolvedBlockKey ? `${resolvedBlockKey}:body` : undefined}
         /></div></div></div>}
         {showMermaidFallback && !mermaidError && mermaidLoading && (
           <div className="px-2 pb-1.5 text-[10px] opacity-60 text-[var(--ct-muted-fg)]">Rendering mermaid diagram...</div>

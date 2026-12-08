@@ -81,6 +81,7 @@ impl UserSendRecord {
             && self.state == UserSendState::Queued
             && self.handoff_session.is_none()
             && !self.queue_claimed
+            && !self.deferred_image_prep
     }
 
     pub(super) fn queue_version(&self) -> u32 {
@@ -180,7 +181,7 @@ impl UserSendStore {
         })
     }
 
-    fn queue_edit_target(
+    pub(super) fn queue_edit_target(
         &self,
         tab_id: &str,
         key: &QueuedSendKey,
@@ -408,6 +409,13 @@ impl crate::service::ServiceContext {
                     return Err("The addition exceeds this agent's paste limit.".into());
                 }
                 let follow_up = self.user_send_follow_up(provider_id, &transport);
+                self.require_chatbackend_inbound_input(
+                    tab_id,
+                    &crate::service::messenger::AgentInput::Human(
+                        crate::service::messenger::HumanInput::composer(&transport),
+                    ),
+                    follow_up.is_some(),
+                )?;
                 if !store.append_queued(
                     &record,
                     UserSendEdit {

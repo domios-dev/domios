@@ -17,6 +17,7 @@ where
     R: Send + 'static,
 {
     let account = crate::provider_account::current();
+    let store_env = crate::provider_account::current_store_environment();
     let artifacts = codeterm_util::task_files::current_capture();
     tokio::task::spawn_blocking(move || {
         struct Restore(bool);
@@ -27,7 +28,9 @@ where
         }
         let _restore = Restore(BLOCKING_WORKER.with(|worker| worker.replace(true)));
         crate::provider_account::with_context(account, || {
-            codeterm_util::task_files::with_capture(artifacts, work)
+            crate::provider_account::with_store_environment(store_env, || {
+                codeterm_util::task_files::with_capture(artifacts, work)
+            })
         })
     })
 }
@@ -48,6 +51,31 @@ pub(in crate::js_runtime) async fn call_json_async<
 ) -> Result<R, VmError> {
     let interrupt = default_call_interrupt(&vm);
     call_json_async_until(vm, method, args, interrupt).await
+}
+
+struct ZeroizingArgs(Vec<serde_json::Value>);
+
+impl Drop for ZeroizingArgs {
+    fn drop(&mut self) {
+        for value in &mut self.0 {
+            crate::plugin_input::zeroize_json_value(value);
+        }
+    }
+}
+
+pub(in crate::js_runtime) async fn call_json_sensitive_async<
+    R: serde::de::DeserializeOwned + Send + 'static,
+>(
+    vm: Arc<PluginVm>,
+    method: &'static str,
+    args: Vec<serde_json::Value>,
+) -> Result<R, VmError> {
+    let mut guarded = ZeroizingArgs(args);
+    let interrupt = default_call_interrupt(&vm);
+    with_blocking_operation_interruptible(vm, interrupt, move |vm, context| {
+        call_sensitive_in_operation(vm, method, &mut guarded.0, context)
+    })
+    .await
 }
 
 /// Like [`call_json_async`], bounded by `interrupt` instead of the standard call bound.

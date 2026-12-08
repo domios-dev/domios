@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import type { DeliverySend } from "./chatDeliveryModel";
+import { queuedReleasedByStop } from "./ownerStopQueue";
+
+const T = Date.UTC(2026, 11, 7, 12, 0, 0);
+const row = (msg: NormalizedChatMessage) => ({ msg });
+const user = (id: string): NormalizedChatMessage => ({ id, type: "user", content: id, correlationId: `c-${id}` } as NormalizedChatMessage);
+const send = (id: string, sentAtMs: number): DeliverySend => ({
+  id, correlationId: `c-${id}`, content: id, sentAtMs,
+  status: { tab_id: "t", send_id: `s-${id}`, correlationId: `c-${id}`, state: "delivered", ledger_id: "l", sequence: 1, retained_from: 1, error: null },
+} as DeliverySend);
+const stop: NormalizedChatMessage = { id: "stop", type: "system", systemSubtype: "turn_stop_reason", content: "Turn cancelled by owner.", timestamp: new Date(T).toISOString() };
+
+describe("queuedReleasedByStop", () => {
+  it("counts the messages that were waiting when the owner pressed Stop, not one typed after it", () => {
+    const rows = [row(stop), row(user("q1")), row(user("q2")), row(user("typed"))];
+    const sends = [send("q1", T - 5000), send("q2", T - 2000), send("typed", T + 3000)];
+    expect([...queuedReleasedByStop(rows, sends)]).toEqual([["stop", 2]]);
+  });
+
+  it("says nothing when the Stop only stopped", () => {
+    const rows = [row(stop), row({ id: "a", type: "assistant", content: "ok" }), row(user("q1"))];
+    expect(queuedReleasedByStop(rows, [send("q1", T - 5000)]).size).toBe(0);
+    expect(queuedReleasedByStop([row({ ...stop, content: "Response interrupted" }), row(user("q1"))], [send("q1", T - 5000)]).size).toBe(0);
+  });
+});

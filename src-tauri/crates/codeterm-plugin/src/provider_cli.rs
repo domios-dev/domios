@@ -24,6 +24,10 @@ pub struct ProviderCliStatus {
     #[serde(default)]
     pub latest_version: Option<String>,
     #[serde(default)]
+    pub update_check_answered: Option<bool>,
+    #[serde(default)]
+    pub update_action_supported: bool,
+    #[serde(default)]
     pub update_refusal: Option<String>,
     #[serde(default)]
     pub update_summary: Option<String>,
@@ -153,6 +157,8 @@ pub fn status_from_probe(
         display_name: None,
         update_job: None,
         latest_version: None,
+        update_check_answered: None,
+        update_action_supported: false,
         update_refusal: None,
         update_summary: None,
         detected_version: None,
@@ -177,6 +183,8 @@ pub fn no_cli() -> ProviderCliStatus {
         display_name: None,
         update_job: None,
         latest_version: None,
+        update_check_answered: None,
+        update_action_supported: false,
         update_refusal: None,
         update_summary: None,
         detected_version: None,
@@ -217,6 +225,8 @@ pub fn manifest_cli_status(
                 .map(|id| ProviderLaunchProfileStatus {
                     id: id.clone(),
                     installed: None,
+                    package_version: None,
+                    latest_package_version: None,
                 })
                 .collect(),
         ));
@@ -241,6 +251,8 @@ pub fn manifest_cli_status(
 pub struct ProviderLaunchProfileStatus {
     pub id: String,
     pub installed: Option<bool>,
+    pub package_version: Option<String>,
+    pub latest_package_version: Option<String>,
 }
 
 pub fn status_from_profiles(profiles: Vec<ProviderLaunchProfileStatus>) -> ProviderCliStatus {

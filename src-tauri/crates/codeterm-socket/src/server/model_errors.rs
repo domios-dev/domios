@@ -1,4 +1,20 @@
 use super::JsonRpcError;
+use codeterm_types::launch_failure::{LaunchLedger, LAUNCH_FAILURE_KEY};
+
+/// Attaches the launch failure contract the ledger recorded to a refusal. A contract already
+/// attached by an inner entry point is the more precise one and stays.
+pub(super) fn launch_refusal(mut error: JsonRpcError, ledger: &LaunchLedger) -> JsonRpcError {
+    let attached = error
+        .data
+        .as_ref()
+        .is_some_and(|data| data.get(LAUNCH_FAILURE_KEY).is_some());
+    if !attached {
+        ledger
+            .failure(&error.message, error.data.as_ref())
+            .attach(&mut error.data);
+    }
+    error
+}
 
 pub(super) fn invalid_model_rpc_error(
     error: codeterm_service_core::service::spawn::InvalidModelError,
@@ -40,6 +56,11 @@ const MANAGER_ADMISSION_REFUSALS: [&str; 3] = [
 
 pub(super) fn spawn_rpc_error(message: String) -> JsonRpcError {
     let refusal = message.split_once(':').and_then(|(code, _)| {
+        if code == codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED {
+            return Some(
+                codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED,
+            );
+        }
         MANAGER_ADMISSION_REFUSALS
             .into_iter()
             .find(|known| *known == code)

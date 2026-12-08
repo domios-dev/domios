@@ -86,12 +86,9 @@ fn active() -> &'static Mutex<HashSet<String>> {
     SET.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Resolved tab facts captured once at start (session/cwd for the mode-B path).
 struct TabCtx {
     tab_id: String,
     pty_id: String,
-    agent_type: String,
-    session_id: Option<String>,
 }
 
 /// Kick off the verified-ordered refresh cycle for `tab_id`. Returns
@@ -143,12 +140,10 @@ fn resolve_refresh_tab(svc: &ServiceContext, tab_id: &str) -> Option<TabCtx> {
         .unwrap_or_else(|| tab_id.to_string());
     let tab = mux.get_tab(&resolved)?;
     let pty_id = tab.pty_id.clone()?;
-    let agent_type = tab.agent_type.clone()?;
+    tab.agent_type.as_ref()?;
     Some(TabCtx {
         tab_id: resolved,
         pty_id,
-        agent_type,
-        session_id: tab.agent_session_id.clone(),
     })
 }
 
@@ -322,7 +317,7 @@ fn enter_phase(
     reorient_needle: &mut String,
 ) -> Result<(), codeterm_service_core::service::plan::PlanError> {
     match next {
-        RefreshPhase::Compact => send_compact(svc, req, ctx),
+        RefreshPhase::Compact => send_compact(svc, req, ctx)?,
         RefreshPhase::Reorient => {
             let body = svc.plan_store.prepend_heartbeat_for_plan(
                 &req.plan_id,
@@ -337,63 +332,14 @@ fn enter_phase(
     Ok(())
 }
 
-/// S2 — capability-keyed compaction. Mode A: the provider's declared compact
-/// command. Mode B (no compact capability): clean tab restart + session resume.
-/// Neither available → skip-with-log. Never pretends.
-fn send_compact(svc: &ServiceContext, _req: &RefreshRequest, ctx: &TabCtx) {
-    let provider = svc.agent_registry.provider_arc(&ctx.agent_type);
-    let compact = provider.as_ref().and_then(|p| p.compact_command());
-    if let Some(cmd) = compact {
-        inject(svc, &ctx.tab_id, cmd, false);
-        log::info!(
-            "[refresh] tab={} compact mode=A cmd={}",
-            short(&ctx.tab_id),
-            cmd
-        );
-        return;
-    }
-    let permission_bypass =
-        match codeterm_service_core::service::permission_policy::configured_permission_bypass_for(
-            &svc,
-            &svc.agent_registry,
-            &ctx.agent_type,
-        ) {
-            Ok(authorization) => authorization.is_some(),
-            Err(error) => {
-                log::warn!(
-                    "[refresh] tab={} cannot resolve agent access: {}",
-                    short(&ctx.tab_id),
-                    error
-                );
-                return;
-            }
-        };
-    let can_resume = provider
-        .as_ref()
-        .and_then(|p| {
-            ctx.session_id
-                .as_deref()
-                .and_then(|s| p.build_resume_command(s, permission_bypass))
-        })
-        .is_some();
-    if can_resume {
-        log::info!(
-            "[refresh] tab={} compact mode=B (restart+resume)",
-            short(&ctx.tab_id)
-        );
-        if let Err(e) = svc.lifecycle_port().agent_restart(&ctx.tab_id, false, 3) {
-            log::warn!(
-                "[refresh] tab={} mode-B restart failed: {:?} — proceeding to re-orient",
-                short(&ctx.tab_id),
-                e
-            );
-        }
-        return;
-    }
-    log::warn!(
-        "[refresh] tab={} no compact capability and no resume — skip-with-log",
-        short(&ctx.tab_id)
-    );
+fn send_compact(
+    _svc: &ServiceContext,
+    _req: &RefreshRequest,
+    _ctx: &TabCtx,
+) -> Result<(), codeterm_service_core::service::plan::PlanError> {
+    Err(codeterm_service_core::service::plan::PlanError::Io(
+        "Automatic refresh compaction is unavailable without native completion evidence; use domios agent compact after saving the handoff".into(),
+    ))
 }
 
 fn alert_stranded(svc: &ServiceContext, req: &RefreshRequest, ctx: &TabCtx, reason: &str) {

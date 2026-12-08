@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefCallback } from "react";
 import { usePhoneViewport } from "../../hooks/useSidebarViewport";
+import { AgentIcon } from "../AgentIcon";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { SidebarSelectedRowContext, type SidebarSelectedRow } from "./sidebarSelectedRow";
 import { useSidebarSelectionCue } from "./useSidebarSelectionCue";
@@ -58,7 +59,8 @@ function SidebarSelectionCue({ root, activeTabId, rows }: {
 
   if (!cue) return null;
   const content = <>
-    <span className="ct-sidebar-selection-cue__dot" aria-hidden="true" />
+    {/* The tab's own harness icon names it at a glance; no status dot. */}
+    {cue.row.tab && <AgentIcon tab={cue.row.tab} providerId={cue.row.tab.agent_type ?? undefined} className="ct-sidebar-selection-cue__icon" />}
     {cue.edge === "above" && <span className="ct-sidebar-selection-cue__arrow" aria-hidden="true">↑</span>}
     <span className="ct-sidebar-selection-cue__title">{cue.row.title}</span>
     {cue.edge === "below" && <span className="ct-sidebar-selection-cue__arrow" aria-hidden="true">↓</span>}

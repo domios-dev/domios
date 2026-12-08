@@ -83,14 +83,17 @@ impl ServiceContext {
         let provider = ai_helper_provider(&self.configuration());
         let params = ai_helper_params(&request, &placement, &provider);
         if self.classify_spawn_target_for_params(&provider, &params)? {
-            let result = self.spawn_agent(params, None).await?;
+            let result = self.spawn_ai_helper_agent(params).await?;
             return Ok(AiHelperLaunch {
                 tab_id: result.tab_id,
                 workspace_id: placement.workspace_id,
                 ready: None,
             });
         }
-        let spec = SpawnTabSpec::from_agent_params(params);
+        let mut spec = SpawnTabSpec::from_agent_params(params);
+        if let Some(agent) = spec.agent_launch_mut() {
+            agent.launch_purpose = super::unattended_launch::LaunchPurpose::AiHelper;
+        }
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let svc = self.clone();
         let handle =

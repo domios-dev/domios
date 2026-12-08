@@ -2,6 +2,20 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn native_and_advertised_compaction_capabilities_round_trip_shared_wire_fixture() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../js_runtime/parity_test/fixtures/runtime-session-capabilities.json"
+    ))
+    .unwrap();
+    for key in ["native", "advertised", "unsupported"] {
+        let capability: RuntimeSessionCapabilities =
+            serde_json::from_value(fixture[key].clone()).unwrap();
+        assert_eq!(capability.is_empty(), key == "unsupported");
+        assert_eq!(serde_json::to_value(capability).unwrap(), fixture[key]);
+    }
+}
+
+#[test]
 fn declared_login_inputs_and_unavailability_round_trip_without_credentials() {
     let raw = json!({
         "state":"needs_auth",
@@ -60,7 +74,7 @@ fn context_event_wire_shape_and_owned_thread_validation() {
         thread_id: Some("own".into()),
         ..Default::default()
     };
-    let raw = json!({"kind":"context","threadId":"own","used_tokens":53000,"window_tokens":200000,"cost_micros":45000});
+    let raw = json!({"kind":"context","threadId":"own","used_tokens":53000,"window_tokens":200000,"compaction_threshold_tokens":180000,"cost_micros":45000});
     let event: AgentRuntimeEvent = serde_json::from_value(raw.clone()).unwrap();
     assert_eq!(serde_json::to_value(&event).unwrap(), raw);
     let reduction = RuntimeReduction {
@@ -72,6 +86,8 @@ fn context_event_wire_shape_and_owned_thread_validation() {
         json!({"kind":"context","threadId":"foreign","used_tokens":1,"window_tokens":2}),
         json!({"kind":"context","threadId":"own","used_tokens":9007199254740992_u64,"window_tokens":2}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":9007199254740992_u64}),
+        json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"compaction_threshold_tokens":0}),
+        json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"compaction_threshold_tokens":9007199254740992_u64}),
         json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2,"cost_micros":9007199254740992_u64}),
     ] {
         let event: AgentRuntimeEvent = serde_json::from_value(raw).unwrap();
@@ -94,6 +110,37 @@ fn context_event_wire_shape_and_owned_thread_validation() {
         json!({"kind":"context","threadId":"own","used_tokens":-1,"window_tokens":2})
     )
     .is_err());
+
+    let valid_usage: AgentRuntimeEvent = serde_json::from_value(json!({
+        "kind":"usage","threadId":"own",
+        "usage":{"input_tokens":100,"output_tokens":10,"used_tokens":100,"window_tokens":200000,"compaction_threshold_tokens":180000,"cost_micros":45000}
+    }))
+    .unwrap();
+    assert!(validate_runtime_reduction(
+        &context,
+        &RuntimeReduction {
+            state: json!(null),
+            events: vec![valid_usage]
+        }
+    )
+    .is_ok());
+    for raw in [
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"used_tokens":9007199254740992_u64}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"window_tokens":9007199254740992_u64}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":0}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"compaction_threshold_tokens":9007199254740992_u64}}),
+        json!({"kind":"usage","threadId":"own","usage":{"input_tokens":1,"output_tokens":1,"cost_micros":9007199254740992_u64}}),
+    ] {
+        let event: AgentRuntimeEvent = serde_json::from_value(raw).unwrap();
+        assert!(validate_runtime_reduction(
+            &context,
+            &RuntimeReduction {
+                state: json!(null),
+                events: vec![event]
+            }
+        )
+        .is_err());
+    }
 }
 
 #[test]

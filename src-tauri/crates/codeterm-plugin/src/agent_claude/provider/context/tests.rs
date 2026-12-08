@@ -9,7 +9,9 @@ fn claude_context_compaction_uses_only_post_tokens_from_a_boundary() {
             Some(TurnContext {
                 used_tokens: tokens,
                 window_tokens: 0,
+                compaction_threshold_tokens: None,
                 cost_usd: None,
+                tokens_per_sec: None,
                 source: "claude-jsonl-compaction".into(),
             })
         );

@@ -1,0 +1,22 @@
+[
+  {
+    "name": "studio-sine",
+    "description": "Simple sine instrument with MIDI and gain automation",
+    "kind": "instrument",
+    "url": "builtin:studio-sine",
+    "version": "1.0.3",
+    "sha256": "f2c00dbbadd8eb3c64ae303a103d00ed85c835849a9ca47ad556e17788ce7494",
+    "license": "MIT",
+    "review": "Berlioz reviewed the in-repository scaffold source on 2026-12-03."
+  },
+  {
+    "name": "studio-saturator",
+    "description": "Simple tanh saturator with gain automation",
+    "kind": "effect",
+    "url": "builtin:studio-saturator",
+    "version": "1.0.3",
+    "sha256": "7aea5702b5a785d02c9e0b5ead6b56fb90e8707446772e0ae5d1cbe457ca021e",
+    "license": "MIT",
+    "review": "Berlioz reviewed the in-repository scaffold source on 2026-12-03."
+  }
+]

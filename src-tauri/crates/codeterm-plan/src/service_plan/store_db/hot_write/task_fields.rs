@@ -48,6 +48,7 @@ pub(super) fn apply(
                 .map_err(|_| PlanError::BadStatus)
         })
         .transpose()?;
+    let mut amendment = review_gate::ReviewAmendmentContext::default();
     if let Some(next) = &status {
         let current_tab = task
             .assigned_tab_id
@@ -61,12 +62,16 @@ pub(super) fn apply(
             .map_or(current_tab, |tab| {
                 tab.as_deref().is_some_and(|tab| !tab.trim().is_empty())
             });
-        mutations::status_transition::validate(
+        if *next == TaskStatus::InReview {
+            amendment = review_rows::read_review_amendment_context(tx, plan_id, &task)?;
+        }
+        mutations::status_transition::validate_with_amendment(
             Some(&task),
             &task.status,
             next,
             fields.status_label.as_ref().map(|label| label.as_deref()),
             has_tab,
+            &amendment,
             |task| warn_review_backlog(tx, plan_id, task),
             || reject_open_subtasks(tx, plan_id, &task.id),
         )?;
@@ -115,8 +120,7 @@ pub(super) fn apply(
             mutations::clear_task_assignment(&mut task);
         }
         if entering {
-            review_gate::fix_oracle_and_consume_override(&mut task, now_ms);
-            change_review_credit(tx, plan_id, -1, receipt)?;
+            review_rows::enter_review_in_tx(tx, plan_id, &mut task, &amendment, now_ms, receipt)?;
         } else if closing {
             change_review_credit(tx, plan_id, 1, receipt)?;
         }

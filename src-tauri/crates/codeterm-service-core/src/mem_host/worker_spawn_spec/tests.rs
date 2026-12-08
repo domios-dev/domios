@@ -191,7 +191,7 @@ fn runtime_memory_workers_keep_exact_report_identity_and_environment() {
         let TabCommand::ChatBackend { config, .. } = &spec.command else {
             panic!("runtime route missing");
         };
-        let prompt = config["systemPrompt"].as_str().unwrap();
+        let prompt = config["hostSystemPrompt"].as_str().unwrap();
         assert_eq!(prompt.matches(TASK).count(), 1);
         assert!(prompt.contains(crate::service::orchestrator::ROLE_AUTHORITY));
         let metadata = spec.chatbackend_launch.as_ref().unwrap();

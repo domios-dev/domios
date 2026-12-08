@@ -345,6 +345,7 @@ impl ServiceContext {
             {
                 log::warn!("[live-transcript] structural reopen of {owner} held: {error}");
             }
+            self.settle_reopened_runtime(owner);
         }
         self.persist_history_desk()?;
         self.restore_history_plans(&resources)?;

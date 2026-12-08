@@ -424,6 +424,7 @@ fn confirmed_identical_bootstrap_sibling_restores_and_hands_off_once() {
     mark_ready(&fixture, &tab);
     fixture.service.drain_user_owner(&tab).unwrap();
     fixture.service.drain_user_owner(&tab).unwrap();
+    await_owner_idle(&fixture, &tab);
     assert_eq!(writes.load(Ordering::Acquire), 1);
     assert!(fixture
         .service

@@ -183,7 +183,7 @@ impl Drop for Terminal {
     }
 }
 impl Terminal {
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub fn spawn(
         spec: &Command,
         cwd: &Path,
@@ -193,7 +193,7 @@ impl Terminal {
         Self::spawn_with_notify(spec, cwd, directory, env, None)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub fn spawn_with_notify(
         spec: &Command,
         cwd: &Path,

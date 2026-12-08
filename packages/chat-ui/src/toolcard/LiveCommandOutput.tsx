@@ -1,6 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
-import type { ToolEvent } from "@codeterm/chat-core";
-
+/** The last lines of a command's output, at most 4 KiB: the finished card's "→ last line" reads from it. */
 export function liveOutputTail(output: string): string {
   output = output.slice(-4097);
   const end = output.endsWith("\n") ? output.length - 1 : output.length;
@@ -12,19 +10,4 @@ export function liveOutputTail(output: string): string {
     start = newline;
   }
   return output.slice(start > floor ? start + 1 : floor, end);
-}
-
-export function LiveCommandOutput({ event }: { event: ToolEvent }) {
-  const previous = useRef("");
-  const running = (event.commandBatch ?? [event]).find(member =>
-    member.kind === "command" && member.status === "pending" && member.message.toolStatus === "running");
-  const output = running?.result ? liveOutputTail(running.result) : "";
-  useLayoutEffect(() => {
-    if (output) previous.current = output;
-  }, [output]);
-  const tail = output || previous.current;
-  if (!tail) return null;
-  return <div aria-hidden="true" data-open={Boolean(output)} className="ct-command-live-output">
-    <pre data-testid={output ? "chat-live-command-output" : undefined}>{tail}</pre>
-  </div>;
 }

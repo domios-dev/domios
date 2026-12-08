@@ -5,6 +5,8 @@ pub enum BrandFallback {
     Starting,
     /// The native client lost its interface.
     Reconnecting,
+    /// The server is missing or being replaced; the client reattaches when it returns.
+    ServerUpdating,
     /// Startup failed; the URL fragment carries the reason.
     StartFailed,
     /// The server is running but has no frontend files to serve.
@@ -17,13 +19,20 @@ const NATIVE_CHROME: &str = r#"<header><div class="drag" onmousedown="if(event.b
 const RETRY_ACTION: &str =
     r#"<a class="retry" href="domios-shell://retry" aria-label="Retry now">Retry now</a>"#;
 
-/// A stated refusal repeats on every attempt, so this page retries only when asked.
-const START_FAILED_ACTION: &str = r#"<details hidden><summary>Details</summary><p class="detail"></p></details><a class="retry" href="domios-shell://retry">Retry</a><a class="retry" href="domios-shell://quit">Quit</a>"#;
+/// A stated refusal repeats on every attempt, so this page retries only when asked. The reason shows at once,
+/// with a copy control in its corner; Retry is the one primary action and Quit sits quietly beside it.
+const START_FAILED_ACTION: &str = r#"<div class="reason" hidden><pre id="fallback-detail" class="detail"></pre><button type="button" class="copy" aria-label="Copy the reason">Copy</button></div><div class="actions"><a class="retry primary" href="domios-shell://retry">Retry</a><a class="retry quiet" href="domios-shell://quit">Quit</a></div>"#;
 
 /// The reason travels in the fragment so the document stays fixed for navigation checks; textContent keeps it inert.
 const START_FAILED_SCRIPT: &str = r#"<script>
 (() => {
   const detail = document.querySelector(".detail");
+  const copy = document.querySelector(".reason .copy");
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(detail.textContent); copy.textContent = "Copied"; }
+    catch { getSelection().selectAllChildren(detail); copy.textContent = "Selected"; }
+    setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+  });
   const show = () => {
     let text = "";
     try { text = decodeURIComponent(location.hash.slice(1)); } catch {}
@@ -94,6 +103,17 @@ pub fn brand_fallback_page(kind: BrandFallback) -> String {
             RETRY_ACTION,
             DOT_WAVES,
         ),
+        BrandFallback::ServerUpdating => (
+            "Reconnecting",
+            "Reconnecting…",
+            "The server is being updated. This window reconnects on its own.",
+            "status",
+            " data-pulse",
+            NATIVE_CHROME,
+            r#"<canvas aria-hidden="true"></canvas>"#,
+            RETRY_ACTION,
+            DOT_WAVES,
+        ),
         BrandFallback::Starting => (
             "Starting",
             "Starting Domios…",
@@ -108,7 +128,7 @@ pub fn brand_fallback_page(kind: BrandFallback) -> String {
         BrandFallback::StartFailed => (
             "Could not start",
             "Domios could not start",
-            "Startup could not finish. Resolve the reason below, then retry.",
+            "Startup stopped for the reason below. Retry once it is resolved.",
             "alert",
             "",
             NATIVE_CHROME,

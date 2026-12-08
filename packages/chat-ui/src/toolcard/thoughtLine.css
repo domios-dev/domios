@@ -1,0 +1,50 @@
+/* A thought at rest: a quiet muted label. */
+.ct-thought-caption { color: var(--ct-muted-fg); }
+.ct-thought-caption .ct-thought-label { opacity: 0.75; }
+.ct-thought-caption .activity-dots { color: var(--ct-muted-fg); }
+
+/* A thought still streaming: a monochrome shimmer passes over the muted label (no colour), small grey dots hop
+   beside it, and a soft grey rail flows along the body. A settled thought is still. */
+.ct-thought-caption[data-streaming] .ct-thought-label {
+  opacity: 1;
+  background: linear-gradient(90deg,
+    var(--ct-muted-fg) 0%,
+    var(--ct-muted-fg) 40%,
+    var(--ct-fg) 50%,
+    var(--ct-muted-fg) 60%,
+    var(--ct-muted-fg) 100%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ct-thought-shimmer 1.8s linear infinite;
+}
+
+.ct-thought-body { position: relative; padding-left: 10px; }
+.ct-thought-body::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 1.5px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ct-muted-fg) 22%, transparent);
+}
+.ct-thought-body[data-streaming]::before {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--ct-muted-fg) 15%, transparent) 0%,
+    color-mix(in srgb, var(--ct-fg) 55%, transparent) 50%,
+    color-mix(in srgb, var(--ct-muted-fg) 15%, transparent) 100%) 0 0 / 100% 200%;
+  animation: ct-thought-flow 1.4s linear infinite;
+}
+
+@keyframes ct-thought-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes ct-thought-flow { from { background-position: 0 100%; } to { background-position: 0 -100%; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-thought-caption[data-streaming] .ct-thought-label { animation: none; background: none; color: var(--ct-fg); }
+  .ct-thought-body[data-streaming]::before { animation: none; background: color-mix(in srgb, var(--ct-fg) 40%, transparent); }
+}
+
+/* The thought's dots are the smallest of the family: a whisper beside the label. */
+.ct-thought-caption .activity-dots { gap: 2px; transform: scale(0.75); transform-origin: left center; }

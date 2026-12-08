@@ -1,0 +1,9 @@
+html, body, #root { margin: 0; min-height: 100%; background: var(--ct-bg, #0d1117); }
+.audio-embed { box-sizing: border-box; height: 100vh; overflow: hidden; padding: 16px; background: var(--ct-bg, #0d1117); color: var(--ct-fg, #c9d1d9); font: 14px var(--ct-font-ui, system-ui, sans-serif); }
+.audio-embed h2 { font-size: 15px; margin: 0 0 8px; }
+.audio-embed p { margin: 8px 0; }
+.embed-muted { color: var(--ct-muted-fg, #89919a); }
+.embed-arrangement { display: block; width: 100%; height: 32px; }
+.embed-player { display: flex; gap: 12px; align-items: center; padding: 8px 0; }
+.audio-embed button { border: 1px solid var(--ct-border, #334155); border-radius: 6px; background: var(--ct-surface, #141b24); color: inherit; padding: 6px 10px; cursor: pointer; }
+.audio-embed progress { width: 100%; accent-color: var(--ct-accent, #58a6ff); }

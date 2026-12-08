@@ -1,0 +1,13 @@
+● Opaque completed response.
+
+✻ Cogitated for 1s · done 12:58 · 1 shell still running
+
+❯ Opaque next turn.
+✻ Working… (2s · ↓ 9 tokens)
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · esc to interrupt · ↓ to manage
+
+  ● main
+  ◯ general-purpose  waiting on 1 shell · Opaque task · since 4:08

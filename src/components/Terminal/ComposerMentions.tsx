@@ -1,5 +1,5 @@
 import "./composerMentionPicker.css";
-import { useImperativeHandle, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, type Ref, type RefObject } from "react";
 import { ComposerMentionPicker } from "./ComposerMentionPicker";
 import { useComposerMentions } from "./useComposerMentions";
 import { useComposerMentionSources } from "./useComposerMentionSources";
@@ -9,7 +9,7 @@ import type { TextRange } from "./composerMentionTokens";
 
 export type ComposerMentionsHandle = Pick<ReturnType<typeof useComposerMentions>, "handleKey" | "syncSelection">;
 
-export function ComposerMentions({ tabId, input, setInput, onPicked, textareaRef, anchorRef, ref, onInsert, tokens }: {
+export function ComposerMentions({ tabId, input, setInput, onPicked, textareaRef, anchorRef, ref, onInsert, tokens, onActiveChange }: {
   tabId: string;
   input: string;
   setInput: (text: string) => void;
@@ -19,10 +19,14 @@ export function ComposerMentions({ tabId, input, setInput, onPicked, textareaRef
   ref: Ref<ComposerMentionsHandle>;
   onInsert?: (mention: ComposerMention, query: MentionQuery) => void;
   tokens?: readonly TextRange[];
+  onActiveChange?: (active: boolean) => void;
 }) {
   const sources = useComposerMentionSources(tabId);
   const picker = useComposerMentions(input, setInput, onPicked, textareaRef, sources.registry, sources.scope, onInsert, tokens);
   const anchorPoint = useComposerMentionAnchor(textareaRef, picker.active, picker.queryStart, picker.session);
+  useEffect(() => {
+    onActiveChange?.(picker.active);
+  }, [picker.active, onActiveChange]);
   useImperativeHandle(ref, () => ({ handleKey: picker.handleKey, syncSelection: picker.syncSelection }));
   return <ComposerMentionPicker key={picker.session} {...picker} onHighlight={picker.setHighlighted}
     onPick={picker.pick} onClose={picker.close} triggerRef={anchorRef} anchorPoint={anchorPoint} />;

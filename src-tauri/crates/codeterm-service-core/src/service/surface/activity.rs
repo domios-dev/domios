@@ -8,6 +8,7 @@ use crate::service::ServiceContext;
 use codeterm_events::{EventBroadcaster, SystemEvent};
 
 pub(crate) const SURFACE_ACTIVITY_EVENT: &str = "surface-activity";
+pub(crate) const APP_ACTIVITY_EVENT: &str = "app-activity";
 const WINDOW: Duration = Duration::from_millis(250);
 const MAX_VERB: usize = 32;
 const PRUNE_ABOVE: usize = 256;
@@ -115,6 +116,28 @@ pub(crate) fn activity_payload(tab_id: &str, activity: &Activity) -> serde_json:
     payload
 }
 
+pub(crate) fn app_activity_payload(app_id: &str, activity: &Activity) -> serde_json::Value {
+    let mut payload = serde_json::json!({ "app_id": app_id, "verb": activity.verb });
+    if let Some(actor) = &activity.actor {
+        payload["actor"] = serde_json::Value::String(actor.clone());
+    }
+    payload
+}
+
+fn emit_app(
+    events: &EventBroadcaster,
+    ui: &dyn crate::ports::host::UiEvents,
+    app_id: &str,
+    activity: &Activity,
+) {
+    events.publish(SystemEvent::AppActivity {
+        app_id: app_id.to_string(),
+        verb: activity.verb.clone(),
+        actor: activity.actor.clone(),
+    });
+    ui.emit_native(APP_ACTIVITY_EVENT, app_activity_payload(app_id, activity));
+}
+
 fn emit(
     events: &EventBroadcaster,
     ui: &dyn crate::ports::host::UiEvents,
@@ -156,6 +179,57 @@ impl ServiceContext {
                 });
             }
         }
+    }
+
+    /// One agent call against a workspace app; bounded to ~4 events per second per app.
+    pub fn note_app_activity(&self, app_id: &str, verb: &str, actor: Option<&str>) {
+        let activity = Activity {
+            verb: sanitize_verb(verb),
+            actor: actor.and_then(sanitize_actor),
+        };
+        let key = format!("app:{app_id}");
+        match self
+            .ext::<Arc<crate::service::surface::SurfaceActivityGate>>()
+            .offer(&key, &activity, Instant::now())
+        {
+            Gate::EmitNow => emit_app(&self.events, self.ui.as_ref(), app_id, &activity),
+            Gate::Coalesced => {}
+            Gate::FlushAfter(delay) => {
+                let gate =
+                    Arc::clone(self.ext::<Arc<crate::service::surface::SurfaceActivityGate>>());
+                let events = Arc::clone(&self.events);
+                let ui = self.ui.clone();
+                let app_id = app_id.to_string();
+                std::thread::spawn(move || {
+                    std::thread::sleep(delay);
+                    if let Some(activity) = gate.flush(&key, Instant::now()) {
+                        emit_app(&events, ui.as_ref(), &app_id, &activity);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Record workspace-app activity when called by an agent tab; omits `actor` for the controller.
+    pub fn note_workspace_app_caller_activity(
+        &self,
+        app_id: &str,
+        caller_tab_id: Option<&str>,
+        verb: &str,
+    ) {
+        let Some(caller_tab) = caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let controller = self.workspace_apps().controller_tab_id(app_id);
+        let actor = if controller.as_deref() == Some(caller_tab) {
+            None
+        } else {
+            self.mux
+                .read()
+                .get_tab(caller_tab)
+                .map(|tab| tab.title.clone())
+        };
+        self.note_app_activity(app_id, verb, actor.as_deref());
     }
 }
 

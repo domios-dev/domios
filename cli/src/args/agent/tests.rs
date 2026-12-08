@@ -835,3 +835,22 @@ fn agent_spawn_profile_is_separate_from_role_type_and_model() {
         assert!(Cli::try_parse_from(["domios", "agent", "spawn", "acp", removed, "qa"]).is_err());
     }
 }
+
+#[test]
+fn agent_sleep_parses_with_and_without_explicit_tab() {
+    let explicit = Cli::try_parse_from(["domios", "agent", "sleep", "--tab", "worker-1"]).unwrap();
+    assert!(matches!(
+        explicit.command,
+        crate::Commands::Agent {
+            action: AgentAction::Sleep { tab: Some(tab) }
+        } if tab == "worker-1"
+    ));
+
+    let implicit = Cli::try_parse_from(["domios", "agent", "sleep"]).unwrap();
+    assert!(matches!(
+        implicit.command,
+        crate::Commands::Agent {
+            action: AgentAction::Sleep { tab: None }
+        }
+    ));
+}

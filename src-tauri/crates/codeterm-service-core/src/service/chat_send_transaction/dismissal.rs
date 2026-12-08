@@ -42,10 +42,16 @@ impl crate::service::ServiceContext {
         if let Some(status) = status {
             dismissal.send_id = status.send_id;
         }
-        let receipt = self
+        let (receipt, cancelled) = self
             .pending_delivery_payloads
             .user_sends
-            .cancel_or_dismiss(tab_id, dismissal)?;
+            .cancel_or_dismiss_queued(tab_id, dismissal)?;
+        if cancelled {
+            drop(
+                self.chat_send_ledger
+                    .take_user_submit_claim(&receipt.send_id),
+            );
+        }
         self.wake_parked_user_send(tab_id);
         self.ui.emit(
             "chat-send-dismissed",

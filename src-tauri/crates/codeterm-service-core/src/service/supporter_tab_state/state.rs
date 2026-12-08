@@ -7,12 +7,18 @@ use parking_lot::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObservationEvent {
+    #[cfg(test)]
     SpawnReady,
+    #[cfg(test)]
     SpawnDeadline,
+    #[cfg(test)]
     StartupEscalation,
     PromptCandidate,
+    #[cfg(test)]
     WorkerIdle,
+    #[cfg(test)]
     BusyNoOutput,
+    #[cfg(test)]
     TabExit,
 }
 
@@ -152,30 +158,30 @@ pub(crate) fn claim_observation(
 ) -> Result<ObservationPermit, PermitError> {
     let mut all = episodes().lock();
     let state = state_for_session(&mut all, tab_id, session_key);
-    if matches!(
-        event,
-        ObservationEvent::SpawnReady | ObservationEvent::SpawnDeadline
-    ) {
+    let is_spawn = match event {
+        #[cfg(test)]
+        ObservationEvent::SpawnReady | ObservationEvent::SpawnDeadline => true,
+        _ => false,
+    };
+    if is_spawn {
         if state.spawn_observed {
             return Err(PermitError::SpawnAlreadyObserved);
         }
         state.spawn_observed = true;
         state.spawn_claim = Some(NEXT_SPAWN_CLAIM.fetch_add(1, Ordering::Relaxed));
     }
-    if event == ObservationEvent::BusyNoOutput {
+    let is_busy = match event {
+        #[cfg(test)]
+        ObservationEvent::BusyNoOutput => true,
+        _ => false,
+    };
+    if is_busy {
         if state.last_busy_output_sequence == Some(state.output_sequence) {
             return Err(PermitError::BusyAlreadyObserved);
         }
         state.last_busy_output_sequence = Some(state.output_sequence);
     }
-    let spawn_claim = if matches!(
-        event,
-        ObservationEvent::SpawnReady | ObservationEvent::SpawnDeadline
-    ) {
-        state.spawn_claim
-    } else {
-        None
-    };
+    let spawn_claim = if is_spawn { state.spawn_claim } else { None };
     Ok(ObservationPermit {
         observation_id: next_observation_id(),
         episode: state.episode,

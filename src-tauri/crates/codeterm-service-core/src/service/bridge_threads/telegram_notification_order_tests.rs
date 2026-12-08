@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -239,14 +238,6 @@ impl BridgeTabPort for TestTab {
         self.placements
             .lock()
             .push((receipt.clone(), locator.to_string()));
-    }
-
-    fn telegram_token(&self) -> Option<String> {
-        None
-    }
-
-    fn telegram_token_path(&self) -> PathBuf {
-        PathBuf::new()
     }
 
     fn threads(&self) -> Arc<ThreadService> {

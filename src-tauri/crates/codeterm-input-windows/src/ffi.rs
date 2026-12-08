@@ -171,6 +171,7 @@ extern "system" {
         max: u32,
         remove: u32,
     ) -> i32;
+    pub(super) fn PostMessageW(window: Hwnd, message: u32, wparam: Wparam, lparam: Lparam) -> i32;
     pub(super) fn PostThreadMessageW(
         thread_id: u32,
         message: u32,

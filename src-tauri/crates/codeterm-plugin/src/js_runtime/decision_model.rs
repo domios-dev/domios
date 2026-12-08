@@ -2,23 +2,31 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use codeterm_decision::{
-    decide_questions_sequentially, DecisionAnswer, DecisionError, DecisionModel, DecisionModelInfo,
-    DecisionPricing, DecisionPrimitives, DecisionQuestionsRequest, DecisionRequest,
-    DecisionResponse, TokenMode,
+    decide_questions_sequentially, DecisionAnswer, DecisionEndpoint, DecisionError, DecisionModel,
+    DecisionModelInfo, DecisionPricing, DecisionPrimitives, DecisionQuestionsRequest,
+    DecisionRequest, DecisionResponse, TokenMode,
 };
 use serde_json::json;
 
-use super::vm::{call_json, PluginVm, VmError};
+use super::vm::{call_json, call_json_interruptible, has_method, PluginVm, VmError};
 
 #[cfg(test)]
 mod catalogue_tests;
+
+pub(super) fn declares_runtime_start_verb(verbs: &[String]) -> bool {
+    verbs
+        .iter()
+        .any(|verb| verb.split_whitespace().next() == Some("runtime-start"))
+}
 
 pub struct JsDecisionModel {
     vm: Arc<PluginVm>,
     id: String,
     token_mode: TokenMode,
+    has_runtime_start_verb: bool,
     cached_models: parking_lot::Mutex<Vec<DecisionModelInfo>>,
     catalogue_fingerprint: std::sync::OnceLock<Option<String>>,
+    wake_gate: parking_lot::Mutex<()>,
 }
 
 impl JsDecisionModel {
@@ -27,9 +35,16 @@ impl JsDecisionModel {
             vm,
             id: id.into(),
             token_mode,
+            has_runtime_start_verb: false,
             cached_models: parking_lot::Mutex::new(Vec::new()),
             catalogue_fingerprint: std::sync::OnceLock::new(),
+            wake_gate: parking_lot::Mutex::new(()),
         }
+    }
+
+    pub fn with_runtime_start_verb(mut self, enabled: bool) -> Self {
+        self.has_runtime_start_verb = enabled;
+        self
     }
 }
 
@@ -68,6 +83,59 @@ impl DecisionModel for JsDecisionModel {
 
     fn metadata(&self) -> codeterm_decision::DecisionMetadata {
         call_json(&self.vm, "metadata", &[]).unwrap_or_default()
+    }
+
+    fn ensure_endpoint(&self, deadline: Instant) -> Result<Option<DecisionEndpoint>, String> {
+        let has_dedicated = has_method(&self.vm, "ensureEndpoint");
+        let has_verb = self.has_runtime_start_verb
+            && self.vm.agent_commands_allowed()
+            && has_method(&self.vm, "onAgentCommand");
+        if !has_dedicated && !has_verb {
+            return Ok(None);
+        }
+        let _wake = self.wake_gate.lock();
+        if Instant::now() >= deadline {
+            return Err("managed runtime startup timed out".into());
+        }
+        let _env = self.exec_env_scope().map_err(|error| error.to_string())?;
+        let cancel = crate::converter::ConversionCancellation::default();
+        if has_dedicated {
+            let remaining_ms = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64;
+            let raw: serde_json::Value = call_json_interruptible(
+                &self.vm,
+                "ensureEndpoint",
+                &[json!(remaining_ms)],
+                cancel,
+                deadline,
+            )
+            .map_err(|error| map_wake_vm_error(error, deadline))?;
+            if raw.is_null() {
+                return Ok(None);
+            }
+            return parse_endpoint_object(&raw, self.metadata().server_address).map(Some);
+        }
+        let ctx = json!({
+            "sessionId": "decision-model-wake",
+            "verb": "runtime-start",
+            "args": [],
+        });
+        let raw: serde_json::Value =
+            call_json_interruptible(&self.vm, "onAgentCommand", &[ctx], cancel, deadline)
+                .map_err(|error| map_wake_vm_error(error, deadline))?;
+        if let Some(error) = non_empty_string(&raw, &["error"]) {
+            return Err(error);
+        }
+        let payload = match raw.get("result") {
+            Some(serde_json::Value::String(text)) => {
+                serde_json::from_str::<serde_json::Value>(text)
+                    .unwrap_or_else(|_| serde_json::json!({}))
+            }
+            Some(other @ serde_json::Value::Object(_)) => other.clone(),
+            _ => serde_json::json!({}),
+        };
+        parse_endpoint_object(&payload, self.metadata().server_address).map(Some)
     }
 
     fn select_model(&self, id: &str) -> bool {
@@ -229,6 +297,52 @@ fn map_vm_error(error: VmError) -> DecisionError {
     }
 }
 
+fn map_wake_vm_error(error: VmError, deadline: Instant) -> String {
+    map_wake_vm_error_at(error, Instant::now() >= deadline)
+}
+
+fn map_wake_vm_error_at(error: VmError, timed_out: bool) -> String {
+    match error {
+        VmError::AsyncJobTimedOut => "managed runtime startup timed out".into(),
+        VmError::IoUnconfirmed if timed_out => {
+            "managed runtime startup timed out while the local model was still loading".into()
+        }
+        VmError::IoUnconfirmed => "managed runtime wake was interrupted after startup began".into(),
+        other => other.to_string(),
+    }
+}
+
+fn non_empty_string(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        value
+            .get(*key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+fn parse_endpoint_object(
+    value: &serde_json::Value,
+    fallback_url: Option<String>,
+) -> Result<DecisionEndpoint, String> {
+    if let Some(error) = non_empty_string(value, &["error"]) {
+        return Err(error);
+    }
+    let url = non_empty_string(value, &["url", "server_address", "serverAddress"])
+        .or(fallback_url)
+        .filter(|addr| addr.starts_with("http://") || addr.starts_with("https://"))
+        .ok_or_else(|| "managed runtime returned no HTTP endpoint".to_string())?;
+    let bearer_token = non_empty_string(value, &["bearer_token", "bearerToken", "token"]);
+    let model = non_empty_string(value, &["model"]);
+    Ok(DecisionEndpoint {
+        url,
+        bearer_token,
+        model,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +499,71 @@ mod tests {
             malformed.decide(&request, deadline()),
             Err(DecisionError::Parse(reason)) if reason == "invalid_answer"
         ));
+    }
+
+    #[test]
+    fn js_decision_model_ensure_endpoint_supports_dedicated_export_and_runtime_start_verb() {
+        let plain =
+            JsDecisionModel::new(vm("module.exports.default = {};"), "plain", TokenMode::None);
+        assert_eq!(plain.ensure_endpoint(deadline()).unwrap(), None);
+
+        let dedicated = JsDecisionModel::new(
+            vm(r#"module.exports.default = {
+                ensureEndpoint(remainingMs) {
+                    if (typeof remainingMs !== "number" || remainingMs <= 0) throw new Error("bad timeout");
+                    return { url: "http://127.0.0.1:18765/v1", bearerToken: "tok-123", model: "qwen-local" };
+                }
+            };"#),
+            "dedicated",
+            TokenMode::None,
+        );
+        assert_eq!(
+            dedicated.ensure_endpoint(deadline()).unwrap(),
+            Some(DecisionEndpoint {
+                url: "http://127.0.0.1:18765/v1".into(),
+                bearer_token: Some("tok-123".into()),
+                model: Some("qwen-local".into()),
+            })
+        );
+
+        let verb_backed = JsDecisionModel::new(
+            vm(r#"module.exports.default = {
+                onAgentCommand(ctx) {
+                    if (ctx.verb !== "runtime-start") return { error: "unexpected_verb" };
+                    return { result: JSON.stringify({ url: "http://127.0.0.1:18765/v1", model: "qwen-managed", token: "tok-verb" }) };
+                }
+            };"#),
+            "verb-backed",
+            TokenMode::None,
+        )
+        .with_runtime_start_verb(true);
+        assert_eq!(
+            verb_backed.ensure_endpoint(deadline()).unwrap(),
+            Some(DecisionEndpoint {
+                url: "http://127.0.0.1:18765/v1".into(),
+                bearer_token: Some("tok-verb".into()),
+                model: Some("qwen-managed".into()),
+            })
+        );
+
+        assert!(declares_runtime_start_verb(&[
+            "runtime-status".into(),
+            "runtime-start".into()
+        ]));
+        assert!(!declares_runtime_start_verb(&["runtime-status".into()]));
+
+        assert_eq!(
+            map_wake_vm_error_at(VmError::AsyncJobTimedOut, true),
+            "managed runtime startup timed out"
+        );
+        assert_eq!(
+            map_wake_vm_error_at(VmError::IoUnconfirmed, true),
+            "managed runtime startup timed out while the local model was still loading"
+        );
+        assert_eq!(
+            map_wake_vm_error_at(VmError::IoUnconfirmed, false),
+            "managed runtime wake was interrupted after startup began"
+        );
     }
 }
 

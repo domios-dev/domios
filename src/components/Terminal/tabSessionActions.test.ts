@@ -14,6 +14,12 @@ assert.deepEqual(
   tabSessionActionView(tab({ backing: { kind: "chat_backend", plugin_id: "lmstudio", session_id: "chat-1" } })),
   { sessionId: "chat-1", canReconnect: true, canRestart: false },
 );
+for (const failed of [{ frozen: true }, { boot_stage: "spawn_failed" as const }, {}]) {
+  assert.equal(
+    tabSessionActionView(tab({ ...failed, agent_type: "codex", backing: { kind: "chat_backend", plugin_id: "codex", session_id: "s" } })).canRestart,
+    true,
+  );
+}
 assert.deepEqual(
   tabSessionActionView(tab({ backing: { kind: "pty" } })),
   { sessionId: null, canReconnect: false, canRestart: false },

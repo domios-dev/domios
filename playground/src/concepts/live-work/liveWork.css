@@ -1,0 +1,17 @@
+/* Lab stage for live work: the shipped chat rows at chat width, plus the harness table. */
+.lw-stage { width: 100%; max-width: 48rem; margin: 0 auto; }
+
+.lw { color: var(--ct-fg); font-size: 13px; }
+.lw-intro { max-width: 62rem; margin-bottom: 16px; color: var(--ct-muted-fg); line-height: 1.55; }
+.lw-intro h2 { margin: 0 0 6px; color: var(--ct-fg); font-size: 17px; font-weight: 600; }
+
+.lw-matrix-wrap { overflow-x: auto; }
+.lw-matrix { width: 100%; min-width: 860px; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.lw-matrix th, .lw-matrix td { padding: 7px 10px; text-align: left; border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 8%, transparent); vertical-align: top; }
+.lw-matrix th { color: var(--ct-muted-fg); font-weight: 500; white-space: nowrap; }
+.lw-matrix td:first-child { color: var(--ct-fg); font-weight: 500; white-space: nowrap; }
+.lw-matrix td[data-q] { white-space: nowrap; color: var(--ct-muted-fg); }
+.lw-matrix td[data-q="live"] { color: color-mix(in srgb, var(--ct-green) 80%, var(--ct-fg)); }
+.lw-matrix td[data-q="gap"] { color: color-mix(in srgb, var(--ct-muted-fg) 70%, transparent); font-style: italic; }
+.lw-matrix td[data-q="none"] { color: color-mix(in srgb, var(--ct-muted-fg) 45%, transparent); }
+.lw-matrix .note { min-width: 16rem; max-width: 26rem; color: color-mix(in srgb, var(--ct-muted-fg) 72%, transparent); font-size: 11px; }

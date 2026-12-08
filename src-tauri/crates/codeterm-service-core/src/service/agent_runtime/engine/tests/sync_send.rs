@@ -708,6 +708,7 @@ fn provider_catalogue_replacement_keeps_live_runtime_adapter_and_epoch() {
             &json!({}),
             &session,
             None,
+            false,
         ))
         .unwrap();
         assert_eq!(session.context.lock().epoch, epoch);

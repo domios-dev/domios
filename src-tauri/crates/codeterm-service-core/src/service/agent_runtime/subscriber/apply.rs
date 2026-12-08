@@ -52,6 +52,7 @@ async fn publish_with_origin(
         svc.ext::<crate::usage::TabActivity>().mark(&context.tab_id);
     }
     let mut run_completed = false;
+    let mut completed_suggestion_turn: Option<(String, String)> = None;
     let mut run_chat_item = false;
     for event in enriched {
         if session.context.lock().epoch != epoch {
@@ -164,6 +165,8 @@ async fn publish_with_origin(
         }
         events::observe(&mut session.context.lock(), &runtime);
         super::super::projections::observe_rate_limit_reset(svc, session, &runtime, at);
+        // Reads the turn before anything below records its completion.
+        let stall = super::super::parent_push::candidate(svc, session, &runtime);
         let retry = super::super::capacity_retry::observe(svc, session, &runtime, at).await;
         super::super::controls::observe_event(session, &runtime);
         let send_id = match &runtime {
@@ -175,6 +178,7 @@ async fn publish_with_origin(
                 thread_id,
                 turn_id: Some(turn),
                 state: RuntimeTurnState::Idle,
+                detail,
                 ..
             } if Some(thread_id) == context.thread_id.as_ref()
                 && super::super::model::accepts_turn_transition(
@@ -183,7 +187,12 @@ async fn publish_with_origin(
                     &RuntimeTurnState::Idle,
                 ) =>
             {
-                Some((thread_id.clone(), turn.clone()))
+                let suggestable = live
+                    && !matches!(
+                        detail,
+                        Some(RuntimeTurnDetail::Failed | RuntimeTurnDetail::Interrupted)
+                    );
+                Some((thread_id.clone(), turn.clone(), suggestable))
             }
             _ => None,
         };
@@ -258,8 +267,17 @@ async fn publish_with_origin(
             }
         }
         apply(svc, session, epoch, at, runtime, live);
-        run_completed |= completed_turn
-            .is_some_and(|(thread, turn)| session.completions.lock().contains(&thread, &turn));
+        if let Some(stall) = stall {
+            super::super::parent_push::dispatch(svc, session, stall);
+        }
+        if let Some((thread, turn, suggestable)) = completed_turn {
+            if session.completions.lock().contains(&thread, &turn) {
+                run_completed = true;
+                if suggestable {
+                    completed_suggestion_turn = Some((thread, turn));
+                }
+            }
+        }
         run_chat_item |= chat_item;
         if let Some(status) = send_id
             .as_ref()
@@ -283,6 +301,15 @@ async fn publish_with_origin(
     }
     if run_completed {
         super::super::transcript::persist(session).await;
+        if let Some((thread_id, turn_id)) = completed_suggestion_turn {
+            crate::service::prompt_suggestions::on_runtime_turn_completed(
+                svc,
+                &context.tab_id,
+                session,
+                &thread_id,
+                &turn_id,
+            );
+        }
         let owner = svc.clone();
         let session = Arc::clone(session);
         let tab_id = context.tab_id.clone();
@@ -515,6 +542,7 @@ fn apply(
                     "[runtime-send] tab={} send_id={send_id} turn={turn_id} delivered: own-session evidence confirmed",
                     context.tab_id
                 );
+                session.control_changes.send_replace(());
             }
         }
         RuntimeEvent::TurnUpdated {
@@ -604,9 +632,17 @@ fn apply(
                 _ => turn_id,
             };
             match state {
-                RuntimeTurnState::Working => svc.mark_agent_turn_started(&context.tab_id),
-                RuntimeTurnState::Idle => svc.mark_agent_turn_complete(&context.tab_id),
-                RuntimeTurnState::NeedsInput => svc.mark_agent_waiting(&context.tab_id),
+                RuntimeTurnState::Working => {
+                    svc.clear_prompt_suggestion(&context.tab_id);
+                    svc.mark_agent_turn_started(&context.tab_id);
+                }
+                RuntimeTurnState::Idle => {
+                    svc.mark_agent_turn_complete(&context.tab_id);
+                }
+                RuntimeTurnState::NeedsInput => {
+                    svc.clear_prompt_suggestion(&context.tab_id);
+                    svc.mark_agent_waiting(&context.tab_id);
+                }
             };
             engine::publish(svc, &context.tab_id, session);
             mux_changed = true;
@@ -685,6 +721,7 @@ fn apply(
             thread_id,
             used_tokens,
             window_tokens,
+            compaction_threshold_tokens,
             cost_micros,
         } if owned(&thread_id) => {
             super::super::projections::context(
@@ -692,6 +729,7 @@ fn apply(
                 session,
                 used_tokens,
                 window_tokens,
+                compaction_threshold_tokens,
                 cost_micros,
             );
         }
@@ -711,7 +749,7 @@ fn apply(
         }
         RuntimeEvent::ThreadReverted { .. } => {}
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
-            apply_session_auto_title(svc, &context.tab_id, &title);
+            apply_session_description(svc, &context.tab_id, &title);
         }
         _ => {}
     }
@@ -724,44 +762,18 @@ fn apply(
 #[path = "apply/neighbor_tests.rs"]
 mod neighbor_tests;
 
-fn apply_session_auto_title(svc: &ServiceContext, tab_id: &str, raw_title: &str) {
-    let cleaned: String = raw_title
-        .chars()
-        .map(|character| {
-            if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let title: String = cleaned
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(crate::service::tab::MAX_TAB_TITLE_CHARS)
-        .collect();
-    if title.is_empty() {
+// Precedence: explicit (`--description` / `tab describe`) > task-derived > provider `SessionTitle`.
+fn apply_session_description(svc: &ServiceContext, tab_id: &str, raw_title: &str) {
+    let Some(description) = crate::service::tab::sanitize_auto_tab_description(raw_title) else {
         return;
-    }
-    let renamed = {
-        let mut mux = svc.mux.write();
-        let Some(tab) = mux.get_tab(tab_id) else {
-            return;
-        };
-        if tab.protected
-            || tab.task_binding.is_some()
-            || tab.title_level >= crate::multiplexer::types::TitleLevel::User
-            || tab.title == title
-        {
-            return;
-        }
-        mux.rename_tab_at_level(tab_id, &title, crate::multiplexer::types::TitleLevel::Agent)
-            .is_ok()
     };
-    if renamed {
-        svc.emit_state_changed(MuxEmitCause::Title);
+    let updated = svc
+        .mux
+        .write()
+        .set_session_tab_description(tab_id, description)
+        .unwrap_or(false);
+    if updated {
+        svc.emit_state_changed(MuxEmitCause::TabMetadata);
         let _ = crate::service::session_persist::persist_session_after_mutation(
             svc,
             crate::service::session_persist::SessionPersistUrgency::Prompt,

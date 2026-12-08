@@ -148,18 +148,6 @@ pub fn plan_tab_todo_write(
             return Err(format!("todo write repeats content: {}", entry.content));
         }
     }
-    let requested: Vec<&str> = entries
-        .iter()
-        .filter(|entry| entry.state == TabTodoState::InProgress)
-        .map(|entry| entry.content.as_str())
-        .collect();
-    if requested.len() > 1 {
-        return Err(format!(
-            "todo write accepts at most one in_progress item; in_progress: {}",
-            requested.join(", ")
-        ));
-    }
-
     let Some(checklist) = current.filter(|checklist| !checklist.items.is_empty()) else {
         if entries.is_empty() {
             return Err("todo write needs at least one item to create a checklist".into());
@@ -167,12 +155,20 @@ pub fn plan_tab_todo_write(
         if entries.iter().any(|entry| entry.id.is_some()) {
             return Err("todo write id does not match an existing item".into());
         }
+        validate_active_items(
+            &entries
+                .iter()
+                .filter(|entry| entry.state == TabTodoState::InProgress)
+                .map(|entry| (None, entry.content.as_str()))
+                .collect::<Vec<_>>(),
+        )?;
         return Ok(fresh_plan(entries));
     };
 
     let mut matched = HashSet::new();
     let mut appends = Vec::new();
     let mut state_changes = Vec::new();
+    let mut requested = Vec::new();
     for entry in entries {
         let matches: Vec<&TabTodoItem> = checklist
             .items
@@ -190,6 +186,9 @@ pub fn plan_tab_todo_write(
                 ));
             }
             [] => {
+                if entry.state == TabTodoState::InProgress {
+                    requested.push((None, entry.content.as_str()));
+                }
                 if entry.state != TabTodoState::Open {
                     state_changes.push(change(TabTodoWriteTarget::Appended(appends.len()), entry));
                 }
@@ -213,6 +212,9 @@ pub fn plan_tab_todo_write(
                     ));
                 }
                 let reason_changed = entry.state.requires_reason() && item.reason != entry.reason;
+                if entry.state == TabTodoState::InProgress {
+                    requested.push((Some(item.id.as_str()), item.title.as_str()));
+                }
                 if item.state != entry.state || reason_changed {
                     state_changes.push(change(
                         TabTodoWriteTarget::Existing(TabTodoItemRef {
@@ -252,18 +254,13 @@ pub fn plan_tab_todo_write(
     if final_count > MAX_TAB_TODO_ITEMS {
         return Err(tab_todo_bound_refusal());
     }
-    let in_progress: Vec<&str> = kept_locked
+    let in_progress: Vec<_> = kept_locked
         .iter()
         .filter(|item| item.state == TabTodoState::InProgress)
-        .map(|item| item.title.as_str())
+        .map(|item| (Some(item.id.as_str()), item.title.as_str()))
         .chain(requested.iter().copied())
         .collect();
-    if in_progress.len() > 1 {
-        return Err(format!(
-            "todo write would leave more than one in_progress item: {}",
-            in_progress.join(", ")
-        ));
-    }
+    validate_active_items(&in_progress)?;
 
     if matched.is_empty() && kept_locked.is_empty() {
         return Ok(if entries.is_empty() {
@@ -286,6 +283,31 @@ pub fn plan_tab_todo_write(
         state_changes,
         omitted_locked_items: kept_locked.len(),
     })
+}
+
+fn validate_active_items(items: &[(Option<&str>, &str)]) -> Result<(), String> {
+    if items.len() <= 1 {
+        return Ok(());
+    }
+    let conflicts = items
+        .iter()
+        .map(|(id, title)| {
+            format!(
+                "- {}: {}",
+                id.unwrap_or("new item (no id yet)"),
+                serde_json::json!(title)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (id, title) = items[0];
+    let defer = match id {
+        Some(id) => serde_json::json!({"id": id, "status": "pending"}),
+        None => serde_json::json!({"content": title, "status": "pending"}),
+    };
+    Err(format!(
+        "todo write accepts at most one in_progress item across this tab's checklist; in_progress:\n{conflicts}\nfix: run domios todo list, then edit your whole-list JSON to keep at most one in_progress item. To defer the first item, include/update this row: {defer}\nPreserve the other rows: omitted unlocked items are removed; omitted locked criteria keep their status and count toward the limit. No changes were applied.\nfix: domios todo write --from-pad todos.json (save the corrected array as todos.json in your pad first)"
+    ))
 }
 
 fn fresh_plan(entries: &[TabTodoWriteEntry]) -> TabTodoWritePlan {

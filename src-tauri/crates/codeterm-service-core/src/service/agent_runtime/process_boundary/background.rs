@@ -65,11 +65,13 @@ impl Boundary {
         let mut nodes = capture.tree.nodes;
         let deadline = Instant::now() + Duration::from_secs(5);
         for _ in 0..4 {
-            let retained: BTreeMap<_, _> =
-                nodes.iter().map(|node| (node.pid, &node.member)).collect();
+            let retained: BTreeMap<_, _> = nodes
+                .iter()
+                .map(|node| (node.pid, node.member.as_ref()))
+                .collect();
             let survivors = terminate_retained(&retained, deadline)?;
             if !survivors.is_empty() {
-                return Err(failure(format!(
+                return Err(RuntimeFailure::OwnedCleanupPending(format!(
                     "background command processes {survivors:?} survived Stop"
                 )));
             }

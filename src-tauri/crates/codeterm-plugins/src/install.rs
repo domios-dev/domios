@@ -1,5 +1,158 @@
 use super::*;
 
+const OFFICIAL_CHANNEL_NAMES: [&str; 2] = [SYSTEM_CHANNEL_NAME, DEFAULT_PLUGIN_CHANNEL_NAME];
+
+pub(super) fn check_third_party_import_id_allowed(id: &str) -> Result<(), String> {
+    let parsed_id = PluginId::parse(id.to_string())?;
+    let id_str = parsed_id.as_str();
+    if is_reserved_system_id(id_str) {
+        return Err(format!(
+            "Plugin id '{id_str}' is reserved for the official system channel and cannot be installed from a .dompl package."
+        ));
+    }
+    for channel_name in OFFICIAL_CHANNEL_NAMES {
+        let cache_dir = channels_root().join(channel_name);
+        if let Ok(manifest) = read_channel_manifest(&cache_dir) {
+            if manifest.plugins.iter().any(|plugin| plugin.id == id_str) {
+                return Err(format!(
+                    "Plugin id '{id_str}' belongs to the official '{channel_name}' channel and cannot be installed from a .dompl package."
+                ));
+            }
+        }
+    }
+    if let Ok(Some(record)) = read_install_record_if_present(id_str) {
+        let is_official_install = match &record.source {
+            InstallSource::SystemChannel { .. } => true,
+            InstallSource::Channel { channel, .. } => {
+                OFFICIAL_CHANNEL_NAMES.contains(&channel.as_str())
+            }
+            InstallSource::Dir { .. } => false,
+        };
+        if is_official_install {
+            return Err(format!(
+                "Plugin '{id_str}' is installed from an official channel and cannot be replaced by a .dompl package."
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn install_unpacked_package(
+    staged_dir: &Path,
+    id: &str,
+    file_hash: &str,
+) -> Result<serde_json::Value, String> {
+    let parsed_id = PluginId::parse(id.to_string())?;
+    check_third_party_import_id_allowed(parsed_id.as_str())?;
+    let source = absolutize(staged_dir)?;
+    if let Err(reason) = compat_check(manifest_min_codeterm(&source).as_deref()) {
+        return Err(format!("plugin '{parsed_id}' {reason}"));
+    }
+    let version = manifest_version(&source).ok().flatten();
+    let record = InstallRecord {
+        id: parsed_id.to_string(),
+        version: version.clone(),
+        source: InstallSource::Dir {
+            path: format!("dompl:{file_hash}"),
+        },
+        installed_at: now_rfc3339(),
+        last_change: Some(last_change_for_install(version, None)),
+    };
+    let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
+    let result = install_from_dir(&source, parsed_id.as_str(), Some(&record));
+    audit_plugin_result(
+        "install",
+        Some(parsed_id.as_str()),
+        None,
+        before,
+        record.version.clone(),
+        &result,
+    );
+    result?;
+    let reload_required = manifest_requires_reload(&plugin_dir(&parsed_id));
+    Ok(serde_json::json!({
+        "ok": true,
+        "id": parsed_id.as_str(),
+        "path": plugin_dir(&parsed_id).display().to_string(),
+        "reload_required": reload_required,
+    }))
+}
+
+pub(super) fn install_from_channel_cache(
+    channel_name: &str,
+    plugin_id: &str,
+    expected_digest: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    validate_channel_name(channel_name)?;
+    let parsed_id = PluginId::parse(plugin_id.to_string())?;
+    let channel_dir = channels_root().join(channel_name);
+    let manifest = read_channel_manifest(&channel_dir)?;
+    let plugin = manifest
+        .plugins
+        .into_iter()
+        .find(|entry| entry.id == plugin_id)
+        .ok_or_else(|| {
+            format!("plugin '{plugin_id}' not found in cached channel '{channel_name}'")
+        })?;
+    let rel_path = plugin_path(&plugin)?;
+    let official_system_source = channel_name == SYSTEM_CHANNEL_NAME
+        && read_channel_registry()?
+            .channels
+            .get(SYSTEM_CHANNEL_NAME)
+            .is_some_and(|entry| entry.url == system_channel_url());
+    if is_reserved_system_id(plugin_id) && !official_system_source {
+        return Err(format!(
+            "plugin id '{plugin_id}' is reserved for the official system channel"
+        ));
+    }
+    let source_dir = channel_dir.join(&rel_path);
+    if let Err(reason) = compat_check(manifest_min_codeterm(&source_dir).as_deref()) {
+        return Err(format!("plugin '{plugin_id}' {reason}"));
+    }
+    let version = plugin
+        .version
+        .or_else(|| manifest_version(&source_dir).ok().flatten());
+    let record = InstallRecord {
+        id: plugin_id.to_string(),
+        version: version.clone(),
+        source: if official_system_source {
+            InstallSource::SystemChannel {
+                channel: channel_name.to_string(),
+                path: rel_path,
+            }
+        } else {
+            InstallSource::Channel {
+                channel: channel_name.to_string(),
+                path: rel_path,
+            }
+        },
+        installed_at: now_rfc3339(),
+        last_change: Some(last_change_for_install(
+            version,
+            Some(channel_name.to_string()),
+        )),
+    };
+    let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
+    let result = install_from_dir_verified(&source_dir, plugin_id, Some(&record), expected_digest);
+    audit_plugin_result(
+        "install",
+        Some(plugin_id),
+        Some(channel_name),
+        before,
+        record.version.clone(),
+        &result,
+    );
+    result?;
+    let reload_required = manifest_requires_reload(&plugin_dir(&parsed_id));
+    Ok(serde_json::json!({
+        "ok": true,
+        "id": plugin_id,
+        "channel": channel_name,
+        "path": plugin_dir(&parsed_id).display().to_string(),
+        "reload_required": reload_required,
+    }))
+}
+
 pub(super) fn install_command(
     id: Option<String>,
     from_dir: Option<String>,
@@ -303,10 +456,132 @@ fn canonicalize_existing_or_parent(path: &Path) -> Result<PathBuf, String> {
     })?;
     Ok(parent.join(name))
 }
+pub(super) fn compute_plugin_bundle_digest(dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    let root = absolutize(dir)?;
+    if !root.is_dir() {
+        return Err(format!("{} is not a directory", root.display()));
+    }
+    let mut files = Vec::new();
+    if let Some(rules) = codeterm_util::plugin_runtime_files::runtime_file_rules(&root)
+        .map_err(|e| format!("read runtime-files.txt in {}: {e}", root.display()))?
+    {
+        collect_runtime_bundle_files(&root, &root, &rules, &mut files)?;
+    } else {
+        collect_filtered_bundle_files(&root, &root, &mut files)?;
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut hasher = Sha256::new();
+    for (rel, full_path) in files {
+        let bytes =
+            fs::read(&full_path).map_err(|e| format!("read {}: {e}", full_path.display()))?;
+        hasher.update((rel.len() as u64).to_le_bytes());
+        hasher.update(rel.as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn collect_runtime_bundle_files(
+    root: &Path,
+    dir: &Path,
+    rules: &[String],
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|e| format!("read_dir {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if name.starts_with('.')
+            || matches!(name.as_ref(), "target" | "Thumbs.db" | "desktop.ini")
+            || (name == "node_modules"
+                && !codeterm_util::plugin_runtime_files::runtime_directory_explicit(
+                    &relative, rules,
+                ))
+        {
+            continue;
+        }
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            return Err(format!(
+                "symlink not allowed in plugin bundle: {}",
+                path.display()
+            ));
+        }
+        if ft.is_dir() {
+            collect_runtime_bundle_files(root, &path, rules, out)?;
+        } else if ft.is_file()
+            && codeterm_util::plugin_runtime_files::runtime_file_allowed(&relative, rules)
+        {
+            out.push((relative, path));
+        }
+    }
+    Ok(())
+}
+
+fn collect_filtered_bundle_files(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|e| format!("read_dir {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if should_skip(&name)
+            || (dir == root
+                && matches!(
+                    name.as_ref(),
+                    ".codeterm-install.json" | "config.yaml" | "grants.yaml" | "state.json"
+                ))
+        {
+            continue;
+        }
+        let path = entry.path();
+        let ft = entry.file_type().map_err(|e| e.to_string())?;
+        if ft.is_symlink() {
+            return Err(format!(
+                "symlink not allowed in plugin bundle: {}",
+                path.display()
+            ));
+        }
+        if ft.is_dir() {
+            collect_filtered_bundle_files(root, &path, out)?;
+        } else if ft.is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((relative, path));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn install_from_dir(
     source: &Path,
     id: &str,
     record: Option<&InstallRecord>,
+) -> Result<(), String> {
+    install_from_dir_verified(source, id, record, None)
+}
+
+fn install_from_dir_verified(
+    source: &Path,
+    id: &str,
+    record: Option<&InstallRecord>,
+    expected_digest: Option<&str>,
 ) -> Result<(), String> {
     let parsed_id = PluginId::parse(id.to_string())?;
     let official = record.is_some_and(|r| matches!(&r.source, InstallSource::SystemChannel { channel, .. } if channel == SYSTEM_CHANNEL_NAME));
@@ -325,7 +600,9 @@ pub(super) fn install_from_dir(
     if tmp.exists() {
         fs::remove_dir_all(&tmp).map_err(|e| format!("clear {}: {e}", tmp.display()))?;
     }
-    super::staging::with_cleanup(&tmp, || stage_and_activate(source, id, record, &dest, &tmp))
+    super::staging::with_cleanup(&tmp, || {
+        stage_and_activate(source, id, record, &dest, &tmp, expected_digest)
+    })
 }
 
 fn stage_and_activate(
@@ -334,6 +611,7 @@ fn stage_and_activate(
     record: Option<&InstallRecord>,
     dest: &Path,
     tmp: &Path,
+    expected_digest: Option<&str>,
 ) -> Result<(), String> {
     if source.join("runtime-files.txt").is_file() {
         codeterm_util::plugin_runtime_files::copy_runtime_bundle(source, tmp)
@@ -354,6 +632,15 @@ fn stage_and_activate(
         )
         .map_err(|e| format!("write {}: {e}", manifest_path.display()))?;
     }
+    if let Some(expected) = expected_digest {
+        let actual = compute_plugin_bundle_digest(tmp)?;
+        if actual != expected {
+            return Err(format!(
+                "plugin '{id}' staged bundle digest mismatch (expected {expected}, got {actual}); channel cache changed during install"
+            ));
+        }
+    }
+    super::lifecycle::verify_staged(id, tmp)?;
     if let Some(record) = record {
         let body = serde_json::to_string_pretty(record).map_err(|e| e.to_string())?;
         fs::write(tmp.join(".codeterm-install.json"), body).map_err(|e| e.to_string())?;

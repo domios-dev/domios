@@ -11,6 +11,7 @@ import { createProviderCatalogueResource } from "../lib/providerCatalogueResourc
 import { WEB_BOOT_CHANGED_EVENT, type BootChangedDetail } from "../lib/buildDriftReload";
 import { PROVIDER_AVAILABILITY_CHANGED } from "../lib/providerAvailability";
 import { clearProviderProbes, probeProvider } from "../lib/providerAvailabilityProbe";
+import { peerEventRail } from "../lib/peerEventRail";
 
 export function shouldRefreshAgentProviders(eventType: string): boolean {
   return eventType === "contributions-changed" || eventType === "model-catalogue-changed";
@@ -161,8 +162,12 @@ export function useAgentProviders(peerId?: string): {
     setError(null);
     setLoading(true);
     if (peerId) {
+      const stop = peerEventRail.observe(peerId, event => {
+        if (event.type === "provider-cli-completed" || event.type === "reconcile") refetch();
+      });
       load();
       return () => {
+        stop();
         active.current = false;
         generation.current++;
       };

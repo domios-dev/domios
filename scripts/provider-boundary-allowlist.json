@@ -172,6 +172,13 @@
       "to": [
         "src-tauri/crates/codeterm-agent-model/src/agent/reports/tests.rs"
       ]
+    },
+    {
+      "from": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests.rs",
+      "to": [
+        "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/lifecycle.rs",
+        "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/session_metadata.rs"
+      ]
     }
   ],
   "entries": [
@@ -1473,7 +1480,7 @@
     {
       "file": "src-tauri/crates/codeterm-plugin/src/agent_claude/provider/schemas.rs",
       "token": "claude",
-      "count": 16,
+      "count": 15,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
     },
@@ -2124,41 +2131,6 @@
     {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/access_errors.rs",
       "token": "provider-claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/account_home.rs",
-      "token": "agent_claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/account_home.rs",
-      "token": "claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/account_home.rs",
-      "token": "CLAUDE_CONFIG_DIR",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/account_home.rs",
-      "token": "ClaudeProvider",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/account_home.rs",
-      "token": "parity_account_home_claude_session_path_uses_inherited_root_without_writes",
       "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
@@ -3634,48 +3606,6 @@
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
-      "token": "opencode",
-      "count": 8,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
-      "token": "OPENCODE_DB",
-      "count": 3,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
-      "token": "opencode_declared_sqlite_version_resumes_exact_session_with_history",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
-      "token": "opencode_unreadable_store_is_unknown_instead_of_absent",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
-      "token": "opencode_unverified_sqlite_changed_shape_returns_unknown",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
-      "token": "provider-opencode",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/trust_grant.rs",
       "token": "codex",
       "count": 4,
@@ -4500,20 +4430,6 @@
       "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests.rs",
-      "token": "claude",
-      "count": 8,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests.rs",
-      "token": "codex",
-      "count": 6,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
     },
     {
       "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/merge.rs",
@@ -6070,41 +5986,6 @@
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
-      "file": "src-tauri/crates/codeterm-service-core/src/agent/state_reactor/tests.rs",
-      "token": "Codex",
-      "count": 3,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/agent/state_reactor/tests.rs",
-      "token": "codex_transcript_with_composer",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/agent/state_reactor/tests.rs",
-      "token": "live_codex_command_approval_frame_becomes_pending_prompt_through_reactor_and_output",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/agent/state_reactor/tests.rs",
-      "token": "live_codex_trust_frame_becomes_pending_prompt_through_state_reactor",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/agent/state_reactor/tests.rs",
-      "token": "provider-codex",
-      "count": 8,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
       "file": "src-tauri/crates/codeterm-service-core/src/agent/state_verdict/tests.rs",
       "token": "codex_rpc_control_waiting_maps_to_question_state",
       "count": 1,
@@ -6756,13 +6637,6 @@
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
-      "file": "src-tauri/crates/codeterm-prompts/src/skill_mirror.rs",
-      "token": "claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
       "file": "src-tauri/crates/codeterm-commands/src/commands/tab/tests.rs",
       "token": "claude",
       "count": 10,
@@ -6988,21 +6862,7 @@
     },
     {
       "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/model_switch/live_command/tests.rs",
-      "token": "agent_claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/model_switch/live_command/tests.rs",
       "token": "Claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/model_switch/live_command/tests.rs",
-      "token": "ClaudeProvider",
       "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
@@ -10053,41 +9913,6 @@
       "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
     },
     {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
-      "token": "agent_claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
-      "token": "claude",
-      "count": 4,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
-      "token": "Claude",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
-      "token": "ClaudeProvider",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
-      "token": "provider-claude",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
       "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_screen/tests.rs",
       "token": "provider-claude",
       "count": 2,
@@ -10653,6 +10478,34 @@
       "count": 1,
       "justification": "Existing next provider-specific test fixture; exact test-only allowance.",
       "removalSlice": "Remaining provider boundary extraction"
+    },
+    {
+      "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/lifecycle.rs",
+      "token": "claude",
+      "count": 3,
+      "justification": "Split intact from snapshot/tests.rs; temporary exact file/token count pending plugin extraction.",
+      "removalSlice": "Remaining provider boundary extraction"
+    },
+    {
+      "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/lifecycle.rs",
+      "token": "codex",
+      "count": 1,
+      "justification": "Split intact from snapshot/tests.rs; temporary exact file/token count pending plugin extraction.",
+      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
+    },
+    {
+      "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/session_metadata.rs",
+      "token": "claude",
+      "count": 5,
+      "justification": "Split intact from snapshot/tests.rs; temporary exact file/token count pending plugin extraction.",
+      "removalSlice": "Remaining provider boundary extraction"
+    },
+    {
+      "file": "src-tauri/crates/codeterm-pty/src/multiplexer/state/snapshot/tests/session_metadata.rs",
+      "token": "codex",
+      "count": 5,
+      "justification": "Split intact from snapshot/tests.rs; temporary exact file/token count pending plugin extraction.",
+      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
     }
   ],
   "providerOwned": [
@@ -10703,6 +10556,38 @@
     {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/opencode/runtime_v2.rs",
       "reason": "Provider-owned QuickJS parity on real OpenCode 2.3.0 runtime events and API history."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/switch_confirmation.rs",
+      "reason": "Provider-owned native and JavaScript parity proof on captured model-switch transcript fixtures."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/agent_claude/provider/first_run.rs",
+      "reason": "Native Claude provider-owned first-run prompt detection and handling."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/first_run.rs",
+      "reason": "Provider-owned native/JavaScript parity proof on Claude first-run prompt fixtures."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/sqlite_fixture.rs",
+      "reason": "Provider-owned QuickJS parity fixtures for OpenCode SQLite session store decoding."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-agent-detect/src/offline_state_classifier/tests/completed_foreground.rs",
+      "reason": "Test-only captured provider transcript fixture verifying completed-foreground state classification."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/agent/state_reactor/tests.rs",
+      "reason": "Test-only state-reactor wiring tests exercising real captured provider prompt fixtures."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/service/agent_runtime/session_store/tests.rs",
+      "reason": "Test-only session-store discovery tests exercising isolated provider environment and storage fixtures."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/service/tab/respond_prompt_tests.rs",
+      "reason": "Test-only tab prompt-response tests exercising native provider prompt fixtures."
     }
   ]
 }

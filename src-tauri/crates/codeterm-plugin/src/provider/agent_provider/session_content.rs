@@ -89,6 +89,14 @@ macro_rules! agent_provider_session_content {
             None
         }
 
+        /// Where a change to this session's store shows up; None leaves callers on timed checks.
+        fn session_store_signal(
+            &self,
+            _session_id: &str,
+        ) -> Option<crate::session_locator::SessionStoreSignal> {
+            None
+        }
+
         /// This session's JSONL path, or None for a different storage capability.
         fn session_jsonl_path(&self, _cwd: &str, _session_id: &str) -> Option<std::path::PathBuf> {
             None

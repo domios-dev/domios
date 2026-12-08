@@ -15,15 +15,14 @@ Connect a Telegram bot to the General Agent. Messages are routed bidirectionally
 ```toml
 [integrations]
 telegram_enabled = false
-telegram_allowed_users = []     # Telegram user IDs as strings, empty = allow all
+telegram_allowed_users = []     # Numeric Telegram user IDs as strings, empty = block all
 ```
 
 **Setup:**
-1. Create a bot via @BotFather on Telegram, get the token
-2. Save token to `~/.domios/secrets/telegram.token`
-3. Enable: `domios config set integrations.telegram_enabled true`
-4. Optionally restrict users: `domios config set integrations.telegram_allowed_users '["123456789"]'`
-5. Restart Domios (hot-reload not yet supported)
+1. Create a bot via @BotFather (`/newbot`) on Telegram and copy its token
+2. Store the token via the masked card (`domios secret request --target vault:telegram_bot_token --kind token`) or Settings → General → Messengers — it always saves to the reserved host-local slot in `<data_dir>/.secrets` (fast, offline, user-only permissions, never sent to Bitwarden)
+3. Allow your numeric Telegram user ID (from @userinfobot): `domios config set integrations.telegram_allowed_users '["123456789"]'`
+4. Enable: `domios config set integrations.telegram_enabled true` — sending and receiving start automatically from the host-local slot (no daemon restart or Bitwarden unlock needed; `domios bridge restart` reads the same slot)
 
 Connected services are shown as icons next to the tab title in the sidebar (`connected_services` field on the tab object).
 
@@ -150,7 +149,7 @@ operation becomes unknown after restart and is never submitted again.
 Endpoint ids must differ from every installed agent harness id; creation refuses a collision with `harness_id_collision` before saving configuration or credentials. Configured endpoint models appear in `agent models <harness>` even when live discovery fails. Select one with `agent spawn <harness> --model <endpoint>/<model>`; its model is validated against that endpoint's configured models.
 
 ```bash
-domios model-provider add --name local --kind openai-compatible --base-url http://localhost:1234/v1 --secret local-key --model model-id
+domios model-provider add --name local --kind openai-compatible --base-url http://localhost:1234/v1 --model model-id
 domios model-provider list
 domios model-provider test --name local
 domios model-provider remove --name local
@@ -160,7 +159,9 @@ domios agent spawn opencode --preset demo
 domios model-provider preset remove --name demo
 ```
 
-For `add`, pipe the key from a secure source on stdin; `--secret` is a name, never the value. Repeat `--model` for several models, or omit it to discover models through a connection test. Kinds are `openai-compatible` and `anthropic`. The key lives in the Domios secret store and is injected into the launch environment; OpenCode config contains only `{env:NAME}` references. Endpoint removal deletes only the Domios-owned entry and its owned secret; foreign entries and secrets are preserved.
+For a no-auth endpoint, omit `--secret` and stdin. For a keyed endpoint, pass `--secret` as a name and pipe the key from a secure source on stdin; the flag is never the value. Repeat `--model` for several models, or omit it to discover models through a connection test. Kinds are `openai-compatible` and `anthropic`. The key lives in the Domios secret store and is injected into the launch environment; OpenCode config contains only `{env:NAME}` references. Endpoint removal deletes only the Domios-owned entry and its owned secret; foreign entries and secrets are preserved.
+
+OpenCode custom models default to text input and output unless their model configuration explicitly declares other modalities. Existing explicit model capabilities and limits are preserved when an endpoint is updated; attaching an image does not establish vision support.
 
 Connection tests have a ten-second failure deadline and return models or typed `timeout`, `unauthorized`, `connection`, or `invalid_response` errors. Configuration and secret-store refusals are also typed; returned errors omit keys and remote response bodies.
 
@@ -211,4 +212,4 @@ This node fragment consumes a preceding `read` node's page text. Use the authori
   routes: {done: "@next", failed: "@stop"}
 ```
 
-<!-- revision: 18 -->
+<!-- revision: 23 -->

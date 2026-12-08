@@ -49,7 +49,7 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
       onFocusTab: props.onFocusTab, onOpenPlan: props.onOpenPlan, resolvePlanRef: props.resolvePlanRef, fontScale: props.fontScale };
     const shape = toolCommandShape(event);
     const primaryContent = shape.kind === "codeterm" && isSend(shape.invocation)
-      ? <CodetermSentContent event={event} invocation={shape.invocation} {...navigation} /> : undefined;
+      ? <CodetermSentContent event={event} invocation={shape.invocation} embedded {...navigation} /> : undefined;
     return <CommandCard event={event} expanded={props.expanded} onToggle={() => props.onToggle(!props.expanded)} primaryContent={primaryContent}>
       {props.expanded ? <StreamedCommandDetail event={event} {...navigation} /> : undefined}
     </CommandCard>;

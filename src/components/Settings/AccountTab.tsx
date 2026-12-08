@@ -86,7 +86,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
   const [pendingCloudCheckout, setPendingCloudCheckout] = useState<PendingCloudTopUpCheckout | null>(null);
   const [cloudReturn, setCloudReturn] = useState<{ addedHours: number; newBalance: number; rolloverSentence: string | null } | null>(null);
   useEffect(() => {
-    if (!pendingCloudCheckout || !cloudUsage.usage) return;
+    if (!cloudEnabled || !pendingCloudCheckout || !cloudUsage.usage) return;
     const delta = Math.round((cloudUsage.usage.remaining - pendingCloudCheckout.priorRemaining) * 10) / 10;
     if (delta <= 0) return;
     const checkout = pendingCloudCheckout;
@@ -97,7 +97,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
       newBalance: cloudUsage.usage.remaining,
       rolloverSentence: checkout.rolloverSentence,
     });
-  }, [pendingCloudCheckout, cloudUsage.usage]);
+  }, [cloudEnabled, pendingCloudCheckout, cloudUsage.usage]);
   const offersReady = desktopBilling.catalog !== null && desktopBilling.subscription !== null;
   const paidSubscription = desktopBilling.subscription?.paid_subscription;
   const subscriptionPlan = paidSubscription === undefined ? undefined : paidSubscription?.tier ?? null;
@@ -187,7 +187,7 @@ function LocalAccountTab({ focusCard, purchases: explicitPurchases }: { focusCar
           {subscriptionPlan === null ? "Access ends" : billing.plan.cancelAtPeriodEnd ? "Ends" : "Renews"} {new Date(billing.plan.periodEnd * 1000).toLocaleDateString()}
         </p>}
         <AccountLimits limits={billing.plan?.limits ?? null} usage={usage} />
-        {signedIn && cloudUsage.usage && (
+        {signedIn && cloudEnabled && cloudUsage.usage && (
           <div className="mt-2 w-full border-t border-[var(--ct-border-subtle)] pt-3">
             <CloudUsageMeter
               usage={cloudUsage.usage}

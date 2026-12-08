@@ -2,7 +2,7 @@ use std::path::{Component, Path, PathBuf};
 
 use codeterm_local_preview::{
     artifact_directive::{canvas_file_paths, scan_artifacts, serialize_file_card},
-    html_preview::{is_canvas_file, write_pad_inbox, CANVAS_FILE_LIMIT},
+    html_preview::{is_canvas_file, passive_media_mime, write_pad_inbox, CANVAS_FILE_LIMIT},
     PreviewPolicy,
 };
 use serde::Deserialize;
@@ -47,9 +47,14 @@ fn path_text(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "Pad attachment path is not valid Unicode".into())
 }
 
-fn kind(path: &Path) -> &'static str {
+pub(super) fn kind(path: &Path) -> &'static str {
     if is_canvas_file(path) {
         return "canvas";
+    }
+    match passive_media_mime(path).and_then(|mime| mime.split_once('/')) {
+        Some(("video", _)) => return "video",
+        Some(("audio", _)) => return "audio",
+        _ => {}
     }
     match extension(path).as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => "image",
@@ -218,9 +223,11 @@ impl Snapshot {
             .and_then(serde_json::Value::as_array_mut)
             .ok_or("Pad snapshot canvas items are missing")?;
         for item in items {
-            if let Some(source) = item.get_mut("src") {
-                let raw = source.as_str().ok_or("Invalid canvas item source")?;
-                *source = self.copy(source_pad, policy, raw, false)?.into();
+            for field in ["src", "poster", "before", "after"] {
+                if let Some(source) = item.get_mut(field) {
+                    let raw = source.as_str().ok_or("Invalid canvas item source")?;
+                    *source = self.copy(source_pad, policy, raw, false)?.into();
+                }
             }
         }
         let fields = serde_json::to_string(&board).map_err(|error| error.to_string())?;

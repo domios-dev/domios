@@ -38,6 +38,35 @@ console.log("\n--- session model detection ---\n");
     "backtick command stdout wins over the previous assistant model");
 }
 {
+  const systemSwitch = {
+    type: "system",
+    subtype: "local_command",
+    content: "<local-command-stdout>Set model to `Opus 5.5` for this session only</local-command-stdout>",
+  };
+  const idleAfterSwitch = [
+    JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5" } }),
+    JSON.stringify(systemSwitch),
+  ].join("\n");
+  const pIdle = loadClaudeWithHost(baseHost({ fs: {
+    fileExists: () => true,
+    readFileTail: () => idleAfterSwitch,
+  } }));
+  eq(pIdle.detectSessionModel("/fixture/project", "owned-session"), "Opus",
+    "system local_command model switch without message field wins over prior assistant turn while idle");
+
+  const fallbackTurnAfterSwitch = [
+    JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5" } }),
+    JSON.stringify(systemSwitch),
+    JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5" } }),
+  ].join("\n");
+  const pFallback = loadClaudeWithHost(baseHost({ fs: {
+    fileExists: () => true,
+    readFileTail: () => fallbackTurnAfterSwitch,
+  } }));
+  eq(pFallback.detectSessionModel("/fixture/project", "owned-session"), "Sonnet",
+    "a subsequent assistant turn after a system local_command switch wins honestly on real provider fallback");
+}
+{
   for (const record of [
     { type: "user", message: { content: "Set model to `Haiku 5.5` for this session only" } },
     { type: "assistant", message: { content: "<local-command-stdout>Set model to `Haiku 5.5` for this session only</local-command-stdout>" } },

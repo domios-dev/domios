@@ -529,6 +529,7 @@ async fn web_tab_close_refuses_a_protected_tab_with_a_typed_status() {
     assert!(refused.1.contains("protected Tab"));
     assert!(state.svc.mux.read().get_tab(&tab).is_some());
 
+    state.svc.mux.write().get_tab_mut(&tab).unwrap().protected = false;
     let reservation = state.svc.mux.write().reserve_tab_close(&tab).unwrap();
     let locked = super::tab_close(
         State(state.clone()),

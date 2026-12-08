@@ -19,6 +19,8 @@ mod ffi;
 mod lifecycle;
 #[path = "receiver_status.rs"]
 pub mod receiver_status;
+#[path = "status_watch.rs"]
+pub mod status_watch;
 pub use arrival::{
     WindowsArrivalEvent, WindowsArrivalPendingWatch, WindowsArrivalSetupFailure,
     WindowsArrivalWatcher,
@@ -382,6 +384,7 @@ impl NativeListener {
             preparsed: selected.preparsed,
             decoder,
             callback,
+            status_watch: None,
         });
         let class_name = wide_null("SelectedLocalRawInputWindow");
         let title = wide_null("");
@@ -437,6 +440,10 @@ impl NativeListener {
             ));
         }
         self.registered = true;
+        status_watch::attach_listener_window(self.window);
+        if let Some(context) = self.context.as_deref_mut() {
+            status_watch::sync_on_listener_thread(self.window, context);
+        }
         if stop_requested.load(Ordering::Acquire) {
             return Err(ListenerStartError::Stopped);
         }
@@ -466,6 +473,13 @@ impl NativeListener {
 
     fn release(&mut self) -> Result<(), TeardownError> {
         self.release_attempted = true;
+        if !self.window.is_null() {
+            status_watch::detach_listener_window(self.window);
+        }
+        let status_unregister_error = self
+            .context
+            .as_deref_mut()
+            .and_then(status_watch::release_active_watch);
         let unregister_error = if self.registered {
             let registration = RawInputDevice {
                 usage_page: self.registration_usage_page,
@@ -484,7 +498,8 @@ impl NativeListener {
             }
         } else {
             None
-        };
+        }
+        .or(status_unregister_error);
         let destroy_error = if self.window.is_null() {
             None
         } else if unsafe { DestroyWindow(self.window) } != 0 {
@@ -530,6 +545,7 @@ struct ThreadContext {
     preparsed: AlignedPreparsedData,
     decoder: SelectedReportDecoder,
     callback: Arc<dyn Fn(WindowsInputEvent) + Send + Sync>,
+    status_watch: Option<status_watch::ActiveStatusWatch>,
 }
 
 struct SelectedCollection {
@@ -895,10 +911,11 @@ fn process_raw_input(raw_input: Handle, context: &mut ThreadContext) {
     let Some(packet) = read_raw_input(raw_input) else {
         return;
     };
-    if packet.header.device != context.device || packet.header.device.is_null() {
+    if packet.header.device_type != RIM_TYPE_HID || packet.header.device.is_null() {
         return;
     }
-    if packet.header.device_type != RIM_TYPE_HID {
+    if packet.header.device != context.device {
+        status_watch::handle_raw_input_packet(&packet, context);
         return;
     }
     let Some((report_count, report_bytes, payload)) = packet.selected_hid_payload() else {
@@ -1076,6 +1093,9 @@ unsafe extern "system" fn window_proc(
     }
     match message {
         WM_INPUT => process_raw_input(lparam as Handle, &mut *context),
+        status_watch::WM_APP_SYNC_STATUS_WATCH => {
+            status_watch::sync_on_listener_thread(window, &mut *context);
+        }
         WM_INPUT_DEVICE_CHANGE if wparam == GIDC_REMOVAL => {
             let removed = lparam as Handle;
             if removed == (*context).device {

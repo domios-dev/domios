@@ -433,3 +433,76 @@ fn prepared_dispatch_brief_is_not_rewritten_when_gates_are_carried_to_runtime() 
     assert_eq!(params.task.as_deref(), Some("opaque-prepared-brief"));
     assert_eq!(params.authorized_gates, ["opaque-gate"]);
 }
+
+#[test]
+fn session_only_chatbackend_dispatch_binds_task_before_open_session_reads_its_env() {
+    use crate::service::spawn_capability::test_backend::RecordingChatBackend;
+    const PROVIDER: &str = "opaque-session-worker";
+    let mut mux = crate::multiplexer::state::MultiplexerState::empty();
+    let workspace = mux.create_workspace("fixture".into(), None).id;
+    let orch = mux.create_tab(&workspace).unwrap();
+    let mut fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let (store, plan, task) = store_with_task(fixture.temp.path());
+    fixture.service.plan_store = std::sync::Arc::new(store);
+    let backend = std::sync::Arc::new(RecordingChatBackend::default());
+    let seen = std::sync::Arc::new(parking_lot::Mutex::new(None));
+    {
+        let svc = fixture.service.clone();
+        let seen = seen.clone();
+        *backend.on_open.lock() = Some(Box::new(move |ctx: &serde_json::Value| {
+            let tab = ctx["tabId"].as_str().unwrap();
+            *seen.lock() = Some(svc.tab_env(tab).unwrap());
+        }));
+    }
+    let registry = &fixture.service.chatbackend_registry;
+    registry.register(PROVIDER, backend.clone());
+    let mut params = SpawnAgentParams {
+        agent: Some(PROVIDER.into()),
+        workspace_id: Some(workspace),
+        parent_tab_id: Some(orch),
+        role: Some("Worker".into()),
+        plan_id: Some(plan.clone()),
+        plan_task: Some(task.clone()),
+        task: Some("opaque-assignment-77".into()),
+        execution_intent: Some(crate::plan::ExecutionIntent::ReadOnly),
+        ..Default::default()
+    };
+    fixture
+        .service
+        .preflight_worker_plan_task_spawn(&params)
+        .unwrap();
+    fixture
+        .service
+        .prepare_worker_plan_task_spawn(&mut params)
+        .unwrap();
+    params.plan_skill_manifest = Some(Vec::new());
+    let authority = params.task_launch_authority.clone().unwrap();
+    crate::service::orchestrator::move_chatbackend_task_to_system_prompt(
+        registry,
+        PROVIDER,
+        &mut params,
+    );
+    let spec =
+        crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(registry, params);
+    let spawned = fixture
+        .service
+        .spawn_chatbackend_impl_with_state_change(spec, false);
+    *backend.on_open.lock() = None;
+    let tab = spawned.unwrap().tab_id;
+
+    let env = seen.lock().take().expect("openSession read the tab env");
+    assert_eq!(env.get("CODETERM_TAB_ID"), Some(&tab));
+    assert_eq!(env.get("CODETERM_PLAN_ID"), Some(&authority.plan_id));
+    assert_eq!(env.get("CODETERM_TASK_ID"), Some(&authority.task_id));
+    assert_eq!(env.get("CODETERM_ATTEMPT_ID"), Some(&authority.attempt_id));
+    let detail = fixture
+        .service
+        .plan_store
+        .inspect_task_for_test(&task)
+        .unwrap();
+    let attempt = detail.task.execution_attempts.last().unwrap();
+    assert_eq!(attempt.id, authority.attempt_id);
+    assert_eq!(attempt.executor_tab_id, tab);
+    assert_eq!(backend.sends.lock().len(), 1, "the worker starts at once");
+    fixture.service.close_tab(&tab).unwrap();
+}

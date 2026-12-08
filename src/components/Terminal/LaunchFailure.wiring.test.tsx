@@ -20,8 +20,7 @@ async function main() {
   const root = createRoot(host);
   const tab = { id: "failed", cwd: "/missing/folder", boot_stage: "spawn_failed", boot_failure_reason: JSON.stringify({ code: 'workspace_cwd_missing', raw: 'opaque-folder-error' }) } as Tab;
   const workspace = { id: "workspace", name: "Fixture", cwd: tab.cwd } as Workspace;
-  let closed = 0;
-  const actions = { setWorkspaceCwd: async () => {}, closeTab: () => { closed++; } } as unknown as MultiplexerActionsContextType;
+  const actions = { setWorkspaceCwd: async () => {} } as unknown as MultiplexerActionsContextType;
   const render = (current: Tab) => {
     const view = chatSetupView(current);
     return <MultiplexerActionsContext.Provider value={actions}>
@@ -30,22 +29,25 @@ async function main() {
     </MultiplexerActionsContext.Provider>;
   };
   try {
+    const focusedBefore = document.activeElement;
     await act(async () => { root.render(render(tab)); });
     const choose = [...host.querySelectorAll("button")].find(button => button.textContent === "Choose folder");
     assert(choose, "primary recovery action has its accessible name");
-    assert.equal(document.activeElement, choose, "primary recovery action receives initial focus");
+    assert.ok(document.activeElement === focusedBefore, "the non-modal recovery card never steals focus");
+    assert.equal(choose.disabled, false, "primary recovery action is reachable and enabled");
     assert(host.querySelector('textarea[aria-label="Message"]'));
-    assert.equal(host.querySelector("details")?.open, false);
-    const close = [...host.querySelectorAll("button")].find(button => button.textContent === "Close tab");
-    assert(close);
-    await act(async () => { close.click(); });
-    assert.equal(closed, 1);
+    assert.ok(!host.querySelector("pre"), "technical details never render inline");
+    const iconTrigger = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    assert(iconTrigger, "status icon tooltip trigger exists");
+    await act(async () => { iconTrigger.focus(); });
+    assert.ok(document.querySelector('[role="tooltip"]')?.textContent?.includes("opaque-folder-error"), "tooltip discloses the raw cause");
+    await act(async () => { iconTrigger.blur(); });
     await act(async () => { root.render(render({ ...tab, boot_stage: "agent_ready" })); });
     assert(host.querySelector('textarea[aria-label="Message"]'));
   } finally {
     await act(async () => { root.unmount(); });
     host.remove();
   }
-  console.log("✓ launch failure wiring: recovery focus, close action, disclosure, composer available throughout");
+  console.log("✓ launch failure wiring: focus kept, disclosure, composer available throughout");
 }
 void main();

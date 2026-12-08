@@ -68,12 +68,53 @@ fn runtime_interrupt_unconfirmed() -> serde_json::Value {
     serde_json::json!({"ok": true, "stopped": false, "reason": "interrupt_unconfirmed", "route": "runtime"})
 }
 
+/// A session-only chatBackend owns its turn, so Stop asks its bound session to cancel.
+async fn stop_chatbackend_turn(
+    svc: ServiceContext,
+    tab_id: String,
+    plugin_id: String,
+    session_id: String,
+) -> Result<serde_json::Value, String> {
+    if session_id.is_empty() {
+        return Ok(
+            serde_json::json!({"ok": true, "stopped": false, "reason": "not_working", "route": "chat_backend"}),
+        );
+    }
+    let cancel =
+        tokio::task::spawn_blocking(move || svc.chatbackend_cancel_turn(&plugin_id, &session_id));
+    let cancelled = match tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, cancel).await {
+        Ok(joined) => joined.map_err(|error| format!("chatBackend stop failed: {error}"))??,
+        Err(_) => {
+            log::info!("[tab-stop] outcome tab={tab_id} stopped=false reason=interrupt_unconfirmed route=chat_backend");
+            return Ok(
+                serde_json::json!({"ok": true, "stopped": false, "reason": "interrupt_unconfirmed", "route": "chat_backend"}),
+            );
+        }
+    };
+    let reason = if cancelled {
+        "stopped"
+    } else {
+        "not_cancelled"
+    };
+    log::info!(
+        "[tab-stop] outcome tab={tab_id} stopped={cancelled} reason={reason} route=chat_backend"
+    );
+    Ok(
+        serde_json::json!({"ok": true, "stopped": cancelled, "reason": reason, "route": "chat_backend"}),
+    )
+}
+
 pub async fn stop_agent_turn(
     svc: ServiceContext,
     tab_id: String,
 ) -> Result<serde_json::Value, String> {
     log::info!("[tab-stop] attempt tab={}", tab_id);
     if let Some(runtime_tab) = super::agent_runtime::controls::routed_tab(&svc, &tab_id) {
+        if super::agent_runtime::engine::cancel_recovery_for_stop(&runtime_tab) {
+            return Ok(
+                serde_json::json!({"ok": true, "stopped": false, "reason": "recovery_cancelled", "route": "runtime"}),
+            );
+        }
         let stop: tokio::task::JoinHandle<Result<serde_json::Value, String>> =
             tokio::task::spawn_blocking(move || match svc.stop_decision(&runtime_tab) {
                 StopDecision::NoAgent => Ok(serde_json::json!({"ok": true, "stopped": false})),
@@ -126,6 +167,9 @@ pub async fn stop_agent_turn(
                 Ok(runtime_interrupt_unconfirmed())
             }
         };
+    }
+    if let Some((plugin_id, session_id)) = svc.tab_chat_backing(&tab_id) {
+        return stop_chatbackend_turn(svc, tab_id, plugin_id, session_id).await;
     }
     let deadline = Instant::now() + STOP_CONFIRMATION_TIMEOUT;
     let decision_svc = svc.clone();

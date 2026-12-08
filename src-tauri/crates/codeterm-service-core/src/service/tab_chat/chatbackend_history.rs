@@ -93,6 +93,12 @@ pub fn runtime_path(plugin_id: &str, session_id: &str) -> PathBuf {
         .join(format!("{}.jsonl", session_digest(plugin_id, session_id)))
 }
 
+pub fn runtime_fallback_path(plugin_id: &str, session_id: &str) -> PathBuf {
+    session_dir(plugin_id)
+        .join("fallback")
+        .join(format!("{}.jsonl", session_digest(plugin_id, session_id)))
+}
+
 /// Append-only log of every row a runtime session produced. The runtime snapshot
 /// holds only the recent rows a restart restores; a closed tab reads this one.
 pub fn archive_path(plugin_id: &str, session_id: &str) -> PathBuf {
@@ -308,6 +314,14 @@ impl ChatBackendHistory {
             &SHARED,
             (format!("runtime:{plugin_id}"), session_id.into()),
             runtime_path(plugin_id, session_id),
+        )
+    }
+
+    pub fn runtime_fallback_shared(plugin_id: &str, session_id: &str) -> SharedHistory {
+        shared_in(
+            &SHARED,
+            (format!("runtime-fallback:{plugin_id}"), session_id.into()),
+            runtime_fallback_path(plugin_id, session_id),
         )
     }
 

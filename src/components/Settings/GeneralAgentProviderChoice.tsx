@@ -32,7 +32,7 @@ export function GeneralAgentProviderChoice({ current, enabled, onSwitch, onOpenG
     finally { applying.current = false; setBusy(false); }
   }
   return <div className="space-y-3" role="group" aria-label="General Agent provider">
-    <div className="flex items-center gap-1 text-sm font-medium text-[var(--ct-fg)]">General Agent
+    <div className="flex items-center gap-1 text-sm font-medium text-[var(--ct-fg)]">Harness
       {onOpenGuide && <GuideInfoButton label="General Agent" section="agents" onOpen={onOpenGuide} />}
     </div>
     <div className="flex flex-wrap gap-2">

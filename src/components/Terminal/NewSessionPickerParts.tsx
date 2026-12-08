@@ -39,12 +39,12 @@ export function ModeCards({
   mode,
   allowedModes,
   onSelect,
-  teamDescription = "Orchestrator + Planner",
+  teamDescription = "Agents that work together",
 }: {
   mode: NewSessionMode;
   allowedModes: readonly NewSessionMode[];
   onSelect: (mode: NewSessionMode) => void;
-  /** The chosen template, such as "Release train · 3 workers"; the default team reads "Orchestrator + Planner". */
+  /** The chosen template, such as "Release train · 3 workers"; the default team's roles are named by its header. */
   teamDescription?: string;
 }) {
   return (

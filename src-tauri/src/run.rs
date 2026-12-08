@@ -199,7 +199,7 @@ pub fn run(
                             {
                                 startup::frontend_shell::show_start_failure(
                                     &window,
-                                    if error.retryable() {
+                                    if error.retryable() || error.transient().is_some() {
                                         startup::frontend_shell::FailureCode::ServerAttachmentFailed
                                     } else {
                                         startup::frontend_shell::FailureCode::ServerAttachmentRefused
@@ -252,6 +252,9 @@ pub fn run(
                 } else {
                     request_client_quit(app);
                 }
+            }
+            if matches!(&event, tauri::RunEvent::Exit) {
+                crate::app_windows::close_all_app_windows(app);
             }
         });
     log::info!(target: "native_updater", "client_event_loop_exited");
@@ -348,6 +351,7 @@ pub(crate) fn request_client_quit_exact(
             || crash::exit::confirm_client_exit(ticket),
             |resolution| match resolution {
                 QuitResolution::ExitClient => {
+                    crate::app_windows::close_all_app_windows(&app);
                     crate::host_ports::native_client::record_client_quit("server_exit_confirmed");
                     app.exit(0);
                 }
@@ -361,6 +365,7 @@ pub(crate) fn request_client_quit_exact(
 
 fn close_client_only(app: &codeterm_client_shell::app_runtime::AppHandle) {
     if crash::exit::confirm_client_only_exit() {
+        crate::app_windows::close_all_app_windows(app);
         crate::host_ports::native_client::record_client_only_quit();
         app.exit(0);
     }
@@ -489,6 +494,7 @@ fn install_client_signal_handlers(app: codeterm_client_shell::app_runtime::AppHa
             return;
         };
         if crash::exit::confirm_client_exit(ticket) {
+            crate::app_windows::close_all_app_windows(&app);
             app.exit(0);
         }
     });
@@ -547,7 +553,24 @@ fn client_resource_root(
     if let Some(directory) = std::env::var_os("DOMIOS_UPDATE_ROLLBACK") {
         return Ok(std::path::PathBuf::from(directory).join("rollback/resources"));
     }
-    app.path().resource_dir().map_err(io::Error::other)
+    match app.path().resource_dir() {
+        Ok(dir) => Ok(dir),
+        Err(error) => {
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(candidate) = exe
+                    .parent()
+                    .and_then(|dir| dir.parent())
+                    .map(|dir| dir.join("lib/codeterm"))
+                {
+                    if candidate.join("server-component.json").is_file() {
+                        return Ok(candidate);
+                    }
+                }
+            }
+            Err(io::Error::other(error))
+        }
+    }
 }
 
 fn load_client_components(

@@ -130,7 +130,7 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
     });
     return {
       interacted: (kind, action) => {
-        if (kind !== "appearance") void recordProductEvent({ event_type: "ds_block_interacted", event_properties: { kind, action } });
+        if (kind !== "appearance" && kind !== "app") void recordProductEvent({ event_type: "ds_block_interacted", event_properties: { kind, action } });
       },
       mentions: createMentionHost({
         mux, plans: plainPlans, taskReferences:references, readPeerTab, watchPeerTabs: peerTabs.subscribe,

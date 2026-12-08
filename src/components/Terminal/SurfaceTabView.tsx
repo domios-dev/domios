@@ -54,6 +54,7 @@ function StreamSurfaceBody({ visible, tab, api, ownerName, chrome, createTranspo
   return (
     <StreamSurfaceView
       visible={visible}
+      peerId={peerId}
       transport={transport}
       chrome={chrome}
       surfaceTitle={tab.title}
@@ -137,7 +138,7 @@ export function SurfaceTabView({
   const SurfaceGlyph = surfaceIconComponent(decl.status === "ready" ? decl.declared : null, { pluginId: backing.plugin_id, surfaceId: backing.surface_id });
   return (
     <section aria-label={label} className="flex h-full w-full flex-col bg-[var(--ct-bg)]">
-      <header className="ct-jobs-header flex h-8 shrink-0 items-center gap-2 px-3 text-xs text-[var(--ct-fg)]">
+      <header data-toast-obstacle={isVisible ? "" : undefined} className="ct-jobs-header flex h-8 shrink-0 items-center gap-2 px-3 text-xs text-[var(--ct-fg)]">
         <nav aria-label="Surface breadcrumb" data-testid="surface-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1.5">
           {headerOwner && (
             <>

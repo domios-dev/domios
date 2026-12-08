@@ -10,6 +10,8 @@ use crate::service::{ServiceContext, SpawnAgentParams};
 pub struct FreshGeneralSessionRequest {
     pub workspace_id: Option<String>,
     pub provider_id: Option<String>,
+    #[serde(default)]
+    pub launch_profile: Option<String>,
     #[serde(rename = "cwd")]
     _cwd: Option<String>,
     pub role: String,
@@ -23,6 +25,7 @@ pub struct FreshGeneralSessionRequest {
 struct ResolvedFreshGeneralSessionRequest {
     workspace_id: String,
     provider_id: String,
+    launch_profile: Option<String>,
     role: String,
     intent: String,
     model: Option<String>,
@@ -37,15 +40,25 @@ impl FreshGeneralSessionRequest {
         mux: &MultiplexerState,
         config: &crate::config::schema::GeneralAgentConfig,
     ) -> Result<ResolvedFreshGeneralSessionRequest, String> {
+        let provider_id = self
+            .provider_id
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| config.agent_provider.clone());
+        let launch_profile = self
+            .launch_profile
+            .filter(|profile| !profile.trim().is_empty())
+            .or_else(|| {
+                (provider_id == config.agent_provider)
+                    .then(|| config.launch_profile.clone())
+                    .flatten()
+            });
         Ok(ResolvedFreshGeneralSessionRequest {
             workspace_id: self
                 .workspace_id
                 .or_else(|| super::general_workspace_id(mux))
                 .ok_or("General workspace is unavailable")?,
-            provider_id: self
-                .provider_id
-                .filter(|id| !id.trim().is_empty())
-                .unwrap_or_else(|| config.agent_provider.clone()),
+            provider_id,
+            launch_profile,
             role: self.role,
             intent: self.intent,
             model: self.model.or_else(|| config.model.clone()),
@@ -92,6 +105,31 @@ fn validate_request(
         return Err("No provider is configured for General sessions".into());
     }
     Ok(())
+}
+
+/// Typed refusal code: a machine has exactly one General agent, so a second General tab is refused.
+pub const SECOND_GENERAL_REFUSED: &str = "second_general_refused";
+
+/// Refuses a second General tab, naming the machine's General and how to start fresh in it.
+fn refuse_second_general(mux: &MultiplexerState) -> Result<(), String> {
+    let Some(tab_id) = mux.resolve_tab_id(super::GENERAL_ALIAS) else {
+        return Ok(());
+    };
+    let title = mux
+        .get_tab(&tab_id)
+        .map(|tab| tab.title.clone())
+        .unwrap_or_default();
+    Err(second_general_refusal(&title, &tab_id))
+}
+
+/// The refusal text: the code, the existing General's title and id, and the restart that starts
+/// a new session in that same tab.
+pub fn second_general_refusal(title: &str, tab_id: &str) -> String {
+    format!(
+        "{SECOND_GENERAL_REFUSED}: this machine has one General agent, \"{title}\" (tab {tab_id}). \
+         Start a new session in that tab instead: `domios agent restart --tab {tab_id} --fresh` \
+         (add --force while it is working)."
+    )
 }
 
 fn create_fresh_tab(
@@ -168,18 +206,36 @@ impl ServiceContext {
         let mux = self.mux.read();
         let request = request.resolve(&mux, &general)?;
         let mut selection = super::session_contract::FreshLaunchSelection {
+            launch_profile: request.launch_profile.clone(),
             model: request.model.clone(),
             reasoning_effort: request.reasoning_effort.clone(),
             ..Default::default()
         };
         validate_request(&mux, &general, &request)?;
+        refuse_second_general(&mux)?;
         drop(mux);
         crate::service::execution_sandbox::enforce_delegation_ceiling(
             self,
             &crate::service::SpawnAgentParams::default(),
             None,
         )?;
-        self.require_agent_provider_ready(&request.provider_id)?;
+        let declares_launch_profiles = self
+            .agent_registry
+            .with_provider(&request.provider_id, |provider| {
+                provider
+                    .agent_runtime()
+                    .is_some_and(|runtime| runtime.launch_profiles.is_some())
+            })
+            .unwrap_or(false);
+        if declares_launch_profiles {
+            super::validate_general_agent_provider(
+                &self.agent_registry,
+                &request.provider_id,
+                selection.launch_profile.as_deref(),
+            )?;
+        } else {
+            self.require_agent_provider_ready(&request.provider_id)?;
+        }
         let permission_bypass = crate::service::permission_policy::authorize_permission_bypass(
             &self.agent_registry,
             &request.provider_id,
@@ -225,6 +281,7 @@ impl ServiceContext {
         let tab_id = {
             let mut mux = self.mux.write();
             validate_request(&mux, &general, &request)?;
+            refuse_second_general(&mux)?;
             crate::service::billing::admit_new_tab(&gate, &mux)?;
             create_fresh_tab(
                 &mut mux,

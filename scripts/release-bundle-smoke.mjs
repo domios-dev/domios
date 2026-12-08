@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Caller: CI release-linux.yml, release-macos-build.yml, release-windows.yml; scripts tests/release-bundle-smoke.test.mjs
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, mkdtempSync, rmSync, appendFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, mkdtempSync, rmSync, appendFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir, platform, arch } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateManifest } from './package-server-component-manifest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export function machine(bytes) {
@@ -27,6 +29,38 @@ export function assertMachine(bytes, expected, format) {
   const actual = machine(bytes);
   if (actual.arch !== expected || actual.format !== format) throw new Error(`Expected ${format}/${expected}, got ${actual.format}/${actual.arch}`);
 }
+/** DLL names a PE image imports, statically or delay-loaded. */
+export function peImports(bytes) {
+  machine(bytes);
+  const pe = bytes.readUInt32LE(0x3c);
+  const sections = bytes.readUInt16LE(pe + 6);
+  const optional = pe + 24;
+  const table = optional + bytes.readUInt16LE(pe + 20);
+  const directories = optional + (bytes.readUInt16LE(optional) === 0x20b ? 112 : 96);
+  const offset = rva => {
+    for (let index = 0; index < sections; index++) {
+      const row = table + index * 40;
+      const address = bytes.readUInt32LE(row + 12);
+      const size = Math.max(bytes.readUInt32LE(row + 8), bytes.readUInt32LE(row + 16));
+      if (rva >= address && rva < address + size) return rva - address + bytes.readUInt32LE(row + 20);
+    }
+    throw new Error('PE import table points outside every section');
+  };
+  const names = [];
+  for (const [directory, stride, nameField] of [[1, 20, 12], [13, 32, 4]]) {
+    const rva = bytes.readUInt32LE(directories + directory * 8);
+    if (!rva) continue;
+    for (let row = offset(rva); bytes.readUInt32LE(row + nameField); row += stride) {
+      const start = offset(bytes.readUInt32LE(row + nameField));
+      names.push(bytes.toString('latin1', start, bytes.indexOf(0, start)));
+    }
+  }
+  return names;
+}
+/** A clean Windows has no Visual C++ redistributable, and the installer ships none. */
+export function redistributableImports(names) {
+  return names.filter(name => /^(?:vcruntime|msvcp|msvcr|concrt|vcomp|vccorlib)\d.*\.dll$|^ucrtbased\.dll$/i.test(name));
+}
 function files(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
@@ -44,6 +78,21 @@ export function packagedExecutables(extracted) {
     cli: one(extracted, file => /[/\\]cli[/\\]codeterm(?:-[^.]+)?(?:\.exe)?$/.test(file), 'embedded CLI'),
     server: one(extracted, file => /[/\\](?:MacOS|domios-server)[/\\]domios-server(?:\.exe)?$/.test(file), 'packaged server'),
   };
+}
+export function checkComponentManifest(extracted, executables, kind) {
+  const file = one(extracted, item => path.basename(item) === 'server-component.json', 'component manifest');
+  const manifest = validateManifest(JSON.parse(readFileSync(file, 'utf8')));
+  const digest = executable => createHash('sha256').update(readFileSync(executable)).digest('hex');
+  const expectedServer = kind === 'macos' ? '../MacOS/domios-server' : `domios-server/${path.basename(executables.server)}`;
+  if (manifest.server_executable !== expectedServer || manifest.server_sha256 !== digest(executables.server)) {
+    throw new Error('Packaged server does not match the component manifest');
+  }
+  if (kind === 'macos') {
+    if (manifest.client_identity.kind !== 'macos_designated_requirement') throw new Error('Packaged client lacks its designated requirement');
+  } else if (manifest.client_identity.kind !== 'sha256' || manifest.client_identity.sha256 !== digest(executables.app)) {
+    throw new Error('Packaged client does not match the component manifest');
+  }
+  return manifest;
 }
 function run(command, args, cwd, timeout = 120000) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
@@ -101,8 +150,16 @@ export function smoke(kind, directory, sha, expectedArch) {
       if (!['x64', 'arm64'].includes(expectedArch)) throw new Error('Windows target architecture required');
     } else throw new Error(`Unknown platform ${kind}`);
     const extracted = files(scratch);
-    const { app, cli, server } = packagedExecutables(extracted);
+    const executables = packagedExecutables(extracted);
+    const { app, cli, server } = executables;
+    const imageManifest = checkComponentManifest(extracted, executables, kind);
     for (const executable of [app, cli, server]) assertMachine(readFileSync(executable), expectedArch, format);
+    if (kind === 'windows') {
+      for (const executable of [app, cli, server]) {
+        const missing = redistributableImports(peImports(readFileSync(executable)));
+        if (missing.length) throw new Error(`${path.basename(executable)} needs DLLs a clean Windows lacks: ${missing.join(', ')}`);
+      }
+    }
     checkContents(readFileSync(app), readFileSync(server), sha);
     one(extracted, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'frontend entry point');
     if (kind === 'linux') {
@@ -113,6 +170,33 @@ export function smoke(kind, directory, sha, expectedArch) {
       run('dpkg-deb', ['--extract', deb, debRoot]);
       const debFiles = files(debRoot);
       const packaged = packagedExecutables(debFiles);
+      const debManifest = checkComponentManifest(debFiles, packaged, kind);
+      const stage = path.join(root, 'target/domios-package');
+      const stagedManifest = validateManifest(JSON.parse(readFileSync(path.join(stage, 'server-component.json'), 'utf8')));
+      if (JSON.stringify(debManifest) !== JSON.stringify(stagedManifest) ||
+          JSON.stringify({ ...imageManifest, client_identity: stagedManifest.client_identity }) !== JSON.stringify(stagedManifest)) {
+        throw new Error('Linux package manifests differ from the frozen stage');
+      }
+      for (const [label, actual, expected] of [
+        ['AppImage server', server, path.join(stage, 'domios-server/domios-server')],
+        ['AppImage CLI', cli, path.join(stage, 'cli/codeterm')],
+        ['Debian server', packaged.server, path.join(stage, 'domios-server/domios-server')],
+        ['Debian CLI', packaged.cli, path.join(stage, 'cli/codeterm')],
+        ['Debian client', packaged.app, path.join(path.dirname(path.resolve(directory)), 'domios-app')],
+      ]) {
+        if (!readFileSync(actual).equals(readFileSync(expected))) throw new Error(`${label} differs from the frozen stage`);
+      }
+      const imageRoot = path.join(scratch, 'squashfs-root');
+      const imageResources = path.join(imageRoot, 'usr/libexec/Domios');
+      if (realpathSync(path.join(imageRoot, 'usr/lib/Domios')) !== realpathSync(imageResources)) {
+        throw new Error('AppImage resource directory does not resolve to the frozen resources');
+      }
+      for (const name of ['codeterm', 'domios']) {
+        if (!readFileSync(path.join(imageRoot, 'usr/bin', name)).equals(readFileSync(path.join(stage, 'cli', name))) ||
+            !readFileSync(path.join(imageResources, 'cli', name)).equals(readFileSync(path.join(stage, 'cli', name)))) {
+          throw new Error(`AppImage CLI alias differs from the frozen stage: ${name}`);
+        }
+      }
       for (const executable of Object.values(packaged)) assertMachine(readFileSync(executable), expectedArch, format);
       checkContents(readFileSync(packaged.app), readFileSync(packaged.server), sha);
       one(debFiles, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'Debian frontend entry point');
@@ -127,7 +211,7 @@ export function smoke(kind, directory, sha, expectedArch) {
       const output = run(cli, ['--version']).trim();
       if (!new RegExp(`^domios ${version.replaceAll('.', '\\.')}$$`, 'i').test(output)) throw new Error(`Embedded CLI version mismatch: ${output}`);
     }
-    const summary = `${kind}/${expectedArch}: artifact architecture, source SHA, plugins, resources and version PASS; CLI execution ${canExecute ? 'PASS' : 'SKIPPED (cross-target)'}\n`;
+    const summary = `${kind}/${expectedArch}: artifact architecture, component digests, source SHA, plugins, resources and version PASS; CLI execution ${canExecute ? 'PASS' : 'SKIPPED (cross-target)'}\n`;
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   } finally { rmSync(scratch, { recursive: true, force: true }); }

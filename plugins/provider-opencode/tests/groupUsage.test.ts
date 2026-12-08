@@ -209,7 +209,8 @@ function loadOpencodeWithHost(host: unknown) {
     "the usage continuation builds the result from the awaited rows",
   );
   eq(p.readStructuredChat("/work", "ses_owned", null), { awaiting: 2 }, "readStructuredChat yields on the part query");
-  eq(pending[1]([]), { messages: [], observations: [], cursor: "[0,[]]" }, "the chat continuation keeps the cursor contract");
+  eq(pending[1]([]), { awaiting: 3 }, "empty v1 part query yields to check v2 session_message");
+  eq(pending[2]([]), { messages: [], observations: [], cursor: "[0,[]]" }, "the chat continuation keeps the cursor contract");
 }
 
 console.log(`

@@ -116,7 +116,7 @@ fn same_binding(current: &RuntimeContext, expected: &RuntimeContext) -> bool {
         && current.cwd == expected.cwd
 }
 
-fn enabled(capability: &AgentRuntimeCapability) -> bool {
+pub(crate) fn enabled(capability: &AgentRuntimeCapability) -> bool {
     !capability.stored_history
         && !capability
             .request_methods
@@ -176,6 +176,67 @@ pub(super) fn kept_rows(
         return Ok(None);
     }
     retained(provider, thread, capability).map(|rows| Some(rows.unwrap_or_default()))
+}
+
+/// Domios-held read-only fallback mirror for provider-held runtimes (`readHistory`
+/// or `storedHistory`). Returns `Ok(None)` when no non-empty mirror exists.
+pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
+    match chatbackend_history::read_tail(&chatbackend_history::runtime_fallback_path(
+        provider, thread,
+    )) {
+        Ok(window) => {
+            let rows = window.keep_last(REREADABLE_CACHE_ROWS).messages;
+            Ok((!rows.is_empty()).then_some(rows))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn persist_fallback_now(worker: &Session) {
+    let context = worker.context.lock().clone();
+    let Some(thread) = context.thread_id.as_deref() else {
+        return;
+    };
+    let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
+    if rows.is_empty() {
+        return;
+    }
+    let current = {
+        let current = worker.context.lock();
+        same_binding(&current, &context)
+    };
+    if !current {
+        return;
+    }
+    worker.transcript_io.write_rows(
+        &mut ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread).lock(),
+        rows,
+        &context.tab_id,
+    );
+}
+
+pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
+    if selected(session) {
+        return;
+    }
+    let worker = session.clone();
+    drop(tokio::task::spawn_blocking(move || {
+        persist_fallback_now(&worker)
+    }));
+}
+
+async fn persist_fallback(session: &Arc<Session>) {
+    let worker = session.clone();
+    if let Err(error) = tokio::task::spawn_blocking(move || persist_fallback_now(&worker)).await {
+        let tab = session.context.lock().tab_id.clone();
+        warn_once(
+            &session.transcript_io.write_failed,
+            &tab,
+            "fallback mirror",
+            error,
+        );
+    }
 }
 
 /// The host's own durable transcript for one thread, when the runtime keeps it.
@@ -251,6 +312,7 @@ fn archive_now(worker: &Session) {
 pub(crate) async fn archive(session: &Arc<Session>) {
     if !selected(session) {
         preserve_stored_handoff(session).await;
+        persist_fallback(session).await;
         return;
     }
     let worker = session.clone();
@@ -364,6 +426,7 @@ pub(super) fn apply_restored_rows(
 pub(crate) async fn persist(session: &Arc<Session>) {
     if !selected(session) {
         preserve_stored_handoff(session).await;
+        persist_fallback(session).await;
         return;
     }
     let worker = session.clone();

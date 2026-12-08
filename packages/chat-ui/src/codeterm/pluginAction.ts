@@ -7,6 +7,8 @@ const LEAD: Record<string, string> = {
   get: "plugin",
   config: "configure",
   install: "install",
+  export: "export",
+  import: "import",
   update: "update",
   "update-system": "update",
   remove: "remove",

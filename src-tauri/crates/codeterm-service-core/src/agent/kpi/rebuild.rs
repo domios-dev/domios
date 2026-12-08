@@ -42,13 +42,6 @@ pub(super) fn rebuild_usage(
             }
             None => UsageIngestor::read_through(&source, cursor.offset)?,
         };
-        transcript_lines.extend(
-            batch
-                .records
-                .iter()
-                .flat_map(|record| record.observed.iter().copied()),
-        );
-        transcript_lines.extend(batch.superseded.iter().copied());
         let responses: Vec<RebuiltResponse> = batch
             .records
             .into_iter()
@@ -61,6 +54,25 @@ pub(super) fn rebuild_usage(
                 })
             })
             .collect();
+        if !responses.is_empty() {
+            if let (Some(session_id), Some(owner)) =
+                (&source.session_id, ledger.usage_provider(&path)?)
+            {
+                if !ledger.claim_usage_session_source(
+                    &owner,
+                    session_id,
+                    codeterm_plugin::token_usage::UsageAccounting::Transcript,
+                )? {
+                    continue;
+                }
+            }
+        }
+        transcript_lines.extend(
+            responses
+                .iter()
+                .flat_map(|response| response.observed.iter().copied()),
+        );
+        transcript_lines.extend(batch.superseded.iter().copied());
         let committed = UsageCursorState {
             offset: cursor.offset,
             cumulative: reread.persisted().cumulative,

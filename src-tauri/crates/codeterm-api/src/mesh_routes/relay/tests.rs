@@ -2,6 +2,36 @@ use super::*;
 use codeterm_service_core::mesh::types::RelayResponse;
 
 #[test]
+fn browser_runtime_relay_requires_full_owner_authority() {
+    use codeterm_service_core::mesh::types::AccessLevel;
+    for path in [
+        "/api/browser/runtime",
+        "/api/browser/runtime/install",
+        "/api/browser/runtime/choice",
+        "/api/browser/runtime/recheck",
+    ] {
+        let authorize = |access| {
+            authorize_peer_relay(
+                "peer",
+                &access,
+                &Method::POST,
+                path,
+                &serde_json::Value::Null,
+                |_| None,
+            )
+        };
+        assert_eq!(
+            authorize(AccessLevel::Full),
+            PeerRelayAuthorization::OwnerWorkspaceApp
+        );
+        assert_eq!(
+            authorize(AccessLevel::ReadOnly),
+            PeerRelayAuthorization::Rejected
+        );
+    }
+}
+
+#[test]
 fn service_mesh_delayed_recurrence_refused_for_incapable_peer() {
     assert!(super::is_recurring_delayed_relay(
         "POST",

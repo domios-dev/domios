@@ -5,10 +5,11 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{
-    accept_watcher_verdict_id, apply_watcher_outcome_to_spec, clear_stale_watcher_inflight_spec,
-    delta_signature, execute_watcher_actions_with, extract_watcher_verdicts, next_poll_delay_ms,
-    plan_poll_tick, plan_watcher_tick, tick_input_json, WatcherTickPlan, POLL_ACTIVE_MS,
-    POLL_IDLE_MS,
+    accept_watcher_verdict_id, admission_busy_delay_ms, apply_watcher_outcome_to_spec,
+    clear_stale_watcher_inflight_spec, delta_signature, execute_watcher_actions_with,
+    extract_watcher_verdicts, next_poll_delay_ms, plan_poll_tick, plan_watcher_tick,
+    tick_input_json, wait_poll_tick, WatcherTickPlan, POLL_ACTIVE_MS, POLL_ADMISSION_BUSY_MS,
+    POLL_IDLE_MS, POLL_WAKE_FLOOR_MS,
 };
 use crate::agent::chat_types::{ChatMsg, StructuredChat};
 use crate::multiplexer::types::{WatcherPolicy, WatcherSpec};
@@ -33,6 +34,15 @@ fn cadence_is_fast_while_active() {
     assert_eq!(next_poll_delay_ms(true, POLL_IDLE_MS), POLL_ACTIVE_MS);
     assert_eq!(next_poll_delay_ms(true, POLL_ACTIVE_MS), POLL_ACTIVE_MS);
     const { assert!(POLL_ACTIVE_MS <= 80, "active cadence must be near-token") };
+}
+
+#[test]
+fn admission_busy_backs_off_without_shortening_an_idle_cadence() {
+    assert_eq!(
+        admission_busy_delay_ms(POLL_ACTIVE_MS),
+        POLL_ADMISSION_BUSY_MS
+    );
+    assert_eq!(admission_busy_delay_ms(POLL_IDLE_MS), POLL_IDLE_MS);
 }
 
 #[test]
@@ -511,7 +521,11 @@ fn manager_launch_config_uses_committed_team_after_placement() {
     );
     let (handle, launch) = fixture.service.stage_chatbackend_spawn(spec, true).unwrap();
     assert_eq!(handle.tab_id, owner);
-    let prompt = launch.config["systemPrompt"].as_str().unwrap();
+    let prompt = format!(
+        "{}\n\n{}",
+        launch.config["hostSystemPrompt"].as_str().unwrap(),
+        launch.config["customPrompt"].as_str().unwrap_or_default()
+    );
     assert!(prompt.contains(&team_id));
     assert!(!prompt.contains("opaque-stale-team"));
     assert!(!prompt.contains("opaque-stale-name"));
@@ -1072,4 +1086,67 @@ fn selected_profile_survives_spawn_routing_and_saved_tab_config() {
         restored.agent_runtime_config.unwrap()["launchProfile"],
         "selected-profile"
     );
+}
+
+#[test]
+fn tick_publishes_incremental_same_message_and_suppresses_duplicate_final() {
+    let mut partial = delta(1, Some("cursor"));
+    partial.done = Some(false);
+    partial.messages[0].kind = "assistant".into();
+    partial.messages[0].content = "first".into();
+    let first = plan_poll_tick(&partial, None, POLL_IDLE_MS, None);
+    assert!(first.emit);
+    let mut final_delta = partial.clone();
+    final_delta.done = Some(true);
+    final_delta.messages[0].content = "first second".into();
+    let final_tick = plan_poll_tick(&final_delta, first.cursor, first.delay_ms, first.signature);
+    assert!(final_tick.emit);
+    let duplicate = plan_poll_tick(
+        &final_delta,
+        final_tick.cursor,
+        final_tick.delay_ms,
+        final_tick.signature,
+    );
+    assert!(!duplicate.emit);
+}
+mod prompt_layers;
+mod session_turn;
+
+#[tokio::test(start_paused = true)]
+async fn session_wake_ends_the_poll_wait_before_its_fallback_timer() {
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let started = tokio::time::Instant::now();
+    let waiter = tokio::spawn({
+        let wake = wake.clone();
+        async move { wait_poll_tick(Some(wake.as_ref()), POLL_IDLE_MS, started).await }
+    });
+    tokio::task::yield_now().await;
+    wake.notify_one();
+    waiter.await.unwrap();
+    let waited = started.elapsed();
+    assert!(
+        waited < Duration::from_millis(POLL_IDLE_MS),
+        "waited {waited:?}"
+    );
+
+    // A signal raised while a tick runs is kept for the next wait, not lost.
+    wake.notify_one();
+    let tick = tokio::time::Instant::now();
+    wait_poll_tick(Some(wake.as_ref()), POLL_IDLE_MS, tick).await;
+    let waited = tick.elapsed();
+    assert!(
+        waited >= Duration::from_millis(POLL_WAKE_FLOOR_MS),
+        "waited {waited:?}"
+    );
+    assert!(
+        waited < Duration::from_millis(POLL_IDLE_MS),
+        "waited {waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn poll_wait_without_a_wake_handle_runs_on_the_fallback_timer() {
+    let started = tokio::time::Instant::now();
+    wait_poll_tick(None, POLL_IDLE_MS, started).await;
+    assert!(started.elapsed() >= Duration::from_millis(POLL_IDLE_MS));
 }

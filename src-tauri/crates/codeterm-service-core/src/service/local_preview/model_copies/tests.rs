@@ -182,3 +182,37 @@ fn malformed_and_oversized_authority_records_fail_closed() {
         assert!(!lookup(svc, &tab, path.to_str().unwrap(), &scope).unwrap());
     }
 }
+
+#[test]
+fn record_pins_same_nonce_none_to_some_session_and_rejects_foreign_change() {
+    let (fixture, tab) = fixture(None);
+    let svc = &fixture.service;
+    let authority = capture(svc, &tab, "deferred-send").unwrap();
+    svc.mux.write().get_tab_mut(&tab).unwrap().agent_session_id = Some("pinned-session-1".into());
+    let path = model(svc, &tab, '1');
+    record(svc, &authority, &path).unwrap();
+    let pad = agent_pad_root(svc, &tab).unwrap();
+    let stored = load(&receipt_path(&pad, &path).unwrap()).unwrap();
+    assert_eq!(
+        stored.authority.scope.session.as_deref(),
+        Some("pinned-session-1")
+    );
+    let current = tab_authority(svc, &tab).unwrap();
+    assert!(lookup(svc, &tab, path.to_str().unwrap(), &current).unwrap());
+
+    // Changing to a different session once pinned, or changing cwd/nonce, still fails closed.
+    let pinned_authority = capture(svc, &tab, "second-send").unwrap();
+    svc.mux.write().get_tab_mut(&tab).unwrap().agent_session_id =
+        Some("different-session-2".into());
+    assert_eq!(
+        record(svc, &pinned_authority, &model(svc, &tab, '2')).unwrap_err(),
+        AUTHORITY_CHANGED_ERROR
+    );
+
+    let cwd_authority = capture(svc, &tab, "cwd-send").unwrap();
+    svc.mux.write().get_tab_mut(&tab).unwrap().cwd = Some("/opaque/other-cwd".into());
+    assert_eq!(
+        record(svc, &cwd_authority, &model(svc, &tab, '3')).unwrap_err(),
+        AUTHORITY_CHANGED_ERROR
+    );
+}

@@ -18,6 +18,8 @@ test("reorder failures retain their reason through transport and notification se
 
 const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   {input:"ConversationMissing: opaque diagnostic",title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
+  {input:"Session store unavailable (XDG_DATA_HOME): expected '/tmp/store-a/opencode', current environment points to '/tmp/store-b/opencode' (recorded store directory is missing)",title:"The recorded session store is unavailable",actions:["retry"]},
+  {input:{code:"session_store_unavailable",raw:"opaque"},title:"The recorded session store is unavailable",actions:["retry"]},
   {input:"/api/tabs/opaque/chat-raw/start → HTTP 409: ConversationMissing: opaque diagnostic",title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
   {input:{kind:"conversationMissing",detail:"opaque diagnostic"},title:"The agent no longer has this conversation, so it can't continue.",actions:["start-new-conversation"]},
   { input: { code: "constructor", raw: "opaque" }, title: "Something went wrong while opening this file", actions: ["retry"] },
@@ -101,6 +103,18 @@ test("provider switch failures name auth deadlines and bound transport details",
   }
   const unavailable = describeError("provider_switch_unavailable: Provider not installed: opaque shell", { operation: "switching providers" });
   assert.equal(unavailable.title, "The target provider is unavailable");
+  const unconfirmed = describeError(
+    "provider_switch_handoff_failed: target session s1; input will not be replayed: submit_unconfirmed: opaque",
+    { operation: "switching providers" },
+  );
+  assert.match(unconfirmed.title, /Switched harness.*confirmation timed out/);
+  assert.deepEqual(unconfirmed.actions, []);
+  const handoffFailed = describeError(
+    "provider_switch_handoff_failed: target session s1; input will not be replayed: pty closed",
+    { operation: "switching providers" },
+  );
+  assert.match(handoffFailed.title, /Switched harness.*not delivered/);
+  assert.deepEqual(handoffFailed.actions, []);
   const failed = describeError("shell spawn failure " + "opaque".repeat(1000), { operation: "switching providers" });
   assert.equal(failed.title, "The provider could not be switched");
   assert.ok(failed.raw.length <= 2048);
@@ -116,10 +130,25 @@ test("provider switch refusals distinguish cooldown, lifecycle contention and ch
     assert.ok(!view.raw.startsWith("Error:"));
   }
   assert.equal(describeError("provider_switch_in_progress: occupied", context).retryAfterSeconds, undefined);
-  for (const raw of ["Runtime transcript binding is not current", "provider_switch_binding_refused: opaque"]) {
+  for (const raw of ["Runtime transcript binding is not current", "provider_switch_superseded: opaque"]) {
     const view = describeError(raw, context);
     assert.equal(view.title, "The conversation changed before the switch");
     assert.ok(!view.title.includes(raw));
     assert.equal(view.raw, raw);
   }
+});
+
+test("provider switch binding refusals preserve the reason without suggesting a stale-dialog retry", () => {
+  for (const reason of ["current task attempt cannot be carried", "current task attempt is ambiguous or unverified", "source task owner changed"]) {
+    const raw = `provider_switch_binding_refused: ${reason}`;
+    for (const input of [raw, new Error(raw), { code: "provider_switch_binding_refused", message: raw }]) {
+      const view = describeError(input, { operation: "switching providers" });
+      assert.equal(view.title, "The task binding could not be carried");
+      assert.deepEqual(view.actions, []);
+      assert.equal(view.raw, raw);
+    }
+  }
+  const missing = describeError("provider_switch_binding_missing: opaque", { operation: "switching providers" });
+  assert.equal(missing.title, "The conversation binding is unavailable");
+  assert.deepEqual(missing.actions, []);
 });

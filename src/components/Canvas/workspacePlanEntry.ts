@@ -2,7 +2,8 @@ import type { PlanView as Plan } from "./planProjection";
 import type { Tab, Workspace } from "../../lib/types";
 import type { PlanIndexEntry } from "./plansApi";
 import { assignedTaskIdsForTab } from "./planOpenFocus";
-import { canvasFocusStore, type CanvasWorkspaceTarget } from "./canvasFocusStore";
+import { canvasFocusStore, type CanvasWorkspaceTarget, type PlanTargetJump } from "./canvasFocusStore";
+import type { RemoteTeamPlanTarget } from "./remoteTeamPlanModel";
 
 
 export function workspaceTabIds(workspace: Workspace, tabs: Record<string, Tab>): Set<string> {
@@ -131,6 +132,87 @@ export function openTeamPlanCanvas(target: TeamPlanCanvasTarget): void {
     planId: target.planId,
     jump: target.jump,
   });
+}
+
+export interface RemoteTeamEffortNavigationInput {
+  peerId: string;
+  teamId: string;
+  name: string;
+  planId?: string;
+  jump?: PlanTargetJump;
+}
+
+export type RemoteTeamEffortAction =
+  | { kind: "canvas"; target: CanvasWorkspaceTarget & { remoteTeam: RemoteTeamPlanTarget } }
+  | { kind: "drawer"; target: { remoteTeam: RemoteTeamPlanTarget; planId: string } };
+
+/** Decides whether a remote Team effort action opens the Plan canvas/Mission Control or the task-status drawer. */
+export function resolveRemoteTeamEffortAction(
+  input: RemoteTeamEffortNavigationInput,
+): RemoteTeamEffortAction {
+  const remoteTeam: RemoteTeamPlanTarget = {
+    peerId: input.peerId,
+    teamId: input.teamId,
+    name: input.name,
+  };
+  if (input.jump) {
+    return {
+      kind: "canvas",
+      target: { remoteTeam, planId: input.planId, jump: input.jump },
+    };
+  }
+  return {
+    kind: "drawer",
+    target: { remoteTeam, planId: input.planId ?? "" },
+  };
+}
+
+/** Preserves view-level jumps (e.g. Board) even if the Team's active plan rotated; drops task jumps for a different plan. */
+export function resolveRemotePlanCanvasJump(
+  requestedPlanId: string | undefined,
+  activePlanId: string | null,
+  jump: PlanTargetJump | undefined,
+): PlanTargetJump | undefined {
+  if (!jump) return undefined;
+  if (jump.view === "task" && requestedPlanId && requestedPlanId !== activePlanId) return undefined;
+  return jump;
+}
+
+export interface WorkspaceCanvasVisibilityInput {
+  initialReady: boolean;
+  mainView: string;
+  pluginViewOpen: boolean;
+  hasActiveWorkspace: boolean;
+  hasActiveTab: boolean;
+  workspaceCanvasOpen: boolean;
+  workspaceCanvasDismissed: boolean;
+  workspaceTarget: CanvasWorkspaceTarget | null;
+}
+
+export interface WorkspaceCanvasVisibility {
+  inline: boolean;
+  overlay: boolean;
+  visible: boolean;
+}
+
+/** Resolves inline vs overlay workspace canvas visibility; remote Team canvases mount over remote tabs without requiring a local workspace. */
+export function resolveWorkspaceCanvasVisibility(
+  input: WorkspaceCanvasVisibilityInput,
+): WorkspaceCanvasVisibility {
+  const workspaceSurfaceReady = input.mainView === "workspace" && !input.pluginViewOpen;
+  const remoteTeamCanvas = Boolean(input.workspaceTarget?.remoteTeam);
+  const inline =
+    !remoteTeamCanvas &&
+    input.initialReady &&
+    workspaceSurfaceReady &&
+    input.hasActiveWorkspace &&
+    !input.hasActiveTab &&
+    !input.workspaceCanvasDismissed;
+  const overlay =
+    input.workspaceCanvasOpen &&
+    workspaceSurfaceReady &&
+    (remoteTeamCanvas || (input.hasActiveTab && input.hasActiveWorkspace));
+  return { inline, overlay, visible: inline || overlay };
 }
 
 /** Workspace whose cwd owns this plan's canonical project, or null when unknown. */

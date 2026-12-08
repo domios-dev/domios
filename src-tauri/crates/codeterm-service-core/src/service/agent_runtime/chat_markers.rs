@@ -1,0 +1,129 @@
+//! Interrupted and model-switch timeline rows of a structured runtime, written by the host
+//! from its own facts so no provider has to record them.
+
+use super::engine::{self, Session};
+use super::events::{self, RuntimeEvent};
+use crate::service::ServiceContext;
+use codeterm_types::agent::chat_types::ChatMsg;
+
+const INTERRUPTED: &str = "turn_interrupted";
+// A provider's own interruption record, rendered as the same marker.
+const ABORTED: &str = "turn_aborted";
+const MODEL_SWITCH: &str = "model_switch";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Marker<'a> {
+    Interrupted { turn: Option<&'a str> },
+    ModelSwitch { model: &'a str },
+}
+
+fn subtype_is(row: &ChatMsg, wanted: &[&str]) -> bool {
+    row.system_subtype
+        .as_deref()
+        .is_some_and(|subtype| wanted.contains(&subtype))
+}
+
+/// The row to append, unless `history` (oldest first) already marks this event. Host and
+/// provider evidence of one event share a turn, or name a model with no user row between.
+pub(super) fn marker_row<'a>(
+    history: impl DoubleEndedIterator<Item = &'a ChatMsg> + Clone,
+    marker: &Marker<'_>,
+    at: u64,
+) -> Option<ChatMsg> {
+    let mut recent = history.clone().rev().take_while(|row| row.kind != "user");
+    let duplicate = match marker {
+        Marker::Interrupted { turn: Some(turn) } => {
+            history.clone().any(|row| {
+                subtype_is(row, &[INTERRUPTED, ABORTED])
+                    && row.tool_flow_id.as_deref() == Some(*turn)
+            }) || recent
+                .any(|row| subtype_is(row, &[INTERRUPTED, ABORTED]) && row.tool_flow_id.is_none())
+        }
+        Marker::Interrupted { turn: None } => {
+            recent.any(|row| subtype_is(row, &[INTERRUPTED, ABORTED]))
+        }
+        Marker::ModelSwitch { model } => recent
+            .find(|row| subtype_is(row, &[MODEL_SWITCH]))
+            .is_some_and(|row| {
+                row.tool_input
+                    .as_ref()
+                    .and_then(|input| input["model"].as_str())
+                    == Some(*model)
+            }),
+    };
+    if duplicate {
+        return None;
+    }
+    let timestamp = chrono::DateTime::from_timestamp_millis(at as i64).map(|at| at.to_rfc3339());
+    let mut row = ChatMsg {
+        kind: "system".into(),
+        timestamp,
+        ..ChatMsg::default()
+    };
+    match marker {
+        Marker::Interrupted { turn } => {
+            row.id = match turn {
+                Some(turn) => format!("turn-interrupted:{turn}"),
+                None => format!("turn-interrupted:at-{at}"),
+            };
+            row.system_subtype = Some(INTERRUPTED.into());
+            row.tool_flow_id = turn.map(str::to_owned);
+        }
+        Marker::ModelSwitch { model } => {
+            row.id = format!("model-switch:{at}:{model}");
+            row.system_subtype = Some(MODEL_SWITCH.into());
+            row.tool_input = Some(serde_json::json!({"action": "switched", "model": model}));
+        }
+    }
+    Some(row)
+}
+
+/// Appends and publishes the marker on the session's bound thread; false when already marked.
+pub(super) fn append(svc: &ServiceContext, session: &Session, marker: Marker<'_>, at: u64) -> bool {
+    let context = session.context.lock().clone();
+    let Some(thread) = context.thread_id.as_deref() else {
+        return false;
+    };
+    let row = {
+        let mut cache = session.cache.lock();
+        let Some(row) = marker_row(cache.rows(), &marker, at) else {
+            return false;
+        };
+        cache.reconcile_live(row, at)
+    };
+    events::fold(
+        &mut session.maps.lock(),
+        context.epoch,
+        &RuntimeEvent::ItemUpdated {
+            thread_id: thread.into(),
+            item: row.clone(),
+        },
+    );
+    crate::service::tab_chat::structured_sink::emit_chat_msgs(
+        svc.ui.as_ref(),
+        &context.tab_id,
+        &[row],
+        None,
+        Some(thread),
+        Some(&context.binding_nonce),
+    );
+    true
+}
+
+/// A model change the host applied to a runtime tab. Blocks on the transcript write, so
+/// only synchronous control paths may call it.
+pub fn model_switched(svc: &ServiceContext, tab: &str, previous: Option<&str>, current: &str) {
+    if current.is_empty() || previous == Some(current) {
+        return;
+    }
+    let Some(session) = engine::for_tab(tab) else {
+        return;
+    };
+    let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    // The confirmed settings may already have marked it; the write still has to reach disk.
+    append(svc, &session, Marker::ModelSwitch { model: current }, at);
+    crate::async_runtime::block_on(super::transcript::persist(&session));
+}
+
+#[cfg(test)]
+mod tests;

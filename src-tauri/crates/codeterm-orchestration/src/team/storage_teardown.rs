@@ -129,3 +129,28 @@ pub(super) async fn finish_storage_team_teardown(
     svc.emit_cron_changed();
     svc.emit_state_changed_after_bus_publish(MuxEmitCause::Team);
 }
+
+pub(super) fn delete_team_crons(svc: &ServiceContext, team_id: &str) {
+    let Some(cron) = svc.try_ext::<codeterm_service_core::CronState>() else {
+        return;
+    };
+    let Some(wake) = svc.try_ext::<codeterm_service_core::CronWake>() else {
+        return;
+    };
+    let job_ids: Vec<String> = cron
+        .lock()
+        .list_for_team(team_id)
+        .into_iter()
+        .map(|job| job.id.clone())
+        .collect();
+    for job_id in job_ids {
+        if let Err(error) = svc.delete_owned_cron(
+            cron,
+            wake,
+            &job_id,
+            codeterm_service_core::service::cron::CronOwnerGone::Team(team_id.to_string()),
+        ) {
+            log::error!("Failed to delete Team cron {job_id}: {error}");
+        }
+    }
+}

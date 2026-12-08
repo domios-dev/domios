@@ -68,6 +68,8 @@ src/components/Canvas/_realPlan.json
 .codeterm/plan-index.sqlite
 .codeterm/plan-index.sqlite-*
 /.codeterm/plans/
+# Runtime task files a plugin host writes next to the crate; never source.
+/src-tauri/.codeterm/
 .codeterm-rem-tmp/
 .codeterm-tmp/
 .codeterm-pnpm-store/

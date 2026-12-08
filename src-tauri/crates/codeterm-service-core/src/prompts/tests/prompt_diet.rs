@@ -21,12 +21,13 @@ const WORKER_BODY_TOKEN: &str = "OPAQUE-TASK-BODY-2c8e1";
 const PLANNER_ASSIGNMENT_TOKEN: &str = "OPAQUE-PLANNER-ASSIGNMENT-d41a7";
 const CHARTER_TASK_TOKEN: &str = "task_opaque_6f3b2";
 
-// Primer and worker launch re-measured for the owner-requested Sentinel command line
-// (bench case 9 needs the concrete flags) and the `ds-guide` rendering sentence.
-const PRIMER_MAX_BYTES: usize = 2_600;
+// Primer and worker launch re-measured for the owner-requested Sentinel command line,
+// the `ds-guide` rendering sentence, the Workspace Apps capabilities discovery line,
+// and the inline YouTube embed tag.
+const PRIMER_MAX_BYTES: usize = 2_760;
 const PROVIDER_RULES_MAX_BYTES: usize = 9_700;
 const WORKER_CHARTER_MAX_BYTES: usize = 1_450;
-const WORKER_LAUNCH_OVERHEAD_MAX_BYTES: usize = 9_000;
+const WORKER_LAUNCH_OVERHEAD_MAX_BYTES: usize = 9_260;
 
 fn lf_len(text: &str) -> usize {
     text.replace("\r\n", "\n").len()
@@ -315,4 +316,47 @@ fn memory_management_fragment_reaches_only_target_launches() {
     ] {
         assert_eq!(rendered.matches(fragment).count(), 0);
     }
+}
+
+#[test]
+fn prompt_diet_core_apps_stay_within_budgets_and_add_zero_worker_overhead_for_managers_only() {
+    use include_dir::{Dir, DirEntry, File};
+
+    static MGR_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "canvas/domios-app.json",
+            br#"{"title":"Canvas","description":"Collaborative multi-agent visual board","icon":"layout","audience":"managers"}"#,
+        )),
+        DirEntry::File(File::new("canvas/index.html", b"<html></html>")),
+    ];
+    static ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("canvas", MGR_ENTRIES))]);
+
+    let (_, brief) = worker_brief();
+    let worker_before = worker_launch(&brief);
+    let _guard = crate::service::workspace_apps::core_apps::install_for_test(
+        &[(
+            "canvas",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )],
+        &ROOT,
+    );
+
+    let worker_after = worker_launch(&brief);
+    assert_eq!(
+        lf_len(&worker_after),
+        lf_len(&worker_before),
+        "managers-only core app must add zero bytes to worker launches"
+    );
+    assert!(!worker_after.contains("Core apps:"));
+    assert!(!worker_after.contains("canvas (Canvas):"));
+
+    for (kind, launch) in composed_builtin_launches() {
+        assert!(
+            lf_len(&launch) <= COMPOSED_ROLE_PROMPT_MAX_BYTES,
+            "{kind} with core apps exceeded {COMPOSED_ROLE_PROMPT_MAX_BYTES} B: {}",
+            lf_len(&launch)
+        );
+    }
+    assert!(orchestrator_launch().contains("Core apps:\n- canvas (Canvas):"));
+    assert!(planner_launch().contains("Core apps:\n- canvas (Canvas):"));
 }

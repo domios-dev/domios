@@ -428,6 +428,28 @@ fn completed_tool_use_preserves_explicit_lifecycle() {
 }
 
 #[test]
+fn tool_use_lifecycle_status_reaches_chat_msg_tool_status() {
+    for (status, error) in [
+        ("running", None),
+        ("completed", Some(false)),
+        ("failed", Some(true)),
+        ("interrupted", None),
+    ] {
+        let rich = RichMessage {
+            role: "assistant".into(),
+            blocks: vec![MessageBlock {
+                kind: "tool_use".into(),
+                data: json!({"id": "tool-1", "name": "Bash", "tool_status": status}),
+            }],
+            ..Default::default()
+        };
+        let msgs = rich_to_chat_msgs(&rich, 0);
+        assert_eq!(msgs[0].tool_status.as_deref(), Some(status), "{status}");
+        assert_eq!(msgs[0].tool_error, error, "{status}");
+    }
+}
+
+#[test]
 fn tool_result_propagates_is_error_and_strips_ansi() {
     let rich = RichMessage {
         role: "assistant".into(),
@@ -521,6 +543,98 @@ fn compact_boundary_is_status_and_noisy_system_rows_are_hidden() {
         ..Default::default()
     };
     assert!(rich_to_chat_msgs(&turn_duration, 9).is_empty());
+}
+
+#[test]
+fn turn_interrupted_system_row_preserves_subtype_and_optional_reason() {
+    let with_reason = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "turn_interrupted", "reason": "tool use"}),
+        }],
+        uuid: Some("int-tool".into()),
+        source_type: Some("user".into()),
+        source_subtype: Some("turn_interrupted".into()),
+        ..Default::default()
+    };
+    let msgs = rich_to_chat_msgs(&with_reason, 11);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].kind, "system");
+    assert_eq!(msgs[0].content, "");
+    assert_eq!(msgs[0].system_subtype.as_deref(), Some("turn_interrupted"));
+    assert_eq!(msgs[0].tool_input, Some(json!({"reason": "tool use"})));
+
+    let bare = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "turn_interrupted"}),
+        }],
+        uuid: Some("int-bare".into()),
+        source_subtype: Some("turn_interrupted".into()),
+        ..Default::default()
+    };
+    let bare_msgs = rich_to_chat_msgs(&bare, 12);
+    assert_eq!(bare_msgs.len(), 1);
+    assert_eq!(bare_msgs[0].kind, "system");
+    assert_eq!(
+        bare_msgs[0].system_subtype.as_deref(),
+        Some("turn_interrupted")
+    );
+    assert_eq!(bare_msgs[0].tool_input, None);
+}
+
+#[test]
+fn model_switch_system_row_preserves_action_and_model_while_command_echo_is_hidden() {
+    let switched = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "model_switch", "action": "switched", "model": "Opus 5.5"}),
+        }],
+        uuid: Some("ms-switched".into()),
+        source_subtype: Some("model_switch".into()),
+        ..Default::default()
+    };
+    let msgs = rich_to_chat_msgs(&switched, 13);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].kind, "system");
+    assert_eq!(msgs[0].content, "");
+    assert_eq!(msgs[0].system_subtype.as_deref(), Some("model_switch"));
+    assert_eq!(
+        msgs[0].tool_input,
+        Some(json!({"action": "switched", "model": "Opus 5.5"}))
+    );
+
+    let kept = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "model_switch", "action": "kept", "model": "Sonnet 5.5"}),
+        }],
+        uuid: Some("ms-kept".into()),
+        source_subtype: Some("model_switch".into()),
+        ..Default::default()
+    };
+    let kept_msgs = rich_to_chat_msgs(&kept, 14);
+    assert_eq!(kept_msgs.len(), 1);
+    assert_eq!(
+        kept_msgs[0].tool_input,
+        Some(json!({"action": "kept", "model": "Sonnet 5.5"}))
+    );
+
+    let echo = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "model_switch_command"}),
+        }],
+        uuid: Some("ms-echo".into()),
+        source_subtype: Some("model_switch_command".into()),
+        ..Default::default()
+    };
+    assert!(rich_to_chat_msgs(&echo, 15).is_empty());
 }
 
 #[test]

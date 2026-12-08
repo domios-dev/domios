@@ -4,12 +4,16 @@ type Maps=Record<MapKey,Record<string,unknown>>;
 type Totals=Record<MapKey,number>;
 // Keep byte totals outside serialized state so they do not change eviction thresholds.
 const totalsByState=new WeakMap<object,Totals>();
+const ASCII_ONLY=/^[\x00-\x7f]*$/;
+// 2-byte UTF-8 and valid surrogate pairs each add +1 byte per code unit; 3-byte BMP and lone surrogates add +2.
+const NON_ASCII_RUN=/[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
 export function utf8Length(value:string):number {
-  let bytes=0;
-  for (let index=0;index<value.length;) {
-    const code=value.codePointAt(index)!;
-    bytes+=code<=127 ? 1 : code<=2047 ? 2 : code<=65535 ? 3 : 4;
-    index+=code>65535 ? 2 : 1;
+  if (ASCII_ONLY.test(value)) return value.length;
+  let bytes=value.length;
+  NON_ASCII_RUN.lastIndex=0;
+  for (let match=NON_ASCII_RUN.exec(value);match;match=NON_ASCII_RUN.exec(value)) {
+    const code=match[0].charCodeAt(0);
+    bytes+=(code <= 0x07ff || (code >= 0xd800 && code <= 0xdbff && match[0].length >= 2)) ? match[0].length : match[0].length*2;
   }
   return bytes;
 }

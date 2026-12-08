@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 const repo = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const require = createRequire(import.meta.url);
 const { gitOutput } = require("./build-identity.cjs");
-const { reloadPlan, inputSnapshot, cliSourceRoots } = require("./dev-reload-inputs.cjs");
+const { changeKind, reloadPlan, inputSnapshot, cliSourceRoots } = require("./dev-reload-inputs.cjs");
 const isWin = process.platform === "win32";
 const pnpm = isWin ? "pnpm.cmd" : "pnpm";
 const cargo = isWin ? "cargo.exe" : "cargo";
@@ -51,6 +51,7 @@ const inputPathspecs = [
   "vite.config.mts",
   "src",
   "public",
+  "apps",
   "packages",
   "plugins",
   "skills",
@@ -69,6 +70,7 @@ const inputPathspecs = [
   "scripts/dev-instance-inspect.mjs",
   "scripts/unix-dev-instance-processes.py",
   "scripts/dev-launch-owner.mjs",
+  "scripts/dev-launch-refusals.mjs",
   "scripts/dev-launch-file-lock.mjs",
   "scripts/dev-launch-file-lock.py",
   "scripts/windows-dev-launch-file-lock.ps1",
@@ -89,6 +91,7 @@ const inputPathspecs = [
   "scripts/windows-dev-desktop.cs",
   "scripts/bundle-cli.js",
   "scripts/build-artifacts.cjs",
+  "scripts/build-core-apps.mjs",
   "scripts/frontend-build.mjs",
   "scripts/prepare-cli-stub.js",
   "scripts/dev-resource-preflight.mjs",
@@ -229,8 +232,9 @@ function inputFiles() {
     .sort();
 }
 
+// DEV serves src/ and public/ live through Vite, so frontend edits never make a native build stale.
 function inputFingerprint() {
-  const listed = inputFiles();
+  const listed = inputFiles().filter((file) => changeKind(file) !== "frontend");
   if (listed.length === 0) throw new Error("no build inputs were found");
   const hash = sha256();
   for (const path of listed) {
@@ -530,10 +534,10 @@ function supervisorFailureDetail(error, log) {
 async function withLaunchOwner(run) {
   const launchLease = await retainLaunchOwner();
   const targetLease = await retainLaunchOwner(targetOwnerEnvironment());
-  try { return await run(); } finally { launchLease?.end(); targetLease?.end(); }
+  try { return await run(() => launchLease?.end()); } finally { launchLease?.end(); targetLease?.end(); }
 }
 
-async function supervisePrebuilt(options) {
+async function supervisePrebuilt(options, releaseLaunchLease) {
   const app = resolve(option(options, "--app"));
   const log = resolve(option(options, "--log"));
   const apiPort = option(options, "--api-port");
@@ -543,6 +547,8 @@ async function supervisePrebuilt(options) {
   let startupFailed = false;
   let readinessPhase=0;
   const locator = options.has("--record") ? nativeLocatorSink(options, () => {
+    // The launcher retains its own lease through health validation and parent reporting.
+    releaseLaunchLease();
     void releaseTargetReservation().catch(error => supervisorFailureDetail(error, log));
   }) : () => {};
   try {
@@ -607,7 +613,7 @@ function superviseWithFailureReport(options) {
   };
   process.on("uncaughtException", report);
   process.on("unhandledRejection", report);
-  return withLaunchOwner(() => supervisePrebuilt(options));
+  return withLaunchOwner(releaseLaunchLease => supervisePrebuilt(options, releaseLaunchLease));
 }
 
 async function launchPrebuilt(options) {

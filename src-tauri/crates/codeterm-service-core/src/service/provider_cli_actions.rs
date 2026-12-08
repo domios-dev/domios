@@ -30,21 +30,56 @@ pub(crate) fn operation_command(
     if !status.required {
         return Err("This provider requires no CLI".into());
     }
+    if matches!(operation, CliOperation::Update) {
+        if let Some(reason) = &status.update_refusal {
+            return Err(reason.clone());
+        }
+    }
     let command = match operation {
         CliOperation::Install => &status.installer,
         CliOperation::Update => &status.updater,
     };
-    command.clone().ok_or_else(|| {
-        if matches!(operation, CliOperation::Update) {
-            if let Some(reason) = &status.update_refusal {
-                return reason.clone();
-            }
-        }
+    let command = command.clone().ok_or_else(|| {
         format!(
             "Provider has no CLI {} command for {platform}",
             operation.label()
         )
-    })
+    })?;
+    if matches!(operation, CliOperation::Install) {
+        check_install_prerequisites(&command, &status.installer_prerequisites, platform)?;
+    }
+    Ok(command)
+}
+
+fn check_install_prerequisites(
+    command: &str,
+    prerequisites: &[codeterm_plugin::provider_cli::CommandPrerequisite],
+    platform: &str,
+) -> Result<(), String> {
+    // Conditional commands may provide alternatives; their probes are advisory.
+    if !command.trim_start().starts_with("curl ")
+        || command.contains("&&")
+        || command.contains("||")
+        || command.contains(';')
+        || command.contains('\n')
+        || command.contains("$(")
+        || command.trim_start().starts_with("if ")
+        || command.contains(" else ")
+    {
+        return Ok(());
+    }
+    if let Some(item) = prerequisites
+        .iter()
+        .find(|item| item.installed == Some(false))
+    {
+        let hint = if platform == "linux" && item.binary == "curl" {
+            "Install curl (Ubuntu: sudo apt install curl), then retry."
+        } else {
+            item.hint.as_str()
+        };
+        return Err(format!("{} is required: {}", item.binary, hint));
+    }
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -122,8 +157,9 @@ pub fn launch_with_dispatch(
         .provider_arc(provider)
         .and_then(|p| p.provider_self_update_capability())
         .is_some();
-    let explicit_update = matches!(operation, CliOperation::Update) && self_update;
-    let permit = if explicit_update {
+    let is_update = matches!(operation, CliOperation::Update);
+    let explicit_update = is_update && self_update;
+    let permit = if is_update {
         Some(update::reserve(provider)?)
     } else {
         None
@@ -132,32 +168,40 @@ pub fn launch_with_dispatch(
         svc.provider_registry
             .compute_cli_status(provider, platform)?
     } else {
-        super::provider_cli::provider_cli_status(&svc.provider_registry, provider, platform)?
+        super::provider_cli::provider_cli_status_with_refresh(
+            &svc.provider_registry,
+            provider,
+            platform,
+            true,
+        )?
     };
     if explicit_update && status.resolved_path.is_none() {
         return Err("CLI executable cannot be resolved".into());
     }
     let mut command = operation_command(&status, operation, platform)?;
     let mut target = None;
-    if matches!(operation, CliOperation::Update)
-        && (explicit_update || command.contains("{version}"))
-    {
+    if is_update {
         let updater_provider = svc
             .agent_registry
             .provider_arc(provider)
             .ok_or_else(|| "CLI update provider is unavailable".to_string())?;
-        let available = super::provider_update::newer_target(updater_provider.check_for_update())
-            .ok_or_else(|| "No supported CLI update target is available".to_string())?;
-        command = if command.contains("{version}") {
-            super::provider_update::compatible_command_for_target(
+        let compatibility = updater_provider.cli_compatibility();
+        let available = super::provider_update::newer_target(updater_provider.check_for_update());
+        if let Some(available) = available {
+            command = super::provider_update::compatible_command_for_target(
                 &command,
                 &available.latest_version,
-                updater_provider.cli_compatibility().as_ref(),
-            )?
-        } else {
-            command
-        };
-        target = Some(available);
+                compatibility.as_ref(),
+            )?;
+            target = Some(available);
+        } else if compatibility.as_ref().is_some_and(|manifest| {
+            manifest.validate().is_err()
+                || (!manifest.breaking.is_empty() && !command.contains("{version}"))
+        }) {
+            return Err("CLI update command is withheld by provider compatibility rules".into());
+        } else if explicit_update || command.contains("{version}") {
+            return Err("No supported CLI update target is available".into());
+        }
     }
     command = update::prepare_command(command, platform)?;
     let prerequisites = match operation {
@@ -165,7 +209,9 @@ pub fn launch_with_dispatch(
         CliOperation::Update => &status.updater_prerequisites,
     };
     let prerequisite_hint = codeterm_plugin::provider_cli::missing_prerequisite_hint(prerequisites);
+    let general_workspace = crate::service::general_agent::general_workspace_id(&svc.mux.read());
     let handle = svc.spawn_tab(SpawnTabSpec {
+        workspace_id: general_workspace,
         shell: None,
         timeout: update_shell_timeout(svc, explicit_update, caller.as_deref()),
         purpose: crate::multiplexer::types::ShellPurpose::Deploy,
@@ -215,10 +261,11 @@ pub fn launch_with_dispatch(
     };
     let service = svc.clone();
     let version_path = status.resolved_path.clone();
+    let initial_version = status.detected_version.clone();
     let monitor_tab = tab_id.clone();
     let monitor_pty = svc.resolve_pty_id(&tab_id).ok();
     let provider = provider.to_owned();
-    if explicit_update {
+    if is_update {
         update::record(
             &provider,
             codeterm_plugin::provider_cli::ProviderCliUpdateJob {
@@ -235,7 +282,6 @@ pub fn launch_with_dispatch(
     crate::async_runtime::spawn(async move {
         let completion = waiter.wait(std::time::Duration::from_secs(600)).await;
         let _ = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
             let failure_output = monitor_pty
                 .as_deref()
                 .and_then(|pty_id| service.screen_state.get_screen_text(pty_id))
@@ -244,8 +290,11 @@ pub fn launch_with_dispatch(
                 let _ = service.close_tab_with_reason(&monitor_tab, crate::multiplexer::types::TabCloseReason::SpawnRollback);
             }
             crate::agent::model_catalog::invalidate(&provider);
-            let old_version = target.as_ref().map(|v| v.current_version.clone());
-            let status = super::provider_cli::provider_cli_status_with_refresh(
+            let old_version = target
+                .as_ref()
+                .map(|v| v.current_version.clone())
+                .or(initial_version);
+            let mut status = super::provider_cli::provider_cli_status_with_refresh(
                 &service.provider_registry,
                 &provider,
                 platform,
@@ -254,23 +303,53 @@ pub fn launch_with_dispatch(
             .ok();
             // An update may install a copy that now wins on PATH; verify the binary resolved after it, not before.
             let verified_path = status.as_ref().and_then(|s| s.resolved_path.clone()).or(version_path);
-            let new_version = if explicit_update { verified_path.as_deref().and_then(|path| codeterm_plugin::provider_version::refresh(path).version) } else { None };
+            let new_version = if is_update {
+                verified_path
+                    .as_deref()
+                    .and_then(|path| codeterm_plugin::provider_version::refresh(path).version)
+                    .or_else(|| status.as_ref().and_then(|s| s.detected_version.clone()))
+            } else {
+                None
+            };
+            if let (Some(s), Some(version)) = (status.as_mut(), new_version.as_deref()) {
+                s.detected_version = Some(version.to_owned());
+            }
             let success = if explicit_update {
                 update::verified(completion.and_then(ExecCompletion::exit_code), target.as_ref().map(|v| v.latest_version.as_str()), new_version.as_deref())
             } else { completion.and_then(ExecCompletion::exit_code) == Some(0) && status.as_ref().and_then(|s| s.installed) == Some(true) };
+            if explicit_update && success {
+                update::prune_releases(&service, &provider, verified_path.as_deref());
+            }
             let summary = if explicit_update {
                 if success { format!("{} CLI updated to {}", provider, new_version.as_deref().unwrap_or_default()) }
                 else { format!("{}; installed version could not be verified as the requested target", completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())) }
+            } else if is_update && success {
+                if let Some(version) = new_version
+                    .as_deref()
+                    .filter(|version| old_version.as_deref() != Some(*version))
+                {
+                    format!("{provider} CLI updated to {version}")
+                } else {
+                    completion_summary(&provider, operation, completion, status.as_ref())
+                }
             } else if success {
                 completion_summary(&provider, operation, completion, status.as_ref())
             } else {
                 completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())
             };
-            if explicit_update {
-                update::record(&provider, codeterm_plugin::provider_cli::ProviderCliUpdateJob {
-                    tab_id: monitor_tab.clone(), state: if success { "succeeded" } else { "failed" }.into(), summary: summary.clone(),
-                });
-                super::provider_update::publish_available(&service, &provider, if success { None } else { target });
+            if is_update {
+                let terminal_job = codeterm_plugin::provider_cli::ProviderCliUpdateJob {
+                    tab_id: monitor_tab.clone(),
+                    state: if success { "succeeded" } else { "failed" }.into(),
+                    summary: summary.clone(),
+                };
+                update::record(&provider, terminal_job.clone());
+                if let Some(s) = status.as_mut() {
+                    s.update_job = Some(terminal_job);
+                }
+                if explicit_update {
+                    super::provider_update::publish_available(&service, &provider, if success { None } else { target });
+                }
             }
             let _ = service
                 .mux
@@ -283,15 +362,24 @@ pub fn launch_with_dispatch(
                 }
             }
             if matches!(operation, CliOperation::Install) {
-                publish_availability(&service, &provider, &monitor_tab);
+                service.ui.emit("provider-availability-changed", serde_json::json!({
+                    "provider": provider, "availability": status.as_ref().map(|s| s.availability), "tab_id": monitor_tab,
+                }));
             }
+            drop(permit);
             service.ui.emit("provider-cli-completed", serde_json::to_value(serde_json::json!({
                 "provider": provider, "operation": operation, "tab_id": monitor_tab,
                 "success": success, "old_version": old_version, "new_version": new_version,
                 "exit_code": completion.and_then(ExecCompletion::exit_code), "status": status, "summary": summary,
             })).unwrap_or_default());
+            if matches!(operation, CliOperation::Install) {
+                refresh_catalogue(&service, &provider);
+            }
             if let Some(caller) = caller.filter(|_| !explicit_update) {
                 report_completion(&service, &caller, &monitor_tab, &summary);
+            }
+            if success {
+                let _ = service.close_tab(&monitor_tab);
             }
         }).await;
     });
@@ -303,23 +391,10 @@ pub fn launch_with_dispatch(
     })
 }
 
-/// Re-probe the provider the installer just finished and push its answer, so
-/// an open picker flips without polling.
-fn publish_availability(svc: &ServiceContext, provider: &str, tab_id: &str) {
+fn refresh_catalogue(svc: &ServiceContext, provider: &str) {
     if let Some(agent) = svc.agent_registry.provider_arc(provider) {
         crate::agent::model_binary_watch::on_catalogue_input_changed(agent);
     }
-    let availability = svc
-        .provider_registry
-        .describe_all()
-        .into_iter()
-        .find(|descriptor| descriptor.id == provider)
-        .map(|descriptor| descriptor.availability)
-        .unwrap_or_default();
-    svc.ui.emit(
-        "provider-availability-changed",
-        serde_json::json!({ "provider": provider, "availability": availability, "tab_id": tab_id }),
-    );
 }
 
 fn completion_summary(
@@ -392,7 +467,7 @@ fn extract_failure_tail(screen: &str) -> Option<String> {
     let tail: Vec<&str> = lines[..end]
         .iter()
         .rev()
-        .filter(|line| !line.starts_with("$env:Path ="))
+        .filter(|line| !line.starts_with("$env:Path =") && !is_powershell_error_decoration(line))
         .take(4)
         .copied()
         .collect::<Vec<_>>()
@@ -411,6 +486,12 @@ fn extract_failure_tail(screen: &str) -> Option<String> {
         clipped.push('…');
         Some(clipped)
     }
+}
+
+/// PowerShell prints the cause first, then position and category lines that
+/// would otherwise fill the tail and hide it.
+fn is_powershell_error_decoration(line: &str) -> bool {
+    line.starts_with('+') || (line.starts_with("At ") && line.contains(" char:"))
 }
 
 fn is_shell_prompt_line(line: &str) -> bool {

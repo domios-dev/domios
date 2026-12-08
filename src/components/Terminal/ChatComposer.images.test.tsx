@@ -11,7 +11,6 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
 import { ChatDeliveryState } from "./ChatDeliveryState";
-import { ComposerIssuesProvider } from "./ComposerIssuesContext";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
 import { capsuleSpans, capsuleToken } from "./composerCapsules";
 import { deliveryError, deliveryState } from "./chatDeliveryModel";
@@ -60,7 +59,7 @@ async function mount(tabId: string, requestFailure?: "admission" | "network" | "
   const store = createMuxStateStore(() => state);
   function Harness() {
     const sends = useChatSends(tabId);
-    return <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><ComposerIssuesProvider>
+    return <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><>
       {sends.map(send => <MessageBubble key={send.id} message={{ id: send.id, type: "user", content: send.content }}
         userFooter={<><ChatDeliveryState state={deliveryState(send)} error={deliveryError(send)} />
           <DroppedUploadNotice tabId={tabId} id={send.id} names={send.droppedUploads} /></>} />)}
@@ -69,7 +68,7 @@ async function mount(tabId: string, requestFailure?: "admission" | "network" | "
         handlePasteEvent={() => {}} onWillSendMessage={() => {}}
         addOptimistic={content => { const id = ++bubbles === 1 ? "bubble" : `bubble-${bubbles}`; addChatSend(tabId, { id, correlationId: id, content, sentAtMs: bubbles }); return id; }}
         updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={error => { throw new Error(error); }} />
-    </ComposerIssuesProvider></MuxStateStoreContext.Provider></DraftStorageFixture>;
+    </></MuxStateStoreContext.Provider></DraftStorageFixture>;
   }
   await act(async () => root.render(<Harness />));
   const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
@@ -229,7 +228,7 @@ it("transfers remote pasted attachment tags once and keeps viewer-local paths ou
   let bubbles = 0;
   try {
     await act(async () => root.render(
-      <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><ComposerIssuesProvider>
+      <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><>
         <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null}
           attachments={[]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
           handlePasteEvent={() => {}} onWillSendMessage={() => {}}
@@ -240,7 +239,7 @@ it("transfers remote pasted attachment tags once and keeps viewer-local paths ou
             return id;
           }}
           updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
-      </ComposerIssuesProvider></MuxStateStoreContext.Provider></DraftStorageFixture>,
+      </></MuxStateStoreContext.Provider></DraftStorageFixture>,
     ));
     const editor = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
     const pasteEvent = new ClipboardEvent("paste", {

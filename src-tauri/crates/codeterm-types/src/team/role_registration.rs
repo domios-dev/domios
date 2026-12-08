@@ -1,4 +1,4 @@
-use codeterm_team_package::{ModelPreference, RoleKind, RoleStart};
+use codeterm_team_package::{ModelPreference, RoleKind, RoleStart, SpecializationProfile};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,6 +16,43 @@ pub struct RoleFileRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub description: Option<String>,
+}
+
+/// One owner-visible audit record of a Team role specialization revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SpecializationRevisionRecord {
+    pub revision: u64,
+    pub updated_at: u64,
+    pub updated_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+    pub diff: String,
+    pub previous_digest: String,
+    pub new_digest: String,
+}
+
+/// Persisted specialization binding for one Team role; never grants or broadens authority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RoleSpecializationBinding {
+    pub harness: String,
+    pub profile_id: String,
+    pub source: String,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile_data: Option<SpecializationProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub updated_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub updated_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<SpecializationRevisionRecord>,
 }
 
 /// One role registered for a Team. Immutable once stored; it never spawns an agent and
@@ -48,7 +85,31 @@ pub struct RoleRegistration {
     pub files: Vec<RoleFileRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub specialization: Option<RoleSpecializationBinding>,
+    /// The package's `planning`; `false` keeps the Team's managers off plans and tasks.
+    #[serde(
+        default = "planning_enabled_default",
+        skip_serializing_if = "is_planning_enabled"
+    )]
+    #[ts(as = "Option<bool>", optional)]
+    pub planning_enabled: bool,
     pub registered_at: u64,
+}
+
+fn planning_enabled_default() -> bool {
+    true
+}
+
+fn is_planning_enabled(enabled: &bool) -> bool {
+    *enabled
+}
+
+/// A Team plans unless one of its registrations came from a package with `planning: false`.
+pub fn team_planning_enabled(team: &[RoleRegistration]) -> bool {
+    team.iter()
+        .all(|registration| registration.planning_enabled)
 }
 
 impl RoleRegistration {

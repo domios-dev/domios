@@ -1,0 +1,8 @@
+data/
+private/
+local_samples*.jsonl
+predictions*.jsonl
+__pycache__/
+*.zip
+*.gguf
+artifacts/

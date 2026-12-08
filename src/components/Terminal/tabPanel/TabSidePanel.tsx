@@ -1,4 +1,5 @@
 import type { ComponentProps, RefObject } from "react";
+import type { MediaInspectorTarget } from "../../../../packages/chat-ui/src/blocks/mediaInspector";
 import { formatCompact, formatExact } from "../../../lib/formatCompact";
 import { planSidePanelStore } from "../../Canvas/planSidePanelStore";
 import { SidePanelFrame } from "../../Canvas/planView/SidePanelFrame";
@@ -8,9 +9,11 @@ import { useChatChanges } from "../chatChangesStore";
 import { useChatDocuments } from "../chatDocumentsStore";
 import { ChangesView } from "../ChangesPanel";
 import { DocumentsView } from "../DocumentsPanel";
+import { MediaInspectorView } from "./MediaInspectorView";
 import type { TabPanelView } from "./tabPanelNavigation";
 
-const VIEW_LABEL: Record<TabPanelView, string> = { documents: "Documents", changes: "Changes" };
+type SidePanelView = TabPanelView | "inspector";
+const VIEW_LABEL: Record<SidePanelView, string> = { documents: "Documents", changes: "Changes", inspector: "Inspector" };
 
 function TabPanelSwitch({ tabId, view }: { tabId: string; view: TabPanelView }) {
   const counts: Record<TabPanelView, number> = { documents: useChatDocuments(tabId).length, changes: useChatChanges(tabId).cumulative.length };
@@ -25,15 +28,38 @@ function TabPanelSwitch({ tabId, view }: { tabId: string; view: TabPanelView }) 
 }
 
 type TabContentProps = {
-  tabId: string; view: TabPanelView; cwd?: string | null;
+  tabId: string; view: SidePanelView; mediaInspector?: MediaInspectorTarget; cwd?: string | null;
   panelRef: RefObject<HTMLElement | null>; state: PresenceState; onClose: () => void;
 };
 
 export function TabSidePanel(props: TabContentProps | ComponentProps<typeof SidePanelFrame>) {
   if (!("tabId" in props)) return <SidePanelFrame {...props} />;
-  const { tabId, view, cwd, panelRef, state, onClose } = props;
-  return <SidePanelFrame panelRef={panelRef} state={state} label={VIEW_LABEL[view]} closeLabel="Close side panel" onClose={onClose} contentKey={tabId}
-    data-testid="tab-side-panel" data-view={view} title={<TabPanelSwitch tabId={tabId} view={view} />}>
-    {view === "changes" ? <ChangesView tabId={tabId} cwd={cwd} /> : <DocumentsView tabId={tabId} open={state !== "closing"} />}
+  const { tabId, view, mediaInspector, cwd, panelRef, state, onClose } = props;
+  if (view === "inspector" && mediaInspector) {
+    const label = mediaInspector.label?.trim() || "Inspector";
+    return (
+      <SidePanelFrame
+        panelRef={panelRef}
+        state={state}
+        label={label}
+        closeLabel="Close side panel"
+        onClose={onClose}
+        contentKey={`inspector:${tabId}:${mediaInspector.kind}:${mediaInspector.src ?? mediaInspector.after ?? ""}`}
+        data-testid="tab-side-panel"
+        data-view="inspector"
+        title={tabId ? <TabPanelSwitch tabId={tabId} view="documents" /> : <span className="truncate text-xs font-medium">{label}</span>}
+      >
+        <MediaInspectorView
+          tabId={tabId}
+          target={mediaInspector}
+          onBack={tabId ? () => planSidePanelStore.open({ planId: "", documentsTabId: tabId, tabView: "documents" }) : undefined}
+        />
+      </SidePanelFrame>
+    );
+  }
+  const activeView: TabPanelView = view === "changes" ? "changes" : "documents";
+  return <SidePanelFrame panelRef={panelRef} state={state} label={VIEW_LABEL[activeView]} closeLabel="Close side panel" onClose={onClose} contentKey={tabId}
+    data-testid="tab-side-panel" data-view={activeView} title={<TabPanelSwitch tabId={tabId} view={activeView} />}>
+    {activeView === "changes" ? <ChangesView tabId={tabId} cwd={cwd} /> : <DocumentsView tabId={tabId} open={state !== "closing"} cwd={cwd} />}
   </SidePanelFrame>;
 }

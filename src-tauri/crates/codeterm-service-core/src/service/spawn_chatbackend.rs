@@ -12,9 +12,11 @@ pub(super) mod live_transcript;
 mod role;
 #[path = "spawn_chatbackend/runtime_launch.rs"]
 mod runtime_launch;
-use runtime_launch::ChatBackendRuntimeLaunch;
 #[cfg(test)]
-use runtime_launch::{runtime_initial_payload, runtime_pending_payload, RuntimeFirstTurn};
+use runtime_launch::{
+    runtime_initial_payload, runtime_pending_payload, runtime_resume_thread, RuntimeFirstTurn,
+};
+use runtime_launch::{stamp_chatbackend_launch_identity, ChatBackendRuntimeLaunch};
 #[path = "spawn_chatbackend/watcher.rs"]
 mod watcher;
 use watcher::*;
@@ -38,42 +40,6 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     crate::async_runtime::spawn(fut);
-}
-
-fn stamp_chatbackend_launch_identity(
-    tab: &mut crate::multiplexer::types::Tab,
-    metadata: &super::spawn::ChatBackendLaunchMetadata,
-) {
-    super::spawn::stamp_launch_authority(tab, &metadata.params);
-    let agent = &metadata.agent;
-    tab.restorable_launch.account_id = agent.account_id.clone();
-    tab.restorable_launch.account_namespace = agent.account_namespace.clone();
-    tab.worker_id = agent.worker_id.clone();
-    tab.provisioned_cwd = agent.provisioned_cwd.clone();
-    tab.report_target_tab_id = agent.report_target_tab_id.clone();
-    tab.spawned_by_tab_id = agent.spawned_by_tab_id.clone();
-    tab.agent_type = Some(agent.provider.clone());
-    tab.agent_planned_model = agent.planned_model.clone();
-    tab.agent_requested_model = agent.model.clone();
-    tab.agent_provider_resolved_model = agent.model.clone();
-    super::reasoning_effort::persist_launch_identity(
-        tab,
-        agent.planned_reasoning_effort.as_deref(),
-        agent.reasoning_effort.as_deref(),
-    );
-}
-
-fn runtime_resume_thread(
-    existing: Option<&str>,
-    requested: Option<&str>,
-) -> Result<Option<String>, String> {
-    match (existing, requested) {
-        (Some(existing), Some(requested)) if existing != requested => {
-            Err("Runtime launch cannot replace the exact bound thread".into())
-        }
-        (Some(thread), _) | (None, Some(thread)) => Ok(Some(thread.into())),
-        (None, None) => Ok(None),
-    }
 }
 
 impl ServiceContext {
@@ -261,19 +227,8 @@ impl ServiceContext {
             );
         }
 
-        let (ws_id, ws_cwd) = {
-            let mux = self.mux.read();
-            let id = crate::service::spawn::resolve_spawn_workspace_id(
-                spec.workspace_id.clone(),
-                spec.parent_tab_id.as_deref(),
-                spec.creator_tab_id.as_deref(),
-                |pid| mux.find_workspace_for_tab(pid),
-                mux.get_active_workspace().map(|w| w.id.clone()),
-                mux.list_workspaces().first().map(|w| w.id.clone()),
-            )?;
-            let cwd = mux.get_workspace(&id).and_then(|ws| ws.cwd.clone());
-            (id, cwd)
-        };
+        let resolved_ws = self.resolve_guarded_agent_workspace_for_spec(&spec)?;
+        let (ws_id, ws_cwd) = (resolved_ws.id, resolved_ws.cwd);
         let (resolved_cwd, warning) = if local_runtime {
             Self::resolve_agent_cwd(&spec.cwd, &ws_cwd)
         } else {
@@ -461,17 +416,21 @@ impl ServiceContext {
             self.emit_state_changed(MuxEmitCause::TabLifecycle);
         }
 
-        if let Some(launch) = launch.filter(|launch| launch.params.manager_bootstrap.is_some()) {
-            let mut params = launch.params.clone();
-            params.system_prompt = config["systemPrompt"].as_str().map(str::to_owned);
-            super::orchestrator::bind_manager_launch_identity(self, &tab_id, &mut params)
-                .inspect_err(|_| {
-                    if provisional.is_none() {
-                        self.rollback_provisional_tab(&ws_id, &tab_id);
-                    }
-                })?;
-            config["systemPrompt"] = serde_json::json!(params.system_prompt);
-        }
+        let native_system_prompt = runtime_launch::bind_launch_prompt_layers(
+            self,
+            &tab_id,
+            &mut config,
+            launch,
+            local_runtime,
+            self.chatbackend_registry
+                .get(&plugin_id)
+                .is_some_and(|backend| backend.supports_session_config()),
+        )
+        .inspect_err(|_| {
+            if provisional.is_none() {
+                self.rollback_provisional_tab(&ws_id, &tab_id);
+            }
+        })?;
         let history_meta = config.clone();
 
         if let Some(provisional) = &provisional {
@@ -507,7 +466,41 @@ impl ServiceContext {
                     return Err(error);
                 }
             }
+        } else if let (
+            Some(provisional),
+            Some(super::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id }),
+        ) = (
+            provisional.as_ref(),
+            launch.and_then(|launch| launch.owner_linkage.as_ref()),
+        ) {
+            let cron = self
+                .try_ext::<crate::CronState>()
+                .ok_or("Cron state unavailable before chatBackend admission")?;
+            let owner = provisional.owner();
+            self.reserve_captured_cron_launch(cron, owner)?;
+            self.bind_cron_spawn(
+                cron,
+                &tab_id,
+                job_id,
+                run_id,
+                owner.nonce().map(str::to_string),
+                None,
+            )?;
         }
+        let first_turn = (!local_runtime && !cloud)
+            .then(|| {
+                let rollback = provisional.is_none();
+                self.prepare_chatbackend_session_launch(
+                    &ws_id,
+                    &tab_id,
+                    &plugin_id,
+                    launch,
+                    watcher.is_some(),
+                    rollback,
+                )
+            })
+            .transpose()?
+            .flatten();
         let budget_notice = self.workspace_tab_budget_notice(&ws_id);
         let handle = TabHandle {
             command_submission: None,
@@ -529,6 +522,7 @@ impl ServiceContext {
                 workspace_id: ws_id,
                 config,
                 history_meta,
+                native_system_prompt,
                 regenerable_runtime_prompt: launch
                     .is_some_and(|launch| launch.params.regenerable_runtime_prompt),
                 runtime_fork,
@@ -541,6 +535,7 @@ impl ServiceContext {
                         )
                     }),
                 cron_owner: provisional.map(|owner| owner.transfer()),
+                first_turn,
             },
         ))
     }
@@ -582,6 +577,7 @@ impl ServiceContext {
             LaunchContext {
                 boundary: Some(&boundary),
                 cron_owner: owner.as_ref(),
+                native_system_prompt: metadata.params.system_prompt.as_deref(),
                 ..Default::default()
             },
         );
@@ -723,12 +719,6 @@ impl ServiceContext {
             plugin_id,
             session_id
         );
-        let structural = self.classify_startup_nudge_for_hierarchy_report(&tab_id);
-        self.observe_tab_state(
-            &tab_id,
-            crate::service::supporter_tab_state::ObservationTrigger::SpawnReady,
-            structural.reason(),
-        );
 
         let replay_tab = tab_id.clone();
         self.spawn_chatbackend_poll_loop(tab_id, plugin_id, session_id, history_meta);
@@ -746,6 +736,7 @@ impl ServiceContext {
         session_id: String,
         history_meta: serde_json::Value,
     ) {
+        let binding = self.chatbackend_poll_loop_binding(&plugin_id, &session_id);
         let svc = self.clone();
         spawn_bg(async move {
             let (source_session_id, session_binding_nonce) = svc
@@ -795,11 +786,12 @@ impl ServiceContext {
             let mut last_signature: Option<u64> = None;
             let mut watcher_cooldowns: HashMap<String, u64> = HashMap::new();
             let mut last_watcher_verdict_ids: HashMap<String, String> = HashMap::new();
+            let wake = svc.chatbackend_session_wake(&plugin_id, &session_id);
+            let mut last_tick = tokio::time::Instant::now();
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                if svc.tab_chat_backing(&tab_id).as_ref()
-                    != Some(&(plugin_id.clone(), session_id.clone()))
-                {
+                wait_poll_tick(wake.as_deref(), delay_ms, last_tick).await;
+                last_tick = tokio::time::Instant::now();
+                if !svc.chatbackend_poll_loop_current(&tab_id, &plugin_id, &session_id, &binding) {
                     break;
                 }
                 let (svc2, plugin2, sid2, cur) = (
@@ -853,6 +845,11 @@ impl ServiceContext {
                         cursor = tick.cursor;
                         delay_ms = tick.delay_ms;
                         last_signature = tick.signature;
+                    }
+                    Ok(Err(e)) if e.contains("AdmissionBusy") => {
+                        log::debug!("[chatbackend] poll Tab {} transient busy: {}", tab_id, e);
+                        delay_ms = admission_busy_delay_ms(delay_ms);
+                        continue;
                     }
                     Ok(Err(e)) => {
                         if let Ok(bound) = svc.chatbackend_bound_session(&plugin_id, &session_id) {

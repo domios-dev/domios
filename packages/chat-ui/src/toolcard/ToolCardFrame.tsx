@@ -5,7 +5,8 @@ import { ArrowUpRight, Copy, MessageSquarePlus, SquareTerminal } from "lucide-re
 import { useCompactToolRow } from "../useCompactToolRow";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useId, type CSSProperties, type ReactNode } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { useChatBlockHost, type ChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
 import { askExcerpt, ChatCardMenu, copyPlainText } from "../ChatCardMenu";
 import type { ToolKindVisual } from "./toolKindVisual";
@@ -13,6 +14,7 @@ import { toolEventVisual, toolOutcomeVisual, toolVisualForOutcome } from "./tool
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { rawToolPayload } from "./toolParsing";
 import { AttachmentStrip } from "../AttachmentStrip";
+import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
 interface ToolCardFrameProps {
   expandable?: boolean;
@@ -28,7 +30,6 @@ interface ToolCardFrameProps {
   onToggle: () => void;
   children: ReactNode;
   primaryContent?: ReactNode;
-  liveOutput?: ReactNode;
   title?: ReactNode;
   subtitle?: ReactNode;
   summary?: ReactNode;
@@ -86,10 +87,10 @@ function shortLocationLabel(path: string, line?: number): string {
   return line !== undefined ? `${base}:${line}` : base;
 }
 
-export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, liveOutput, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, expandable = true }: ToolCardFrameProps) {
+export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, expandable = true }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
-  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
   const images = event.message.attachments?.filter(attachment => attachment.mimeType.startsWith("image/"));
   const canExpand = expandable || technicalOpen || Boolean(images?.length);
   const open = expanded && canExpand;
@@ -144,6 +145,7 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
       data-tool-kind={event.kind}
       data-expanded={open}
       data-compact={compact}
+      data-live={isLiveToolEvent(event) || undefined}
       className={`ct-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
       style={{ minHeight, "--ct-card-tone": error || quietOperation ? "var(--ct-muted-fg)" : visual.color } as CSSProperties}
     >
@@ -174,7 +176,9 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
             <span className={resolvedSummary === null ? "hidden" : "ct-tool-subject min-w-0 max-w-full truncate"} data-testid="toolcard-summary" style={{ color: "var(--ct-fg)" }}>{resolvedSummary}</span>
             {metric ?? chips}
             <ToolOutcomeFacts event={event} />
-            {!expanded && tail}
+            {!expanded && (isLiveToolEvent(event)
+              ? <LiveLine event={event} testId={event.kind === "command" ? "chat-live-command-output" : undefined} />
+              : tail)}
           </span>
         </button>
         {locations && (
@@ -216,7 +220,6 @@ export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onTo
         {canExpand && <CardChevron expanded={open} label={cardDisclosureLabel} onToggle={onToggle} />}
       </div>
       {primaryContent && <div className="px-3 pb-2">{primaryContent}</div>}
-      {!fullscreen && liveOutput}
       <BoundedMessageContent collapsedHeight={communication ? "160px" : "600px"}
         id={detailsId}
         role="region"

@@ -1,18 +1,23 @@
-import { useRef, type ReactNode } from "react";
+import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { ComposerActionButton } from "./ComposerActionButton";
 import { ComposerAttachButton } from "./ComposerAttachButton";
 import { ComposerInputShell } from "./ComposerInputShell";
 import { ComposerScheduleButton } from "./ComposerScheduleButton";
+import { ComposerDictateButton } from "./ComposerDictateButton";
+import { ComposerStopButton } from "./ComposerStopButton";
+import { ComposerToolbarContext } from "./composerToolbar";
 import { useAttachmentUploads } from "./useAttachmentUploads";
 import { useComposerVoice } from "./voice/useComposerVoice";
-import { ComposerIssuesProvider, useHasComposerIssuesProvider } from "./ComposerIssuesContext";
 import { DictationPresence } from "./voice/DictationStatus";
 import type { LiveDictation } from "./voice/useLiveDictation";
 import { remoteDictationUnavailable } from "../../lib/transport/dictation";
+import { Button } from "../shared/Button";
+import { SendIcon } from "../Icons";
 
 export { storeBrowserFiles, useWebFileDrop } from "./composerFiles";
 
 interface Props {
+  compact?: boolean;
   expanded?: boolean;
   tabId?: string;
   onAttach: (paths: string[]) => void;
@@ -35,16 +40,11 @@ interface Props {
   liveTranscriptOnTap?: boolean;
   spaceArming?: boolean;
   spacePop?: boolean;
+  onComposerHiddenChange?: (hidden: boolean) => void;
 }
 
-export function ComposerActions(props: Props) {
-  const provided = useHasComposerIssuesProvider();
-  return provided ? <ComposerActionsBody {...props} /> : <ComposerIssuesProvider>
-    <ComposerActionsBody {...props} />
-  </ComposerIssuesProvider>;
-}
-
-function ComposerActionsBody({
+export function ComposerActions({
+  compact = false,
   expanded = false,
   tabId,
   onAttach,
@@ -67,6 +67,7 @@ function ComposerActionsBody({
   liveTranscriptOnTap,
   spaceArming = false,
   spacePop = false,
+  onComposerHiddenChange,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const uploads = useAttachmentUploads(onAttach);
@@ -81,10 +82,15 @@ function ComposerActionsBody({
     persistBlob: voiceUploads.store,
   });
 
+  useEffect(() => {
+    onComposerHiddenChange?.(voiceUi.composerHidden);
+  }, [voiceUi.composerHidden, onComposerHiddenChange]);
+
+  const { identity, onStop, queued, status } = useContext(ComposerToolbarContext);
   const attachButton = canAttach && !voiceUi.isPreview
     && <ComposerAttachButton uploading={uploads.busy} onClick={() => fileRef.current?.click()} />;
   const dictationActive = Boolean(dictation && dictation.phase !== "idle");
-  const scheduleVisible = voiceUi.mainIsSend && !dictationActive && Boolean(onSchedule);
+  const scheduleVisible = !dictationActive && !voiceUi.composerHidden && !voiceUi.voiceActive && Boolean(onSchedule);
 
   return (
     <>
@@ -104,37 +110,44 @@ function ComposerActionsBody({
       />}
       {uploads.status}
       {voiceUploads.status}
-      <div className={expanded ? "ct-expanded-composer__actions relative grid w-full items-end gap-2" : "relative flex w-full items-end gap-1.5"}>
-        {attachButton}
+      <div className={expanded ? "ct-expanded-composer__actions relative flex w-full" : "relative flex w-full"}>
         <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
-          actions={!expanded
-            ? (dictationActive && dictation
-              ? <DictationPresence dictation={dictation} />
-              : (scheduleVisible && onSchedule && <ComposerScheduleButton onSchedule={onSchedule} />))
-            : undefined}>
+          toolbar={compact ? <div className="ct-composer-toolbar__end">
+            {onStop && <ComposerStopButton onStop={onStop} queued={queued} />}
+            {!hideActionButton && <Button variant="icon" size="compact" aria-label="Send" disabled={sendDisabled || Boolean(sendUnavailableReason)}
+              onClick={onSend}><SendIcon size={16} /></Button>}
+          </div> : <>
+            <div className="ct-composer-toolbar__start">
+              {attachButton}
+              {identity}
+            </div>
+            <div className="ct-composer-toolbar__end">
+              {status && !dictationActive && <span className="ct-composer-toolbar-status">{status}</span>}
+              {dictationActive && dictation
+                ? <DictationPresence dictation={dictation} />
+                : scheduleVisible && onSchedule && <ComposerScheduleButton onSchedule={onSchedule} />}
+              {hasText && dictation && !dictationActive && !voiceUi.voiceActive && !voiceUi.isPreview && !hideActionButton
+                && <ComposerDictateButton onDictate={() => { void dictation.start(); }} unavailableReason={remoteDictationUnavailable(tabId)} />}
+              {!voiceUi.isPreview && !hideActionButton && (
+                <ComposerActionButton
+                  voiceUi={voiceUi}
+                  dictation={dictation}
+                  dictationUnavailableReason={dictation ? remoteDictationUnavailable(tabId) : undefined}
+                  onOpenLiveTranscript={onOpenLiveTranscript}
+                  liveTranscriptOnTap={liveTranscriptOnTap}
+                  spaceArming={spaceArming}
+                  spacePop={spacePop}
+                  sendDisabled={sendDisabled}
+                  sendUnavailableReason={sendUnavailableReason}
+                  onSend={onSend}
+                  onSchedule={onSchedule}
+                />
+              )}
+              {onStop && <ComposerStopButton onStop={onStop} queued={queued} />}
+            </div>
+          </>}>
           {children}
         </ComposerInputShell>
-        {expanded && dictationActive && dictation && (
-          <div className="ct-expanded-composer__dictation">
-            <DictationPresence dictation={dictation} />
-          </div>
-        )}
-        {expanded && scheduleVisible && onSchedule && <div className="ct-expanded-composer__schedule"><ComposerScheduleButton onSchedule={onSchedule} /></div>}
-        {!voiceUi.isPreview && !hideActionButton && (
-          <ComposerActionButton
-            voiceUi={voiceUi}
-            dictation={dictation}
-            dictationUnavailableReason={dictation ? remoteDictationUnavailable(tabId) : undefined}
-            onOpenLiveTranscript={onOpenLiveTranscript}
-            liveTranscriptOnTap={liveTranscriptOnTap}
-            spaceArming={spaceArming}
-            spacePop={spacePop}
-            sendDisabled={sendDisabled}
-            sendUnavailableReason={sendUnavailableReason}
-            onSend={onSend}
-            onSchedule={onSchedule}
-          />
-        )}
       </div>
     </>
   );

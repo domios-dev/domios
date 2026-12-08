@@ -12,7 +12,11 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
+mod handoff_wait;
+pub(super) mod late;
 mod refusal;
+
+pub(super) use handoff_wait::await_handoff_evidence;
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -28,6 +32,7 @@ pub(super) struct PendingTurn {
     refused: AtomicBool,
     observed: AtomicBool,
     had_predecessor: bool,
+    input_only: bool,
     started_at: u64,
     order: u64,
     activity: tokio::sync::OnceCell<()>,
@@ -59,20 +64,31 @@ pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> Run
             .after_sequence()
             .is_some_and(|boundary| through > boundary)
         {
-            let _ = request.witness.wait().await;
+            // A handed-off request needs no receipt: its own echo in this window may be its proof.
+            request.witness.wait_departed().await;
+        }
+    }
+    let mut witnesses: Vec<_> = pending
+        .iter()
+        .map(|request| RuntimeTurnRequestWitness {
+            send_id: request.send_id.clone(),
+            turn_id: request.turn.clone(),
+            after_sequence: request.witness.after_sequence(),
+            written: request.witness.written(),
+            handed_off: request.witness.handed_off(),
+        })
+        .collect();
+    for witness in late::window(session, &context) {
+        if !witnesses
+            .iter()
+            .any(|current| current.send_id == witness.send_id)
+        {
+            witnesses.push(witness);
         }
     }
     RuntimeStreamWindow {
         frame_sequences: sequences,
-        turn_requests: pending
-            .iter()
-            .map(|request| RuntimeTurnRequestWitness {
-                send_id: request.send_id.clone(),
-                turn_id: request.turn.clone(),
-                after_sequence: request.witness.after_sequence(),
-                written: request.witness.written(),
-            })
-            .collect(),
+        turn_requests: witnesses,
     }
 }
 
@@ -81,26 +97,37 @@ pub(super) fn written_pending(session: &Session, context: &RuntimeContext) -> bo
         pending.context.epoch == context.epoch
             && pending.context.binding_nonce == context.binding_nonce
             && pending.context.thread_id == context.thread_id
+            && !pending.input_only
             && pending.witness.written()
             && !pending.settled.load(Ordering::Acquire)
     })
 }
 
 pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) -> bool {
+    if let Some(accepted) = late::evidence(session, send, thread, turn) {
+        return accepted;
+    }
     let pending = session.turn_requests.lock().get(send).cloned();
     let Some(pending) = pending else {
         return true;
     };
     let current = session.context.lock().clone();
+    let attributed_turn = pending.turn == turn
+        || pending.input_only
+            && (current.active_turn_id.as_deref() == Some(turn)
+                || session.completions.lock().contains(thread, turn));
     if pending.context.thread_id.as_deref() != Some(thread)
-        || pending.turn != turn
+        || !attributed_turn
         || current.epoch != pending.context.epoch
         || current.binding_nonce != pending.context.binding_nonce
+        || current.thread_id != pending.context.thread_id
         || pending.settled.load(Ordering::Acquire) && !pending.refused.load(Ordering::Acquire)
-        || !pending.witness.written()
+        || !pending.witness.written() && !pending.witness.handed_off()
     {
         return false;
     }
+    // The reducer saw this request's exact own-session echo: that admits a handed-off prompt.
+    pending.witness.own_echo();
     pending.observed.store(true, Ordering::Release);
     if pending.outcome.borrow().is_none() {
         pending
@@ -111,6 +138,7 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
                 turn_id: Some(turn.into()),
             })));
     }
+    session.control_changes.send_replace(());
     true
 }
 
@@ -126,7 +154,8 @@ pub(super) fn observe_item(
         return;
     }
     for pending in session.turn_requests.lock().values() {
-        if pending.context.epoch == context.epoch
+        if !pending.input_only
+            && pending.context.epoch == context.epoch
             && pending.context.binding_nonce == context.binding_nonce
             && pending.context.thread_id == context.thread_id
             && context.active_turn_id.as_deref() == Some(pending.turn.as_str())
@@ -170,7 +199,8 @@ pub(super) fn started_at(
         .lock()
         .values()
         .find(|pending| {
-            pending.context.epoch == context.epoch
+            !pending.input_only
+                && pending.context.epoch == context.epoch
                 && pending.context.binding_nonce == context.binding_nonce
                 && pending.context.thread_id == context.thread_id
                 && Some(pending.turn.as_str()) == turn
@@ -271,6 +301,9 @@ async fn publish_written_activity(
     pending: &PendingTurn,
 ) -> Result<(), RuntimeFailure> {
     publish_written_inputs(svc, session, pending.context.epoch).await?;
+    if pending.input_only {
+        return Ok(());
+    }
     let result = pending
         .activity
         .get_or_try_init(|| async {
@@ -368,6 +401,7 @@ pub(super) async fn run(
         refused: AtomicBool::new(false),
         observed: AtomicBool::new(false),
         had_predecessor: written_pending(session, &context),
+        input_only: call_joins_turn(&operation, call) && completes_with_events(session),
         started_at: now(),
         order: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),
         activity: tokio::sync::OnceCell::new(),
@@ -395,12 +429,21 @@ pub(super) async fn run(
     let send = send_id.clone();
     #[cfg(debug_assertions)]
     let dispatched = std::time::Instant::now();
+    tokio::spawn(explain_cold_start(
+        svc.clone(),
+        session.clone(),
+        process.clone(),
+        pending.clone(),
+    ));
     tokio::spawn(async move {
         let result = await_reply(
             &owner, &runtime, &process, &pending, &operation, &plan, guard,
         )
         .await;
-        let await_completion = result.is_ok() && completes_with_events(&runtime);
+        let await_completion = completes_with_events(&runtime)
+            && (result.is_ok()
+                || pending.input_only
+                    && (pending.witness.written() || pending.witness.handed_off()));
         if let Err(reason) = &result {
             if !*pending.cancelled.borrow() {
                 let _ = settle_failure(
@@ -504,6 +547,27 @@ async fn await_reply(
             ));
         }
         validate(svc, session, &pending.context)?;
+        if pending.input_only && pending.observed.load(Ordering::Acquire) {
+            return Ok(RuntimeResult::TurnAccepted {
+                thread_id: pending
+                    .context
+                    .thread_id
+                    .clone()
+                    .ok_or(RuntimeFailure::Superseded)?,
+                send_id: pending.send_id.clone(),
+                turn_id: None,
+            });
+        }
+        if pending.input_only
+            && (pending.witness.written() || pending.witness.handed_off())
+            && pending
+                .context
+                .thread_id
+                .as_deref()
+                .is_some_and(|thread| session.completions.lock().contains(thread, &pending.turn))
+        {
+            return Err(RuntimeFailure::WrittenAwaitingEvidence);
+        }
         if pending.witness.written() && pending.activity.get().is_none() {
             publish_written_activity(svc, session, pending).await?;
         }
@@ -518,6 +582,12 @@ async fn await_reply(
         }
     };
     pending.witness.wait().await?;
+    if completes_with_events(session) && pending.observed.load(Ordering::Acquire) {
+        // Exact own-session evidence already accepted this turn; its late reply is a no-op.
+        if let Some(Ok(result)) = pending.outcome.borrow().clone() {
+            return Ok(result);
+        }
+    }
     log::debug!(
         "[delivery-stage] tab={} send_id={} stage=provider_reply method={} elapsed_ms={}",
         pending.context.tab_id,
@@ -552,7 +622,9 @@ async fn await_reply(
         before_acceptance,
     } = &step
     {
-        refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
+        if !pending.input_only {
+            refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
+        }
         return Err(RuntimeFailure::Refused(reason.message.clone()));
     }
     let RuntimeStep::Complete {
@@ -596,6 +668,97 @@ async fn await_reply(
     Ok(result)
 }
 
+/// Explains a cold launch's first prompt while it is handed off without evidence; the admission
+/// bound stays the only failure deadline.
+async fn explain_cold_start(
+    svc: ServiceContext,
+    session: Arc<Session>,
+    process: Arc<Process>,
+    pending: Arc<PendingTurn>,
+) {
+    use rpc::admission::{cold_start_notice, Admission, ColdStartNotice};
+    let mut admission = pending.witness.admission();
+    let mut cancelled = pending.cancelled.subscribe();
+    let mut shown = false;
+    loop {
+        let current = admission.borrow_and_update().clone();
+        match cold_start_notice(&current, process.client.warm(), shown) {
+            ColdStartNotice::Show => {
+                if publish_cold_start(&svc, &session, &pending, true)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                shown = true;
+            }
+            ColdStartNotice::Clear => {
+                let _ = publish_cold_start(&svc, &session, &pending, false).await;
+                return;
+            }
+            ColdStartNotice::Keep => {
+                if matches!(current, Admission::Written | Admission::Failed(_)) {
+                    return;
+                }
+            }
+        }
+        tokio::select! {
+            changed = admission.changed() => if changed.is_err() { return; },
+            _ = cancelled.changed() => {
+                if shown {
+                    let _ = publish_cold_start(&svc, &session, &pending, false).await;
+                }
+                return;
+            }
+        }
+    }
+}
+
+fn cold_start_text(agent: &str) -> String {
+    format!("{agent} is starting its first session…")
+}
+
+async fn publish_cold_start(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    pending: &PendingTurn,
+    show: bool,
+) -> Result<(), RuntimeFailure> {
+    validate(svc, session, &pending.context)?;
+    let thread_id = pending
+        .context
+        .thread_id
+        .clone()
+        .ok_or(RuntimeFailure::Superseded)?;
+    let agent = session
+        .adapter
+        .lock()
+        .clone()
+        .ok_or(RuntimeFailure::Superseded)?
+        .display_name()
+        .to_string();
+    subscriber::publish_events(
+        svc,
+        session,
+        pending.context.epoch,
+        vec![AgentRuntimeEvent::ChatItem {
+            item: codeterm_types::agent::chat_types::ChatMsg {
+                id: format!("{thread_id}:cold-start:{}", pending.send_id),
+                kind: "status".into(),
+                content: if show {
+                    cold_start_text(&agent)
+                } else {
+                    String::new()
+                },
+                ..Default::default()
+            },
+            thread_id,
+        }],
+        now(),
+    )
+    .await
+}
+
 async fn wait_for_completion(
     svc: &ServiceContext,
     session: &Arc<Session>,
@@ -607,13 +770,26 @@ async fn wait_for_completion(
     let mut cancelled = pending.cancelled.subscribe();
     loop {
         validate(svc, session, &pending.context)?;
-        if pending.settled.load(Ordering::Acquire)
-            || pending
+        let finished = if pending.input_only {
+            pending.observed.load(Ordering::Acquire)
+        } else {
+            pending.settled.load(Ordering::Acquire)
+                || pending.context.thread_id.as_deref().is_some_and(|thread| {
+                    session.completions.lock().contains(thread, &pending.turn)
+                })
+        };
+        if finished {
+            pending.settled.store(true, Ordering::Release);
+            return Ok(());
+        }
+        if pending.input_only
+            && pending
                 .context
                 .thread_id
                 .as_deref()
                 .is_some_and(|thread| session.completions.lock().contains(thread, &pending.turn))
         {
+            late::retire(svc, session, pending);
             pending.settled.store(true, Ordering::Release);
             return Ok(());
         }
@@ -689,6 +865,15 @@ async fn settle_failure(
         return Ok(());
     }
     validate(svc, session, &pending.context)?;
+    if pending.input_only {
+        if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id) {
+            svc.ui.emit(
+                "chat-send-status",
+                serde_json::to_value(status).unwrap_or_default(),
+            );
+        }
+        return Ok(());
+    }
     if pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(());
     }
@@ -757,11 +942,11 @@ async fn settle_failure(
 }
 
 pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
-    session
-        .turn_requests
-        .lock()
-        .values()
-        .any(|pending| pending.context.epoch == epoch && !pending.settled.load(Ordering::Acquire))
+    session.turn_requests.lock().values().any(|pending| {
+        !pending.input_only
+            && pending.context.epoch == epoch
+            && !pending.settled.load(Ordering::Acquire)
+    })
 }
 
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
@@ -808,8 +993,7 @@ pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation)
     ) && session.state.lock().mid_turn_input
 }
 
-/// A request aimed at the turn already running reports its outcome in its reply; that turn's own
-/// prompt keeps ownership of when the turn ends.
+/// A joined request owns input evidence, never completion of the foreground turn.
 pub(super) fn call_joins_turn(operation: &RuntimeOperation, call: &RpcCall) -> bool {
     matches!(
         operation,
@@ -839,6 +1023,7 @@ pub(super) fn open_turns(session: &Session, context: &RuntimeContext) -> Vec<Str
         .values()
         .filter(|pending| {
             pending.context.epoch == context.epoch
+                && !pending.input_only
                 && pending.context.binding_nonce == context.binding_nonce
                 && pending.context.thread_id == context.thread_id
                 && !pending.settled.load(Ordering::Acquire)
@@ -852,7 +1037,7 @@ pub(super) fn no_provider_turn(session: &Session, epoch: u64) -> bool {
     submit_owns_turn(session) && !completes_with_events(session) && !waiting(session, epoch)
 }
 
-fn completes_with_events(session: &Session) -> bool {
+pub(super) fn completes_with_events(session: &Session) -> bool {
     session
         .adapter
         .lock()
@@ -871,7 +1056,7 @@ pub(super) async fn cancel_timed_out(
         .turn_requests
         .lock()
         .values()
-        .filter(|pending| pending.context.epoch == epoch)
+        .filter(|pending| pending.context.epoch == epoch && !pending.input_only)
         .cloned()
         .collect::<Vec<_>>();
     for turn in &pending {

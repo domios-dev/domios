@@ -1,5 +1,6 @@
 use super::role_policy::CronSettlement;
 use super::ServiceContext;
+mod curator_owner;
 mod terminal;
 use crate::cron::store::{
     commit, CronCommitError, CronCommitted, CronCreateParams, CronJob, CronRunInfo, CronRunStatus,
@@ -10,6 +11,7 @@ use crate::service::message_gateway::DeliveryClass;
 use crate::service::messenger::MessageEnvelope;
 use crate::CronState;
 use crate::CronWake;
+pub use curator_owner::CronOwnerGone;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
@@ -344,10 +346,17 @@ impl ServiceContext {
         if let Some(reason) = store.unavailable_reason() {
             return Err(format!("cron storage unavailable: {reason}"));
         }
-        Ok(match workspace_id {
+        let mut jobs: Vec<CronJob> = match workspace_id {
             Some(ws) => store.list_for_workspace(ws).into_iter().cloned().collect(),
             None => store.list().to_vec(),
-        })
+        };
+        drop(store);
+        for job in &mut jobs {
+            if job.protected && self.curator_cron_orphan(job).unwrap_or(false) {
+                job.protected = false;
+            }
+        }
+        Ok(jobs)
     }
 
     pub fn cron_get(&self, cron: &CronState, id: &str) -> Result<CronJob, String> {
@@ -422,7 +431,18 @@ impl ServiceContext {
     }
 
     pub fn cron_delete(&self, cron: &CronState, wake: &CronWake, id: &str) -> Result<(), String> {
-        self.cron_delete_inner(cron, wake, id, false)
+        let id = {
+            let store = cron.lock();
+            resolve_cron_id_or_name(&store, id)?.to_string()
+        };
+        let job = cron.lock().get(&id).cloned();
+        if let Some(job) = job {
+            if job.protected && self.curator_cron_orphan(&job)? {
+                let plan = job.name.strip_prefix("curator:").unwrap().to_string();
+                return self.delete_owned_cron(cron, wake, &id, CronOwnerGone::Plan(plan));
+            }
+        }
+        self.cron_delete_inner(cron, wake, &id, false, None)
     }
 
     /// Tabs close and logs go only after the deletion committed; a refused or failed
@@ -433,6 +453,7 @@ impl ServiceContext {
         wake: &CronWake,
         id: &str,
         preserve_history: bool,
+        owner_gone: Option<&CronOwnerGone>,
     ) -> Result<(), String> {
         let (all_tabs, logs_dir) = {
             let store = cron.lock();
@@ -448,7 +469,25 @@ impl ServiceContext {
                 .collect();
             (tabs, store.job_logs_dir(id))
         };
-        let committed = commit(cron, |store| store.prepare_delete(id, preserve_history));
+        let committed = if let Some(owner) = owner_gone {
+            self.plan_store.with_owner_lifecycle_guard(|| {
+                self.validate_cron_owner(cron, id, owner)?;
+                Ok::<_, String>(commit(cron, |store| {
+                    if store.get(id).is_none() {
+                        return Err(format!("Cron job not found: {id}"));
+                    }
+                    Ok(crate::cron::store::Prepared::new(
+                        crate::cron::store::CronChange::Remove {
+                            id: id.to_string(),
+                            keep_history: preserve_history,
+                        },
+                        (),
+                    ))
+                }))
+            })?
+        } else {
+            commit(cron, |store| store.prepare_delete(id, preserve_history))
+        };
         if let Err(error) = &committed {
             if !error.applied() {
                 return Err(error.to_string());
@@ -842,7 +881,12 @@ impl ServiceContext {
         match spawn {
             Ok(handle) => {
                 run_info.tab_id = Some(handle.tab_id.clone());
-                let launch_owner = if !runtime_owner_prebound {
+                let prebound = runtime_owner_prebound
+                    || cron
+                        .lock()
+                        .get_tab_owner(&handle.tab_id)
+                        .is_some_and(|(own_job, own_run)| own_job == id && own_run == &run_id);
+                let launch_owner = if !prebound {
                     match self.admit_cron_handle(cron, &handle, id, &run_id) {
                         Ok(owner) => Some(owner),
                         Err(error) => {
@@ -853,7 +897,7 @@ impl ServiceContext {
                     None
                 };
                 // Register with the auto-complete watcher (cron flavor).
-                if let Some(owner) = launch_owner {
+                if let Some(owner) = launch_owner.filter(|owner| owner.pty_id().is_some()) {
                     let global_timeout = self.configuration().memory.worker_timeout_seconds;
                     let timeout = job_timeout.unwrap_or(global_timeout);
                     if job_timeout.is_some() {

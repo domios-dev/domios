@@ -1,0 +1,63 @@
+{
+  "id": "space-hall",
+  "name": "Concert hall",
+  "tags": [
+    "effects",
+    "reverb",
+    "hall",
+    "space"
+  ],
+  "technique": "reverb bus and lane send",
+  "knobReferences": [
+    "knob: lane.sends.reverb",
+    "knob: bus.reverb.type",
+    "knob: bus.reverb.decay",
+    "knob: bus.reverb.predelayMs",
+    "knob: bus.reverb.damp",
+    "knob: bus.reverb.hpfHz",
+    "knob: bus.reverb.mixGainDb",
+    "knob: bus.reverb.size"
+  ],
+  "formulas": [
+    "wet = reverb(send \u00d7 lane); mix = dry + wet \u00d7 10^(mixGainDb/20)"
+  ],
+  "why": "A shared reverb bus provides a hall space; adjust the send to preserve the dry source. See knowledge:capabilities-master and knowledge:capabilities-lane.",
+  "params": {
+    "lane.sends.reverb": {
+      "min": 0.1,
+      "max": 0.6,
+      "default": 0.3
+    },
+    "bus.reverb.decay": {
+      "min": 1.9599999999999997,
+      "max": 3.6399999999999997,
+      "default": 2.8
+    }
+  },
+  "recipe": {
+    "type": "effect",
+    "lane": {
+      "sends": {
+        "reverb": 0.3
+      }
+    },
+    "bus": {
+      "reverb": {
+        "type": "hall",
+        "decay": 2.8,
+        "predelayMs": 28,
+        "damp": 0.4,
+        "hpfHz": 180,
+        "mixGainDb": -7,
+        "size": 1.15
+      }
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio reverb bus",
+      "note": "Original MIT room, plate and hall DSP."
+    }
+  ],
+  "licence": "MIT"
+}

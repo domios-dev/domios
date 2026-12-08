@@ -19,11 +19,12 @@ export interface StreamCanvasProps {
   onViewport(viewport: StreamViewport): void;
   onHidden?(): void;
   onInput(input: StreamInput): void;
+  onTakeControl?(): void;
   onCopy?(): void;
   onPaste?(): void;
   onPick(point: PagePoint, anchor: PopoverAnchor): void;
   onHover(point: PagePoint): void;
-  onBlocked(): void;
+  onBlocked?(): void;
   onExitInteraction(): void;
   onCancelPick(): void;
   onSnip?(rect: PageRect, anchor: PopoverAnchor, frame: Rect): void;
@@ -47,11 +48,11 @@ export function StreamCanvas({
   onViewport,
   onHidden,
   onInput,
+  onTakeControl,
   onCopy,
   onPaste,
   onPick,
   onHover,
-  onBlocked,
   onExitInteraction,
   onCancelPick,
   onSnip = noop,
@@ -65,8 +66,8 @@ export function StreamCanvas({
   const suppressClick = useRef(false);
   const mousePointerId = useRef<number | null>(null);
   const stream = useStreamCanvas({ visible, canvasRef, stageRef, frames, decode, onViewport, onHidden, onError });
-  const latest = useRef({ interactive, stream, onInput });
-  latest.current = { interactive, stream, onInput };
+  const latest = useRef({ interactive, picking, snipping, stream, onInput });
+  latest.current = { interactive, picking, snipping, stream, onInput };
 
   useEffect(() => {
     if (interactive) canvasRef.current?.focus();
@@ -90,7 +91,7 @@ export function StreamCanvas({
     // React registers wheel listeners as passive, which would make preventDefault a no-op.
     const onWheel = (event: WheelEvent) => {
       const current = latest.current;
-      if (!current.interactive) return;
+      if (current.picking || current.snipping) return;
       event.preventDefault();
       const point = current.stream.mapPoint(event.clientX, event.clientY);
       if (point) current.onInput(wheelInput(point, event, current.stream.stageSize().height));
@@ -104,13 +105,13 @@ export function StreamCanvas({
       suppressClick.current = false;
       return;
     }
+    if (!interactive && !picking && !snipping && onTakeControl) {
+      onTakeControl();
+      return;
+    }
     const point = stream.mapPoint(event.clientX, event.clientY);
     if (picking) {
       if (point) onPick(point, { ...stream.localPoint(event.clientX, event.clientY), ...stream.stageSize() });
-      return;
-    }
-    if (!interactive) {
-      onBlocked();
       return;
     }
     if (point) onInput(clickInput(point, event.detail));
@@ -184,7 +185,13 @@ export function StreamCanvas({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLCanvasElement>) => {
-    const decision = decideKey(event.nativeEvent, { interactive, picking, origin: "surface" });
+    if (!interactive && !picking && !snipping && onTakeControl && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      onTakeControl();
+      return;
+    }
+    const decision = decideKey(event.nativeEvent, { interactive: true, picking, origin: "surface" });
     if (decision.action === "keep") return;
     if (decision.action === "copy" && !onCopy) return;
     if (decision.action === "paste" && !onPaste) return;
@@ -206,7 +213,7 @@ export function StreamCanvas({
         aria-roledescription="live view"
         aria-label={liveViewLabel(label, pageTitle)}
         aria-describedby={hintId}
-        tabIndex={interactive || picking ? 0 : -1}
+        tabIndex={0}
         data-mode={mode}
         className="ct-surface-canvas"
         onClick={onClick}

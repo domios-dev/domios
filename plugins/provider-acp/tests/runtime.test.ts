@@ -132,6 +132,29 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
   const fixture:Fixture = JSON.parse(fs.readFileSync(new URL(name,root),"utf8"));
   assert.equal(fixture.schemaVersion,1);
   for (const entry of fixture.operations) assertRuntimeOperation(entry.context ?? fixture.context,entry.operation);
+  if (["active-error-queued-prompt.json", "concurrent-rpc-refusal.json", "self-send-overlapping-prompts.json"].includes(name)) {
+    // These captures predate host-owned queuing; keep their original identities and
+    // assert the current boundary before exercising the next sequential prompt.
+    for (const index of [0,1]) {
+      const entry=fixture.operations[index];
+      const reply=fixture.rpc.find(record=>record.direction === "inbound" && "reply" in record && record.operation === index);
+      assert.ok(reply && "reply" in reply);
+      const context=entry.context ?? fixture.context;
+      assert.equal(hooks.runtimeResponse(context,entry.operation,hooks.runtimePlan(context,entry.operation).state,reply.reply).kind,"complete");
+    }
+    const first=fixture.operations[2], second=fixture.operations[3];
+    const firstContext=first.context ?? fixture.context, active=second.context ?? fixture.context;
+    const firstPlan=hooks.runtimePlan(firstContext,first.operation);
+    assert.equal(firstPlan.action.kind,"request");
+    assertPlanRefusal(hooks.runtimePlan(active,second.operation));
+    assert.equal(hooks.runtimeResponse(firstContext,first.operation,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}}).kind,"complete");
+    if (second.operation.kind !== "submitTurn") throw new Error("Expected submit fixture");
+    const {activeTurnId: _activeTurnId,...sequential}=second.operation;
+    const idle={...active,activeTurnId:undefined,activeTurns:[]};
+    assert.equal(hooks.runtimePlan(idle,sequential).action.kind,"request");
+    console.log(`✓ ACP ${name}: active input refused, sequential input admitted`);
+    return [];
+  }
   const plans = new Map<number,RuntimePlan>();
   const results:{operation:number; step:RuntimeStep}[] = [];
   const events:AgentEvent[] = [];
@@ -261,6 +284,42 @@ for (const name of names) {
 assert.deepEqual(fixtureFailures,[],"every shared fixture must obey runtime JSON and authority rules");
 const fixture:Fixture = JSON.parse(fs.readFileSync(new URL("initialize-new-prompt.json",root),"utf8"));
 const ctx = {...fixture.context,tabId:"authority-tab"};
+{
+  const runtime=loadHooks();
+  const unbound={...fixture.context,tabId:"native-compact-command",threadId:undefined};
+  const initialize:Operation={kind:"initialize"};
+  const initializePlan=runtime.runtimePlan(unbound,initialize);
+  const initialized=runtime.runtimeResponse(unbound,initialize,initializePlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{},authMethods:[]}});
+  const capabilities=JSON.parse(fs.readFileSync(new URL("../../../src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/fixtures/runtime-session-capabilities.json",import.meta.url),"utf8"));
+  assert.ok(initialized.kind === "complete" && initialized.result.kind === "initialized");
+  if(initialized.kind === "complete" && initialized.result.kind === "initialized") assert.deepEqual(plain(initialized.result.sessionCapabilities),capabilities.advertised);
+  const open:Operation={kind:"openThread",instructions:"opaque bootstrap must not prefix commands",settings:{}};
+  const opening=runtime.runtimePlan(unbound,open);
+  runtime.runtimeResponse(unbound,open,opening.state,{kind:"success",value:{sessionId:"compact-own"}});
+  const own={...unbound,threadId:"compact-own"};
+  const compact:Operation={kind:"control",threadId:own.threadId,action:"compact",value:null};
+  assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
+  const commands=(names:string[]):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:own.threadId,update:{sessionUpdate:"available_commands_update",availableCommands:names.map(name=>({name,description:"opaque"}))}}});
+  runtime.runtimeReduce(own,null,[commands(["compact"])]);
+  const plan=runtime.runtimePlan(own,compact);
+  assert.deepEqual(plain(plan.action),{kind:"request",call:{method:"session/prompt",params:{sessionId:own.threadId,prompt:[{type:"text",text:"/compact"}]}}});
+  const acknowledged=runtime.runtimeResponse(own,compact,plan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  assert.deepEqual(plain(acknowledged),{kind:"complete",result:{kind:"done"},events:[]});
+  const errorPlan=runtime.runtimePlan(own,compact);
+  const uncertain=runtime.runtimeResponse(own,compact,errorPlan.state,{kind:"error",error:{code:-32603,message:"opaque compact failure"}});
+  assert.deepEqual(plain(uncertain),{kind:"refused",reason:{code:"provider_refused",message:"opaque compact failure"},beforeAcceptance:false});
+  const lateContext={...own,restoredRowOrdinal:9,streamWindow:{frameSequences:[1],turnRequests:[]}};
+  const late=runtime.runtimeReduce(lateContext,null,[{kind:"notification",method:"session/update",params:{sessionId:own.threadId,update:{sessionUpdate:"compaction_update",compactionId:"late-native-completion",status:"completed"}}}]);
+  assert.deepEqual(plain(late.events.filter(event=>event.kind === "contextCompacted")),[{kind:"contextCompacted",threadId:own.threadId,itemId:"late-native-completion"}],"a failed request acknowledgement cannot discard later native lifecycle evidence");
+  runtime.runtimeReduce(own,null,[commands([])]);
+  assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
+  assert.throws(()=>runtime.runtimePlan(own,{...compact,threadId:"foreign"}));
+  assert.equal(runtime.runtimePlan({...own,bindingNonce:"rebound"},compact).action.kind,"refused");
+  const next:Operation={kind:"submitTurn",threadId:own.threadId,sendId:"after-compact",input:{text:"opaque next input",attachments:[]},settings:{}};
+  const nextPlan=runtime.runtimePlan(own,next);
+  assert.ok(nextPlan.action.kind === "request");
+  if(nextPlan.action.kind === "request") assert.deepEqual(plain((nextPlan.action.call.params as {prompt:JsonValue[]}).prompt),[{type:"text",text:"opaque bootstrap must not prefix commands"},{type:"text",text:"opaque next input"}]);
+}
 const init:Operation = {kind:"initialize"};
 const initPlan = hooks.runtimePlan(ctx,init);
 hooks.runtimeResponse(ctx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]}});
@@ -280,7 +339,7 @@ for (const resume of [false, true, null, "unsupported"]) {
   hooks.runtimeResponse(context,init,plan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:false,sessionCapabilities:{resume}},authMethods:[]}});
   assertPlanRefusal(hooks.runtimePlan(context,{kind:"resumeThread",threadId:"saved",instructions:"",settings:{}}));
 }
-assertPlanRefusal(hooks.runtimePlan(bound,{...submit,input:{text:"hello",attachments:[{id:"image",mimeType:"image/png",path:"/work/image.png"}]}}));
+assertPlanRefusal(hooks.runtimePlan(bound,{...submit,input:{text:"hello",attachments:[{id:"image",mimeType:"image/png"}]}}));
 const cancel:Operation = {kind:"interrupt",threadId:"own",activeTurnId:"turn"};
 assert.throws(()=>hooks.runtimePlan({...bound,activeTurnId:"turn",activeTurns:[{threadId:"foreign",turnId:"turn"}]},cancel),/active descendant has no known ancestry/);
 assert.throws(()=>hooks.runtimePlan(bound,cancel),/interrupt retargets turn/);
@@ -590,6 +649,127 @@ for (const [name, reason] of [
   assert.equal(fixture.rpc.some(frame=>frame.direction === "outbound" && frame.operation === 2),false);
 }
 console.log("✓ ACP unsupported attachments refuse with actionable reasons before any prompt");
+
+{
+  for (const [label, capabilities] of [
+    ["image=true", {promptCapabilities:{image:true}}],
+    ["image=false", {promptCapabilities:{image:false}}],
+    ["image=undeclared", {}],
+  ] as const) {
+    const instance=loadHooks();
+    const imgCtx={...fixture.context,tabId:`path-link-${label}`};
+    const initPlan=instance.runtimePlan(imgCtx,init);
+    instance.runtimeResponse(imgCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
+    const openPlan=instance.runtimePlan(imgCtx,open);
+    instance.runtimeResponse(imgCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
+    const imgBound={...imgCtx,threadId:"own"};
+    const text='Check <domios type="attachment" kind="image" path="/pad/inbox/large.png" /> and <domios type="attachment" kind="file" path="/pad/inbox/large.png" /> and <domios type="attachment" kind="file" path="/work/notes.md" />';
+    const plan=instance.runtimePlan(imgBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"path-link-send",
+      input:{
+        text,
+        attachments:[
+          {id:"small",mimeType:"image/png",data:"iVBORw0KGgo=",path:"/opaque/small.png"},
+          {id:"large",mimeType:"image/png",path:"/pad/inbox/large.png"},
+          {id:"remote",mimeType:"image/webp",url:"https://example.invalid/pic.webp"},
+        ],
+      },
+      settings:{},
+    });
+    assert.equal(plan.action.kind,"request",`path-backed images succeed for ${label}`);
+    if (plan.action.kind === "request") {
+      const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
+      const expectedFirst=label === "image=true"
+        ? {type:"image",data:"iVBORw0KGgo=",mimeType:"image/png"}
+        : {type:"resource_link",uri:"file:///opaque/small.png",name:"small.png",mimeType:"image/png"};
+      assert.deepEqual(plain(prompt),[
+        {type:"text",text:"Startup instructions"},
+        {type:"text",text},
+        expectedFirst,
+        {type:"resource_link",uri:"file:///pad/inbox/large.png",name:"large.png",mimeType:"image/png"},
+        {type:"resource_link",uri:"https://example.invalid/pic.webp",name:"remote",mimeType:"image/webp"},
+        {type:"resource_link",uri:"file:///work/notes.md",name:"notes.md"},
+      ],`blocks and seenPaths dedup match for ${label}`);
+    }
+  }
+}
+console.log("✓ ACP path-backed images emit resource_link across image capability modes without duplicating seenPaths");
+
+{
+  for (const [label, capabilities] of [
+    ["audio=true", {promptCapabilities:{audio:true}}],
+    ["audio=false", {promptCapabilities:{audio:false}}],
+    ["audio=undeclared", {}],
+  ] as const) {
+    const instance=loadHooks();
+    const audioCtx={...fixture.context,tabId:`audio-link-${label}`};
+    const initPlan=instance.runtimePlan(audioCtx,init);
+    instance.runtimeResponse(audioCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
+    const openPlan=instance.runtimePlan(audioCtx,open);
+    instance.runtimeResponse(audioCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
+    const audioBound={...audioCtx,threadId:"own"};
+    const text='Listen <domios type="attachment" kind="voice" path="/pad/inbox/large.wav" /> and read '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/notes.txt" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/bundle.zip" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/config.json" /> '
+      + '<domios type="attachment" kind="text" path="/pad/inbox/snippet.txt" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/large.wav" />';
+    const plan=instance.runtimePlan(audioBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"audio-link-send",
+      input:{
+        text,
+        attachments:[
+          {id:"small-voice",mimeType:"audio/webm",data:"T2dn",path:"/opaque/small.webm"},
+          {id:"large-voice",mimeType:"audio/wav",path:"/pad/inbox/large.wav"},
+          {id:"remote-voice",mimeType:"audio/mpeg",url:"https://example.invalid/note.mp3"},
+        ],
+      },
+      settings:{},
+    });
+    assert.equal(plan.action.kind,"request",`path-backed audio succeeds for ${label}`);
+    if (plan.action.kind === "request") {
+      const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
+      const expectedFirst=label === "audio=true"
+        ? {type:"audio",data:"T2dn",mimeType:"audio/webm"}
+        : {type:"resource_link",uri:"file:///opaque/small.webm",name:"small.webm",mimeType:"audio/webm"};
+      assert.deepEqual(plain(prompt),[
+        {type:"text",text:"Startup instructions"},
+        {type:"text",text},
+        expectedFirst,
+        {type:"resource_link",uri:"file:///pad/inbox/large.wav",name:"large.wav",mimeType:"audio/wav"},
+        {type:"resource_link",uri:"https://example.invalid/note.mp3",name:"remote-voice",mimeType:"audio/mpeg"},
+        {type:"resource_link",uri:"file:///pad/inbox/report.pdf",name:"report.pdf"},
+        {type:"resource_link",uri:"file:///pad/inbox/notes.txt",name:"notes.txt"},
+        {type:"resource_link",uri:"file:///pad/inbox/bundle.zip",name:"bundle.zip"},
+        {type:"resource_link",uri:"file:///pad/inbox/config.json",name:"config.json"},
+        {type:"resource_link",uri:"file:///pad/inbox/snippet.txt",name:"snippet.txt"},
+      ],`audio and non-media resource_link blocks match for ${label}`);
+    }
+
+    const refusalInput=label === "audio=true"
+      ? {text:"Listen",attachments:[{id:"missing-bytes",mimeType:"audio/webm"}]}
+      : {text:"Listen",attachments:[{id:"no-path-audio",mimeType:"audio/webm",data:"T2dn"}]};
+    const expectedRefusal=label === "audio=true"
+      ? "Audio attachment bytes are unavailable. The message was not sent."
+      : "This ACP agent did not declare audio support. Remove audio attachments before sending.";
+    const refused=instance.runtimePlan(audioBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"audio-refuse-send",
+      input:refusalInput,
+      settings:{},
+    });
+    assertPlanRefusal(refused);
+    assert.equal(refused.action.kind === "refused" ? refused.action.reason : "", expectedRefusal);
+  }
+}
+console.log("✓ ACP path-backed audio and non-media files emit resource_link without duplicating seenPaths, and path-less audio refuses cleanly");
 
 for (const offered of [false,true]) {
   const instance=loadHooks();

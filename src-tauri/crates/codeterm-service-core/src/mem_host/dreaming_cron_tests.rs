@@ -30,7 +30,7 @@ mod tests {
     fn ensure_dreaming_cron_idempotent() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         let first = ensure_dreaming(&mut store).unwrap();
@@ -62,7 +62,7 @@ mod tests {
     fn legacy_jitter_90min_migrates_to_30min() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).unwrap();
@@ -96,7 +96,7 @@ mod tests {
     fn legacy_3am_schedule_migrates_to_6am() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).unwrap();
@@ -129,7 +129,7 @@ mod tests {
     fn legacy_schedule_migration_recomputes_next_run() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).unwrap();
@@ -179,7 +179,7 @@ mod tests {
     fn custom_user_schedule_is_preserved() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).unwrap();
@@ -212,7 +212,7 @@ mod tests {
     fn fresh_dream_task_uses_runnable_run_subcommand() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).unwrap();
@@ -233,7 +233,7 @@ mod tests {
     fn stale_bare_dream_task_self_heals() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     fn dream_cron_enabled_state_round_trips_through_store() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir);
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
 
         ensure_dreaming(&mut store).expect("create dream cron");

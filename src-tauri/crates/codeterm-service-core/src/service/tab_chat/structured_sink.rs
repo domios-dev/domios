@@ -278,6 +278,7 @@ fn is_already_stored_inbound(msg: &ChatMsg) -> bool {
             matches!(
                 marker.kind.as_str(),
                 "tab"
+                    | "cli"
                     | "report"
                     | "system"
                     | "reminder"

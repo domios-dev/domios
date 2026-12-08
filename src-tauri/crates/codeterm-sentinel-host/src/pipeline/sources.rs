@@ -209,10 +209,8 @@ fn run_with_probe(
     }
 }
 
-fn reading_result(step: &Step, reading: SourceReading) -> StepResult {
-    let route = if reading.state == "done"
-        || (reading.state == "failing" && !step.on.contains_key("failing"))
-    {
+fn reading_result(_step: &Step, reading: SourceReading) -> StepResult {
+    let route = if reading.state == "done" {
         StepOutcome::Done
     } else {
         StepOutcome::Bucket(reading.state.clone())

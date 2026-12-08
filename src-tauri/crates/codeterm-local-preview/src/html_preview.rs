@@ -3,12 +3,10 @@ use serde::Serialize;
 
 mod canvas_file;
 mod file;
-pub use canvas_file::{
-    is_canvas_file, probe_canvas_file, write_canvas_file, CanvasWrite, CANVAS_FILE_LIMIT,
-};
+pub use canvas_file::{is_canvas_file, CANVAS_FILE_LIMIT};
 pub use file::checked_path;
 mod pad_inbox;
-use file::PreviewSource;
+use file::{PinnedFile, PreviewSource};
 pub use pad_inbox::write_pad_inbox;
 
 pub fn open_pad_share_source(
@@ -98,6 +96,107 @@ pub fn read_image_artifact_file(
 }
 
 pub use codeterm_wire::api_contracts::LocalPreviewFile;
+
+pub struct PassiveMediaSource {
+    pub path: std::path::PathBuf,
+    pub mime: &'static str,
+    pub size: u64,
+    source: PinnedFile,
+}
+
+impl PassiveMediaSource {
+    /// Opens and closes the file per chunk: leases and stalled streams must never block deletion.
+    pub fn read_exact_at(&mut self, offset: u64, length: usize) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        if length > 65536 || offset > self.size {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let available = self.size.saturating_sub(offset) as usize;
+        let count = length.min(available);
+        let mut bytes = vec![0u8; count];
+        if count > 0 {
+            let mut source = self.source.open()?;
+            source.file.seek(SeekFrom::Start(offset))?;
+            source.file.read_exact(&mut bytes)?;
+        }
+        Ok(bytes)
+    }
+}
+
+pub fn passive_media_mime(path: &std::path::Path) -> Option<&'static str> {
+    match extension(path).as_str() {
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "ogg" | "oga" => Some("audio/ogg"),
+        "m4a" => Some("audio/mp4"),
+        "weba" => Some("audio/webm"),
+        "flac" => Some("audio/flac"),
+        "mp4" | "m4v" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mov" => Some("video/quicktime"),
+        "glb" => Some("model/gltf-binary"),
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+pub fn is_passive_media_mime(mime: &str) -> bool {
+    let bare = mime.split(';').next().unwrap_or(mime).trim();
+    matches!(
+        bare.to_ascii_lowercase().as_str(),
+        "audio/mpeg"
+            | "audio/wav"
+            | "audio/ogg"
+            | "audio/mp4"
+            | "audio/webm"
+            | "audio/flac"
+            | "video/mp4"
+            | "video/webm"
+            | "video/quicktime"
+            | "model/gltf-binary"
+            | "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+    )
+}
+
+pub fn open_passive_media_guarded(
+    raw: &str,
+    guard: impl Fn(&std::path::Path, Option<&std::path::Path>) -> Result<(), String>,
+) -> Result<PassiveMediaSource, String> {
+    let source = PreviewSource::open(raw, &guard)?;
+    let mime = passive_media_mime(&source.path)
+        .ok_or_else(|| "Unsupported passive media file extension".to_string())?;
+    if source.size == 0 {
+        return Err("Passive media source is empty".into());
+    }
+    let pinned = PinnedFile::new(checked_path(raw)?, &source)
+        .map_err(|error| format!("Unable to open preview file: {error}"))?;
+    Ok(PassiveMediaSource {
+        path: source.path,
+        mime,
+        size: source.size,
+        source: pinned,
+    })
+}
+
+pub fn open_passive_media_file(
+    raw: &str,
+    policy: &crate::PreviewPolicy,
+) -> Result<PassiveMediaSource, String> {
+    open_passive_media_guarded(raw, |path, canonical| {
+        policy.authorize_passive_media(path, canonical)
+    })
+}
 
 pub(crate) fn extension(path: &std::path::Path) -> String {
     path.extension()

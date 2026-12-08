@@ -80,6 +80,22 @@ describe("pairedWorkspaceProjection", () => {
     expect(identity.installation?.installation_id).toBe(INST_ID);
   });
 
+  it("lists a CLI-spawned session of the peer's General workspace after its Main", () => {
+    const tab = (id: string, extra: Partial<Tab> = {}): Tab => ({
+      id, pty_id: null, tab_type: "Terminal", title: id, cwd: null, agent_type: "claude", agent_session_id: null, workspace_id: "ws-general", ...extra,
+    });
+    const spawned = tab("spawned");
+    const main = tab("main", { protected: true, role: "Manager", role_profile: "general_agent" });
+    const shellTab = tab("utility", { hidden: true });
+    const snapshot: MultiplexerState = {
+      workspaces: [{ id: "ws-general", name: "General", cwd: "/g", tabs: ["spawned", "main", "utility"], active_tab_id: "main", protected: true }],
+      active_workspace_id: "ws-general",
+      tabs: { spawned, main, utility: shellTab },
+      focused_tab_id: "main",
+    };
+    expect(projectPairedGeneral(PEER_ID, snapshot).map((s) => s.tab.id)).toEqual(["main", "spawned"]);
+  });
+
   it("keeps a protected first-run Main tab visible in projectPairedGeneral and observedGeneralViewers", () => {
     const firstRunMain: Tab = {
       id: "tab-first-run-main",

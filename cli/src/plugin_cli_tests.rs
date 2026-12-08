@@ -134,10 +134,25 @@ fn plugin_subcommands_parse() {
         PluginAction::ReceiverTarget { id, set: None, clear: false } if id == "receiver"
     ));
 
-    // `validate` must resolve as the built-in verb, not the `<id> <verb>` passthrough.
+    // `validate`, `export`, and `import` must resolve as built-in verbs, not `<id> <verb>` passthrough.
     assert!(matches!(
         parse_plugin(&["validate", "./provider-demo"]),
         PluginAction::Validate { dir } if dir == "./provider-demo"
+    ));
+
+    assert!(matches!(
+        parse_plugin(&["export", "my-plugin", "--out", "out.dompl"]),
+        PluginAction::Export { id, out: Some(path) } if id == "my-plugin" && path == "out.dompl"
+    ));
+
+    assert!(matches!(
+        parse_plugin(&["import", "./my-plugin.dompl"]),
+        PluginAction::Import { file, accept: false } if file == "./my-plugin.dompl"
+    ));
+
+    assert!(matches!(
+        parse_plugin(&["import", "./my-plugin.dompl", "--accept"]),
+        PluginAction::Import { file, accept: true } if file == "./my-plugin.dompl"
     ));
 }
 

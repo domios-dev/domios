@@ -95,11 +95,21 @@ export function myMachinesView({ account, snapshot, listFailure = null, now }: M
   };
 }
 
+function machineLastSeenAt(row: AccountMachineRow, now: number): number | null {
+  let best = row.authenticated_at;
+  for (const candidate of [row.membership_expires_at, row.endpoint?.expires_at]) {
+    if (typeof candidate === "number" && candidate > 0 && candidate <= now && (best === null || candidate > best)) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 function machineRow(row: AccountMachineRow, pair: LocalPairFact | null, now: number, usable: boolean, phase?: ConnectionPhase, label?: string): MachineRowView {
   const name = label ?? cleanMachineName(row.display_name) ?? "Unnamed machine";
   const target: MeshTarget = { installation_id: row.installation_id, key_id: row.key_id, key_generation: row.key_generation, slot_revision: row.slot_revision };
   const base = { key: row.installation_id, name, displayName: row.display_name, transport: row.endpoint?.transport, online: pair?.online ?? null,
-    target: usable ? target : null, pairInstanceId: pair?.instance_id ?? null, lastSeenAt: row.authenticated_at, admittedAt: row.admitted_at,
+    target: usable ? target : null, pairInstanceId: pair?.instance_id ?? null, lastSeenAt: machineLastSeenAt(row, now), admittedAt: row.admitted_at,
     canSignOut: usable && row.presence !== "signed_out", controls: { revoke: usable && row.active ? target : null } };
   if (!row.active || row.eligibility === "revoked") return { ...base, status: "revoked", detail: "Removed from your mesh", online: false };
   if (row.presence === "signed_out") return { ...base, status: "signed_out", detail: `Sign in on ${name}`, online: false };

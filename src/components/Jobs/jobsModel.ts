@@ -52,13 +52,13 @@ export function matchesJobsFilter(filter: JobsFilter, workspaceId: string, teamI
     && (filter.teamId === null || (teamId ?? null) === filter.teamId);
 }
 
-export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentinels: readonly BlueprintScenarioJob[], blueprints: readonly BlueprintJob[] = []): MergedJob[] {
+export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentinels: readonly BlueprintScenarioJob[], blueprints: readonly BlueprintJob[] = [], teamNames: ReadonlyMap<string, string> = new Map()): MergedJob[] {
   const blueprintIds = new Set(blueprints.map((job) => JSON.stringify([job.identity.workspace_id, job.pipeline.id])));
   const jobs: MergedJob[] = [
     ...crons.filter((job) => matchesJobsFilter(filter, job.workspace_id, job.team_id)).map((cron): MergedJob => ({
       kind: "cron",
       cron,
-      title: cron.role === "curator" ? "Curator rounds" : cron.name,
+      title: cron.role === "curator" ? `Curator rounds · ${(cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task}` : cron.name,
       active: cron.enabled || cronState(cron) === "Running",
       state: cronState(cron),
     })),

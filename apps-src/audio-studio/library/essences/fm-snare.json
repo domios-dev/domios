@@ -1,0 +1,81 @@
+{
+  "id": "fm-snare",
+  "name": "FM noise snare",
+  "tags": [
+    "percussion",
+    "snare",
+    "noise"
+  ],
+  "technique": "FM body and filtered noise",
+  "knobReferences": ["knob: native:fm.amp.env", "knob: native:fm.amp.gain", "knob: native:fm.amp.velocity", "knob: native:fm.filter.cutoff", "knob: native:fm.filter.q", "knob: native:fm.filter.type", "knob: native:fm.fm.algorithm", "knob: native:fm.noise.band", "knob: native:fm.noise.color", "knob: native:fm.noise.env", "knob: native:fm.noise.level", "knob: native:fm.op1.env", "knob: native:fm.op1.level", "knob: native:fm.op1.ratio", "knob: native:fm.op2.env", "knob: native:fm.op2.feedback", "knob: native:fm.op2.level", "knob: native:fm.op2.ratio", "knob: native:fm.op3.level", "knob: native:fm.op4.level"],
+  "formulas": [
+    "s(t) = A(t) sin(2πfct + I(t) sin(2πfmt)) + n(t)"
+  ],
+  "why": "A short body gives weight beneath a filtered noise tail.",
+  "params": {
+    "noise.level": {
+      "min": 0.5,
+      "max": 1,
+      "default": 1.0
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "fm",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.001,
+        "d": 0.18,
+        "s": 0.0,
+        "r": 0.05,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.8,
+      "fm.algorithm": "2>1",
+      "op1.ratio": 1.0,
+      "op1.level": 0.45,
+      "op1.env": {
+        "a": 0.0005,
+        "d": 0.055,
+        "s": 0.0,
+        "r": 0.015,
+        "curve": "exp"
+      },
+      "op2.ratio": 1.87,
+      "op2.level": 0.72,
+      "op2.env": {
+        "a": 0.0005,
+        "d": 0.032,
+        "s": 0.0,
+        "r": 0.01,
+        "curve": "exp"
+      },
+      "op2.feedback": 0.4,
+      "op3.level": 0,
+      "op4.level": 0,
+      "noise.level": 1.0,
+      "noise.color": "white",
+      "noise.band": {
+        "lo": 900,
+        "hi": 7500
+      },
+      "noise.env": {
+        "a": 0.001,
+        "d": 0.16,
+        "s": 0.0,
+        "r": 0.045,
+        "curve": "exp"
+      },
+      "filter.type": "highpass",
+      "filter.cutoff": 140,
+      "filter.q": 0.8
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

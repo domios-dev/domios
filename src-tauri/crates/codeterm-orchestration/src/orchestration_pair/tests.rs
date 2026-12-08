@@ -387,12 +387,12 @@ fn both_pair_startup_identities_name_the_reserved_team_and_no_plan() {
 }
 
 #[test]
-fn failed_pair_launch_releases_a_newly_minted_team() {
+fn failed_pair_launch_detaches_members_and_preserves_unverified_team() {
     let (mut mux, _, reserved) = reserved_pair();
 
     release_minted_pair_team(&mut mux, &reserved);
 
-    assert!(mux.get_team(&reserved.team.id).is_none());
+    assert!(mux.get_team(&reserved.team.id).is_some());
     for tab_id in [&reserved.orchestrator_tab_id, reserved.planner_tab_id()] {
         assert_eq!(mux.get_tab(tab_id).unwrap().team_id, None);
     }
@@ -756,7 +756,7 @@ fn pair_preflight_accepts_spawnable_chat_backend_providers() {
 
 // either role failing to launch must not leave a half-pair behind.
 #[test]
-fn pair_rollback_removes_both_reserved_tabs_and_minted_team() {
+fn pair_rollback_removes_reserved_tabs_and_reports_retained_team() {
     let (mux, _) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
     let workspace_id = mux.list_workspaces()[0].id.clone();
     let fixture = crate::test_fixture::ServiceFixture::new(mux);
@@ -777,10 +777,13 @@ fn pair_rollback_removes_both_reserved_tabs_and_minted_team() {
 
     let errors = rollback_pair_tabs(&fixture.service, &reserved);
 
-    assert!(errors.is_empty(), "rollback errors: {errors:?}");
+    assert_eq!(
+        errors,
+        vec![format!("Team {team_id} remains after pair rollback")]
+    );
     let mux = fixture.service.mux.read();
     assert!(tab_ids.iter().all(|tab_id| mux.get_tab(tab_id).is_none()));
-    assert!(mux.get_team(&team_id).is_none());
+    assert!(mux.get_team(&team_id).is_some());
 }
 
 // spawn_agent may return before it owns cleanup of the existing pair Tab ids.
@@ -822,7 +825,7 @@ fn pair_orchestrator_launch_failure_leaves_no_pair_tabs() {
     assert!(error.contains("Failed to spawn Orchestrator"), "{error}");
     let mux = fixture.service.mux.read();
     assert_eq!(mux.snapshot().tabs.len(), tabs_before);
-    assert_eq!(mux.team_count(), teams_before);
+    assert_eq!(mux.team_count(), teams_before + 1);
     assert!(fixture.service.plan_store.list_index().unwrap().is_empty());
 }
 
@@ -874,7 +877,7 @@ fn pair_orchestrator_launch_failure_preserves_claimed_tab() {
     );
     let mux = fixture.service.mux.read();
     assert_eq!(mux.snapshot().tabs.len(), tabs_before);
-    assert_eq!(mux.team_count(), teams_before);
+    assert_eq!(mux.team_count(), teams_before + 1);
     let restored = mux
         .get_tab(&picker_tab_id)
         .expect("the caller's claimed picker Tab must remain");
@@ -928,7 +931,7 @@ fn pair_planner_launch_failure_preserves_claimed_tab_and_removes_created_tab() {
     assert!(error.contains("Failed to spawn Planner"), "{error}");
     let mux = fixture.service.mux.read();
     assert_eq!(mux.snapshot().tabs.len(), tabs_before);
-    assert_eq!(mux.team_count(), teams_before);
+    assert_eq!(mux.team_count(), teams_before + 1);
     let restored = mux
         .get_tab(&picker_tab_id)
         .expect("the caller's claimed picker Tab must remain");

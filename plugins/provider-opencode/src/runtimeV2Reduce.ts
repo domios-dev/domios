@@ -1,33 +1,32 @@
 import type {AgentEvent, ChatMsg, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReduction} from "@codeterm/plugin-sdk";
-import {attachmentUrl, fail, json, list, object, text, utf8Length} from "./runtimeProtocol";
-import {binding} from "./runtimeState";
+import {fail, json, object, text, utf8Length} from "./runtimeProtocol";
+import {binding, modelContextLimit} from "./runtimeState";
 import {contentId, toolId, v2Content} from "./runtimeV2Projection";
+import {partialJsonObject} from "./runtimeLiveWork";
 import {v2Prompt} from "./runtimeV2Requests";
 import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
+import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, observeDurable, promotedInputs, type V2InputState} from "./runtimeV2Input";
 
-interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string}}
-interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;parts:Record<string,Part>}
+// `raw` is the streamed argument text of a tool whose call has not started yet.
+interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string};raw?:string}
+const RAW_INPUT_BYTES=64*1024;
+const STATE_OUTPUT_CHARS=16*1024;
+interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;model?:string;compacting?:boolean;compactionId?:string;compactionExecution?:string;parts:Record<string,Part>;inputs:V2InputState}
 function current(ctx:RuntimeContext, raw:JsonValue):State {
   const old=object(raw);
-  if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return {protocol:"v2",epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,seen:[],evidenced:[],completed:[],pendingPrompts:[],parts:Object.create(null)};
+  if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return {protocol:"v2",epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,seen:[],evidenced:[],completed:[],pendingPrompts:[],parts:Object.create(null),inputs:inputState()};
   const state=old as unknown as State;
-  return {...state,seen:[...state.seen],evidenced:[...state.evidenced],completed:[...state.completed],pendingPrompts:[...(state.pendingPrompts ?? [])],parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part,part:{...part.part}}]))};
-}
-function witness(ctx:RuntimeContext, sequence:number|undefined, sendId?:string) {
-  return ctx.streamWindow?.turnRequests?.find(value=>(!sendId || value.sendId === sendId) && value.written && value.afterSequence !== undefined && sequence !== undefined && sequence > value.afterSequence);
+  return {...state,inputs:inputState(state.inputs),seen:[...state.seen],evidenced:[...state.evidenced],completed:[...state.completed],pendingPrompts:[...(state.pendingPrompts ?? [])],parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part,part:{...part.part}}]))};
 }
 function echoed(ctx:RuntimeContext, state:State, data:Record<string,unknown>, sequence:number|undefined, created:number|undefined, events:AgentEvent[]):void {
   const id=text(data.inboxID), item=object(data.item), payload=object(item.payload);
   const planned=binding(ctx).sends.find(send=>send.messageId === id);
-  if (!planned || item.type !== "user" || state.evidenced.includes(planned.sendId)) return;
-  const claim=ctx.claimedSends.find(claim=>claim.sendId === planned.sendId && claim.threadId === ctx.threadId), proof=witness(ctx,sequence,planned.sendId);
-  if (!claim || !proof || payload.text !== claim.input.text) return;
-  const files=list(payload.files).map(object);
-  if (files.length !== claim.input.attachments.length || files.some((file,index)=>file.uri !== attachmentUrl(claim.input.attachments[index]))) return;
+  if (!planned || planned.joinedTurnId || item.type !== "user" || state.evidenced.includes(planned.sendId)) return;
+  const proof=inputWitness(ctx,sequence,planned.sendId);
+  if (!proof || !exactInput(ctx,planned,payload)) return;
   state.evidenced.push(planned.sendId);
-  events.push({kind:"chatItem",threadId:ctx.threadId!,item:{id:planned.messageId,seq:++state.seq,type:"user",content:claim.input.text,...(created !== undefined ? {timestamp:new Date(created).toISOString()} : {}),attachments:claim.input.attachments.map(attachment=>({id:attachment.id,mimeType:attachment.mimeType,url:attachmentUrl(attachment)}))}},
-    {kind:"sendEvidence",threadId:ctx.threadId!,sendId:planned.sendId,turnId:proof.turnId,itemId:planned.messageId});
+  events.push(...inputEvents(ctx,planned,proof.turnId,()=>++state.seq,created));
 }
 function toolRow(message:string, part:Record<string,unknown>, seq:number, finished:boolean, timestamp?:number):ChatMsg|undefined {
   const row=v2Content(message,part,0,seq,timestamp);
@@ -38,11 +37,18 @@ function toolRow(message:string, part:Record<string,unknown>, seq:number, finish
   }
   return row;
 }
+// Running output is re-sent whole by each progress event; state keeps only its tail.
+function storedPart(part:Record<string,unknown>):Record<string,unknown> {
+  const state=object(part.state), metadata=object(state.metadata);
+  if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
+  return {...part,state:{...state,metadata:{...metadata,output:metadata.output.slice(-STATE_OUTPUT_CHARS)}}};
+}
 export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly RuntimeFrame[]):RuntimeReduction {
   const loginEvents=v2LoginEvents(ctx,frames);
   if (!ctx.threadId) return {state:raw,events:loginEvents};
   const state=current(ctx,raw), events:AgentEvent[]=[...loginEvents];
   const emit=(row:ChatMsg)=>events.push({kind:"chatItem",threadId:ctx.threadId!,item:row});
+  const streamedInputs=new Map<string,string>();
   for (let index=0;index<frames.length;index++) {
     const frame=frames[index], event=object(frame.params), data=object(event.data), type=String(event.type), id=text(event.id);
     if (event.location && text(object(event.location).directory)?.replace(/\\/g,"/").replace(/\/$/,"") !== ctx.cwd.replace(/\\/g,"/").replace(/\/$/,"")) continue;
@@ -62,7 +68,42 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     if (!id || state.seen.includes(id)) continue;
     state.seen.push(id);state.seen=state.seen.slice(-512);
     const sequence=ctx.streamWindow?.frameSequences?.[index];
-    const turn=state.turn ?? ctx.activeTurnId ?? witness(ctx,sequence)?.turnId;
+    const turn=state.turn ?? ctx.activeTurnId ?? inputWitness(ctx,sequence)?.turnId;
+    const durable=durableSequence(event,ctx.threadId);
+    const deferredExecution=state.compacting && ["session.execution.started","session.execution.succeeded"].includes(type);
+    if (durable !== undefined && !deferredExecution) observeDurable(state.inputs,durable);
+    if (type === "session.compaction.started") {
+      state.compacting=true;
+      state.compactionId=text(data.inputID) ?? id.replace(/^evt_/,"msg_");
+      if (state.turn?.startsWith(`${ctx.threadId}:execution:`)) state.compactionExecution=state.turn;
+      events.push({kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"});
+      continue;
+    }
+    if (type === "session.compaction.ended") {
+      state.compacting=false;
+      const model=object(data.model);
+      if (text(model.providerID) && text(model.id)) state.model=`${model.providerID}/${model.id}`;
+      const tokens=object(data.tokens);
+      const postTokens=tokens.output;
+      if (typeof postTokens === "number" && Number.isSafeInteger(postTokens) && postTokens >= 0) {
+        const limit=modelContextLimit(ctx,state.model);
+        events.push({kind:"context",threadId:ctx.threadId,used_tokens:postTokens,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {})});
+      }
+      events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:state.compactionId ?? id,seq:++state.seq,type:"system",content:"",timelineMarker:{kind:"context_compaction"}}},
+        {kind:"turnState",threadId:ctx.threadId,state:"idle"});
+      delete state.compactionId;
+      continue;
+    }
+    if (type === "session.compaction.failed") {
+      state.compacting=false;
+      const errorMessage=text(object(data.error).message) ?? "Context compaction failed";
+      const itemId=state.compactionId ?? text(data.inputID) ?? id;
+      const timestamp=typeof event.created === "number" ? {timestamp:new Date(event.created).toISOString()} : {};
+      events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:itemId,seq:++state.seq,type:"system",content:errorMessage,systemSubtype:"api_error",...timestamp}},
+        {kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"});
+      delete state.compactionId;
+      continue;
+    }
     if (frame.kind === "request") {
       const prompt=v2Prompt(ctx,frame);
       if (prompt) {
@@ -71,12 +112,36 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       }
       continue;
     }
-    if (type === "session.inbox.enqueued") {echoed(ctx,state,data,sequence,typeof event.created === "number" ? event.created : undefined,events);continue;}
+    if (type === "session.inbox.enqueued" || type === "session.inbox.delivered") {
+      joinedInput(ctx,state.inputs,event,sequence);
+      if (type === "session.inbox.enqueued") echoed(ctx,state,data,sequence,typeof event.created === "number" ? event.created : undefined,events);
+      events.push(...promotedInputs(ctx,state.inputs,state.evidenced,()=>++state.seq));
+      continue;
+    }
     if (type === "session.execution.started") {
-      if (turn && !state.completed.includes(turn)) {state.turn=turn;events.push({kind:"turnState",threadId:ctx.threadId,turnId:turn,state:"working"});}
+      if (state.compacting) continue;
+      delete state.compactionExecution;
+      if (state.inputs.lifecycle !== undefined && durable === undefined) continue;
+      const previous=state.inputs.executions[state.inputs.executions.length-1];
+      const candidate=previous && ctx.activeTurnId && ctx.activeTurnId !== previous.turn ? ctx.activeTurnId : turn;
+      const actual=!(durable !== undefined && state.inputs.lifecycle !== undefined && durable <= state.inputs.lifecycle) && candidate && !state.completed.includes(candidate) && candidate !== previous?.turn ? candidate : `${ctx.threadId}:execution:${id}`;
+      if (durable !== undefined && !executionStarted(state.inputs,durable,actual)) continue;
+      if (previous && previous.turn !== actual && !state.completed.includes(previous.turn)) state.completed.push(previous.turn);
+      if (durable !== undefined || turn && !state.completed.includes(turn)) {state.turn=actual;events.push({kind:"turnState",threadId:ctx.threadId,turnId:actual,state:"working"});}
+      events.push(...promotedInputs(ctx,state.inputs,state.evidenced,()=>++state.seq));
       continue;
     }
     if (["session.execution.succeeded","session.execution.failed","session.execution.interrupted","session.error"].includes(type)) {
+      if (state.compacting && type === "session.execution.succeeded") continue;
+      if (state.inputs.lifecycle !== undefined && durable === undefined) continue;
+      if (durable !== undefined && !executionEnded(state.inputs,durable)) continue;
+      if (type === "session.execution.succeeded" && state.compactionExecution && state.turn === state.compactionExecution) {
+        if (!state.completed.includes(state.turn)) state.completed.push(state.turn);
+        delete state.turn;
+        delete state.compactionExecution;
+        continue;
+      }
+      delete state.compactionExecution;
       if (!turn || !state.completed.includes(turn)) {
         if (turn) state.completed.push(turn);
         state.pendingPrompts=[];
@@ -106,14 +171,22 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     const message=text(data.assistantMessageID);
     if (!message) continue;
     if (type === "session.step.started") {
+      delete state.compactionExecution;
       const model=object(data.model);
-      if (text(model.providerID) && text(model.id)) events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model:`${model.providerID}/${model.id}`,...(text(model.variant) ? {effort:String(model.variant)} : {})}});
+      if (text(model.providerID) && text(model.id)) {
+        state.model=`${model.providerID}/${model.id}`;
+        events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model:state.model,...(text(model.variant) ? {effort:String(model.variant)} : {})}});
+      }
       continue;
     }
     if (type === "session.step.ended") {
       const tokens=object(data.tokens), cache=object(tokens.cache);
       const counts=[tokens.input,tokens.output,tokens.reasoning,cache.read,cache.write];
-      if (counts.every(value=>typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:message,input_tokens:Number(tokens.input)+Number(cache.read),output_tokens:Number(tokens.output)+Number(tokens.reasoning),cache_read_tokens:Number(cache.read),cache_write_tokens:Number(cache.write),...(typeof data.cost === "number" && Number.isFinite(data.cost) && data.cost >= 0 ? {cost_micros:Math.round(data.cost*1e6)} : {})}});
+      if (counts.every(value=>typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
+        const occupancy=Number(tokens.input)+Number(cache.read)+Number(cache.write);
+        const limit=modelContextLimit(ctx,state.model);
+        events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:message,input_tokens:Number(tokens.input)+Number(cache.read),output_tokens:Number(tokens.output)+Number(tokens.reasoning),cache_read_tokens:Number(cache.read),cache_write_tokens:Number(cache.write),used_tokens:occupancy,window_tokens:limit.window,...(limit.compactionThreshold !== undefined ? {compaction_threshold_tokens:limit.compactionThreshold} : {}),...(typeof data.cost === "number" && Number.isFinite(data.cost) && data.cost >= 0 ? {cost_micros:Math.round(data.cost*1e6)} : {})}});
+      }
       continue;
     }
     if (/^session\.(text|reasoning)\./.test(type) && Number.isSafeInteger(data.ordinal) && Number(data.ordinal) >= 0) {
@@ -137,6 +210,16 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       const rowId=toolId(message,String(data.id)), known=state.parts[rowId];
       const finished=type === "session.tool.success" || type === "session.tool.failed";
       if (known?.finished || !known && !finished && type !== "session.tool.input.started") continue;
+      if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
+        const status=object(known?.part.state).status;
+        if (!known || status !== "pending" && status !== "streaming") continue;
+        const raw=type === "session.tool.input.ended" && typeof data.text === "string" ? data.text
+          : (known.raw ?? "")+(typeof data.delta === "string" ? data.delta : "");
+        if (utf8Length(raw) > RAW_INPUT_BYTES) {delete known.raw;streamedInputs.delete(rowId);continue;}
+        known.raw=raw;streamedInputs.set(rowId,message);
+        continue;
+      }
+      streamedInputs.delete(rowId);
       const seq=known?.seq ?? ++state.seq, previous=known?.part ?? {}, previousState=object(previous.state);
       const name=text(data.name) ?? text(previous.name);
       if (!name && !finished) continue;
@@ -151,7 +234,9 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
         part.state={...previousState,status:type.endsWith("success") ? "completed" : "error",...(data.content ? {content:data.content} : {}),...(data.error ? {error:data.error} : {}),...(data.metadata ? {metadata:data.metadata} : {})};
         if (typeof event.created === "number") object(part.time).completed=event.created;
       } else if (type === "session.tool.progress" && known) {
-        part.state=previousState;
+        part.state={...previousState,
+          ...(Object.keys(object(data.metadata)).length ? {metadata:{...object(previousState.metadata),...object(data.metadata)}} : {}),
+          ...(Array.isArray(data.content) ? {content:data.content} : {})};
         const input=object(previousState.input), timeout=input.timeout;
         const timing=object(part.time);
         const shellId=text(object(data.metadata).shellID);
@@ -167,16 +252,25 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       if (row) {
         if (!name) {delete row.toolName;delete row.toolInput;}
         emit(row);
-        state.parts[rowId]={seq,bytes:0,...(timestamp !== undefined ? {timestamp} : {}),finished,part:finished ? {} : part,...(!finished && shell ? {shell} : {})};
+        state.parts[rowId]={seq,bytes:0,...(timestamp !== undefined ? {timestamp} : {}),finished,part:finished ? {} : storedPart(part),...(!finished && shell ? {shell} : {})};
       }
     }
   }
+  for (const [rowId,message] of streamedInputs) {
+    const known=state.parts[rowId], input=known?.raw ? partialJsonObject(known.raw) : undefined;
+    if (!known || !input || known.finished) continue;
+    known.part={...known.part,state:{status:"streaming",input}};
+    const row=toolRow(message,known.part,known.seq,false,known.timestamp);
+    if (row) emit(row);
+  }
+  events.push(...promotedInputs(ctx,state.inputs,state.evidenced,()=>++state.seq));
   state.evidenced=state.evidenced.slice(-256);state.completed=state.completed.slice(-256);
   const keys=Object.keys(state.parts);for (const key of keys.slice(0,Math.max(0,keys.length-256))) delete state.parts[key];
   // Keep identities and offsets when a running tool's arguments exhaust the state budget.
   let bytes=utf8Length(JSON.stringify(state));
   for (const entry of Object.values(state.parts)) {
     if (bytes <= 240*1024) break;
+    if (entry.raw !== undefined) {bytes-=utf8Length(JSON.stringify(entry.raw))+8;delete entry.raw;}
     const partState=object(entry.part.state);
     if (partState.input === undefined) continue;
     bytes-=utf8Length(JSON.stringify(partState.input))-2;

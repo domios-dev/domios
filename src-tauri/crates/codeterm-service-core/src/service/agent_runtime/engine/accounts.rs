@@ -140,6 +140,19 @@ pub(crate) fn expected_launch_commit(svc: &ServiceContext, stage: &str) {
     }
 }
 
+/// `ensure` for a request that opens or addresses the tab: a sleeping tab wakes first.
+pub(in crate::service::agent_runtime) async fn ensure_addressed(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<Arc<Session>, RuntimeFailure> {
+    let (owner, target) = (svc.clone(), tab.to_owned());
+    codeterm_plugin::js_runtime::spawn_blocking(move || owner.wake_addressed_tab(&target))
+        .await
+        .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
+        .map_err(RuntimeFailure::Refused)?;
+    super::ensure(svc, tab).await
+}
+
 pub(super) async fn ensure(
     svc: &ServiceContext,
     tab: &str,
@@ -321,9 +334,13 @@ async fn ensure_account(
             return Err(RuntimeFailure::Superseded);
         }
         let original = expected_nonce.as_ref().map(|_| expected.clone());
+        let store_env = super::super::session_store::overlay_for_tab(svc, tab);
         codeterm_plugin::provider_account::scope(
             invocation,
-            ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition),
+            codeterm_plugin::provider_account::scope_store_environment(
+                store_env,
+                ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition),
+            ),
         )
         .await
     })
@@ -335,8 +352,12 @@ pub fn reserve_switch_launch(
     authority: &Arc<crate::service::messenger::switch_handoff::SwitchLaunchAuthority>,
 ) -> Result<String, String> {
     authority.validate(svc)?;
-    let (nonce, expected) =
-        svc.reserve_agent_launch_binding_nonce_if_current(&authority.snapshot(), None, None)?;
+    let snapshot = authority.snapshot();
+    let (nonce, expected) = svc.reserve_agent_launch_binding_nonce_if_current(
+        &snapshot,
+        snapshot.agent_session_id.as_deref(),
+        None,
+    )?;
     authority.reserved(expected);
     nonce.ok_or_else(|| {
         "provider_switch_superseded: target unexpectedly authenticated before launch".into()
@@ -439,11 +460,15 @@ pub async fn ensure_with_invocation(
     invocation: Option<Arc<codeterm_plugin::provider_account::InvocationContext>>,
 ) -> Result<Arc<Session>, RuntimeFailure> {
     let authority = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
+    let store_env = super::super::session_store::overlay_for_tab(svc, tab);
     crate::service::messenger::switch_handoff::scope_launch(
         authority,
         codeterm_plugin::provider_account::scope(
             invocation,
-            ensure_scoped(svc, tab, None, None, None, None),
+            codeterm_plugin::provider_account::scope_store_environment(
+                store_env,
+                ensure_scoped(svc, tab, None, None, None, None),
+            ),
         ),
     )
     .await

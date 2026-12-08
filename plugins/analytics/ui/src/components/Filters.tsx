@@ -17,7 +17,7 @@ import { RANGE_OPTIONS, type RangePreset } from "../model/range";
 export type OpenFilter = FilterGroupId | "sheet" | null;
 
 export const FILTER_GROUPS: Array<{ id: FilterGroupId; label: string }> = [
-  { id: "providers", label: "Provider" },
+  { id: "providers", label: "Harness" },
   { id: "models", label: "Model" },
   { id: "workspaces", label: "Workspace" },
   { id: "teams", label: "Team" },

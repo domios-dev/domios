@@ -139,7 +139,7 @@ fn authorized(state: &AppState, caller: Option<&CallerIdentity>, scope: PeerScop
 }
 
 fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
-    use PeerOperation::{ReadHost, ReadMux, ReadOutput, ReadPlan, ReadTabs};
+    use PeerOperation::{ReadCron, ReadHost, ReadMux, ReadOutput, ReadPlan, ReadTabs};
     if let Some(tab) = chat_send_status_tab(event) {
         return Some(PeerScope::new(ReadOutput, PeerResource::Tab(tab)));
     }
@@ -148,6 +148,9 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
         SystemEvent::ConfigChanged { .. } => Some(PeerScope::new(ReadHost, PeerResource::Host)),
         SystemEvent::Generic { event_type, .. } if event_type == "mux-state-changed" => {
             Some(PeerScope::new(ReadMux, PeerResource::Host))
+        }
+        SystemEvent::Generic { event_type, .. } if event_type == "cron-run-finished" => {
+            Some(PeerScope::new(ReadCron, PeerResource::Host))
         }
         SystemEvent::Generic { event_type, .. }
             if matches!(event_type.as_str(), "plan-changed" | "plans-loaded") =>
@@ -166,12 +169,41 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
         {
             Some(PeerScope::new(ReadHost, PeerResource::Host))
         }
+        SystemEvent::Generic { event_type, .. }
+            if matches!(
+                event_type.as_str(),
+                "workspace-apps-changed"
+                    | "app-runtime-install"
+                    | "browser-runtime-install"
+                    | "workspace-app-updated"
+                    | "workspace-app-message"
+                    | "workspace-app-placement"
+                    | "workspace-app-open-link"
+                    | "workspace-app-root-move-progress"
+                    | "workspace-app-root-changed"
+            ) =>
+        {
+            Some(PeerScope::new(
+                PeerOperation::FullAccess,
+                PeerResource::Host,
+            ))
+        }
         SystemEvent::Generic { event_type, data } if event_type == "tab-status-changed" => {
             let id = data
                 .get("tab_id")
                 .and_then(serde_json::Value::as_str)
                 .filter(|id| !id.is_empty())?;
             Some(PeerScope::new(ReadTabs, PeerResource::Tab(id)))
+        }
+        SystemEvent::Generic { event_type, data }
+            if event_type
+                == codeterm_service_core::service::prompt_suggestions::PROMPT_SUGGESTION_CHANGED_EVENT =>
+        {
+            let id = data
+                .get("tab_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty())?;
+            Some(PeerScope::new(ReadOutput, PeerResource::Tab(id)))
         }
         _ => None,
     }
@@ -186,6 +218,9 @@ pub(super) fn peer_rail_frame(event: &SystemEvent) -> Option<(&'static str, serd
         SystemEvent::Generic { event_type, .. } if event_type == "config-changed" => {
             Some(("config-changed", serde_json::json!({})))
         }
+        SystemEvent::Generic { event_type, .. } if event_type == "cron-run-finished" => {
+            Some(("cron-run-finished", serde_json::json!({})))
+        }
         SystemEvent::Generic { event_type, data } if event_type == "appearance-committed" => {
             Some((
                 "appearance-committed",
@@ -194,6 +229,48 @@ pub(super) fn peer_rail_frame(event: &SystemEvent) -> Option<(&'static str, serd
                     "machine": data.get("machine").and_then(serde_json::Value::as_str).unwrap_or(""),
                     "proposal": data.get("proposal").and_then(serde_json::Value::as_str),
                     "undo": data.get("undo").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                }),
+            ))
+        }
+        SystemEvent::Generic { event_type, data } if event_type == "app-runtime-install" => {
+            let operation_id = data.get("operation_id")?.as_str()?;
+            let phase = data.get("phase")?.as_str()?;
+            if data.get("runtime")?.as_str()? != "node"
+                || !matches!(
+                    phase,
+                    "downloading" | "installing" | "verifying" | "completed" | "failed"
+                )
+            {
+                return None;
+            }
+            Some((
+                "app-runtime-install",
+                serde_json::json!({
+                    "operation_id": operation_id,
+                    "runtime": "node",
+                    "phase": phase,
+                    "tab_id": data.get("tab_id").and_then(serde_json::Value::as_str),
+                    "error": data.get("error").and_then(serde_json::Value::as_str),
+                    "version": data.get("version").and_then(serde_json::Value::as_str),
+                }),
+            ))
+        }
+        SystemEvent::Generic { event_type, data } if event_type == "browser-runtime-install" => {
+            let operation_id = data.get("operation_id")?.as_str()?;
+            let phase = data.get("phase")?.as_str()?;
+            if !matches!(
+                phase,
+                "downloading" | "installing" | "verifying" | "completed" | "failed"
+            ) {
+                return None;
+            }
+            Some((
+                "browser-runtime-install",
+                serde_json::json!({
+                    "operation_id": operation_id,
+                    "phase": phase,
+                    "error": data.get("error").and_then(serde_json::Value::as_str),
+                    "version": data.get("version").and_then(serde_json::Value::as_str),
                 }),
             ))
         }
@@ -258,6 +335,7 @@ fn tab_topic<'a>(event: &SystemEvent, tab: &'a str) -> Option<PeerScope<'a>> {
             ReadTabs
         }
         "agent-runtime-state"
+        | codeterm_service_core::service::prompt_suggestions::PROMPT_SUGGESTION_CHANGED_EVENT
             if data.get("tab_id").and_then(serde_json::Value::as_str) == Some(tab) =>
         {
             ReadOutput

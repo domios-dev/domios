@@ -113,6 +113,8 @@ async function main() {
   });
   __setInvokeForTest(async <T,>(command: string) => {
     switch (command) {
+      case "list_agent_providers":
+        return [] as T;
       case "check_update_availability":
         return await checkAvailability() as T;
       case "get_config":

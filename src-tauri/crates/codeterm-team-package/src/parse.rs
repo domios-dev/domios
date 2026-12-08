@@ -603,6 +603,7 @@ impl Reader<'_> {
                 "start" => role.start = self.start(value, &field),
                 "model" => role.model = self.model(value, &field),
                 "reasoning" => role.reasoning = self.string(value, &field),
+                "specialization" => role.specialization = self.specialization(value, &field),
                 "skills" => role.skills = self.strings(value, &field),
                 "tools" => role.tools = self.strings(value, &field),
                 "files" => role.files = self.strings(value, &field),
@@ -662,6 +663,48 @@ impl Reader<'_> {
                 None
             }
         }
+    }
+
+    fn specialization(&mut self, node: &Node, path: &str) -> Option<crate::RoleSpecialization> {
+        let entries = self.map(node, path)?;
+        let (mut harness, mut profile, mut source, mut summary, mut file) =
+            (None, None, None, None, None);
+        for (key, value) in entries {
+            let field = child_path(path, &key.text);
+            match key.text.as_str() {
+                "harness" => harness = self.string(value, &field),
+                "profile" => profile = self.string(value, &field),
+                "source" => source = self.string(value, &field),
+                "summary" => summary = self.string(value, &field),
+                "file" => file = self.string(value, &field),
+                _ => self.unknown(key, path),
+            }
+        }
+        for (field, present) in [
+            (
+                "harness",
+                entries.iter().any(|(key, _)| key.text == "harness"),
+            ),
+            (
+                "profile",
+                entries.iter().any(|(key, _)| key.text == "profile"),
+            ),
+            (
+                "source",
+                entries.iter().any(|(key, _)| key.text == "source"),
+            ),
+        ] {
+            if !present {
+                self.missing(path, node, field);
+            }
+        }
+        Some(crate::RoleSpecialization {
+            harness: harness?,
+            profile: profile?,
+            source: source?,
+            summary,
+            file,
+        })
     }
 
     fn model(&mut self, node: &Node, path: &str) -> Option<ModelPreference> {
@@ -744,6 +787,7 @@ pub(crate) fn document(
     let (mut files, mut memory, mut skills, mut automation) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut roles = OrderedMap::new();
+    let mut planning = None;
     for (key, value) in entries {
         let path = key.text.as_str();
         match path {
@@ -759,6 +803,7 @@ pub(crate) fn document(
             "derived_from" => derived_from = reader.lineage(value, path),
             "project" => project = reader.project(value, path),
             "requires" => requires = reader.requires(value, path),
+            "planning" => planning = reader.boolean(value, path),
             "inputs" => inputs = reader.inputs(value, path),
             "permissions" => permissions = reader.permissions(value, path),
             "secrets" => secrets = reader.list(value, path, Reader::secret),
@@ -802,6 +847,7 @@ pub(crate) fn document(
         derived_from,
         project,
         requires,
+        planning: planning.unwrap_or(true),
         inputs,
         permissions,
         secrets,

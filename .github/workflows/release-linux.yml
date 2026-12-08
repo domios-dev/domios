@@ -281,7 +281,9 @@ jobs:
             --cargo-log "release-artifacts/build-logs/$TARGET/server.jsonl" \
             --tree-log "release-artifacts/build-logs/$TARGET/closure.txt" \
             --client-file "src-tauri/target/$TARGET/release/domios-app"
-          pnpm tauri bundle --no-binary-patching --target "$TARGET" --bundles deb,appimage
+          NO_STRIP=true pnpm tauri bundle --no-binary-patching --target "$TARGET" --bundles deb,appimage \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          node scripts/release-linux-bundle.mjs "src-tauri/target/$TARGET/release/bundle" "$TARGET" signed deb,appimage
 
       - name: Produce shared headless stage and package
         shell: bash

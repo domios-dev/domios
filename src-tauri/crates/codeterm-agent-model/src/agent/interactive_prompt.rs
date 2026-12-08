@@ -50,7 +50,32 @@ fn resolve_live_prompt(
                         | TabState::ClarifyingQuestion
                 )
         });
-    active.then_some(parsed).flatten()
+    if !active {
+        return None;
+    }
+    parsed.or_else(|| {
+        classification
+            .filter(|value| {
+                matches!(
+                    value.state,
+                    TabState::ClarifyingQuestion | TabState::WaitingOnAuth
+                )
+            })
+            .map(|_| {
+                (
+                    PendingPrompt {
+                        question: "Answer in terminal".into(),
+                        options: vec![],
+                        request_id: None,
+                        sections: None,
+                        multi_select: None,
+                        submit_available: None,
+                        selected_values: None,
+                    },
+                    PromptKind::Provider,
+                )
+            })
+    })
 }
 
 #[cfg(test)]

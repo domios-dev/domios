@@ -281,10 +281,7 @@ function assertCurrentProjection(host: HTMLElement) {
   assert(!host.textContent?.includes("Current Team label"),
     "persistent Team identity does not override an active effort title");
   assert(!host.textContent?.includes("Old active effort"), "the archived effort is absent");
-  const taskCount = ["todo", "review", "blocked", "done"]
-    .map((bucket) => host.querySelector(`[data-testid="team-status-${bucket}"] .ct-plan-status-breakdown-count`))
-    .reduce((sum, element) => sum + Number(element?.textContent ?? Number.NaN), 0);
-  assert(taskCount === 0, "all stale task buckets are zero");
+  assert(host.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet", "all stale task buckets are absent from the empty state");
 }
 
 async function main() {
@@ -518,9 +515,7 @@ async function main() {
       "genuine empty summary marks zero buckets verified",
     );
     assert(
-      ["todo", "review", "blocked", "done"].every(
-        (bucket) => stageHost.querySelector(`[data-testid="team-status-${bucket}"] .ct-plan-status-breakdown-count`)?.textContent === "0",
-      ),
+      stageHost.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet",
       "genuine zero plan renders verified zero counts",
     );
 
@@ -687,7 +682,7 @@ async function main() {
     });
     assert(
       counterHost.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state") === "verified"
-      && counterHost.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent === "0",
+      && counterHost.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet",
       "precondition: old summary updated_at 100 starts at verified 0",
     );
 
@@ -976,7 +971,7 @@ async function main() {
     );
     assert(
       projectXCard.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state") === "verified"
-      && projectXCard.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent === "0",
+      && projectXCard.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet",
       "genuine empty remote plan renders verified zero buckets",
     );
     assert(

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { assertServerClosure, serverArtifact, SERVER_FEATURES } from './server-artifact.mjs';
 import { SERVER_COMPONENT_SCHEMA, SUPPORTED_API_VERSION, SUPPORTED_BOOTSTRAP_PROTOCOL, validateManifest } from './package-server-component-manifest.mjs';
 import { HEADLESS_TARGETS, packageHeadless, validateHeadlessStage } from './headless-release-package.mjs';
-import { prepareCompileBundleStubs } from './prepare-bundle-resource-stubs.mjs';
+import { assertBuiltCoreApps, prepareCompileBundleStubs } from './prepare-bundle-resource-stubs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const targetMetadata = new Map(Object.entries(HEADLESS_TARGETS).map(([platform, metadata]) => [metadata.target, { platform, ...metadata }]));
@@ -215,6 +215,7 @@ export async function signAndVerifyServer(options) {
 export async function prepareNativeBuildResources({ repo = root, target }) {
   metadataFor(target);
   await regularBytes(path.join(repo, 'dist', 'index.html'), 'built frontend entry');
+  assertBuiltCoreApps({ root: repo });
   const final = path.join(repo, 'target', 'domios-package');
   const temporary = final + '.' + randomUUID() + '.tmp';
   try {

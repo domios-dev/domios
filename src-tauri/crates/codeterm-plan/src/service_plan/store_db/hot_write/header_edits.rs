@@ -56,6 +56,9 @@ impl PlanDatabase {
                 }
                 HeaderChange::Planning { to, by, note } => {
                     let from: PlanningState = read_field(tx, plan_id, "$.planning_state", receipt)?;
+                    if to == PlanningState::Approved && by == PlanningAuthor::User {
+                        set_field(tx, plan_id, "$.owner_amendment_at", &Some(now_ms), receipt)?;
+                    }
                     if from != to {
                         append_field(tx, plan_id, "$.planning_log", &PlanningTransition { from, to, by, note, at: now_ms }, receipt)?;
                         set_field(tx, plan_id, "$.planning_state", &to, receipt)?;

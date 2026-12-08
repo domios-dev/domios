@@ -8,14 +8,26 @@ vi.mock("../../lib/bridge", () => ({
 }));
 vi.mock("../../lib/webApi", () => ({
   relayTarget: vi.fn(() => null),
+  invalidateWebRequestContext: vi.fn(),
   IS_WEB: false,
   GATEWAY_STATE_EVENT: "codeterm-gateway-state",
   daemonHttpBase: () => "http://127.0.0.1:7686",
   daemonAuthToken: () => "token",
 }));
 const pluginDocument = vi.hoisted(() => vi.fn((_path: string) => ({ html: "<html></html>", error: null })));
+const browserRecheck = vi.hoisted(() => vi.fn(async (_peerId?: string | null) => ({})));
+const browserInstall = vi.hoisted(() => vi.fn(async (_peerId?: string | null) => ({ operation_id: "install" })));
+const browserChoose = vi.hoisted(() => vi.fn(async (_choice: string, _path?: string | null, _peerId?: string | null) => ({})));
 vi.mock("../Extensions/usePluginDocument", () => ({ usePluginDocument: pluginDocument }));
 vi.mock("../../lib/pluginBubbleCache", () => ({ invalidatePluginBubble: vi.fn() }));
+vi.mock("../../lib/browserRuntime", async (original) => ({
+  ...(await original<typeof import("../../lib/browserRuntime")>()),
+  onBrowserInstall: vi.fn(async () => () => undefined),
+  readBrowserRuntime: vi.fn(async () => ({})),
+  recheckBrowserRuntime: browserRecheck,
+  startBrowserInstall: browserInstall,
+  chooseBrowser: browserChoose,
+}));
 
 import { relayTarget } from "../../lib/webApi";
 import { invoke } from "../../lib/bridge";
@@ -40,6 +52,9 @@ afterEach(async () => {
   host = null;
   vi.mocked(relayTarget).mockReturnValue(null);
   pluginDocument.mockClear();
+  browserRecheck.mockClear();
+  browserInstall.mockClear();
+  browserChoose.mockClear();
   surfaceActivityStore.reset();
   surfaceControlStore.reset();
   vi.useRealTimers();
@@ -123,6 +138,37 @@ describe("surface tab view", () => {
     expect(created).toEqual([{ baseUrl: "http://127.0.0.1:7686", token: "token", tabId: "surface-tab", peerId: "eight" }]);
   });
 
+  it("routes remote browser card actions to the surface's peer", async () => {
+    vi.mocked(relayTarget).mockReturnValue({ id: "eight", name: "Eight" });
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 480));
+    let publish: Parameters<SurfaceStreamTransport["connect"]>[1]["state"] | undefined;
+    const transport: SurfaceStreamTransport = {
+      connect: (_viewport, handlers) => { publish = handlers.state; return () => undefined; },
+      invoke: async <T,>() => undefined as T,
+    };
+    try {
+      await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={streamDecl} createTransport={() => transport} />);
+      expect(publish).toBeDefined();
+      await act(async () => publish?.({ owner: "Jev", needsBrowser: { reason: "custom_path_missing", installSupported: false, customPath: "D:/missing.exe" } }));
+      const recheck = host!.querySelector<HTMLButtonElement>('[data-testid="browser-runtime-card-recheck"]');
+      expect(recheck).not.toBeNull();
+      await act(async () => recheck!.click());
+      expect(browserRecheck).toHaveBeenCalledWith("eight");
+      const automatic = host!.querySelector<HTMLButtonElement>('[data-testid="browser-runtime-card-manual"]');
+      expect(automatic?.textContent).toContain("Use Automatic");
+      await act(async () => automatic!.click());
+      expect(browserChoose).toHaveBeenCalledWith("auto", null, "eight");
+      await act(async () => publish?.({ owner: "Jev" }));
+      await act(async () => publish?.({ owner: "Jev", needsBrowser: { reason: "missing", installSupported: true } }));
+      const install = host!.querySelector<HTMLButtonElement>('[data-testid="browser-runtime-card-install"]');
+      expect(install).not.toBeNull();
+      await act(async () => install!.click());
+      expect(browserInstall).toHaveBeenCalledWith("eight");
+    } finally {
+      bounds.mockRestore();
+    }
+  });
+
   it("does not connect a stream whose owning tab is missing", async () => {
     const { created, factory } = fakeTransports();
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName={null} isVisible decl={streamDecl} createTransport={factory} />);
@@ -134,7 +180,9 @@ describe("surface tab view", () => {
     const { factory } = fakeTransports();
     await mount(<SurfaceTabView tab={{ ...tab, parent_tab_id: null }} backing={backing} ownerName={null} isVisible decl={streamDecl} createTransport={factory} />);
     expect(byRole("toolbar", "User's Board controls")).not.toBeNull();
-    expect(host!.querySelector("[data-testid='surface-breadcrumb']")?.textContent).toBe("User›Board");
+    const breadcrumb = host!.querySelector("[data-testid='surface-breadcrumb']")!;
+    expect(breadcrumb.querySelector("[data-testid='surface-owner-chip']")?.textContent?.trim()).toBe("User");
+    expect(breadcrumb.querySelector("[data-testid='surface-crumb']")?.textContent?.trim()).toBe("Board");
   });
 
   it("holds no stream while the stream tab is hidden", async () => {
@@ -195,10 +243,10 @@ describe("surface tab view", () => {
     const onFocusOwner = vi.fn();
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" onFocusOwner={onFocusOwner} isVisible decl={viewDecl} />);
     const crumbs = host!.querySelector("[data-testid='surface-breadcrumb']")!;
-    expect(crumbs.textContent).toBe("Jev›Board");
     const chip = crumbs.querySelector("[data-testid='surface-owner-chip']")!;
+    expect(chip.textContent?.trim()).toBe("Jev");
     expect(chip.tagName).toBe("BUTTON");
-    expect(crumbs.querySelector("[data-testid='surface-crumb'] [data-testid='surface-crumb-icon']")).not.toBeNull();
+    expect(crumbs.querySelector("[data-testid='surface-crumb']")?.textContent?.trim()).toBe("Board");
     await act(async () => (chip as HTMLButtonElement).click());
     expect(onFocusOwner).toHaveBeenCalledTimes(1);
   });
@@ -210,7 +258,9 @@ describe("surface tab view", () => {
 
   it("drops the owner crumb when the owner is gone", async () => {
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName={null} isVisible decl={viewDecl} />);
-    expect(host!.querySelector("[data-testid='surface-breadcrumb']")?.textContent).toBe("Board");
+    const crumbs = host!.querySelector("[data-testid='surface-breadcrumb']")!;
+    expect(crumbs.querySelector("[data-testid='surface-owner-chip']")).toBeNull();
+    expect(crumbs.querySelector("[data-testid='surface-crumb']")?.textContent?.trim()).toBe("Board");
   });
 
   it("runs the flow line once per agent verb and rests otherwise", async () => {
@@ -231,9 +281,13 @@ describe("surface tab view", () => {
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={viewDecl} />);
     const crumbs = () => host!.querySelector("[data-testid='surface-breadcrumb']")!.textContent;
     await act(async () => recordSurfaceActivity({ tab_id: "surface-tab", verb: "submit", actor: "QA" }));
-    expect(crumbs()).toBe("Jev›Board· QA");
+    expect(crumbs()).toContain("Jev");
+    expect(crumbs()).toContain("Board");
+    expect(crumbs()).toContain("QA");
     await act(async () => recordSurfaceActivity({ tab_id: "surface-tab", verb: "goto" }));
-    expect(crumbs()).toBe("Jev›Board");
+    expect(crumbs()).toContain("Jev");
+    expect(crumbs()).toContain("Board");
+    expect(crumbs()).not.toContain("QA");
   });
 
   it("opens the page in the system browser through the host open_url path", async () => {
@@ -243,11 +297,11 @@ describe("surface tab view", () => {
     vi.mocked(invoke).mockReset();
   });
 
-  it("shares Take control with the sidebar and stills the flow line", async () => {
+  it("stills the flow line while the surface is controlled", async () => {
     const { factory } = fakeTransports();
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={streamDecl} createTransport={factory} />);
     expect(surfaceControlStore.get("surface-tab")).toBe(false);
-    await act(async () => button("Take control").click());
+    await act(async () => surfaceControlStore.set("surface-tab", true));
     expect(surfaceControlStore.get("surface-tab")).toBe(true);
     await act(async () => recordSurfaceActivity({ tab_id: "surface-tab", verb: "click" }));
     expect(host!.querySelector("[data-testid='surface-flow-line']")?.getAttribute("data-state")).toBe("controlled");

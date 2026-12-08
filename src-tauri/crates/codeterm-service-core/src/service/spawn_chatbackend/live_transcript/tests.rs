@@ -170,6 +170,7 @@ fn attach(store: &TranscriptStore, epoch: &ConciergeEpoch, cwd: &str) -> Transcr
                 cwd: cwd.into(),
                 transport: ContextEpochTransport::ChatBackend,
                 boundary: ContextEpochBoundary::ContextReset,
+                visit: None,
             },
         )
         .unwrap();

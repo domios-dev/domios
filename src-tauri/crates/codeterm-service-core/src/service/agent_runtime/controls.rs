@@ -90,6 +90,9 @@ impl ServiceContext {
                 .into(),
             ));
         }
+        if let Some(tab) = self.chatbackend_model_switch_tab(tab) {
+            return self.switch_chatbackend_tab_model(&tab, model, effort);
+        }
         self.lifecycle_port().agent_switch_model_with_fallback(
             tab,
             model,
@@ -101,6 +104,22 @@ impl ServiceContext {
 }
 
 pub fn switch(
+    svc: &ServiceContext,
+    tab: &str,
+    model: &str,
+    effort: Option<&str>,
+    mode: Option<&str>,
+    service_tier: Option<codeterm_plugin::agent_runtime::RuntimeServiceTierSelection>,
+) -> Result<ModelSwitchOutcome, ModelSwitchError> {
+    let outcome = apply_switch(svc, tab, model, effort, mode, service_tier)?;
+    if !model.trim().is_empty() {
+        let previous = outcome.previous_model.as_deref();
+        super::chat_markers::model_switched(svc, tab, previous, &outcome.launched_model);
+    }
+    Ok(outcome)
+}
+
+fn apply_switch(
     svc: &ServiceContext,
     tab: &str,
     model: &str,

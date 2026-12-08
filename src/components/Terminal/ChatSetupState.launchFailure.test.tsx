@@ -133,7 +133,12 @@ it("replaces startup in one render with host cause and working terminal and rest
     expect(host.querySelectorAll('[data-testid="chat-launch-failed"]')).toHaveLength(1);
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(host.textContent).not.toMatch(/Starting…|Starting terminal|still pending/);
-    expect(host.querySelector("details pre")?.textContent).toBe(reason);
+    expect(host.querySelector("pre")).toBeNull();
+    const iconTrigger = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    expect(iconTrigger).toBeTruthy();
+    await act(async () => { iconTrigger!.focus(); });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(reason);
+    await act(async () => { iconTrigger!.blur(); });
     const question = "Opaque host-classified blocking question?";
     await render({ ...failed, pending_prompt_kind: "provider", pending_prompt: { question, options: [] } });
     expect(host.textContent).toContain(question);
@@ -170,10 +175,8 @@ it("opens the affected Neighbor's permissions once instead of retrying a refused
       view={{ kind: "attach_failed", reason: "/api/tabs/concierge/chat-raw/start -> HTTP 409" }} />));
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
     expect(host.textContent).not.toMatch(/HTTP 409|chat-raw|platform|neighbor_restore_grant_required/);
-    const details = host.querySelector("details")!;
-    expect(details).not.toBeNull();
-    expect(details.open).toBe(false);
-    expect([...host.querySelectorAll("button")].filter(button => !button.closest("details"))).toHaveLength(1);
+    expect(host.querySelector("pre")).toBeNull();
+    expect([...host.querySelectorAll("button")].filter(button => button.textContent?.trim() !== "Details")).toHaveLength(1);
     const review = host.querySelector<HTMLButtonElement>('[aria-label="Review concierge access"]')!;
     await act(async () => review.click());
     expect(takeNeighborFocus()).toEqual({ id: tab.neighbor_authority!.friendship_id, section: "permissions" });

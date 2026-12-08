@@ -14,6 +14,16 @@ impl PluginSandbox {
         })
     }
 
+    fn origin_in(roots: &[PathBuf], path: &str) -> Option<PathBuf> {
+        Path::new(path)
+            .ancestors()
+            .filter_map(|ancestor| {
+                let canonical = std::fs::canonicalize(ancestor).ok()?;
+                roots.iter().find(|root| **root == canonical).cloned()
+            })
+            .last()
+    }
+
     fn project_origin(&self, path: &str) -> Option<&PathBuf> {
         Path::new(path)
             .ancestors()
@@ -39,6 +49,11 @@ impl PluginSandbox {
             .collect();
         self.project_read_roots = roots;
         self.denied_writes.push(grants_path);
+        self
+    }
+
+    pub(in crate::js_runtime) fn with_project_write_grant(mut self, enabled: bool) -> Self {
+        self.project_write_grant_enabled = enabled;
         self
     }
 
@@ -70,10 +85,15 @@ impl PluginSandbox {
         } else if let Some(root) = self.project_origin(path) {
             Self::path_under(std::slice::from_ref(root), path)
         } else {
-            self.unrestricted
-                || Self::path_under(&self.read_roots, path)
-                || Self::path_under(&self.project_read_roots, path)
-                || Self::path_under(&self.granted_read_roots.lock(), path)
+            let granted_read_roots = self.granted_read_roots.lock().clone();
+            if let Some(root) = Self::origin_in(&granted_read_roots, path) {
+                Self::path_under(std::slice::from_ref(&root), path)
+            } else {
+                self.unrestricted
+                    || Self::path_under(&self.read_roots, path)
+                    || Self::path_under(&self.project_read_roots, path)
+                    || Self::path_under(&granted_read_roots, path)
+            }
         };
         if !allowed {
             self.record_denial();
@@ -98,14 +118,23 @@ impl PluginSandbox {
                 codeterm_util::project_roots::canonical_target(denied).as_ref() == Some(target)
             })
         });
+        let granted_write_roots = self.granted_write_roots.lock().clone();
         let allowed = !denied
             && if let Some(root) = self.project_origin(path) {
-                self.project_write_roots.contains(root)
+                (self.project_write_roots.contains(root)
+                    || granted_write_roots
+                        .iter()
+                        .any(|granted| root.starts_with(granted)))
                     && Self::path_under(std::slice::from_ref(root), path)
             } else if Self::path_under(&self.project_read_roots, path) {
                 Self::path_under(&self.project_write_roots, path)
+                    || Self::path_under(&granted_write_roots, path)
+            } else if let Some(root) = Self::origin_in(&granted_write_roots, path) {
+                Self::path_under(std::slice::from_ref(&root), path)
             } else {
-                self.unrestricted || Self::path_under(&self.write_roots, path)
+                self.unrestricted
+                    || Self::path_under(&self.write_roots, path)
+                    || Self::path_under(&granted_write_roots, path)
             };
         if !allowed {
             self.record_denial();
@@ -117,8 +146,15 @@ impl PluginSandbox {
         if !codeterm_decision::physical::effects_allowed() {
             return false;
         }
-        codeterm_util::project_roots::canonical_root(root)
-            .ok()
-            .is_some_and(|root| self.project_write_roots.contains(&root))
+        let Ok(root) = codeterm_util::project_roots::canonical_root(root) else {
+            return false;
+        };
+        if self.project_write_roots.contains(&root) {
+            return true;
+        }
+        self.granted_write_roots
+            .lock()
+            .iter()
+            .any(|granted| root.starts_with(granted))
     }
 }

@@ -30,6 +30,11 @@ export function isMissingRuntimeConversation(input: unknown): boolean {
   return code === "conversationMissing" || /(?:^|:\s)ConversationMissing:/.test(raw);
 }
 
+export function isSessionStoreUnavailable(input: unknown): boolean {
+  const { raw, code } = unpack(input);
+  return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
+}
+
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
 
 const runtimeFailures: readonly (readonly [RegExp, string, string])[] = [
@@ -102,6 +107,7 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
     binding_mismatch: "The conversation no longer matches this tab.",
     protocol_error: "The agent could not complete the connection.",
     conversationMissing: MISSING_CONVERSATION_TITLE,
+    session_store_unavailable: "The recorded session store for this conversation is unavailable.",
     deadline: "The agent did not respond in time.",
   };
   const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : "The connection to the agent could not be completed.";
@@ -141,7 +147,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_in_progress" || /\bprovider_switch_in_progress\b/.test(raw)) {
       return result("The tab is restarting or switching providers", "Wait for it to finish, then try again.", ["retry"]);
     }
-    if (/\bprovider_switch_(?:binding_refused|binding_missing|superseded)\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
+    if (kind === "provider_switch_binding_refused" || /\bprovider_switch_binding_refused\b/i.test(raw)) {
+      return result("The task binding could not be carried", "The current task attempt could not be verified for this switch. Check the details before switching again.", []);
+    }
+    if (kind === "provider_switch_binding_missing" || /\bprovider_switch_binding_missing\b/i.test(raw)) {
+      return result("The conversation binding is unavailable", "The switch requires a verified session binding. Check the details before switching again.", []);
+    }
+    if (/\bprovider_switch_superseded\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
       return result("The conversation changed before the switch", "Reopen this dialog and try again.", ["retry"]);
     }
     if (/\bprovider_switch_(?:busy|background_work)\b/.test(raw)) {
@@ -158,6 +170,20 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     }
     if (kind === "provider_switch_unavailable" || /\bprovider_switch_unavailable\b|Provider not installed:/i.test(raw)) {
       return result(context.providerName ? `${context.providerName} isn't installed on this machine` : "The target provider is unavailable", "Install it, then switch again.", ["check-executable", "retry"]);
+    }
+    if (kind === "provider_switch_handoff_failed" || /\bprovider_switch_handoff_failed\b/.test(raw)) {
+      if (/\bsubmit_unconfirmed\b/.test(raw)) {
+        return result(
+          "Switched harness, but handoff confirmation timed out",
+          "The tab is already on the new harness and the handoff was sent — check the tab instead of switching again.",
+          [],
+        );
+      }
+      return result(
+        "Switched harness, but the handoff message was not delivered",
+        "The tab is already on the new harness — send a message in the tab to continue.",
+        [],
+      );
     }
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
   }
@@ -190,6 +216,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   const known = Object.prototype.hasOwnProperty.call(knownNotices, kind) ? knownNotices[kind] : undefined;
   if (known) return result(known[0], known[1], ["retry"]);
+  if (kind === "panel_load_failed") return result("This panel could not load", "Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running.", []);
   if (kind === "frontend_crash") return result("The interface could not render", "The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine.", []);
   if (kind === "plugin_load_failed") return result("The plugin could not load", "This plugin is unavailable. Review the details, then update or reinstall it before trying again.", ["retry"]);
   if (kind === "plugin_reload_failed") return result("The plugin could not reload", "The previous version is still running. Review the details and retry after fixing the plugin.", ["retry"]);
@@ -232,6 +259,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result("The program could not be found", "The shell or agent program is unavailable. Check that it is installed and its path is correct.", ["check-executable", "retry"]);
   }
   const runtime = inferred ? runtimeFailures.find(([pattern]) => pattern.test(raw)) : undefined;
+  if (isSessionStoreUnavailable(input)) {
+    return result(
+      "The recorded session store is unavailable",
+      "History is shown read-only. Restore the expected store location, then retry to resume this session.",
+      ["retry"],
+    );
+  }
   // The start-new-conversation action already says what to do, so no cause repeats it.
   if (isMissingRuntimeConversation(input)) return result(MISSING_CONVERSATION_TITLE, "", ["start-new-conversation"]);
   if (runtime) return result(runtime[1], runtime[2], ["retry"]);

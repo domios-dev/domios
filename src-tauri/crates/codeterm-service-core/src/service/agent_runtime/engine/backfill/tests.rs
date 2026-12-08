@@ -12,6 +12,7 @@ fn session() -> (Session, u64) {
     let session = Session {
         account: Mutex::new("default".into()),
         invocation: Mutex::new(None),
+        recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider: "fixture".into(),
@@ -50,6 +51,7 @@ fn session() -> (Session, u64) {
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
     };
     (session, epoch)

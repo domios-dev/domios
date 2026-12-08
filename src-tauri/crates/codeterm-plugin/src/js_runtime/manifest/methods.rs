@@ -46,6 +46,32 @@ impl PluginManifest {
                 })
                 .or_else(|| plugin_icon.clone());
         }
+        if !m.apps.is_empty() {
+            let dir = bundle_dir
+                .ok_or_else(|| format!("parse {}: manifest has no parent dir", path.display()))?;
+            m.resolved_apps = super::bundled_apps::resolve_manifest_apps(
+                dir,
+                &m.id,
+                &m.display_name,
+                &m.version,
+                &m.apps,
+            )
+            .map_err(|e| format!("parse {}: {e}", path.display()))?;
+        }
+        if !m.specializations.is_empty() {
+            let dir = bundle_dir
+                .ok_or_else(|| format!("parse {}: manifest has no parent dir", path.display()))?;
+            m.resolved_specializations = super::specializations::resolve_manifest_specializations(
+                dir,
+                &m.id,
+                &m.version,
+                m.permissions.agent_commands,
+                &m.agent_verbs,
+                &m.agent_read_only_verbs,
+                &m.specializations,
+            )
+            .map_err(|e| format!("parse {}: {e}", path.display()))?;
+        }
         Ok(m)
     }
 
@@ -85,6 +111,13 @@ impl PluginManifest {
         manifest.capabilities.validate_tab_menu()?;
         manifest.capabilities.validate_surfaces()?;
         manifest.capabilities.validate_view_host_actions()?;
+        manifest.capabilities.titlebar_tray.normalize();
+        crate::plugin_input::validate_manifest_slots(
+            &manifest.id,
+            &mut manifest.capabilities.input_slots,
+        )?;
+        super::bundled_apps::validate_manifest_apps(&mut manifest.apps)?;
+        super::specializations::validate_manifest_specializations(&mut manifest.specializations)?;
         for source in manifest.capabilities.record_sources.values() {
             source.validate()?;
         }

@@ -1,5 +1,5 @@
 // List and Canvas stay implemented, but are parked from the switcher.
-export const PLAN_VIEW_MODES = ["board", "spec", "plan", "tasks"] as const;
+export const PLAN_VIEW_MODES = ["board", "apps", "jobs", "spec", "plan", "tasks"] as const;
 
 export type ActivePlanViewMode = (typeof PLAN_VIEW_MODES)[number];
 export type ParkedPlanViewMode = "list" | "canvas";
@@ -13,6 +13,8 @@ export const PLAN_VIEW_MODE_LABELS: Record<PlanViewMode, string> = {
   canvas: "Canvas",
   list: "List",
   board: "Board",
+  apps: "Apps",
+  jobs: "Jobs",
   plan: "Plan",
   spec: "Spec",
   tasks: "Tasks",

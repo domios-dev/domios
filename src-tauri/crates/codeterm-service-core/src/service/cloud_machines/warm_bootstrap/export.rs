@@ -68,7 +68,10 @@ fn extract_skill_version(item: &crate::mem::MemItem) -> String {
 
 fn classify_skill_source(item: &crate::mem::MemItem) -> Option<PortableSkillSource> {
     let source = item.source.as_deref().unwrap_or("");
-    if source.starts_with("bundled:") {
+    // The target machine rebuilds its own app index.
+    if source.starts_with("bundled:")
+        || source.starts_with(crate::service::workspace_apps::mem_index::APP_INDEX_SOURCE_PREFIX)
+    {
         return None;
     }
     if let Some(plugin_id) =

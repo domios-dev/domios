@@ -277,7 +277,13 @@ impl StepKind {
             Self::Github { probe }
                 if probe.resource != crate::blueprint_github::GithubResource::PrChecks =>
             {
-                Ok(["done".into(), "failed".into(), "failing".into()].into())
+                Ok([
+                    "done".into(),
+                    "failed".into(),
+                    "failing".into(),
+                    "pending".into(),
+                ]
+                .into())
             }
             Self::Github { .. }
             | Self::Command { .. }

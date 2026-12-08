@@ -53,6 +53,8 @@ interface Props {
   /** Structured truth when the report event is linked; the delivered incident
    *  header is the fallback so a refused transition is never silently dropped. */
   taskOutcome?: ReportTaskOutcome | null;
+  /** Still waiting in the tab's queue: the report has not reached the agent, so it never claims "sent". */
+  queued?: boolean;
 }
 
 function taskObject(task: string | undefined): string {
@@ -61,7 +63,7 @@ function taskObject(task: string | undefined): string {
   return parts[parts.length - 1] || task;
 }
 
-export function InboundReportCard({ message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, taskOutcome }: Props) {
+export function InboundReportCard({ message, sender, expanded, onToggle, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, taskOutcome, queued }: Props) {
   const coordination = parseCoordinationReport(message.content);
   if (coordination) {
     return (
@@ -81,7 +83,8 @@ export function InboundReportCard({ message, sender, expanded, onToggle, onFocus
   const outcome = taskOutcome ?? parseDeliveredTaskOutcome(descriptor.body);
   const tone = reportOutcomeTone(outcome);
   const failed = tone === "error" || (tone === null && /^(?:blocked|error|failed)$/i.test(descriptor.status ?? ""));
-  const chips = [reportVerdict(descriptor.status, outcome), shortSha(descriptor.sha)]
+  const verdict = reportVerdict(descriptor.status, outcome);
+  const chips = [queued && verdict === "sent" ? "queued" : verdict, shortSha(descriptor.sha)]
     .filter((value): value is string => Boolean(value));
   const textSize = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
   const body = outcome?.reportOutcome === "delivered_unattached" ? "" : reportContentBody(descriptor.body);

@@ -10,6 +10,17 @@ export type SecureInputStatus =
   | "expired"
   | "uncertain";
 
+export type PluginInputMode = "one_shot" | "persistent";
+
+export interface SecureInputPluginMeta {
+  pluginId: string;
+  displayName: string;
+  slot: string;
+  mode: PluginInputMode;
+  reason: string;
+  vaultName?: string | null;
+}
+
 export type SecureInputConsumer =
   | {
       type: "provider_login";
@@ -31,6 +42,11 @@ export type SecureInputConsumer =
       provider_id: string;
       tab_id?: string | null;
       method_id?: string | null;
+    }
+  | {
+      type: "plugin_input";
+      plugin_id: string;
+      slot: string;
     };
 
 export interface SecureInputRequestView {
@@ -44,6 +60,8 @@ export interface SecureInputRequestView {
   reason: string;
   status: SecureInputStatus;
   reasonDetail?: string | null;
+  refusalCode?: string | null;
+  pluginInput?: SecureInputPluginMeta | null;
   requesterTabId?: string | null;
   createdAtMs: number;
   expiresAtMs: number;
@@ -51,6 +69,8 @@ export interface SecureInputRequestView {
 
 interface Props {
   request: SecureInputRequestView;
+  autoFocus?: boolean;
+  prominent?: boolean;
   onSubmit: (
     requestId: string,
     value: string,
@@ -84,7 +104,35 @@ function consumerSummary(request: SecureInputRequestView): string {
       if (request.consumer.method_id) parts.push(`method: ${request.consumer.method_id}`);
       return parts.join(" · ");
     }
+    case "plugin_input": {
+      const title = request.pluginInput?.displayName || request.consumer.plugin_id;
+      return `${title} · slot "${request.consumer.slot}"`;
+    }
   }
+}
+
+function pluginPrivacyCopy(request: SecureInputRequestView): {
+  assurance: string;
+  storage: string;
+} | null {
+  if (request.consumer.type !== "plugin_input") return null;
+  const title = request.pluginInput?.displayName || request.consumer.plugin_id;
+  const assurance = request.isRemote && !request.pluginInput
+    ? `Domios passes this directly to ${title} on ${request.targetMachineName}. The agent can't see it.`
+    : `Domios passes this directly to ${title}. The agent can't see it.`;
+  if (request.pluginInput?.mode === "one_shot") {
+    return { assurance, storage: "One-time: not saved" };
+  }
+  if (request.pluginInput?.mode === "persistent" && request.pluginInput.vaultName) {
+    return {
+      assurance,
+      storage: `Saved to Secrets as ${request.pluginInput.vaultName}`,
+    };
+  }
+  return {
+    assurance,
+    storage: `Storage follows the plugin's declared slot on ${request.targetMachineName}.`,
+  };
 }
 
 function kindLabel(kind: SecureInputKind): string {
@@ -100,6 +148,12 @@ function kindLabel(kind: SecureInputKind): string {
   }
 }
 
+// Plugins declare any opaque value as "token" (a phone number too), so their slot's own wording names it.
+function pluginSlotLabel(request: SecureInputRequestView): string | null {
+  if (request.consumer.type !== "plugin_input" || request.kind !== "token") return null;
+  return request.pluginInput?.reason.trim() || "Enter the requested value";
+}
+
 function containsSecretVariant(text: string, raw: string): boolean {
   if (raw.length > 0 && text.includes(raw)) return true;
   const trimmed = raw.trim();
@@ -108,6 +162,8 @@ function containsSecretVariant(text: string, raw: string): boolean {
 
 export function SecureInputRequestCard({
   request,
+  autoFocus = false,
+  prominent = false,
   onSubmit,
   onRefuse,
   onDismiss,
@@ -117,6 +173,7 @@ export function SecureInputRequestCard({
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
+  const focusedRequestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     // Never downgrade a locally observed terminal/uncertain status back to pending or submitting (P1-5).
@@ -134,6 +191,15 @@ export function SecureInputRequestCard({
 
   const status = settled.status;
   const locked = submitting || status !== "pending";
+  const pluginCopy = pluginPrivacyCopy(settled);
+  const slotLabel = pluginSlotLabel(settled);
+
+  useEffect(() => {
+    if (!autoFocus || status !== "pending") return;
+    if (focusedRequestIdRef.current === settled.requestId) return;
+    focusedRequestIdRef.current = settled.requestId;
+    inputRef.current?.focus();
+  }, [autoFocus, status, settled.requestId]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -189,7 +255,12 @@ export function SecureInputRequestCard({
       aria-label={`Secure input request for ${settled.targetMachineName}`}
       data-request-id={settled.requestId}
       data-status={status}
-      className="rounded-xl border border-amber-500/35 bg-zinc-950/95 p-3.5 text-zinc-100 shadow-xl backdrop-blur-sm"
+      data-prominent={prominent ? "true" : undefined}
+      className={
+        prominent
+          ? "rounded-xl border-2 border-amber-400/75 bg-zinc-950 p-4 text-zinc-100 shadow-2xl ring-2 ring-amber-400/25"
+          : "rounded-xl border border-amber-500/35 bg-zinc-950/95 p-3.5 text-zinc-100 shadow-xl backdrop-blur-sm"
+      }
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-300">
@@ -214,12 +285,25 @@ export function SecureInputRequestCard({
       </div>
 
       <p className="mt-2 text-sm text-zinc-100">{settled.reason}</p>
+      {settled.pluginInput?.reason && settled.pluginInput.reason !== settled.reason && (
+        <p className="mt-1 text-xs text-zinc-400">{settled.pluginInput.reason}</p>
+      )}
 
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-zinc-400">
         <dt className="font-medium text-zinc-300">Destination:</dt>
         <dd className="truncate">{consumerSummary(settled)}</dd>
-        <dt className="font-medium text-zinc-300">Kind:</dt>
-        <dd>{kindLabel(settled.kind)}</dd>
+        {!slotLabel && (
+          <>
+            <dt className="font-medium text-zinc-300">Kind:</dt>
+            <dd>{kindLabel(settled.kind)}</dd>
+          </>
+        )}
+        {pluginCopy && (
+          <>
+            <dt className="font-medium text-zinc-300">Storage:</dt>
+            <dd>{pluginCopy.storage}</dd>
+          </>
+        )}
       </dl>
 
       {status === "pending" && (
@@ -229,18 +313,20 @@ export function SecureInputRequestCard({
             type="password"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder={`Enter ${kindLabel(settled.kind).toLowerCase()}…`}
+            placeholder={slotLabel ? `${slotLabel}…` : `Enter ${kindLabel(settled.kind).toLowerCase()}…`}
             aria-label="Secret value"
             autoComplete="off"
             spellCheck={false}
             disabled={locked}
             className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
           />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-400">
-              Sent directly to the target consumer; never shown to agents or logged.
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 basis-40 text-[11px] text-zinc-400">
+              {pluginCopy
+                ? `${pluginCopy.assurance} ${pluginCopy.storage}.`
+                : "Sent directly to the target consumer; never shown to agents or logged."}
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               <button
                 type="button"
                 onClick={handleRefuse}

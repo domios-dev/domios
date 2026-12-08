@@ -53,14 +53,14 @@ async function renderCanvas(overrides: Partial<StreamCanvasProps> = {}, resize =
 const expectedPoint = (clientX: number, clientY: number) =>
   canvasToPage(clientX, clientY, { left: 0, top: 0, width: 400, height: 300 }, layoutStream(FRAME, { width: 400, height: 300 }, 1).drawCss, META);
 
-suite.test("watch-only canvas is a labelled image and clicks only report blocked", async () => {
+suite.test("a watched canvas forwards deliberate clicks and typing", async () => {
   const { host, recorded, unmount } = await renderCanvas();
   const canvas = getByRole(host, "img", liveViewLabel("Jev's Browser", "Login"));
   assert.equal(queryByRole(host, "application"), null);
   await act(async () => canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 200, clientY: 150 })));
   await act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
-  assert.equal(recorded.blocked, 1);
-  assert.equal(recorded.inputs.length, 0);
+  assert.equal(recorded.blocked, 0);
+  assert.deepEqual(recorded.inputs, [clickInput(expectedPoint(200, 150)!, 0), { kind: "text", text: "a" }]);
   await unmount();
 });
 

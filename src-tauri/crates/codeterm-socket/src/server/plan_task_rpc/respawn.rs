@@ -1,8 +1,10 @@
+use super::super::model_errors::launch_refusal;
 use super::super::plan_role_helpers::RespawnAttemptRoleExt;
 use super::*;
 use codeterm_service_core::multiplexer::types::TabCloseReason;
 use codeterm_service_core::service::plan::{DispatchRollback, DispatchUndo, PlanStore};
 use codeterm_service_core::service::{SpawnAgentParams, SpawnResult};
+use codeterm_types::launch_failure::{AttemptState, LaunchLedger, LaunchOperation};
 
 struct RespawnReservationTab<'a> {
     svc: &'a ServiceState,
@@ -75,7 +77,8 @@ where
     };
     let mut errors = Vec::new();
     if let Err(error) = rollback {
-        errors.push(format!("task restore failed: {error}"));
+        let prefix = codeterm_types::launch_failure::TASK_RESTORE_FAILURE_PREFIX;
+        errors.push(format!("{prefix}{error}"));
     }
     if owns_tab {
         if let Err(error) = close_tab() {
@@ -131,9 +134,30 @@ where
         Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
     ) -> Result<SpawnResult, String>,
 {
+    let mut ledger = LaunchLedger::new(LaunchOperation::respawn_from_params(params.as_ref()));
+    respawn_recorded(params, svc, now, spawn_agent, &mut ledger)
+        .map_err(|error| launch_refusal(error, &ledger))
+}
+
+fn respawn_recorded<S>(
+    params: &Option<Value>,
+    svc: &ServiceState,
+    now: u64,
+    spawn_agent: S,
+    ledger: &mut LaunchLedger,
+) -> Result<Value, JsonRpcError>
+where
+    S: FnOnce(
+        &ServiceState,
+        SpawnAgentParams,
+        Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    ) -> Result<SpawnResult, String>,
+{
     let p = params.as_ref();
     let store = &svc.plan_store;
     let (id, tid) = plan_refs::resolve_task(store, params)?;
+    ledger.resolved(&id, &tid);
+    ledger.at("task status and authority");
     authorize_execution(svc, &id, p)?;
     let task = store
         .task_launch_projection(&id, &tid, None)
@@ -189,6 +213,7 @@ where
             .and_then(|v| v.as_str())
             .map(str::to_string),
     };
+    ledger.at("source attempt, model, lane and launch options");
     let mut draft = store
         .build_task_respawn_draft(&id, &tid, request)
         .map_err(plan_rpc_err)?;
@@ -282,12 +307,18 @@ where
     let respawn_reservation = store
         .reserve_task_respawn_startup(&id, &tid, &draft.source_attempt.id, &draft.attempt_id)
         .map_err(plan_rpc_err)?;
-    svc.retire_respawn_executor(&draft)
-        .map_err(|error| JsonRpcError {
+    ledger.at("source executor retirement");
+    let source_attempt = draft.source_attempt.id.clone();
+    svc.retire_respawn_executor(&draft).map_err(|error| {
+        ledger.attempt(AttemptState::Uncertain(source_attempt.clone()));
+        JsonRpcError {
             code: -32603,
             message: error,
             data: None,
-        })?;
+        }
+    })?;
+    ledger.attempt(AttemptState::Retired(source_attempt));
+    ledger.at("Tab reservation and attempt record");
     let reserved_tab_id = {
         let mut mux = svc.mux.write();
         let tab_id = mux
@@ -334,8 +365,10 @@ where
             return Err(rpc_error);
         }
     };
+    ledger.attempt(AttemptState::Created(created.attempt.id.clone()));
     super::super::plan_task_dispatch::todo_seed::seed_acceptance_or_rollback(
         super::super::plan_task_dispatch::todo_seed::DispatchSeed {
+            ledger,
             svc,
             store,
             plan_id: &id,
@@ -352,6 +385,7 @@ where
 
     let speed = spawn_params.speed.clone();
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    ledger.at("Worker spawn");
     let spawn = match spawn_agent(svc, spawn_params, Some(ready_tx)) {
         Ok(spawn) => spawn,
         Err(error) => {
@@ -363,6 +397,7 @@ where
                 || reservation_tab.close(),
                 now,
             );
+            ledger.rolled_back(&created.attempt.id, &reserved_tab_id, &cleanup);
             log::warn!(
                 "[task-respawn] respawn_startup_failed plan={} task={} tab={} attempt={} stage=agent_spawn cause={error}",
                 id,
@@ -398,6 +433,7 @@ where
             },
             now,
         );
+        ledger.rolled_back(&created.attempt.id, &spawn.tab_id, &cleanup);
         log::warn!(
             "[task-respawn] respawn_startup_failed plan={} task={} tab={} attempt={} stage=tab_reservation cause={cause}",
             id,
@@ -420,6 +456,7 @@ where
     drop(respawn_reservation);
 
     if let Some(speed) = speed.as_deref() {
+        ledger.at("speed record after the Worker spawned");
         store
             .update_task_speed(&id, &tid, Some(speed), now)
             .map_err(plan_rpc_err)?;
@@ -473,6 +510,8 @@ where
             || close_tab_if_present(svc, &tab_id),
             now,
         );
+        ledger.at("task binding verification");
+        ledger.rolled_back(&created.attempt.id, &tab_id, &cleanup);
         log::warn!(
             "[task-respawn] respawn_startup_failed plan={} task={} tab={} attempt={} stage=task_binding cause={error}",
             id,

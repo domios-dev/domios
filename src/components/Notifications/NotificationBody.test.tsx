@@ -110,31 +110,19 @@ test("notification text preserves native paths and markup literally in previews 
 });
 
 
-test("a chat toast shows an app-authored cause as its body while a raw transport error keeps generic text with Details", async () => {
-  const upsertToast = vi.fn();
+test("a chat error shows an app-authored cause as its detail while a raw transport error keeps generic text with the raw facts", () => {
+  const report = vi.fn();
   const publish = (error: string) => {
-    createChatErrorNotice("t", { upsertToast, dismissToast: () => {} }).show(error);
-    return upsertToast.mock.lastCall![0] as { title: string; body: string };
+    createChatErrorNotice("t", { upsertToast: vi.fn(), dismissToast: () => {}, report }).show(error);
+    return report.mock.lastCall![0] as { title: string; detail: string; raw: string };
   };
   const cause = "This drop contains no readable file. Use the file picker to attach the image.";
   const drop = publish(planFileDrop({ types: ["text/uri-list"] }).error!);
+  expect(drop).toMatchObject({ detail: cause, raw: "" });
   const raw = "/api/tabs/t/send → HTTP 502: upstream connection reset";
   const transport = publish(raw);
-  const host = document.createElement("div"); const root = createRoot(host);
-  const render = async (toast: { title: string; body: string }, preview: boolean) =>
-    act(async () => root.render(<NotificationBody text={toast.body} tabId="t" failure operation={toast.title} preview={preview} />));
-  try {
-    await render(drop, true);
-    expect(host.textContent).toBe(cause);
-    await render(drop, false);
-    expect(host.textContent).toBe(cause);
-    expect(host.querySelector("details")).toBeNull();
-    await render(transport, true);
-    expect(host.textContent).toBe("Something went wrong while completing this operation");
-    await render(transport, false);
-    expect(host.textContent).not.toContain(cause);
-    expect(host.querySelector("details pre")?.textContent).toBe(raw);
-  } finally { await act(async () => root.unmount()); }
+  expect(transport.detail).not.toContain("502");
+  expect(transport.raw).toBe(raw);
 });
 
 test("capacity notices are accurate and an unknown chat error never uses its heading as an operation", async () => {

@@ -1,0 +1,28 @@
+{
+  "name": "Rim",
+  "engine": "fm",
+  "tags": ["drum", "rim", "perc", "default"],
+  "notes": "Short woody rimshot with tight resonant bandpass body and stick click.",
+  "params": {
+    "amp.gain": -1,
+    "amp.env": { "a": 0.0005, "d": 0.04, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "fm.algorithm": "2>1",
+    "op1.ratio": 1.0,
+    "op1.level": 0.85,
+    "op1.env": { "a": 0.0005, "d": 0.03, "s": 0.0, "r": 0.01, "curve": "exp" },
+    "op2.ratio": 2.76,
+    "op2.level": 0.9,
+    "op2.env": { "a": 0.0005, "d": 0.016, "s": 0.0, "r": 0.005, "curve": "exp" },
+    "op2.feedback": 0.45,
+    "op3.level": 0,
+    "op4.level": 0,
+    "noise.level": 0.55,
+    "noise.color": "white",
+    "noise.band": { "lo": 1200, "hi": 6500 },
+    "noise.env": { "a": 0.0005, "d": 0.014, "s": 0.0, "r": 0.005, "curve": "exp" },
+    "filter.type": "bandpass",
+    "filter.cutoff": 1450,
+    "filter.q": 2.4
+  }
+}

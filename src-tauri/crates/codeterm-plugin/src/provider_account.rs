@@ -388,15 +388,28 @@ impl InvocationContext {
 
 tokio::task_local! {
     static ASYNC_CONTEXT: Option<Arc<InvocationContext>>;
+    static ASYNC_STORE_ENVIRONMENT: Option<Arc<BTreeMap<String, Option<String>>>>;
 }
 thread_local! {
     static SYNC_CONTEXT: RefCell<Option<Option<Arc<InvocationContext>>>> = const { RefCell::new(None) };
+    static SYNC_STORE_ENVIRONMENT: RefCell<Option<Option<Arc<BTreeMap<String, Option<String>>>>>> = const { RefCell::new(None) };
 }
 
 pub fn current() -> Option<Arc<InvocationContext>> {
     SYNC_CONTEXT
         .with(|slot| slot.borrow().clone())
         .unwrap_or_else(|| ASYNC_CONTEXT.try_with(Clone::clone).ok().flatten())
+}
+
+pub fn current_store_environment() -> Option<Arc<BTreeMap<String, Option<String>>>> {
+    SYNC_STORE_ENVIRONMENT
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| {
+            ASYNC_STORE_ENVIRONMENT
+                .try_with(Clone::clone)
+                .ok()
+                .flatten()
+        })
 }
 
 pub fn with_context<R>(context: Option<Arc<InvocationContext>>, work: impl FnOnce() -> R) -> R {
@@ -412,6 +425,22 @@ pub fn with_context<R>(context: Option<Arc<InvocationContext>>, work: impl FnOnc
     work()
 }
 
+pub fn with_store_environment<R>(
+    environment: Option<Arc<BTreeMap<String, Option<String>>>>,
+    work: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<Option<Arc<BTreeMap<String, Option<String>>>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SYNC_STORE_ENVIRONMENT.with(|slot| {
+                slot.replace(self.0.take());
+            });
+        }
+    }
+    let _restore = Restore(SYNC_STORE_ENVIRONMENT.with(|slot| slot.replace(Some(environment))));
+    work()
+}
+
 pub fn scope<F: Future>(
     context: Option<Arc<InvocationContext>>,
     work: F,
@@ -423,10 +452,27 @@ pub fn scope<F: Future>(
     )
 }
 
+pub fn scope_store_environment<F: Future>(
+    environment: Option<Arc<BTreeMap<String, Option<String>>>>,
+    work: F,
+) -> impl Future<Output = F::Output> {
+    let mut work = Box::pin(work);
+    ASYNC_STORE_ENVIRONMENT.scope(
+        environment.clone(),
+        std::future::poll_fn(move |cx| {
+            with_store_environment(environment.clone(), || work.as_mut().poll(cx))
+        }),
+    )
+}
+
 pub fn environment_is_selected(name: &str) -> bool {
     current().is_some_and(|context| {
         context
             .environment
+            .keys()
+            .any(|key| environment_name_matches(key, name))
+    }) || current_store_environment().is_some_and(|environment| {
+        environment
             .keys()
             .any(|key| environment_name_matches(key, name))
     })
@@ -440,6 +486,14 @@ pub fn environment(name: &str) -> Option<OsString> {
     if let Some(context) = current() {
         if let Some((_, value)) = context
             .environment
+            .iter()
+            .find(|(key, _)| environment_name_matches(key, name))
+        {
+            return value.as_ref().map(OsString::from);
+        }
+    }
+    if let Some(environment) = current_store_environment() {
+        if let Some((_, value)) = environment
             .iter()
             .find(|(key, _)| environment_name_matches(key, name))
         {

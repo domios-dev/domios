@@ -33,6 +33,7 @@ pub mod manual;
 pub mod movement_sources;
 
 pub mod reconciliation;
+mod recovery;
 pub mod scheduling;
 pub(crate) use reconciliation::CuratorReconciliations;
 #[cfg(test)]
@@ -240,6 +241,92 @@ impl CuratorExt for ServiceContext {
         next_secs: u64,
         now: u64,
     ) -> Result<CuratorRound, String> {
+        let (round, pending) = self.curator_finish_prepare(caller, text, next_secs, now)?;
+        if let Some((plan, tab, close)) = pending {
+            self.curator_finish_close(&plan, &tab, close)?;
+        }
+        Ok(round)
+    }
+
+    fn curator_finish_prepare(
+        &self,
+        caller: &AuthenticatedPlanCaller,
+        text: &str,
+        next_secs: u64,
+        now: u64,
+    ) -> Result<(CuratorRound, Option<(String, String, bool)>), String> {
+        let (plan_id, tab_id) = recovery::caller_binding(self, caller)?;
+        self.with_curator_plan_gate(&plan_id, || {
+            if recovery::caller_binding(self, caller)? != (plan_id.clone(), tab_id.clone()) {
+                return Err("Curator Team binding changed".into());
+            }
+            let projection = self
+                .plan_store
+                .curator_authority_projection(&plan_id)
+                .map_err(|error| error.to_string())?;
+            if recovery::is_orphan(projection.running.as_ref(), &tab_id) {
+                let pending = self.ext_or_init(recovery::PendingFinish::default);
+                if !pending.0.lock().insert(tab_id.clone()) {
+                    return Err("Curator finish is already pending".into());
+                }
+                if let Err(error) = recovery::record_note(self, &plan_id, &tab_id, text, now) {
+                    pending.0.lock().remove(&tab_id);
+                    return Err(error);
+                }
+                return Ok((
+                    CuratorRound {
+                        tab_id: Some(tab_id.clone()),
+                        ended_at: now,
+                        reason: "round was no longer active; retro recorded, tab closed".into(),
+                        ..Default::default()
+                    },
+                    Some((plan_id.clone(), tab_id.clone(), true)),
+                ));
+            }
+            let pending = self.ext_or_init(recovery::PendingFinish::default);
+            if !pending.0.lock().insert(tab_id.clone()) {
+                return Err("Curator finish is already pending".into());
+            }
+            match self.finish_active_curator(caller, text, next_secs, now) {
+                Ok(round) => Ok((round, Some((plan_id.clone(), tab_id.clone(), false)))),
+                Err(error) => {
+                    pending.0.lock().remove(&tab_id);
+                    Err(error)
+                }
+            }
+        })
+    }
+
+    fn curator_finish_close(&self, plan: &str, tab: &str, close: bool) -> Result<(), String> {
+        let result = self.with_curator_plan_gate(plan, || {
+            if !close {
+                return Ok(());
+            }
+            let projection = self
+                .plan_store
+                .curator_authority_projection(plan)
+                .map_err(|error| error.to_string())?;
+            if !recovery::is_orphan(projection.running.as_ref(), tab) {
+                return Err("Curator round changed before tab closure".into());
+            }
+            recovery::close_orphan(self, plan, tab)
+        });
+        self.ext_or_init(recovery::PendingFinish::default)
+            .0
+            .lock()
+            .remove(tab);
+        self.events
+            .publish_internal("curator-reconcile", json!({"plan_id": plan}));
+        result
+    }
+
+    fn finish_active_curator(
+        &self,
+        caller: &AuthenticatedPlanCaller,
+        text: &str,
+        next_secs: u64,
+        now: u64,
+    ) -> Result<CuratorRound, String> {
         let identity = self.authenticate_curator(caller)?;
         let run = self
             .plan_store
@@ -338,6 +425,21 @@ pub trait CuratorExt {
     ) -> Option<CuratorSuspension>;
     fn curator_human_wait(&self, team_id: &Option<String>) -> bool;
     fn curator_finish(
+        &self,
+        caller: &AuthenticatedPlanCaller,
+        text: &str,
+        next_secs: u64,
+        now: u64,
+    ) -> Result<CuratorRound, String>;
+    fn curator_finish_prepare(
+        &self,
+        caller: &AuthenticatedPlanCaller,
+        text: &str,
+        next_secs: u64,
+        now: u64,
+    ) -> Result<(CuratorRound, Option<(String, String, bool)>), String>;
+    fn curator_finish_close(&self, plan: &str, tab: &str, close: bool) -> Result<(), String>;
+    fn finish_active_curator(
         &self,
         caller: &AuthenticatedPlanCaller,
         text: &str,

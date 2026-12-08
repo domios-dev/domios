@@ -61,8 +61,10 @@ it("keeps one accessible tool row and settles the same card in place", async () 
   expect(running.querySelector('[data-testid="toolcard-summary"]')?.textContent).toContain("gh run view");
   expect(running.querySelector('[role="timer"]')?.textContent).toBe("Running · 5s");
   const output = running.querySelector('[data-testid="chat-live-command-output"]');
-  expect(output?.textContent).toBe("line 1\nline 2\nline 3\nline 4");
-  expect(output?.closest("[aria-hidden]")?.getAttribute("aria-hidden")).toBe("true");
+  // One line, the newest, inside the header: the card never grows a strip under it, so nothing moves when it ends.
+  expect(output?.textContent).toBe("line 4");
+  expect(output?.getAttribute("aria-hidden")).toBe("true");
+  expect(output?.closest(".ct-card__header")).not.toBeNull();
   const expand = running.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]');
   expect(expand).not.toBeNull();
   expect(expand?.getAttribute("aria-expanded")).toBe("false");

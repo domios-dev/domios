@@ -14,7 +14,10 @@ type RebuildReply = SyncSender<Result<UsageRebuildOutcome, String>>;
 
 enum KpiCommand {
     Event(KpiEventInput),
-    RuntimeUsage(KpiEventInput),
+    RuntimeUsage {
+        event: KpiEventInput,
+        session_id: String,
+    },
     Ingest {
         source: UsageSource,
         attribution: Box<KpiAttribution>,
@@ -27,11 +30,31 @@ enum KpiCommand {
 pub type CommitListener = Box<dyn Fn(Vec<String>) + Send + Sync>;
 
 struct RecorderInner {
-    tx: Sender<KpiCommand>,
+    tx: Option<Sender<KpiCommand>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     on_commit: Arc<OnceLock<CommitListener>>,
     /// Read side for callers that project ledger aggregates; writes stay on the thread.
     ledger: Arc<KpiLedger>,
     providers: Arc<OnceLock<Arc<crate::agent::registry::AgentRegistry>>>,
+}
+
+impl RecorderInner {
+    fn tx(&self) -> &Sender<KpiCommand> {
+        self.tx
+            .as_ref()
+            .expect("recorder sender lives until final drop")
+    }
+}
+
+impl Drop for RecorderInner {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() {
+                log::warn!("[kpi] ledger worker panicked during shutdown");
+            }
+        }
+    }
 }
 
 /// Cheap to clone; a disabled recorder holds no channel, no thread and no db file.
@@ -86,7 +109,7 @@ impl KpiRecorder {
         let providers = Arc::new(OnceLock::<Arc<crate::agent::registry::AgentRegistry>>::new());
         let parser_providers = providers.clone();
         let (tx, rx) = channel::<KpiCommand>();
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("kpi-ledger".into())
             .spawn(move || {
                 let mut ingestor = UsageIngestor::default();
@@ -98,8 +121,22 @@ impl KpiRecorder {
                     for cmd in std::iter::once(first).chain(rx.try_iter()) {
                         match cmd {
                             KpiCommand::Event(event) => pending.push(event),
-                            KpiCommand::RuntimeUsage(event) => {
+                            KpiCommand::RuntimeUsage { event, session_id } => {
                                 flush(&ledger, &mut pending, &mut committed);
+                                match ledger.claim_usage_session_source(
+                                    &event.provider,
+                                    &session_id,
+                                    codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn,
+                                ) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(error) => {
+                                        log::warn!(
+                                            "[kpi] runtime source ownership failed: {error}"
+                                        );
+                                        continue;
+                                    }
+                                }
                                 match ledger.record_runtime_usage(&event) {
                                     Ok(()) => committed.record(&[event]),
                                     Err(error) => {
@@ -147,7 +184,8 @@ impl KpiRecorder {
             .expect("spawn kpi-ledger thread");
         Self {
             inner: Some(Arc::new(RecorderInner {
-                tx,
+                tx: Some(tx),
+                worker: Some(worker),
                 on_commit,
                 ledger: reader,
                 providers,
@@ -176,7 +214,7 @@ impl KpiRecorder {
 
     pub fn record(&self, event: KpiEventInput) {
         if let Some(inner) = &self.inner {
-            let _ = inner.tx.send(KpiCommand::Event(event));
+            let _ = inner.tx().send(KpiCommand::Event(event));
         }
     }
 
@@ -186,15 +224,18 @@ impl KpiRecorder {
         }
     }
 
-    pub fn record_runtime_usage(&self, event: KpiEventInput) {
+    pub fn record_session_runtime_usage(&self, event: KpiEventInput, session_id: &str) {
         if let Some(inner) = &self.inner {
-            let _ = inner.tx.send(KpiCommand::RuntimeUsage(event));
+            let _ = inner.tx().send(KpiCommand::RuntimeUsage {
+                event,
+                session_id: session_id.into(),
+            });
         }
     }
 
     pub fn request_ingest(&self, source: UsageSource, attribution: KpiAttribution) {
         if let Some(inner) = &self.inner {
-            let _ = inner.tx.send(KpiCommand::Ingest {
+            let _ = inner.tx().send(KpiCommand::Ingest {
                 source,
                 attribution: Box::new(attribution),
             });
@@ -208,7 +249,7 @@ impl KpiRecorder {
         };
         let (reply_tx, reply_rx) = sync_channel(1);
         inner
-            .tx
+            .tx()
             .send(KpiCommand::RebuildUsage(reply_tx))
             .map_err(|_| "kpi ledger thread stopped".to_string())?;
         reply_rx
@@ -221,7 +262,7 @@ impl KpiRecorder {
     pub fn drain(&self) {
         let Some(inner) = &self.inner else { return };
         let (ack_tx, ack_rx) = sync_channel::<()>(0);
-        if inner.tx.send(KpiCommand::Drain(ack_tx)).is_ok() {
+        if inner.tx().send(KpiCommand::Drain(ack_tx)).is_ok() {
             let _ = ack_rx.recv();
         }
     }
@@ -305,6 +346,16 @@ fn ingest_into_ledger(
     committed: &mut Committed,
     providers: Option<&Arc<crate::agent::registry::AgentRegistry>>,
 ) {
+    if let Some(session_id) = &source.session_id {
+        match ledger.usage_session_source(&attribution.provider, session_id) {
+            Ok(Some(codeterm_plugin::token_usage::UsageAccounting::RuntimeTurn)) => return,
+            Ok(_) => {}
+            Err(error) => {
+                log::warn!("[kpi] transcript source ownership failed: {error}");
+                return;
+            }
+        }
+    }
     if let Err(error) = ledger.remember_usage_provider(&source.key(), &attribution.provider) {
         log::warn!("[kpi] source ownership failed: {error}");
         return;
@@ -362,6 +413,26 @@ fn ingest_into_ledger(
         .iter()
         .map(|record| usage_event(attribution, record))
         .collect();
+    if !events.is_empty() {
+        if let Some(session_id) = &source.session_id {
+            match ledger.claim_usage_session_source(
+                &attribution.provider,
+                session_id,
+                codeterm_plugin::token_usage::UsageAccounting::Transcript,
+            ) {
+                Ok(true) => {}
+                Ok(false) => {
+                    ingestor.forget(source);
+                    return;
+                }
+                Err(error) => {
+                    ingestor.forget(source);
+                    log::warn!("[kpi] transcript source ownership failed: {error}");
+                    return;
+                }
+            }
+        }
+    }
     match ledger.insert_usage_batch(&events, &source.key(), cursor.persisted()) {
         Ok(()) => committed.record(&events),
         Err(e) => {

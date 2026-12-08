@@ -64,6 +64,72 @@ pub(super) fn refuse_non_owner_login_code(
     Ok(())
 }
 
+pub(super) fn is_legacy_workspace_app_path(bare: &str) -> bool {
+    let Some(rest) = bare.strip_prefix("/api/workspaces/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(ws), Some("apps"), Some(slug), None) if !ws.is_empty() && !slug.is_empty()
+    )
+}
+
+pub(super) fn is_plugin_package_path(bare: &str) -> bool {
+    if matches!(
+        bare,
+        "/api/plugins/export" | "/api/plugins/import" | "/api/plugins/import/preview"
+    ) {
+        return true;
+    }
+    let Some(rest) = bare.strip_prefix("/api/plugins/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(id), Some("export"), None) if !id.is_empty()
+    )
+}
+
+pub(super) fn is_workspace_app_path(path: &str) -> bool {
+    let bare = codeterm_service_core::api_support::access_policy::request_path(path);
+    bare == "/api/apps"
+        || bare.starts_with("/api/apps/")
+        || bare == "/api/browser/runtime"
+        || bare.starts_with("/api/browser/runtime/")
+        || bare == "/api/canvas/boards"
+        || bare.starts_with("/api/canvas/boards/")
+        || is_legacy_workspace_app_path(bare)
+        || is_plugin_package_path(bare)
+}
+
+pub(super) fn preflight_outbound(
+    identity: &crate::auth::CallerIdentity,
+    headers: &axum::http::HeaderMap,
+    req: &mut super::PeerRelayCommand,
+) -> Result<bool, (axum::http::StatusCode, String)> {
+    let is_local = matches!(identity, crate::auth::CallerIdentity::Local);
+    if is_workspace_app_path(&req.path) {
+        let bare = codeterm_service_core::api_support::access_policy::request_path(&req.path);
+        if bare == "/api/apps/local-origin" {
+            return Err((
+                axum::http::StatusCode::FORBIDDEN,
+                "Workspace app local origin is local-only".into(),
+            ));
+        }
+        if !is_local || headers.contains_key("x-codeterm-tab-id") {
+            return Err((
+                axum::http::StatusCode::FORBIDDEN,
+                "Remote agents and Neighbors cannot access workspace apps over Mesh".into(),
+            ));
+        }
+    }
+    let is_login_code = is_runtime_login_code_relay(&req.method, &req.path, &req.body);
+    refuse_non_owner_login_code(is_local, is_login_code, &mut req.body)?;
+    Ok(is_login_code)
+}
+
 pub(super) fn is_sensitive_relay(method: &str, path: &str, body: &serde_json::Value) -> bool {
     let bare = path.split('?').next().unwrap_or(path);
     is_runtime_login_code_relay(method, path, body)

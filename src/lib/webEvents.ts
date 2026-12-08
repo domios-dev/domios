@@ -135,6 +135,8 @@ function armReceiveDeadline(abort: AbortController): void {
 function waitForReconnectFailure(delay: number, hiddenDelay: number, generation: number): Promise<boolean> {
   reconnectState = transitionWebReconnect(reconnectState, "lost").state;
   return new Promise((resolve) => {
+    // Bound once: the deadline can fire after a test environment has torn down the global document.
+    const doc = document;
     const startedAt = Date.now();
     let deadlineAt = startedAt + delay;
     let deadline: ReturnType<typeof setTimeout> | null = null;
@@ -148,7 +150,7 @@ function waitForReconnectFailure(delay: number, hiddenDelay: number, generation:
         clearTimeout(deadline);
         deadline = null;
       }
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      doc.removeEventListener("visibilitychange", onVisibilityChange);
       cancelReconnectWait = null;
       wakeReconnectWait = null;
       const next = transitionWebReconnect(reconnectState, event);
@@ -156,14 +158,14 @@ function waitForReconnectFailure(delay: number, hiddenDelay: number, generation:
       resolve(generation === streamGeneration && next.action === "probe");
     };
     const onVisibilityChange = () => {
-      if (!document.hidden) finish("wake");
+      if (!doc.hidden) finish("wake");
       else {
         deadlineAt = Math.max(deadlineAt, startedAt + hiddenDelay);
         scheduleDeadline();
       }
     };
     scheduleDeadline();
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    doc.addEventListener("visibilitychange", onVisibilityChange);
     wakeReconnectWait = () => finish("wake");
     cancelReconnectWait = () => finish("stop");
     window.dispatchEvent(new Event(TERMINAL_VIEWER_DISCONNECTED_EVENT));

@@ -34,6 +34,7 @@ pub(in crate::service_plan) struct TaskRowEdit {
     pub close_all_live: bool,
     pub created_tasks: Vec<Task>,
     pub removed_attempts: Vec<String>,
+    pub review_amendment: crate::service_plan::review_gate::ReviewAmendmentContext,
 }
 
 impl PlanDatabase {
@@ -215,12 +216,26 @@ pub(super) fn edit_task_rows<T>(
     } else {
         (Vec::new(), false)
     };
-    let (mode_json, owner_json, canonical_checkout): (String, String, String) = tx.query_row("SELECT json_quote(coalesce(json_extract(header_json,'$.mode'),'planning')), coalesce(json_extract(header_json,'$.owner'),'{}'), CASE WHEN trim(coalesce(json_extract(header_json,'$.canonical_project_path'),''))='' THEN project_path ELSE json_extract(header_json,'$.canonical_project_path') END FROM plans WHERE id=?1", [plan_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(db_error)?;
+    let (mode_json, owner_json, canonical_checkout, plan_owner_amendment_at): (
+        String,
+        String,
+        String,
+        Option<i64>,
+    ) = tx
+        .query_row(
+            "SELECT json_quote(coalesce(json_extract(header_json,'$.mode'),'planning')), coalesce(json_extract(header_json,'$.owner'),'{}'), CASE WHEN trim(coalesce(json_extract(header_json,'$.canonical_project_path'),''))='' THEN project_path ELSE json_extract(header_json,'$.canonical_project_path') END, CAST(json_extract(header_json,'$.owner_amendment_at') AS INTEGER) FROM plans WHERE id=?1",
+            [plan_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .map_err(db_error)?;
     receipt.decoded_bytes += mode_json.len() + owner_json.len();
     receipt.projected_text_bytes += canonical_checkout.len();
     let mode: crate::plan::PlanMode = serde_json::from_str(&mode_json).map_err(json_error)?;
     let original_mode = mode.clone();
     let owner = serde_json::from_str(&owner_json).map_err(json_error)?;
+    let review_amendment = crate::service_plan::review_gate::ReviewAmendmentContext {
+        plan_owner_amendment_at: i64_to_u64(plan_owner_amendment_at),
+    };
     let mut edit = TaskRowEdit {
         task,
         mode,
@@ -241,6 +256,7 @@ pub(super) fn edit_task_rows<T>(
         close_all_live: false,
         created_tasks: Vec::new(),
         removed_attempts: Vec::new(),
+        review_amendment,
     };
     let result = change(&mut edit)?;
     super::dispatch_rows::finish(
@@ -394,4 +410,181 @@ pub(super) fn close_all_live(
         receipt.attempts += 1;
     }
     Ok(())
+}
+
+fn i64_to_u64(value: Option<i64>) -> Option<u64> {
+    value.and_then(|v| u64::try_from(v).ok())
+}
+
+pub(super) fn read_review_amendment_context(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task: &Task,
+) -> Result<crate::service_plan::review_gate::ReviewAmendmentContext, PlanError> {
+    if !crate::service_plan::review_gate::needs_amendment_check(task) {
+        return Ok(Default::default());
+    }
+    let plan_owner_amendment_at: Option<i64> = tx
+        .query_row(
+            "SELECT CAST(json_extract(header_json, '$.owner_amendment_at') AS INTEGER)
+             FROM plans WHERE id = ?1",
+            [plan_id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    Ok(crate::service_plan::review_gate::ReviewAmendmentContext {
+        plan_owner_amendment_at: i64_to_u64(plan_owner_amendment_at),
+    })
+}
+
+fn read_open_attempts(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task_id: &str,
+    receipt: &mut CommittedRows,
+) -> Result<Vec<(i64, TaskExecutionAttempt)>, PlanError> {
+    let mut statement = tx
+        .prepare_cached(
+            "SELECT position, row_json FROM plan_task_attempts
+             WHERE plan_id=?1 AND task_id=?2
+               AND json_extract(row_json,'$.closed_at') IS NULL
+               AND json_extract(row_json,'$.retired_at') IS NULL
+             ORDER BY position",
+        )
+        .map_err(db_error)?;
+    let attempts = statement
+        .query_map(params![plan_id, task_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(db_error)?
+        .map(|row| {
+            let (position, json) = row.map_err(db_error)?;
+            receipt.decoded_bytes += json.len();
+            Ok((position, serde_json::from_str(&json).map_err(json_error)?))
+        })
+        .collect();
+    attempts
+}
+
+fn matching_open_review_attempt(
+    task: &Task,
+    attempts: &[(i64, TaskExecutionAttempt)],
+) -> Option<usize> {
+    let owner_epoch = task.interruption.owner_epoch;
+    let assigned_tab = task
+        .assigned_tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|tab| !tab.is_empty());
+    attempts.iter().rposition(|(_, attempt)| {
+        let matches_executor = if attempt.competition_group_id.is_some() {
+            attempt.winner
+        } else {
+            assigned_tab == Some(attempt.executor_tab_id.as_str())
+        };
+        matches_executor && (owner_epoch == 0 || attempt.interruption.owner_epoch == owner_epoch)
+    })
+}
+
+fn write_attempt_row(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task_id: &str,
+    position: i64,
+    attempt: &TaskExecutionAttempt,
+    receipt: &mut CommittedRows,
+) -> Result<(), PlanError> {
+    let json = encode(attempt, receipt)?;
+    tx.execute(
+        "UPDATE plan_task_attempts SET row_json=?4, content_hash=?5
+         WHERE plan_id=?1 AND task_id=?2 AND position=?3",
+        params![
+            plan_id,
+            task_id,
+            position,
+            json,
+            store_rows::row_hash(&json)
+        ],
+    )
+    .map_err(db_error)?;
+    receipt.attempts += 1;
+    receipt.tasks.insert(task_id.to_string());
+    Ok(())
+}
+
+/// Brings a task and its live attempt into the same review/continuation state
+/// that `ingest_bound_worker_report` produces when entering `in_review`.
+pub(super) fn enter_review_in_tx(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task: &mut Task,
+    amendment: &crate::service_plan::review_gate::ReviewAmendmentContext,
+    now_ms: u64,
+    receipt: &mut CommittedRows,
+) -> Result<(), PlanError> {
+    let mut open_attempts = read_open_attempts(tx, plan_id, &task.id, receipt)?;
+    if let Some(index) = matching_open_review_attempt(task, &open_attempts) {
+        let (position, attempt) = &mut open_attempts[index];
+        if crate::service_plan::review_gate::reset_attempt_completed_review_continuation(
+            attempt,
+            &mut task.status_label,
+        )? {
+            write_attempt_row(tx, plan_id, &task.id, *position, attempt, receipt)?;
+        }
+    }
+    if task.status_label.as_deref() == Some("review bounced") {
+        task.status_label = None;
+    }
+    crate::service_plan::review_gate::fix_oracle_and_consume_override_with_amendment(
+        task, amendment, now_ms,
+    );
+    task_fields::change_review_credit(tx, plan_id, -1, receipt)
+}
+
+/// Records a re-entered `worker_report` milestone onto the live open attempt
+/// when the task is `in_review`, matching `ingest_bound_worker_report` so
+/// bounce, hold, and accept see an identical attempt state.
+pub(super) fn record_reentry_worker_report_in_tx(
+    tx: &Transaction<'_>,
+    plan_id: &str,
+    task: &Task,
+    text: &str,
+    from: &crate::plan::AgentRef,
+    now_ms: u64,
+    receipt: &mut CommittedRows,
+) -> Result<(), PlanError> {
+    let mut open_attempts = read_open_attempts(tx, plan_id, &task.id, receipt)?;
+    let Some(index) = matching_open_review_attempt(task, &open_attempts) else {
+        return Ok(());
+    };
+    let (position, attempt) = &mut open_attempts[index];
+    if matches!(
+        attempt.continuation.state.as_deref(),
+        Some("awaiting_continuation" | "continuation_delivering" | "bounce_continuation_failed")
+    ) {
+        return Ok(());
+    }
+    let reporter_tab = from
+        .tab_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|tab| !tab.is_empty() && *tab != "unknown");
+    let reporter_tab_id = reporter_tab
+        .filter(|tab| *tab != attempt.executor_tab_id.as_str())
+        .map(str::to_string);
+    attempt.report = Some(crate::plan::TaskExecutionReportSnapshot {
+        id: format!("report_{now_ms}"),
+        message: Some(text.to_string()),
+        status: Some("in_review".into()),
+        reporter_tab_id,
+        plan_skill_manifest: attempt.plan_skill_manifest.clone(),
+        loaded_plan_skills: attempt.loaded_plan_skills.clone(),
+        ..Default::default()
+    });
+    attempt.reported_at = Some(now_ms);
+    attempt.report_target_written_at = None;
+    if attempt.remote_dispatch_state.is_some() {
+        attempt.remote_dispatch_state = Some(crate::plan::RemoteDispatchState::Reported);
+    }
+    write_attempt_row(tx, plan_id, &task.id, *position, attempt, receipt)
 }

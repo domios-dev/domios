@@ -8,7 +8,41 @@ fn owned_args() -> Vec<String> {
         width: 960,
         height: 640,
         initial_url: "about:blank",
+        user_agent: None,
+        os: HostOs::MacOs,
+        family: BrowserFamily::Chrome,
     })
+}
+
+#[test]
+fn browser_launch_only_windows_edge_skips_the_compat_layer_relaunch() {
+    let edge = Path::new("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe");
+    let configured = crate::identity::family_for_binary(BrowserFamily::Configured, edge);
+    assert_eq!(
+        host_flags(HostOs::Windows, configured),
+        ["--edge-skip-compat-layer-relaunch"]
+    );
+    for (os, family) in [
+        (HostOs::Windows, BrowserFamily::Chrome),
+        (HostOs::Windows, BrowserFamily::Chromium),
+        (HostOs::MacOs, BrowserFamily::Edge),
+        (HostOs::Linux, BrowserFamily::Edge),
+    ] {
+        assert!(host_flags(os, family).is_empty(), "{os:?} {family:?}");
+    }
+    let args = launch_args(&LaunchSpec {
+        profile_dir: Path::new("p"),
+        width: 1,
+        height: 1,
+        initial_url: "",
+        user_agent: None,
+        os: HostOs::Windows,
+        family: BrowserFamily::Edge,
+    });
+    assert!(args
+        .iter()
+        .any(|arg| arg == "--edge-skip-compat-layer-relaunch"));
+    assert_eq!(args.last().map(String::as_str), Some("about:blank"));
 }
 
 #[test]
@@ -112,6 +146,9 @@ fn browser_launch_args_carry_hygiene_flags_and_profile() {
         width: 1600,
         height: 900,
         initial_url: "",
+        user_agent: None,
+        os: HostOs::Linux,
+        family: BrowserFamily::Chrome,
     });
     for flag in [
         "--headless=new",
@@ -131,6 +168,7 @@ fn browser_launch_args_carry_hygiene_flags_and_profile() {
     ] {
         assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
     }
+    assert!(!args.iter().any(|arg| arg.starts_with("--user-agent=")));
     assert!(args.contains(&format!("--user-data-dir={}", profile.display())));
     assert_eq!(args.last().map(String::as_str), Some("about:blank"));
 }
@@ -142,12 +180,18 @@ fn browser_launch_args_end_with_initial_url_when_given() {
         width: 0,
         height: 0,
         initial_url: "http://127.0.0.1:5173/",
+        user_agent: Some("Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36"),
+        os: HostOs::Linux,
+        family: BrowserFamily::Chrome,
     });
     assert_eq!(
         args.last().map(String::as_str),
         Some("http://127.0.0.1:5173/")
     );
     assert!(args.iter().any(|arg| arg == "--window-size=1,1"));
+    assert!(args
+        .iter()
+        .any(|arg| arg == "--user-agent=Mozilla/5.0 Chrome/158.0.0.0 Safari/537.36"));
 }
 
 #[test]

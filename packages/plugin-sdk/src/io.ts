@@ -2,7 +2,10 @@ import type { DirEntry, ExecOpts, ExecPollResult, FetchOpts, FetchResult } from 
 
 type IoAuthoring<T> = T extends {op: "sqliteQuery"} ? Omit<T, "params"> & {params?: unknown[] | null} : T;
 
-export type HostIoRequest = IoAuthoring<import("./wireViews").OptionalWireCases<import("./gen/HostIoRequest").HostIoRequest, "suffix" | "params" | "nullable">> | {op: "awaitJob"; job: string};
+export type HostIoRequest =
+  | IoAuthoring<import("./wireViews").OptionalWireCases<import("./gen/HostIoRequest").HostIoRequest, "suffix" | "params" | "nullable" | "close">>
+  | { op: "execWrite"; id: string; data: string; close?: boolean }
+  | { op: "awaitJob"; job: string };
 
 export type HostIoSteps<T> = Generator<HostIoRequest, T, unknown>;
 

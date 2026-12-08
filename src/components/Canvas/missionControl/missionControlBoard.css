@@ -1118,3 +1118,62 @@ button.mc-board-plan-goal { width: 100%; color: var(--ct-muted-fg); font-size: v
   color: var(--ct-muted-fg);
 }
 
+
+/* ---- Board refresh ---- */
+
+/* Numbers and keys read in the interface face with even digits, not a code face. */
+.mc-board {
+  --ct-font-mono: var(--ct-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Plan settings: one card with two flat sections and a hairline between them, not cards inside a card. */
+.mc-board .mc-plan-settings-grid {
+  gap: 0;
+  padding: 0 var(--mc-space-1) var(--mc-space-2);
+}
+.mc-board .mc-setting {
+  background: transparent;
+  border-radius: 0;
+}
+.mc-board .mc-setting + .mc-setting {
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--ct-border) 60%, transparent);
+}
+@container (max-width: 560px) {
+  .mc-board .mc-setting + .mc-setting {
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ct-border) 60%, transparent);
+  }
+}
+
+/* The activity and Underway row shares the board's three columns: activity one, Underway two. Panels take the
+   height their content needs, up to the old fixed height, instead of standing mostly empty. */
+.mc-board .mc-underway-frame {
+  flex: 0 0 calc((200% - var(--mc-gap)) / 3);
+  max-width: calc((200% - var(--mc-gap)) / 3);
+}
+.mc-board .mc-underway-frame:only-child { flex-basis: 100%; max-width: 100%; }
+.mc-board .mc-reflexes-frame,
+.mc-board .mc-underway-frame {
+  height: auto;
+  min-height: 180px;
+  max-height: 440px;
+}
+.mc-board .mc-reflexes-frame[style*="height"],
+.mc-board .mc-underway-frame[style*="height"] { max-height: none; }
+
+/* Underway roles read like the sidebar's: sentence case, role blue, no tracking. */
+.mc-board .mc-underway-kind {
+  text-transform: none;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+/* A truncated task link ends in an ellipsis, never a clipped word. */
+.mc-board .mc-board-log-task > * {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

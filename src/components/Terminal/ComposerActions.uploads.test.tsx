@@ -1,4 +1,3 @@
-import { ComposerIssuesProvider } from "./ComposerIssuesContext";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,7 +16,7 @@ it("keeps a failed picker attachment local and retries it into the attachment si
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ComposerIssuesProvider><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={attach} onError={error} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText><textarea /></ComposerActions></ComposerIssuesProvider>));
+    await act(async () => root.render(<><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={attach} onError={error} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText><textarea /></ComposerActions></>));
     const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, "files", { value: [new File(["photo"], "photo.png", { type: "image/png" })] });
     await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
@@ -39,7 +38,7 @@ it("a failed voice upload retries through the voice send handler once", async ()
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ComposerIssuesProvider><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={() => {}} onError={error} onSend={() => {}} onSendWithAttachments={send} sendDisabled={false} hasText={false}><textarea /></ComposerActions></ComposerIssuesProvider>));
+    await act(async () => root.render(<><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={() => {}} onError={error} onSend={() => {}} onSendWithAttachments={send} sendDisabled={false} hasText={false}><textarea /></ComposerActions></>));
     await act(async () => { expect(await voiceConfig.persistBlob!(new Blob(["voice"], { type: "audio/webm" }), "voice.webm")).toBe(""); });
     expect(error).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
     expect(host.querySelector<HTMLButtonElement>('[data-testid="composer-send-button"]')?.disabled).toBe(false);

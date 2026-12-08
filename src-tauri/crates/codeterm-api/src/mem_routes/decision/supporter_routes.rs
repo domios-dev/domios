@@ -245,6 +245,8 @@ fn spend_snapshot(
 pub struct SupporterFeedQuery {
     limit: Option<usize>,
     team_id: Option<String>,
+    #[serde(default)]
+    memory_only: bool,
 }
 
 pub async fn supporter_feed(
@@ -261,9 +263,14 @@ fn feed_snapshot(
     runtime: &codeterm_service_core::service::supporter::SupporterRuntime,
     query: SupporterFeedQuery,
 ) -> io::Result<Value> {
-    runtime
-        .feed(query.limit.unwrap_or(50), query.team_id.as_deref())
-        .map(|entries| json!({ "entries": entries }))
+    let limit = query.limit.unwrap_or(50);
+    let team = query.team_id.as_deref();
+    let entries = if query.memory_only {
+        runtime.memory_feed(limit, team)?
+    } else {
+        runtime.feed(limit, team)?
+    };
+    Ok(json!({ "entries": entries }))
 }
 
 #[cfg(test)]

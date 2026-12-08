@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod dream_hygiene;
 pub mod embedder;
 pub mod model_defaults;
@@ -6,6 +7,7 @@ pub mod provider_accounts;
 pub mod schema;
 pub mod supporter;
 
+pub use apps::AppsConfig;
 pub use dream_hygiene::DreamHygieneConfig;
 pub use embedder::EmbedderConfig;
 pub use model_defaults::{ModelDefaultsConfig, ReplacedModelDefault};

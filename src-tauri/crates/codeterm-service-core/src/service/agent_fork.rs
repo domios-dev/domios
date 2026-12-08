@@ -77,13 +77,21 @@ impl ServiceContext {
                 "session_fork_unsupported: this provider does not declare session forks".into(),
             );
         }
-        if !self
-            .agent_registry
-            .with_provider(provider, |provider| {
-                provider.session_exists(cwd, session) == Some(true)
-            })
-            .unwrap_or(false)
-        {
+        let store_overlay = super::agent_runtime::session_store::overlay_for_binding(
+            source.restorable_launch.session_store.as_ref(),
+        )
+        .or_else(|| {
+            super::agent_runtime::session_store::default_overlay_for_provider(self, provider)
+        });
+        let exists =
+            codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
+                self.agent_registry
+                    .with_provider(provider, |provider| {
+                        provider.session_exists(cwd, session) == Some(true)
+                    })
+                    .unwrap_or(false)
+            });
+        if !exists {
             return Err("source session transcript is unavailable".into());
         }
         let result = self.spawn_agent_sync(SpawnAgentParams {

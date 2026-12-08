@@ -2,6 +2,7 @@
 # Caller: build.sh dev|dev-prebuilt|kill|e2e|e2e:llm; scripts build-gateway-mutex.mjs, build-gateway-mutex.test.mjs, build-gateway-reader-deadline.mjs
 
 CT_GATEWAY_SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$CT_GATEWAY_SCRIPT_ROOT/scripts/build-caller-guard.sh"
 
 ct_gateway_dir() {
   local home local_app_data
@@ -510,6 +511,7 @@ ct_gateway_report_queued_owner() {
 ct_gateway_acquire() {
   local command="$1" dir lock wait_mode deadline first owner job log queued_at source_sha worktree owner_command
   local blocker_job blocker_command blocker_owner blocker_record slot_snapshot queued_notice=0
+  ct_refuse_worker_rust_compile "${command%% *}" || return $?
   CT_BUILD_GATEWAY_STATE_SCRIPT="$CT_GATEWAY_SCRIPT_ROOT/scripts/build-gateway-state.mjs"
   ct_gateway_relocate auto
   dir="$(ct_gateway_dir)"

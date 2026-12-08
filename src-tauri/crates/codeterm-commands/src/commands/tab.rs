@@ -107,8 +107,30 @@ pub fn chat_start_core(
             .map(|tab| tab.context_epoch_archives.clone())
             .unwrap_or_default();
         if !archives.is_empty() {
+            let current_tab = { svc.mux.read().get_tab(&tab_id).cloned() };
+            if let Some(tab) = current_tab {
+                if archives.iter().any(|archive| {
+                    archive
+                        .visit
+                        .as_ref()
+                        .is_some_and(|visit| visit.tab_id == tab_id)
+                        && Some(&archive.provider) == tab.agent_type.as_ref()
+                        && Some(&archive.session_id) == tab.agent_session_id.as_ref()
+                }) {
+                    let current = result.messages.take().unwrap_or_default();
+                    let scoped = codeterm_service_core::service::tab_chat::session_segments::current_visit_messages(svc, &archives, &tab, current)?;
+                    if !scoped.iter().any(|row| {
+                        row.system_subtype.as_deref()
+                            == Some(codeterm_service_core::service::tab_chat::history_gap::SUBTYPE)
+                    }) {
+                        result.start_offset = 0;
+                    }
+                    result.messages = Some(scoped);
+                }
+            }
             let archived = super::context_epochs::materialize_archived_context_epochs(
                 svc,
+                &tab_id,
                 &archives,
                 result.source_session_id.as_deref().unwrap_or_default(),
             );
@@ -137,16 +159,44 @@ fn chat_start_inner(
         attached_at.elapsed().as_millis()
     );
     if runtime_requested {
-        if let Some(snapshot) = codeterm_service_core::service::tab_chat::runtime_stored::start(
+        let mut stored_failure = None;
+        match codeterm_service_core::service::tab_chat::runtime_stored::start(
             svc,
             &tab_id,
             &subscription_id,
-        )? {
-            return Ok(snapshot);
+        ) {
+            Ok(Some(snapshot)) => return Ok(snapshot),
+            Ok(None) => {}
+            Err(error) => {
+                use codeterm_service_core::service::tab_chat::runtime_stored::StoredHistoryFailure;
+                match StoredHistoryFailure::from_error(&error) {
+                    Some(StoredHistoryFailure::Missing | StoredHistoryFailure::Unavailable) => {
+                        log::debug!(
+                            "[chat-attach] tab={tab_id} stored history unavailable ({error}); falling back to runtime transcript"
+                        );
+                        stored_failure = Some(error);
+                    }
+                    _ => return Err(error),
+                }
+            }
         }
-        let attached = codeterm_service_core::service::agent_runtime::transport::attach_transcript(
-            svc, &tab_id,
-        )?;
+        let attached =
+            match codeterm_service_core::service::agent_runtime::transport::attach_transcript(
+                svc, &tab_id,
+            ) {
+                Ok(attached) => attached,
+                Err(runtime_error) => {
+                    let store_unavailable = svc.mux.read().get_tab(&tab_id).is_some_and(|tab| {
+                        tab.agent_runtime_state.as_ref().is_some_and(|state| {
+                            state["failureCode"] == "session_store_unavailable"
+                        })
+                    });
+                    if store_unavailable {
+                        return Err(runtime_error);
+                    }
+                    return Err(stored_failure.unwrap_or(runtime_error));
+                }
+            };
         let total = attached.messages.len();
         let start = total.saturating_sub(200);
         log::debug!(
@@ -235,7 +285,13 @@ fn chat_start_inner(
         let t = std::time::Instant::now();
         let m = svc.mux.read();
         let tab = m.get_tab(&tab_id).ok_or("Tab not found")?;
-        let Some(provider) = tab.agent_type.clone() else {
+        // An exited provider's session stays readable until it is resumed or replaced.
+        let exited = tab.exited_chat_recipient().filter(|_| !tab.agent_booting);
+        let Some(provider) = tab
+            .agent_type
+            .clone()
+            .or_else(|| exited.map(|exit| exit.provider_id.clone()))
+        else {
             if tab.agent_booting || tab.boot_stage.is_some() {
                 return Ok(ChatStartResult {
                     kind: Default::default(),
@@ -257,7 +313,11 @@ fn chat_start_inner(
             return Err("Tab has no agent_type".into());
         };
         let cwd = tab.cwd.clone().unwrap_or_default();
-        let Some(sid) = tab.agent_session_id.clone() else {
+        let Some(sid) = tab
+            .agent_session_id
+            .clone()
+            .or_else(|| exited.map(|exit| exit.session_id.clone()))
+        else {
             if let Some(content) = tab.pending_greeting.clone() {
                 return Ok(ChatStartResult {
                     kind: Default::default(),

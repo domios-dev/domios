@@ -257,14 +257,14 @@ describe("mounted chat wiring", () => {
       expect(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop).toBe(0);
     }
   });
-  it("counts a delayed arrival against the committed boundary of an already detached reader", async () => {
+  it("renders a delayed arrival immediately for an already detached reader without evicting its top row", async () => {
     clearTranscriptWindows();
     const initial = Array.from({ length: 220 }, (_, i) => ({ id: `logical-${i}`, type: "assistant" as const, content: `row ${i}` }));
     commitTranscriptBatch(SESSION, { kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" },
       range: { start: 0, end: 22000 }, rows: initial });
     await act(async () => root.render(<LogicalHarness />));
     expect(logicalApi.newerMessageCount).toBe(0);
-    const boundary = logicalApi.enrichedMessages[logicalApi.enrichedMessages.length - 1].msg.id;
+    const firstRow = logicalApi.enrichedMessages[0].msg.id;
     followTail.current = false;
     await act(async () => {
       commitTranscriptBatch(SESSION, { kind: "delta", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" },
@@ -275,8 +275,9 @@ describe("mounted chat wiring", () => {
       root.render(<LogicalHarness />);
     });
     expect(followTail.current).toBe(false);
-    expect(logicalApi.newerMessageCount).toBe(2);
-    expect(logicalApi.enrichedMessages[logicalApi.enrichedMessages.length - 1].msg.id).toBe(boundary);
+    expect(logicalApi.newerMessageCount).toBe(0);
+    expect(logicalApi.enrichedMessages[0].msg.id).toBe(firstRow);
+    expect(logicalApi.enrichedMessages[logicalApi.enrichedMessages.length - 1].msg.content).toBe("reply");
     await act(async () => logicalApi.showLatest());
     expect(followTail.current).toBe(true);
     expect(logicalApi.newerMessageCount).toBe(0);

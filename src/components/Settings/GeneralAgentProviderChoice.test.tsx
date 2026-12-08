@@ -23,7 +23,7 @@ it("both settings entrypoints can reuse a choice that cancels without writes and
     return [...node.childNodes].map(accessibleText).join(" ");
   };
   const clickButton = async (name: string) => act(async () => {
-    const button = [...host.querySelectorAll<HTMLButtonElement>("button")]
+    const button = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
       .find((candidate) => {
         const label = candidate.getAttribute("aria-label") ?? accessibleText(candidate).replace(/\s+/g, " ").trim();
         // Provider cards announce "Name: status" in one fixed text slot.
@@ -39,13 +39,13 @@ it("both settings entrypoints can reuse a choice that cancels without writes and
     expect(change).not.toHaveBeenCalled();
     await clickButton("Cancel");
     expect(change).not.toHaveBeenCalled();
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     await clickButton("Second");
     await clickButton("Change and restart");
     await clickButton("Applying…");
     expect(change).toHaveBeenCalledExactlyOnceWith("second");
     await act(async () => finish());
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -34,6 +34,7 @@ pub mod session_window;
 pub mod snapshot_flight;
 mod snapshot_rows;
 pub mod snapshot_source;
+mod store_signal;
 pub mod store_watch;
 mod stored_snapshot;
 pub mod structured_poller;
@@ -246,6 +247,80 @@ pub fn stamp_record_incarnation(messages: &mut [ChatMsg], incarnation: &str) {
     }
 }
 
+pub fn stamp_session_incarnation(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+    rows: &mut [ChatMsg],
+) -> Result<(), String> {
+    if !rows.iter().any(|row| {
+        matches!(
+            row.source_record.as_ref(),
+            Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { .. })
+        )
+    }) {
+        return Ok(());
+    }
+    let identity = session_file_identity(svc, provider_id, cwd, session_id)?;
+    stamp_record_incarnation(rows, &identity);
+    Ok(())
+}
+
+pub fn session_file_identity(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+) -> Result<String, String> {
+    let path = svc
+        .agent_registry
+        .with_provider(provider_id, |provider| {
+            provider.session_file_path_checked(cwd, session_id)
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .ok_or("Session transcript identity is unavailable")?;
+    let source = registry::JsonlSource::default();
+    let identity = match source.observe(session_id, &path, None, 0) {
+        registry::SourceObservation::Present {
+            incarnation: Some(identity),
+            restart: false,
+        } => identity,
+        _ => return Err("Session transcript identity is unavailable".into()),
+    };
+    Ok(identity.id.to_string())
+}
+
+pub fn session_record_digest(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+    record: &codeterm_types::agent::delivery::SourceRecord,
+) -> Result<Option<String>, String> {
+    use sha2::{Digest, Sha256};
+    let codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. } = record else {
+        return Ok(None);
+    };
+    let path = svc
+        .agent_registry
+        .with_provider(provider_id, |provider| {
+            provider.session_file_path_checked(cwd, session_id)
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .ok_or("Session transcript is unavailable")?;
+    let chunk = codeterm_plugin::jsonl_window::read_records_from(&path, *record_start, 1)
+        .map_err(|error| error.to_string())?;
+    if chunk.new_offset <= *record_start {
+        return Err("Session transcript record is unavailable".into());
+    }
+    Ok(Some(format!("{:x}", Sha256::digest(&chunk.bytes))))
+}
+
 fn apply_capabilities(
     rich: &RichMessage,
     mut messages: Vec<ChatMsg>,
@@ -352,7 +427,7 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
             .map(String::from);
         if matches!(
             subtype.as_deref(),
-            Some("turn_duration" | "stop_hook_summary")
+            Some("turn_duration" | "stop_hook_summary" | "model_switch_command")
         ) {
             return out;
         }
@@ -362,6 +437,49 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
                 kind: "status".into(),
                 content: "Context compacted".into(),
                 system_subtype: subtype,
+                timestamp: ts,
+                ..Default::default()
+            });
+            return out;
+        }
+        if subtype.as_deref() == Some("turn_interrupted") {
+            let reason = rich
+                .blocks
+                .first()
+                .and_then(|b| b.data.get("reason"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            out.push(ChatMsg {
+                id: id_at(0),
+                kind: "system".into(),
+                content: content.trim().to_string(),
+                system_subtype: subtype,
+                tool_input: reason.map(|r| serde_json::json!({ "reason": r })),
+                timestamp: ts,
+                ..Default::default()
+            });
+            return out;
+        }
+        if subtype.as_deref() == Some("model_switch") {
+            let block = rich.blocks.first();
+            let mut meta = serde_json::Map::new();
+            for key in ["action", "model"] {
+                if let Some(value) = block
+                    .and_then(|b| b.data.get(key))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    meta.insert(key.into(), serde_json::Value::String(value.to_owned()));
+                }
+            }
+            out.push(ChatMsg {
+                id: id_at(0),
+                kind: "system".into(),
+                content: content.trim().to_string(),
+                system_subtype: subtype,
+                tool_input: (!meta.is_empty()).then_some(serde_json::Value::Object(meta)),
                 timestamp: ts,
                 ..Default::default()
             });
@@ -584,11 +702,8 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
                     .get("tool_rich_result")
                     .filter(|v| v.is_object())
                     .cloned();
-                let tool_error = match b.data.get("tool_status").and_then(|v| v.as_str()) {
-                    Some("success") => Some(false),
-                    Some("error") => Some(true),
-                    _ => None,
-                };
+                let (tool_status, tool_error) =
+                    codeterm_plugin::rich_to_chat::tool_use_lifecycle(&b.data);
                 let tool_id = b.data.get("id").and_then(|v| v.as_str());
                 let interactive = rich
                     .interactive
@@ -623,6 +738,7 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
                     tool_args: tool_detail,
                     tool_input: b.data.get("input").cloned(),
                     tool_id: tool_id.map(String::from),
+                    tool_status,
                     tool_error,
                     collapsed: true,
                     interactive,
@@ -737,9 +853,24 @@ pub fn tab_chat_snapshot(
         };
         (tab.context_epoch_archives.clone(), current)
     };
+    let current_tab = { svc.mux.read().get_tab(tab_id).cloned() };
+    let current_messages = if let Some(tab) = current_tab {
+        if archives.iter().any(|archive| {
+            archive.visit.is_some()
+                && Some(&archive.session_id) == tab.agent_session_id.as_ref()
+                && Some(&archive.provider) == tab.agent_type.as_ref()
+        }) {
+            session_segments::current_visit_messages(svc, &archives, &tab, current_messages)?
+        } else {
+            current_messages
+        }
+    } else {
+        return Err("Tab not found".into());
+    };
     if let Some((provider, cwd, session_id, transport)) = current.as_ref() {
         archives.retain(|archive| {
-            archive.provider.as_str() != provider.as_str()
+            archive.visit.is_some()
+                || archive.provider.as_str() != provider.as_str()
                 || (*transport == crate::multiplexer::types::ContextEpochTransport::AgentProvider
                     && archive.cwd.as_str() != cwd.as_str())
                 || archive.session_id.as_str() != session_id.as_str()
@@ -752,6 +883,7 @@ pub fn tab_chat_snapshot(
         .unwrap_or_default();
     let mut messages = session_segments::project_with_archived_provider_sessions(
         svc,
+        tab_id,
         &archives,
         current_session_id,
         current_messages,
@@ -911,7 +1043,7 @@ pub fn session_chat_snapshot(
 
 /// Bounded messages of one session and the source offset they start at; `0`
 /// when the whole transcript is present.
-pub(crate) fn session_chat_window(
+pub fn session_chat_window(
     svc: &crate::service::ServiceContext,
     provider_id: &str,
     cwd: &str,
@@ -949,6 +1081,16 @@ pub(crate) fn session_chat_window(
         &path,
         &format!("session:{session_id}"),
     )
+}
+
+pub fn provider_visit_window(
+    svc: &crate::service::ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session_id: &str,
+    before: Option<u64>,
+) -> Result<(Vec<ChatMsg>, u64, u64), String> {
+    runtime_stored::visit_window(svc, provider_id, cwd, session_id, before)
 }
 
 #[cfg(test)]

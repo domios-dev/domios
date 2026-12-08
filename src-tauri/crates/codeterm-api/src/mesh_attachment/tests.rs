@@ -388,3 +388,136 @@ fn mesh_relay_attachment_requires_authenticated_peer_access() {
         ingest
     ));
 }
+
+#[tokio::test]
+async fn mesh_attachment_ingest_stores_all_kinds_in_target_pad_inbox_losslessly() {
+    use codeterm_service_core::{
+        multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
+    };
+
+    let mut mux = MultiplexerState::empty();
+    let ws = mux.create_workspace("MeshInbox".into(), None);
+    let tab_id = mux.create_tab(&ws.id).expect("target tab");
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+
+    let pad = fixture.service.ensure_agent_pad(&tab_id).unwrap();
+    let inbox = pad.inbox_directory().unwrap();
+    let sentinel = inbox.join("model-copy-receipt.json");
+    std::fs::write(&sentinel, br#"{"keep":true}"#).unwrap();
+
+    let cases: &[(&str, AttachmentKind, &[u8])] = &[
+        (
+            "photo.png",
+            AttachmentKind::File,
+            b"\x89PNG\r\n\x1a\npng-payload",
+        ),
+        ("report.pdf", AttachmentKind::File, b"%PDF-1.7\nbody\n%%EOF"),
+        (
+            "notes.txt",
+            AttachmentKind::File,
+            b"plain utf-8 notes\nline 2",
+        ),
+        (
+            "config.json",
+            AttachmentKind::File,
+            br#"{"mesh":true,"count":3}"#,
+        ),
+        ("archive.zip", AttachmentKind::File, b"PK\x03\x04zip-bytes"),
+        (
+            "voice-note.webm",
+            AttachmentKind::Voice,
+            b"\x1a\x45\xdf\xa3opus-frames",
+        ),
+    ];
+
+    for &(name, kind, bytes) in cases {
+        let Json(ingested) = ingest(
+            AxumState(state.clone()),
+            HeaderMap::new(),
+            Path(tab_id.clone()),
+            Json(payload(kind, name, bytes)),
+        )
+        .await
+        .expect("mesh ingest into pad inbox");
+
+        assert_eq!(ingested.kind, kind);
+        assert_eq!(ingested.size, bytes.len() as u64);
+        assert!(
+            !ingested.path.starts_with(r"\\?\"),
+            "ingested path must be simplified: {}",
+            ingested.path
+        );
+        let stored = std::path::Path::new(&ingested.path);
+        assert_eq!(
+            stored.parent().unwrap().canonicalize().unwrap(),
+            inbox.canonicalize().unwrap(),
+            "attachment {name} must land inside target pad inbox"
+        );
+        let file_name = stored.file_name().unwrap().to_str().unwrap();
+        let (prefix, rest) = file_name
+            .split_once('-')
+            .expect("ingested filename must carry 8-hex UUID prefix");
+        assert_eq!(prefix.len(), 8, "unexpected prefix in {file_name}");
+        assert!(
+            prefix.chars().all(|c| c.is_ascii_hexdigit()),
+            "non-hex prefix in {file_name}"
+        );
+        assert_eq!(rest, name);
+        assert_eq!(
+            std::fs::read(stored).unwrap(),
+            bytes,
+            "ingested bytes must be lossless for {name}"
+        );
+        match kind {
+            AttachmentKind::File => assert!(ingested.reference.is_none()),
+            AttachmentKind::Voice => {
+                let reference = ingested
+                    .reference
+                    .as_deref()
+                    .expect("voice ingest must return attachment reference");
+                assert!(reference.contains("kind=\"voice\""), "{reference}");
+                assert!(reference.contains(&ingested.path), "{reference}");
+            }
+        }
+    }
+
+    assert_eq!(
+        std::fs::read(&sentinel).unwrap(),
+        br#"{"keep":true}"#,
+        "pad inbox ingest must never prune existing pad inbox files"
+    );
+}
+
+#[tokio::test]
+async fn mesh_attachment_ingest_falls_back_to_uploads_dir_when_pad_unavailable() {
+    use codeterm_service_core::{
+        multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
+    };
+
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let state = crate::test_support::app_state(&fixture);
+    let fallback_uploads = scratch("pad-fallback");
+    let bytes = b"fallback-pdf-bytes".to_vec();
+
+    // Tab IDs containing path separators are rejected by AgentPad, making the pad unavailable.
+    let stored = store_ingested_attachment(
+        state.svc.clone(),
+        "../unavailable-pad".to_string(),
+        &fallback_uploads,
+        "fallback.pdf".to_string(),
+        bytes.clone(),
+    )
+    .await
+    .expect("fallback upload should succeed");
+
+    assert!(
+        stored.starts_with(&fallback_uploads),
+        "expected fallback under {}, got {}",
+        fallback_uploads.display(),
+        stored.display()
+    );
+    assert_eq!(std::fs::read(&stored).unwrap(), bytes);
+
+    let _ = std::fs::remove_dir_all(fallback_uploads);
+}

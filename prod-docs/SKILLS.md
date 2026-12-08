@@ -7,20 +7,19 @@ Shell profiles are available through `domios tab new --list-shells`; select one 
 
 ## Installation
 
-Domios installs its control skill automatically on every start; register other skills through `domios mem skill` and find them with `domios mem search`. A skill copy whose `<!-- revision: N -->` is strictly newer than the bundled one is never downgraded; the provider copies are generated, so edit the canonical skill rather than a mirror.
+Domios installs its slim `domios` control skill automatically on every start and prunes owned legacy `codeterm` copies; register other skills through `domios mem skill` and find them with `domios mem search`. A skill copy whose `<!-- revision: N -->` is strictly newer than the bundled one is never downgraded; the provider copies are generated, so edit the canonical skill rather than a mirror.
 
 ## Available Skills
 
-### `codeterm` — Core terminal control
-- Create tabs, manage workspaces
-- Send commands to other tabs
-- List tabs
+### `domios` — Core terminal control
+- Lightweight routing stub pointing to `domios docs CLI-GUIDE`, `domios docs CHILD-PTY`, and `domios docs` for full on-demand documentation
+- Core invariants for tabs, workspaces, utility shells, Agent Pad, process safety, and secrets
 
 ## How it works
 
 Skills are markdown files that Claude Code loads automatically when relevant. When Claude detects it's running in Domios (via `$CODETERM=1` env var and `$CODETERM_TAB_ID` for self-identification), it can use the `domios` CLI to:
 
-1. **Send commands**: `domios send "npm test"` (sends immediately to the current tab, newline appended automatically). The CLI refuses task-shaped prose for a raw **shell** tab unless `--to-shell` is explicit; short single-line commands remain eligible. A shell receives only the raw text/keys, without a route tag; an anonymous CLI send receives `<domios from="cli">`; `--system-context build` delivers a system notice without a reply address. Other sends to an agent tab receive a host-authored `<domios from="tab" ...>` route tag and closing `</domios>` so it can identify the sender. The Chat UI `/chat-send` route refuses PTY tabs without a live agent identity before writing. For quote-heavy or multiline text, use `domios send --stdin --tab ID` or `domios send --from-file - --tab ID`; message and pad file options accept `-` to read UTF-8 stdin on every platform. For terminal keys, use `domios send --actions "esc,delay:200ms,up,enter" --tab ID` (`enter`, arrows, `tab`, `backspace`, `ctrl-c`, `key*3`, and `delay:250ms` are supported) — these deliver as raw key bytes to a shell, with no wrapping. To spawn a bare terminal that runs a command on start, use `domios tab new --purpose dev --cwd /repo --cmd "npm run dev"`; inside a Team it becomes a Team utility shell unless `--no-team` is explicit. Replace that process later with `domios tab restart --tab ID --cwd /repo --cmd "npm run dev"`; it preserves the tab and Team metadata instead of creating another tab. To schedule a future tab message without blocking yourself, use `domios send --delay 10m --tab ID "text"`, `--delay 4h`, `--delay 1d`, or `--at 2026-06-15T09:00`; an absolute `--at` in the past is due immediately and sends as soon as the scheduler can deliver it. Manage queued items with `domios delayed list|edit|send-now|delete`; failed messages remain listed with their failure reason. Use `send --every` to repeat into an EXISTING tab (a monitor/watcher); cron spawns a FRESH agent per scheduled run. With `--mesh`, the remote target Team owns the series; delete it on that peer because closing the caller Team will not cancel it.
+1. **Send commands**: `domios send "npm test"` (sends immediately to the current tab, newline appended automatically). The CLI refuses task-shaped prose for a raw **shell** tab unless `--to-shell` is explicit; short single-line commands remain eligible. A shell receives only the raw text/keys, without a route tag; an anonymous CLI send receives `<domios from="cli">`; `--system-context build` delivers a system notice without a reply address. Other sends to an agent tab receive a host-authored `<domios from="tab" ...>` route tag and closing `</domios>` so it can identify the sender. The Chat UI `/chat-send` route refuses PTY tabs without a live agent identity before writing. For quote-heavy or multiline text, use `domios send --stdin --tab ID` or `domios send --from-file - --tab ID`; message and pad file options accept `-` to read UTF-8 stdin on every platform. For terminal keys, use `domios send --actions "esc,delay:200ms,up,enter" --tab ID` (`enter`, arrows, `tab`, `backspace`, `ctrl-c`, `key*3`, and `delay:250ms` are supported) — these deliver as raw key bytes to a shell, with no wrapping. Use an agent's quick command tool only for short synchronous checks (a few seconds); for long-running commands, dev servers, builds, watchers, and heavy test suites, prefer a Domios utility tab (`domios tab new --purpose build|qa|dev --description "..."`, adding `--team <team-id>` in a Team; `--timeout 60m` for builds/QA, none for servers) over a harness's internal background shell so live output stays visible, stops/restarts cleanly via `domios tab restart`, and nothing is orphaned on turn end (Workspace Apps with their own backend use Managed App Backends via `--backend-cmd`, not a stray utility shell tab). To spawn a bare terminal that runs a command on start, use `domios tab new --purpose dev --cwd /repo --cmd "npm run dev"`; inside a Team it becomes a Team utility shell unless `--no-team` is explicit. Replace that process later with `domios tab restart --tab ID --cwd /repo --cmd "npm run dev"`; it preserves the tab and Team metadata instead of creating another tab. To schedule a future tab message without blocking yourself, use `domios send --delay 10m --tab ID "text"`, `--delay 4h`, `--delay 1d`, or `--at 2026-06-15T09:00`; an absolute `--at` in the past is due immediately and sends as soon as the scheduler can deliver it. Manage queued items with `domios delayed list|edit|send-now|delete`; failed messages remain listed with their failure reason. Use `send --every` to repeat into an EXISTING tab (a monitor/watcher); cron spawns a FRESH agent per scheduled run. With `--mesh`, the remote target Team owns the series; delete it on that peer because closing the caller Team will not cancel it.
 
 Immediate `domios send` exits 1 with its reason on stderr whenever the result is `ok:false` or `bytes_written:false`, including retained pre-ready input. With `--json`, the error envelope preserves the daemon receipt in `result`. A restored PTY-agent send waits for its retained write outcome within the existing readiness bound. A retained `send_id` or queued delivery may still write after a nonzero CLI exit and requires status or exact own-session transcript inspection; never replay held, written or uncertain input.
 2. **Send notifications**: `domios notify send "Done" --level action_needed` — `--level` (verbose|action_needed|failure) is what lets it alert; without one it only files in the bell. An escalation may ask rather than announce: repeat `--choice "Label"` once per option (no cap) and the tapped label returns to the tab that asked; blank and duplicate labels are refused. An owner-facing question, with or without choices, closes only when the owner taps a choice or the asking agent explicitly resolves it. Chat messages leave it open. After receiving an answer elsewhere, close your own question with `domios notify resolve <id>`. Resolved questions leave Needs you and resume eligible Curator rounds. A short completion or progress note may be filed at `verbose` — a periodic status, never a running commentary of one notification per step; Worker and Planner tabs still report through their reporting channel instead of notifying. A send that reports `unseen` surfaces under the id is information, not a failure: the record was kept and the exit is still 0, so nothing is waiting to be retried
@@ -30,7 +29,7 @@ Immediate `domios send` exits 1 with its reason on stderr whenever the result is
 6. **Create theme**: `domios theme save my-theme /tmp/theme.toml --apply`
    **Submit a requested wallpaper**: `domios wallpaper set --request REQUEST_ID --from-pad tile.svg` from the target General session.
 7. **Agent hierarchy**: `domios agent set-orchestrator` (mark self as orchestrator)
-8. **Compact context**: `domios agent compact [--tab ID]` (sends /compact to Claude)
+8. **Compact context**: `domios agent compact [--tab ID]` requests native compaction for the exact bound session. Unsupported sessions refuse; acknowledgement is not completion. Do not replay an uncertain request.
 9. **Choose model**: use `domios agent models <provider>` to list ids and `domios agent spawn [provider] --model MODEL --task "..."` to select one. Authoritative catalogues and free-form providers with a published live model list refuse unknown ids before creating a tab and show valid ids. A unique bare id selects its provider; when several providers advertise it, specify `--agent` for task dispatch or pass the provider positionally to spawn. Free-form providers without a live list pass provider-owned ids through. To switch a live tab, run `domios agent model --tab TAB MODEL`: Domios uses the provider's Live capability only when that tab's bound server advertises its session switch route, and confirms from that same session record. Otherwise it uses RestartResume, reports `mode_used` plus `fallback_reason`, and requires the tab to be idle. A Live response without matching session-record confirmation is reported as pending. Providers with neither mode refuse the switch. `domios agent restart --tab TAB` reports `action=resumed` or `action=fresh_launch`; a known provider in a confirmed `LaunchBindingUnconfirmed` shell with no verified session is started fresh from its recorded launch. To change a live tab's provider, use `domios agent restart --tab TAB --provider PROVIDER`; this starts a fresh provider session. Add `--handoff-history` to include bounded, redacted transcript context in the provider's first launch task. History handoff is opt-in and never resumes the source provider's session.
 10. **Send report**: `domios agent report "task done"` (report to direct parent, auto-injected into parent's PTY)
 11. **Message a running agent**: `domios send --tab ID "status?"` (immediate agent-directed message via the normal send transport). Inspect retained input with `domios tab send-status SEND_ID`: held sends show the reason, release condition and failure bound. Ordinary held agent sends refuse after three minutes; explicit durable results retain their delivery TTL. Use `domios tab send-cancel SEND_ID` to cancel a held, never-written agent send before replacing it. Claimed, written and uncertain sends refuse cancellation and must never be replayed.
@@ -87,15 +86,12 @@ Domios routes messages between Telegram and the General Agent:
 
 Setup via CLI:
 ```bash
-# Save token to secrets dir
-mkdir -p ~/.domios/secrets
-echo -n "BOT_TOKEN" > ~/.domios/secrets/telegram.token
+# Request the bot token via a masked card (stores in secret store as telegram_bot_token)
+domios secret request --target vault:telegram_bot_token --kind token --reason "Telegram bot bridge token"
 
-# Enable
-domios config set integrations.telegram_enabled true
+# Allow the owner's numeric Telegram user ID and enable (receiving starts automatically)
 domios config set integrations.telegram_allowed_users '["USER_ID"]'
-
-# Restart Domios (hot-reload not yet supported)
+domios config set integrations.telegram_enabled true
 ```
 
 Sending messages from the agent:
@@ -143,4 +139,4 @@ For `send --every --mesh` and `delayed create/edit --every --mesh`, the peer mus
 
 See `domios docs CHAT-BLOCKS` for sharing files with another tab's chat.
 
-<!-- revision: 98 -->
+<!-- revision: 102 -->

@@ -33,8 +33,9 @@
     {"kind":"notification","method":"http/event","params":{"type":"session.idle","properties":{"sessionID":"ses_owned"}}}
   ],
   "expectedKinds": ["chatItem","sendEvidence","turnState","chatItem","chatItemAppend","chatItem","chatItemPatch","usage","controlsConfirmed","turnState"],
-  "expectedUsage": {"response_id":"msg_assistant","input_tokens":17,"output_tokens":7,"cache_read_tokens":3,"cache_write_tokens":4,"cost_micros":1000},
+  "expectedUsage": {"response_id":"msg_assistant","input_tokens":17,"output_tokens":7,"cache_read_tokens":3,"cache_write_tokens":4,"used_tokens":17,"window_tokens":0,"cost_micros":1000},
   "providers": {"all":[{"id":"paid","name":"Paid Provider"}],"connected":[]},
+  "imageAttachment": {"id":"original-image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="},
   "auth": {"paid":[{"type":"oauth","label":"Browser"},{"type":"api","label":"Extra fields","prompts":[{"type":"text","key":"organization"}]}]},
   "question": {"kind":"request","requestId":"que_owned","method":"question.asked","params":{"type":"question.asked","properties":{"id":"que_owned","sessionID":"ses_owned","questions":[{"header":"Choice","question":"Choose an opaque option","options":[{"label":"Alpha","description":"First"},{"label":"Beta","description":"Second"}]}]}}},
   "permission": {"kind":"request","requestId":"per_owned","method":"permission.asked","params":{"type":"permission.asked","properties":{"id":"per_owned","sessionID":"ses_owned","permission":"bash","patterns":["echo opaque"]}}}

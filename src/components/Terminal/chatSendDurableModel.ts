@@ -371,7 +371,10 @@ export function mergeChatSendRecord(
   else if (previous?.echo != null && next.echo == null && sameValue(current.echo, previous.echo)) merged.echo = undefined;
   if (next.status) {
     const statusCorrelation = next.status.correlationId;
-    if (statusCorrelation == null || statusCorrelation === merged.correlationId) merged = applyDeliveryStatus(merged, next.status);
+    const sameSendId = Boolean(merged.status?.send_id && merged.status.send_id === next.status.send_id);
+    if (statusCorrelation == null || statusCorrelation === merged.correlationId || sameSendId) {
+      merged = applyDeliveryStatus(merged, next.status);
+    }
   } else if (previous?.status && !sameValue(previous.status, next.status)
     && sameValue(current.status, previous.status) && current.status?.state === "failed") {
     merged.status = undefined;

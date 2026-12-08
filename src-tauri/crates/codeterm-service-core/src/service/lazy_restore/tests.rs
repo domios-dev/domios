@@ -739,3 +739,50 @@ fn blueprint_v2_call_durable_review_lazy_failure_wakes_and_preserves_materialize
     assert_eq!(failure.1["detail"], reason);
     assert!(writes.texts.lock().is_empty());
 }
+
+#[test]
+fn initialize_clears_stale_removed_chatbackend_failure_only_when_plugin_is_registered() {
+    use crate::multiplexer::types::TabBacking;
+    use crate::service::spawn_capability::test_backend::SpawnableTestBackend;
+
+    let (mut mux, present_id) = MultiplexerState::new();
+    let ws = mux.list_workspaces()[0].id.clone();
+    let missing_id = mux.create_tab(&ws).unwrap();
+    for (id, plugin) in [
+        (&present_id, "reinstalled-backend"),
+        (&missing_id, "absent-backend"),
+    ] {
+        let tab = mux.get_tab_mut(id).unwrap();
+        tab.protected = false;
+        tab.restored_from_snapshot = true;
+        tab.agent_type = Some(plugin.into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: plugin.into(),
+            session_id: id.clone(),
+        };
+        tab.boot_stage = Some(BootStage::SpawnFailed);
+        tab.boot_failure_reason =
+            Some(crate::service::tab_transport_chat::removed_chatbackend_error(plugin));
+    }
+
+    let fixture = ServiceFixture::new(mux);
+    fixture.service.chatbackend_registry.register(
+        "reinstalled-backend",
+        std::sync::Arc::new(SpawnableTestBackend {
+            id: "reinstalled-backend",
+        }),
+    );
+
+    initialize(&fixture.service, 48);
+
+    let mux = fixture.service.mux.read();
+    let present = mux.get_tab(&present_id).unwrap();
+    assert_eq!(present.boot_stage, None);
+    assert_eq!(present.boot_failure_reason, None);
+    assert!(automatic_restore_refusal(present).is_none());
+
+    let missing = mux.get_tab(&missing_id).unwrap();
+    assert_eq!(missing.boot_stage, Some(BootStage::SpawnFailed));
+    assert!(missing.boot_failure_reason.is_some());
+    assert!(missing.frozen);
+}

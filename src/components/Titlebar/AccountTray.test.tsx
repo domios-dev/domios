@@ -40,6 +40,7 @@ vi.mock("../../lib/webApi", async (importOriginal) => ({
 vi.mock("../../lib/nativeBridge", () => ({nativeBridge:{openUrl}}));
 import { siteLinks } from "../../../shared/siteLinks";
 import { AccountTray } from "./AccountTray";
+import { AccountSignInCard } from "./AccountSignInCard";
 import { SelfSessionSignOut } from "./SelfSessionSignOut";
 import { AccountMeshClientProvider } from "../MeshPanel/accountMeshClient";
 import { FakeAccountMeshClient, snapshot } from "../MeshPanel/accountMachines.testdata";
@@ -123,7 +124,7 @@ it("shows a target-mismatch sign-in as signed out with its reason and a sign-in 
     expect(button?.getAttribute("aria-label")).toBe("Account");
     await act(async () => button!.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter",bubbles:true})));
     const notices = Array.from(document.querySelectorAll<HTMLElement>('[role="status"]'));
-    expect(notices.some(notice => notice.textContent === "opaque-mismatch-reason")).toBe(true);
+    expect(notices.some(notice => notice.title === "opaque-mismatch-reason" && /Sign in again/.test(notice.textContent ?? ""))).toBe(true);
     const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     expect(items.some(item => item.textContent === "Sign in")).toBe(true);
   } finally { await act(async () => root.unmount()); host.remove(); state.targetMismatch = null; }
@@ -620,4 +621,19 @@ it("offers the plans action (a free key while purchase is off) for granted acces
     await act(async () => root.unmount()); host.remove();
     state.signedIn = false; state.paidSubscription = true;
   }
+});
+
+it("exposes the link and submits the pasted callback for its attempt", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const submit = vi.fn(async () => true);
+  try {
+    await act(async () => root.render(<AccountSignInCard details={{ attempt_id: "one", url: "https://example.test/signin", browser_failed: true }} submit={submit} />));
+    expect(host.querySelector("a")?.getAttribute("href")).toBe("https://example.test/signin");
+    expect(host.textContent).toContain("could not open your browser");
+    const input = host.querySelector("input")!;
+    await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!; setter.call(input, "http://127.0.0.1/callback?code=example"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(submit).toHaveBeenCalledWith("one", "http://127.0.0.1/callback?code=example");
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

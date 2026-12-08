@@ -5,6 +5,7 @@ import { ChatCardMenu } from "../ChatCardMenu";
 import { SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
 import { useId, useState } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { SyntaxHighlighter } from "../syntaxHighlighter";
 import { commandGroupSummary, type CommandRow } from "../codeterm/commandShape";
 import { DIFF_HIGHLIGHT_MAX_LINES } from "../MarkdownBody";
@@ -15,7 +16,7 @@ import { COMMAND_TREE_CAP, CommandTree, commandCallKey, openSegmentOf, rememberO
 import { StatusGlyph, statusName } from "./ToolActivityStream";
 import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
-import { LiveCommandOutput } from "./LiveCommandOutput";
+import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
 interface CommandGroupCardProps extends CodetermNavigationProps {
   event: ToolEvent;
@@ -78,7 +79,7 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
 /** One command call made of several shell segments: a compact tree line per segment, one outcome for the whole call. */
 export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigation }: CommandGroupCardProps) {
   const regionId = useId();
-  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("commandGroup:technical", false);
   const title = event.description || (event.commandBatch ? event.title : undefined) || commandGroupSummary(rows);
   const countLabel = `${rows.length} commands`;
 
@@ -88,6 +89,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
 
       data-testid="chat-command-group"
       data-tool-status={event.status}
+      data-live={(event.commandBatch ?? [event]).some(isLiveToolEvent) || undefined}
       data-expanded={expanded || fullscreen}
       aria-label={`Command, ${countLabel}`}
       className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
@@ -107,6 +109,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
           {title}
         </span>
         <ToolOutcomeFacts event={event} />
+        {!expanded && !fullscreen && <LiveLine event={event} testId="chat-live-command-output" />}
         <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
       </button>
       {opener}
@@ -125,7 +128,6 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       <div className="pb-1 pr-2">
         <CommandGroupDetail event={event} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
       </div>
-      {!fullscreen && <LiveCommandOutput event={event} />}
       <div id={regionId} role="region" aria-label="Command output" hidden={!technicalOpen} className="px-3 pb-2">
         {technicalOpen && event.result && <><div className="mb-1 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Output</div><ToolOutputContent text={event.result} maxHeight="12rem" /></>}
       </div>

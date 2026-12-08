@@ -113,7 +113,11 @@ fn ensure_warm_general_console(state: &AppState) -> Option<String> {
         &provider_id,
     );
     let mut mux = state.svc.mux.write();
-    general_agent::ensure_general_workspace(&mut mux, default_chat_view);
+    general_agent::ensure_general_workspace_named(
+        &mut mux,
+        default_chat_view,
+        &cfg.general_agent.name,
+    );
     mux.resolve_tab_id(general_agent::GENERAL_ALIAS)
 }
 

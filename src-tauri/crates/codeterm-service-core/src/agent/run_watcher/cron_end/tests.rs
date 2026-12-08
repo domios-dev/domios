@@ -243,11 +243,13 @@ fn storage_cron_consumer_run_end_commits_through_storage() {
     let opened = std::sync::OnceLock::new();
     let run = oneshot_run_in(Some(REPORT_TAB), |fixture| {
         crate::storage::test_support::seed_empty_root(&fixture.temp.path().join("instance"));
-        let storage = crate::storage::Storage::open(
-            fixture.temp.path().join("instance"),
-            crate::storage::StorageConfig::default(),
-        )
-        .unwrap();
+        let storage = fixture.adopt_storage(
+            crate::storage::Storage::open(
+                fixture.temp.path().join("instance"),
+                crate::storage::StorageConfig::default(),
+            )
+            .unwrap(),
+        );
         let store = CronStore::open_storage(
             &storage,
             fixture.temp.path().join("crons"),
@@ -341,8 +343,9 @@ fn report_persistence_refusal_keeps_delivery_continuation_without_replay() {
     let run = oneshot_run_in(Some(REPORT_TAB), |fixture| {
         let root = fixture.temp.path().join("instance");
         crate::storage::test_support::seed_empty_root(&root);
-        let storage =
-            crate::storage::Storage::open(root, crate::storage::StorageConfig::default()).unwrap();
+        let storage = fixture.adopt_storage(
+            crate::storage::Storage::open(root, crate::storage::StorageConfig::default()).unwrap(),
+        );
         let store = CronStore::open_storage(
             &storage,
             fixture.temp.path().join("crons"),
@@ -666,8 +669,9 @@ fn cron_restart_known_delivery_resumes_only_idempotent_metadata_and_retirement()
     let run = oneshot_run_in(Some(REPORT_TAB), |fixture| {
         let root = fixture.temp.path().join("instance");
         crate::storage::test_support::seed_empty_root(&root);
-        let storage =
-            crate::storage::Storage::open(root, crate::storage::StorageConfig::default()).unwrap();
+        let storage = fixture.adopt_storage(
+            crate::storage::Storage::open(root, crate::storage::StorageConfig::default()).unwrap(),
+        );
         let store = CronStore::open_storage(
             &storage,
             fixture.temp.path().join("crons"),
@@ -982,8 +986,9 @@ fn max_history_zero_retired_oneshot_acknowledges_only_confirmed_cleanup_without_
     let run = oneshot_run_with_history(Some(REPORT_TAB), Some(0), |fixture| {
         let root = fixture.temp.path().join("instance");
         crate::storage::test_support::seed_empty_root(&root);
-        let storage =
-            crate::storage::Storage::open(root, crate::storage::StorageConfig::default()).unwrap();
+        let storage = fixture.adopt_storage(
+            crate::storage::Storage::open(root, crate::storage::StorageConfig::default()).unwrap(),
+        );
         let store = CronStore::open_storage(
             &storage,
             fixture.temp.path().join("crons"),

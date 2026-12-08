@@ -31,9 +31,10 @@ pub enum ErrorCode {
     Internal,
     ExecutionSandboxUnsupported,
     Held,
+    BrowserRuntimeMissing,
 }
 
-pub const ALL_ERROR_CODES: [ErrorCode; 12] = [
+pub const ALL_ERROR_CODES: [ErrorCode; 13] = [
     ErrorCode::NotFound,
     ErrorCode::InvalidArgument,
     ErrorCode::Conflict,
@@ -46,6 +47,7 @@ pub const ALL_ERROR_CODES: [ErrorCode; 12] = [
     ErrorCode::Internal,
     ErrorCode::ExecutionSandboxUnsupported,
     ErrorCode::Held,
+    ErrorCode::BrowserRuntimeMissing,
 ];
 
 impl ErrorCode {
@@ -63,6 +65,7 @@ impl ErrorCode {
             Self::Internal => "internal",
             Self::ExecutionSandboxUnsupported => "execution_sandbox_unsupported",
             Self::Held => "held",
+            Self::BrowserRuntimeMissing => "browser_runtime_missing",
         }
     }
 
@@ -96,6 +99,7 @@ impl ErrorCode {
             Self::Held => {
                 "the send is queued and not written yet; inspect its status; do not replay it"
             }
+            Self::BrowserRuntimeMissing => "ask the owner to install or select a browser, then recheck",
         }
     }
 }

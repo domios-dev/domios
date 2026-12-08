@@ -9,6 +9,7 @@ import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { BusyState } from "../shared/BusyState";
 import { CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
+import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 
 function runtimeSignedIn(state: AgentRuntimeState): boolean {
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
@@ -27,12 +28,6 @@ export function runtimeSignInRequired(state: AgentRuntimeState | null | undefine
   return state.auth === "signedOut" && Boolean(state.loginMethods?.length);
 }
 
-/** Where the sign-in card goes: centred in an empty chat, a calm notice above the composer once there is a conversation. */
-export function signInPlacement(state: AgentRuntimeState | null | undefined, hasConversation: boolean): "center" | "inline" | null {
-  if (!runtimeSignInRequired(state)) return null;
-  return hasConversation ? "inline" : "center";
-}
-
 const method = "inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3.5 py-1.5 text-[13px] text-[var(--ct-fg)] transition-colors hover:bg-[var(--ct-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
 const primary = `${method} border-[color-mix(in_srgb,var(--ct-accent)_45%,var(--ct-border))] text-[var(--ct-accent)]`;
 const quiet = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-[var(--ct-muted-fg)] transition-colors hover:text-[var(--ct-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
@@ -43,7 +38,7 @@ const field = "min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[
  * above the composer once the tab has a conversation. The harness supplies its methods through its runtime state.
  */
 interface RuntimeLoginActionsProps {
-  providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline";
+  providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline" | "dock";
   title?: string;
   hint?: string;
   actions?: ReactNode;
@@ -127,7 +122,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
 
   const actions = !keyEntry && <div className={`flex flex-wrap items-center gap-2 ${center ? "justify-center" : ""}`}>
     {pending ? <>
-      {login.url && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
+      {/* In the dock the sign-in page is already its one filled button; the row does not repeat it. */}
+      {login.url && variant !== "dock" && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
         className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
       {!login.url && <BusyState inline label="Waiting for sign-in" className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
@@ -156,11 +152,24 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     </>}
   </div>;
 
-  return <section role="group" aria-label={`Sign in to ${provider}`} data-variant={variant}
+  const dock = variant === "dock";
+  // The dock's one filled button: the harness's first sign-in that needs nothing typed.
+  const firstDeclared = state.authentication?.methods.find(entry => entry.available && entry.input !== "apiKey" && !state.apiKeyMethods?.includes(entry.id));
+  const firstChoice = state.loginChoices?.[0];
+  const start = firstDeclared ? { methodId: firstDeclared.id }
+    : firstChoice ? { method: "browser" as const, account: firstChoice.id }
+    : !declared && methods.includes("browser") ? { method: "browser" as const }
+    : !declared && methods.includes("device") ? { method: "device" as const } : null;
+  const primaryAction: RecoveryAction | undefined = pending
+    ? login.url ? { label: "Open sign-in page", run: () => { void nativeBridge.openUrl(login.url!); } } : undefined
+    : start && !customActions && !keyEntry ? { label: "Sign in", loading: busy, run: () => { void operate(start); } } : undefined;
+
+  const card = <section role="group" aria-label={`Sign in to ${provider}`} data-variant={variant}
     className={center
       ? "pointer-events-auto mx-auto flex w-full max-w-[26rem] flex-col items-center gap-3 rounded-2xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-6 py-7 text-center"
+      : dock ? "flex w-full flex-col gap-2.5"
       : "mx-auto mb-2 flex w-full max-w-4xl flex-col gap-2.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3"}>
-    <div className={center ? "flex flex-col items-center gap-3" : "flex items-center gap-3"}>
+    {!dock && <div className={center ? "flex flex-col items-center gap-3" : "flex items-center gap-3"}>
       <span className={`flex shrink-0 items-center justify-center rounded-xl border border-[var(--ct-border)] bg-[var(--ct-bg)] text-[var(--ct-fg)] ${center ? "h-11 w-11 text-[22px]" : "h-8 w-8 text-[16px]"}`}>
         <ProviderGlyph iconSvg={iconSvg} />
       </span>
@@ -169,7 +178,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
         <p className={`m-0 text-[var(--ct-muted-fg)] ${center ? "mt-1 text-[13px]" : "text-[12px]"}`}
           {...(!pending && state.requiredSecrets?.length ? { role: "status", "aria-label": "Required credentials" } : {})}>{hint}</p>
       </div>
-    </div>
+    </div>}
 
     {pending && login.userCode && <div className={`flex items-center gap-2 ${center ? "justify-center" : ""}`}>
       <output aria-label="Device code" className="select-all rounded-lg border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 font-mono text-xl font-semibold tracking-[0.18em] text-[var(--ct-fg)]">{login.userCode}</output>
@@ -205,7 +214,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <button type="submit" className={primary} disabled={busy || !code.trim()}>Submit code</button>
     </form>}
 
-    {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className="text-[12px] text-[var(--ct-muted-fg)]">
+    {/* A plain "Pending" repeats the title and its waiting dot, so it stays for assistive technology only. */}
+    {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className={cardStatus === "pending" ? "sr-only" : "text-[12px] text-[var(--ct-muted-fg)]"}>
       {statusLabel}{uncertainReason ? `: ${uncertainReason}` : activeCodeStatus === "accepted" ? " — finishing verification…" : activeCodeStatus === "submitted" ? " — delivering code…" : ""}
     </output>}
 
@@ -218,4 +228,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? "Opening…" : "Ask the General agent"}</button>
     </div>}
   </section>;
+  if (!dock) return card;
+  return <RecoveryNotice cause="auth" severity="yellow" testId="chat-sign-in" title={title} detail={hint} details={failure}
+    primary={primaryAction} body={card} bodyLabel={primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
 }

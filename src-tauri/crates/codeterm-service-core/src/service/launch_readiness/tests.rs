@@ -687,7 +687,7 @@ fn pre_ready_exit_in_resume_auto_resumes_once() {
 }
 
 #[test]
-fn second_pre_ready_exit_stops_without_a_bell_entry() {
+fn second_pre_ready_exit_stops_with_one_owner_record() {
     let (mut mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
     let tab = mux.get_tab_mut(&tab_id).expect("seeded tab");
     tab.pty_id = Some("pty-auto-retry".into());
@@ -736,7 +736,8 @@ fn second_pre_ready_exit_stops_without_a_bell_entry() {
     {
         let notification_store = fixture.service.notif.lock();
         let notifications = notification_store.list(false);
-        assert!(notifications.is_empty());
+        assert_eq!(notifications.len(), 1);
+        assert_eq!(notifications[0].tab_id.as_deref(), Some(tab_id.as_str()));
     }
     let mux = fixture.service.mux.read();
     let shell = mux.get_tab(&tab_id).expect("the surviving shell remains");
@@ -745,20 +746,46 @@ fn second_pre_ready_exit_stops_without_a_bell_entry() {
 }
 
 #[test]
-fn failed_automatic_recovery_stays_out_of_the_bell() {
+fn failed_automatic_recovery_on_a_user_tab_delivers_one_record_until_ready() {
     let (mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let open = |fixture: &crate::service::test_fixture::ServiceFixture| {
+        fixture
+            .service
+            .notif
+            .lock()
+            .list(false)
+            .into_iter()
+            .filter(|record| !record.resolved)
+            .map(|record| (record.tab_id.clone(), record.level))
+            .collect::<Vec<_>>()
+    };
 
-    fixture.service.notify_recovery_failure_if_needed(
-        &tab_id,
-        "recovery-launch",
-        Some("ShellReadyTimeout"),
+    for _ in 0..2 {
+        fixture.service.notify_recovery_failure_if_needed(
+            &tab_id,
+            "recovery-launch",
+            Some("opaque-failure"),
+        );
+    }
+    assert_eq!(
+        open(&fixture),
+        vec![(
+            Some(tab_id.clone()),
+            Some(crate::notification::push::NotifyLevel::Failure)
+        )]
     );
 
-    let notif_guard = fixture.service.notif.lock();
-
-    let notifications = notif_guard.list(false);
-    assert!(notifications.is_empty());
+    fixture
+        .service
+        .emit_boot_stage(&tab_id, BootStage::AgentReady, None);
+    assert!(open(&fixture).is_empty(), "readiness resolves the failure");
+    fixture.service.notify_recovery_failure_if_needed(
+        &tab_id,
+        "recovery-launch-2",
+        Some("opaque-failure"),
+    );
+    assert_eq!(open(&fixture).len(), 1, "a later failed recovery is news");
 }
 
 #[test]

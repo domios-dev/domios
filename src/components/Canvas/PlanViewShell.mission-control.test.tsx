@@ -1,6 +1,14 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  __resetWorkspaceAppsStoreForTest,
+  __seedAllAppsForTest,
+  __setWorkspaceAppsClientForTest,
+  workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+  type SavedWorkspaceApp,
+} from "../../lib/workspaceApps";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
@@ -34,7 +42,7 @@ async function render(ui: ReactElement) {
   };
   const store = createMuxStateStore(() => state);
   await act(async () => root.render(<MuxStateStoreContext.Provider value={store}>{ui}</MuxStateStoreContext.Provider>));
-  return { host, unmount: () => act(async () => root.unmount()) };
+  return { host, unmount: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 
 function labels(host: HTMLElement) {
@@ -55,12 +63,17 @@ function isSurfaceHidden(host: HTMLElement, testId: string) {
   return host.querySelector(`[data-testid="${testId}"]`)?.parentElement?.hasAttribute("hidden");
 }
 
+afterEach(() => {
+  __resetWorkspaceAppsStoreForTest();
+  localStorage.removeItem("codeterm.planViewMode");
+});
+
 describe("team plan view shell", () => {
-  it("exposes Board, Spec, Plan, Tasks with Board selected by default", async () => {
+  it("exposes Board, Apps, Jobs, Spec, Plan, Tasks with Board selected by default", async () => {
     localStorage.removeItem("codeterm.planViewMode");
     const { host, unmount } = await render(<PlanViewShell {...props} />);
 
-    expect(labels(host)).toEqual(["Board", "Spec", "Plan", "Tasks"]);
+    expect(labels(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks"]);
     expect(host.querySelector('[data-testid="plan-view-shell"]')?.getAttribute("data-plan-view-mode")).toBe("board");
     expect(isSurfaceHidden(host, "mission-control-plan-surface")).toBe(false);
     expect(isSurfaceHidden(host, "plan-board-view")).toBe(true);
@@ -69,24 +82,187 @@ describe("team plan view shell", () => {
     await unmount();
   });
 
-  it("draws Board apart from the plan views inside one tablist with a single thumb", async () => {
+  it("exposes three tab lists with one shared active selection across groups", async () => {
     localStorage.removeItem("codeterm.planViewMode");
-    const { host, unmount } = await render(<PlanViewShell {...props} />);
+    __seedAllAppsForTest({ active: [], saved: [] });
+    const { host, unmount } = await render(<PlanViewShell {...props} teamId="team-1" />);
 
-    const tablist = host.querySelector('[data-testid="plan-view-mode-switch"]') as HTMLElement;
-    expect(tablist.getAttribute("role")).toBe("tablist");
-    const groups = Array.from(tablist.querySelectorAll("[data-group]")).map((group) => [
+    const switcher = host.querySelector('[data-testid="plan-view-mode-switch"]') as HTMLElement;
+    const tabLists = Array.from(switcher.querySelectorAll('[role="tablist"]'));
+    expect(tabLists).toHaveLength(3);
+
+    const groups = Array.from(switcher.querySelectorAll("[data-group]")).map((group) => [
       group.getAttribute("data-group"),
       Array.from(group.querySelectorAll('[role="tab"]')).map((tab) => tab.textContent),
     ]);
     expect(groups).toEqual([
       ["board", ["Board"]],
+      ["resources", ["Apps", "Jobs"]],
       ["plan", ["Spec", "Plan", "Tasks"]],
     ]);
-    expect(tablist.querySelectorAll('[data-testid="plan-view-mode-thumb"]')).toHaveLength(1);
-    expect(tablist.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Board");
+
+    const selectedLabels = () =>
+      Array.from(switcher.querySelectorAll('[role="tab"][aria-selected="true"]')).map((el) => el.textContent);
+
+    expect(selectedLabels()).toEqual(["Board"]);
+
+    await clickMode(host, "Apps");
+    expect(selectedLabels()).toEqual(["Apps"]);
+    expect(host.querySelector('[data-testid="team-apps-view"]')).not.toBeNull();
+
+    await clickMode(host, "Jobs");
+    expect(selectedLabels()).toEqual(["Jobs"]);
+    expect(host.querySelector('section[aria-label="Jobs"]')).not.toBeNull();
+
     await clickMode(host, "Plan");
-    expect(tablist.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Plan");
+    expect(selectedLabels()).toEqual(["Plan"]);
+
+    await unmount();
+  });
+
+  it("renders Team Apps cards with Bundled/Saved meta, running dot+word only when active, and no redundant team owner name", async () => {
+    localStorage.removeItem("codeterm.planViewMode");
+    const launchedInstance: ActiveAppInstance = {
+      app_id: "app-launched-2",
+      slug: "sprite-editor",
+      workspace_id: "ws-test",
+      title: "Sprite Editor",
+      description: "Pixel sprite editor",
+      icon: "palette",
+      saved: true,
+      source: { kind: "dir", path: "/tmp/sprite-editor" },
+      serve_url: "http://127.0.0.1:45123/index.html",
+      controller_tab_id: null,
+      scope: { kind: "team", team_id: "team-game" },
+      bundled_by_team: "team-game",
+      revision: 1,
+      created_at: 2000,
+    };
+    const launchSpy = vi.fn(async () => launchedInstance);
+    const closeSpy = vi.fn(async () => {});
+    const runningTeamApp: ActiveAppInstance = {
+      app_id: "app-live-1",
+      slug: "level-viewer",
+      workspace_id: "ws-test",
+      title: "Level Viewer",
+      description: "Inspect and playtest levels directly inside the team.",
+      icon: "gamepad",
+      saved: true,
+      source: { kind: "dir", path: "/tmp/level-viewer" },
+      serve_url: "http://127.0.0.1:45123/index.html",
+      controller_tab_id: null,
+      scope: { kind: "team", team_id: "team-game" },
+      bundled_by_team: "team-game",
+      revision: 1,
+      created_at: 1000,
+    };
+    const bundledSaved: SavedWorkspaceApp = {
+      id: "saved-1",
+      slug: "level-viewer",
+      workspace_id: "ws-test",
+      title: "Level Viewer",
+      description: "Inspect and playtest levels directly inside the team.",
+      icon: "gamepad",
+      source: { kind: "dir", path: "/tmp/level-viewer" },
+      protocol_version: 1,
+      scope: { kind: "team", team_id: "team-game" },
+      bundled_by_team: "team-game",
+      installed_scopes: [{ kind: "team", team_id: "team-game" }],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+    const savedTeamApp: SavedWorkspaceApp = {
+      id: "saved-2",
+      slug: "sprite-editor",
+      workspace_id: "ws-test",
+      title: "Sprite Editor",
+      description: "Pixel sprite editor",
+      icon: "palette",
+      source: { kind: "dir", path: "/tmp/sprite-editor" },
+      protocol_version: 1,
+      scope: { kind: "team", team_id: "team-game" },
+      bundled_by_team: null,
+      installed_scopes: [{ kind: "team", team_id: "team-game" }],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+    const generalApp: SavedWorkspaceApp = {
+      id: "saved-gen",
+      slug: "general-notes",
+      workspace_id: "ws-gen",
+      title: "General Notes",
+      description: "Should not appear in team apps",
+      icon: "folder",
+      source: { kind: "dir", path: "/tmp/notes" },
+      protocol_version: 1,
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({
+        active: launchSpy.mock.calls.length > 0 ? [launchedInstance] : [],
+        saved: [bundledSaved, savedTeamApp, generalApp],
+      })),
+      launch: launchSpy,
+      close: closeSpy,
+    });
+    __seedAllAppsForTest({
+      active: [runningTeamApp],
+      saved: [bundledSaved, savedTeamApp, generalApp],
+    });
+
+    const team = { id: "team-game", name: "Game Studio Alpha", lifecycle: "active" as const, created_at: 0, workspace_id: "ws-test" };
+    const { host, unmount } = await render(<PlanViewShell {...props} teamId="team-game" teams={[team]} />);
+
+    await clickMode(host, "Apps");
+    const cards = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="team-app-card"]'));
+    expect(cards).toHaveLength(2);
+    expect(host.textContent).not.toContain("General Notes");
+    expect(host.textContent).not.toContain("Game Studio Alpha");
+
+    expect(cards[0].textContent).toContain("Level Viewer");
+    expect(cards[0].querySelector('[data-testid="team-app-running"]')?.textContent).toBe("running");
+    expect(cards[0].querySelector('[data-testid="team-app-meta"]')?.textContent).toBe("Bundled with team");
+    const stopBtn = cards[0].querySelector<HTMLButtonElement>('[data-testid="team-app-stop"]');
+    expect(stopBtn?.getAttribute("aria-label")).toBe("Stop Level Viewer");
+    const liveButtons = Array.from(cards[0].querySelectorAll("button")).map((b) =>
+      b.textContent?.trim() || b.getAttribute("aria-label"),
+    );
+    expect(liveButtons).toEqual(["Stop Level Viewer", "Open"]);
+    await act(async () => {
+      cards[0].click();
+    });
+    expect(host.querySelector('[data-testid="team-app-new-instance"]')?.textContent?.trim()).toBe("New instance");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="store-sheet-close"]')?.click();
+    });
+
+    expect(cards[1].textContent).toContain("Sprite Editor");
+    expect(cards[1].querySelector('[data-testid="team-app-running"]')).toBeNull();
+    expect(cards[1].querySelector('[data-testid="team-app-meta"]')?.textContent).toBe("Saved by team");
+    const stoppedButtons = Array.from(cards[1].querySelectorAll("button")).map((b) => b.textContent?.trim());
+    expect(stoppedButtons).toEqual(["Launch"]);
+
+    await act(async () => {
+      cards[0].querySelector<HTMLButtonElement>('[data-testid="team-app-open"]')?.click();
+    });
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("app-live-1");
+
+    await act(async () => {
+      stopBtn?.click();
+    });
+    expect(closeSpy).toHaveBeenCalledWith("app-live-1");
+    expect(cards[0].querySelector('[data-testid="team-app-stopped"]')?.textContent).toBe("stopped");
+    expect(cards[0].getAttribute("data-running")).toBe("false");
+
+    await act(async () => {
+      cards[1].querySelector<HTMLButtonElement>("button")?.click();
+    });
+    expect(launchSpy).toHaveBeenCalledWith("sprite-editor", { kind: "team", team_id: "team-game" }, "ws-test");
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("app-launched-2");
+
     await unmount();
   });
 
@@ -99,6 +275,8 @@ describe("team plan view shell", () => {
     const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
     expect(tabs.map((tab) => [tab.textContent, tab.disabled])).toEqual([
       ["Board", false],
+      ["Apps", false],
+      ["Jobs", false],
       ["Spec", false],
       ["Plan", false],
       ["Tasks", false],
@@ -123,7 +301,7 @@ describe("team plan view shell", () => {
     expect(PARKED_PLAN_VIEW_MODES).toEqual(["list", "canvas"]);
     expect(resolvePlanViewMode("list")).toBe(DEFAULT_PLAN_VIEW_MODE);
     expect(resolvePlanViewMode("canvas")).toBe(DEFAULT_PLAN_VIEW_MODE);
-    expect(PLAN_VIEW_MODES.map(planViewModeLabel)).toEqual(["Board", "Spec", "Plan", "Tasks"]);
+    expect(PLAN_VIEW_MODES.map(planViewModeLabel)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks"]);
   });
 
   it("switches document and kanban surfaces and marks the open plan", async () => {

@@ -25,6 +25,14 @@ fn token_expired(expires_at: u64) -> bool {
     }
 }
 
+fn browser_launch_failed(result: Result<()>) -> Result<bool> {
+    match result {
+        Ok(()) => Ok(false),
+        Err(Error::Browser) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(rename = "AccountStatus")]
 pub struct Status {
@@ -61,8 +69,8 @@ struct State {
     login_cancel: Option<oneshot::Sender<()>>,
     login_id: Option<String>,
     login_committing: bool,
-    #[cfg(debug_assertions)]
     pending_url: Option<url::Url>,
+    browser_failed: bool,
     last_sign_in_failure: Option<SignInFailure>,
     target_mismatch: Option<crate::TargetMismatch>,
 }
@@ -146,16 +154,33 @@ impl Account {
     pub async fn complete(&self, callback: Callback) -> Result<()> {
         self.prepare_callback(callback).await?.send()
     }
+    pub async fn complete_login(&self, id: &str, callback: Callback) -> Result<()> {
+        self.prepare_callback_for(Some(id), callback).await?.send()
+    }
     pub(crate) async fn prepare_callback(&self, callback: Callback) -> Result<Completion> {
+        self.prepare_callback_for(None, callback).await
+    }
+    async fn prepare_callback_for(
+        &self,
+        id: Option<&str>,
+        callback: Callback,
+    ) -> Result<Completion> {
         let mut state = self.state.lock().await;
+        if id.is_some_and(|id| state.login_id.as_deref() != Some(id)) {
+            return Err(Error::Consumed);
+        }
         let (flow, _) = state.pending.as_mut().ok_or(Error::Consumed)?;
         let request = flow.complete(callback)?;
         let (_, sender) = state.pending.take().ok_or(Error::Consumed)?;
-        #[cfg(debug_assertions)]
-        {
-            state.pending_url = None;
-        }
+        state.pending_url = None;
         Ok(Completion { sender, request })
+    }
+    pub async fn login_details(&self, id: &str) -> Option<(Option<url::Url>, bool)> {
+        let state = self.state.lock().await;
+        if !state.busy || state.login_id.as_deref() != Some(id) {
+            return None;
+        }
+        Some((state.pending_url.clone(), state.browser_failed))
     }
     pub async fn login(self: &Arc<Self>, browser: Arc<dyn Browser>) -> Result<Status> {
         self.login_with_hint(browser, LoginHint::default()).await
@@ -191,6 +216,7 @@ impl Account {
             state.login_committing = false;
             state.login_cancel = Some(cancel);
             state.last_sign_in_failure = None;
+            state.browser_failed = false;
             state.generation
         };
         let account = self.clone();
@@ -217,10 +243,7 @@ impl Account {
             return false;
         }
         state.pending = None;
-        #[cfg(debug_assertions)]
-        {
-            state.pending_url = None;
-        }
+        state.pending_url = None;
         state
             .login_cancel
             .take()
@@ -257,10 +280,15 @@ impl Account {
                             let mut state = self.state.lock().await;
                             if generation != state.generation || state.login_cancel.is_none() { return Err(Error::Cancelled); }
                             state.pending = Some((flow, sender));
-                            #[cfg(debug_assertions)]
-                            { state.pending_url = Some(url.clone()); }
+                            state.pending_url = Some(url.clone());
                         }
-                        attempt.run(SignInStage::Browser, browser.open(&url)).await?;
+                        if browser_launch_failed(attempt.run(SignInStage::Browser, browser.open(&url)).await)? {
+                            let mut state = self.state.lock().await;
+                            if generation != state.generation || state.login_cancel.is_none() { return Err(Error::Cancelled); }
+                            state.browser_failed = true;
+                            drop(state);
+                            attempt.enter(SignInStage::Browser);
+                        }
                         let request = {
                             let serve = loopback.serve(self.clone(), self.browser_return_to_app);
                             tokio::pin!(serve);
@@ -294,10 +322,7 @@ impl Account {
         let mut state = self.state.lock().await;
         state.pending = None;
         state.login_cancel = None;
-        #[cfg(debug_assertions)]
-        {
-            state.pending_url = None;
-        }
+        state.pending_url = None;
         state.busy = false;
         state.login_committing = false;
         if result.is_err() {
@@ -497,10 +522,7 @@ impl Account {
             }
             self.refresh_cancel.notify_waiters();
             state.pending = None;
-            #[cfg(debug_assertions)]
-            {
-                state.pending_url = None;
-            }
+            state.pending_url = None;
             state.session_revoked = false;
             state.last_sign_in_failure = None;
             state.target_mismatch = None;

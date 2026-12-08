@@ -50,6 +50,7 @@ fn capability() -> AgentRuntimeCapability {
         host_approvals: false,
         service_tiers: Vec::new(),
         background_processes: false,
+        infrastructure_processes: Vec::new(),
         goals: None,
         thread_history: None,
         stored_history: false,
@@ -64,6 +65,7 @@ fn capability() -> AgentRuntimeCapability {
             )],
         },
         inherited_environment_exclusions: Vec::new(),
+        store_environment: Vec::new(),
         login: None,
         turn_scoped_requests: Vec::new(),
         request_methods: std::collections::BTreeMap::from([(

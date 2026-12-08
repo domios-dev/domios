@@ -5,6 +5,7 @@ import { listen } from "../lib/bridge";
 import { webRequestContext, assertWebRequestContext } from "../lib/webApi";
 import type { AppConfig } from "../lib/types";
 import { DEFAULT_THEME, readCachedTheme } from "../lib/themeCss";
+import { DEFAULT_TERMINAL_FONT } from "../lib/terminalFonts";
 
 export function defaultConfig(): AppConfig {
   return {
@@ -22,7 +23,7 @@ export function defaultConfig(): AppConfig {
     neighbors: { enabled: true },
     theme: readCachedTheme() ?? DEFAULT_THEME,
     font: {
-      family: "JetBrains Mono, Cascadia Code, Fira Code, Consolas, monospace",
+      family: DEFAULT_TERMINAL_FONT,
       size: 14,
       ligatures: true,
     },
@@ -77,16 +78,19 @@ export function defaultConfig(): AppConfig {
     },
     agents: {},
     live_transcript: { configured: false, provider: "", model: "", trigger: "", default_mic_tap: false },
+    prompt_suggestions_enabled: true,
     general_agent: {
       capability_hints: true,
       model: null,
       reasoning_effort: null,
       enabled: true,
       agent_provider: "claude",
+      launch_profile: null,
       auto_restart: true,
       max_restart_attempts: 3,
       restart_delay_s: 60,
       first_run_complete: false,
+      name: "Domios",
     },
     memory: {
       backend: "sqlite", workers_per_provider: 3, dreaming_timeout_seconds: 1800, librarian_enabled: true,

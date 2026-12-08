@@ -230,7 +230,7 @@ impl RotatingEngine {
         output.check()
     }
 
-    async fn rotate(&mut self, output: &mut impl RotationOutput) -> Result<(), String> {
+    pub(super) async fn rotate(&mut self, output: &mut impl RotationOutput) -> Result<(), String> {
         let finished = self.finish_engine(output).await;
         if let Some(standby) = self.warming.take() {
             self.engine = standby.take_ready().await;

@@ -412,6 +412,10 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
 
     // ── Events ───────────────────────────────────────────────────────────
 
+    fn chatbackend_reloaded(&self, plugin_id: &str) {
+        self.reopen_reloaded_chatbackend_tabs(plugin_id);
+    }
+
     fn contributions_changed(&self, kind: &str) {
         if kind == codeterm_plugin::agent_verbs::PLUGIN_INDEX_CONTRIBUTION_KIND {
             super::plugin_skills::spawn_sync(
@@ -616,14 +620,62 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
     }
 
     fn secret_get(&self, plugin_id: &str, name: &str) -> Option<String> {
+        if name.starts_with(codeterm_plugin::plugin_input::PLUGIN_VAULT_PREFIX) {
+            let config_disabled = self
+                .try_ext::<crate::config::ConfigState>()
+                .map(|cfg| {
+                    cfg.lock()
+                        .plugins
+                        .get(plugin_id)
+                        .and_then(|entry| entry.get("enabled"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(false)
+                })
+                .unwrap_or(false);
+            let owns_slot = self
+                .try_ext::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>()
+                .is_some_and(|reg| {
+                    reg.owns_persistent_vault_slot(plugin_id, name, config_disabled)
+                });
+            if !owns_slot {
+                return None;
+            }
+            let secrets = self.secrets.clone();
+            let slot_name = name.to_owned();
+            return std::thread::scope(|scope| {
+                scope
+                    .spawn(move || {
+                        crate::async_runtime::block_on(async {
+                            let store = secrets.read().await.clone();
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                store.get(&slot_name),
+                            )
+                            .await
+                            .ok()?
+                            .ok()
+                            .map(|secret| secret.value.into_inner())
+                        })
+                    })
+                    .join()
+                    .ok()
+                    .flatten()
+            });
+        }
         secret_bucket(plugin_id).get(name).ok()
     }
 
     fn secret_set(&self, plugin_id: &str, name: &str, value: &str) -> bool {
+        if name.starts_with(codeterm_plugin::plugin_input::PLUGIN_VAULT_PREFIX) {
+            return false;
+        }
         secret_bucket(plugin_id).set(name, value).is_ok()
     }
 
     fn secret_delete(&self, plugin_id: &str, name: &str) -> bool {
+        if name.starts_with(codeterm_plugin::plugin_input::PLUGIN_VAULT_PREFIX) {
+            return false;
+        }
         secret_bucket(plugin_id).delete(name).is_ok()
     }
 
@@ -701,6 +753,11 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
 
     fn local_recording_plugin_registered(&self, plugin_id: &str) {
         self.restore_local_recording_plugin(plugin_id);
+    }
+
+    fn plugin_bundled_apps_changed(&self, plugin_id: &str, removed: bool) {
+        self.workspace_apps()
+            .reconcile_plugin_bundled_apps(self, plugin_id, removed);
     }
 }
 
@@ -932,6 +989,12 @@ mod worker_spawn_tests {
         let prompt = actual.system_prompt.take().unwrap();
         assert_eq!(prompt.matches("opaque-task").count(), 1);
         assert!(prompt.contains(crate::service::orchestrator::ROLE_AUTHORITY));
+        let layers = actual.chatbackend_prompt_layers.take().unwrap();
+        assert_eq!(layers.custom_prompt, None);
+        assert!(layers
+            .host_system_prompt
+            .unwrap()
+            .contains(crate::service::orchestrator::ROLE_AUTHORITY));
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         assert_eq!(metadata.agent.worker_id.as_deref(), Some("worker-exact"));
         assert_eq!(metadata.agent.spawned_by.as_deref(), Some("plugin-exact"));

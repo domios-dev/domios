@@ -70,7 +70,12 @@ impl Journal {
         }
     }
 
-    pub fn feed(&self, limit: usize, team: Option<&str>) -> io::Result<Vec<Value>> {
+    pub fn feed(
+        &self,
+        limit: usize,
+        team: Option<&str>,
+        memory_only: bool,
+    ) -> io::Result<Vec<Value>> {
         let limit = limit.min(super::feed::MAX_ENTRIES);
         if limit == 0 {
             return Ok(Vec::new());
@@ -92,6 +97,9 @@ impl Journal {
                     continue;
                 };
                 if team.is_some_and(|id| value["team_id"].as_str() != Some(id)) {
+                    continue;
+                }
+                if memory_only && value["kind"] != "rerank" {
                     continue;
                 }
                 let Some(entry) = super::feed::entry(&value) else {

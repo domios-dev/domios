@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.venv/
+*.log
+.env
+.env.*
+projects/*/renders/
+projects/*/cache/
+.cache/
+.dev-workspace/
+renders/
+.aus-context.json
+docs/review/music-demo/audio/
+core-dist/

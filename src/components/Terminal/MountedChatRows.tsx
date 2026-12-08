@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
@@ -6,6 +6,8 @@ import type { EnrichedChatEntry } from "./chatEnrichment";
 import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
+import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
+import { queuedReleasedByStop } from "./ownerStopQueue";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -83,6 +85,33 @@ export const MountedChatRows = memo(function MountedChatRows({
   canRevertTurns,
   rowContext,
 }: MountedChatRowsProps) {
+  const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
+  const queue = useSettledQueue(waiting);
+  // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
+  const stopEntries = useMemo(() => {
+    const entries = new Map<string, (typeof rows)[number]>();
+    for (const [id, sentQueued] of queuedReleasedByStop(rows, deliverySends)) {
+      const entry = rows.find((row) => row.msg.id === id);
+      const input = entry?.msg.toolInput && typeof entry.msg.toolInput === "object" ? entry.msg.toolInput : {};
+      if (entry) entries.set(id, { ...entry, msg: { ...entry.msg, toolInput: { ...input, sentQueued } } });
+    }
+    return entries;
+  }, [rows, deliverySends]);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
+  const queueHead = useMemo<ChatQueueHead | undefined>(
+    () => (queue.length ? { count: queue.length, open: queueOpen, onToggle: toggleQueue } : undefined),
+    [queue.length, queueOpen, toggleQueue],
+  );
+  // Messages already queued when the transcript opened just sit there; only ones that join later drop in.
+  const knownQueued = useRef<Set<string> | null>(null);
+  if (knownQueued.current === null) knownQueued.current = new Set(queue);
+  const freshQueued = useMemo(() => {
+    const known = knownQueued.current!;
+    const fresh = new Set(queue.filter((id) => !known.has(id)));
+    for (const id of queue) known.add(id);
+    return fresh;
+  }, [queue]);
   return (
     <HoldWhileHidden visible={visible}>
       {rows.slice(start, end).map((entry, mountedIndex) => {
@@ -96,7 +125,7 @@ export const MountedChatRows = memo(function MountedChatRows({
         return (
           <ChatTranscriptRow
             key={msg.id}
-            entry={entry}
+            entry={stopEntries.get(msg.id) ?? entry}
             liveActivityLabel={msg.id === liveToolId ? liveActivityLabel : undefined}
             daySeparator={daySeparators.get(messageIndex)}
             originProps={originPropsById.get(msg.id)}
@@ -106,6 +135,11 @@ export const MountedChatRows = memo(function MountedChatRows({
             deliveryView={deliverySend ? deliveryPresentation(deliverySend,
               Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id))) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
+            queueHead={queue[0] === msg.id ? queueHead : undefined}
+            queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
+            queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
+            queueFresh={freshQueued.has(msg.id)}
+            queuePending={waiting.includes(msg.id) && !queue.includes(msg.id)}
             sourceOrdinal={identities[messageIndex].ordinal}
             selected={selected.has(msg.id)}
             joinNext={nextId !== undefined && reports.length === 0 && selected.has(nextId)}

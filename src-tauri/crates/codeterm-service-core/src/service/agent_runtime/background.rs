@@ -9,6 +9,7 @@ use crate::service::ServiceContext;
 mod os_watch;
 mod roster;
 use codeterm_plugin::agent_runtime::*;
+pub(super) use os_watch::TrackedOsBackground;
 pub(super) use roster::{changed_by, preserve_projection, watch};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc, time::Duration};

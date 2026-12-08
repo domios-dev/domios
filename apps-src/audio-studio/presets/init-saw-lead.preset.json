@@ -1,0 +1,23 @@
+{
+  "name": "Init saw lead",
+  "engine": "subtractive",
+  "tags": ["lead", "saw", "default"],
+  "notes": "Bright dual-saw lead with slight detune and crisp lowpass filter envelope.",
+  "params": {
+    "amp.gain": -6,
+    "amp.env": { "a": 0.005, "d": 0.2, "s": 0.75, "r": 0.25, "curve": "exp" },
+    "amp.velocity": 0.7,
+    "osc1.wave": "saw",
+    "osc1.level": 0.8,
+    "osc1.detune": -6,
+    "osc2.wave": "saw",
+    "osc2.level": 0.65,
+    "osc2.detune": 6,
+    "filter.type": "lowpass",
+    "filter.cutoff": 4800,
+    "filter.q": 1.1,
+    "filter.env": { "a": 0.005, "d": 0.22, "s": 0.35, "r": 0.2, "curve": "exp" },
+    "filter.env_amount": 18,
+    "filter.keytrack": 0.5
+  }
+}

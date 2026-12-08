@@ -90,7 +90,7 @@ export function outboundReportRows(args: {
         ? { targetTabId: live.targetTabId, at: live.at ?? namedTimes.get(call.reportId) ?? timestampMs(source.timestamp), descriptor: live.descriptor, position }
         : { targetTabId: call.targetTabId ?? "", at: namedTimes.get(call.reportId) ?? timestampMs(source.timestamp), position,
           descriptor: callDescriptor(call, args.recipient(call.targetTabId)) });
-      if (entry.at != null) rail.push({ ...entry, position });
+      if (entry.at != null) rail.push(entry as LiveOutboundReport);
       else {
         const bucket = byRow.get(index);
         if (bucket) bucket.push(entry);
@@ -99,7 +99,9 @@ export function outboundReportRows(args: {
     }
   });
   for (const report of args.live) {
-    if (!stable.has(report.descriptor.reportId)) rail.push({ ...keep(report), position: report.position });
+    if (!stable.has(report.descriptor.reportId)) {
+      rail.push(keep(report) as LiveOutboundReport);
+    }
   }
   rail.sort((left, right) => {
     if (left.at != null && right.at != null && left.at !== right.at) return left.at - right.at;

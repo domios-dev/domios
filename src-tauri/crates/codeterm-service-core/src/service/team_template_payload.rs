@@ -17,15 +17,35 @@ use codeterm_types::team::role_registration::RoleFileRef;
 use super::ServiceContext;
 
 mod deferred;
-mod service_port;
+pub mod domios_apps;
+pub(crate) mod service_port;
 
 pub use deferred::{attach_held_skills_for_plan, live_orchestrator, settle_automation_for_tab};
+pub use domios_apps::{AppSetupSpec, CollectedTeamApp, TeamBundledAppSpec};
 
-/// A closed Team leaves no payload behind: its knowledge, held skills and waiting Blueprints.
-/// Blocking.
+/// A closed Team leaves no payload behind: its knowledge, held skills, waiting Blueprints
+/// and unshared Team-bundled Workspace Apps. Blocking.
 pub fn forget_team(team_id: &str) -> Result<(), String> {
     deferred::forget_waiting(team_id);
-    remove_team_payload(&crate::paths::data_dir().join("teams"), team_id)
+    let data_dir = crate::paths::data_dir();
+    remove_team_payload(&data_dir.join("teams"), team_id)?;
+    let configured_root = std::fs::read_to_string(data_dir.join("config.toml"))
+        .ok()
+        .and_then(|raw| raw.parse::<toml::Table>().ok())
+        .and_then(|table| table.get("apps")?.get("root")?.as_str().map(str::to_owned));
+    let apps_paths = crate::service::workspace_apps::paths::AppsPaths::resolve(
+        &data_dir,
+        configured_root.as_deref(),
+    );
+    if let Err(error) =
+        crate::service::workspace_apps::WorkspaceAppsRegistry::cleanup_team_bundled_apps(
+            apps_paths.root(),
+            team_id,
+        )
+    {
+        log::warn!("[team-close] team={team_id} bundled app cleanup failed: {error}");
+    }
+    Ok(())
 }
 
 fn remove_team_payload(teams: &std::path::Path, team_id: &str) -> Result<(), String> {
@@ -89,6 +109,13 @@ pub trait PayloadPort {
     fn skills(&self, team_id: &str) -> Result<Vec<SkillFolder>, String>;
     fn apply_automation(&self, team_id: &str, item: &AutomationItem) -> Result<Landed, String>;
     fn automation(&self, team_id: &str) -> Result<Vec<AutomationItem>, String>;
+    fn apps(&self, team_id: &str) -> Result<Vec<CollectedTeamApp>, String>;
+    fn install_bundled_app(
+        &self,
+        team_id: &str,
+        spec: &TeamBundledAppSpec,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<(), String>;
 }
 
 /// Applies Blueprints for the payload; installed by the host that owns Blueprint authority.
@@ -174,11 +201,39 @@ pub fn retain_opted_in(package: &Package, opt_out: &[String]) -> Package {
     let mut package = package.clone();
     let mut dropped_files = BTreeSet::new();
     let mut dropped_dirs = Vec::new();
+    let mut dropped_app_dirs = Vec::new();
+    if let Ok(apps) = domios_apps::parse_x_domios_apps(&package.extensions) {
+        if !apps.is_empty() {
+            let mut kept_apps = Vec::with_capacity(apps.len());
+            for app in apps {
+                if domios_apps::is_app_opted_out(&app, &out) {
+                    dropped_app_dirs.push(app.dir.clone());
+                    dropped_dirs.push(app.dir);
+                } else {
+                    kept_apps.push(app);
+                }
+            }
+            if !dropped_app_dirs.is_empty() {
+                let updated = domios_apps::build_x_domios_extension(
+                    package.extensions.get(domios_apps::X_DOMIOS_KEY),
+                    &kept_apps,
+                );
+                domios_apps::set_extension(
+                    &mut package.extensions,
+                    domios_apps::X_DOMIOS_KEY,
+                    updated,
+                );
+            }
+        }
+    }
     let document = &mut package.document;
     // The icon is presentation, not payload: it always travels with its package.
     let icon = document.icon.clone();
     document.files.retain(|file| {
-        let keep = !out.contains(format!("file:{}", file.path).as_str())
+        let in_dropped_app = dropped_app_dirs
+            .iter()
+            .any(|dir| domios_apps::path_in_dir(&file.path, dir));
+        let keep = (!in_dropped_app && !out.contains(format!("file:{}", file.path).as_str()))
             || icon.as_deref() == Some(file.path.as_str());
         if !keep {
             dropped_files.insert(file.path.clone());
@@ -331,12 +386,44 @@ pub fn apply_with(
         deferred: Vec::new(),
         failed: Vec::new(),
     };
+    let (bundled_apps, x_domios_failed) =
+        match domios_apps::parse_x_domios_apps(&package.extensions) {
+            Ok(apps) => (apps, false),
+            Err(reason) => {
+                result.failed.push(PayloadItemFailure {
+                    id: "x-domios:apps".to_string(),
+                    reason,
+                });
+                (Vec::new(), true)
+            }
+        };
+    let app_files = domios_apps::app_file_paths(package, &bundled_apps);
     let ids: Vec<String> = payload_items(package)
         .into_iter()
         .map(|item| item.id)
         .collect();
     let mut next = ids.into_iter();
     let document = &package.document;
+    for file in &document.files {
+        let Some(id) = next.next() else {
+            continue;
+        };
+        if app_files.contains(&file.path)
+            || (x_domios_failed && domios_apps::path_in_dir(&file.path, "apps"))
+        {
+            continue;
+        }
+        if out.contains(id.as_str()) {
+            result.skipped.push(id);
+            continue;
+        }
+        let outcome = package
+            .file_bytes(&file.path)
+            .ok_or_else(|| "the package does not carry this file".to_string())
+            .and_then(|bytes| port.write_file(team_id, &file.path, bytes))
+            .map(|()| Landed::Now);
+        record(&mut result, id, outcome);
+    }
     let mut decide = |result: &mut PayloadApplyResult| -> Option<String> {
         let id = next.next()?;
         if out.contains(id.as_str()) {
@@ -346,17 +433,6 @@ pub fn apply_with(
             Some(id)
         }
     };
-    for file in &document.files {
-        let Some(id) = decide(&mut result) else {
-            continue;
-        };
-        let outcome = package
-            .file_bytes(&file.path)
-            .ok_or_else(|| "the package does not carry this file".to_string())
-            .and_then(|bytes| port.write_file(team_id, &file.path, bytes))
-            .map(|()| Landed::Now);
-        record(&mut result, id, outcome);
-    }
     for memory in &document.memory {
         let Some(id) = decide(&mut result) else {
             continue;
@@ -382,6 +458,17 @@ pub fn apply_with(
             .and_then(|item| port.apply_automation(team_id, &item));
         record(&mut result, id, outcome);
     }
+    for app in &bundled_apps {
+        let id = format!("app:{}", app.slug);
+        if domios_apps::is_app_opted_out(app, &out) {
+            result.skipped.push(id);
+            continue;
+        }
+        let outcome = domios_apps::collect_app_files(package, app)
+            .and_then(|files| port.install_bundled_app(team_id, app, &files))
+            .map(|()| Landed::Now);
+        record(&mut result, id, outcome);
+    }
     result
 }
 
@@ -393,6 +480,7 @@ pub struct Collected {
     pub memory: Vec<PackageMemory>,
     pub skills: Vec<PackageSkill>,
     pub automation: Vec<PackageAutomation>,
+    pub apps: Vec<CollectedTeamApp>,
     pub history_excluded: u32,
     /// Skill files that are not text and stayed behind.
     pub skipped: Vec<String>,
@@ -468,6 +556,7 @@ pub fn collect_with(
             content: item.content,
         });
     }
+    collected.apps = port.apps(team_id)?;
     Ok(collected)
 }
 

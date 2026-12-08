@@ -1,4 +1,5 @@
 use super::*;
+use codeterm_types::launch_failure::{AttemptState, LaunchLedger, LaunchOperation};
 
 pub(super) const RESPAWN_ATTEMPT_FLAG: &str = "--attempt";
 
@@ -55,6 +56,26 @@ pub async fn task_respawn(
     Path((id, tid)): Path<(String, String)>,
     Json(body): Json<TaskRespawnRequest>,
 ) -> PlanRouteResult {
+    let request = serde_json::to_value(&body).ok();
+    let mut ledger = LaunchLedger::new(LaunchOperation::respawn_from_params(request.as_ref()));
+    ledger.resolved(&id, &tid);
+    ledger.at("task status, source attempt and launch options");
+    respawn_recorded(state, headers, id, tid, body, &mut ledger)
+        .await
+        .map_err(|(status, Json(mut body))| {
+            crate::agent_routes::spawn_rejection::attach_launch_failure(&mut body, &ledger);
+            (status, Json(body))
+        })
+}
+
+async fn respawn_recorded(
+    state: AppState,
+    headers: crate::auth::ActorHeaders,
+    id: String,
+    tid: String,
+    body: TaskRespawnRequest,
+    ledger: &mut LaunchLedger,
+) -> PlanRouteResult {
     authorize_execution_action_http(
         &state.svc,
         &id,
@@ -109,7 +130,15 @@ pub async fn task_respawn(
                 epoch_ms(),
             )
             .map(Json)
-            .map_err(|error| text_err(axum::http::StatusCode::CONFLICT, error.message))
+            .map_err(|error| {
+                let (status, Json(mut body)) =
+                    text_err(axum::http::StatusCode::CONFLICT, error.message);
+                let key = codeterm_types::launch_failure::LAUNCH_FAILURE_KEY;
+                if let Some(failure) = error.data.as_ref().and_then(|data| data.get(key)) {
+                    body[key] = failure.clone();
+                }
+                (status, Json(body))
+            })
         })
         .await
         .map_err(|error| {
@@ -225,6 +254,8 @@ pub async fn task_respawn(
     .await?;
     let retirement_service = state.svc.clone();
     let retirement_draft = draft.clone();
+    ledger.at("source executor retirement");
+    ledger.attempt(AttemptState::Uncertain(draft.source_attempt.id.clone()));
     tokio::task::spawn_blocking(move || {
         retirement_service.retire_respawn_executor(&retirement_draft)
     })
@@ -236,6 +267,8 @@ pub async fn task_respawn(
         )
     })?
     .map_err(|error| text_err(axum::http::StatusCode::CONFLICT, error))?;
+    ledger.attempt(AttemptState::Retired(draft.source_attempt.id.clone()));
+    ledger.at("Worker spawn");
     let spawn = state
         .svc
         .spawn_agent(spawn_params, Some(ready_tx))
@@ -248,7 +281,10 @@ pub async fn task_respawn(
     let task_id = tid.clone();
     let target = spawn.tab_id.clone();
     let title = spawn.title.clone();
-    let (draft, created) = tokio::task::spawn_blocking(move || {
+    let source_attempt_id = draft.source_attempt.id.clone();
+    ledger.at("attempt record after the Worker spawned");
+    ledger.attempt(AttemptState::Uncertain(draft.attempt_id.clone()));
+    let (draft, created, left_behind) = tokio::task::spawn_blocking(move || {
         let state = owner;
         let id = plan_id;
         let tid = task_id;
@@ -262,7 +298,14 @@ pub async fn task_respawn(
             &title,
             epoch_ms(),
         );
-        (draft, created)
+        // Identity persistence runs after the record, so a failure can leave the attempt.
+        let left_behind = created.is_err()
+            && state
+                .svc
+                .plan_store
+                .show_task_attempt(&id, &tid, &draft.attempt_id)
+                .is_ok();
+        (draft, created, left_behind)
     })
     .await
     .map_err(|_| {
@@ -274,7 +317,11 @@ pub async fn task_respawn(
     let (created, rollback) = match created {
         Ok(created) => created,
         Err(error) => {
+            if !left_behind {
+                ledger.attempt(AttemptState::Retired(source_attempt_id));
+            }
             if let Err(close_error) = state.svc.close_tab_async(&spawn.tab_id).await {
+                ledger.recover_with(format!("domios tab close --tab {}", spawn.tab_id));
                 return Err(text_err(
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                     format!(

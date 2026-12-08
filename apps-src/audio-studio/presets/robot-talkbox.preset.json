@@ -1,0 +1,19 @@
+{
+  "name": "Robot talkbox",
+  "engine": "voice",
+  "tags": ["voice", "talkbox", "robot", "lead"],
+  "notes": "Classic buzzy French-house talkbox lead with crisp formant peaks and subtle pitch vibrato.",
+  "params": {
+    "amp.gain": -5,
+    "amp.env": { "a": 0.006, "d": 0.1, "s": 0.88, "r": 0.12, "curve": "exp" },
+    "amp.velocity": 0.75,
+    "voices": 4,
+    "carrier": "blend",
+    "formantShift": -1.5,
+    "buzz": 0.85,
+    "talkbox": 0.9,
+    "glideMs": 25,
+    "consonant": 0.5,
+    "vibrato": 0.12
+  }
+}

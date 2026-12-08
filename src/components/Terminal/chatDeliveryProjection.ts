@@ -11,11 +11,16 @@ export interface DeliveryProjectionMemory {
   turnRunning: boolean;
   /** Sends whose wait behind a turn ended; they keep their send-time slot. */
   released: Set<string>;
+  /** Sends delivered after waiting at the tail: when they were delivered, so they stay where the agent took them
+   *  instead of jumping back to their send time above the work that ran while they waited. */
+  deliveredAt: Map<string, number>;
   pending: Map<string, EnrichedChatEntry>;
+  /** Re-keyed entries reused across renders while their source entry and attachment names stay identical. */
+  stabilized: Map<string, { source: EnrichedChatEntry; namesKey: string; entry: EnrichedChatEntry }>;
 }
 
 export function createDeliveryProjectionMemory(key: string): DeliveryProjectionMemory {
-  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), pending: new Map() };
+  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), deliveredAt: new Map(), pending: new Map(), stabilized: new Map() };
 }
 
 // The turn it queued behind ends first; queued input is submitted then, so only a
@@ -24,7 +29,8 @@ const TURN_ENDS_BEFORE_UNECHOED_RELEASE = 2;
 
 function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: number): boolean {
   return Boolean(send.dismissed) || send.echo != null || state === "failed"
-    || (Boolean(send.status?.system_send) && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD))
+    // A routed send still held (behind the turn, or waiting for a tool boundary or idle) keeps its place at the tail.
+    || (Boolean(send.status?.system_send) && state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD))
     || (state === "delivered" && (send.matchedRow ?? send.status?.matched_row)?.source.record.kind === "structured")
     || ((state === "uncertain" || state === "delivered") && turnEnds >= TURN_ENDS_BEFORE_UNECHOED_RELEASE);
 }
@@ -32,19 +38,20 @@ function tailWaitEnded(send: DeliverySend, state: DeliveryState, turnEnds: numbe
 /** Sends drawn after the running turn's output. Only input still in flight joins, so a
  *  reload never pins settled sends to the tail; one that fails, or stays unconfirmed after
  *  the turn that should have taken it, moves once to its send time and stays there. */
-export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory): ReadonlySet<string> {
+export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: boolean, memory: DeliveryProjectionMemory, nowMs = Date.now()): ReadonlySet<string> {
   const current = new Set(sends.map(send => send.id));
   const turnEnded = memory.turnRunning && !turnRunning;
   memory.turnRunning = turnRunning;
   for (const id of memory.queued) if (!current.has(id)) memory.queued.delete(id);
   for (const id of memory.turnEnds.keys()) if (!memory.queued.has(id)) memory.turnEnds.delete(id);
   for (const id of memory.released) if (!current.has(id)) memory.released.delete(id);
+  for (const id of memory.deliveredAt.keys()) if (!current.has(id)) memory.deliveredAt.delete(id);
   for (const send of sends) {
     if (memory.released.has(send.id)) continue;
     const state = deliveryState(send);
     const inFlight = state === "sending" || state === "queued";
     const systemSend = Boolean(send.status?.system_send);
-    if ((state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD)
+    if (state === "queued" || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD)
       || (!systemSend && !memory.seen.has(send.id) && inFlight && (turnRunning || send.wasHeld))) memory.queued.add(send.id);
     if (!memory.queued.has(send.id)) continue;
     const turnEnds = (memory.turnEnds.get(send.id) ?? 0) + (turnEnded ? 1 : 0);
@@ -52,6 +59,7 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
       memory.queued.delete(send.id);
       memory.turnEnds.delete(send.id);
       memory.released.add(send.id);
+      if (state === "delivered") memory.deliveredAt.set(send.id, nowMs);
     } else memory.turnEnds.set(send.id, turnEnds);
   }
   memory.seen = current;
@@ -77,13 +85,29 @@ export function stableDeliveryEntries(
     present.add(send.id);
     const names = Object.values(send.draft?.capsules ?? {}).filter(capsule => capsule.path && capsule.displayName)
       .map(capsule => [capsule.path, capsule.displayName!] as const);
-    const msg = entry.msg.id === send.id && !names.length ? entry.msg : { ...entry.msg, id: send.id,
-      sourceMessageId: entry.msg.sourceMessageId ?? entry.msg.id, ...(names.length ? { attachmentNames: Object.fromEntries(names) } : {}) };
-    const stable = msg === entry.msg ? entry : { ...entry, msg, item: { kind: "message" as const, message: msg } };
+    const namesKey = names.length ? JSON.stringify(names) : "";
+    let stable: EnrichedChatEntry;
+    if (entry.msg.id === send.id && !names.length) {
+      stable = entry;
+      memory.stabilized.delete(send.id);
+    } else {
+      const prior = memory.stabilized.get(send.id);
+      if (prior && prior.source === entry && prior.namesKey === namesKey) {
+        stable = prior.entry;
+      } else {
+        const msg = { ...entry.msg, id: send.id,
+          sourceMessageId: entry.msg.sourceMessageId ?? entry.msg.id, ...(names.length ? { attachmentNames: Object.fromEntries(names) } : {}) };
+        stable = { ...entry, msg, item: { kind: "message" as const, message: msg } };
+        memory.stabilized.set(send.id, { source: entry, namesKey, entry: stable });
+      }
+    }
     if (entry.msg.id === send.id && entry.msg.sourceMessageId == null) memory.pending.set(send.id, stable);
     else memory.pending.delete(send.id);
     return stable;
   });
+  for (const id of memory.stabilized.keys()) {
+    if (!present.has(id)) memory.stabilized.delete(id);
+  }
   const byId = new Map(reconciled.map(send => [send.id, send]));
   for (const [id, entry] of memory.pending) {
     const send = byId.get(id);

@@ -103,13 +103,14 @@ fn response_cache() -> &'static Mutex<ResponseCache> {
 }
 
 fn method_allowed(method: &str) -> bool {
-    if method == "team.adopt_agent" {
+    if matches!(method, "team.adopt_agent" | "team.release_member") {
         return false;
     }
-    matches!(
-        method.split('.').next().unwrap_or_default(),
-        "plan" | "spec" | "effort" | "task" | "team"
-    )
+    method == "system.capabilities"
+        || matches!(
+            method.split('.').next().unwrap_or_default(),
+            "plan" | "spec" | "effort" | "task" | "team"
+        )
 }
 
 pub async fn mesh_rpc(
@@ -149,7 +150,10 @@ fn authority_refusal(message: String) -> MeshRpcResponse {
 fn origin_admitted(origin: crate::auth::AuthenticatedOrigin, method: &str) -> bool {
     origin.owner_trusted()
         || (origin == crate::auth::AuthenticatedOrigin::Agent
-            && matches!(method, "plan.task.remote_ack" | "plan.task.remote_report"))
+            && matches!(
+                method,
+                "plan.task.remote_ack" | "plan.task.remote_report" | "system.capabilities"
+            ))
 }
 
 fn agent_lifecycle_matches(
@@ -188,6 +192,7 @@ pub(super) async fn handle_mesh_rpc(
         );
     }
     if origin == crate::auth::AuthenticatedOrigin::Agent
+        && request.method != "system.capabilities"
         && !agent.is_some_and(|agent| agent_lifecycle_matches(agent, &request))
     {
         return authority_refusal(
@@ -210,32 +215,53 @@ pub(super) async fn handle_mesh_rpc(
             error: Some(error),
         };
     }
-    let authenticated_peer = if matches!(
-        request.method.as_str(),
-        "plan.task.remote_ack" | "plan.task.remote_report"
-    ) {
+    let capabilities = request.method == "system.capabilities";
+    let mut capability_grant = None;
+    let authenticated_peer = if capabilities
+        || matches!(
+            request.method.as_str(),
+            "plan.task.remote_ack" | "plan.task.remote_report"
+        ) {
         let peer = match authenticate() {
             Ok(peer) => peer,
             Err((_, message)) => return authority_refusal(message),
         };
-        let peer = if origin == crate::auth::AuthenticatedOrigin::Agent {
+        if capabilities
+            && origin == crate::auth::AuthenticatedOrigin::Agent
+            && !agent.is_some_and(|agent| agent.instance_id == peer)
+        {
+            return authority_refusal(
+                "Capability discovery requires the signed originating agent".into(),
+            );
+        }
+        let peer = if !capabilities && origin == crate::auth::AuthenticatedOrigin::Agent {
             agent.map(|agent| agent.instance_id.clone()).unwrap_or(peer)
         } else {
             peer
         };
-        let full = {
+        let (full, grant) = {
             let mesh = state.mesh.lock();
-            mesh.traffic_open(&peer)
+            let full = mesh.traffic_open(&peer)
                 && mesh
                     .paired_peers
                     .get(&peer)
-                    .is_some_and(|peer| super::peer_has_full_access(Some(&peer.access_level)))
+                    .is_some_and(|peer| super::peer_has_full_access(Some(&peer.access_level)));
+            let grant = capabilities
+                .then(|| crate::auth::peer_grant::PeerGrant::capture(&mesh, &peer))
+                .flatten();
+            (full, grant)
         };
         if !full {
-            return authority_refusal(
-                "remote task lifecycle mutation requires Full mesh access".into(),
-            );
+            return authority_refusal(if capabilities {
+                "capability discovery requires Full mesh access".into()
+            } else {
+                "remote task lifecycle mutation requires Full mesh access".into()
+            });
         }
+        if capabilities && grant.is_none() {
+            return authority_refusal("Peer authorization changed".into());
+        }
+        capability_grant = grant;
         Some(peer)
     } else {
         None
@@ -243,17 +269,29 @@ pub(super) async fn handle_mesh_rpc(
     let actor = agent
         .map(|agent| format!("{}:{}", agent.instance_id, agent.tab_id))
         .unwrap_or_default();
-    let (entry, owns_dispatch) = response_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .acquire(format!(
-            "{origin:?}:{actor}:{}:{}:{}",
-            authenticated_peer.as_deref().unwrap_or_default(),
-            request.method,
-            request.request_id
-        ));
+    let (entry, owns_dispatch) = if capabilities {
+        (Arc::new(ResponseEntry::default()), true)
+    } else {
+        response_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .acquire(format!(
+                "{origin:?}:{actor}:{}:{}:{}",
+                authenticated_peer.as_deref().unwrap_or_default(),
+                request.method,
+                request.request_id
+            ))
+    };
     if !owns_dispatch {
-        return entry.wait().await;
+        let response = entry.wait().await;
+        return if capability_grant
+            .as_ref()
+            .is_some_and(|grant| !grant.current(&state.mesh.lock()))
+        {
+            authority_refusal("Peer authorization changed".into())
+        } else {
+            response
+        };
     }
     let response = if method_allowed(&request.method) {
         let method = request.method.clone();
@@ -299,6 +337,14 @@ pub(super) async fn handle_mesh_rpc(
     };
 
     entry.complete(response.clone());
+    let response = if capability_grant
+        .as_ref()
+        .is_some_and(|grant| !grant.current(&state.mesh.lock()))
+    {
+        authority_refusal("Peer authorization changed".into())
+    } else {
+        response
+    };
     state
         .svc
         .record_product_event(completed_event(&request.method, &response));

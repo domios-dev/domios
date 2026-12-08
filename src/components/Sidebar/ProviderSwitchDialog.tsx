@@ -1,10 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Tab } from "../../lib/types";
 import { isProviderSelectable } from "../../lib/providerAvailability";
 import { launchProviderInstaller } from "../../lib/providerInstall";
 import { useProviderSwitch } from "./useProviderSwitch";
-import { OrchestrationRoleRow } from "./OrchestrationPairForm";
+import { HarnessPicker } from "./HarnessPicker";
 import { usePickerNavigation } from "../AgentPicker/pickerNavigation";
 import { Button } from "../shared/Button";
 import { SELECT_TRIGGER } from "../shared/DropdownMenu";
@@ -12,18 +12,25 @@ import { FormDialog } from "../shared/FormDialog";
 import { BusySpinner } from "../shared/BusyState";
 import { describeError } from "../../lib/describeError";
 import { providerSwitchStatusView } from "./providerSwitchStatusModel";
+import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 
 export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab: Tab; initialProviderId: string; onClose(): void }) {
+  const ptyPrompt = usePtyStartupPromptState(tab.id);
   const titleId = useId();
   const descriptionId = useId();
   const errorId = useId();
-  const { providers, providerId, setProviderId, provider, selectedModel, setModel, model, setEffort, effort,
-    phase, setPhase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving } = useProviderSwitch(tab, initialProviderId);
+  const { providers, providerId, setProviderId, provider, sameHarness, selectedModel, setModel, model, setEffort, effort, resumeSessionId, setResumeSessionId, sessions, sessionsLoading, sessionsError, profileSelection, profileSupported,
+    phase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving } = useProviderSwitch(tab, initialProviderId);
   const navigation = usePickerNavigation();
   const [installError, setInstallError] = useState<string | null>(null);
   const locked = phase !== "choosing";
   // Same order as Start a session: launch-profile providers follow the direct ones.
   const ordered = [...providers.filter((candidate) => !candidate.agent_runtime?.launchProfiles), ...providers.filter((candidate) => candidate.agent_runtime?.launchProfiles)];
+  const describeVisit = (visit: typeof sessions[number]) => {
+    const time = visit.last_used_ms ? new Date(visit.last_used_ms).toLocaleString() : undefined;
+    const ambiguous = sessions.some((other) => other !== visit && other.model === visit.model && other.last_used_ms === visit.last_used_ms);
+    return [ambiguous ? visit.session_name || visit.session_id : undefined, visit.model, time].filter(Boolean).join(" · ") || visit.session_id;
+  };
   const unavailableIds = useMemo(() => new Set(providers.filter((candidate) => !isProviderSelectable(candidate)).map((candidate) => candidate.id)), [providers]);
   const switchingTarget = phase === "switching" ? submittedTarget : null;
   const visibleProvider = switchingTarget?.provider ?? provider;
@@ -35,6 +42,12 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
     stopObserving();
     onClose();
   }
+  useEffect(() => {
+    if (phase === "complete") {
+      stopObserving();
+      onClose();
+    }
+  }, [phase, onClose, stopObserving]);
   async function install(id: string) {
     setInstallError(null);
     try {
@@ -48,50 +61,68 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   const target = phase === "choosing" || phase === "waiting" ? null : submittedTarget;
   const targetName = target?.provider.display_name ?? visibleProvider?.display_name ?? "the new provider";
   const modelName = target?.provider.available_models.find((entry) => entry.id === target.model)?.display_name;
-  const statusView = providerSwitchStatusView(switchStatus, targetName, tabName, modelName);
+  // After a harness switch the tab already reports the new harness, so judge "same harness" as it was when chosen.
+  const chosenSameHarness = useRef(sameHarness);
+  if (phase === "choosing") chosenSameHarness.current = sameHarness;
+  const statusView = chosenSameHarness.current && phase === "complete"
+    ? { kind: "complete" as const, label: `${tabName} now uses ${provider?.available_models.find((entry) => entry.id === model)?.display_name ?? model ?? "the new model"}.` }
+    : providerSwitchStatusView(switchStatus, targetName, tabName, modelName);
+  // On the same harness there is nothing to switch until the model or effort differs from what runs now.
+  const unchanged = sameHarness && (model ?? "") === (tab.agent_session_model ?? "") && !effort;
   const failure = phase === "complete" ? null : statusView?.kind === "failed" ? statusView.reason : error ?? installError;
   const closeLabel = phase === "switching" || phase === "complete" ? "Close" : "Cancel";
+  if (phase === "complete") return null;
   return <FormDialog titleId={titleId} descriptionId={descriptionId} onCancel={closeDialog} onSubmit={(event) => { event.preventDefault(); if (phase === "choosing" && ready) void submit(); }} className="max-w-lg">
-    <h2 id={titleId} className={phase === "complete" ? "sr-only" : "font-semibold"}>Switch provider</h2>
-    {phase !== "complete" && <p id={descriptionId} className="text-sm text-[var(--ct-muted-fg)]">
-      {tabName} continues with another provider, using recent messages and task context. The full history stays here.
+    <h2 id={titleId} className="font-semibold">Switch harness</h2>
+    <p id={descriptionId} className="text-sm text-[var(--ct-muted-fg)]">
+      {sameHarness
+        ? `${tabName} keeps this session and its history; only the model changes.`
+        : `${tabName} continues on another harness, using recent messages and task context. The full history stays here.`}
       {statusView?.kind === "busy" && " You can close this dialog while the switch continues."}
-    </p>}
-    {phase !== "complete" && <OrchestrationRoleRow
-      label="Agent"
+    </p>
+    <HarnessPicker
       providers={switchingTarget ? [switchingTarget.provider] : ordered}
       providerId={providerId}
       modelId={(switchingTarget ? switchingTarget.model : model) ?? ""}
       effortId={switchingTarget ? switchingTarget.effort : effort}
+      currentProviderId={tab.agent_type}
+      currentModelId={tab.agent_session_model}
       disabledProviderIds={switchingTarget ? undefined : unavailableIds}
       disabled={locked}
-      showCurrentModel={false}
-      showEffortLabel
-      providerDescribedBy={failure ? errorId : undefined}
-      modelSlot={freeModel}
-      onProviderChange={(id) => { setInstallError(null); setProviderId(id); setModel(undefined); setEffort(undefined); }}
+      describedBy={failure ? errorId : undefined}
+      modelSlot={profileSelection.modelSlot ? undefined : freeModel}
+      onProviderChange={(id) => { setInstallError(null); setProviderId(id); setModel(id === tab.agent_type ? tab.agent_session_model ?? undefined : undefined); setEffort(undefined); }}
       onModelChange={(next) => { setModel(next); setEffort(undefined); }}
       onEffortChange={setEffort}
       onInstallProvider={(id) => void install(id)}
-    />}
+    />
+    {!sameHarness && profileSelection.modelSlot && <fieldset disabled={locked}>{profileSelection.modelSlot}{profileSelection.details}</fieldset>}
+    {!sameHarness && sessions.length > 0 && <label className="text-sm">
+      Session
+      <select aria-label="Previous session" className={SELECT_TRIGGER} disabled={locked} value={resumeSessionId ?? ""} onChange={(event) => setResumeSessionId(event.target.value || undefined)}>
+        <option value="">Resume latest · {describeVisit(sessions[0])}</option>
+        {sessions.slice(1).map((session) => <option key={session.session_id} value={session.session_id}>{describeVisit(session)}</option>)}
+      </select>
+    </label>}
+    {sessionsLoading && <p role="status">Checking prior sessions…</p>}
+    {!profileSupported && <p role="alert">Select this profile on the owning machine to switch this tab.</p>}
+    {sessionsError && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Could not check prior sessions; switching will start a fresh session.</p>}
     {failure && <SwitchFailure error={failure} id={errorId} providerName={provider?.display_name ?? submittedTarget?.provider.display_name} operation={error || statusView?.kind === "failed" ? "switching providers" : "starting the installer"} />}
     {statusView?.kind === "busy" && <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-[var(--ct-muted-fg)]">
       <span aria-hidden="true"><BusySpinner icon={LoaderCircle} size={16} /></span>
       <span>{statusView.label}</span>
     </div>}
-    {statusView?.kind === "complete" && <p id={descriptionId} role="status" className="text-sm">{statusView.label}</p>}
     {statusUncertainty && <div role="alert" aria-live="assertive" className="text-sm">
       <p>The switch may have completed, but Domios could not confirm its status. Check this tab before trying again.</p>
       <p className="mt-1 text-[var(--ct-muted-fg)]">{statusUncertainty}</p>
     </div>}
-    {phase === "waiting" && <p role="status">Waiting for this tab to become idle. Cancel to keep the current provider.</p>}
     <div className="flex justify-end gap-2">
       <Button size="sm" onClick={closeDialog}>{closeLabel}</Button>
-      {phase === "choosing" && !ready && <>
-        <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || retryAfterSeconds !== null}>Wait for idle</Button>
-        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || activity.launching || retryAfterSeconds !== null}>Stop and switch</Button>
-      </>}
-      {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : "Switch"}</Button>}
+      {/* One action whatever the tab is doing: a busy tab stops its turn and switches. */}
+      {phase === "choosing" && <Button size="sm" variant="primary" type={ready ? "submit" : "button"} onClick={ready ? undefined : () => void submit(true)}
+        disabled={!provider || !profileSupported || !profileSelection.ready || unchanged || sessionsLoading || retryAfterSeconds !== null || (!ready && activity.launching && ptyPrompt.phase !== "startup_timeout")}>
+        {retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : "Switch"}
+      </Button>}
     </div>
   </FormDialog>;
 }

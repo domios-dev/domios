@@ -178,3 +178,34 @@ fn powershell_core_runs_the_installer_when_no_policy_is_set() {
 fn observing_script_command_on_non_windows_adds_no_prerequisite() {
     assert!(super::super::observe(Some(SCRIPT)).is_empty());
 }
+
+const BYPASS_SCRIPT: &str = "$s = Join-Path $env:TEMP 'opaque-install.ps1'; Invoke-WebRequest -Uri 'https://example.test/install' -OutFile $s; try { & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item $s }";
+
+#[test]
+fn process_scoped_bypass_runs_under_restricted_unless_group_policy_sets_it() {
+    assert!(runs_downloaded_script(BYPASS_SCRIPT));
+    assert_eq!(prerequisite(BYPASS_SCRIPT, &values([None; 4])), None);
+    assert_eq!(
+        prerequisite(
+            BYPASS_SCRIPT,
+            &values([None, None, Some("Restricted"), Some("AllSigned")])
+        ),
+        None
+    );
+    assert!(prerequisite(
+        BYPASS_SCRIPT,
+        &values([Some("Restricted"), None, None, None])
+    )
+    .is_some());
+    let mut scripts_disabled = values([None; 4]);
+    scripts_disabled.enable_scripts[1] = Some(0);
+    assert!(prerequisite(BYPASS_SCRIPT, &scripts_disabled).is_some());
+}
+
+#[test]
+fn bypass_counts_only_for_its_own_statement() {
+    let in_session_too = format!("{BYPASS_SCRIPT}; & $s");
+    assert!(prerequisite(&in_session_too, &values([None; 4])).is_some());
+    let bypass_elsewhere = "iwr https://example.test/install.ps1 -OutFile $s; Write-Output '-ExecutionPolicy Bypass'; powershell.exe -File $s";
+    assert!(prerequisite(bypass_elsewhere, &values([None; 4])).is_some());
+}

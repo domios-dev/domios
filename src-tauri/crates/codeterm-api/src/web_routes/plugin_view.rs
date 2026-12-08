@@ -88,5 +88,67 @@ pub async fn recording_suggestion(
         .map_err(|error| (StatusCode::FORBIDDEN, error))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(
+    tag = "action",
+    deny_unknown_fields,
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RecordingSetupReq {
+    Status {
+        plugin_id: String,
+    },
+    Inputs {
+        plugin_id: String,
+    },
+    Enable {
+        plugin_id: String,
+        enabled: bool,
+    },
+    Select {
+        plugin_id: String,
+        devices: codeterm_plugin::local_recording::SelectedDevices,
+    },
+}
+
+pub async fn recording_setup(
+    AxumState(state): AxumState<AppState>,
+    Json(request): Json<RecordingSetupReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let svc = state.svc;
+    match request {
+        RecordingSetupReq::Status { plugin_id } => svc
+            .local_recording_status(&plugin_id)
+            .and_then(recording_json),
+        RecordingSetupReq::Inputs { plugin_id } => svc
+            .local_recording_input_devices(&plugin_id)
+            .await
+            .and_then(recording_json),
+        RecordingSetupReq::Enable { plugin_id, enabled } => {
+            recording_setup_write(move || svc.local_recording_set_enabled(&plugin_id, enabled))
+                .await?
+        }
+        RecordingSetupReq::Select { plugin_id, devices } => {
+            recording_setup_write(move || svc.local_recording_select_devices(&plugin_id, devices))
+                .await?
+        }
+    }
+    .map(Json)
+    .map_err(|error| (StatusCode::BAD_REQUEST, error))
+}
+
+fn recording_json(value: impl serde::Serialize) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+async fn recording_setup_write<T: serde::Serialize>(
+    write: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<Result<serde_json::Value, String>, (StatusCode, String)> {
+    tokio::task::spawn_blocking(move || write().and_then(recording_json))
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+}
+
 #[cfg(test)]
 mod tests;

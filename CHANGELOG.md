@@ -7,6 +7,42 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.0]
+
+### Highlights
+
+- **Workspace Apps**: Run, build, and share interactive apps inside Domios across General, Team, and tab scopes. Apps support isolated managed backends, live file-watch refresh, restart persistence, ATP team bundling, full sidebar viewing, control, and Store drag-and-drop on observed remote machines over the Mesh, and clear sidebar app rows with home vs borrowed state, visible Stop, scope Remove, and safe drags.
+- **Floating Windows & Tear-Off**: Float and magnetically edge-snap both Workspace Apps and tabs inside Domios, tear apps off seamlessly into native frameless OS windows that keep following the cursor while loading, drag detached windows back onto Domios edges or owners, and drag app cards directly from Store Apps onto General, a Team, or an agent.
+- **Live Transcript Workspace App**: Live Transcript is now a built-in Workspace App with swipe-up open, a fast deterministic explicit Send path, Concierge Thoughts with clearer error states, local runtime auto-wake, and LARK trigger integration.
+- **Rich Media & Documents**: Chat and canvases now render `ds-audio`, `ds-video`, `ds-model3d`, and `ds-compare` blocks with Range streaming, Mesh relay, a Media Inspector, and a unified fullscreen lightbox. The Documents panel adds smart grouping, type filters, and CSV/TSV table views.
+- **Redesigned Store & Composer Suggestions**: Browse Apps, Teams, and Plugins in a unified Store with a slide-out detail panel, and accept inline Prompt Suggestions right in the composer.
+
+### Changed
+
+- Drag apps and tabs into split views with resizable dividers. Open boards in one Canvas per scope, and use the simplified new-tab picker.
+- Open the built-in Browser in an app frame and sign in to Google from it. Remove apps from General and choose a custom apps folder.
+- Embed apps in chat, ask about an area of an app, and use the Canvas floating toolbar.
+- Telegram bot tokens use local secrets, with existing tokens migrated automatically. Interrupted turns and model switches appear as markers in chat.
+- Long assistant messages auto-collapse cleanly above 1100px, Mermaid diagrams adapt to the active light or dark theme, and single file edits render inline alongside other tool cards.
+- Live dictation over the Mesh transcribes on the local host, releasing a hold-to-dictate gesture auto-sends the message, and LARK receiver status updates live from HID telemetry with compact battery badges and 1-click Grant & Connect.
+- Closing an empty workspace skips the confirmation dialog, close dialogs use a unified confirmation layout, and the titlebar uses updated coffee (keep awake) and app grid (Store) icons.
+- Embedded agent skills are slimmer, moving reference material into on-demand `domios docs` entries (`CLI-GUIDE`, `CHILD-PTY`, `WORKSPACE-APPS`, `CHAT-BLOCKS`).
+
+### Fixed
+
+- Moving the apps folder includes workspace-scoped apps and supports moving them back safely.
+- Remote sends retain one message bubble, and chat rows avoid unnecessary re-renders during streaming.
+- Arriving chat messages render immediately without needing the jump-to-latest arrow, and opening a remote Team board or task status navigates to that peer's Plan canvas.
+- ACP stream reduction runs in linear time for faster stream accounting, and launch credential files clean up deterministically on daemon shutdown.
+- Oversized images and large audio attachments fall back cleanly to Agent Pad paths instead of failing inline size limits; PTY image attachment admission uses fast header-only checks with deferred atomic preparation, and chat-backend tabs skip lossy JPEG prep.
+- Window header drags shield app iframes from press and recover cleanly across pointer-capture loss; detached app windows stay alive on tray close, preserve backend runtime dependencies on save, and keep revision updates idempotent across restarts.
+- Transient `degraded` or `spawn_failed` agent resumes recover automatically within bounded retries.
+- Cloud machine ingress recovers expired memberships on reverse-stream reconnect and hydrates cross-device cloud machines from backend usage.
+
+### Known issues
+
+- Cloud VPS creation surfaces remain hidden behind a default-off feature flag in 1.24.0.
+
 ## [1.23.4]
 
 ### Highlights

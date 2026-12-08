@@ -30,6 +30,10 @@ export function historyRows(thread:string, body:unknown, ordinal=0):ChatMsg[] {
     const message = object(raw), info = object(message.info);
     if (info.sessionID !== thread || !text(info.id)) fail("binding_mismatch","History includes a foreign session message");
     const parts = list(message.parts);
+    if (info.role === "assistant" && info.summary === true) {
+      rows.push({id:`${info.id}:compaction`,seq:ordinal+rows.length+1,type:"system",content:"",timelineMarker:{kind:"context_compaction"}});
+      continue;
+    }
     if (parts.length > 512) fail("size_limit","OpenCode history part capacity exceeded");
     const projected:ChatMsg[] = [];
     for (const part of parts) {

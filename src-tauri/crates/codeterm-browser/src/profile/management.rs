@@ -66,6 +66,32 @@ impl ProfileLayout {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn renames_without_replacing_a_profile_and_keeps_its_data() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = ProfileLayout::new(root.path().to_path_buf());
+        crate::profile::create_named_profile(&layout, "Work")
+            .await
+            .unwrap();
+        crate::profile::create_named_profile(&layout, "Keep")
+            .await
+            .unwrap();
+        let data = layout.require_named("Work").unwrap().join("sample");
+        std::fs::write(data, "profile data").unwrap();
+        assert!(
+            crate::profile::rename_named_profile(&layout, "Work", "Keep")
+                .await
+                .is_err()
+        );
+        crate::profile::rename_named_profile(&layout, "Work", "Studio")
+            .await
+            .unwrap();
+        assert!(layout.require_named("Work").is_err());
+        let moved = layout.require_named("Studio").unwrap().join("sample");
+        assert_eq!(std::fs::read_to_string(moved).unwrap(), "profile data");
+        assert!(layout.require_named("Keep").is_ok());
+    }
+
     #[test]
     fn selecting_a_missing_profile_does_not_create_it() {
         let root = tempfile::tempdir().unwrap();

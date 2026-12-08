@@ -5,6 +5,74 @@ use std::path::PathBuf;
 
 mod endpoint_routing;
 
+#[test]
+fn provider_reads_share_config_lock_and_keep_writes_exclusive() {
+    struct Probe {
+        store: SecretStoreState,
+        adapter: Adapter,
+    }
+    impl ModelProviderClient for Probe {
+        fn models(
+            &self,
+            _: &ModelProviderDefinition,
+            _: &SecretString,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            panic!("Unexpected keyed request");
+        }
+        fn models_no_auth(
+            &self,
+            provider: &ModelProviderDefinition,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            let listed = execute(
+                &self.store,
+                "fixture",
+                &self.adapter,
+                ModelProviderRequest::List,
+            )?;
+            assert_eq!(listed["providers"][0]["id"], provider.id);
+            let mut next = provider.clone();
+            next.id = "another".into();
+            assert_eq!(
+                execute(
+                    &self.store,
+                    "fixture",
+                    &self.adapter,
+                    ModelProviderRequest::AddNoAuth { provider: next },
+                )
+                .unwrap_err(),
+                ModelProviderError::Busy
+            );
+            Ok(provider.models.clone())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let probe = Probe {
+        store: store(),
+        adapter: adapter(dir.path().join("config.json")),
+    };
+    let mut provider = definition();
+    provider.secret_name = None;
+    execute(
+        &probe.store,
+        "fixture",
+        &probe.adapter,
+        ModelProviderRequest::AddNoAuth {
+            provider: provider.clone(),
+        },
+    )
+    .unwrap();
+    let tested = execute_with_client(
+        &probe.store,
+        "fixture",
+        &probe.adapter,
+        ModelProviderRequest::Test { name: provider.id },
+        &probe,
+        None,
+    )
+    .unwrap();
+    assert_eq!(tested["models"], json!(provider.models));
+}
+
 struct Adapter {
     path: PathBuf,
     provider_id: String,
@@ -494,11 +562,14 @@ fn model_provider_names_have_unique_env_encoding() {
 fn model_provider_config_lock_is_immediate_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
-    let first = config_lock(&path).unwrap();
+    let first = config_lock(&path, false).unwrap();
     let inherited = first.0.try_clone().unwrap();
-    assert_eq!(config_lock(&path).unwrap_err(), ModelProviderError::Busy);
+    assert_eq!(
+        config_lock(&path, false).unwrap_err(),
+        ModelProviderError::Busy
+    );
     drop(first);
-    assert!(config_lock(&path).is_ok());
+    assert!(config_lock(&path, false).is_ok());
     drop(inherited);
 }
 
@@ -752,27 +823,47 @@ fn model_provider_update_refuses_unknown_endpoint_and_foreign_owner() {
 }
 
 #[test]
-fn model_provider_discover_needs_exactly_one_key_source() {
+fn model_provider_discover_allows_no_key_and_refuses_conflicting_sources() {
+    struct Client;
+    impl ModelProviderClient for Client {
+        fn models(
+            &self,
+            _: &ModelProviderDefinition,
+            _: &SecretString,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            panic!("Unexpected keyed discovery");
+        }
+        fn models_no_auth(
+            &self,
+            provider: &ModelProviderDefinition,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            assert!(provider.secret_name.is_none());
+            assert!(provider.key_env.is_none());
+            Ok(vec!["opaque-model".into()])
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let adapter = adapter(dir.path().join("config.json"));
     let store = store();
     let discover = |value: Option<&str>, source_secret: Option<&str>| {
-        execute(
+        execute_with_client(
             &store,
             "owner",
             &adapter,
             ModelProviderRequest::Discover {
                 kind: EndpointKind::OpenaiCompatible,
-                base_url: "http://localhost:1234/v1".into(),
+                base_url: "https://model.example.test/v1".into(),
                 value: value.map(SecretString::from),
                 source_secret: source_secret.map(str::to_owned),
             },
+            &Client,
+            None,
         )
     };
-    assert!(matches!(
-        discover(None, None),
-        Err(ModelProviderError::InvalidRequest)
-    ));
+    assert_eq!(
+        discover(None, None).unwrap(),
+        json!({"models": ["opaque-model"]})
+    );
     assert!(matches!(
         discover(Some("opaque"), Some("source")),
         Err(ModelProviderError::InvalidRequest)
@@ -812,4 +903,139 @@ fn model_provider_wire_accepts_update_and_discover_without_a_key() {
             ..
         }
     ));
+}
+
+#[test]
+fn no_auth_endpoints_persist_without_vault_or_launch_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = adapter(dir.path().join("config.json"));
+    let store = store();
+    let mut provider = definition();
+    provider.id = "blackstar-llama".into();
+    provider.base_url = "http://127.0.0.1:18084/v1".into();
+    provider.models = vec!["qwen4-35b-a3b".into()];
+    provider.secret_name = None;
+    execute(
+        &store,
+        "fixture",
+        &adapter,
+        ModelProviderRequest::AddNoAuth {
+            provider: provider.clone(),
+        },
+    )
+    .unwrap();
+    let config = read_config(&adapter.path).unwrap();
+    let entry = &config["provider"]["blackstar-llama"];
+    assert!(entry["options"].get("apiKey").is_none());
+    assert!(entry.get("x-domios-secret").is_none());
+    let providers = adapter.read(&config).unwrap();
+    assert_eq!(providers[0].models, ["qwen4-35b-a3b"]);
+    assert!(launch_env(
+        &store,
+        "fixture",
+        &adapter,
+        &providers,
+        Some("blackstar-llama/qwen4-35b-a3b")
+    )
+    .unwrap()
+    .is_empty());
+    provider.id = "remote".into();
+    provider.base_url = "https://example.com/v1".into();
+    execute(
+        &store,
+        "fixture",
+        &adapter,
+        ModelProviderRequest::AddNoAuth { provider },
+    )
+    .unwrap();
+    let remote = read_config(&adapter.path).unwrap();
+    assert!(remote["provider"]["remote"]["options"]
+        .get("apiKey")
+        .is_none());
+    assert!(remote["provider"]["remote"]
+        .get("x-domios-secret")
+        .is_none());
+}
+
+#[test]
+fn no_auth_discovery_rechecks_binding_and_grant_before_persistence() {
+    use crate::service::test_fixture::ServiceFixture;
+    struct Probe {
+        svc: ServiceContext,
+        tab: String,
+        change: u8,
+    }
+    impl ModelProviderClient for Probe {
+        fn models(
+            &self,
+            _: &ModelProviderDefinition,
+            _: &SecretString,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            panic!("keyed discovery");
+        }
+        fn models_no_auth(
+            &self,
+            _: &ModelProviderDefinition,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            match self.change {
+                1 => {
+                    self.svc.rotate_session_binding_nonce(&self.tab);
+                }
+                2 => {
+                    self.svc
+                        .mux
+                        .write()
+                        .get_tab_mut(&self.tab)
+                        .unwrap()
+                        .restorable_launch
+                        .permission_bypass_requested = false;
+                }
+                _ => {}
+            }
+            Ok(vec!["qwen4-35b-a3b".into()])
+        }
+    }
+    for change in [0, 1, 2] {
+        let (mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
+        let fixture = ServiceFixture::new(mux);
+        let calls = crate::service::test_fixture::model_provider::install(&fixture);
+        let caller = super::super::tab_credentials::TabCaller {
+            tab_id: tab_id.clone(),
+            binding_nonce: "probe-nonce".into(),
+        };
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.agent_type = Some("authority-fixture".into());
+            tab.agent_session_id = Some("probe-session".into());
+            tab.session_binding_nonce = Some(caller.binding_nonce.clone());
+            tab.reported_session_binding_nonce = Some(caller.binding_nonce.clone());
+            tab.restorable_launch.permission_bypass_requested = true;
+        }
+        let adapter = adapter(fixture.temp.path().join("probe.json"));
+        let mut provider = definition();
+        provider.secret_name = None;
+        provider.models.clear();
+        let client = Probe {
+            svc: fixture.service.clone(),
+            tab: tab_id,
+            change,
+        };
+        let result = execute_with_client(
+            &fixture.service.secrets,
+            "fixture",
+            &adapter,
+            ModelProviderRequest::AddNoAuth { provider },
+            &client,
+            Some((&fixture.service, &caller, "probe-session")),
+        );
+        assert_eq!(calls.snapshot()[0..2], [0, 0]);
+        if change == 0 {
+            assert!(result.is_ok());
+            assert!(adapter.path.exists());
+        } else {
+            assert_eq!(result.unwrap_err(), ModelProviderError::AuthorityChanged);
+            assert!(!adapter.path.exists());
+        }
+    }
 }

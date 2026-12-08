@@ -1,0 +1,59 @@
+.team-apps-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ct-bg);
+  color: var(--ct-fg);
+}
+
+.team-apps-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.team-apps-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--ct-radius-md);
+  border: 1px solid color-mix(in srgb, var(--ct-red) 35%, transparent);
+  background: color-mix(in srgb, var(--ct-red) 8%, transparent);
+  color: var(--ct-fg);
+  font-size: 12.5px;
+}
+
+.team-apps-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+  min-height: 220px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ct-muted-fg);
+}
+
+.team-apps-empty__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ct-fg);
+}
+
+.team-apps-empty__copy {
+  margin: 0;
+  max-width: 42ch;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ct-muted-fg);
+}

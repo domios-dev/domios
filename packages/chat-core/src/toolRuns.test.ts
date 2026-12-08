@@ -168,6 +168,18 @@ describe("toolRuns pure grouping model", () => {
     expect(items[2].kind === "message" && items[2].message.id).toBe("assistant-done");
   });
 
+  it("keeps one run across the empty assistant rows a runtime writes after each step", () => {
+    const blank = (id: string): NormalizedChatMessage => ({ id, type: "assistant", content: "", sourceSessionId: ACP_SESSION });
+    const messages: NormalizedChatMessage[] = [
+      acpToolCall(1), blank("blank-1"), acpToolCall(2), blank("blank-2"), acpToolCall(3), blank("blank-3"),
+      { id: "said", type: "assistant", content: "Read all three.", sourceSessionId: ACP_SESSION },
+    ];
+    const items = reduceToolEvents(messages);
+    const run = toolItem(items, 0);
+    expect(run.toolRun?.members.map((member) => member.id)).toEqual(["acp-call-1", "acp-call-2", "acp-call-3"]);
+    expect(items.map((item) => item.kind === "message" ? item.message.id : "run")).toEqual(["run", "blank-3", "said"]);
+  });
+
   it("collapses Codex runtime MCP runs with running state while any call runs", () => {
     const runningMessages: NormalizedChatMessage[] = [
       codexMcpCall(1, { action_summary: "Navigate to settings" }),

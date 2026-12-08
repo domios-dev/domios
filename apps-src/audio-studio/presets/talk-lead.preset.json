@@ -1,0 +1,7 @@
+{
+  "name": "Talk Lead",
+  "engine": "subtractive",
+  "tags": ["analog", "lead", "pitch-envelope"],
+  "notes": "Drop-in pitch envelope and resonant filter sweep for a talking lead.",
+  "params": { "amp.gain": -7, "osc1.wave": "saw", "osc1.level": 0.82, "pitch.env": { "a": 0, "d": 0.16, "s": 0, "r": 0.04 }, "pitch.env_amount": 7, "filter.type": "ladder", "filter.cutoff": 760, "filter.q": 3.2, "filter.drive": 0.1, "filter.env": { "a": 0.002, "d": 0.3, "s": 0.12, "r": 0.15 }, "filter.env_amount": 32 }
+}

@@ -188,35 +188,81 @@ fn confirmation_pattern(
     .map_err(|error| format!("invalid model confirmation template: {error}"))
 }
 
-fn transcript_confirms(bytes: &str, source: &ModelSwitchTranscript, pattern: &Regex) -> bool {
-    source
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TranscriptOutcome {
+    Pending,
+    Confirmed,
+    Failed(String),
+}
+
+fn transcript_outcome(
+    bytes: &str,
+    source: &ModelSwitchTranscript,
+    pattern: &Regex,
+    failure: Option<&Regex>,
+) -> TranscriptOutcome {
+    let mut failed = None;
+    for stdout in source
         .records(bytes)
         .filter_map(Result::ok)
         .filter_map(|record| source.record_stdout(&record))
-        .any(|stdout| pattern.is_match(crate::pty::ansi::strip_ansi(&stdout).trim()))
+    {
+        let clean = crate::pty::ansi::strip_ansi(&stdout);
+        let trimmed = clean.trim();
+        if pattern.is_match(trimmed) {
+            return TranscriptOutcome::Confirmed;
+        }
+        if failure.is_some_and(|failure| failure.is_match(trimmed)) {
+            failed = Some(trimmed.to_owned());
+        }
+    }
+    match failed {
+        Some(output) => TranscriptOutcome::Failed(output),
+        None => TranscriptOutcome::Pending,
+    }
 }
 
-fn read_confirmation(
+#[cfg(test)]
+fn transcript_confirms(bytes: &str, source: &ModelSwitchTranscript, pattern: &Regex) -> bool {
+    transcript_outcome(bytes, source, pattern, None) == TranscriptOutcome::Confirmed
+}
+
+pub(super) fn read_outcome(
     path: &Path,
     boundary: u64,
     source: &ModelSwitchTranscript,
     pattern: &Regex,
-) -> bool {
+    failure: Option<&Regex>,
+) -> TranscriptOutcome {
     let Ok(mut file) = File::open(path) else {
-        return false;
+        return TranscriptOutcome::Pending;
     };
     if file
         .metadata()
         .is_ok_and(|metadata| metadata.len().saturating_sub(boundary) > MAX_CONFIRMATION_BYTES)
         || file.seek(SeekFrom::Start(boundary)).is_err()
     {
-        return false;
+        return TranscriptOutcome::Pending;
     }
     let mut bytes = String::new();
-    file.take(MAX_CONFIRMATION_BYTES)
+    if file
+        .take(MAX_CONFIRMATION_BYTES)
         .read_to_string(&mut bytes)
-        .is_ok()
-        && transcript_confirms(&bytes, source, pattern)
+        .is_err()
+    {
+        return TranscriptOutcome::Pending;
+    }
+    transcript_outcome(&bytes, source, pattern, failure)
+}
+
+#[cfg(test)]
+fn read_confirmation(
+    path: &Path,
+    boundary: u64,
+    source: &ModelSwitchTranscript,
+    pattern: &Regex,
+) -> bool {
+    read_outcome(path, boundary, source, pattern, None) == TranscriptOutcome::Confirmed
 }
 
 fn execute_command(
@@ -712,6 +758,12 @@ impl LiveCommandSwitchExt for ServiceContext {
             .map_err(ModelSwitchError::LiveCommandFailed)?;
         let pattern = confirmation_pattern(&template.confirmation, model, display_name, effort)
             .map_err(ModelSwitchError::LiveCommandFailed)?;
+        let failure_pattern = template
+            .failure
+            .as_deref()
+            .map(|template| confirmation_pattern(template, model, display_name, effort))
+            .transpose()
+            .map_err(ModelSwitchError::LiveCommandFailed)?;
         let structural_confirmation =
             template.confirmation_prompt_kind.is_some() && template.prompt.is_none();
         let mut prompt = template
@@ -955,16 +1007,31 @@ impl LiveCommandSwitchExt for ServiceContext {
                             break false;
                         }
                     }
-                    if read_confirmation(&path, boundary.get(), source, &pattern)
-                        && command_dialogs_absent(
-                            self,
-                            target,
-                            prompt_pattern.as_ref(),
-                            picker.as_ref(),
-                        )
-                    {
-                        log::info!("[agent-model/timing] tab={} command={} phase=transcript_confirmed elapsed_ms={}", target.tab_id, command, started.elapsed().as_millis());
-                        break true;
+                    match read_outcome(
+                        &path,
+                        boundary.get(),
+                        source,
+                        &pattern,
+                        failure_pattern.as_ref(),
+                    ) {
+                        TranscriptOutcome::Confirmed
+                            if command_dialogs_absent(
+                                self,
+                                target,
+                                prompt_pattern.as_ref(),
+                                picker.as_ref(),
+                            ) =>
+                        {
+                            log::info!("[agent-model/timing] tab={} command={} phase=transcript_confirmed elapsed_ms={}", target.tab_id, command, started.elapsed().as_millis());
+                            break true;
+                        }
+                        TranscriptOutcome::Failed(output) => {
+                            prompt_error = Some(format!(
+                                "the live model switch did not apply ({output}); restart and resume is available as an explicit fallback"
+                            ));
+                            break false;
+                        }
+                        _ => {}
                     }
                     if pending::can_await_buffered_stdout(
                         turn.buffering,
@@ -1009,8 +1076,21 @@ impl LiveCommandSwitchExt for ServiceContext {
                         log::info!("[agent-model/timing] tab={} command={} phase=frame_event_wait phase_ms={} changed={} elapsed_ms={}", target.tab_id, command, wait_ms, changed, started.elapsed().as_millis());
                     }
                     if !changed {
+                        let outcome = read_outcome(
+                            &path,
+                            boundary.get(),
+                            source,
+                            &pattern,
+                            failure_pattern.as_ref(),
+                        );
+                        if let TranscriptOutcome::Failed(output) = outcome {
+                            prompt_error = Some(format!(
+                                "the live model switch did not apply ({output}); restart and resume is available as an explicit fallback"
+                            ));
+                            break false;
+                        }
                         break binding_current()
-                            && read_confirmation(&path, boundary.get(), source, &pattern)
+                            && outcome == TranscriptOutcome::Confirmed
                             && command_dialogs_absent(
                                 self,
                                 target,
@@ -1077,6 +1157,7 @@ impl LiveCommandSwitchExt for ServiceContext {
                 path,
                 boundary: boundary.get(),
                 pattern,
+                failure: failure_pattern,
             })
         })
     }

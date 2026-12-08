@@ -50,11 +50,29 @@ export function chatSpacerDriftForViewport({ base, drift, scrollTop, prefix = 0 
   return Math.min(drift, Math.max(0, scrollTop - safePrefix));
 }
 
-export function chatSpacerAfterLayout({ base, drift, shift, absorb, scrollTop, prefix = 0 }: {
-  base: number; drift: number; shift: number; absorb: boolean; viewportHeight: number; scrollTop: number; prefix?: number;
+/** Holds the top spacer from shrinking before newly mounted rows above the viewport are measured,
+ *  preventing a transient scrollHeight drop that would let the browser clamp scrollTop mid-gesture. */
+export function chatRenderTopSpacer({ base, drift, previousSpacer, userScrolling, pinned, mountingAbove }: {
+  base: number;
+  drift: number;
+  previousSpacer: number;
+  userScrolling: boolean;
+  pinned: boolean;
+  mountingAbove: boolean;
+}): number {
+  const target = chatSpacerHeight(base, drift);
+  if (!pinned && userScrolling && mountingAbove && Number.isFinite(previousSpacer)) {
+    return Math.max(previousSpacer, target);
+  }
+  return target;
+}
+
+export function chatSpacerAfterLayout({ base, drift, shift, absorb, scrollTop, prefix = 0, currentOffset }: {
+  base: number; drift: number; shift: number; absorb: boolean; viewportHeight: number; scrollTop: number; prefix?: number; currentOffset?: number;
 }): { drift: number; scrollBy: number } {
-  const owned = absorb && Number.isFinite(shift) ? shift : 0;
-  const next = chatSpacerDriftAfterShift(drift, base, owned);
+  const next = absorb && currentOffset != null && Number.isFinite(currentOffset)
+    ? (Number.isFinite(shift) ? currentOffset - shift - base : currentOffset - base)
+    : chatSpacerDriftAfterShift(drift, base, absorb && Number.isFinite(shift) ? shift : 0);
   return { drift: chatSpacerDriftForViewport({ base, drift: next, scrollTop, prefix }), scrollBy: 0 };
 }
 

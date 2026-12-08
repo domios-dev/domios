@@ -8,7 +8,7 @@ use codeterm_service_core::service::messenger::Delivery;
 use codeterm_service_core::service::orchestration_data::CuratorIdentity;
 use codeterm_service_core::service::role_policy::{BlueprintAction, CronLaunch, CronSettlement};
 use codeterm_service_core::service::AuthenticatedPlanCaller;
-use codeterm_service_core::service::{ReportResult, ReportSubmissionError, WorkerTurnSignal};
+use codeterm_service_core::service::{ReportResult, ReportSubmissionError};
 use codeterm_types::plan::control_loop::{CuratorFailure, CuratorSuspension};
 use std::sync::{Arc, Weak};
 
@@ -113,10 +113,6 @@ impl OrchestrationPort for OrchestrationPortImpl {
     ) -> Result<(), codeterm_service_core::service::plan::PlanError> {
         self.svc().reconcile_curator_id(id, now)
     }
-    fn complete_worker_turn_without_report(&self, tab_id: &str, signal: WorkerTurnSignal) {
-        self.svc()
-            .complete_worker_turn_without_report(tab_id, signal)
-    }
     fn send_refused_report_diagnostic(
         &self,
         reporter_tab_id: &str,
@@ -184,7 +180,7 @@ impl OrchestrationPort for OrchestrationPortImpl {
         now: u64,
     ) -> Result<Option<CronLaunch>, String> {
         let service = self.svc();
-        match service.prepare_curator_fire(job, now) {
+        match service.with_curator_plan_gate(&job.task, || service.prepare_curator_fire(job, now)) {
             Ok(Some((mirror, task))) => Ok(Some(CronLaunch {
                 provider: mirror.provider,
                 launch_profile: mirror.launch_profile,

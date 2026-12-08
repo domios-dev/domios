@@ -14,7 +14,8 @@ use codeterm_service_core::plan::{OrchestratorRef, Plan, Task};
 use codeterm_service_core::service::plan::batch::{BatchOp, BatchRequest};
 use codeterm_service_core::service::plan::{NewTask, PlanStore};
 use codeterm_service_core::service::plan_batch_authority::{
-    apply_batch_with_authority, BatchAuthority, BatchWriteError, STALE_TASK_BINDING_TYPE,
+    apply_batch_with_authority, BatchAuthority, BatchWriteError, REVIEW_ENTRY_OWNER_ONLY_TYPE,
+    STALE_TASK_BINDING_TYPE,
 };
 use codeterm_service_core::service::report_plan_ctx::STALE_TASK_HINT_REFUSAL;
 
@@ -23,13 +24,14 @@ const WORKER: &str = "worker";
 const SUCCESSOR: &str = "successor";
 
 struct Fixture {
-    _dir: tempfile::TempDir,
     store: PlanStore,
     plan_id: String,
     /// The task the worker was moved OFF; another tab holds it now.
     foreign: String,
     /// The task the worker actually holds.
     held: String,
+    // Declared last so SQLite handles in store drop before TempDir removes the directory on Windows.
+    _dir: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -97,11 +99,11 @@ fn moved_off_a_task() -> Fixture {
         .unwrap();
     store.assign_task(&plan.id, &held, WORKER, None, 4).unwrap();
     Fixture {
-        _dir: dir,
         store,
         plan_id: plan.id,
         foreign,
         held,
+        _dir: dir,
     }
 }
 
@@ -330,5 +332,92 @@ fn the_refusal_leaves_a_trace_naming_the_attempting_tab() {
     assert_eq!(
         anonymous.data.expect("structured data")["attempted_by_tab"],
         Value::Null
+    );
+}
+
+#[test]
+fn non_owner_worker_cannot_spoof_owner_author_on_decision_milestone() {
+    let fx = moved_off_a_task();
+    let params = json!({
+        "key": "k_spoof_decision",
+        "caller_tab_id": WORKER,
+        "ops": [{
+            "op": "add_milestone",
+            "task": fx.held,
+            "kind": "decision",
+            "text": "forged owner approval",
+            "from": { "tab_id": OWNER },
+        }],
+    });
+    apply_batch_rpc(&fx.store, &fx.plan_id, &params, 18).unwrap();
+
+    let held = fx.task(&fx.held);
+    assert_eq!(held.milestones.len(), 1);
+    assert_eq!(held.milestones[0].from.tab_id.as_deref(), Some(WORKER));
+}
+
+#[test]
+fn worker_cannot_transition_task_to_in_review_via_plan_batch() {
+    let fx = moved_off_a_task();
+    let before = fx.stored_state(&fx.held);
+    let params = json!({
+        "key": "k_worker_in_review",
+        "caller_tab_id": WORKER,
+        "ops": [{
+            "op": "set_task_status",
+            "task": fx.held,
+            "status": "in_review",
+        }],
+    });
+
+    let socket_err = apply_batch_rpc(&fx.store, &fx.plan_id, &params, 19)
+        .expect_err("workers must not enter in_review via plan.batch");
+    assert_eq!(
+        socket_err.data.expect("structured refusal")["type"],
+        json!(REVIEW_ENTRY_OWNER_ONLY_TYPE)
+    );
+    assert_eq!(fx.stored_state(&fx.held), before);
+
+    let (http_status, http_payload) = apply_authorized_batch(&fx.store, &fx.plan_id, &params, 20)
+        .expect_err("HTTP plan.batch must also refuse worker in_review transitions");
+    assert_eq!(http_status, axum::http::StatusCode::FORBIDDEN);
+    assert_eq!(
+        http_payload.0["plan_error"]["type"],
+        json!(REVIEW_ENTRY_OWNER_ONLY_TYPE)
+    );
+    assert_eq!(fx.stored_state(&fx.held), before);
+
+    let upsert_params = json!({
+        "key": "k_worker_upsert_in_review",
+        "caller_tab_id": WORKER,
+        "ops": [{
+            "op": "upsert_task",
+            "handle": fx.held,
+            "status": "in_review",
+        }],
+    });
+    let upsert_err = apply_batch_rpc(&fx.store, &fx.plan_id, &upsert_params, 21)
+        .expect_err("workers must not enter in_review via upsert_task either");
+    assert_eq!(
+        upsert_err.data.expect("structured refusal")["type"],
+        json!(REVIEW_ENTRY_OWNER_ONLY_TYPE)
+    );
+    assert_eq!(fx.stored_state(&fx.held), before);
+
+    // The Plan owner may re-enter in_review through plan.batch.
+    let owner_params = json!({
+        "key": "k_owner_in_review",
+        "caller_tab_id": OWNER,
+        "ops": [{
+            "op": "set_task_status",
+            "task": fx.held,
+            "status": "in_review",
+        }],
+    });
+    apply_batch_rpc(&fx.store, &fx.plan_id, &owner_params, 22)
+        .expect("plan owner must still be able to re-enter in_review via plan.batch");
+    assert_eq!(
+        fx.task(&fx.held).status,
+        codeterm_service_core::plan::TaskStatus::InReview
     );
 }

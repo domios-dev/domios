@@ -17,6 +17,7 @@ pub(crate) struct DispatchSeed<'a> {
     pub rollback: &'a codeterm_service_core::service::plan::DispatchUndo,
     pub provisioned_lane: Option<ProvisionedWorkerLane>,
     pub now: u64,
+    pub ledger: &'a mut codeterm_types::launch_failure::LaunchLedger,
 }
 
 pub(crate) fn seed_acceptance_or_rollback(
@@ -34,6 +35,7 @@ pub(crate) fn seed_acceptance_or_rollback(
         rollback,
         provisioned_lane,
         now,
+        ledger,
     } = seed;
     let predecessors = seed
         .predecessor_tabs
@@ -67,6 +69,8 @@ pub(crate) fn seed_acceptance_or_rollback(
             || super::close_tab_if_present(svc, tab_id),
             now,
         );
+        ledger.at("checklist seed");
+        ledger.rolled_back(attempt_id, tab_id, &cleanup);
         log::warn!(
             "[task-dispatch] dispatch_startup_failed plan={plan_id} task={task_id} tab={tab_id} attempt={attempt_id} stage=todo_seed cause={error}"
         );

@@ -1,6 +1,122 @@
 use super::*;
 
 #[test]
+fn inbound_ports_negotiate_together_and_share_exact_native_js_receipt_identity() {
+    use crate::chatbackend_provider::inbound::*;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/chatbackend-inbound.json"
+    )))
+    .unwrap();
+    let identity: InboundBoundaryIdentity =
+        serde_json::from_value(fixture["identity"].clone()).unwrap();
+    assert!(identity.valid());
+    let source = format!(
+        r#"
+        const identity = {};
+        let receipt;
+        module.exports.default = {{
+            inboundBoundary(session) {{return {{...identity,state:'ready'}};}},
+            consumeInboundBoundary(session, request) {{
+                if (session !== identity.sessionId || request.bindingNonce !== identity.bindingNonce
+                    || request.boundaryId !== identity.boundaryId || request.run !== identity.run
+                    || request.round !== identity.round || request.kind !== identity.kind
+                    || request.callId !== identity.callId || request.resultId !== identity.resultId) throw new Error('foreign input');
+                receipt={{...identity,sendIds:request.claims.map(claim=>claim.sendId),state:request.claims.length?'consumed':'released'}};
+                return receipt;
+            }},
+            inboundBoundaryStatus(session, boundary) {{return receipt;}}
+        }};
+    "#,
+        fixture["identity"]
+    );
+    let backend = JsChatBackend::new(vm_with(&source), "opaque");
+    assert!(backend.supports_inbound_boundary());
+    let ready = backend.inbound_boundary("owned-session").unwrap().unwrap();
+    assert_eq!(ready.identity, identity);
+    assert!(backend.inbound_boundary("foreign-session").is_err());
+    let claims: Vec<InboundBoundaryClaim> =
+        serde_json::from_value(fixture["claims"].clone()).unwrap();
+    let mut empty_claim = claims[0].clone();
+    empty_claim.text.clear();
+    assert!(
+        matches!(backend.consume_inbound_boundary("owned-session", ConsumeInboundBoundary::new(&identity, vec![empty_claim])),
+        Err(ChatBackendError::Call(reason)) if reason == "empty inbound claim text")
+    );
+    let releasing = JsChatBackend::new(vm_with(&source), "opaque-release");
+    assert_eq!(
+        releasing
+            .consume_inbound_boundary(
+                "owned-session",
+                ConsumeInboundBoundary::new(&identity, vec![])
+            )
+            .unwrap()
+            .state,
+        InboundBoundaryState::Released
+    );
+    let ids = claims
+        .iter()
+        .map(|claim| claim.send_id.clone())
+        .collect::<Vec<_>>();
+    let receipt = backend
+        .consume_inbound_boundary(
+            "owned-session",
+            ConsumeInboundBoundary::new(&identity, claims),
+        )
+        .unwrap();
+    assert_eq!(receipt.identity, identity);
+    assert_eq!(receipt.send_ids, ids);
+    assert_eq!(receipt.state, InboundBoundaryState::Consumed);
+    assert_eq!(
+        backend
+            .inbound_boundary_status("owned-session", "native-boundary")
+            .unwrap()
+            .send_ids,
+        ids
+    );
+    assert!(backend
+        .inbound_boundary_status("owned-session", "foreign-boundary")
+        .is_err());
+    let partial = JsChatBackend::new(
+        vm_with("module.exports.default = {inboundBoundary(){return null;}};"),
+        "opaque",
+    );
+    assert!(!partial.supports_inbound_boundary());
+}
+
+#[test]
+fn completed_usage_is_optional_exact_session_scoped_and_fallible() {
+    let absent = JsChatBackend::new(vm_with("module.exports.default = {};"), "opaque");
+    assert!(!absent.supports_completed_usage());
+    let backend = JsChatBackend::new(
+        vm_with(
+            r#"module.exports.default = {
+        completedUsage(session) {
+            if (session !== 'owned') throw new Error('unknown session');
+            return [{response_id:'reply', timestamp:123, model:'actual', tokens:{input:12,uncached_input:8,output:4}}];
+        }
+    };"#,
+        ),
+        "opaque",
+    );
+    assert!(backend.supports_completed_usage());
+    let rows = backend.completed_usage("owned").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tokens.input, 12);
+    assert_eq!(rows[0].model.as_deref(), Some("actual"));
+    assert!(backend.completed_usage("foreign").is_err());
+    let malformed = JsChatBackend::new(
+        vm_with(
+            r#"module.exports.default = {
+        completedUsage() { return [{response_id:'reply',timestamp:123,tokens:{input:12,output:4}}]; }
+    };"#,
+        ),
+        "opaque",
+    );
+    assert!(malformed.completed_usage("owned").is_err());
+}
+
+#[test]
 fn open_and_send_children_receive_host_tab_credential_and_nonce() {
     use crate::host_traits::PluginHostCtx;
     use crate::js_runtime::host_compute::tests::AnalyticsHost;
@@ -547,6 +663,49 @@ fn session_info_missing_export_is_empty() {
 }
 
 #[test]
+fn session_info_context_round_trips_and_filters_invalid_context() {
+    let vm = vm_with(
+        r#"module.exports.default = {
+             sessionInfo(sid) {
+               if (sid === "valid") {
+                 return {
+                   model: "qwen-35b",
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 114688, cost_usd: null, source: "rotterdom" }
+                 };
+               }
+               if (sid === "bad-threshold") {
+                 return {
+                   model: "qwen-35b",
+                   context: { used_tokens: 12000, window_tokens: 131072, compaction_threshold_tokens: 0, cost_usd: null, source: "rotterdom" }
+                 };
+               }
+               return {
+                 model: "qwen-35b",
+                 context: { used_tokens: 10000001, window_tokens: 131072, cost_usd: null, source: "rotterdom" }
+               };
+             }
+           }"#,
+    );
+    let b = JsChatBackend::new(vm, "rotterdom");
+    let valid = b.session_info("valid").unwrap();
+    assert_eq!(valid.model.as_deref(), Some("qwen-35b"));
+    let ctx = valid.context.expect("valid context must round-trip");
+    assert_eq!(ctx.used_tokens, 12_000);
+    assert_eq!(ctx.window_tokens, 131_072);
+    assert_eq!(ctx.compaction_threshold_tokens, Some(114_688));
+    assert_eq!(ctx.source, "rotterdom");
+
+    for invalid_sid in ["bad-threshold", "bad-used"] {
+        let info = b.session_info(invalid_sid).unwrap();
+        assert_eq!(info.model.as_deref(), Some("qwen-35b"));
+        assert!(
+            info.context.is_none(),
+            "invalid context for {invalid_sid} must be filtered out"
+        );
+    }
+}
+
+#[test]
 fn set_model_missing_export_errors() {
     // A backend that cannot switch surfaces an error (command reports "unsupported").
     let vm = vm_with(r#"module.exports.default = { poll() { return []; } }"#);
@@ -574,4 +733,235 @@ fn host_environment_failure_refuses_session_before_plugin_code_runs() {
         .open_session(json!({"tabId":"tab","bindingNonce":"nonce"}))
         .unwrap_err();
     assert!(matches!(error, ChatBackendError::Call(ref reason) if reason == "storage unavailable"));
+}
+
+#[test]
+fn model_switch_mode_reflects_set_model_export_and_routes_to_plugin() {
+    use crate::provider::ModelSwitchMode;
+
+    let switchable = JsChatBackend::new(
+        vm_with(
+            r#"let active = "model-a";
+               module.exports.default = {
+                 setModel(sid, model) {
+                   if (sid !== "s1") throw new Error("unknown session");
+                   active = model;
+                 },
+                 sessionInfo(sid) {
+                   return { model: active };
+                 }
+               };"#,
+        ),
+        "switchable-backend",
+    );
+    assert_eq!(switchable.model_switch(), ModelSwitchMode::Live);
+    assert_eq!(switchable.describe().model_switch, ModelSwitchMode::Live);
+    switchable.set_model("s1", "model-b").unwrap();
+    assert_eq!(
+        switchable.session_info("s1").unwrap().model.as_deref(),
+        Some("model-b")
+    );
+
+    let fixed = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { poll() { return []; } };"#),
+        "fixed-backend",
+    );
+    assert_eq!(fixed.model_switch(), ModelSwitchMode::Unsupported);
+    assert_eq!(fixed.describe().model_switch, ModelSwitchMode::Unsupported);
+    assert!(fixed.set_model("s1", "model-b").is_err());
+}
+
+#[test]
+fn open_session_grants_host_workspace_read_and_conditional_write() {
+    use crate::js_runtime::host_api::PluginSandbox;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("project-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let existing = ws.join("note.txt");
+    std::fs::write(&existing, "workspace-content").unwrap();
+    let output = ws.join("written.txt");
+
+    let src = r#"module.exports.default = {
+        openSession(ctx) {
+            return host.io.run((function* () {
+                const cwd = ctx.identity.cwd;
+                const read = yield { op: "readFile", path: ctx.config.existing };
+                const allowed = yield { op: "projectWriteAllowed", root: cwd };
+                const wrote = yield { op: "writeFileAtomic", path: ctx.config.output, contents: "ok" };
+                return { sessionId: `${read}|${allowed}|${wrote}` };
+            }).call(this));
+        }
+    };"#;
+
+    for write_grant in [false, true] {
+        let _ = std::fs::remove_file(&output);
+        let sandbox = Arc::new(
+            PluginSandbox::restricted(Vec::new(), Vec::new())
+                .with_identity("workspace-probe")
+                .with_project_roots(Vec::new(), Vec::new(), tmp.path().join("grants.yaml"))
+                .with_project_write_grant(write_grant),
+        );
+        let vm = Arc::new(
+            PluginVm::from_source_sandboxed("workspace-probe", src.to_string(), None, sandbox)
+                .unwrap(),
+        );
+        let backend = JsChatBackend::new(vm, "workspace-probe");
+        let session_id = backend
+            .open_session(json!({
+                "tabId": "tab-1",
+                "identity": { "tabId": "tab-1", "cwd": ws.to_string_lossy() },
+                "config": {
+                    "existing": existing.to_string_lossy(),
+                    "output": output.to_string_lossy()
+                }
+            }))
+            .unwrap();
+        assert_eq!(
+            session_id,
+            format!("workspace-content|{write_grant}|{write_grant}")
+        );
+        assert_eq!(output.exists(), write_grant);
+    }
+}
+
+fn woken(wake: &tokio::sync::Notify) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), wake.notified()).await
+        })
+        .is_ok()
+}
+
+#[test]
+fn session_vms_isolate_each_session_and_close_only_their_own() {
+    let vm = vm_with(
+        r#"const sessions = {};
+        module.exports.default = {
+            openSession(ctx) { sessions[ctx.tabId] = []; return { sessionId: ctx.tabId }; },
+            sendMessage(id, text) { sessions[id].push(text); return null; },
+            poll(id) { return { messages: [], cursor: Object.keys(sessions).join(",") + ":" + sessions[id].length }; },
+            closeSession(id) { delete sessions[id]; return null; }
+        };"#,
+    );
+    let backend = JsChatBackend::new(vm.clone(), "isolated").with_session_vms();
+    let a = backend.open_session(json!({ "tabId": "a" })).unwrap();
+    let b = backend.open_session(json!({ "tabId": "b" })).unwrap();
+    let vm_a = backend.session_runtime_identity(&a).unwrap();
+    let vm_b = backend.session_runtime_identity(&b).unwrap();
+    assert_ne!(vm_a, vm_b);
+    assert!(vm_a != vm.runtime_identity() && vm_b != vm.runtime_identity());
+
+    backend.send_message(&b, "hello").unwrap();
+    assert!(
+        woken(&backend.session_wake(&b).unwrap()),
+        "a send wakes its session"
+    );
+    let cursor = |id: &str| backend.poll(id, None).unwrap().cursor.unwrap();
+    assert_eq!(cursor(&a), "a:0", "each VM holds only its own session");
+    assert_eq!(cursor(&b), "b:1");
+
+    backend.close_session(&a).unwrap();
+    assert!(backend.session_runtime_identity(&a).is_none());
+    assert!(backend.session_wake(&a).is_none());
+    assert_eq!(
+        cursor(&b),
+        "b:1",
+        "closing a leaves b's VM and state intact"
+    );
+    assert_eq!(backend.session_runtime_identity(&b).unwrap(), vm_b);
+}
+
+#[test]
+fn a_session_vm_refuses_a_session_id_another_session_owns() {
+    let vm = vm_with(
+        r#"module.exports.default = { openSession() { return { sessionId: "fixed" }; } };"#,
+    );
+    let backend = JsChatBackend::new(vm, "fixed-id").with_session_vms();
+    let first = backend.open_session(json!({})).unwrap();
+    let owner = backend.session_runtime_identity(&first).unwrap();
+    assert!(backend.open_session(json!({})).is_err());
+    assert_eq!(backend.session_runtime_identity(&first).unwrap(), owner);
+}
+
+#[test]
+fn host_work_started_by_a_session_wakes_that_session() {
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let job = {
+        let _scope = session::enter(None, wake.clone());
+        super::super::host_exec::start_gated_job("session-wake", move || {
+            let _ = gate.recv();
+        })
+    };
+    release.send(()).unwrap();
+    assert!(
+        woken(&wake),
+        "job completion must wake the session that started it"
+    );
+    let _ = super::super::host_exec::poll("session-wake", &job);
+}
+
+#[test]
+fn cancel_turn_runs_on_the_owning_session_vm_and_wakes_its_poll_loop() {
+    let vm = vm_with(
+        r#"const running = {};
+        module.exports.default = {
+            openSession(ctx) { running[ctx.tabId] = true; return { sessionId: ctx.tabId }; },
+            cancelTurn(id) { const was = running[id] === true; running[id] = false; return { cancelled: was }; },
+            poll(id) { return { messages: [], cursor: String(running[id]) }; }
+        };"#,
+    );
+    let backend = JsChatBackend::new(vm, "cancelling").with_session_vms();
+    let a = backend.open_session(json!({ "tabId": "a" })).unwrap();
+    let b = backend.open_session(json!({ "tabId": "b" })).unwrap();
+
+    assert!(backend.cancel_turn(&a).unwrap());
+    assert!(
+        woken(&backend.session_wake(&a).unwrap()),
+        "a cancel wakes its session poll loop"
+    );
+    let cursor = |id: &str| backend.poll(id, None).unwrap().cursor.unwrap();
+    assert_eq!(cursor(&a), "false");
+    assert_eq!(
+        cursor(&b),
+        "true",
+        "cancel reaches only the owning session VM"
+    );
+    assert!(
+        !backend.cancel_turn(&a).unwrap(),
+        "an idle session reports nothing cancelled"
+    );
+}
+
+#[test]
+fn cancel_turn_without_export_reports_not_cancelled() {
+    let backend = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { openSession() { return { sessionId: "s" }; } };"#),
+        "no-cancel",
+    );
+    let session = backend.open_session(json!({})).unwrap();
+    assert!(!backend.cancel_turn(&session).unwrap());
+}
+
+#[test]
+fn cancel_turn_accepts_boolean_and_empty_results() {
+    let refused = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { cancelTurn() { return false; } };"#),
+        "cancel-flag",
+    );
+    assert!(!refused.cancel_turn("s").unwrap());
+    let requested = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { cancelTurn() {} };"#),
+        "cancel-unit",
+    );
+    assert!(requested.cancel_turn("s").unwrap());
+    let failing = JsChatBackend::new(
+        vm_with(r#"module.exports.default = { cancelTurn() { throw new Error("opaque"); } };"#),
+        "cancel-error",
+    );
+    assert!(failing.cancel_turn("s").is_err());
 }

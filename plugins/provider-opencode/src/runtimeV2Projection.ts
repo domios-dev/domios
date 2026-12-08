@@ -34,7 +34,8 @@ export function v2Content(message:string, raw:unknown, ordinal:number, seq:numbe
   const canonical=canonicalToolFields(name,input);
   const partForDiffs:OpencodePart={type:"tool",tool:name,state:{...state,input,metadata,status:String(state.status)}};
   const diffs=toolFileDiffs(partForDiffs);
-  const result=state.error ? errorText(state.error) : toolContent(state.content);
+  const result=state.error ? errorText(state.error) : toolContent(state.content)
+    || (status === "running" && typeof metadata.output === "string" ? metadata.output : "");
   const duration=typeof time.ran === "number" && Number.isSafeInteger(time.ran)
     && typeof time.completed === "number" && Number.isSafeInteger(time.completed) && time.completed >= time.ran
     ? time.completed-time.ran : undefined;
@@ -52,6 +53,11 @@ export function v2History(raw:unknown, order:"asc"|"desc"="desc"):ChatMsg[] {
     const message=object(entry), id=text(message.id), created=object(message.time).created;
     if (!id) fail("invalid_schema","OpenCode history message is missing its identity");
     const ts=typeof created === "number" ? created : undefined;
+    if (message.type === "compaction") {
+      if (message.status === "completed") rows.push({id,seq:rows.length+1,type:"system",content:"",timelineMarker:{kind:"context_compaction"},...(ts !== undefined ? {timestamp:new Date(ts).toISOString()} : {})});
+      else if (message.status === "failed") rows.push({id,seq:rows.length+1,type:"system",content:text(object(message.error).message) ?? "Context compaction failed",systemSubtype:"api_error",...(ts !== undefined ? {timestamp:new Date(ts).toISOString()} : {})});
+      continue;
+    }
     if (message.type === "user") {
       rows.push({id,seq:rows.length+1,type:"user",content:String(message.text ?? ""),...(ts !== undefined ? {timestamp:new Date(ts).toISOString()} : {}),attachments:list(message.files).map((raw,index)=>{
         const file=object(raw);return {id:`${id}:file:${index}`,mimeType:String(file.mime ?? "application/octet-stream"),url:String(file.uri)};

@@ -76,6 +76,43 @@ test("General sidebar disclosures persist, navigate to original shells and open 
   }
 });
 
+test("General inventory tiles switch the open list and remember one selection", async () => {
+  localStorage.clear();
+  localStorage.setItem("codeterm.sidebar.general-jobs-open", "true");
+  localStorage.setItem("codeterm.sidebar.general-services-open", "true");
+  const props = {
+    folded: true, generalWorkspaceId: workspaces[0].id, workspaces, teams, tabs,
+    onCloseTab: () => {}, onRenameTab: () => {}, onNavigate: () => {},
+    jobs: mergeJobs(NO_JOBS_FILTER, [{ ...teamCron, workspace_id: workspaces[0].id }], []),
+    inventory: { services: [daemon], peers: [], thisMachine: { name: "Local", ip: "" }, loading: false, error: null, loaded: true, refresh: () => {} },
+  };
+  const view = await mount(<GeneralInventorySections {...props} />);
+  const labels = ["Jobs, 1", "Services, 1", "Utilities, 1"];
+  const assertSelected = (selected?: string) => {
+    for (const label of labels) {
+      const tile = named(view.host, label)!;
+      assert.equal(tile.getAttribute("aria-expanded"), String(label === selected));
+      const list = document.getElementById(tile.getAttribute("aria-controls")!);
+      assert.equal(list?.hidden, label !== selected);
+    }
+  };
+  try {
+    assertSelected("Jobs, 1");
+    for (const label of ["Services, 1", "Utilities, 1"]) {
+      await act(async () => named(view.host, label)!.click());
+      assertSelected(label);
+    }
+    await act(async () => view.root.render(<GeneralInventorySections key="remount" {...props} />));
+    assertSelected("Utilities, 1");
+    await act(async () => named(view.host, "Utilities, 1")!.click());
+    await act(async () => view.root.render(<GeneralInventorySections key="closed" {...props} />));
+    assertSelected();
+  } finally {
+    await view.close();
+    localStorage.clear();
+  }
+});
+
 test("General jobs read only their workspace crons and graphs", async () => {
   const cleanup = await installBridge();
   machine.graphs.project = { ...graphA, workspace_id: "project" };
@@ -161,4 +198,68 @@ test("General hides failed empty groups even when Show all is available", async 
     assert.equal(view.host.querySelector('[role="alert"]'), null);
     assert.equal(opened, 0);
   } finally { await view.close(); }
+});
+
+test("General inventory places APPS first before JOBS, SERVICES, and UTILITIES and omits empty APPS", async () => {
+  localStorage.clear();
+  const runningApp = {
+    app_id: "gen-running-1",
+    slug: "music-pad",
+    workspace_id: workspaces[0].id,
+    title: "Music Pad",
+    description: "Loop station",
+    icon: "music",
+    saved: true,
+    source: { kind: "dir" as const, path: "/tmp/music-pad" },
+    serve_url: "http://127.0.0.1:45123/index.html",
+    controller_tab_id: null,
+    scope: { kind: "general" as const },
+    revision: 1,
+    created_at: 1000,
+  };
+  const savedApp = {
+    id: "saved-gen-2",
+    slug: "color-wheel",
+    workspace_id: workspaces[0].id,
+    title: "Color Wheel",
+    description: "Palette builder",
+    icon: "palette",
+    source: { kind: "dir" as const, path: "/tmp/color-wheel" },
+    protocol_version: 1,
+    scope: { kind: "general" as const },
+    installed_scopes: [{ kind: "general" as const }],
+    created_at: 1000,
+    updated_at: 2000,
+  };
+  const view = await mount(
+    <GeneralInventorySections
+      generalWorkspaceId={workspaces[0].id}
+      workspaces={workspaces}
+      teams={teams}
+      tabs={tabs}
+      onCloseTab={() => {}}
+      onRenameTab={() => {}}
+      onNavigate={() => {}}
+      jobs={mergeJobs(NO_JOBS_FILTER, [{ ...teamCron, workspace_id: workspaces[0].id }], [])}
+      apps={{ active: [runningApp], saved: [savedApp] }}
+      inventory={{ services: [daemon], peers: [], thisMachine: { name: "Local", ip: "127.0.0.1" }, loading: false, error: null, loaded: true, refresh: () => {} }}
+    />,
+  );
+  try {
+    const sections = Array.from(view.host.querySelectorAll("section[aria-label]")).map((el) => el.getAttribute("aria-label"));
+    assert.deepEqual(sections, ["Apps", "Jobs", "Services", "Utility shells"]);
+    const appsToggle = view.host.querySelector<HTMLButtonElement>('section[aria-label="Apps"] button[aria-expanded]')!;
+    assert.equal(appsToggle.getAttribute("aria-label"), "APPS 2");
+    assert.equal(appsToggle.getAttribute("aria-expanded"), "true");
+    const rows = Array.from(view.host.querySelectorAll('[data-testid="scoped-app-row"]'));
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].getAttribute("data-app-slug"), "color-wheel");
+    assert.equal(rows[0].getAttribute("data-state"), "stopped");
+    assert.equal(rows[0].querySelector('[data-testid="scoped-app-running"]'), null);
+    assert.equal(rows[1].getAttribute("data-app-slug"), "music-pad");
+    assert.equal(rows[1].getAttribute("data-running"), "true");
+    assert.ok(rows[1].querySelector('[data-testid="scoped-app-running"]'));
+  } finally {
+    await view.close();
+  }
 });

@@ -158,6 +158,22 @@ fn scoped_tab_topics_bind_topic_class_and_exact_tab() {
     assert!(tab_topic(&chat, "owned").unwrap().allowed(&output));
     assert!(!tab_topic(&chat, "owned").unwrap().allowed(&tabs));
     assert!(tab_topic(&chat, "other").is_none());
+    let suggestion =
+        event(codeterm_service_core::service::prompt_suggestions::PROMPT_SUGGESTION_CHANGED_EVENT);
+    assert!(tab_topic(&suggestion, "owned").unwrap().allowed(&output));
+    assert!(!tab_topic(&suggestion, "owned").unwrap().allowed(&tabs));
+    assert!(tab_topic(&suggestion, "other").is_none());
+    assert!(topic_allowed(&AccessLevel::Full, &suggestion, |_| false));
+    assert!(topic_allowed(
+        &AccessLevel::AgentIsolated,
+        &suggestion,
+        |id| id == "owned"
+    ));
+    assert!(!topic_allowed(
+        &AccessLevel::AgentIsolated,
+        &suggestion,
+        |_| false
+    ));
     assert!(tab_topic(&event("notification-created"), "owned").is_none());
 }
 
@@ -319,6 +335,33 @@ async fn peer_provider_cli_topics_follow_read_host_and_strip_status_bodies() {
 }
 
 #[test]
+fn peer_workspace_app_topics_require_full_access() {
+    for event_type in [
+        "workspace-apps-changed",
+        "workspace-app-updated",
+        "workspace-app-message",
+        "workspace-app-placement",
+    ] {
+        let event = SystemEvent::Generic {
+            event_type: event_type.into(),
+            data: serde_json::json!({"workspace_id": "ws-1", "app_id": "app-1"}),
+        };
+        assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
+        assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| true));
+        assert!(!topic_allowed(&AccessLevel::AgentIsolated, &event, |_| {
+            true
+        }));
+        assert!(!topic_allowed(
+            &AccessLevel::Custom(vec![
+                codeterm_service_core::mesh::types::Permission::ReadTabs
+            ]),
+            &event,
+            |_| true
+        ));
+    }
+}
+
+#[test]
 fn secure_input_changed_event_is_visible_only_to_local_owner() {
     let (mux, tab) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
     let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
@@ -352,4 +395,91 @@ fn secure_input_changed_event_is_visible_only_to_local_owner() {
         None,
         &event,
     ));
+}
+
+#[tokio::test]
+async fn peer_cron_topic_follows_read_cron_grant_and_strips_body() {
+    use codeterm_service_core::mesh::types::Permission;
+    let cron = SystemEvent::Generic {
+        event_type: "cron-run-finished".into(),
+        data: serde_json::json!({ "extra": "x".repeat(10_000) }),
+    };
+    assert!(topic_allowed(&AccessLevel::Full, &cron, |_| false));
+    assert!(topic_allowed(&AccessLevel::ReadOnly, &cron, |_| false));
+    assert!(topic_allowed(
+        &AccessLevel::Custom(vec![Permission::ManageCrons]),
+        &cron,
+        |_| false,
+    ));
+    assert!(!topic_allowed(&AccessLevel::AgentIsolated, &cron, |_| true));
+    assert!(!topic_allowed(
+        &AccessLevel::Custom(vec![Permission::ReadTabs]),
+        &cron,
+        |_| true,
+    ));
+
+    let events = Arc::new(crate::events::EventBroadcaster::new());
+    let census = crate::stream_census::StreamCensus::default();
+    let stream = super::super::events_sse_filtered(
+        events.clone(),
+        EventsStreamQuery {
+            since: Some(format!("{}:0", events.boot_id())),
+            tab_id: None,
+            scope: Some(PeerEventScope::Peer),
+        },
+        &census,
+        |event| topic_allowed(&AccessLevel::ReadOnly, event, |_| false),
+    );
+    let mut body = stream.into_response().into_body().into_data_stream();
+    events.publish(cron);
+
+    let mut frames = Vec::new();
+    for _ in 0..2 {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(2), body.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let text = std::str::from_utf8(&next).unwrap().trim();
+        let frame: serde_json::Value =
+            serde_json::from_str(text.strip_prefix("data: ").unwrap()).unwrap();
+        frames.push(frame);
+    }
+    assert_eq!(frames[0]["event_type"], "peer-replay-complete");
+    assert_eq!(frames[1]["event_type"], "cron-run-finished");
+    assert_eq!(frames[1]["data"], serde_json::json!({}));
+}
+
+#[test]
+fn runtime_install_peer_event_requires_full_access_and_projects_contract() {
+    let event = SystemEvent::Generic {
+        event_type: "app-runtime-install".into(),
+        data: serde_json::json!({ "operation_id": "operation", "runtime": "node", "phase": "failed", "error": "failed", "secret": "omit" }),
+    };
+    assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
+    assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| false));
+    let (name, payload) = peer_rail_frame(&event).unwrap();
+    assert_eq!(name, "app-runtime-install");
+    assert_eq!(payload["operation_id"], "operation");
+    assert_eq!(payload["phase"], "failed");
+    assert!(payload.get("secret").is_none());
+    let invalid = SystemEvent::Generic {
+        event_type: "app-runtime-install".into(),
+        data: serde_json::json!({ "operation_id": "operation", "runtime": "other", "phase": "completed" }),
+    };
+    assert!(peer_rail_frame(&invalid).is_none());
+}
+
+#[test]
+fn browser_install_peer_event_is_owner_scoped_and_filtered() {
+    let event = SystemEvent::Generic {
+        event_type: "browser-runtime-install".into(),
+        data: serde_json::json!({"operation_id":"operation", "phase":"failed", "error":"retry", "secret":"omit"}),
+    };
+    assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
+    assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| false));
+    let (name, payload) = peer_rail_frame(&event).unwrap();
+    assert_eq!(name, "browser-runtime-install");
+    assert_eq!(payload["phase"], "failed");
+    assert!(payload.get("secret").is_none());
 }

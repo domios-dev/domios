@@ -213,6 +213,15 @@ fn role(role: &TeamRole) -> Value {
         None => {}
     }
     fields.opt("reasoning", &role.reasoning);
+    if let Some(specialization) = &role.specialization {
+        let mut block = Fields::default();
+        block.text("harness", &specialization.harness);
+        block.text("profile", &specialization.profile);
+        block.text("source", &specialization.source);
+        block.opt("summary", &specialization.summary);
+        block.opt("file", &specialization.file);
+        fields.put("specialization", block.done());
+    }
     fields.list("skills", &role.skills);
     fields.list("tools", &role.tools);
     fields.list("files", &role.files);
@@ -335,6 +344,9 @@ fn top_level(document: &TeamDocument, extensions: &OrderedMap<ExtensionValue>) -
         let mut fields = Fields::default();
         fields.list("harnesses", &requires.harnesses);
         add(START, "requires", fields.done());
+    }
+    if !document.planning {
+        add(START, "planning", Value::Raw("false".to_string()));
     }
     if !document.inputs.is_empty() {
         let entries = document

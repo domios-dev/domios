@@ -4,7 +4,7 @@ use crate::plan::{ControlLoop, TaskStatus};
 use crate::service_plan::{
     CuratorAuthorityRead, CuratorScheduleMetadata, CuratorScheduleRead, PlanError,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 
 impl PlanDatabase {
     pub(in crate::service_plan) fn curator_authority_projection(
@@ -25,14 +25,7 @@ impl PlanDatabase {
         &self,
         plan_id: &str,
     ) -> Result<CuratorScheduleRead, PlanError> {
-        let connection = Connection::open_with_flags(
-            self.path(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(db_error)?;
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(db_error)?;
+        let connection = self.open_file_reader()?;
         connection
             .execute_batch("BEGIN DEFERRED TRANSACTION")
             .map_err(db_error)?;

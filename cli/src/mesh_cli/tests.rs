@@ -316,10 +316,10 @@ fn role_inspection_is_refused_over_mesh_for_every_subcommand() {
 }
 
 #[test]
-fn capabilities_is_not_misrouted_to_identify() {
-    let (m, reason, b) = cli_command_to_api(&Commands::Capabilities);
+fn capabilities_uses_socket_rpc_not_identify() {
+    assert!(super::is_socket_relayed(&Commands::Capabilities));
+    let (m, _, b) = cli_command_to_api(&Commands::Capabilities);
     assert_eq!(m, super::api_map::UNSUPPORTED_OVER_MESH);
-    assert!(reason.contains("socket-only"), "reason: {reason}");
     assert!(b.is_none());
 }
 

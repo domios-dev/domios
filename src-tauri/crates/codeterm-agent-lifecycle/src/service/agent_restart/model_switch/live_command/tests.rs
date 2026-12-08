@@ -13,6 +13,37 @@ pub(super) fn provider_path(relative: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn interactive_model_command_carries_selection_once_before_effort() {
+    let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
+    let commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
+    let plan = planned_commands(&commands, true, Some("high"), Some("low"));
+    assert_eq!(plan.len(), 2);
+    assert!(plan[0].0.picker.is_none());
+    let command = render_command(&plan[0].0.command, "opus[1m]", plan[0].1).unwrap();
+    let input =
+        crate::service::pty_io::submit_transaction::live_command_input(&command, Some(true));
+    let writes = std::cell::RefCell::new(Vec::new());
+    execute_command(
+        || true,
+        || {
+            writes.borrow_mut().push(input);
+            Ok(())
+        },
+        || false,
+    )
+    .unwrap_err();
+    assert_eq!(
+        *writes.borrow(),
+        vec![b"\x1b[200~/model opus[1m]\x1b[201~\r".to_vec()]
+    );
+    assert_eq!(
+        render_command(&plan[1].0.command, "opus[1m]", plan[1].1).unwrap(),
+        "/effort high"
+    );
+}
+
+#[test]
 fn captured_switch_outputs_confirm_model_and_effort_from_exact_records() {
     let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
     let commands: crate::agent::provider::ModelSwitchCommands =
@@ -343,6 +374,7 @@ fn effort_only_plan_sends_only_effort_and_preserves_model_identity() {
             confirmation_prompt_kind: None,
             command: "/choose {model}".into(),
             confirmation: "model".into(),
+            failure: None,
             prompt: None,
             picker: None,
         },
@@ -350,6 +382,7 @@ fn effort_only_plan_sends_only_effort_and_preserves_model_identity() {
             confirmation_prompt_kind: None,
             command: "/reason {effort}".into(),
             confirmation: "^accepted {effort}$".into(),
+            failure: None,
             prompt: None,
             picker: None,
         }),
@@ -488,9 +521,9 @@ fn confirmation_requires_the_declared_record_and_exact_wrapped_output() {
 
 #[test]
 fn formatted_command_stdout_confirms_without_waiting_for_an_assistant_turn() {
-    let declaration = codeterm_plugin::agent_claude::ClaudeProvider::new();
-    let commands =
-        crate::agent::provider::AgentProvider::model_switch_commands(&declaration).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
+    let commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
     let pattern = confirmation_pattern(
         &commands.model.confirmation,
         "sonnet",
@@ -523,6 +556,66 @@ fn formatted_command_stdout_confirms_without_waiting_for_an_assistant_turn() {
             &pattern
         ));
     }
+}
+
+#[test]
+fn kept_model_and_mismatched_switch_fail_immediately_instead_of_waiting() {
+    let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
+    let commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
+    let confirm =
+        confirmation_pattern(&commands.model.confirmation, "opus", "Opus 5.5", None).unwrap();
+    let failure = confirmation_pattern(
+        commands.model.failure.as_deref().unwrap(),
+        "opus",
+        "Opus 5.5",
+        None,
+    )
+    .unwrap();
+    let system_record = |text: &str| {
+        serde_json::json!({
+            "type": "system",
+            "subtype": "local_command",
+            "content": format!("<local-command-stdout>{text}</local-command-stdout>"),
+        })
+        .to_string()
+    };
+    assert_eq!(
+        transcript_outcome(
+            &system_record("Kept model as `Sonnet 5.5`"),
+            &commands.transcript,
+            &confirm,
+            Some(&failure),
+        ),
+        TranscriptOutcome::Failed("Kept model as `Sonnet 5.5`".into())
+    );
+    assert_eq!(
+        transcript_outcome(
+            &system_record("Set model to `Sonnet 5.5` for this session only"),
+            &commands.transcript,
+            &confirm,
+            Some(&failure),
+        ),
+        TranscriptOutcome::Failed("Set model to `Sonnet 5.5` for this session only".into())
+    );
+    assert_eq!(
+        transcript_outcome(
+            &system_record("Set model to `Opus 5.5` for this session only"),
+            &commands.transcript,
+            &confirm,
+            Some(&failure),
+        ),
+        TranscriptOutcome::Confirmed
+    );
+    assert_eq!(
+        transcript_outcome(
+            &system_record("Set effort level to high (this session only): details"),
+            &commands.transcript,
+            &confirm,
+            Some(&failure),
+        ),
+        TranscriptOutcome::Pending
+    );
 }
 
 #[test]

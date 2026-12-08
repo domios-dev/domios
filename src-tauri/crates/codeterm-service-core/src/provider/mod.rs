@@ -2,6 +2,7 @@
 
 mod catalogue_cache;
 mod profile_readiness;
+mod profile_updates;
 pub(crate) use profile_readiness::invalidate as invalidate_profile_readiness;
 #[cfg(test)]
 pub(crate) use profile_readiness::revision as profile_readiness_revision;

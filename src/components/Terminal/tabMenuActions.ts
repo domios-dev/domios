@@ -1,15 +1,18 @@
 import { makeOrchestrator, makePlanner } from "../../lib/orchestratorOnboard";
 import { guardFreeLimit, openOnRefusal } from "../billing/freeLimitGate";
 import {invoke} from "../../lib/bridge";
+import { compactRuntime } from "../../lib/runtimeDeclaredControls";
 import { runPluginTabMenuItem } from "../../lib/pluginTabMenu";
 import { replaceOrchestrator } from "../Sidebar/orchestratorRecoveryMenu";
 import { switchTabModel } from "../Sidebar/tabModelMenu";
+import type { DockMoveDirection } from "../Apps/surfaceWindowModel";
 import type { TabMenuAction } from "./tabMenuModel";
 import {
   copyTabSessionId,
   reconnectTabSession,
   restartTabSession,
   setTabPermissionAutoConfirm,
+  sleepTabSession,
   stopTabSession,
 } from "./tabSessionActions";
 import { closeTelegramThread, openTelegramThread } from "./telegramThreadActions";
@@ -19,6 +22,13 @@ export interface TabMenuSurfaceHandlers {
   switchProvider?: (providerId: string) => void;
   rename?: () => void;
   close?: () => void;
+  floatTab?: () => void;
+  dockRight?: () => void;
+  returnToFull?: () => void;
+  moveDocked?: (direction: DockMoveDirection) => void;
+  split?: (edge: "right" | "bottom") => void;
+  openDocuments?: () => void;
+  openChanges?: () => void;
 }
 
 export async function performTabMenuAction(
@@ -29,6 +39,27 @@ export async function performTabMenuAction(
   switch (action.type) {
     case "rename":
       handlers.rename?.();
+      return;
+    case "floatTab":
+      handlers.floatTab?.();
+      return;
+    case "dockRight":
+      handlers.dockRight?.();
+      return;
+    case "returnToFull":
+      handlers.returnToFull?.();
+      return;
+    case "moveDocked":
+      handlers.moveDocked?.(action.direction);
+      return;
+    case "split":
+      handlers.split?.(action.edge);
+      return;
+    case "openDocuments":
+      handlers.openDocuments?.();
+      return;
+    case "openChanges":
+      handlers.openChanges?.();
       return;
     case "close":
       handlers.close?.();
@@ -51,8 +82,13 @@ export async function performTabMenuAction(
       return reconnectTabSession(tabId);
     case "restart":
       return restartTabSession(tabId);
+    case "sleep":
+      return sleepTabSession(tabId);
     case "stop":
       return stopTabSession(tabId);
+    case "compact":
+      await compactRuntime(tabId, action.target);
+      return;
     case "fork":
       await guardFreeLimit(["agent.tabs"], () => invoke("fork_agent_tab",{tabId}));
       return;

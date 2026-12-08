@@ -191,6 +191,20 @@ export function remoteCommand({ peer, repository, jobId, verb, sha, clone, runne
   return parts.join('; ');
 }
 
+// A dispatch succeeded only when the reply names the job tab; an exit status alone proves nothing.
+export function jobTabOf(peerName, { status, stdout, stderr }) {
+  let tabId = null;
+  if (status === 0) {
+    try {
+      const { result } = JSON.parse(stdout.slice(stdout.indexOf('{')));
+      tabId = result?.tab_id ?? result?.id ?? null;
+    } catch {}
+  }
+  if (tabId) return { tabId };
+  const detail = (status === 0 ? `reply names no tab: ${stdout}` : stderr || stdout).trim().slice(0, 300);
+  return { refusal: `peer ${peerName} refused the job tab: ${detail || `exit ${status}`}` };
+}
+
 const SUMMARY_PATTERNS = [
   /^check-queue: /,
   /^check-workspace: /,

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen } from "../../lib/bridge";
+import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { DEV_BUILD } from "../../lib/devBuild";
+import { peerEventRail } from "../../lib/peerEventRail";
+import { resolveRemoteCronService } from "../../lib/remoteCronModel";
 import { readWhenMuxCapacityAvailable } from "../../lib/streamMuxRequestModel";
 import { orchestrationTransport } from "../../lib/transport/orchestrationRuntime";
 import { relayTarget } from "../../lib/webApi";
@@ -20,8 +23,9 @@ interface CronDetails {
   error: unknown;
 }
 
-export function useCronDetails(cronId: string) {
-  const peerId = relayTarget()?.id;
+export function useCronDetails(cronId: string, explicitPeerId?: string | null, peerName?: string | null) {
+  const peerId = explicitPeerId || relayTarget()?.id;
+  const remoteExplicit = Boolean(explicitPeerId);
   const [state, setState] = useState<CronDetails>({ cronId, peerId, job: null, service: null, error: null });
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
@@ -36,13 +40,31 @@ export function useCronDetails(cronId: string) {
         do {
           dirty = false;
           try {
-            const [job, inventory] = await Promise.all([
-              readWhenMuxCapacityAvailable(() => orchestrationTransport().cron_get({ id: cronId }), controller.signal),
-              readWhenMuxCapacityAvailable(() => invoke<MeshInventoryView>("mesh_inventory_list"), controller.signal),
-            ]);
-            if (!controller.signal.aborted) {
-              const service = selectCronService(inventory, cronId);
-              setState({ cronId, peerId, job, service: service && peerId ? { ...service, source_peer_id: peerId } : service, error: null });
+            if (remoteExplicit && peerId) {
+              const client = daemonTransportForPeer(peerId);
+              const [job, inventory] = await Promise.all([
+                readWhenMuxCapacityAvailable(
+                  () => client.json<CronJob>("GET", `/api/crons/${encodeURIComponent(cronId)}`, undefined, { signal: controller.signal }),
+                  controller.signal,
+                ),
+                readWhenMuxCapacityAvailable(
+                  () => client.json<MeshInventoryView>("GET", "/api/mesh/inventory", undefined, { signal: controller.signal }).catch(() => null),
+                  controller.signal,
+                ),
+              ]);
+              if (!controller.signal.aborted) {
+                const service = resolveRemoteCronService(job, peerId, inventory?.resources ?? [], peerName ?? inventory?.machine_name);
+                setState({ cronId, peerId, job, service, error: null });
+              }
+            } else {
+              const [job, inventory] = await Promise.all([
+                readWhenMuxCapacityAvailable(() => orchestrationTransport().cron_get({ id: cronId }), controller.signal),
+                readWhenMuxCapacityAvailable(() => invoke<MeshInventoryView>("mesh_inventory_list"), controller.signal),
+              ]);
+              if (!controller.signal.aborted) {
+                const service = selectCronService(inventory, job.id) ?? selectCronService(inventory, cronId);
+                setState({ cronId, peerId, job, service: service && peerId ? { ...service, source_peer_id: peerId } : service, error: null });
+              }
             }
           } catch (error) {
             if (controller.signal.aborted) return;
@@ -54,12 +76,20 @@ export function useCronDetails(cronId: string) {
     };
     refreshRef.current = refresh;
     void refresh();
-    void listen("cron-run-finished", () => { if (!controller.signal.aborted) void refresh(); }).then((stop) => {
-      if (controller.signal.aborted) stop();
-      else off = stop;
-    });
+    if (remoteExplicit && peerId) {
+      off = peerEventRail.observe(peerId, (event) => {
+        if (!controller.signal.aborted && (event.type === "cron-run-finished" || event.type === "reconcile")) {
+          void refresh();
+        }
+      });
+    } else {
+      void listen("cron-run-finished", () => { if (!controller.signal.aborted) void refresh(); }).then((stop) => {
+        if (controller.signal.aborted) stop();
+        else off = stop;
+      });
+    }
     return () => { controller.abort(); off?.(); if (refreshRef.current === refresh) refreshRef.current = null; };
-  }, [cronId, peerId]);
+  }, [cronId, peerId, peerName, remoteExplicit]);
   const refresh = useCallback(() => refreshRef.current?.() ?? Promise.resolve(), []);
   const current = state.cronId === cronId && state.peerId === peerId ? state : { cronId, peerId, job: null, service: null, error: null };
   return { ...current, refresh };

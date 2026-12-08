@@ -20,6 +20,7 @@ struct FakeConnection {
     closed: watch::Sender<Option<String>>,
     fail_metrics: std::sync::atomic::AtomicBool,
     attach_to: Mutex<Option<String>>,
+    version_reply: Mutex<Value>,
 }
 
 impl FakeConnection {
@@ -29,6 +30,7 @@ impl FakeConnection {
             closed: watch::channel(None).0,
             fail_metrics: std::sync::atomic::AtomicBool::new(false),
             attach_to: Mutex::new(None),
+            version_reply: Mutex::new(json!({})),
         })
     }
 
@@ -197,6 +199,7 @@ impl CdpConnection for FakeConnection {
             "Page.getLayoutMetrics" => Ok(
                 json!({"cssLayoutViewport":{"pageX":0,"pageY":0,"clientWidth":390,"clientHeight":844},"cssContentSize":{"x":0,"y":0,"width":400,"height":1000}}),
             ),
+            "Browser.getVersion" => Ok(self.version_reply.lock().clone()),
             "Page.captureScreenshot" => {
                 Ok(json!({ "data": if session == Some("ST1") { "QQ==" } else { "Qg==" } }))
             }
@@ -434,6 +437,66 @@ async fn browser_status_observes_connection_loss_with_its_reason() {
         host.status(),
         crate::BrowserStatus::Error("fixture Chromium connection ended".into())
     );
+    host.close().await;
+}
+
+#[tokio::test]
+async fn browser_reuse_skips_admission_but_dead_runtime_requires_it() {
+    let root = tempfile::tempdir().unwrap();
+    let connection = FakeConnection::new();
+    let lease = acquire(
+        root.path().join("profile"),
+        connection.clone(),
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    let host = crate::BrowserHost::new(crate::BrowserHostConfig::under_data_dir(root.path()));
+    host.install(from_lease(lease, Viewport::default(), hub()).await.unwrap());
+    let calls = AtomicUsize::new(0);
+    let options = crate::OpenOptions {
+        profile: "shared-test".into(),
+        width: 1280.0,
+        height: 720.0,
+        dpr: 1.0,
+    };
+    let opened = host
+        .open_with_admission(options.clone(), false, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap();
+    assert!(opened.reused);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let unchanged = host
+        .use_profile_with_admission("shared-test", || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap();
+    assert!(unchanged.reused);
+    let refused = host
+        .use_profile_with_admission("another-profile", || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "browser_runtime_missing: install or recheck");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(host.status(), crate::BrowserStatus::Running);
+    connection.close("fixture crash");
+    assert!(host.page().is_some());
+    let error = host
+        .open_with_admission(options, false, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error, "browser_runtime_missing: install or recheck");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     host.close().await;
 }
 
@@ -945,4 +1008,43 @@ async fn discarding_target_that_stays_open_keeps_lease_and_returns_error() {
     // Clean teardown restores everything.
     stop(only).await;
     assert!(!ProfileLease::leased_dirs().contains(&dir));
+}
+
+#[tokio::test]
+async fn owned_target_applies_chrome_identity_and_metadata_without_touching_attached() {
+    let dir = PathBuf::from(format!("/fake-profile/{}", uuid::Uuid::new_v4()));
+    let connection = FakeConnection::new();
+    *connection.version_reply.lock() = json!({
+        "product": "HeadlessChrome/158.0.8127.89",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+    });
+    let lease = acquire(dir, connection.clone(), Arc::new(AtomicUsize::new(0))).await;
+    let runtime = Arc::new(from_lease(lease, Viewport::default(), hub()).await.unwrap());
+    let overrides = connection.params("Emulation.setUserAgentOverride");
+    assert_eq!(overrides.len(), 1);
+    assert_eq!(connection.count("Network.setUserAgentOverride"), 0);
+    assert_eq!(
+        overrides[0]["userAgent"],
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    );
+    assert!(overrides[0].get("acceptLanguage").is_none());
+    let metadata = &overrides[0]["userAgentMetadata"];
+    assert_eq!(metadata["fullVersion"], "158.0.8127.89");
+    assert_eq!(metadata["mobile"], false);
+    assert_eq!(metadata["wow64"], false);
+    assert!(metadata["brands"]
+        .as_array()
+        .is_some_and(|brands| brands.iter().any(|entry| entry["brand"] == "Google Chrome")));
+    assert!(metadata["fullVersionList"]
+        .as_array()
+        .is_some_and(|brands| brands
+            .iter()
+            .any(|entry| entry["version"] == "158.0.8127.89")));
+
+    connection.state.lock().requests.clear();
+    prepare_target(&runtime.client, runtime.page.target_id(), None)
+        .await
+        .unwrap();
+    assert_eq!(connection.count("Emulation.setUserAgentOverride"), 0);
+    stop(runtime).await;
 }

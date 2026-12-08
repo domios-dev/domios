@@ -85,6 +85,7 @@ afterEach(async () => {
   bridge.__setListenForTest(null);
   window.sessionStorage.clear();
   window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("a reload restore lands behind the user's navigation", () => {

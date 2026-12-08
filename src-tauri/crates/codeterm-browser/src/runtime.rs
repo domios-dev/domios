@@ -1,9 +1,11 @@
 use super::cdp::{CdpClient, PageChannel, CONNECT_DEADLINE};
-use super::cdp_wire::{
-    headful_user_agent, parse_targets, pick_page_target, EventFilter, SessionFilter,
+use super::cdp_wire::{parse_targets, pick_page_target, EventFilter, SessionFilter};
+use super::identity::{
+    chrome_identity, family_for_binary, launch_user_agent, parse_browser_version_reply,
+    probe_binary_version, HostIdentity,
 };
 use super::launch::{launch_args, validate_loopback_endpoint, LaunchSpec};
-use super::locator::locate;
+use super::locator::{locate, HostOs, LocatedBrowser};
 #[cfg(test)]
 use super::process::CLOSE_DEADLINE;
 use super::process::{BrowserProcess, CloseOutcome, KILL_DEADLINE, READY_DEADLINE};
@@ -59,6 +61,7 @@ impl Runtime {
 
 pub(super) async fn launch(
     configured_binary: Option<PathBuf>,
+    selected: Option<LocatedBrowser>,
     layout: &ProfileLayout,
     profile: ProfileKind,
     exclusive: bool,
@@ -73,6 +76,7 @@ pub(super) async fn launch(
         let lease = ProfileLease::acquire_with(dir, exclusive, move || async move {
             launch_shared(
                 configured_binary,
+                selected,
                 launch_dir,
                 launch_profile,
                 exclusive,
@@ -89,15 +93,19 @@ pub(super) async fn launch(
 
 async fn launch_shared(
     configured_binary: Option<PathBuf>,
+    selected: Option<LocatedBrowser>,
     profile_dir: PathBuf,
     profile: ProfileKind,
     exclusive: bool,
     viewport: Viewport,
 ) -> Result<SharedBrowser, String> {
-    let located = tokio::task::spawn_blocking(move || locate(configured_binary.as_deref()))
-        .await
-        .map_err(|error| format!("browser lookup task failed: {error}"))?
-        .map_err(|error| error.to_string())?;
+    let located = match selected {
+        Some(located) => located,
+        None => tokio::task::spawn_blocking(move || locate(configured_binary.as_deref()))
+            .await
+            .map_err(|error| format!("browser lookup task failed: {error}"))?
+            .map_err(|error| error.to_string())?,
+    };
     match &profile {
         ProfileKind::Clean { .. } => tokio::fs::create_dir_all(&profile_dir)
             .await
@@ -114,17 +122,35 @@ async fn launch_shared(
             }
         }
     }
+    let host_os = HostOs::current();
+    let family = family_for_binary(located.family, &located.binary);
+    let launch_ua = probe_binary_version(host_os, &located.binary)
+        .await
+        .and_then(|version| launch_user_agent(&version, host_os, family));
     let args = launch_args(&LaunchSpec {
         profile_dir: &profile_dir,
         width: viewport.width,
         height: viewport.height,
         initial_url: "about:blank",
+        user_agent: launch_ua.as_deref(),
+        os: host_os,
+        family,
     });
     let process = match BrowserProcess::spawn(&located.binary, &args, READY_DEADLINE).await {
         Ok(process) => Arc::new(process),
         Err(error) => {
             if !error.process_may_be_running {
                 discard_profile(&profile, &profile_dir).await;
+            }
+            if !error.process_may_be_running {
+                let binary = located.binary.clone();
+                let still_usable =
+                    tokio::task::spawn_blocking(move || super::runtime_settings::usable(&binary))
+                        .await
+                        .unwrap_or(false);
+                if error.executable_unavailable() || !still_usable {
+                    return Err("browser_runtime_missing: The selected browser is no longer available; choose a browser in Settings and recheck.".into());
+                }
             }
             let detail = foreign_profile_error(&profile_dir, &error.to_string());
             return Err(format!(
@@ -393,13 +419,17 @@ async fn prepare_target(
         .send("Browser.getVersion", json!({}))
         .await
         .map_err(cdp)?;
-    if let Some(user_agent) = version.get("userAgent").and_then(Value::as_str) {
-        page.send(
-            "Network.setUserAgentOverride",
-            json!({ "userAgent": headful_user_agent(user_agent), "acceptLanguage": "en-US,en" }),
-        )
-        .await
-        .map_err(cdp)?;
+    if let Some(browser) = parse_browser_version_reply(&version) {
+        let host = tokio::task::spawn_blocking(HostIdentity::current)
+            .await
+            .map_err(|error| format!("host identity task failed: {error}"))?;
+        if let Some(override_spec) = chrome_identity(&browser, &host) {
+            let params = serde_json::to_value(override_spec)
+                .map_err(|error| format!("serialize user agent override: {error}"))?;
+            page.send("Emulation.setUserAgentOverride", params)
+                .await
+                .map_err(cdp)?;
+        }
     }
     let window_id = client
         .send(

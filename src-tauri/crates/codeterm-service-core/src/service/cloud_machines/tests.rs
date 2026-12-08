@@ -48,6 +48,7 @@ pub(super) struct FakeProvisioningPort {
     pub(super) renew_outcomes: Mutex<VecDeque<Result<(), CloudError>>>,
     wake_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     usage: Mutex<CloudUsageSummary>,
+    cold_wakes: Mutex<Vec<(String, Option<String>)>>,
     created_by_req_id: Mutex<BTreeMap<String, ProvisionedMachine>>,
     next_id: AtomicUsize,
 }
@@ -90,6 +91,7 @@ impl FakeProvisioningPort {
                 period_end_at: Some(1_800_000_000),
                 ..Default::default()
             }),
+            cold_wakes: Mutex::new(Vec::new()),
             created_by_req_id: Mutex::new(BTreeMap::new()),
             next_id: AtomicUsize::new(1),
         })
@@ -165,6 +167,18 @@ impl CloudProvisioningPort for FakeProvisioningPort {
                 .now_ms()
                 .saturating_add(self.lease_duration_ms.load(Ordering::SeqCst)),
         })
+    }
+
+    async fn wake_cold(
+        &self,
+        machine_id: &str,
+        request_id: &str,
+        params: &CloudColdWakeParams,
+    ) -> Result<ProvisionedMachine, CloudError> {
+        self.cold_wakes
+            .lock()
+            .push((machine_id.to_owned(), params.archive_id.clone()));
+        self.wake(machine_id, request_id).await
     }
 
     async fn sleep(
@@ -1169,3 +1183,5 @@ async fn apply_unconfirmed_prevents_reapply_and_peer_drain_gate_refuses_writes_a
 }
 
 mod wake_hours;
+
+mod usage_hydration;

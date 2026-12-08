@@ -113,3 +113,22 @@ fn reflection_block_substitutes_the_supplied_values() {
     assert!(filled.contains("523"));
     assert!(!filled.contains("{trigger}") && !filled.contains("{closed}"));
 }
+
+#[test]
+fn codeterm_rule_composes_rich_rendering_guidance_once_and_preserves_revision() {
+    let guidance = RICH_RENDERING_GUIDANCE.trim();
+    assert!(!guidance.is_empty(), "an empty fragment proves nothing");
+    assert_eq!(
+        CODETERM_RULE.matches(guidance).count(),
+        1,
+        "CODETERM_RULE must compose RICH_RENDERING_GUIDANCE exactly once"
+    );
+    let raw_rule = include_str!("../../../../prompts/codeterm_rule.md");
+    let raw_rev = crate::skill_mirror::extract_revision(raw_rule);
+    assert!(raw_rev > 0, "codeterm_rule.md must declare a revision");
+    assert_eq!(
+        crate::skill_mirror::extract_revision(CODETERM_RULE),
+        raw_rev,
+        "composed CODETERM_RULE must preserve codeterm_rule.md revision"
+    );
+}

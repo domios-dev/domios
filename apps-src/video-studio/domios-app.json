@@ -1,0 +1,142 @@
+{
+  "id": "video-studio",
+  "protocol_version": 1,
+  "version": "0.1.0",
+  "slug": "video-studio",
+  "title": "Video Studio",
+  "icon": "film",
+  "description": "Multi-track video editor, HTML overlay & shot-slot studio",
+  "entry": "index.html",
+  "open_handles": [
+    "render_progress",
+    "scene_register",
+    "timeline_sync",
+    "region_feedback",
+    "generation",
+    "open_project"
+  ],
+  "when": [
+    "edit, cut, or assemble video timelines",
+    "add HTML captions, word-highlight subtitles, titles, or lower thirds",
+    "lay out shot slots, generation placeholders, blends, or rough cuts",
+    "export video for Reels, Shorts, YouTube 16:9, Instagram 4:5, Square 1:1, or Threads"
+  ],
+  "cli": {
+    "command": "vs",
+    "help": "vs --help"
+  },
+  "skill": "video-studio",
+  "backend": {
+    "cmd": "node",
+    "args": ["dist/server/index.mjs"],
+    "mount": "/api",
+    "health": "/api/health"
+  },
+  "embeds": [
+    {
+      "id": "shots",
+      "title": "Shots",
+      "description": "Shot strip with thumbnails, captions, status, and approve/redo controls.",
+      "route": "/embed/shots",
+      "params": {
+        "type": "object",
+        "required": ["ids"],
+        "properties": {
+          "project": { "type": "string", "minLength": 1 },
+          "ids": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "maxItems": 24
+          }
+        },
+        "additionalProperties": false
+      },
+      "height": { "min": 180, "max": 420, "default": 260 },
+      "open_object": "project"
+    },
+    {
+      "id": "timeline-range",
+      "title": "Timeline range",
+      "description": "Interactive slice of the timeline between two timecodes.",
+      "route": "/embed/timeline-range",
+      "params": {
+        "type": "object",
+        "required": ["startSec", "endSec"],
+        "properties": {
+          "project": { "type": "string", "minLength": 1 },
+          "startSec": { "type": "number", "minimum": 0 },
+          "endSec": { "type": "number", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "height": { "min": 160, "max": 360, "default": 220 },
+      "open_object": "project"
+    },
+    {
+      "id": "take-compare",
+      "title": "Take comparison",
+      "description": "Side-by-side comparison of candidate takes for a shot.",
+      "route": "/embed/take-compare",
+      "params": {
+        "type": "object",
+        "required": ["shotId", "takes"],
+        "properties": {
+          "project": { "type": "string", "minLength": 1 },
+          "shotId": { "type": "string", "minLength": 1 },
+          "takes": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 2,
+            "maxItems": 6
+          }
+        },
+        "additionalProperties": false
+      },
+      "height": { "min": 220, "max": 480, "default": 320 },
+      "open_object": "shotId"
+    },
+    {
+      "id": "render-progress",
+      "title": "Render progress",
+      "description": "Live stage, percent, ETA, and latest rendered frame thumbnail.",
+      "route": "/embed/render-progress",
+      "live": true,
+      "throttle_ms": 500,
+      "params": {
+        "type": "object",
+        "required": ["jobId"],
+        "properties": {
+          "project": { "type": "string", "minLength": 1 },
+          "jobId": { "type": "string", "minLength": 1 },
+          "shotId": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "height": { "min": 140, "max": 280, "default": 180 },
+      "open_object": "shotId"
+    },
+    {
+      "id": "references",
+      "title": "Reference frames",
+      "description": "Compact keyframe and reference thumbnails with open/compare actions.",
+      "route": "/embed/references",
+      "params": {
+        "type": "object",
+        "required": ["shotId"],
+        "properties": {
+          "project": { "type": "string", "minLength": 1 },
+          "shotId": { "type": "string", "minLength": 1 },
+          "refs": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "maxItems": 16
+          }
+        },
+        "additionalProperties": false
+      },
+      "height": { "min": 180, "max": 400, "default": 240 },
+      "open_object": "shotId"
+    }
+  ]
+}

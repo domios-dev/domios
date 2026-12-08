@@ -125,13 +125,13 @@ fn meta_header_is_first_line_and_excluded_from_messages() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s.jsonl");
     let mut h = ChatBackendHistory::open_at(path.clone());
-    h.ensure_meta(&json!({ "systemPrompt": "You are X", "preset": "p" }));
+    h.ensure_meta(&json!({ "hostSystemPrompt": "You are X", "preset": "p" }));
     h.upsert(&[msg("1", "hi")]);
 
     let read = read_messages(&path);
     assert_eq!(read.len(), 1, "meta line is not a message");
     let meta = read_meta(&path).expect("meta persisted");
-    assert_eq!(meta["systemPrompt"], "You are X");
+    assert_eq!(meta["hostSystemPrompt"], "You are X");
     assert_eq!(meta["preset"], "p");
 
     // First physical line is the meta header.

@@ -119,6 +119,10 @@ impl AgentCommandProvider for JsAgentCommandHandler {
         })
     }
 
+    fn is_read_only_verb(&self, verb: &str) -> bool {
+        self.read_only_verbs.iter().any(|name| name == verb)
+    }
+
     fn on_agent_command(
         &self,
         session_id: &str,

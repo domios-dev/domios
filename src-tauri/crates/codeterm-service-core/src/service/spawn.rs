@@ -2,7 +2,7 @@ use crate::service::MuxEmitCause;
 
 use serde::{Deserialize, Serialize};
 
-use super::orchestrator::launch_agent_in_background_with_env;
+use super::orchestrator::launch_agent_in_background_with_cron;
 use super::ServiceContext;
 use crate::agent::registry::AgentRegistry;
 
@@ -49,7 +49,7 @@ mod spawn_reasoning_effort;
 #[cfg(test)]
 pub(crate) use spawn_identity::task_spawn_handle;
 pub(crate) use spawn_identity::{
-    now_unix_secs, params_caller_tab_id, roleless_spawner, spawn_caller_tab_id,
+    now_unix_secs, params_caller_tab_id, roleless_spawner, spawn_caller_tab_id, spec_caller_tab_id,
     stamp_launch_authority, task_binding_from_spawn,
 };
 pub use spawn_reasoning_effort::validate_agent_reasoning_effort;
@@ -223,6 +223,7 @@ impl ServiceContext {
         emit_state_change: bool,
     ) -> Result<TabHandle, String> {
         if !matches!(&spec.command, TabCommand::Shell) {
+            self.validate_spawn_tab_workspace(&spec)?;
             self.validate_request_cwd(
                 spec.workspace_id.as_deref(),
                 spec.parent_tab_id
@@ -325,21 +326,9 @@ impl ServiceContext {
             self.notify_model_fallback(notice);
         }
 
-        let (ws_id, ws_cwd, ws_provisioned_cwd) = {
-            let mux = self.mux.read();
-            let id = resolve_spawn_workspace_id(
-                spec.workspace_id.clone(),
-                spec.parent_tab_id.as_deref(),
-                spawn_caller_tab_id(&agent, &spec),
-                |pid| mux.find_workspace_for_tab(pid),
-                mux.get_active_workspace().map(|w| w.id.clone()),
-                mux.list_workspaces().first().map(|w| w.id.clone()),
-            )?;
-            let workspace = mux.get_workspace(&id);
-            let cwd = workspace.and_then(|ws| ws.cwd.clone());
-            let provisioned_cwd = workspace.and_then(|ws| ws.provisioned_cwd.clone());
-            (id, cwd, provisioned_cwd)
-        };
+        let resolved_ws = self.resolve_guarded_agent_workspace_for_spec(&spec)?;
+        let (ws_id, ws_cwd, ws_provisioned_cwd) =
+            (resolved_ws.id, resolved_ws.cwd, resolved_ws.provisioned_cwd);
 
         // Authorized before the tab exists: a non-member caller must never leave
         // an orphan agent behind.
@@ -364,6 +353,7 @@ impl ServiceContext {
         );
         let tab_created_by_spawn = agent.existing_tab_id.is_none();
 
+        let cron_launch = self.claim_cron_allocation_from_spec(&spec)?;
         let gate = self.limit_gate();
         let tab_id = {
             let mut mux = self.mux.write();
@@ -542,11 +532,13 @@ impl ServiceContext {
         if let Some(binding) = task_binding_from_spawn(&agent) {
             let _ = self.mux.write().set_task_binding_once(&tab_id, binding);
         }
-        if let Err(error) = self.ensure_agent_pad(&tab_id) {
-            if tab_created_by_spawn {
-                self.rollback_provisional_tab(&ws_id, &tab_id);
+        if cron_launch.is_none() {
+            if let Err(error) = self.ensure_agent_pad(&tab_id) {
+                if tab_created_by_spawn {
+                    self.rollback_provisional_tab(&ws_id, &tab_id);
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         if let Some(tab) = self.mux.write().get_tab_mut(&tab_id) {
             persist_model_launch_identity(tab, agent.planned_model.as_deref(), &model_resolution);
@@ -690,7 +682,7 @@ impl ServiceContext {
             false,
             spawn_input.confirmed_first_turn.as_deref(),
         );
-        launch_agent_in_background_with_env(
+        launch_agent_in_background_with_cron(
             self.clone(),
             tab_id.clone(),
             launch_cmd,
@@ -703,8 +695,8 @@ impl ServiceContext {
             agent.extra_env.clone(),
             task_identity,
             ready_tx,
-            None,
-        );
+            cron_launch,
+        )?;
 
         self.record_kpi_tab_created(&tab_id, crate::agent::kpi_ledger::TabCreatedKind::Agent);
         let budget_notice = self.workspace_tab_budget_notice(&ws_id);

@@ -1,5 +1,7 @@
 import React from "react";
+import { hasYoutubeMarkers, splitYoutubeMarkers } from "@codeterm/chat-core";
 import { DsText } from "../blocks/DsText";
+import { YoutubeEmbedCard } from "../YoutubeEmbedCard";
 import { ClipboardList, FileText, ListChecks } from "lucide-react";
 import { extractPlanRefs, linkifyPlanRefs, type PlanRefLinkSegment } from "./planRefs";
 import { canonicalMentions, type CanonicalMention } from "./canonicalMentions";
@@ -71,6 +73,21 @@ export function LinkedText(props: Props) {
 }
 
 function MentionLinkedText(props: Props) {
+  if (hasYoutubeMarkers(props.text)) {
+    return (
+      <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        {splitYoutubeMarkers(props.text).map((segment, index) =>
+          segment.kind === "youtube"
+            ? <YoutubeEmbedCard key={`yt:${segment.marker.start}`} marker={segment.marker} />
+            : <MentionOnlyLinkedText key={`text:${index}`} {...props} text={segment.value} />,
+        )}
+      </span>
+    );
+  }
+  return <MentionOnlyLinkedText {...props} />;
+}
+
+function MentionOnlyLinkedText(props: Props) {
   const host = useChatBlockHost();
   // Without a mention host, task ids keep the plan-reference path that resolvePlanRef serves.
   const mentions = canonicalMentions(props.text).filter((mention) => mention.kind !== "task" || host.mentions);

@@ -18,6 +18,13 @@ macro_rules! agent_provider_integration {
             false
         }
 
+        /// Provider-declared user skill directory where Domios mirrors its
+        /// owned skill stub (from `manifest.skills.dir`), when distinct from
+        /// the shared `~/.agents/skills` root.
+        fn skill_mirror_dir(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+
         /// Install the mem bridge payload in whatever slot this provider
         /// reads at session start. MUST NOT write into user-owned skill dirs
         /// (`~/.claude/skills/`, `~/.agents/skills/`).

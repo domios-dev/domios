@@ -14,11 +14,12 @@ pub(crate) struct TimelineSegment {
 pub(crate) fn project_timeline(segments: Vec<TimelineSegment>) -> Vec<ChatMsg> {
     let mut output = Vec::new();
     let mut previous_session_id: Option<String> = None;
-    for segment in segments {
+    for (index, segment) in segments.into_iter().enumerate() {
         if let (Some(previous), Some(boundary)) =
             (previous_session_id.as_deref(), segment.boundary_before)
         {
             let mut message = boundary_message(previous, &segment.session_id, boundary);
+            message.id.push_str(&format!(":{index}"));
             message.seq = sequence(output.len());
             output.push(message);
         }
@@ -36,10 +37,11 @@ pub(crate) fn project_timeline(segments: Vec<TimelineSegment>) -> Vec<ChatMsg> {
 
 pub fn archived_provider_sessions(
     svc: &ServiceContext,
+    tab_id: &str,
     archives: &[ContextEpochArchive],
     current_session_id: &str,
 ) -> Vec<ChatMsg> {
-    let mut segments = archived_segments(svc, archives);
+    let mut segments = archived_segments(svc, tab_id, archives);
     if let Some(previous) = archives.last() {
         segments.push(TimelineSegment {
             session_id: current_session_id.to_owned(),
@@ -53,11 +55,12 @@ pub fn archived_provider_sessions(
 
 pub fn project_with_archived_provider_sessions(
     svc: &ServiceContext,
+    tab_id: &str,
     archives: &[ContextEpochArchive],
     current_session_id: &str,
     current_messages: Vec<ChatMsg>,
 ) -> Vec<ChatMsg> {
-    let mut segments = archived_segments(svc, archives);
+    let mut segments = archived_segments(svc, tab_id, archives);
     segments.push(TimelineSegment {
         session_id: current_session_id.to_owned(),
         boundary_before: archives.last().map(|archive| archive.boundary),
@@ -67,29 +70,426 @@ pub fn project_with_archived_provider_sessions(
     project_timeline(segments)
 }
 
+#[derive(Debug)]
+pub struct IncrementalHandoff {
+    pub messages: Vec<ChatMsg>,
+    pub reference: serde_json::Value,
+}
+
+fn is_host_retained_handoff(svc: &ServiceContext, archive: &ContextEpochArchive) -> bool {
+    archive.visit.is_none()
+        && archive.transport == ContextEpochTransport::ChatBackend
+        && archive.boundary == ContextEpochBoundary::ProviderHandoff
+        && svc
+            .agent_registry
+            .with_provider(&archive.provider, |provider| provider.agent_runtime())
+            .flatten()
+            .is_some_and(|capability| {
+                crate::service::agent_runtime::transcript::enabled(&capability)
+            })
+}
+
+pub fn incremental_handoff(
+    svc: &ServiceContext,
+    tab_id: &str,
+    archives: &[ContextEpochArchive],
+    target: &ContextEpochArchive,
+) -> Result<IncrementalHandoff, String> {
+    let index = archives
+        .iter()
+        .rposition(|archive| archive == target)
+        .ok_or("provider_switch_resume_unverified: visit no longer belongs to this tab")?;
+    if target
+        .visit
+        .as_ref()
+        .is_none_or(|visit| visit.tab_id != tab_id)
+    {
+        return Err(
+            "provider_switch_history_unverified: target visit is not owned by this tab".into(),
+        );
+    }
+    let mut result = Vec::new();
+    let mut references = std::collections::VecDeque::new();
+    let mut intervening = 0usize;
+    for (archive_index, archive) in archives.iter().enumerate().skip(index + 1) {
+        let host_retained = is_host_retained_handoff(svc, archive);
+        if !host_retained
+            && archive
+                .visit
+                .as_ref()
+                .is_none_or(|visit| visit.tab_id != tab_id)
+        {
+            return Err(
+                "provider_switch_history_unverified: intervening visit is not owned by this tab"
+                    .into(),
+            );
+        }
+        if archive.provider == target.provider
+            && archive.session_id == target.session_id
+            && archive.cwd == target.cwd
+            && archive.transport == target.transport
+            && archive
+                .visit
+                .as_ref()
+                .zip(target.visit.as_ref())
+                .is_some_and(|(left, right)| {
+                    left.account_id == right.account_id
+                        && left.account_namespace == right.account_namespace
+                        && left.launch_profile == right.launch_profile
+                })
+        {
+            continue;
+        }
+        intervening += 1;
+        let rows = archived_session_messages(svc, archive);
+        if rows
+            .iter()
+            .any(|row| row.system_subtype.as_deref() == Some("archived_session_unavailable"))
+        {
+            return Err(
+                "provider_switch_history_unavailable: incremental visit cannot be read".into(),
+            );
+        }
+        let (session_id, end) = if let Some(visit) = archive.visit.as_ref() {
+            let invocation = crate::service::provider_accounts::recorded_invocation(
+                svc,
+                &archive.provider,
+                visit.account_id.as_deref(),
+                visit.account_namespace.as_deref(),
+            )?;
+            let end = codeterm_plugin::provider_account::with_context(invocation, || {
+                super::history_gap::visit_end_offset(svc, archive)
+            })?;
+            (
+                super::history_gap::visit_key(&visit.id, &archive.session_id),
+                end,
+            )
+        } else {
+            (archive.session_id.clone(), None)
+        };
+        if references.len() == 16 {
+            references.pop_front();
+        }
+        references.push_back(serde_json::json!({
+            "archive_index": archive_index,
+            "provider": archive.provider,
+            "session_id": session_id,
+            "source": match archive.transport {
+                ContextEpochTransport::AgentProvider => "provider_session",
+                ContextEpochTransport::ChatBackend => "chat_backend",
+            },
+            "before_offset": end,
+        }));
+        result.extend(rows);
+    }
+    result.retain(|row| {
+        row.from_context.as_deref()
+            != Some(crate::service::provider_handoff::input::HANDOFF_CONTEXT)
+            && !codeterm_wire::message_markers::parse_host_injected(&row.content).is_some_and(
+                |frame| {
+                    frame.attrs.get("context").is_some_and(|context| {
+                        context == crate::service::provider_handoff::input::HANDOFF_CONTEXT
+                    })
+                },
+            )
+    });
+    Ok(IncrementalHandoff {
+        messages: result,
+        reference: serde_json::json!({
+            "tab_id": tab_id,
+            "archive_index_after": index,
+            "archive_index_through": archives.len().saturating_sub(1),
+            "intervening_visits": intervening,
+            "earlier_references_omitted": intervening.saturating_sub(references.len()),
+            "visits": references,
+        }),
+    })
+}
+
+pub fn validate_resume_visit(
+    svc: &ServiceContext,
+    tab_id: &str,
+    archive: &ContextEpochArchive,
+) -> Result<(), String> {
+    let visit = archive
+        .visit
+        .as_ref()
+        .filter(|visit| visit.tab_id == tab_id)
+        .ok_or("provider_switch_resume_unverified: visit ownership is unavailable")?;
+    if visit.id.is_empty() {
+        return Err("provider_switch_resume_unverified: visit identity is unavailable".into());
+    }
+    let rows = archived_session_messages(svc, archive);
+    if rows
+        .iter()
+        .any(|row| row.system_subtype.as_deref() == Some("archived_session_unavailable"))
+    {
+        return Err(
+            "provider_switch_resume_unavailable: recorded session history cannot be verified"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub fn current_visit_messages(
+    svc: &ServiceContext,
+    archives: &[ContextEpochArchive],
+    source: &crate::multiplexer::types::Tab,
+    current: Vec<ChatMsg>,
+) -> Result<Vec<ChatMsg>, String> {
+    let session = source
+        .agent_session_id
+        .as_deref()
+        .ok_or("provider_switch_history_unavailable: source session is missing")?;
+    let previous = archives.iter().rev().find(|archive| {
+        archive.provider == source.agent_type.as_deref().unwrap_or_default()
+            && archive.session_id == session
+            && archive.cwd == source.cwd.as_deref().unwrap_or_default()
+            && archive.visit.as_ref().is_some_and(|visit| {
+                visit.tab_id == source.id
+                    && visit.account_id
+                        == source
+                            .restorable_launch
+                            .account_id
+                            .clone()
+                            .filter(|id| id != "default")
+                    && visit.account_namespace == source.restorable_launch.account_namespace
+                    && visit.launch_profile
+                        == crate::service::agent_runtime::launch_profile::of_tab(source)
+            })
+    });
+    if let Some(previous) = previous {
+        let prior_visit = previous
+            .visit
+            .as_ref()
+            .ok_or("provider_switch_history_unverified: source visit lacks provenance")?;
+        let session_key =
+            super::history_gap::visit_key(&format!("current-{}", prior_visit.id), session);
+        let invocation = crate::service::provider_accounts::recorded_invocation(
+            svc,
+            &previous.provider,
+            prior_visit.account_id.as_deref(),
+            prior_visit.account_namespace.as_deref(),
+        )?;
+        let (current, window_start) = codeterm_plugin::provider_account::with_context(
+            invocation,
+            || -> Result<(Vec<ChatMsg>, u64), String> {
+                validate_visit_records(svc, previous)?;
+                let (rows, start) = match previous.transport {
+                    ContextEpochTransport::AgentProvider => {
+                        super::session_chat_window(svc, &previous.provider, &previous.cwd, session)?
+                    }
+                    ContextEpochTransport::ChatBackend => {
+                        let (rows, start, _) = super::runtime_stored::visit_window(
+                            svc,
+                            &previous.provider,
+                            &previous.cwd,
+                            session,
+                            None,
+                        )?;
+                        (rows, start)
+                    }
+                };
+                let kind = match previous.transport {
+                    ContextEpochTransport::AgentProvider => {
+                        crate::agent::chat_types::ChatHistorySource::ProviderSession
+                    }
+                    ContextEpochTransport::ChatBackend => {
+                        crate::agent::chat_types::ChatHistorySource::ChatBackend
+                    }
+                };
+                let mut rows = rows;
+                super::stamp_session_incarnation(
+                    svc,
+                    &previous.provider,
+                    &previous.cwd,
+                    session,
+                    &mut rows,
+                )?;
+                let mut live = current;
+                super::stamp_session_incarnation(
+                    svc,
+                    &previous.provider,
+                    &previous.cwd,
+                    session,
+                    &mut live,
+                )?;
+                for row in live {
+                    if row.system_subtype.as_deref() == Some(super::history_gap::SUBTYPE) {
+                        continue;
+                    }
+                    if let Some(existing) = rows.iter_mut().find(|existing| existing.id == row.id) {
+                        let source_record =
+                            row.source_record.or_else(|| existing.source_record.take());
+                        let runtime_source_item_id = row
+                            .runtime_source_item_id
+                            .or_else(|| existing.runtime_source_item_id.take());
+                        *existing = ChatMsg {
+                            source_record,
+                            runtime_source_item_id,
+                            ..row
+                        };
+                    } else {
+                        rows.push(row);
+                    }
+                }
+                let gap_start = current_visit_gap_start(prior_visit, start);
+                Ok((
+                    super::history_gap::bounded(kind, &session_key, gap_start, rows),
+                    start,
+                ))
+            },
+        )?;
+        if !svc.mux.read().get_tab(&source.id).is_some_and(|tab| {
+            crate::service::messenger::switch_handoff::same_binding(source, tab)
+                && tab.context_epoch_archives == source.context_epoch_archives
+        }) {
+            return Err(
+                "provider_switch_superseded: current visit changed while reading history".into(),
+            );
+        }
+        rows_after_visit_at(previous, current, Some(window_start))
+    } else {
+        Ok(current)
+    }
+}
+
 fn archived_segments(
     svc: &ServiceContext,
+    tab_id: &str,
     archives: &[ContextEpochArchive],
 ) -> Vec<TimelineSegment> {
     archives
         .iter()
         .enumerate()
-        .map(|(index, archive)| TimelineSegment {
-            session_id: archive.session_id.clone(),
-            boundary_before: index
-                .checked_sub(1)
-                .and_then(|previous| archives.get(previous))
-                .map(|previous| previous.boundary),
-            read_only: true,
-            messages: archived_session_messages(svc, archive),
+        .map(|(index, archive)| {
+            let session_id = if let Some(visit) = &archive.visit {
+                super::history_gap::visit_key(&visit.id, &archive.session_id)
+            } else {
+                archive.session_id.clone()
+            };
+            let mut messages = if archive
+                .visit
+                .as_ref()
+                .is_some_and(|visit| visit.tab_id != tab_id)
+            {
+                vec![ChatMsg {
+                    id: format!("foreign-visit-{}", archive.session_id),
+                    kind: "system".into(),
+                    content: "Archived visit ownership is unavailable.".into(),
+                    system_subtype: Some("archived_session_unavailable".into()),
+                    ..Default::default()
+                }]
+            } else {
+                archived_session_messages(svc, archive)
+            };
+            if archive.visit.is_some() {
+                for message in &mut messages {
+                    if let Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
+                        session_id: gap_session,
+                        ..
+                    }) = &mut message.timeline_marker
+                    {
+                        *gap_session = session_id.clone();
+                    }
+                }
+            }
+            TimelineSegment {
+                session_id,
+                boundary_before: index
+                    .checked_sub(1)
+                    .and_then(|previous| archives.get(previous))
+                    .map(|previous| previous.boundary),
+                read_only: true,
+                messages,
+            }
         })
         .collect()
 }
 
 fn archived_session_messages(svc: &ServiceContext, archive: &ContextEpochArchive) -> Vec<ChatMsg> {
+    if let Some(visit) = &archive.visit {
+        return match crate::service::provider_accounts::recorded_invocation(
+            svc,
+            &archive.provider,
+            visit.account_id.as_deref(),
+            visit.account_namespace.as_deref(),
+        ) {
+            Ok(invocation) => codeterm_plugin::provider_account::with_context(invocation, || {
+                archived_session_messages_scoped(svc, archive)
+            }),
+            Err(error) => vec![ChatMsg {
+                id: format!("archived-account-unavailable-{}", archive.session_id),
+                kind: "system".into(),
+                content: format!("Archived provider account is unavailable: {error}"),
+                system_subtype: Some("archived_session_unavailable".into()),
+                ..Default::default()
+            }],
+        };
+    }
+    archived_session_messages_scoped(svc, archive)
+}
+
+fn archived_session_messages_scoped(
+    svc: &ServiceContext,
+    archive: &ContextEpochArchive,
+) -> Vec<ChatMsg> {
+    if let Err(error) = validate_visit_records(svc, archive) {
+        return vec![ChatMsg {
+            id: format!("archived-visit-unverified-{}", archive.session_id),
+            kind: "system".into(),
+            content: error,
+            system_subtype: Some("archived_session_unavailable".into()),
+            ..Default::default()
+        }];
+    }
     let result = match archive.transport {
         ContextEpochTransport::AgentProvider => {
-            super::session_chat_window(svc, &archive.provider, &archive.cwd, &archive.session_id)
+            let bounded_end = archive
+                .visit
+                .as_ref()
+                .and_then(|visit| visit.end_at.as_ref())
+                .and_then(|record| match record {
+                    codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                        record_start, ..
+                    } => Some(*record_start),
+                    _ => None,
+                });
+            let historical = bounded_end.map(|offset| -> Result<_, String> {
+                let path = svc
+                    .agent_registry
+                    .with_provider(&archive.provider, |provider| {
+                        provider.session_file_path_checked(&archive.cwd, &archive.session_id)
+                    })
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+                    .flatten()
+                    .ok_or("Archived session has no transcript path")?;
+                let record = codeterm_plugin::jsonl_window::read_records_from(&path, offset, 1)
+                    .map_err(|error| error.to_string())?;
+                if record.new_offset <= offset {
+                    return Err("Archived visit end is unavailable".into());
+                }
+                let page = super::session_window::parse_page_before(
+                    &svc.agent_registry,
+                    &archive.provider,
+                    &path,
+                    record.new_offset,
+                )?;
+                let (start, rows) =
+                    super::snapshot_rows::retain_tail(&page.messages, page.start_offset);
+                Ok((rows, start))
+            });
+            historical
+                .unwrap_or_else(|| {
+                    super::session_chat_window(
+                        svc,
+                        &archive.provider,
+                        &archive.cwd,
+                        &archive.session_id,
+                    )
+                })
                 .map(|(messages, start)| {
                     super::history_gap::bounded(
                         crate::agent::chat_types::ChatHistorySource::ProviderSession,
@@ -100,25 +500,70 @@ fn archived_session_messages(svc: &ServiceContext, archive: &ContextEpochArchive
                 })
         }
         ContextEpochTransport::ChatBackend => {
-            super::runtime_stored::archived_messages(svc, archive).and_then(|stored| match stored {
-                Some(messages) => Ok(messages),
-                None => svc
-                    .chatbackend_registry
-                    .get(&archive.provider)
-                    .ok_or_else(|| "chat backend provider is unavailable".to_owned())
-                    .and_then(|provider| {
-                        super::chatbackend_transcript_snapshot(
-                            provider.as_ref(),
-                            &archive.session_id,
-                            0,
-                        )
-                    })
-                    .map(|(messages, _)| messages),
-            })
+            if let Some(visit) = &archive.visit {
+                let end = visit
+                    .end_offset
+                    .ok_or_else(|| "Recorded runtime visit has no history cursor".to_owned());
+                end.and_then(|end| {
+                    super::runtime_stored::visit_window(
+                        svc,
+                        &archive.provider,
+                        &archive.cwd,
+                        &archive.session_id,
+                        Some(end),
+                    )
+                })
+                .map(|(messages, start, _)| {
+                    super::history_gap::bounded(
+                        crate::agent::chat_types::ChatHistorySource::ChatBackend,
+                        &archive.session_id,
+                        start,
+                        messages,
+                    )
+                })
+            } else {
+                super::runtime_stored::archived_messages(svc, archive).and_then(|stored| {
+                    match stored {
+                        Some(messages) => Ok(messages),
+                        None => svc
+                            .chatbackend_registry
+                            .get(&archive.provider)
+                            .ok_or_else(|| "chat backend provider is unavailable".to_owned())
+                            .and_then(|provider| {
+                                super::chatbackend_transcript_snapshot(
+                                    provider.as_ref(),
+                                    &archive.session_id,
+                                    0,
+                                )
+                            })
+                            .map(|(messages, _)| messages),
+                    }
+                })
+            }
         }
     };
     match result {
-        Ok(messages) => messages,
+        Ok(mut messages) => match (|| {
+            if archive.visit.is_some() {
+                super::stamp_session_incarnation(
+                    svc,
+                    &archive.provider,
+                    &archive.cwd,
+                    &archive.session_id,
+                    &mut messages,
+                )?;
+            }
+            visit_messages(archive, messages)
+        })() {
+            Ok(messages) => messages,
+            Err(error) => vec![ChatMsg {
+                id: format!("archived-visit-unavailable-{}", archive.session_id),
+                kind: "system".into(),
+                content: format!("Archived provider visit is unavailable: {error}"),
+                system_subtype: Some("archived_session_unavailable".into()),
+                ..Default::default()
+            }],
+        },
         Err(error) => {
             log::warn!(
                 "[tab_chat.archive] provider={} session={} unavailable: {}",
@@ -135,6 +580,335 @@ fn archived_session_messages(svc: &ServiceContext, archive: &ContextEpochArchive
             }]
         }
     }
+}
+
+pub(super) fn validate_visit_records(
+    svc: &ServiceContext,
+    archive: &ContextEpochArchive,
+) -> Result<(), String> {
+    let Some(visit) = &archive.visit else {
+        return Ok(());
+    };
+    let expected_identity = visit
+        .source_identity
+        .as_ref()
+        .ok_or("History visit transcript identity is unavailable")?;
+    if let Some(thread) = expected_identity.strip_prefix("structured:") {
+        if thread != archive.session_id.as_str()
+            || !matches!(visit.end_at.as_ref(), Some(codeterm_types::agent::delivery::SourceRecord::Structured { thread_id, .. }) if thread_id.as_str() == thread)
+        {
+            return Err("History visit session identity changed".into());
+        }
+    } else {
+        let identity = super::session_file_identity(
+            svc,
+            &archive.provider,
+            &archive.cwd,
+            &archive.session_id,
+        )?;
+        if &identity != expected_identity {
+            return Err("History visit transcript identity changed".into());
+        }
+    }
+    for (record, expected) in [
+        (visit.start_after.as_ref(), visit.start_digest.as_ref()),
+        (visit.end_at.as_ref(), visit.end_digest.as_ref()),
+    ] {
+        if let Some(record @ codeterm_types::agent::delivery::SourceRecord::Jsonl { .. }) = record {
+            let mut probe = [ChatMsg {
+                source_record: Some(record.clone()),
+                ..Default::default()
+            }];
+            super::stamp_session_incarnation(
+                svc,
+                &archive.provider,
+                &archive.cwd,
+                &archive.session_id,
+                &mut probe,
+            )?;
+            if probe[0].source_record.as_ref() != Some(record) {
+                return Err("History visit transcript identity changed".into());
+            }
+            let expected = expected.ok_or("History visit record fingerprint is unavailable")?;
+            let actual = super::session_record_digest(
+                svc,
+                &archive.provider,
+                &archive.cwd,
+                &archive.session_id,
+                record,
+            )?;
+            if actual.as_ref() != Some(expected) {
+                return Err("History visit record changed".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn current_visit_gap_start(
+    prior_visit: &crate::multiplexer::types::ProviderSessionVisit,
+    window_start: u64,
+) -> u64 {
+    if prior_visit
+        .end_offset
+        .is_some_and(|prior_end| window_start <= prior_end)
+    {
+        return 0;
+    }
+    if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) =
+        prior_visit.end_at.as_ref()
+    {
+        if window_start <= *record_start {
+            return 0;
+        }
+    }
+    window_start
+}
+
+#[cfg(test)]
+pub(super) fn rows_after_visit(
+    previous: &ContextEpochArchive,
+    rows: Vec<ChatMsg>,
+) -> Result<Vec<ChatMsg>, String> {
+    rows_after_visit_at(previous, rows, None)
+}
+
+pub(super) fn rows_after_visit_at(
+    previous: &ContextEpochArchive,
+    mut rows: Vec<ChatMsg>,
+    window_start: Option<u64>,
+) -> Result<Vec<ChatMsg>, String> {
+    let Some(visit) = &previous.visit else {
+        return Ok(rows);
+    };
+    if let Some(prior_end) = visit.end_offset {
+        rows.retain(|row| {
+            !matches!(
+                row.timeline_marker.as_ref(),
+                Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
+                    before_offset,
+                    ..
+                }) if *before_offset <= prior_end
+            )
+        });
+    }
+    let Some(start_after) = &visit.end_at else {
+        return Ok(rows);
+    };
+    if matches!(
+        start_after,
+        codeterm_types::agent::delivery::SourceRecord::Structured { thread_id, .. }
+            if thread_id != &previous.session_id
+    ) {
+        return Err("visit cursor belongs to a different session".into());
+    }
+    if let codeterm_types::agent::delivery::SourceRecord::Jsonl {
+        incarnation,
+        record_start,
+        record_row,
+    } = start_after
+    {
+        let lower = (*record_start, *record_row);
+        let mut result = Vec::new();
+        for row in rows {
+            if let Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
+                before_offset,
+                ..
+            }) = &row.timeline_marker
+            {
+                if lower.0 < *before_offset
+                    && visit
+                        .end_offset
+                        .is_none_or(|prior_end| *before_offset > prior_end)
+                {
+                    result.push(row);
+                }
+                continue;
+            }
+            match &row.source_record {
+                Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    incarnation: found,
+                    record_start,
+                    record_row,
+                }) => {
+                    if found != incarnation {
+                        return Err("visit transcript incarnation changed".into());
+                    }
+                    if (*record_start, *record_row) > lower {
+                        result.push(row);
+                    }
+                }
+                Some(_) | None => result.push(row),
+            }
+        }
+        return Ok(result);
+    }
+    let source = |row: &ChatMsg| {
+        row.source_record.clone().or_else(|| {
+            row.runtime_source_item_id.as_ref().map(|item| {
+                codeterm_types::agent::delivery::SourceRecord::Structured {
+                    thread_id: previous.session_id.clone(),
+                    item_id: item.clone(),
+                }
+            })
+        })
+    };
+    let start_visible = rows
+        .iter()
+        .any(|row| source(row).as_ref() == Some(start_after));
+    let truncated = rows.iter().any(|row| {
+        matches!(
+            row.timeline_marker.as_ref(),
+            Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
+        )
+    });
+    let starts_at_or_after_prior = window_start
+        .zip(visit.end_offset)
+        .is_some_and(|(start, prior_end)| start >= prior_end);
+    let mut started = !start_visible && (truncated || starts_at_or_after_prior);
+    let mut result = Vec::new();
+    for row in rows {
+        let record = source(&row);
+        if !started {
+            if record.as_ref() == Some(start_after) {
+                started = true;
+            }
+            continue;
+        }
+        if record.as_ref() == Some(start_after) {
+            continue;
+        }
+        result.push(row);
+    }
+    if !started {
+        return Err("visit cursor is outside the available history window".into());
+    }
+    Ok(result)
+}
+
+pub(super) fn visit_messages(
+    archive: &ContextEpochArchive,
+    rows: Vec<ChatMsg>,
+) -> Result<Vec<ChatMsg>, String> {
+    let Some(visit) = &archive.visit else {
+        return Ok(rows);
+    };
+    let Some(end) = &visit.end_at else {
+        return Ok(Vec::new());
+    };
+    for record in [visit.start_after.as_ref(), Some(end)]
+        .into_iter()
+        .flatten()
+    {
+        if matches!(record, codeterm_types::agent::delivery::SourceRecord::Structured { thread_id, .. } if thread_id != &archive.session_id)
+        {
+            return Err("visit cursor belongs to a different session".into());
+        }
+    }
+    if visit.start_after.as_ref() == Some(end) {
+        return Ok(Vec::new());
+    }
+    if let codeterm_types::agent::delivery::SourceRecord::Jsonl {
+        incarnation,
+        record_start,
+        record_row,
+    } = end
+    {
+        let upper = (*record_start, *record_row);
+        let lower = match &visit.start_after {
+            None => None,
+            Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                incarnation: prior,
+                record_start,
+                record_row,
+            }) if prior == incarnation => Some((*record_start, *record_row)),
+            Some(_) => {
+                return Err("visit cursor belongs to a different transcript incarnation".into())
+            }
+        };
+        let mut saw_end = false;
+        let mut result = Vec::new();
+        for row in rows {
+            if let Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
+                before_offset,
+                ..
+            }) = &row.timeline_marker
+            {
+                if lower.is_none_or(|(start, _)| start < *before_offset) {
+                    result.push(row);
+                }
+                continue;
+            }
+            let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                incarnation: found,
+                record_start,
+                record_row,
+            }) = &row.source_record
+            else {
+                continue;
+            };
+            if found != incarnation {
+                return Err("visit transcript incarnation changed".into());
+            }
+            let position = (*record_start, *record_row);
+            if position == upper {
+                saw_end = true;
+            }
+            if position <= upper && lower.is_none_or(|start| position > start) {
+                result.push(row);
+            }
+        }
+        return if saw_end {
+            Ok(result)
+        } else {
+            Err("visit end cursor is unavailable".into())
+        };
+    }
+    let source = |row: &ChatMsg| {
+        row.source_record.clone().or_else(|| {
+            row.runtime_source_item_id.as_ref().map(|item| {
+                codeterm_types::agent::delivery::SourceRecord::Structured {
+                    thread_id: archive.session_id.clone(),
+                    item_id: item.clone(),
+                }
+            })
+        })
+    };
+    let start_visible = rows
+        .iter()
+        .any(|row| source(row).as_ref() == visit.start_after.as_ref());
+    let truncated = rows.iter().any(|row| {
+        matches!(
+            row.timeline_marker.as_ref(),
+            Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
+        )
+    });
+    let mut started = visit.start_after.is_none() || (!start_visible && truncated);
+    let mut ended = false;
+    let mut result = Vec::new();
+    for row in rows {
+        let record = source(&row);
+        if !started {
+            if record.as_ref() == visit.start_after.as_ref() {
+                started = true;
+            }
+            continue;
+        }
+        if record.as_ref() == visit.start_after.as_ref() && visit.start_after.is_some() {
+            continue;
+        }
+        if ended && record.as_ref() != Some(end) {
+            break;
+        }
+        if record.as_ref() == Some(end) {
+            ended = true;
+        }
+        result.push(row);
+    }
+    if !started || !ended {
+        return Err("visit cursor is outside the available history window".into());
+    }
+    Ok(result)
 }
 
 pub(crate) fn retained_chat_backend_epoch(
@@ -205,107 +979,4 @@ fn sequence(index: usize) -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::agent::chat_types::{InteractiveElement, InteractiveOption, InteractiveQuestion};
-
-    fn interactive() -> Vec<InteractiveElement> {
-        vec![InteractiveElement::Question(InteractiveQuestion {
-            id: "question-1".into(),
-            tool_use_id: "tool-1".into(),
-            prompt: "Choose one".into(),
-            header: None,
-            options: vec![InteractiveOption {
-                value: Some("one".into()),
-                label: "One".into(),
-                description: None,
-            }],
-            multi_select: false,
-        })]
-    }
-
-    #[test]
-    fn provider_handoff_projects_previous_and_current_sessions_in_order() {
-        let rows = project_timeline(vec![
-            TimelineSegment {
-                session_id: "previous-session".into(),
-                boundary_before: None,
-                read_only: true,
-                messages: vec![ChatMsg {
-                    id: "previous-user".into(),
-                    kind: "user".into(),
-                    content: "earlier question".into(),
-                    interactive: interactive(),
-                    ..Default::default()
-                }],
-            },
-            TimelineSegment {
-                session_id: "current-session".into(),
-                boundary_before: Some(ContextEpochBoundary::ProviderHandoff),
-                read_only: false,
-                messages: vec![
-                    ChatMsg {
-                        id: "handoff-user".into(),
-                        kind: "user".into(),
-                        content: "Previous conversation handoff".into(),
-                        interactive: interactive(),
-                        ..Default::default()
-                    },
-                    ChatMsg {
-                        id: "current-reply".into(),
-                        kind: "assistant".into(),
-                        content: "continued".into(),
-                        ..Default::default()
-                    },
-                ],
-            },
-        ]);
-
-        assert_eq!(
-            rows.iter()
-                .map(|row| row.content.as_str())
-                .collect::<Vec<_>>(),
-            [
-                "earlier question",
-                "Provider handoff. Earlier conversation remains archived above.",
-                "Previous conversation handoff",
-                "continued",
-            ]
-        );
-        assert!(rows[0].id.starts_with("provider-session:previous-session:"));
-        assert!(rows[0].interactive.is_empty());
-        assert_eq!(rows[1].system_subtype.as_deref(), Some("provider_handoff"));
-        assert_eq!(rows[2].interactive.len(), 1);
-        assert_eq!(
-            rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
-            [0, 1, 2, 3]
-        );
-    }
-
-    #[test]
-    fn a_tool_kept_running_in_an_archived_session_reads_as_interrupted() {
-        let tool = || ChatMsg {
-            id: "tool".into(),
-            kind: "tool_call".into(),
-            tool_status: Some("running".into()),
-            ..Default::default()
-        };
-        let rows = project_timeline(vec![
-            TimelineSegment {
-                session_id: "previous-session".into(),
-                boundary_before: None,
-                read_only: true,
-                messages: vec![tool()],
-            },
-            TimelineSegment {
-                session_id: "current-session".into(),
-                boundary_before: Some(ContextEpochBoundary::ContextReset),
-                read_only: false,
-                messages: vec![tool()],
-            },
-        ]);
-        assert_eq!(rows[0].tool_status.as_deref(), Some("interrupted"));
-        assert_eq!(rows[0].tool_interrupted, Some(true));
-        assert_eq!(rows[2].tool_status.as_deref(), Some("running"));
-    }
-}
+mod tests;

@@ -10,11 +10,13 @@
 //! at startup and instantiates one generic `JsProvider` per plugin.
 
 mod agent_runtime;
+mod bundled_apps;
 mod capabilities;
 mod config;
 mod graph_nodes;
 mod methods;
 mod read_root;
+mod specializations;
 mod surfaces;
 mod tab_menu;
 mod view_host_actions;
@@ -29,14 +31,19 @@ pub(super) fn export_protocol_contracts(
     use ts_rs::TS;
     capabilities::DecisionModelManifestCapability::export_all(config)?;
     capabilities::ChatBackendCapability::export_all(config)?;
+    capabilities::TitlebarTrayCapability::export_all(config)?;
     graph_nodes::export_protocol_contracts(config)?;
     Ok(())
 }
 
 pub use agent_runtime::RuntimeManifestError;
+pub use bundled_apps::{
+    PluginBundledAppBackendSpec, PluginBundledAppDescriptor, PluginBundledAppManifest,
+    MAX_BUNDLED_APPS,
+};
 pub use capabilities::{
     Capabilities, ChatBackendCap, ChatPreprocessorCap, DecisionModelCap, SecretBackendCap,
-    WebhookReceiverCap, WebhookReceiverKind,
+    TitlebarTrayCap, TitlebarTrayConfig, WebhookReceiverCap, WebhookReceiverKind,
 };
 pub use config::{
     resolve_hook_event_roster, substitute_template, unknown_template_placeholder, CommandsConfig,
@@ -53,6 +60,10 @@ pub use graph_nodes::{
 };
 pub use methods::manifest_settings_sections;
 pub use read_root::ReadRootEnvironment;
+pub use specializations::{
+    PluginSpecializationDescriptor, PluginSpecializationManifest, VerifiedPluginVerb,
+    MAX_PLUGIN_SPECIALIZATIONS,
+};
 pub use surfaces::{SurfaceDecl, SurfaceRenderer, SurfaceRestore};
 pub use tab_menu::{TabMenuAction, TabMenuItem, MAX_TAB_MENU_ITEMS};
 pub use view_host_actions::{ViewHostAction, ViewInputs, MAX_VIEW_INPUT_FILES};
@@ -247,6 +258,22 @@ pub struct PluginManifest {
     /// Validated `iconColor`: a hex color or a `var(--ct-*)` theme token.
     #[serde(skip)]
     pub icon_color: Option<String>,
+
+    /// First-party Workspace Apps bundled inside the plugin directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<PluginBundledAppManifest>,
+
+    /// Filesystem-resolved bundled Workspace App descriptors, populated by `PluginManifest::load`.
+    #[serde(skip)]
+    pub resolved_apps: Vec<PluginBundledAppDescriptor>,
+
+    /// Read-only harness specializations bundled inside the plugin directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub specializations: Vec<PluginSpecializationManifest>,
+
+    /// Filesystem-resolved specialization descriptors, populated by `PluginManifest::load`.
+    #[serde(skip)]
+    pub resolved_specializations: Vec<PluginSpecializationDescriptor>,
 }
 
 impl PluginManifest {
@@ -291,6 +318,7 @@ fn default_capabilities() -> Capabilities {
         decision_model: Default::default(),
         glance_view: false,
         status_bubble: false,
+        titlebar_tray: TitlebarTrayCap::default(),
         view: false,
         media_delivery: None,
         binary_transfer: None,
@@ -304,9 +332,14 @@ fn default_capabilities() -> Capabilities {
         surfaces: Vec::new(),
         view_host_actions: Vec::new(),
         view_inputs: None,
+        input_slots: Vec::new(),
         unknown: Default::default(),
     }
 }
 
 #[cfg(test)]
+mod input_slots_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod titlebar_tray_tests;

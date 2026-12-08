@@ -47,6 +47,7 @@ export {
   parseDomiosAttributes,
   type ParsedDomiosMessage,
 } from "./domios";
+export { composeGuideQuestion, guideQuestionLabel } from "./guideQuestion";
 export { rawEnvelopeExclusions, type RawEnvelopeExclusion, type RawEnvelopeKind } from "./envelopeSpans";
 export { localThumbnailSource, normalizeToolRichResult, type ThumbnailSource } from "./toolRichResult";
 export {
@@ -253,12 +254,71 @@ export { emptyQuestionSelection, questionOptionValue, selectQuestionOption, sele
 export { placedAttachmentSegments, type PlacedAttachmentSegment } from "./userAttachments";
 export { envelopeRows, envelopeText, type MessageSegment, type EnvelopeRow } from "./envelope";
 
-export { parseDsCanvasFile, isDsCanvasFilePath, DS_CANVAS_FILE_FORMAT, DS_CANVAS_ITEM_KINDS, DS_CANVAS_ITEM_LIMIT, type DsCanvas, type DsCanvasItem, type DsCanvasItemKind, type DsCanvasView, type DsCanvasParse } from "./dsCanvas";
-export { applyDsCanvasEdit, invertDsCanvasEdit, nextDsCanvasNoteId, reconcileDsCanvas, type DsCanvasEdit } from "./dsCanvasEdit";
+export {
+  parseDsCanvasFile,
+  isDsCanvasFilePath,
+  nextDsCanvasNoteId,
+  reconcileDsCanvas,
+  DS_CANVAS_FILE_FORMAT,
+  DS_CANVAS_OLD_FORMAT_MESSAGE,
+  DS_CANVAS_ITEM_KINDS,
+  DS_CANVAS_ITEM_LIMIT,
+  DS_CANVAS_REGION_LIMIT,
+  type DsCanvas,
+  type DsCanvasAuthor,
+  type DsCanvasEdit,
+  type DsCanvasItem,
+  type DsCanvasItemKind,
+  type DsCanvasRegion,
+  type DsCanvasView,
+  type DsCanvasParse,
+  type DsCanvasParseErrorKind,
+} from "./dsCanvas";
 export { DsBlockScanner, parseDsBlocks, serializeDsBlock, DS_KINDS, DS_TASK_STATUSES, decodeDsEntities, isDsAbsolutePath, isDsTaskRef, type DsBlock, type DsKind, type DsTaskStatus, type DsTaskItem, type DsTaskSnapshot, type DsLifecycle, type DsAuthority, type DsSegment, type DsFenceSpan } from "./dsBlocks";
+export {
+  EMBED_ACTION_MAX_MESSAGE_CHARS,
+  formatEmbedActionMessage,
+  parseEmbedActionMessage,
+  parseEmbedActionSegments,
+  type EmbedActionFormatInput,
+  type ParsedEmbedActionMessage,
+  type ParsedEmbedActionMeta,
+  type ParsedEmbedActionSegments,
+} from "./embedActionFormat";
 export { pendingSendPosition } from "./sendPlacement";
 export {
   hasRetryableProviderErrorRemediation,
   parseProviderErrorRemediation,
   type ProviderErrorRemediation,
 } from "./providerErrorRemediation";
+export {
+  formatYoutubeTimestamp,
+  hasYoutubeMarkers,
+  splitYoutubeMarkers,
+  youtubeEmbedUrl,
+  youtubeMarkers,
+  youtubeThumbnailUrl,
+  youtubeWatchUrl,
+  type YoutubeMarker,
+} from "./youtubeMarker";
+export {
+  APP_AREA_QUESTION_CONTEXT,
+  buildAppAreaQuestionCardModel,
+  composeAppAreaQuestionBody,
+  composeAppAreaQuestionFrame,
+  filterAppAreaState,
+  formatAppStateLabel,
+  formatAppStateRows,
+  formatAppStateValue,
+  formatRegionSummary,
+  isHiddenAppStateKey,
+  parseAppAreaQuestionBody,
+  parseAppAreaQuestionFrame,
+  type AppAreaQuestionCardModel,
+  type AppAreaQuestionElement,
+  type AppAreaQuestionRegion,
+  type AppAreaQuestionStateRow,
+  type AppChatOrigin,
+  type ComposeAppAreaQuestionInput,
+  type ParsedAppAreaQuestion,
+} from "./appAreaQuestion";

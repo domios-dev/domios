@@ -213,7 +213,10 @@ fn main_impl() {
         plugin_bundle::install();
     }
 
-    if let Commands::App { action } = &cli.command {
+    if let Commands::App {
+        action: action @ args::app::AppAction::Quit { .. },
+    } = &cli.command
+    {
         cmd::app::handle(action, cli.json, cli.mesh.is_some());
     }
     if let Commands::Tab { action } = &mut cli.command {
@@ -372,7 +375,10 @@ fn main_impl() {
     }
 
     let result = match cli.command {
-        Commands::App { .. } => unreachable!(),
+        Commands::App { action } => {
+            cmd::app_workspace::handle(client, cli.json, action);
+            return;
+        }
         Commands::Trace { .. } => unreachable!(),
         Commands::Identify => cmd::identify::handle(&mut client, cli.json, resolved_socket),
         Commands::Diagnostics {
@@ -380,7 +386,9 @@ fn main_impl() {
         } => client.call("diagnostics.memory", None),
 
         Commands::Capabilities => {
-            let result = client.call("system.capabilities", None);
+            let params = nonempty_env("CODETERM_TAB_ID")
+                .map(|caller_tab_id| serde_json::json!({ "caller_tab_id": caller_tab_id }));
+            let result = client.call("system.capabilities", params);
             if cli.json {
                 result
             } else {
@@ -646,7 +654,7 @@ fn main_impl() {
         }
 
         Commands::Canvas { action } => {
-            cmd::task::handle_canvas(&mut client, cli.json, action);
+            cmd::canvas::handle(client, cli.json, action, &args);
             return;
         }
 

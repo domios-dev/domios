@@ -1,7 +1,9 @@
 use serde_json::{json, Value};
 
 use codeterm_service_core::service::ServiceState;
+use codeterm_types::launch_failure::{LaunchLedger, LaunchOperation};
 
+use super::super::model_errors::launch_refusal;
 use super::super::plan::{emit_plan_changed, plan_rpc_err};
 use super::super::JsonRpcError;
 use super::{
@@ -152,6 +154,9 @@ where
     dispatch_params["task_id"] = json!(task_id.clone());
     dispatch_params["execution_intent"] = json!("mutating");
     dispatch_params["placement"] = json!("lane");
+    let mut ledger = LaunchLedger::new(LaunchOperation::dispatch_from_params(Some(
+        &dispatch_params,
+    )));
     let dispatched = dispatch_with_spawn_approval_exemption(
         &Some(dispatch_params),
         svc,
@@ -159,11 +164,15 @@ where
         Some(&task_id),
         spawn_agent,
         || {},
+        &mut ledger,
     );
+    // The failed dispatch takes its task with it, so rerunning `plan task dispatch` cannot work.
+    ledger.recover_with(format!("domios plan get {plan_id}"));
+    let dispatched = dispatched.map_err(|error| launch_refusal(error, &ledger));
     if let Err(error) = &dispatched {
         if !startup_wait_is_recoverable(error) {
             if let Err(cleanup_error) = svc.plan_store.rm_task(&plan_id, &task_id, now) {
-                return Err(JsonRpcError {
+                let refusal = JsonRpcError {
                     code: error.code,
                     message: format!(
                         "{}; unplanned task cleanup failed: {cleanup_error}",
@@ -175,7 +184,9 @@ where
                         "orphan_task": { "plan_id": plan_id, "task_id": task_id },
                         "cleanup_error": cleanup_error.to_string(),
                     })),
-                });
+                };
+                ledger.recover_with(format!("domios plan task rm {plan_id} {task_id} --yes"));
+                return Err(launch_refusal(refusal, &ledger));
             }
         }
     }

@@ -54,6 +54,7 @@ pub(super) fn test_caps() -> CapabilityRegistries {
         event_source: Arc::new(crate::event_source::EventSourceRegistry::default()),
         glance: Arc::new(crate::glance::GlanceRegistry::new()),
         bubble: Arc::new(crate::bubble::BubbleRegistry::new()),
+        titlebar_tray: Arc::new(crate::titlebar_tray::TitlebarTrayRegistry::new()),
         view: Arc::new(crate::view_host::ViewRegistry::new()),
         chatbackend: Arc::new(crate::chatbackend_provider::ChatBackendRegistry::new()),
         chat_preprocessor: Arc::new(crate::chatpreprocessor::ChatPreprocessorRegistry::new()),
@@ -62,6 +63,9 @@ pub(super) fn test_caps() -> CapabilityRegistries {
         local_recording: Arc::new(crate::local_recording::LocalRecordingRegistry::default()),
         tab_menu: Arc::new(crate::tab_menu::TabMenuRegistry::new()),
         surfaces: Arc::new(crate::surfaces::SurfaceRegistry::new()),
+        bundled_apps: Arc::new(crate::bundled_apps::BundledAppRegistry::new()),
+        specializations: Arc::new(crate::specializations::SpecializationRegistry::new()),
+        plugin_input: Arc::new(crate::plugin_input::PluginInputRegistry::new()),
         secret: None,
     };
     let _ = capabilities.chatbackend.start_discovery();
@@ -1144,4 +1148,36 @@ fn a_vanished_failing_plugin_stops_being_recorded() {
         watcher.failed_load_paths().is_empty(),
         "a removed folder must not keep a failure record alive"
     );
+}
+#[test]
+fn invalid_channel_reload_suspends_core_shadowing_without_dropping_app_metadata() {
+    let caps = test_caps();
+    let app = crate::bundled_apps::PluginBundledAppDescriptor {
+        plugin_id: "studio".into(),
+        plugin_display_name: "Studio".into(),
+        plugin_version: "1.1.0".into(),
+        slug: "studio".into(),
+        title: "Studio".into(),
+        description: "Studio".into(),
+        icon: "film".into(),
+        dir: std::path::PathBuf::from("app"),
+        entry: "index.html".into(),
+        open_handles: vec![],
+        opens: vec![],
+        backend: None,
+        when: vec!["edit".into()],
+        cli: None,
+        skill: None,
+        embeds: vec![],
+        audience: None,
+        revision: 2,
+        content_revision: 10,
+        official_channel: true,
+    };
+    caps.bundled_apps.register("studio", Arc::new(vec![app]));
+    assert!(caps.suspend_invalid_channel_apps("studio"));
+    let after = caps.bundled_apps.get("studio").unwrap();
+    assert!(!after[0].official_channel);
+    assert_eq!(after[0].when, vec!["edit"]);
+    assert!(!caps.suspend_invalid_channel_apps("studio"));
 }

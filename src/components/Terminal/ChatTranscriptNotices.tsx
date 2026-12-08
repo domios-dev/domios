@@ -1,7 +1,5 @@
-import { useRef, type ReactNode } from "react";
-import { DeferredPresence } from "../shared/DeferredPresence";
 import type { Tab } from "../../lib/types";
-import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { TabFailure } from "../../lib/tabFailure";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import { TabFailureNotice } from "./TabFailureNotice";
@@ -21,25 +19,19 @@ export function ChatTranscriptNotices({ tab, workspaceId, remote, retrySend, ret
   starting: boolean;
   showRuntime: boolean;
 }) {
-  const remoteNotice = remote.state && remote.peerId ? <RemoteChatNotice
+  if (remote.state && remote.peerId) return <RemoteChatNotice
     state={remote.state} machine={remote.machine} peerId={remote.peerId} failure={remote.failure}
     canRetrySend={remote.canRetrySend} busy={remote.checking || attaching}
-    expanded={remote.expanded} onToggle={remote.toggle}
     onRetry={() => {
       if (remote.pendingSend) void remote.checkDelivery(retrySend);
       else retryAttachment();
     }}
     onOpenMesh={() => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "mesh" } }))}
-  /> : null;
-  const shown = useRef<ReactNode>(null);
-  if (remoteNotice) shown.current = remoteNotice;
-  const localNotice = tab && launchedFailure ? <TabFailureNotice tab={tab} failure={launchedFailure} workspaceId={workspaceId}
-    detail={tab.boot_failure_reason ?? runtime.state?.reason ?? null} />
-    : showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;
-  return <>
-    <DeferredPresence present={Boolean(remoteNotice)}>
-      <div inert={!remoteNotice || undefined}>{shown.current}</div>
-    </DeferredPresence>
-    {!remoteNotice && localNotice}
-  </>;
+  />;
+  const restore = effectiveRestoreState(runtime.state);
+  if (restore?.kind === "recovering") return null;
+  if (restore) return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;
+  if (tab && launchedFailure) return <TabFailureNotice tab={tab} failure={launchedFailure} workspaceId={workspaceId}
+    detail={tab.boot_failure_reason ?? runtime.state?.reason ?? null} />;
+  return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;
 }

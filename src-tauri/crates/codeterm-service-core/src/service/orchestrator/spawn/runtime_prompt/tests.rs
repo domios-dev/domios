@@ -101,6 +101,7 @@ fn opaque_fragments() -> RuntimeFragments<'static> {
     RuntimeFragments {
         primer: "opaque-primer",
         plugins: Some("opaque-plugins"),
+        core_apps: None,
         authority: "opaque-authority",
         context: "opaque-context",
         pad: "opaque-pad",
@@ -259,7 +260,7 @@ fn runtime_planner_spawn_config_carries_assignment_and_plan_identity() {
     let crate::service::spawn::TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("runtime route absent");
     };
-    let prompt = config["systemPrompt"].as_str().unwrap();
+    let prompt = config["hostSystemPrompt"].as_str().unwrap();
     assert_eq!(prompt.matches(ASSIGNMENT).count(), 1);
     assert!(prompt.contains(&plan.id));
     assert!(prompt.contains("opaque-team"));
@@ -387,4 +388,128 @@ fn restored_runtime_worker_keeps_its_saved_persona_once() {
         .unwrap();
     assert_eq!(prompt.matches("opaque-worker-persona").count(), 1);
     assert_eq!(prompt.matches(ROLE_AUTHORITY).count(), 1);
+}
+
+#[test]
+fn runtime_prompt_filters_core_apps_by_manager_vs_worker_audience() {
+    use include_dir::{Dir, DirEntry, File};
+
+    static MGR_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "rt-mgr/domios-app.json",
+            br#"{"title":"Runtime Mgr","description":"Manager board","icon":"layout","audience":"managers"}"#,
+        )),
+        DirEntry::File(File::new("rt-mgr/index.html", b"<html></html>")),
+    ];
+    static ALL_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "rt-all/domios-app.json",
+            br#"{"title":"Runtime All","description":"All-agent helper","icon":"box","audience":"all"}"#,
+        )),
+        DirEntry::File(File::new("rt-all/index.html", b"<html></html>")),
+    ];
+    static ROOT: Dir<'static> = Dir::new(
+        "",
+        &[
+            DirEntry::Dir(Dir::new("rt-mgr", MGR_ENTRIES)),
+            DirEntry::Dir(Dir::new("rt-all", ALL_ENTRIES)),
+        ],
+    );
+
+    let _guard = crate::service::workspace_apps::core_apps::install_for_test(
+        &[
+            (
+                "rt-mgr",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+            (
+                "rt-all",
+                "1111111111111111111111111111111111111111111111111111111111111111",
+            ),
+        ],
+        &ROOT,
+    );
+
+    let mut manager_params = SpawnAgentParams {
+        role: Some("Manager".into()),
+        role_profile: Some("planner".into()),
+        ..Default::default()
+    };
+    let manager_prompt = compose_runtime_system_prompt(&mut manager_params).unwrap();
+    assert!(manager_prompt.contains("rt-mgr"));
+    assert!(manager_prompt.contains("rt-all"));
+
+    let mut roleless_params = SpawnAgentParams::default();
+    let roleless_prompt = compose_runtime_system_prompt(&mut roleless_params).unwrap();
+    assert!(roleless_prompt.contains("rt-mgr"));
+    assert!(roleless_prompt.contains("rt-all"));
+
+    let mut worker_params = SpawnAgentParams {
+        role: Some("Worker".into()),
+        ..Default::default()
+    };
+    let worker_prompt = compose_runtime_system_prompt(&mut worker_params).unwrap();
+    assert!(!worker_prompt.contains("rt-mgr"));
+    assert!(worker_prompt.contains("rt-all"));
+}
+
+#[test]
+fn manager_binding_rewrites_full_and_host_only_layers_from_one_original_identity() {
+    let (fixture, plan, _, owner) = crate::service::plan_authority::test_fixture::fixture();
+    let tab = owner.tab_id.as_deref().unwrap();
+    let mut params = SpawnAgentParams {
+        role: Some("Manager".into()),
+        role_profile: Some("planner".into()),
+        system_prompt: Some("opaque-custom-739".into()),
+        manager_bootstrap: Some(crate::service::role_identity::ManagerBootstrapInputs {
+            role: "Orchestrator".into(),
+            role_kind: "orchestrator".into(),
+            team_id: "old-team-19".into(),
+            team_name: "old-name-71".into(),
+            plan_id: plan,
+            project: "opaque-project".into(),
+            coordination: None,
+        }),
+        ..Default::default()
+    };
+    params.system_prompt = compose_runtime_system_prompt(&mut params);
+    let previous = params.manager_bootstrap.as_ref().unwrap().compose();
+    let full = params.system_prompt.clone().unwrap();
+    let host = params
+        .chatbackend_prompt_layers
+        .as_ref()
+        .unwrap()
+        .host_system_prompt
+        .clone()
+        .unwrap();
+    bind_manager_launch_identity(&fixture.service, tab, &mut params).unwrap();
+    let current = params.manager_bootstrap.as_ref().unwrap().compose();
+    assert_ne!(previous, current);
+    assert_eq!(
+        params.manager_bootstrap.as_ref().unwrap().team_id,
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(tab)
+            .unwrap()
+            .team_id
+            .as_deref()
+            .unwrap()
+    );
+    assert_eq!(
+        params.system_prompt.as_deref(),
+        Some(full.replacen(&previous, &current, 1).as_str())
+    );
+    let layers = params.chatbackend_prompt_layers.as_ref().unwrap();
+    assert_eq!(
+        layers.host_system_prompt.as_deref(),
+        Some(host.replacen(&previous, &current, 1).as_str())
+    );
+    assert_eq!(layers.custom_prompt.as_deref(), Some("opaque-custom-739"));
+    assert!(!layers
+        .host_system_prompt
+        .as_ref()
+        .unwrap()
+        .contains("opaque-custom-739"));
 }

@@ -101,3 +101,46 @@ test("dsBlocks forked pending Markdown fence metadata remains isolated when the 
   assert.equal(segment.type, "markdown");
   if (segment.type === "markdown") assert.equal(segment.fences.length, 0);
 });
+
+test("dsBlocks parses, validates, streams and round-trips audio, video, model3d and compare blocks", () => {
+  const tags: Array<{ source: string; expected: DsBlock }> = [
+    {
+      source: '<ds-audio src="/media/take-1.mp3" label="Take 1" meta="48kHz · 0:18" pick="Pick take 1" />',
+      expected: { kind: "audio", src: "/media/take-1.mp3", label: "Take 1", meta: "48kHz · 0:18", pick: "Pick take 1" },
+    },
+    {
+      source: '<ds-video src="/media/reel.mp4" poster="/media/reel.jpg" label="Vertical Cut" meta="640x1152" pick="Use reel" />',
+      expected: { kind: "video", src: "/media/reel.mp4", poster: "/media/reel.jpg", label: "Vertical Cut", meta: "640x1152", pick: "Use reel" },
+    },
+    {
+      source: '<ds-model3d src="/media/hero.glb" poster="/media/hero.png" clip="Idle" label="Hero Rig" meta="12k tris" pick="Approve hero" />',
+      expected: { kind: "model3d", src: "/media/hero.glb", poster: "/media/hero.png", clip: "Idle", label: "Hero Rig", meta: "12k tris", pick: "Approve hero" },
+    },
+    {
+      source: '<ds-compare before="/media/v1.png" after="/media/v2.png" label="Grade Pass" meta="Before vs After" pick="Keep v2" />',
+      expected: { kind: "compare", before: "/media/v1.png", after: "/media/v2.png", label: "Grade Pass", meta: "Before vs After", pick: "Keep v2" },
+    },
+  ];
+
+  for (const { source, expected } of tags) {
+    const parsed = blocks(parseDsBlocks(source));
+    assert.deepEqual(parsed.map((part) => part.block), [expected]);
+    assert.deepEqual(blocks(parseDsBlocks(serializeDsBlock(expected))).map((part) => part.block), [expected]);
+
+    const scanner = new DsBlockScanner({ id: "stream", trusted: true });
+    for (const ch of source) scanner.append(ch);
+    assert.deepEqual(blocks(scanner.finish("ended")).map((part) => part.block), [expected]);
+    assert.equal(parseDsBlocks(source, { id: "untrusted", trusted: false })[0].type, "inert");
+  }
+
+  for (const invalid of [
+    '<ds-audio src="relative.mp3" />',
+    '<ds-video src="/a.mp4" poster="relative.jpg" />',
+    '<ds-model3d src="/a.glb" unknown="1" />',
+    '<ds-compare before="/a.png" />',
+    '<ds-compare before="/a.png" after="rel.png" />',
+    '<ds-model3d src="/a.glb"></ds-model3d>',
+  ]) {
+    assert.equal(blocks(parseDsBlocks(invalid)).length, 0, invalid);
+  }
+});

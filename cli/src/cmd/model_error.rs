@@ -49,6 +49,21 @@ pub(crate) fn render_launch_profile_error(data: &serde_json::Value) -> Option<St
 }
 
 pub(crate) fn render_socket_error(error: &SocketCallError) -> String {
+    let rendered = render_socket_refusal(error);
+    let failure = match error {
+        SocketCallError::Rpc(rpc) => rpc
+            .data
+            .as_ref()
+            .and_then(codeterm_types::launch_failure::render_launch_failure),
+        SocketCallError::Transport(_) => None,
+    };
+    match failure {
+        Some(failure) => format!("{rendered}\n{failure}"),
+        None => rendered,
+    }
+}
+
+fn render_socket_refusal(error: &SocketCallError) -> String {
     if let SocketCallError::Rpc(RpcError {
         data: Some(data), ..
     }) = error

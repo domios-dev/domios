@@ -7,6 +7,7 @@ use crate::service::{test_fixture::ServiceFixture, AuthenticatedPlanCaller, Serv
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
+mod roster;
 mod teardown;
 
 fn arm(tab: &mut Tab, session: &str) {
@@ -519,6 +520,7 @@ fn origin_transfer_routes_are_denied_to_every_remote_peer_even_with_full_access(
     for path in [
         "/api/agents/reparent",
         "/api/teams/local-team/adopt-remote?ignored=true",
+        "/api/teams/local-team/members/release",
     ] {
         for access in [
             AccessLevel::Full,

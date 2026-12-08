@@ -6,7 +6,7 @@ use crate::service::messenger::Delivery;
 use crate::service::orchestration_data::CuratorIdentity;
 use crate::service::role_policy::{BlueprintAction, CronLaunch, CronSettlement};
 use crate::service::AuthenticatedPlanCaller;
-use crate::service::{ReportResult, ReportSubmissionError, WorkerTurnSignal};
+use crate::service::{ReportResult, ReportSubmissionError};
 use codeterm_plan::service_plan::ReminderCompositionRead;
 use codeterm_types::plan::control_loop::CuratorSuspension;
 use std::future::Future;
@@ -55,7 +55,6 @@ pub trait OrchestrationPort: Send + Sync {
         id: &str,
         now: u64,
     ) -> Result<(), crate::service::plan::PlanError>;
-    fn complete_worker_turn_without_report(&self, tab_id: &str, signal: WorkerTurnSignal);
     fn send_refused_report_diagnostic(
         &self,
         reporter_tab_id: &str,

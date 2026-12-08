@@ -37,3 +37,13 @@
   .ct-scroll-latest { transition: none; }
   .ct-scroll-latest:hover { transform: none; }
 }
+
+/* The chat's "latest" button lines up with the composer's right edge: the card's edge, or the outer bubble's when a
+   plan/task header makes the bubble visible. Same margin math as .ct-chat-bottom-bar. */
+.ct-scroll-latest-anchor {
+  --ct-scroll-latest-margin: max(0.5rem, calc((100% - var(--ct-chat-readable-width) - 2 * var(--ct-composer-bubble-inset)) / 2));
+  right: calc(var(--ct-scroll-latest-margin) + var(--ct-composer-bubble-inset));
+}
+.ct-chat-shell:has(.ct-chat-bottom-bar .ct-ctx-slot .ct-ctx__head) .ct-scroll-latest-anchor {
+  right: var(--ct-scroll-latest-margin);
+}

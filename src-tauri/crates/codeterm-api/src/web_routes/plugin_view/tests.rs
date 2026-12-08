@@ -89,10 +89,15 @@ async fn narrow_host_ports_are_also_local_owner_only_before_body_or_callback() {
             "/api/plugins/recording-suggestion",
             crate::plugin_host_action_routes::owner_post(recording_suggestion),
         )
+        .route(
+            "/api/plugins/recording-setup",
+            crate::plugin_host_action_routes::owner_post(recording_setup),
+        )
         .with_state(state);
     for path in [
         "/api/plugins/remote-task-call",
         "/api/plugins/recording-suggestion",
+        "/api/plugins/recording-setup",
     ] {
         let response = router
             .clone()
@@ -115,6 +120,43 @@ async fn narrow_host_ports_are_also_local_owner_only_before_body_or_callback() {
         serde_json::json!({"pluginId":"studio","method":"submit","args":{}})
     )
     .is_err());
+}
+
+#[tokio::test]
+async fn recording_permission_action_refuses_agent_and_relayed_callers() {
+    use axum::{body::Body, http::Request, routing::post, Extension, Router};
+    use codeterm_service_core::{
+        multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
+    };
+    use tower::ServiceExt;
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let router = Router::new()
+        .route(
+            "/api/plugins/action",
+            post(crate::web_routes::plugin_action),
+        )
+        .with_state(crate::test_support::app_state(&fixture));
+    for caller in [
+        crate::auth::CallerIdentity::Tab(
+            codeterm_service_core::service::tab_credentials::TabCaller {
+                tab_id: "agent".into(),
+                binding_nonce: "nonce".into(),
+            },
+        ),
+        crate::auth::CallerIdentity::Relayed,
+    ] {
+        let request = Request::post("/api/plugins/action")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"kind":"permission","pluginId":"fixture","permission":"local_recording","allowed":true}"#))
+            .unwrap();
+        let response = router
+            .clone()
+            .layer(Extension(caller))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
 }
 
 #[tokio::test]

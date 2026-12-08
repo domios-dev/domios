@@ -24,6 +24,7 @@ export interface StreamHandlers {
   notice(notice: SurfaceNotice): void;
   cursor?(cursor: string): void;
   open(): void;
+  closed?(): void;
 }
 
 export type Disconnect = () => void;

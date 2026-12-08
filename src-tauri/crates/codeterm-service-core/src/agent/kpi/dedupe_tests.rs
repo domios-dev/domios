@@ -49,6 +49,67 @@ fn token_totals(ledger: &KpiLedger) -> (u64, u64, u64, u64) {
 }
 
 #[test]
+fn kpi_empty_or_failed_ingest_does_not_claim_session_accounting() {
+    use codeterm_plugin::token_usage::UsageAccounting;
+    let reported = "{\"usage_contract\":1,\"usage\":{\"kind\":\"response\",\"timestamp\":123,\"response_id\":\"reported\",\"tokens\":{\"input\":100,\"uncached_input\":90,\"output\":6}}}\n";
+    for (name, body) in [
+        ("empty", Some("")),
+        ("unavailable", None),
+        ("reported", Some(reported)),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("source.jsonl");
+        if let Some(body) = body {
+            std::fs::write(&path, body).unwrap();
+        }
+        let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
+        let recorder = KpiRecorder::with_ledger(ledger.clone());
+        let source = UsageSource::scoped(&path, name);
+        let attribution = worker("tab", "fixture_provider");
+        recorder.request_ingest(source.clone(), attribution.clone());
+        recorder.drain();
+        assert_eq!(
+            ledger
+                .usage_session_source("fixture_provider", name)
+                .unwrap(),
+            (name == "reported").then_some(UsageAccounting::Transcript)
+        );
+        recorder.record_session_runtime_usage(
+            attribution.token_event_at(
+                TokenCounts {
+                    input: 20,
+                    uncached_input: 15,
+                    output: 3,
+                },
+                123,
+                format!("runtime:{name}"),
+            ),
+            name,
+        );
+        recorder.drain();
+        assert_eq!(
+            token_totals(&ledger),
+            if name == "reported" {
+                (1, 100, 90, 6)
+            } else {
+                (1, 20, 15, 3)
+            }
+        );
+        std::fs::write(&path, reported).unwrap();
+        recorder.request_ingest(source, attribution);
+        recorder.drain();
+        assert_eq!(
+            token_totals(&ledger),
+            if name == "reported" {
+                (1, 100, 90, 6)
+            } else {
+                (1, 20, 15, 3)
+            }
+        );
+    }
+}
+
+#[test]
 fn kpi_usage_dedupe_response_split_across_cursor_passes_is_one_row() {
     let dir = scratch("split");
     let session = dir.join("session.jsonl");

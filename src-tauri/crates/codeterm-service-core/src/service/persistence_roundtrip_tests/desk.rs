@@ -163,8 +163,19 @@ fn tab_rename_round_trip_expected_pass() {
     instance
         .fixture
         .service
-        .rename_tab(&tab_id, "afterRename")
+        .rename_tab(&tab_id, "Māra \u{0418}\u{0440}\u{0438}\u{0441}")
         .expect("rename through ServiceContext");
+    assert!(instance.fixture.service.rename_tab(&tab_id, "  ").is_err());
+    assert!(instance
+        .fixture
+        .service
+        .rename_tab(&tab_id, "bad\nname")
+        .is_err());
+    assert!(instance
+        .fixture
+        .service
+        .set_tab_title(&tab_id, "Agent Name")
+        .is_err());
 
     let restarted = instance.restart(root.path());
     assert_eq!(
@@ -176,7 +187,18 @@ fn tab_rename_round_trip_expected_pass() {
             .get_tab(&tab_id)
             .unwrap()
             .title,
-        "afterRename"
+        "Māra \u{0418}\u{0440}\u{0438}\u{0441}"
+    );
+    assert_eq!(
+        restarted
+            .fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .title_level,
+        crate::multiplexer::types::TitleLevel::User
     );
     close(restarted);
 }

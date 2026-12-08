@@ -36,14 +36,12 @@
             {
               "id": "image-a",
               "mimeType": "image/png",
-              "data": "iVBORw0KGgo=",
-              "path": "/opaque/first.png"
+              "data": "iVBORw0KGgo="
             },
             {
               "id": "image-b",
               "mimeType": "image/png",
-              "data": "AQIDBA==",
-              "path": "/opaque/second.png"
+              "data": "AQIDBA=="
             }
           ]
         },
@@ -79,7 +77,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -134,7 +135,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {

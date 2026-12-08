@@ -24,6 +24,28 @@ pub(super) struct Decision {
     pub action: String,
     pub target_tab_id: Option<String>,
     pub message: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_range")]
+    pub source_range: Option<TranscriptRange>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ForwardedRange {
+    #[serde(flatten)]
+    range: TranscriptRange,
+    target_tab_id: String,
+    target_title: String,
+}
+
+fn relative_ms(at: u64, newest: u64) -> i64 {
+    (i128::from(at) - i128::from(newest)).clamp(i128::from(i64::MIN), 0) as i64
+}
+
+fn deserialize_range<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<TranscriptRange>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -31,6 +53,7 @@ pub(super) struct Decision {
 pub(super) enum Source {
     LocalConcierge,
     CloudConcierge,
+    ExplicitSend,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -42,37 +65,45 @@ pub(super) struct RoutingSample {
     provider: String,
     model: Option<String>,
     #[serde(flatten)]
-    input: RoutingInput,
+    pub(super) input: RoutingInput,
     range: TranscriptRange,
     pub decision: Decision,
     pub forward_id: Option<String>,
     pub latency_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overridden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_decision: Option<Decision>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RoutingInput {
     owner_tab: OwnerTab,
-    open_tabs: Vec<OpenTab>,
+    pub(super) open_tabs: Vec<OpenTab>,
     context_rows: Vec<ContextRow>,
     pub unread_rows: Vec<UnreadRow>,
-    forwarded_ranges: Vec<TranscriptRange>,
+    forwarded_ranges: Vec<ForwardedRange>,
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct OwnerTab {
     id: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recent_context: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct OpenTab {
-    id: String,
-    title: String,
-    agent_type: Option<String>,
+    pub(super) id: String,
+    pub(super) title: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -81,13 +112,17 @@ struct ContextRow {
     seq: u64,
     dt_ms: i64,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sent_to: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct UnreadRow {
-    seq: u64,
+    pub(super) seq: u64,
+    #[serde(skip)]
     at_ms: u64,
+    dt_ms: i64,
     pub text: String,
 }
 
@@ -109,6 +144,8 @@ pub struct TrainingLogSummary {
     total_samples: usize,
     send_count: usize,
     ignore_count: usize,
+    wait_count: usize,
+    error_count: usize,
     wrong_send_count: usize,
     good_send_count: usize,
     recent_samples: Vec<RoutingSample>,
@@ -135,35 +172,139 @@ impl RoutingSample {
             forward_id: None,
             latency_ms: None,
             system_prompt: None,
+            error: None,
+            overridden: false,
+            original_decision: None,
         }
     }
 }
 
 impl RoutingInput {
+    pub(super) fn format_trigger_transcript(&self) -> String {
+        let mut lines = vec![format!(
+            "DEFAULT TARGET TAB: {} (id: {})",
+            self.owner_tab.title, self.owner_tab.id
+        )];
+        let others: Vec<String> = self
+            .open_tabs
+            .iter()
+            .filter(|tab| tab.id != self.owner_tab.id)
+            .map(|tab| format!("{}={}", tab.title, tab.id))
+            .collect();
+        if !others.is_empty() {
+            lines.push(format!(
+                "OTHER OPEN TABS (use ONLY if explicitly named in speech): {}",
+                others.join(", ")
+            ));
+        }
+        if let Some(ctx) = self
+            .owner_tab
+            .recent_context
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            lines.push(format!("OWNER CONTEXT: {ctx}"));
+        }
+        lines.push("TRANSCRIPT:".into());
+        for row in &self.context_rows {
+            let already_sent = row.sent_to.is_some()
+                || self
+                    .forwarded_ranges
+                    .iter()
+                    .any(|sent| sent.range.from_seq <= row.seq && row.seq <= sent.range.to_seq);
+            if !already_sent {
+                lines.push(format!("[{}] (earlier unsent) {}", row.seq, row.text));
+            }
+        }
+        for row in &self.unread_rows {
+            lines.push(format!("[{}] {}", row.seq, row.text));
+        }
+        lines.join("\n")
+    }
+
+    pub(super) fn overlaps_forwarded(&self, range: TranscriptRange) -> bool {
+        self.forwarded_ranges
+            .iter()
+            .any(|sent| sent.range.from_seq <= range.to_seq && range.from_seq <= sent.range.to_seq)
+    }
+
+    pub(super) fn select_range(
+        &self,
+        requested: Option<TranscriptRange>,
+        fallback: TranscriptRange,
+    ) -> Option<TranscriptRange> {
+        let first = self
+            .context_rows
+            .first()
+            .map(|row| row.seq)
+            .or_else(|| self.unread_rows.first().map(|row| row.seq))?;
+        let last = self.unread_rows.last()?.seq;
+        let clamp = |range: TranscriptRange| {
+            if range.from_seq == 0 || range.from_seq > range.to_seq {
+                return None;
+            }
+            let range = TranscriptRange {
+                from_seq: range.from_seq.max(first),
+                to_seq: range.to_seq.min(last),
+            };
+            (range.from_seq <= range.to_seq).then_some(range)
+        };
+        let range = requested.and_then(clamp).or_else(|| clamp(fallback))?;
+        if self.overlaps_forwarded(range) {
+            return None;
+        }
+        Some(range)
+    }
+
     pub(super) fn gather(
         svc: &ServiceContext,
         store: &TranscriptStore,
         owner: &str,
         range: TranscriptRange,
-        acked_seq: u64,
+        _acked_seq: u64,
         previous: &[TranscriptForward],
     ) -> io::Result<Self> {
-        let unread_rows = unread(store, range)?;
-        let first_at_ms = unread_rows.first().map_or(0, |row| row.at_ms);
+        let mut unread_rows = unread(store, range)?;
+        let newest_at_ms = unread_rows.last().map_or(0, |row| row.at_ms);
+        for row in &mut unread_rows {
+            row.dt_ms = relative_ms(row.at_ms, newest_at_ms);
+        }
         let context_rows = recent_window(
-            store.recent_context(acked_seq.min(range.from_seq.saturating_sub(1)))?,
-            first_at_ms,
+            store.recent_context(range.from_seq.saturating_sub(1))?,
+            newest_at_ms,
             previous,
         );
-        Ok(Self {
-            owner_tab: OwnerTab {
+        let owner_tab = {
+            let mux = svc.mux.read();
+            OwnerTab {
                 id: owner.into(),
-                title: svc.mux.read().display_label_for_tab(owner),
-            },
+                title: mux.display_label_for_tab(owner).chars().take(160).collect(),
+                recent_context: mux.get_tab(owner).and_then(|tab| {
+                    tab.description
+                        .as_deref()
+                        .or_else(|| {
+                            tab.agent_state
+                                .as_ref()
+                                .and_then(|state| state.last_turn_summary.as_deref())
+                        })
+                        .map(|text| text.chars().take(480).collect())
+                }),
+            }
+        };
+        Ok(Self {
+            owner_tab,
             open_tabs: visible_tabs(svc),
             context_rows,
             unread_rows,
-            forwarded_ranges: previous.iter().map(|forward| forward.range).collect(),
+            forwarded_ranges: previous
+                .iter()
+                .map(|forward| ForwardedRange {
+                    range: forward.range,
+                    target_tab_id: forward.target_tab_id.clone(),
+                    target_title: forward.target_title.clone(),
+                })
+                .collect(),
         })
     }
 }
@@ -181,18 +322,17 @@ fn recent_window(
         let Some(row) = speech(row) else {
             continue;
         };
-        if first_at_ms.saturating_sub(row.at_ms) > MAX_CONTEXT_AGE_MS
-            || previous
-                .iter()
-                .any(|f| f.range.from_seq <= row.seq && row.seq <= f.range.to_seq)
-        {
+        if first_at_ms.saturating_sub(row.at_ms) > MAX_CONTEXT_AGE_MS {
             break;
         }
         selected.push(ContextRow {
             seq: row.seq,
-            dt_ms: (i128::from(row.at_ms) - i128::from(first_at_ms))
-                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+            dt_ms: relative_ms(row.at_ms, first_at_ms),
             text: row.text,
+            sent_to: previous
+                .iter()
+                .find(|f| f.range.from_seq <= row.seq && row.seq <= f.range.to_seq)
+                .map(|f| f.target_tab_id.clone()),
         });
     }
     selected.reverse();
@@ -204,6 +344,7 @@ fn speech(row: TranscriptRow) -> Option<UnreadRow> {
         TranscriptContent::Speech { text } => Some(UnreadRow {
             seq: row.seq,
             at_ms: row.at_ms,
+            dt_ms: 0,
             text,
         }),
         _ => None,
@@ -244,7 +385,6 @@ pub(super) fn visible_tabs(svc: &ServiceContext) -> Vec<OpenTab> {
         .map(|tab| OpenTab {
             id: tab.id.clone(),
             title: mux.display_label_for_tab(&tab.id),
-            agent_type: tab.agent_type.clone(),
         })
         .collect();
     tabs.sort_by(|left, right| left.id.cmp(&right.id));
@@ -359,6 +499,8 @@ impl TranscriptStore {
         let mut total_samples = 0;
         let mut send_count = 0;
         let mut ignore_count = 0;
+        let mut wait_count = 0;
+        let mut error_count = 0;
         let mut recent = VecDeque::new();
         let limit = limit.min(200);
         visit::<RoutingSample>(&log_path, |sample| {
@@ -366,7 +508,12 @@ impl TranscriptStore {
             match sample.decision.action.as_str() {
                 "send" => send_count += 1,
                 "ignore" => ignore_count += 1,
+                "wait" => wait_count += 1,
+                "error" => error_count += 1,
                 _ => {}
+            }
+            if sample.decision.action != "error" && sample.error.is_some() {
+                error_count += 1;
             }
             if limit != 0 {
                 if recent.len() == limit {
@@ -385,6 +532,8 @@ impl TranscriptStore {
             total_samples,
             send_count,
             ignore_count,
+            wait_count,
+            error_count,
             wrong_send_count: verdicts
                 .values()
                 .filter(|verdict| verdict.as_str() == "wrong_send")

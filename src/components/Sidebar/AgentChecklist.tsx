@@ -1,6 +1,7 @@
 import type { PlanView as Plan } from "../Canvas/planProjection";
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus, ListChecks } from "lucide-react";
+import { ActivityDots } from "../shared/ActivityDots";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { BusyState } from "../shared/BusyState";
 import { ChecklistItemDetail } from "./ChecklistItemDetail";
@@ -86,8 +87,11 @@ export function AgentChecklistDisclosure({ tabId, title, children, plans = [] }:
   return <>{children(toggle, detail)}</>;
 }
 
-export function ChecklistToggleButton({ toggle, title }: { toggle: ChecklistToggle; title: string }) {
-  const label = `Checklist for ${title}`;
+/** One slot after the name. While the agent works it shows the ordinary activity dots; hovering or focusing the
+ *  row turns them into the checklist icon in the same place, so it is plain the mark can be clicked. At rest the
+ *  icon appears on hover alone. */
+export function ChecklistToggleButton({ toggle, title, working }: { toggle: ChecklistToggle; title: string; working?: { label: string; rhythm: "work" | "thinking" | "streaming" | "compacting" } }) {
+  const label = working ? `Checklist for ${title}, ${working.label}` : `Checklist for ${title}`;
   return (
     <button
       type="button"
@@ -96,13 +100,16 @@ export function ChecklistToggleButton({ toggle, title }: { toggle: ChecklistTogg
       aria-label={label}
       title={label}
       data-expanded={toggle.expanded ? "true" : "false"}
+      data-working={working ? "true" : undefined}
+      data-testid={working ? "tab-working-activity" : undefined}
       className="sidebar-checklist-toggle"
       onClick={(event) => {
         event.stopPropagation();
         toggle.onToggle();
       }}
     >
-      <ListChecks size={11} aria-hidden="true" />
+      {working && <ActivityDots size="small" tone="muted" rhythm={working.rhythm} className="sidebar-checklist-toggle__dots" />}
+      <ListChecks size={11} aria-hidden="true" className="sidebar-checklist-toggle__icon" />
     </button>
   );
 }

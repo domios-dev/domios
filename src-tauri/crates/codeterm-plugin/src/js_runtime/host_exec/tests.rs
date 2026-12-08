@@ -112,6 +112,7 @@ use std::time::Instant;
 
 fn reset_exec_jobs() {
     EXEC_JOBS.lock().clear();
+    lifecycle::clear_detached();
 }
 
 fn print_hello_opts() -> serde_json::Value {
@@ -296,6 +297,45 @@ fn start_returns_immediately_without_holding_the_caller_for_the_command_duration
     assert_eq!(poll1["done"], false);
 
     close("slow-plugin", job_id);
+}
+
+#[test]
+fn poll_returns_partial_stdout_while_the_process_is_still_running() {
+    let _guard = TEST_LOCK.lock();
+    reset_exec_jobs();
+    #[cfg(windows)]
+    let opts = serde_json::json!({
+        "bin": "powershell",
+        "args": ["-NoProfile", "-Command",
+            "[Console]::Out.Write('partial-out'); [Console]::Out.Flush(); Start-Sleep -Seconds 60"],
+        "timeoutMs": 120000,
+    });
+    #[cfg(not(windows))]
+    let opts = serde_json::json!({
+        "bin": "sh",
+        "args": ["-c", "printf 'partial-out'; sleep 60"],
+        "timeoutMs": 120000,
+    });
+    let started: serde_json::Value =
+        serde_json::from_str(&start("live-plugin", &opts.to_string())).unwrap();
+    let job_id = started["jobId"].as_str().expect("job id");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let running = loop {
+        let v: serde_json::Value = serde_json::from_str(&poll("live-plugin", job_id)).unwrap();
+        assert_eq!(v["done"], false, "the child sleeps until closed: {v}");
+        if v.get("stdout").is_some() && v["stdout"] == "partial-out" {
+            break v;
+        }
+        assert!(Instant::now() < deadline, "no partial stdout arrived: {v}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(running.get("code").is_none());
+    let again: serde_json::Value = serde_json::from_str(&poll("live-plugin", job_id)).unwrap();
+    assert_eq!(
+        again["stdout"], "partial-out",
+        "a repeat poll restates, never appends"
+    );
+    close("live-plugin", job_id);
 }
 
 #[test]

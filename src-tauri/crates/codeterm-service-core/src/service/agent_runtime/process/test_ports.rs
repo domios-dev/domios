@@ -7,11 +7,18 @@ use std::{
 
 type Factory = Arc<dyn Fn() -> Process + Send + Sync>;
 static FACTORIES: LazyLock<Mutex<HashMap<String, Factory>>> = LazyLock::new(Default::default);
-type Spawn = (HashMap<String, String>, String);
+type Spawn = (HashMap<String, String>, Vec<String>, String);
 static SPAWNED: LazyLock<Mutex<HashMap<String, Spawn>>> = LazyLock::new(Default::default);
 
-pub(super) fn record_spawn(tab: &str, env: &HashMap<String, String>, cwd: &str) {
-    SPAWNED.lock().insert(tab.into(), (env.clone(), cwd.into()));
+pub(super) fn record_spawn_with_removals(
+    tab: &str,
+    env: &HashMap<String, String>,
+    removals: &[String],
+    cwd: &str,
+) {
+    SPAWNED
+        .lock()
+        .insert(tab.into(), (env.clone(), removals.to_vec(), cwd.into()));
 }
 
 /// The environment the host composed for the tab's latest fixture process spawn.
@@ -19,13 +26,22 @@ pub fn spawned_env(tab: &str) -> HashMap<String, String> {
     SPAWNED
         .lock()
         .get(tab)
-        .map(|(env, _)| env.clone())
+        .map(|(env, _, _)| env.clone())
+        .unwrap_or_default()
+}
+
+/// Environment variables explicitly removed for the tab's latest fixture process spawn.
+pub fn spawned_env_removals(tab: &str) -> Vec<String> {
+    SPAWNED
+        .lock()
+        .get(tab)
+        .map(|(_, removals, _)| removals.clone())
         .unwrap_or_default()
 }
 
 /// The working directory of the tab's latest fixture process spawn.
 pub fn spawned_cwd(tab: &str) -> Option<String> {
-    SPAWNED.lock().get(tab).map(|(_, cwd)| cwd.clone())
+    SPAWNED.lock().get(tab).map(|(_, _, cwd)| cwd.clone())
 }
 
 pub struct Registration(String);

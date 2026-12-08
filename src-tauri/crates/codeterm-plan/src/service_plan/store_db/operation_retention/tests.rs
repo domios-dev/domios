@@ -11,6 +11,7 @@ fn database() -> PlanDatabase {
         readers: None,
         pending_changes: Default::default(),
         board_state_cache: Default::default(),
+        files_released: Default::default(),
     }
 }
 

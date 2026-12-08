@@ -251,7 +251,19 @@ fn react_heuristic(
     };
     match decision {
         ReactorDecision::Ignore => {}
-        ReactorDecision::Surface(surface) => surface_to_user(svc, tab_id, surface),
+        ReactorDecision::Surface(surface) => {
+            if !route_classified_prompt(
+                svc,
+                tab_id,
+                agent_type,
+                &snapshot.screen_text,
+                classification.as_ref(),
+                false,
+                false,
+            ) {
+                surface_to_user(svc, tab_id, surface);
+            }
+        }
         ReactorDecision::Act(action) => {
             if !route_classified_prompt(
                 svc,
@@ -387,7 +399,12 @@ fn route_classified_prompt(
     auto_approve: bool,
     permission_auto_confirm: bool,
 ) -> bool {
-    if !classification.is_some_and(|value| value.state == TabState::ClarifyingQuestion) {
+    if !classification.is_some_and(|value| {
+        matches!(
+            value.state,
+            TabState::ClarifyingQuestion | TabState::WaitingOnAuth
+        )
+    }) {
         return false;
     }
     let parsed = crate::agent::prompt::parse_prompt_safely(|| {
@@ -401,10 +418,22 @@ fn route_classified_prompt(
         surface_to_user(svc, tab_id, surface);
         return true;
     };
-    if !has_structural_prompt_evidence(screen, &prompt) {
+    let surface_only = prompt.options.is_empty()
+        || classification.is_some_and(|value| value.state == TabState::WaitingOnAuth)
+        || classification
+            .and_then(|value| value.action.as_ref())
+            .is_none_or(|action| {
+                action.keys.as_ref().is_none_or(Vec::is_empty) && action.delayed_resume.is_none()
+            });
+    if prompt_is_composer_text(screen, &prompt)
+        || (!surface_only && !has_structural_prompt_evidence(screen, &prompt))
+    {
         return true;
     }
-    if (auto_approve || permission_auto_confirm) && !has_numbered_terminal_choice(screen, &prompt) {
+    if !surface_only
+        && (auto_approve || permission_auto_confirm)
+        && !has_numbered_terminal_choice(screen, &prompt)
+    {
         let directory_trust_prompt = prompt_kind == codeterm_types::pty::PromptKind::DirectoryTrust
             || svc
                 .agent_registry
@@ -663,8 +692,8 @@ fn line_has_option_number(line: &str, value: &str) -> bool {
 }
 
 fn line_has_option(line: &str, option: &crate::multiplexer::types::PromptOption) -> bool {
-    line_has_option_number(line, &option.value)
-        || line.trim_start().starts_with(option.label.trim())
+    let line = line.trim_start().trim_start_matches('✔').trim_start();
+    line_has_option_number(line, &option.value) || line.starts_with(option.label.trim())
 }
 
 fn execute_action(svc: &ServiceState, tab_id: &str, action: TabStateAction) {

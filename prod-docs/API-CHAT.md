@@ -15,7 +15,7 @@ Both routes exist as distinct handlers; choosing is route selection.
 
 `POST .../send` carries user text, mesh relays, service push-token writes, and low-level `actions` / `raw` / `batch` input. User text sent while a provider dialog is classified waits in the durable user-send queue until a PTY state change makes delivery safe; agent and programmatic text use the delivery outbox the same way. A failure serializes the delivery taxonomy (`tab_not_reachable_on_peer`, `tab_busy_refused`, `pty_unavailable`, `submit_unconfirmed`).
 
-Local `domios send` uses socket `tab.send_text`: `OK (sent)` after a confirmed write, `OK (pending)` when the route accepted background work, `OK (written; submit unconfirmed)` when it wrote bytes without submit confirmation, a refusal when no bytes were written. A substituted send names its recipient inbox file as `pad_file`; human output prints the path and multi-target JSON reports `pad_files`. With `--json`, `delivery` and any `bytes_written` field carry the same distinction for one target; multi-target JSON includes `pending_written` for accepted writes that still lack submit confirmation. The resolved payload echo is emitted for confirmed delivery or a pending write.
+Local `domios send` uses socket `tab.send_text`: `OK (sent)` after a confirmed write, `OK (pending)` when the route accepted background work, `OK (written; submit unconfirmed)` when it wrote bytes without submit confirmation, a refusal when no bytes were written. A substituted send names its recipient inbox file as `pad_file`; human output prints the path and multi-target JSON reports `pad_files`. With `--json`, `delivery` and any `bytes_written` field carry the same distinction for one target; multi-target JSON includes `pending_written` for accepted writes that still lack submit confirmation. The resolved payload echo is emitted for confirmed delivery or a pending write. A restored PTY-agent send waits for its retained write outcome within the existing readiness bound. Inspect Chat and queued PTY-agent delivery IDs with `domios tab send-status <send-id>` or read the exact own-session transcript; never replay held, written, or uncertain input. Held agent sends expose their release condition and failure deadline; cancel a never-written send with `domios tab send-cancel <send-id>` before replacing it. Claimed or uncertain sends refuse cancellation.
 
 `POST .../chat-send` is the Chat UI user turn. A PTY tab without agent identity is refused before the send transaction so prose never reaches a bare shell. Accepted sends open a ledger entry for later reconciliation; `GET .../chat-send` reads it, `state` one of `accepted`, `unknown`, `confirmed`, `failed`.
 
@@ -40,6 +40,8 @@ Neither route promises the recipient *answered*. Replies come through the sender
 | GET | `/api/tabs/{id}/chat-send/queue` | — | Read editable held chat-send queue items, claimed send IDs, and committed queue edits for this tab. |
 | POST | `/api/tabs/{id}/chat-send/queue` | `{sendId, correlationId, version, action:"cancel"\|"append", text?}` | Cancel or append to an unclaimed held chat send at its exact observed version; returns `{outcome:"cancelled"\|"appended"\|"unavailable", edit?}`. |
 | GET | `/api/tabs/{id}/chat` | `?since=N` | Stateless transcript read, resolved from the tab's own session record. `{messages, count, pending}`. A tab with no bound session answers `pending: true` with an empty list — never another tab's transcript. Unknown tab → 404 |
+| GET | `/api/tabs/{id}/prompt-suggestion` | — | Active predicted next user prompt for this tab (`{tab_id, turn_key, text}`, nullable when none is active). |
+| DELETE | `/api/tabs/{id}/prompt-suggestion` | — | Dismiss the active prompt suggestion for this tab and emit `prompt-suggestion-changed` with `null` fields. |
 | GET | `/api/tabs/{id}/closed-children` | `?child=TAB&since=N` | A parent's closed child tabs, newest first, as `{parent_tab_id, count, children}`. With `child`, that child's transcript in the closed shape below; a child of another parent is `404`. Answers the owner, the parent itself and the parent's Team. |
 
 #### Closed tabs
@@ -107,4 +109,4 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming. |
 | POST | `/api/tabs/{id}/chat-send/admissions` | Read admission results for submitted chat sends. |
 
-<!-- revision: 15 -->
+<!-- revision: 17 -->

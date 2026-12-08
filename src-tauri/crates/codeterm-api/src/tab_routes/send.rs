@@ -92,11 +92,13 @@ pub async fn chat_send_text(
     let tab_id = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(SendRejection::from)?;
+    state.svc.clear_prompt_suggestion(&tab_id);
     let owner = state.clone();
     let target = tab_id.clone();
     let client_token = body.client_token.clone();
     let replay_only = body.replay_only;
     let expected = body.expected_recipient;
+    let check_text = body.text.clone();
     let (run_stages, reservation) = tokio::task::spawn_blocking(move || {
         let state = owner;
         let tab_id = target;
@@ -108,6 +110,17 @@ pub async fn chat_send_text(
             state.svc.tab_chat_backing(&tab_id).is_some(),
         ) {
             return Err(error.into());
+        }
+        if check_text.as_deref().is_some_and(|text| {
+            codeterm_service_core::service::agent_runtime::compact::matches_command(
+                &state.svc, &tab_id, text,
+            )
+        }) {
+            return Err(DeliveryError::TabBusyRefused {
+                tab: tab_id,
+                detail: "Context compaction must use the runtime compact control action".into(),
+            }
+            .into());
         }
         let run_stages = codeterm_service_core::chatpipeline::is_user_turn_send(
             false,
@@ -557,6 +570,9 @@ pub async fn send_text(
         .map_err(|_| DeliveryError::TabNotReachableOnPeer {
             tab: raw_tab_id.clone(),
         })?;
+    if !body.raw && body.actions.is_none() {
+        state.svc.clear_prompt_suggestion(&tab_id);
+    }
     authority::bind_source(&state, &headers, &mut body, svc_token_match.is_some())?;
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
     let local_tab = matches!(
@@ -1015,6 +1031,35 @@ pub async fn send_text(
     }
 
     let raw_text = body.text.unwrap_or_default();
+    if transport == TabInputTransport::ChatBackend
+        && body.source_peer.is_none()
+        && body.system_context.is_none()
+        && body.pad_attachments.is_empty()
+        && codeterm_service_core::service::agent_runtime::compact::matches_command(
+            &state.svc, &tab_id, &raw_text,
+        )
+    {
+        let result =
+            codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
+                &state.svc,
+                &tab_id,
+                body.source_tab.as_deref(),
+            )
+            .await
+            .map_err(|detail| {
+                SendRejection::from(DeliveryError::TabBusyRefused {
+                    tab: tab_id.clone(),
+                    detail,
+                })
+            })?;
+        record_push_activity(&state, &svc_token_match, &tab_id, &raw_text);
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "delivery": "sent",
+            "action": "compact",
+            "status": result.get("status").cloned().unwrap_or_else(|| serde_json::json!("requested")),
+        })));
+    }
     let mut envelope = source_envelope.unwrap_or_default();
     envelope.require_agent = body.require_agent;
     let router_tab = envelope

@@ -1,7 +1,7 @@
 [package]
 license = "AGPL-3.0-only"
 name = "codeterm"
-version = "1.23.4"
+version = "1.24.0"
 edition = "2021"
 default-run = "domios-app"
 
@@ -46,6 +46,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 log = { version = "0.4", features = ["release_max_level_info"] }
+notify = "8"
 shell-words = "1"
 parking_lot = "0.12"
 async-trait = "0.1"
@@ -60,12 +61,22 @@ sha2 = { version = "0.10", features = ["asm"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 codeterm-crash = { path = "crates/codeterm-crash" }
+block2 = "0.6"
 core-foundation = "0.10"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSView", "NSResponder", "NSPasteboard"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSView", "NSResponder", "NSPasteboard", "NSImage", "NSBitmapImageRep", "NSImageRep"] }
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSString"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+cairo-rs = { version = "0.18", features = ["png"] }
+webkit2gtk = "2.0"
 
 [features]
 dev-updater-allowlocal = ["codeterm-client-shell/dev-updater-allowlocal"]

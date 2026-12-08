@@ -110,6 +110,9 @@ fn stale_self_identity_refuses_and_a_disconnected_response_does_not_cancel_accep
                 provider: "target".into(),
                 model: None,
                 launch_profile: None,
+                resume_session_id: None,
+                expect_latest: false,
+                expected_source: None,
                 reasoning_effort: None,
                 force: false
             },

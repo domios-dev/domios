@@ -62,7 +62,7 @@ fn hold_for_recovery(svc: &ServiceContext, tab: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn restore_input(
+pub(in crate::service) fn restore_input(
     record: &crate::service::pending_delivery_payloads::user_sends::UserSendRecord,
     text: &str,
 ) -> Result<crate::service::messenger::AgentInput, String> {

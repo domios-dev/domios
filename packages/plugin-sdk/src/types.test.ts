@@ -290,7 +290,12 @@ function* exercise(): import("./io").HostIoSteps<void> {
   yield {op:"fetchStreamPoll",job:"owned-stream"};
   yield {op:"fetchStreamClose",job:"owned-stream"};
   yield* host.io.exec({bin:"echo",args:["hi"]});
+  yield* host.io.exec({bin:"tg",args:["login"],detach:true,stdin:"pipe"});
   yield {op:"execPoll",job:"owned-exec"};
+  yield {op:"execWrite",id:"owned-exec",data:"line\n"};
+  yield {op:"execWrite",id:"owned-exec",data:"done\n",close:true};
+  // @ts-expect-error execWrite requires string data
+  yield {op:"execWrite",id:"owned-exec",data:123};
   yield {op:"execClose",job:"owned-exec"};
   yield {op:"receiverTarget"};
   yield {op:"receiverTargetClear"};
@@ -400,3 +405,110 @@ function commandBodyConformance(ctx: AgentCommandCtx) {
   void [body, supplied, invalid];
 }
 void commandBodyConformance;
+
+
+const boundaryBackend: import("./index").ChatBackend = {
+  ...backend,
+  inboundBoundary: sessionId => ({sessionId,bindingNonce:"opaque-nonce",boundaryId:"opaque-boundary",run:1,round:0,kind:"idle",state:"ready"}),
+  consumeInboundBoundary: (sessionId, request) => {
+    const {claims,...identity} = request;
+    return {sessionId,...identity,sendIds:claims.map(claim=>claim.sendId),state:"consumed"};
+  },
+  inboundBoundaryStatus: (sessionId, boundaryId) => ({sessionId,bindingNonce:"opaque-nonce",boundaryId,run:1,round:0,kind:"idle",sendIds:[],state:"unknown"}),
+};
+void boundaryBackend.openSession({tabId:"opaque-tab",bindingNonce:"opaque-nonce",config:{},systemPrompt:"opaque-host",customPrompt:"opaque-custom",promptMode:"normal"});
+
+import type { SessionIdentity, SessionSpecialization } from "./specializations";
+const hostIdentity: SessionIdentity = {
+  tabId: "opaque-tab",
+  teamId: "team_alpha",
+  cwd: "/projects/demo",
+  role: "orchestrator",
+};
+const hostSpecialization: SessionSpecialization = {
+  id: "fortress-overseer",
+  harness: "rotterdom",
+  source: "plugin:dwarf-fortress",
+  revision: 2,
+  displayName: "Fortress Overseer",
+  summary: "Manages labor and stockpiles.",
+  basePrompt: "Direct the fortress.",
+  promptMode: "normal",
+  context: {
+    mode: "compact",
+    windowTokens: 16000,
+    compactThreshold: 0.75,
+    compactInstructions: "Preserve active stockpile counts.",
+    reserveOutputTokens: 2048,
+    keepRecentTurns: 6,
+    pinInitialUserTurn: true,
+  },
+  tools: {
+    policy: "exclusive",
+    allow: ["plugin:dwarf-fortress:status"],
+    deny: ["shell"],
+  },
+  pluginVerbs: [{ plugin: "dwarf-fortress", verb: "status", usage: "status [--json]", readOnly: true }],
+};
+void boundaryBackend.openSession({
+  tabId: "opaque-tab",
+  bindingNonce: "opaque-nonce",
+  identity: hostIdentity,
+  specialization: hostSpecialization,
+  config: {},
+  systemPrompt: "opaque-host",
+  customPrompt: "opaque-custom",
+  promptMode: "normal",
+});
+const invalidToolPolicy: SessionSpecialization = {
+  id: "bad",
+  harness: "rotterdom",
+  source: "team",
+  // @ts-expect-error tools.policy is a closed union ("default" | "exclusive")
+  tools: { policy: "allow_all", allow: [] },
+};
+void invalidToolPolicy;
+
+import type {
+  TitlebarTrayCapability,
+  TrayAction,
+  TrayItem,
+  TrayMetric,
+  TrayStatusSnapshot,
+} from "./capabilities";
+const trayBoolCap: TitlebarTrayCapability = true;
+const trayObjCap: TitlebarTrayCapability = { icon: "cpu", label: "Models", refreshMs: 5000 };
+const trayMetric: TrayMetric = { label: "VRAM", value: "14.2 / 24 GB" };
+const trayAction: TrayAction = { id: "unload", label: "Unload", tone: "warn" };
+const trayItem: TrayItem = { id: "m1", title: "Qwen3", detail: "14.2 GB", tone: "ok", actions: [trayAction] };
+const traySnapshot: TrayStatusSnapshot = {
+  visible: true,
+  badge: "14G",
+  tone: "active",
+  tooltip: "Local models",
+  title: "Inference",
+  subtitle: "1 loaded",
+  metrics: [trayMetric],
+  items: [trayItem],
+  actions: [
+    { id: "stop_all", label: "Stop all", tone: "danger" },
+    { id: "reset", label: "Reset", tone: "muted" },
+    { id: "focus", label: "Focus", tone: "accent" },
+    { id: "info", label: "Info", tone: "default" },
+  ],
+};
+const trayPluginModule: PluginModule = {
+  trayStatus: () => traySnapshot,
+  *trayAction(actionId, itemId) {
+    yield { op: "fileExists", path: `${actionId}:${itemId ?? ""}` };
+    return traySnapshot;
+  },
+};
+const invalidTrayTone: TrayStatusSnapshot = {
+  // @ts-expect-error tone is a closed union ("idle" | "active" | "warning" | "error")
+  tone: "purple",
+};
+void trayBoolCap;
+void trayObjCap;
+void trayPluginModule;
+void invalidTrayTone;

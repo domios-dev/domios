@@ -1,3 +1,4 @@
+mod app_windows;
 mod command_registration;
 mod host_ports;
 mod run;
@@ -32,6 +33,7 @@ mod deep_links;
 mod native_resize;
 mod team_files;
 mod webview_watchdog;
+mod window_capture;
 
 const LOCAL_WEBVIEW_DIAGNOSTICS_ARGUMENT: &str = "--local-webview-diagnostics-port";
 

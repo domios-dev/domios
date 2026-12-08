@@ -1,3 +1,8 @@
+mod helper_bound;
+mod loader;
+
+use helper_bound::{BoundClock, HelperBound};
+
 use super::{
     ExactServerShutdownRefusal, ExactServerShutdownResult, ExactServerShutdownUncertainty,
     NativeHostClientSlot,
@@ -27,6 +32,7 @@ use std::{
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt},
     process::Command,
+    sync::watch,
     time::{timeout_at, Instant as TokioInstant},
 };
 
@@ -138,7 +144,9 @@ fn helper_diagnostic(stage: ClientStartupStage, error: &HelperFailure) {
 }
 
 pub(super) const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(30);
-const HELPER_STDERR_BYTES: u64 = 16 * 1024;
+/// Longer than the server's own silence limits, so the helper states its cause first.
+const BOOTSTRAP_IDLE_BOUND: Duration = Duration::from_secs(45);
+const HELPER_REAP_BOUND: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 pub(in crate::host_ports) async fn read_single_bounded_line<R>(
@@ -207,6 +215,7 @@ pub(in crate::host_ports) enum HelperFailure {
     PreDispatch(ExactServerShutdownRefusal),
     Deadline {
         request_forwarded: bool,
+        last_step: Option<String>,
     },
     Exit {
         code: Option<i32>,
@@ -223,7 +232,9 @@ impl HelperFailure {
     pub(in crate::host_ports) fn request_forwarded(&self) -> bool {
         match self {
             Self::PreDispatch(_) => false,
-            Self::Deadline { request_forwarded }
+            Self::Deadline {
+                request_forwarded, ..
+            }
             | Self::Exit {
                 request_forwarded, ..
             }
@@ -247,11 +258,36 @@ impl HelperFailure {
     }
 }
 
+/// A start failure the server side can outgrow, so the window waits for it instead of stopping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransientStart {
+    HelperMissing,
+    ConnectionRefused,
+    ServerRestarting,
+    ServerUpdating,
+    Deadline,
+}
+
+impl HelperFailure {
+    fn transience(&self) -> Option<TransientStart> {
+        match self {
+            Self::Exit {
+                code: Some(codeterm_types::server_bootstrap::BOOTSTRAP_ATTACH_UNAVAILABLE_EXIT_CODE),
+                ..
+            } => Some(TransientStart::ConnectionRefused),
+            Self::Exit { code: Some(3), .. } => Some(TransientStart::ServerRestarting),
+            Self::Deadline { .. } => Some(TransientStart::Deadline),
+            Self::PreDispatch(_) | Self::Exit { .. } | Self::Io { .. } => None,
+        }
+    }
+}
+
 /// Why the client could not attach to a server, kept typed so the window can tell a stated refusal apart.
 #[derive(Debug)]
 pub(crate) struct ClientStartupFailure {
     message: String,
     retryable: bool,
+    transient: Option<TransientStart>,
 }
 
 impl ClientStartupFailure {
@@ -266,6 +302,7 @@ impl ClientStartupFailure {
                     ..
                 }
             ),
+            transient: error.transience(),
         }
     }
 
@@ -277,19 +314,30 @@ impl ClientStartupFailure {
         self.retryable
     }
 
+    pub(crate) fn transient(&self) -> Option<TransientStart> {
+        self.transient
+    }
+
+    /// A local fact (a missing helper, a pending server swap) outranks the helper's own report.
+    pub(in crate::host_ports) fn with_transient(mut self, cause: TransientStart) -> Self {
+        self.transient = Some(cause);
+        self
+    }
+
     pub(super) fn native_connection(error: io::Error) -> Self {
-        let retryable = matches!(
-            error.kind(),
+        let transient = match error.kind() {
             io::ErrorKind::NotFound
-                | io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::BrokenPipe
-                | io::ErrorKind::UnexpectedEof
-                | io::ErrorKind::TimedOut
-        );
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof => Some(TransientStart::ConnectionRefused),
+            io::ErrorKind::TimedOut => Some(TransientStart::Deadline),
+            _ => None,
+        };
         Self {
             message: error.to_string(),
-            retryable,
+            retryable: transient.is_some(),
+            transient,
         }
     }
 
@@ -298,6 +346,7 @@ impl ClientStartupFailure {
             message: error.to_string(),
             retryable: error.allows_initial_server_launch()
                 || matches!(error, HelperFailure::Deadline { .. }),
+            transient: error.transience(),
         }
     }
 }
@@ -307,6 +356,7 @@ impl From<String> for ClientStartupFailure {
         Self {
             message,
             retryable: false,
+            transient: None,
         }
     }
 }
@@ -331,11 +381,20 @@ impl std::fmt::Display for HelperFailure {
                 "Server helper was refused before dispatch: {reason:?}"
             ),
             Self::Deadline {
-                request_forwarded: false,
-            } => formatter.write_str("Server helper deadline elapsed before dispatch"),
-            Self::Deadline {
-                request_forwarded: true,
-            } => formatter.write_str("Server helper deadline elapsed after dispatch"),
+                request_forwarded,
+                last_step,
+            } => {
+                let side = if *request_forwarded {
+                    "after"
+                } else {
+                    "before"
+                };
+                write!(formatter, "Server helper deadline elapsed {side} dispatch")?;
+                match last_step {
+                    Some(step) => write!(formatter, ": no progress after step '{step}'"),
+                    None => Ok(()),
+                }
+            }
             Self::Exit { code, detail, .. } => {
                 write!(formatter, "Server helper exited with status {code:?}")?;
                 match detail {
@@ -549,14 +608,14 @@ pub(super) async fn attach_or_launch(
     install: &VerifiedClientInstall,
     allow_launch: bool,
 ) -> Result<AttachReply, ClientStartupFailure> {
-    let deadline = TokioInstant::now() + BOOTSTRAP_DEADLINE;
+    let bound = HelperBound::Idle(BOOTSTRAP_IDLE_BOUND);
     let inspect = attach_request(install);
     startup_started(ClientStartupStage::Attach);
     match invoke_helper_until(
         &install.server_executable,
         "attach",
         &inspect,
-        deadline,
+        bound,
         || Ok(()),
     )
     .await
@@ -590,7 +649,7 @@ pub(super) async fn attach_or_launch(
                 &install.server_executable,
                 "launch",
                 &launch_options,
-                deadline,
+                bound,
                 || Ok(()),
             )
             .await;
@@ -679,17 +738,18 @@ pub(super) fn validate_ready(
     Ok(())
 }
 
-pub(super) async fn invoke_helper_until<T, F>(
+async fn invoke_helper_until<T, F>(
     executable: &Path,
     command_name: &str,
     request: &T,
-    deadline: TokioInstant,
+    bound: impl Into<HelperBound>,
     before_dispatch: F,
 ) -> Result<String, HelperFailure>
 where
     T: Serialize,
     F: FnOnce() -> Result<(), HelperFailure> + Send,
 {
+    let bound = bound.into();
     let stage = if command_name == "launch" {
         ClientStartupStage::Launch
     } else {
@@ -717,6 +777,7 @@ where
         use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
         child_command.creation_flags(CREATE_NO_WINDOW);
     }
+    loader::fail_loads_without_dialogs();
     let mut child = child_command.spawn().map_err(|error| {
         startup_io_error(stage, &error);
         HelperFailure::Io {
@@ -724,33 +785,30 @@ where
             request_forwarded: false,
         }
     })?;
+    let mut clock = BoundClock::start(bound, TokioInstant::now());
     let Some(mut input) = child.stdin.take() else {
-        stop_and_reap(&mut child, deadline).await;
+        stop_and_reap(&mut child).await;
         return Err(HelperFailure::Io {
             message: "Server helper input pipe is unavailable".into(),
             request_forwarded: false,
         });
     };
     let Some(stdout) = child.stdout.take() else {
-        stop_and_reap(&mut child, deadline).await;
+        stop_and_reap(&mut child).await;
         return Err(HelperFailure::Io {
             message: "Server helper output pipe is unavailable".into(),
             request_forwarded: false,
         });
     };
+    let (steps, mut progress) = watch::channel(None);
     let stderr = child.stderr.take().map(|stderr| {
-        tokio::spawn(async move {
-            let mut bytes = Vec::new();
-            let _ = stderr
-                .take(HELPER_STDERR_BYTES)
-                .read_to_end(&mut bytes)
-                .await;
-            codeterm_types::server_bootstrap::last_diagnostic_line(&bytes)
-        })
+        tokio::spawn(helper_bound::follow_stderr(stderr, steps, move |step| {
+            record_trail(stage, "helper_progress", Some(step.to_owned()), None)
+        }))
     });
     let request_forwarded = Arc::new(AtomicBool::new(false));
     let forwarded = request_forwarded.clone();
-    let result = timeout_at(deadline, async {
+    let work = async {
         before_dispatch()?;
         forwarded.store(true, Ordering::Release);
         let stream_result = async {
@@ -797,10 +855,18 @@ where
             }
         })?;
         if !status.success() {
-            let detail = match stderr {
+            let mut detail = match stderr {
                 Some(task) => task.await.ok().flatten(),
                 None => None,
             };
+            if let (None, Some(code)) = (&detail, status.code()) {
+                let executable = executable.to_path_buf();
+                detail =
+                    tokio::task::spawn_blocking(move || loader::explain_exit(&executable, code))
+                        .await
+                        .ok()
+                        .flatten();
+            }
             return Err(HelperFailure::Exit {
                 code: status.code(),
                 request_forwarded: forwarded.load(Ordering::Acquire),
@@ -814,23 +880,25 @@ where
                 request_forwarded: forwarded.load(Ordering::Acquire),
             }
         })
-    })
-    .await;
+    };
+    let result = clock.run(work, &mut progress).await;
     let line = match result {
-        Ok(Ok(line)) => line,
-        Ok(Err(error)) => {
-            stop_and_reap(&mut child, deadline).await;
+        Some(Ok(line)) => line,
+        Some(Err(error)) => {
+            stop_and_reap(&mut child).await;
             return Err(error);
         }
-        Err(_) => {
-            stop_and_reap(&mut child, deadline).await;
+        None => {
+            stop_and_reap(&mut child).await;
+            let last_step = progress.borrow().clone();
             return Err(HelperFailure::Deadline {
                 request_forwarded: request_forwarded.load(Ordering::Acquire),
+                last_step,
             });
         }
     };
     if line.is_empty() || line.len() > MAX_NATIVE_HOST_FRAME_BYTES {
-        stop_and_reap(&mut child, deadline).await;
+        stop_and_reap(&mut child).await;
         return Err(HelperFailure::Io {
             message: "Server helper returned no bounded readiness frame".into(),
             request_forwarded: true,
@@ -880,9 +948,9 @@ async fn verify_shutdown_artifact_until(
     }
 }
 
-async fn stop_and_reap(child: &mut tokio::process::Child, deadline: TokioInstant) {
+async fn stop_and_reap(child: &mut tokio::process::Child) {
     let _ = child.start_kill();
-    let _ = timeout_at(deadline, child.wait()).await;
+    let _ = tokio::time::timeout(HELPER_REAP_BOUND, child.wait()).await;
 }
 
 pub(super) fn parse_line<T: serde::de::DeserializeOwned>(line: &str) -> io::Result<T> {
@@ -969,6 +1037,7 @@ impl super::NativeHostClient {
             }
             Err(HelperFailure::Deadline {
                 request_forwarded: false,
+                ..
             }) => {
                 return ExactServerShutdownResult::RefusedBeforeDispatch(
                     ExactServerShutdownRefusal::HelperDeadlineBeforeDispatch,
@@ -976,6 +1045,7 @@ impl super::NativeHostClient {
             }
             Err(HelperFailure::Deadline {
                 request_forwarded: true,
+                ..
             }) => {
                 return ExactServerShutdownResult::UncertainAfterDispatch(
                     ExactServerShutdownUncertainty::HelperDeadlineAfterDispatch,

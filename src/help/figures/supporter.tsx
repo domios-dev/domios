@@ -1,7 +1,6 @@
 import { Arrow, ArrowMarker, Box, Caption } from "./primitives";
 
 const RECALL_MARKER = "help-arrow-recall";
-const TAB_MARKER = "help-arrow-tab-state";
 
 export function SupporterRecallFigure() {
   const sources = [
@@ -33,38 +32,6 @@ export function SupporterRecallFigure() {
       <Box x={338} y={40} w={76} h={44} label="Best first" sub="ranked list" emphasis />
       <Box x={338} y={110} w={76} h={44} label="Low match" sub="flagged" dashed />
       <Caption x={210} y={200} text="Results are reordered, never removed" />
-    </svg>
-  );
-}
-
-export function SupporterTabStateFigure() {
-  const outcomes = [
-    { y: 8, label: "Looks fine", sub: "ready or busy" },
-    { y: 66, label: "Weak hint", sub: "not sure", dashed: true },
-    { y: 124, label: "Strong signal", sub: "seems stuck", emphasis: true },
-  ];
-  return (
-    <svg
-      viewBox="0 0 420 196"
-      className="w-full max-w-lg mx-auto"
-      role="img"
-      aria-label="Tab check with the Spinal Cord: a starting tab's screen and recent context go to the Spinal Cord, which reads it as looks fine, a weak hint, or a strong signal that the tab seems stuck. It is off by default, and Domios's own checks stay in charge."
-    >
-      <defs>
-        <ArrowMarker id={TAB_MARKER} />
-      </defs>
-      <Box x={8} y={64} w={70} h={48} label="Tab" sub="starting up" />
-      <Arrow x1={78} y1={88} x2={96} y2={88} marker={TAB_MARKER} />
-      <Box x={98} y={64} w={86} h={48} label="Screen" sub="plus context" />
-      <Arrow x1={184} y1={88} x2={202} y2={88} marker={TAB_MARKER} />
-      <Box x={204} y={64} w={84} h={48} label="Spinal Cord" sub="reads it" emphasis />
-      {outcomes.map((o, i) => (
-        <g key={o.label}>
-          <Arrow x1={288} y1={80 + i * 8} x2={310} y2={o.y + 22} marker={TAB_MARKER} dashed={o.dashed} />
-          <Box x={312} y={o.y} w={100} h={44} label={o.label} sub={o.sub} dashed={o.dashed} emphasis={o.emphasis} />
-        </g>
-      ))}
-      <Caption x={210} y={190} text="Off by default. Domios's own checks stay in charge." />
     </svg>
   );
 }

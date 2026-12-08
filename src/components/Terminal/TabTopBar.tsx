@@ -7,10 +7,23 @@ import { tabActivity } from "../../lib/tabActivity";
 import { ComposerContextMeter } from "./ComposerContextMeter";
 import { DocumentsButton } from "./DocumentsPanel";
 import { ChangesButton } from "./ChangesPanel";
+import { useChatDocuments } from "./chatDocumentsStore";
+import { usePinnedBlocks } from "./pinnedBlocks";
+import { useChatChanges } from "./chatChangesStore";
+import { changesTotals } from "./changesViewModel";
+import { formatCompact } from "../../lib/formatCompact";
 import { planSidePanelStore } from "../Canvas/planSidePanelStore";
+import { TabWindowControls, useTabWindowContext } from "./TabWindowChrome";
+import { TAB_BAR_NARROW_PILLS_PX } from "./tabWindowModel";
+import {
+  dockWorkspaceTabRight,
+  floatWorkspaceTab,
+  moveDockedWorkspaceTab,
+  returnWorkspaceTabToFull,
+} from "./tabWindowActions";
 import { ShellPurposeIcon, ShellStatus } from "../shared/ShellStatus";
 import { isUtilityShell } from "../../lib/shellCommandState";
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useCallback, useEffect, useState } from "react";
 import { TabModeSwitch } from "./TabModeSwitch";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { TabHeaderOverflow } from "./TabHeaderOverflow";
@@ -30,12 +43,15 @@ import { usePluginTabMenu } from "../../lib/pluginTabMenu";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { reconnectTabSession, restartTabSession, tabSessionActionView } from "./tabSessionActions";
 import { buildTabMenu, type TabMenuAction, type TabMenuContext } from "./tabMenuModel";
+import { splitBesideMainIfRoom, splitCapBlock } from "../Apps/splitDropActions";
+import { tabSurface } from "../Apps/surfaceWindowModel";
 import { performTabMenuAction } from "./tabMenuActions";
 import { useProviderSwitchDialog } from "../Sidebar/ProviderSwitchDialog";
 import { useTelegramThreadMenu } from "./useTelegramThreadMenu";
 import { ReceiverTargetMarks } from "./ReceiverTargetMark";
 import { BlueprintOwnerCloseDialog } from "../Sidebar/BlueprintOwnerCloseDialog";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
+import { useRemoteMemberClose } from "../Sidebar/useRemoteMemberClose";
 import { classifyTabTarget } from "../../lib/remoteTabTransport";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { UsageMachineContext } from "../../hooks/usageMachine";
@@ -69,6 +85,7 @@ interface TabTopBarProps {
   watcherLastStatus?: string | null;
   isWatcherTab?: boolean;
   isActive?: boolean;
+  isFocused?: boolean;
   workspaceId?: string | null;
   tabMenu?: HeaderTabMenu;
   restore?: RestoreStageView | null;
@@ -112,17 +129,25 @@ export function TabTopBar({
   watcherLastStatus,
   isWatcherTab = false,
   isActive = false,
+  isFocused,
   workspaceId,
   tabMenu,
   restore,
 }: TabTopBarProps) {
-  useEffect(() => { if (isActive) planSidePanelStore.activateTab(tabId); }, [isActive, tabId]);
+  const effectiveFocused = isFocused ?? isActive;
+  const tabWindow = useTabWindowContext();
+  const isWindowed = tabWindow !== null && tabWindow.mode !== "full";
+  const narrowPillsInMenu = isWindowed && tabWindow.surfaceWidth < TAB_BAR_NARROW_PILLS_PX;
+  const documentsCount = useChatDocuments(tabId).length + usePinnedBlocks(tabId).length;
+  const changesCumulative = useChatChanges(tabId).cumulative;
+  useEffect(() => { if (effectiveFocused) planSidePanelStore.activateTab(tabId); }, [effectiveFocused, tabId]);
   const [reconnecting, setReconnecting] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [closeBlueprints, setCloseBlueprints] = useState<string[] | null>(null);
   const { upsertToast } = useMultiplexer();
   const { generals, peerWorkspaces } = usePairedWorkspaceInventory();
+  const memberClose = useRemoteMemberClose(useMemo(() => createNoticePublisher({ upsertToast }), [upsertToast]));
   const liveTranscript = useLiveTranscriptHost();
   const menuTab = tabMenu?.tab ?? null;
   const titleTab = shellTab ?? menuTab;
@@ -190,7 +215,7 @@ export function TabTopBar({
   }, [tabId, restarting, runRetryable, reportFailure]);
 
   useEffect(() => {
-    if (!isActive || !canReconnect) return;
+    if (!effectiveFocused || !canReconnect) return;
     const handleReloadShortcut = (event: KeyboardEvent) => {
       if (!matchesBinding(event, "Ctrl+R")) return;
       event.preventDefault();
@@ -199,7 +224,20 @@ export function TabTopBar({
     };
     window.addEventListener("keydown", handleReloadShortcut, true);
     return () => window.removeEventListener("keydown", handleReloadShortcut, true);
-  }, [canReconnect, isActive, reconnect]);
+  }, [canReconnect, effectiveFocused, reconnect]);
+
+  const narrowChangesSummary = narrowPillsInMenu && changesCumulative.length > 0
+    ? (() => {
+        const { additions, deletions } = changesTotals(changesCumulative);
+        return `Changes (+${formatCompact(additions)} -${formatCompact(deletions)})`;
+      })()
+    : undefined;
+  const narrowPanels = narrowPillsInMenu
+    ? {
+        documentsLabel: documentsCount > 0 ? `Documents (${formatCompact(documentsCount)})` : undefined,
+        changesLabel: narrowChangesSummary,
+      }
+    : undefined;
 
   const entries = tabMenu
     ? buildTabMenu({
@@ -212,6 +250,15 @@ export function TabTopBar({
       pluginTabMenu,
       telegramThread: telegramThread.state,
       busy: { reconnecting, restarting },
+      window: tabWindow
+        ? {
+            mode: tabWindow.mode,
+            dockedIndex: tabWindow.dockedIndex,
+            dockedCount: tabWindow.dockedCount,
+            splitBlock: splitCapBlock(tabSurface(tabId)),
+          }
+        : undefined,
+      narrowPanels,
     })
     : [];
 
@@ -237,10 +284,12 @@ export function TabTopBar({
           return;
         }
         try {
+          const gate = await memberClose.gate(menuTab ?? shellTab);
+          if (gate === "handled") return;
           const ownerWorkspaceId = remote
             ? menuTab?.remote_workspace_id ?? shellTab?.remote_workspace_id ?? findObservedTabOwnerWorkspaceId(tabId, peerWorkspaces, generals)
             : undefined;
-          const running = await readTabCloseBlueprints(workspaceId ?? "", tabId, ownerWorkspaceId);
+          const running = gate === "uninspected" ? [] : await readTabCloseBlueprints(workspaceId ?? "", tabId, ownerWorkspaceId);
           if (running.length > 0) setCloseBlueprints(running);
           else tabMenu.onClose?.();
         } catch (error) {
@@ -249,12 +298,34 @@ export function TabTopBar({
       })();
       return;
     }
-    performTabMenuAction(tabId, action, { sessionBindingNonce: menuTab?.session_binding_nonce, switchProvider: openProviderSwitch, rename: () => setRenaming(true), close: tabMenu?.onClose })
+    performTabMenuAction(tabId, action, {
+      sessionBindingNonce: menuTab?.session_binding_nonce,
+      switchProvider: openProviderSwitch,
+      rename: () => setRenaming(true),
+      close: tabMenu?.onClose,
+      floatTab: () => (tabWindow ? tabWindow.onFloat() : floatWorkspaceTab(tabId, workspaceId ?? "")),
+      dockRight: () => (tabWindow ? tabWindow.onDockRight() : dockWorkspaceTabRight(tabId, workspaceId ?? "")),
+      returnToFull: () => (tabWindow ? tabWindow.onReturnToFull() : returnWorkspaceTabToFull(tabId, workspaceId ?? undefined)),
+      moveDocked: (direction) => (tabWindow ? tabWindow.onMoveDocked(direction) : moveDockedWorkspaceTab(tabId, direction)),
+      split: (edge) => splitBesideMainIfRoom(tabSurface(tabId), workspaceId ?? "", edge),
+      openDocuments: () => {
+        const entry = planSidePanelStore.get();
+        const open = entry?.target.documentsTabId === tabId && entry.target.tabView !== "changes";
+        if (open) planSidePanelStore.close();
+        else planSidePanelStore.open({ planId: "", documentsTabId: tabId });
+      },
+      openChanges: () => {
+        const entry = planSidePanelStore.get();
+        const open = entry?.target.documentsTabId === tabId && entry.target.tabView === "changes";
+        if (open) planSidePanelStore.close();
+        else planSidePanelStore.open({ planId: "", documentsTabId: tabId, tabView: "changes" });
+      },
+    })
       .catch((error) => reportFailure(error, "updating this tab"));
   };
 
   const usageLabel = shellTab ? (shellTab.agent_runtime_state?.agentName ?? resolveTabProvider(shellTab)?.displayName) : undefined;
-  const usageContext = shellTab && "context" in shellTab ? shellTab.context : undefined;
+  const usageContext = shellTab?.context;
   const tabProvider = shellTab?.agent_type ?? (shellTab?.backing?.kind === "chat_backend" ? shellTab.backing.plugin_id : null);
   const accountId = shellTab?.account?.id === "default" ? null : shellTab?.account?.id ?? null;
   const launchProfile = shellTab?.agent_runtime_config?.launchProfile;
@@ -265,6 +336,7 @@ export function TabTopBar({
   const usageUnavailable = usageTarget.kind === "invalid-remote"
     || (usageTarget.kind === "local" && Boolean(shellTab?.remote_peer_id))
     || (usagePeer && usagePeer.presence !== "online");
+  const showUsage = Boolean(usageSource && usageVisible);
   const usageSession = usageSource && {
     provider: usageSource.trackingProvider,
     accountId,
@@ -281,8 +353,12 @@ export function TabTopBar({
     <div
       data-testid="tab-top-bar"
       data-toast-obstacle
+      data-window-header={isWindowed ? "true" : undefined}
+      data-window-mode={isWindowed ? tabWindow.mode : undefined}
+      data-dragging={isWindowed && tabWindow.isDragging ? "true" : undefined}
       className="ct-tab-top-bar flex min-w-0 shrink-0 flex-nowrap items-start justify-between gap-1.5 px-3 sm:gap-2"
       style={{ ["--ct-tab-pill-h" as string]: `${TAB_BAR_CONTROL_H}px` }}
+      onPointerDown={isWindowed ? tabWindow.onHeaderPointerDown : undefined}
     >
       <div className="ct-tab-top-bar__identity">
         {renaming && menuTab && onRename ? (
@@ -307,14 +383,17 @@ export function TabTopBar({
         </>}
         {isWatcherTab && <WatcherStatusBadge lastStatus={watcherLastStatus} />}
         {/* Order is priority: the first row keeps tokens, then changes, then plugins. */}
-        {usageSource && usageVisible && usageUnavailable &&
-          <UnavailableLimitsBubble reason="Usage is unavailable on this machine." />}
-        {!usageUnavailable && (!usagePeerId || isActive) && <UsageMachineContext.Provider value={usagePeerId} key={tabId}>
+        <div className="ct-tab-top-bar__usage">
+        {(!showUsage || (usagePeerId && !isActive && !usageUnavailable)) &&
+          <ComposerContextMeter key={tabId} context={usageContext} providerLabel={usageLabel} />}
+        {showUsage && usageUnavailable &&
+          <UnavailableLimitsBubble reason="Usage is unavailable on this machine." context={usageContext} />}
+        {showUsage && !usageUnavailable && (!usagePeerId || isActive) && <UsageMachineContext.Provider value={usagePeerId} key={tabId}>
         {usageSource?.kind === "unavailable" && usageSession && usageVisible && (
           <UnavailableLimitsBubble reason={usageSource.reason} session={usageSession} />
         )}
         {usageSource?.kind === "balance" && (
-          <BalanceBubble key={usageSource.accountId} provider={usageSource.provider} accountId={usageSource.accountId} trackingEnabled={!!usageVisible} />
+          <BalanceBubble key={usageSource.accountId} provider={usageSource.provider} accountId={usageSource.accountId} trackingEnabled={!!usageVisible} context={usageContext} />
         )}
         {usageSource?.kind === "quota" && usageSession && (
           <QuotaBubble key={usageSource.accountId} provider={usageSource.provider} accountId={usageSource.accountId} trackingEnabled={!!usageVisible}
@@ -339,7 +418,7 @@ export function TabTopBar({
           />
         )}
         </UsageMachineContext.Provider>}
-        <ComposerContextMeter tabId={tabId} />
+        </div>
         <div className="ct-bar-pill-group">
           <DocumentsButton tabId={tabId} />
           <ChangesButton tabId={tabId} />
@@ -356,10 +435,18 @@ export function TabTopBar({
             onOpen={telegramThread.refresh}
           />
         )}
+        {(isWindowed || tabWindow?.splitBeside) && tabWindow && (
+          <>
+            <span className="ct-tab-window-sep" aria-hidden="true" />
+            <TabWindowControls chrome={tabWindow} />
+          </>
+        )}
       </div>
       {providerSwitchDialog}
+      {memberClose.dialog}
       {closeBlueprints && tabMenu && <BlueprintOwnerCloseDialog
-        owner={`Tab ${menuTab?.title ?? "Tab"}`}
+        owner={menuTab?.title ?? "Tab"}
+        machineName={usagePeerId ? generals.find((general) => general.peerId === usagePeerId)?.name : undefined}
         blueprints={closeBlueprints}
         onCancel={() => setCloseBlueprints(null)}
         onConfirm={() => { setCloseBlueprints(null); tabMenu.onClose?.(); }}

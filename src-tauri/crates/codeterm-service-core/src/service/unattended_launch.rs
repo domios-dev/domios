@@ -23,6 +23,7 @@ pub enum LaunchPurpose {
     Agent,
     CronRun,
     TranscriptRouter,
+    AiHelper,
 }
 
 /// A hidden tab spawned for automation (a `CronRun` or a hidden worker) has

@@ -12,6 +12,9 @@ import {
   type TabMenuSurface,
 } from "./tabMenuModel";
 import type { TelegramThreadMenuState } from "./telegramThreadActions";
+import { __setInvokeForTest } from "../../lib/bridge";
+import { performTabMenuAction } from "./tabMenuActions";
+import { compactTarget, resolveComposerCompactCommand, runtimeCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 
 const SURFACES: TabMenuSurface[] = ["sidebar", "header"];
 
@@ -110,41 +113,40 @@ function child(parent: TabMenuSubmenuEntry | undefined, id: string): TabMenuLeaf
   return parent?.entries.find((entry) => entry.id === id);
 }
 
-it("the session header carries the tab name alongside its copyable session", () => {
+it("only the header menu names the tab beside its copyable session", () => {
   const namedTab = tab({ title: "Chat", agent_session_id: "fixture-uuid" });
   for (const surface of SURFACES) {
     const header = buildTabMenu(input(surface, { tab: namedTab })).find(entry => entry.kind === "header");
-    expect(header).toEqual({ kind: "header", id: "session", title: namedTab.title, testId: "tab-menu-copy-session-id", sessionId: namedTab.agent_session_id, copyAction: { type: "copySessionId", sessionId: namedTab.agent_session_id } });
+    expect(header).toEqual({ kind: "header", id: "session", title: surface === "header" ? namedTab.title : null, testId: "tab-menu-copy-session-id", sessionId: namedTab.agent_session_id, copyAction: { type: "copySessionId", sessionId: namedTab.agent_session_id } });
   }
 });
 
 describe("tab menu model", () => {
-  it("lists the same actions on both surfaces except the header-only auto-confirm toggle", () => {
-    const sidebar = shape(buildTabMenu(input("sidebar")));
-    const header = shape(buildTabMenu(input("header")));
-    const autoConfirm = header.find((entry) => entry.id === "auto-confirm");
-    expect(autoConfirm?.kind).toBe("check");
-    expect(autoConfirm?.testId).toBe("tab-permission-auto-confirm");
-    expect(sidebar.some((entry) => entry.id === "auto-confirm")).toBe(false);
-    expect(header.filter((entry) => entry.id !== "auto-confirm")).toEqual(sidebar);
+  it("lists the same actions in the same order on both surfaces", () => {
+    const sidebar = shape(buildTabMenu(input("sidebar", { canOpenLiveTranscript: true })));
+    const header = shape(buildTabMenu(input("header", { canOpenLiveTranscript: true })));
+    expect(header).toEqual(sidebar);
     expect(sidebar.map((entry) => entry.id)).toEqual([
       "session",
       "rename",
       "make-orchestrator",
       "make-planner",
       "provider",
-      "reconnect",
       "restart",
+      "sleep",
+      "compact",
+      "auto-confirm",
       "plugins",
+      "live-transcript",
       "close",
     ]);
   });
 
-  it("offers model switching on General and provider handoff on every managed agent", () => {
+  it("offers one harness switch, which also changes the model, and no separate model menu", () => {
     for (const surface of SURFACES) {
       const general = buildTabMenu(input(surface, { tab: tab({ role: "Manager", role_profile: "general_agent" } as never) }));
       const ids = general.map((entry) => entry.id);
-      expect(ids).toContain("model");
+      expect(ids).not.toContain("model");
       expect(ids).toContain("provider");
     }
   });
@@ -203,10 +205,11 @@ describe("tab menu model", () => {
     }
   });
 
-  it("disables both session actions while the header reconnects", () => {
+  it("offers one Restart, disabled while the header reconnects", () => {
     const entries = buildTabMenu(input("header", { busy: { reconnecting: true, restarting: false } }));
-    const disabled = entries.flatMap((entry) => (entry.kind === "item" && (entry.id === "reconnect" || entry.id === "restart") ? [entry.disabled] : []));
-    expect(disabled).toEqual([true, true]);
+    const recovery = entries.filter((entry) => entry.kind === "item" && (entry.id === "reconnect" || entry.id === "restart"));
+    expect(recovery.map((entry) => entry.id)).toEqual(["restart"]);
+    expect(recovery[0]?.kind === "item" ? recovery[0].disabled : null).toBe(true);
   });
 
   it("offers neither rename nor close on a protected tab", () => {
@@ -216,13 +219,13 @@ describe("tab menu model", () => {
     }
   });
 
-  it("marks the current model and opens the harness switch directly on another harness", () => {
-    const entries = buildTabMenu(input("sidebar", { tab: tab({ role: "Manager", role_profile: "general_agent" } as never) }));
-    const model = child(submenu(entries, "model"), "model-model-a");
-    expect(model?.kind === "item" ? model.selected : null).toBe(true);
+  it("opens the harness switch on the current harness, where a new model changes in place", () => {
+    const current = tab({ role: "Manager", role_profile: "general_agent" } as never);
+    const entries = buildTabMenu(input("sidebar", { tab: current }));
     const provider = entries.find((entry) => entry.id === "provider");
     expect(provider?.kind).toBe("item");
-    expect(provider?.kind === "item" ? provider.action : null).toEqual({ type: "switchProvider", providerId: OTHER.id });
+    expect(provider?.kind === "item" ? provider.label : null).toBe("Switch harness…");
+    expect(provider?.kind === "item" ? provider.action : null).toEqual({ type: "switchProvider", providerId: current.agent_type });
   });
 });
 
@@ -283,18 +286,12 @@ for (const surface of SURFACES) {
     expect(entries.map(entry => entry.id)).toEqual(["close"]);
   });
 }
-it("seeds the harness switch with an installed, catalogued target first on both menu surfaces", () => {
-  const third = descriptor("third-provider");
+it("seeds the harness switch with the current harness whatever else is installed, on both menu surfaces", () => {
   for (const surface of SURFACES) {
-    const seeded = (descriptors: ProviderDescriptor[]) => {
+    for (const descriptors of [[CURRENT, { ...OTHER, availability: "unavailable" as const }], [CURRENT, descriptor("third-provider")]]) {
       const entry = buildTabMenu(input(surface, { descriptors })).find((candidate) => candidate.id === "provider");
-      return entry?.kind === "item" ? entry.action : null;
-    };
-    expect(seeded([CURRENT, { ...OTHER, availability: "unavailable" }, third])).toEqual({ type: "switchProvider", providerId: third.id });
-    expect(seeded([CURRENT, { ...OTHER, availability: "unavailable" }])).toEqual({ type: "switchProvider", providerId: OTHER.id });
-    const uncatalogued = { ...descriptor("uncatalogued-provider"), available_models: [] };
-    expect(seeded([CURRENT, uncatalogued, third])).toEqual({ type: "switchProvider", providerId: third.id });
-    expect(seeded([CURRENT, uncatalogued])).toEqual({ type: "switchProvider", providerId: uncatalogued.id });
+      expect(entry?.kind === "item" ? entry.action : null).toEqual({ type: "switchProvider", providerId: CURRENT.id });
+    }
   }
 });
 
@@ -308,7 +305,7 @@ for (const surface of SURFACES) {
       const entries = buildTabMenu(input(surface, {
         lock, descriptor: { ...CURRENT, supports_session_fork: true },
       }));
-      for (const id of ["rename", "make-orchestrator", "provider", "reconnect", "restart", "fork"]) {
+      for (const id of ["rename", "make-orchestrator", "provider", "restart", "fork"]) {
         const entry = entries.find(candidate => candidate.id === id);
         expect(Boolean(entry)).toBe(true);
         if (!entry || entry.kind === "header" || entry.kind === "separator") throw new Error("Missing action");
@@ -323,4 +320,139 @@ for (const surface of SURFACES) {
     }
   });
 }
+it("native compact uses one exact-session control and never sends chat text", async () => {
+  const native = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compact: true } } });
+  const entries = buildTabMenu(input("header", { tab: native, descriptor: { ...CURRENT, compact_command: "/compact" } }));
+  const compact = entries.find(entry => entry.kind === "item" && entry.id === "compact");
+  if (compact?.kind !== "item" || compact.action?.type !== "compact") throw new Error("Native compact action missing");
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true, status: "requested" } as T;
+  });
+  try { await performTabMenuAction(native.id, compact.action); } finally { __setInvokeForTest(null); }
+  expect(calls.length).toBe(1);
+  expect(calls[0].command).toBe("agent_runtime_controls");
+  const request = calls[0].args?.request as Record<string, unknown>;
+  expect({ ...request, operationId: "operation" }).toEqual({ action: "compact", threadId: "own", bindingNonce: "nonce", epoch: 7, operationId: "operation" });
+  expect(typeof request.operationId).toBe("string");
+  expect(compactTarget({ ...native, reported_session_binding_nonce: "old" }, CURRENT)).toBe(null);
+  expect(compactTarget({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, { ...CURRENT, compact_command: "/compact" })).toBe(null);
+});
+
+it("advertised compaction follows the exact session command and PTY declarations remain available", () => {
+  const native = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compactCommand: "compact" }, controls: { commands: [{ name: "other", description: "" }] } } });
+  expect(compactTarget(native, CURRENT)).toBe(null);
+  const advertised = { ...native, agent_runtime_state: { ...native.agent_runtime_state!, controls: { commands: [{ name: "compact", description: "" }] } } };
+  expect(compactTarget(advertised, CURRENT)).toEqual({ threadId: "own", bindingNonce: "nonce", epoch: 7 });
+  expect(compactTarget(tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" }), { ...CURRENT, compact_command: "/declared" })).toEqual({ threadId: "own", bindingNonce: "nonce" });
+});
+
+it("capability-driven composer /compact routes to runtime control, advertises slash suggestion, and refuses truthfully without plain prompt fallback", () => {
+  const native = tab({
+    agent_session_id: "own",
+    session_binding_nonce: "nonce",
+    reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compact: true } },
+  });
+  const descriptor = { ...CURRENT, compact_command: "/compact" };
+  expect(runtimeCompactCommand(native, descriptor)).toBe("/compact");
+  expect(runtimeSlashCommands(native, descriptor, [])).toEqual([
+    { name: "/compact", description: "Compact the conversation context" },
+  ]);
+  expect(resolveComposerCompactCommand(native, descriptor, { text: " /COMPACT ", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
+  });
+  // Custom declared compact_command works without provider-ID checks.
+  const custom = { ...CURRENT, compact_command: "/compress" };
+  expect(resolveComposerCompactCommand(native, custom, { text: "/compress", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "own", bindingNonce: "nonce", epoch: 7 },
+  });
+  expect(resolveComposerCompactCommand(native, custom, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  // Ordinary prose, attachments, or replies never hijack into compact.
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "explain /compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: true, hasReply: false })).toEqual({ kind: "none" });
+  expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: false, hasReply: true })).toEqual({ kind: "none" });
+  // Already compacting or unloaded/unsupported runtimes refuse truthfully rather than falling through to chat text.
+  expect(resolveComposerCompactCommand({ ...native, agent_state: { state: "working", phase: "compacting" } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Context compaction is already in progress.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loading", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Runtime session is not ready for compaction.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    reason: "Native context compaction is unsupported by this runtime.",
+  });
+  // PTY tabs keep sending /compact through PTY input.
+  const ptyTab = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" });
+  expect(runtimeCompactCommand(ptyTab, descriptor)).toBe(null);
+  expect(resolveComposerCompactCommand(ptyTab, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
+});
+
+it("offers Sleep for eligible awake idle agent tabs and invokes sleep_tab", async () => {
+  const idleAgent = tab({
+    agent_type: "fixture-provider",
+    agent_session_id: "sess-1",
+    session_binding_nonce: "nonce-1",
+    reported_session_binding_nonce: "nonce-1",
+    boot_stage: "agent_ready",
+    frozen: false,
+    protected: false,
+  });
+  const entries = buildTabMenu(input("sidebar", { tab: idleAgent, status: "Idle" }));
+  const sleep = entries.find((entry) => entry.kind === "item" && entry.id === "sleep");
+  if (sleep?.kind !== "item" || sleep.action?.type !== "sleep") {
+    throw new Error("Expected Sleep menu item");
+  }
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true } as T;
+  });
+  try {
+    await performTabMenuAction(idleAgent.id, sleep.action);
+  } finally {
+    __setInvokeForTest(null);
+  }
+  expect(calls).toEqual([{ command: "sleep_tab", args: { tabId: idleAgent.id } }]);
+});
+
+it("omits Sleep for working, waiting, frozen, protected, general, utility, booting, and surface tabs", () => {
+  const base = {
+    agent_type: "fixture-provider",
+    agent_session_id: "sess-1",
+    session_binding_nonce: "nonce-1",
+    reported_session_binding_nonce: "nonce-1",
+    boot_stage: "agent_ready" as const,
+    frozen: false,
+    protected: false,
+  };
+  const cases: Array<[string, Partial<Tab>, "Idle" | "Working" | "Waiting"]> = [
+    ["working", base, "Working"],
+    ["waiting", base, "Waiting"],
+    ["frozen", { ...base, frozen: true }, "Idle"],
+    ["protected", { ...base, protected: true }, "Idle"],
+    ["general", { ...base, role: "Manager", role_profile: "general_agent" }, "Idle"],
+    ["utility shell", { agent_type: null, backing: { kind: "pty" } }, "Idle"],
+    ["surface", { backing: { kind: "surface", plugin_id: "browser", surface_id: "view", instance_id: "i1" } }, "Idle"],
+    ["booting", { ...base, agent_booting: true, boot_stage: "agent_launching" }, "Idle"],
+  ];
+  for (const [label, overrides, status] of cases) {
+    const entries = buildTabMenu(input("sidebar", { tab: tab(overrides), status }));
+    if (entries.some((entry) => entry.id === "sleep")) {
+      throw new Error(`sleep should be hidden for ${label}`);
+    }
+  }
+});
+
 finish();

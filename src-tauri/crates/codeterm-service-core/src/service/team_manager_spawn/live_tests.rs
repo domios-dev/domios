@@ -53,6 +53,8 @@ fn team() -> Team {
             consent_decision_id: None,
             files: Vec::new(),
             skills: Vec::new(),
+            specialization: None,
+            planning_enabled: true,
             registered_at: 7,
         })
         .unwrap();

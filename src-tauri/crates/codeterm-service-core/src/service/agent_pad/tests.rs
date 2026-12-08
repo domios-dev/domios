@@ -76,12 +76,13 @@ fn revoke_is_exact_and_reconciliation_preserves_only_live_tabs() {
     drop(orphan);
     reconcile(temp.path(), &HashSet::from(["tab-live".to_string()])).unwrap();
     assert!(live.path().is_dir());
-    assert!(!temp
+    assert!(AgentPad::open(temp.path(), "tab-orphan").is_err());
+    assert!(temp
         .path()
         .join("runtime")
         .join("agent-pads")
         .join("tab-orphan")
-        .exists());
+        .is_dir());
     revoke(&temp.path().join("runtime").join("agent-pads"), "tab-live").unwrap();
     revoke(&temp.path().join("runtime").join("agent-pads"), "tab-live").unwrap();
 }
@@ -153,8 +154,10 @@ fn reconciliation_uses_id_not_role_title_task_or_cwd() {
         &HashSet::from(["canonical-live-id".to_string()]),
     )
     .unwrap();
+    assert!(AgentPad::open(temp.path(), "canonical-live-id").is_ok());
     assert!(retained.path().exists());
-    assert!(!collision.path().exists());
+    assert!(AgentPad::open(temp.path(), "same-title-role-task-cwd").is_err());
+    assert!(collision.path().exists());
 }
 
 #[test]
@@ -451,4 +454,59 @@ fn cron_pad_original_lease_cannot_revoke_a_replacement_generation() {
         .restore_cron_pad_lease(&tab, lease.nonce(), lease.generation())
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn chat_backend_tabs_skip_lossy_image_prep_for_large_pngs() {
+    use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mut mux, tab) = MultiplexerState::new();
+    {
+        let state = mux.get_tab_mut(&tab).unwrap();
+        state.backing = TabBacking::ChatBackend {
+            plugin_id: "plugin-fixture".into(),
+            session_id: "thread-1".into(),
+        };
+        state.session_binding_nonce = Some("chat-launch".into());
+        state.agent_session_id = Some("thread-1".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let source = fixture.temp.path().join("large.png");
+    // >4 MiB PNG header with undecodable body: proves chat_backend tabs skip decoding entirely.
+    let mut payload = vec![0u8; 4 * 1024 * 1024 + 1024];
+    payload[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']);
+    fs::write(&source, payload).unwrap();
+
+    let input = format!(
+        r#"inspect <domios type="attachment" kind="image" path="{}" label="image1" />"#,
+        source.display()
+    );
+    let (prepared, pad_file) = fixture
+        .service
+        .prepare_chat_send_text_for_send(&tab, input.clone(), false, "chat-send")
+        .unwrap();
+    assert_eq!(prepared, input);
+    assert!(pad_file.is_none());
+    let inbox = fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("agent-pads")
+        .join(&tab)
+        .join("inbox");
+    if inbox.exists() {
+        let model_copies: Vec<_> = fs::read_dir(&inbox)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with("-model.jpg"))
+            .collect();
+        assert!(model_copies.is_empty());
+    }
+    assert!(!fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("model-preview-authority")
+        .exists());
 }

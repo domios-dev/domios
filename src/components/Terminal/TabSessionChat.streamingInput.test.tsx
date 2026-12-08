@@ -169,7 +169,7 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     expect(editor.value).toBe("/fi");
     await edit(editor, composed);
     await emit("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "binding", state: { state: "degraded", epoch: 1, reason: "Fixture failure" } });
-    const notice = host.querySelector('[role="log"] [data-testid="runtime-chat-notice"]');
+    const notice = host.querySelector('[data-testid="runtime-chat-notice"]');
     const retry = [...(notice?.querySelectorAll("button") ?? [])].find(button => button.textContent === "Try again")!;
     expect(retry).toBeDefined();
     await act(async () => retry.click());

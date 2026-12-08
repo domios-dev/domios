@@ -482,16 +482,34 @@ fn local_model_stdout_overrides_old_turn_native_js_parity() {
         &session,
         path.to_str().unwrap()
     ));
-    for (kind, content, expected) in [
-        ("user", "<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>", "sonnet"),
-        ("assistant", "<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>", "opus"),
-        ("user", "Set model to `Sonnet 5.5` for this session only", "opus"),
+    for (record, expected) in [
+        (
+            serde_json::json!({"type":"user","message":{"content":"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>"}}),
+            "sonnet",
+        ),
+        (
+            serde_json::json!({"type":"system","subtype":"local_command","content":"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>"}),
+            "sonnet",
+        ),
+        (
+            serde_json::json!({"type":"assistant","message":{"content":"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>"}}),
+            "opus",
+        ),
+        (
+            serde_json::json!({"type":"user","message":{"content":"Set model to `Sonnet 5.5` for this session only"}}),
+            "opus",
+        ),
     ] {
         let old = serde_json::json!({"type":"assistant","message":{"model":"claude-opus-5-5"}});
-        let stdout = serde_json::json!({"type":kind,"message":{"content":content}});
-        std::fs::write(&path, format!("{old}\n{stdout}\n")).unwrap();
-        assert_eq!(native.detect_session_model(&cwd, &session).as_deref(), Some(expected));
-        assert_eq!(js.detect_session_model(&cwd, &session).as_deref(), Some(expected));
+        std::fs::write(&path, format!("{old}\n{record}\n")).unwrap();
+        assert_eq!(
+            native.detect_session_model(&cwd, &session).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(
+            js.detect_session_model(&cwd, &session).as_deref(),
+            Some(expected)
+        );
     }
 }
 
@@ -983,20 +1001,23 @@ fn live_multi_tag_commands_reach_frontend_enrichment_unchanged() {
         .enumerate()
         .flat_map(|(index, rich)| crate::rich_to_chat::rich_to_chat_msgs(rich, index))
         .collect();
-    assert_eq!(messages.len(), records.len());
-    for index in [0, 2] {
-        assert_eq!(messages[index].kind, "user");
-        assert_eq!(
-            messages[index].content,
-            records[index]["message"]["content"].as_str().unwrap()
-        );
-        assert!(messages[index].content.contains("<command-name>"));
-        assert!(messages[index].content.contains("<command-args>"));
-    }
-    for index in [1, 3] {
-        assert_eq!(messages[index].kind, "local_command");
-        assert!(!messages[index].content.contains("<local-command-stdout>"));
-    }
+    // /model echo is hidden and its stdout becomes a typed system marker; non-model /effort rows stay unchanged.
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0].kind, "system");
+    assert_eq!(messages[0].system_subtype.as_deref(), Some("model_switch"));
+    assert_eq!(
+        messages[0].tool_input,
+        Some(serde_json::json!({ "action": "switched", "model": "Opus 5.5" }))
+    );
+    assert_eq!(messages[1].kind, "user");
+    assert_eq!(
+        messages[1].content,
+        records[2]["message"]["content"].as_str().unwrap()
+    );
+    assert!(messages[1].content.contains("<command-name>"));
+    assert!(messages[1].content.contains("<command-args>"));
+    assert_eq!(messages[2].kind, "local_command");
+    assert!(!messages[2].content.contains("<local-command-stdout>"));
 }
 
 #[test]
@@ -1074,4 +1095,72 @@ fn parse_session_records_and_delta_survive_v2_1_332_session_with_native_parity()
         serde_json::to_value(native.parse_session_messages(&fixture_path).unwrap()).unwrap(),
         serde_json::to_value(js.parse_session_messages(&fixture_path).unwrap()).unwrap(),
     );
+}
+
+#[test]
+fn parse_turn_interrupted_fixture_with_native_and_flatten_parity() {
+    require_plugins().expect("bundled plugins are required for the turn-interrupted fixture");
+    let (native, js) = pair();
+    let fixture_path = plugin_fixture_root().join("tests/fixtures/turn-interrupted.jsonl");
+    let contents = std::fs::read_to_string(&fixture_path).unwrap();
+    let total = contents.len() as u64;
+
+    let source = js
+        .record_source("sessionTranscript")
+        .expect("provider declares sessionTranscript record source");
+    let window =
+        crate::jsonl_window::records::read_records(&fixture_path, 0, total, source, None).unwrap();
+    let from_records = js
+        .parse_session_records(&window)
+        .expect("turn-interrupted fixture must parse cleanly via parse_session_records");
+    let from_delta = js.parse_session_delta(&fixture_path, 0);
+    assert_eq!(from_records.new_offset, total);
+    assert_eq!(
+        serde_json::to_value(&from_records).unwrap(),
+        serde_json::to_value(&from_delta).unwrap(),
+        "parse_session_records and parse_session_delta must agree on turn-interrupted fixture"
+    );
+
+    let msgs: Vec<_> = from_records
+        .messages
+        .iter()
+        .enumerate()
+        .flat_map(|(i, r)| crate::rich_to_chat::rich_to_chat_msgs(r, i))
+        .collect();
+    let interrupted: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.system_subtype.as_deref() == Some("turn_interrupted"))
+        .collect();
+    assert_eq!(interrupted.len(), 4);
+    assert!(interrupted
+        .iter()
+        .all(|m| m.kind == "system" && m.content.is_empty()));
+    assert_eq!(
+        interrupted[0].tool_input,
+        Some(serde_json::json!({ "reason": "tool use" }))
+    );
+    assert_eq!(
+        interrupted[1].tool_input,
+        Some(serde_json::json!({ "reason": "tool use" }))
+    );
+    assert_eq!(interrupted[2].tool_input, None);
+    assert_eq!(interrupted[3].tool_input, None);
+
+    let users: Vec<_> = msgs.iter().filter(|m| m.kind == "user").collect();
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].content, "Run the build check");
+    assert_eq!(
+        users[1].content,
+        "Why did it say [Request interrupted by user]?"
+    );
+    assert!(msgs.iter().any(|m| m.kind == "tool_result"));
+
+    let native_search = native.parse_session_messages(&fixture_path).unwrap();
+    let js_search = js.parse_session_messages(&fixture_path).unwrap();
+    assert_eq!(
+        serde_json::to_value(&native_search).unwrap(),
+        serde_json::to_value(&js_search).unwrap(),
+        "native and JS parse_session_messages must agree on turn-interrupted fixture"
+    );
+    assert_eq!(native_search.len(), 3);
 }

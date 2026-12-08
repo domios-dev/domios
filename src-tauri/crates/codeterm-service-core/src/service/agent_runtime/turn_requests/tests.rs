@@ -212,6 +212,7 @@ async fn stream_window_reports_prewrite_boundary_and_successful_receipt() {
         refused: AtomicBool::new(false),
         observed: AtomicBool::new(false),
         had_predecessor: false,
+        input_only: false,
         started_at: 1000,
         order: 1,
         activity: tokio::sync::OnceCell::new(),
@@ -302,6 +303,7 @@ async fn completion_waits_for_prior_ingress_projection() {
         refused: AtomicBool::new(false),
         observed: AtomicBool::new(false),
         had_predecessor: false,
+        input_only: false,
         started_at: now(),
         order: 1,
         activity: tokio::sync::OnceCell::new(),
@@ -899,4 +901,115 @@ async fn provider_refusal_before_handoff_is_a_prewrite_failure() {
         ),
         Poll::Pending
     ));
+}
+
+#[test]
+fn switch_handoff_awaits_turn_scoped_own_session_evidence_before_failing_unconfirmed() {
+    use crate::service::chat_send_transaction::ChatSendState;
+    use crate::service::messenger::{
+        switch_handoff::SwitchSourceAuthority, AgentInput, MessageEnvelope, Messenger,
+    };
+
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    {
+        let mut mux = fixture.service.mux.write();
+        let current = mux.get_tab_mut(&tab).unwrap();
+        current.agent_booting = false;
+        current.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+    }
+    let ready = fixture.service.mux.read().get_tab(&tab).cloned().unwrap();
+    let mut original = ready.clone();
+    original.agent_type = Some("previous-provider".into());
+    original.agent_session_id = Some("previous-session".into());
+    let authority = SwitchSourceAuthority::admitted(&original)
+        .ready_target(&ready)
+        .unwrap();
+    let input = AgentInput::Framed(
+        Messenger::from(MessageEnvelope::from_codeterm()).framed_delivery("opaque switch handoff"),
+    );
+    let handoff_text = input.text().into_owned();
+
+    let session = engine::for_tab(&tab).unwrap();
+    let svc_for_driver = fixture.service.clone();
+    let session_for_driver = session.clone();
+    let driver = crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(10), peer.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "fixture/submit");
+        // Keep the turn-scoped RPC open (like ACP session/prompt) and deliver own-session evidence.
+        let send_id = session_for_driver
+            .turn_requests
+            .lock()
+            .keys()
+            .next()
+            .cloned()
+            .expect("turn-scoped request must be registered");
+        let context = session_for_driver.context.lock().clone();
+        let thread = context.thread_id.clone().unwrap();
+        subscriber::publish_events(
+            &svc_for_driver,
+            &session_for_driver,
+            context.epoch,
+            vec![
+                AgentRuntimeEvent::TurnState {
+                    thread_id: thread.clone(),
+                    turn_id: Some("turn".into()),
+                    state: RuntimeTurnState::Working,
+                    detail: None,
+                    status_line: None,
+                    started_at: None,
+                    completed_at: None,
+                    parent_thread_id: None,
+                },
+                AgentRuntimeEvent::ChatItem {
+                    thread_id: thread.clone(),
+                    item: ChatMsg {
+                        id: "handoff-item".into(),
+                        kind: "user".into(),
+                        content: handoff_text,
+                        ..Default::default()
+                    },
+                },
+                AgentRuntimeEvent::SendEvidence {
+                    thread_id: thread,
+                    send_id: send_id.clone(),
+                    turn_id: "turn".into(),
+                    item_id: Some("handoff-item".into()),
+                },
+            ],
+            1,
+        )
+        .await
+        .unwrap();
+        (peer, request["id"].clone(), send_id)
+    });
+
+    fixture
+        .service
+        .send_provider_switch_handoff(authority, &input)
+        .expect("turn-scoped switch handoff must succeed once own-session evidence confirms");
+
+    crate::async_runtime::block_on(async {
+        let (mut peer, request_id, send_id) = driver.await.unwrap();
+        assert_eq!(
+            fixture
+                .service
+                .chat_send_ledger
+                .status(&send_id)
+                .unwrap()
+                .state,
+            ChatSendState::Sent
+        );
+        let reply = json!({"id": request_id, "result": {"stopReason": "end_turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        completed(&session).await;
+    });
 }

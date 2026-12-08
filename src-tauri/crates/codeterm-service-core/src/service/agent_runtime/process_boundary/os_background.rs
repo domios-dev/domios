@@ -1,6 +1,6 @@
 use super::{executable, failure, native, process_commands, shell_command, Boundary};
 use crate::service::agent_runtime::model::RuntimeFailure;
-use codeterm_plugin::agent_runtime::MAX_BACKGROUND_PROCESSES;
+use codeterm_plugin::agent_runtime::{RuntimeInfrastructureProcess, MAX_BACKGROUND_PROCESSES};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -38,6 +38,7 @@ pub(in crate::service::agent_runtime) struct SelectedBackgroundProcess {
     pub parent_pid: Option<u32>,
     pub command: String,
     pub cwd: String,
+    pub promoted_child: Option<(u32, u128)>,
     pub children: Vec<SelectedBackgroundChild>,
 }
 
@@ -248,14 +249,102 @@ fn command_for_process(argv: &[String]) -> Option<String> {
     (!formatted.is_empty()).then_some(formatted)
 }
 
+fn matches_declared_infrastructure(
+    argv: &[String],
+    declared: &[RuntimeInfrastructureProcess],
+) -> bool {
+    if declared.is_empty() {
+        return false;
+    }
+    let Some(first) = argv.first() else {
+        return false;
+    };
+    if shell_command(argv).is_some() {
+        return false;
+    }
+    let exe = executable(first);
+    declared.iter().any(|spec| {
+        exe.eq_ignore_ascii_case(&executable(&spec.executable))
+            && argv[1..].starts_with(&spec.args_prefix)
+    })
+}
+
+fn has_infrastructure_parent(
+    process: &ObservedProcess,
+    root_pid: u32,
+    observed_by_pid: &HashMap<u32, &ObservedProcess>,
+    infrastructure: &HashSet<(u32, u128)>,
+) -> bool {
+    let mut cursor = process.parent_pid;
+    let mut visited = HashSet::from([process.pid]);
+    for _ in 0..64 {
+        if cursor == root_pid {
+            return true;
+        }
+        if cursor <= 1 || !visited.insert(cursor) {
+            return false;
+        }
+        let Some(parent) = observed_by_pid.get(&cursor) else {
+            return false;
+        };
+        if infrastructure.contains(&(parent.pid, parent.born)) {
+            return true;
+        }
+        if is_console_host(&parent.argv) {
+            cursor = parent.parent_pid;
+            continue;
+        }
+        return false;
+    }
+    false
+}
+
+fn classify_infrastructure_identities(
+    root_pid: u32,
+    observed: &[ObservedProcess],
+    baseline: &[(u32, u128)],
+    declared: &[RuntimeInfrastructureProcess],
+) -> HashSet<(u32, u128)> {
+    let mut infrastructure: HashSet<(u32, u128)> = baseline.iter().copied().collect();
+    if declared.is_empty() {
+        return infrastructure;
+    }
+    let observed_by_pid: HashMap<u32, &ObservedProcess> = observed
+        .iter()
+        .map(|process| (process.pid, process))
+        .collect();
+    loop {
+        let before = infrastructure.len();
+        for process in observed {
+            if process.pid <= 1
+                || process.pid == root_pid
+                || infrastructure.contains(&(process.pid, process.born))
+            {
+                continue;
+            }
+            if matches_declared_infrastructure(&process.argv, declared)
+                && has_infrastructure_parent(process, root_pid, &observed_by_pid, &infrastructure)
+            {
+                infrastructure.insert((process.pid, process.born));
+            }
+        }
+        if infrastructure.len() == before {
+            break;
+        }
+    }
+    infrastructure
+}
+
 pub(in crate::service::agent_runtime) fn select_background_processes(
     root_pid: u32,
     observed: &[ObservedProcess],
     baseline: &[(u32, u128)],
+    declared_infrastructure: &[RuntimeInfrastructureProcess],
     host_mcp: Option<&HostMcpFilter>,
     fallback_cwd: &str,
 ) -> Vec<SelectedBackgroundProcess> {
-    let baseline_set: HashSet<(u32, u128)> = baseline.iter().copied().collect();
+    let infrastructure_set =
+        classify_infrastructure_identities(root_pid, observed, baseline, declared_infrastructure);
     let mut excluded_sidecars: HashSet<u32> = HashSet::new();
     for process in observed {
         if is_host_mcp(&process.argv, host_mcp) || is_persistent_mcp_sidecar(&process.argv) {
@@ -279,7 +368,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
         .filter(|process| {
             process.pid > 1
                 && process.pid != root_pid
-                && !baseline_set.contains(&(process.pid, process.born))
+                && !infrastructure_set.contains(&(process.pid, process.born))
                 && !excluded_sidecars.contains(&process.pid)
                 && !is_console_host(&process.argv)
         })
@@ -288,7 +377,8 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
         return Vec::new();
     }
 
-    let baseline_pids: HashSet<u32> = baseline.iter().map(|(pid, _)| *pid).collect();
+    let infrastructure_pids: HashSet<u32> =
+        infrastructure_set.iter().map(|(pid, _)| *pid).collect();
     let observed_by_pid: HashMap<u32, &ObservedProcess> = observed
         .iter()
         .map(|process| (process.pid, process))
@@ -335,7 +425,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
     let exited_launcher_parent = |process: &ObservedProcess| -> Option<u32> {
         (process.parent_pid > 1
             && process.parent_pid != root_pid
-            && !baseline_pids.contains(&process.parent_pid)
+            && !infrastructure_pids.contains(&process.parent_pid)
             && !observed_by_pid.contains_key(&process.parent_pid))
         .then_some(process.parent_pid)
     };
@@ -374,7 +464,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
         group: RootGroup<'a>,
         command: String,
         cwd: String,
-        promoted_child_pid: Option<u32>,
+        promoted_child: Option<(u32, u128)>,
     }
     let mut active_groups: Vec<ActiveGroup<'_>> = Vec::new();
     let mut orphan_daemons: Vec<&ObservedProcess> = Vec::new();
@@ -388,7 +478,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
             orphan_daemons.push(lead);
             continue;
         }
-        let mut promoted_child_pid = None;
+        let mut promoted_child = None;
         let command = if is_bare_shell(&lead.argv) {
             let promoted = descendants_by_root.get(&lead.pid).and_then(|children| {
                 children
@@ -399,7 +489,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
                     })
             });
             if let Some((child, cmd)) = promoted {
-                promoted_child_pid = Some(child.pid);
+                promoted_child = Some((child.pid, child.born));
                 cmd
             } else if let Some(cmd) = group
                 .members
@@ -422,7 +512,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
             group,
             command,
             cwd,
-            promoted_child_pid,
+            promoted_child,
         });
     }
 
@@ -468,13 +558,13 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
             group,
             command,
             cwd,
-            promoted_child_pid,
+            promoted_child,
         } = active;
         let lead = group.members[0];
         let mut child_nodes: Vec<&ObservedProcess> = Vec::new();
         let mut seen_children = HashSet::from([lead.pid]);
-        if let Some(promoted) = promoted_child_pid {
-            seen_children.insert(promoted);
+        if let Some((promoted_pid, _)) = promoted_child {
+            seen_children.insert(promoted_pid);
         }
         for member in &group.members {
             if seen_children.insert(member.pid) {
@@ -511,6 +601,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
             parent_pid: group.dead_parent,
             command,
             cwd,
+            promoted_child,
             children,
         });
     }
@@ -527,6 +618,7 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
             parent_pid: exited_launcher_parent(daemon),
             command,
             cwd: sanitize_cwd(daemon.cwd.as_ref(), fallback_cwd),
+            promoted_child: None,
             children: Vec::new(),
         });
     }
@@ -707,18 +799,35 @@ impl Boundary {
         Ok(ids.into_iter().collect())
     }
 
+    fn live_infrastructure_identities(&self, baseline: &[(u32, u128)]) -> Vec<(u32, u128)> {
+        let mut ids: HashSet<(u32, u128)> = baseline.iter().copied().collect();
+        for (&pid, member) in &self.infrastructure {
+            if pid != self.pid && !member.exited().unwrap_or(true) {
+                ids.insert((pid, member.token()));
+            }
+        }
+        ids.into_iter().collect()
+    }
+
     pub(in crate::service::agent_runtime) fn observe_background(
         &self,
         baseline: &[(u32, u128)],
         host_mcp: Option<&HostMcpFilter>,
         fallback_cwd: &str,
     ) -> Result<OsBackgroundSnapshot, RuntimeFailure> {
+        let effective_baseline = self.live_infrastructure_identities(baseline);
         #[cfg(windows)]
         let (observed, mut members) = {
             let descendants = native::tree(self).map_err(failure)?;
             let mut members: HashMap<u32, (u32, native::Member)> = HashMap::new();
             for descendant in descendants {
-                members.insert(descendant.pid, (descendant.parent, descendant.member));
+                let member = Arc::try_unwrap(descendant.member).map_err(|_| {
+                    failure(format!(
+                        "process {} has a shared exit handle",
+                        descendant.pid
+                    ))
+                })?;
+                members.insert(descendant.pid, (descendant.parent, member));
             }
             if let Ok(job_pids) = native::ids(self) {
                 let parent_map = native::parents().unwrap_or_default();
@@ -735,7 +844,7 @@ impl Boundary {
             let system = process_commands(members.keys().copied());
             let mut observed = Vec::with_capacity(members.len());
             for (&pid, (parent_pid, member)) in &members {
-                if self.infrastructure_process(pid, member) || member.exited().unwrap_or(true) {
+                if pid == self.pid || member.exited().unwrap_or(true) {
                     continue;
                 }
                 let (argv, cwd) = super::process_command(&system, pid).unwrap_or_default();
@@ -766,7 +875,7 @@ impl Boundary {
                 let Some(member) = native::Member::open(self, pid).map_err(failure)? else {
                     continue;
                 };
-                if self.infrastructure_process(pid, &member) || member.exited().unwrap_or(true) {
+                if member.exited().unwrap_or(true) {
                     continue;
                 }
                 let (argv, cwd, parent_pid) =
@@ -783,13 +892,26 @@ impl Boundary {
             (observed, members)
         };
 
-        let entries =
-            select_background_processes(self.pid, &observed, baseline, host_mcp, fallback_cwd);
+        let entries = select_background_processes(
+            self.pid,
+            &observed,
+            &effective_baseline,
+            &self.declared_infrastructure,
+            host_mcp,
+            fallback_cwd,
+        );
         let mut watch_handles = Vec::with_capacity(entries.len());
         for entry in &entries {
             if let Some((_, member)) = members.remove(&entry.pid) {
                 if member.token() == entry.born {
                     watch_handles.push((entry.pid, entry.born, member));
+                }
+            }
+            if let Some((promoted_pid, promoted_born)) = entry.promoted_child {
+                if let Some((_, member)) = members.remove(&promoted_pid) {
+                    if member.token() == promoted_born {
+                        watch_handles.push((promoted_pid, promoted_born, member));
+                    }
                 }
             }
             for child in &entry.children {
@@ -815,9 +937,10 @@ impl Boundary {
         if targets.is_empty() {
             return Ok(());
         }
+        let effective_baseline = self.live_infrastructure_identities(baseline);
         for &(target_pid, target_born) in targets {
             if target_pid == self.pid
-                || baseline
+                || effective_baseline
                     .iter()
                     .any(|&(pid, born)| pid == target_pid && born == target_born)
             {
@@ -828,15 +951,45 @@ impl Boundary {
         #[cfg(windows)]
         {
             let tree = self.capture_tools()?;
+            let infra_set = if self.declared_infrastructure.is_empty() {
+                effective_baseline.iter().copied().collect()
+            } else {
+                let system = process_commands(tree.nodes.iter().map(|node| node.pid));
+                let observed: Vec<ObservedProcess> = tree
+                    .nodes
+                    .iter()
+                    .filter(|node| !node.member.exited().unwrap_or(true))
+                    .map(|node| {
+                        let (argv, cwd) =
+                            super::process_command(&system, node.pid).unwrap_or_default();
+                        ObservedProcess {
+                            pid: node.pid,
+                            parent_pid: node.parent,
+                            born: node.member.token(),
+                            argv,
+                            cwd,
+                        }
+                    })
+                    .collect();
+                classify_infrastructure_identities(
+                    self.pid,
+                    &observed,
+                    &effective_baseline,
+                    &self.declared_infrastructure,
+                )
+            };
+            for &(target_pid, target_born) in targets {
+                if infra_set.contains(&(target_pid, target_born)) {
+                    return Err(failure("Cannot stop runtime infrastructure process"));
+                }
+            }
             let mut nodes = Vec::with_capacity(tree.nodes.len());
             let mut candidate_positions: Vec<(usize, (u32, u128))> = Vec::new();
             let mut protected = HashSet::new();
             for (position, node) in tree.nodes.iter().enumerate() {
                 let exited = node.member.exited().map_err(failure)?;
                 let infra = self.infrastructure_process(node.pid, &node.member)
-                    || baseline
-                        .iter()
-                        .any(|&(pid, born)| pid == node.pid && born == node.member.token());
+                    || infra_set.contains(&(node.pid, node.member.token()));
                 if !exited
                     && !infra
                     && targets
@@ -895,7 +1048,9 @@ impl Boundary {
                 if member.exited().map_err(failure)? {
                     continue;
                 }
-                if member.token() != target_born || self.infrastructure_process(target_pid, &member)
+                if member.token() != target_born
+                    || self.infrastructure_process(target_pid, &member)
+                    || infra_set.contains(&(target_pid, member.token()))
                 {
                     return Err(failure("Background process identity changed"));
                 }
@@ -910,6 +1065,47 @@ impl Boundary {
         #[cfg(unix)]
         {
             let _ = others;
+            let infra_set = if self.declared_infrastructure.is_empty() {
+                effective_baseline.iter().copied().collect()
+            } else {
+                let ids = native::ids(self).map_err(failure)?;
+                if ids.len() > 256 {
+                    return Err(failure("process snapshot exceeds 256 members"));
+                }
+                let system = process_commands(ids.iter().copied());
+                let mut observed = Vec::new();
+                for pid in ids {
+                    if pid == self.pid {
+                        continue;
+                    }
+                    let Some(member) = native::Member::open(self, pid).map_err(failure)? else {
+                        continue;
+                    };
+                    if member.exited().unwrap_or(true) {
+                        continue;
+                    }
+                    let (argv, cwd, parent_pid) =
+                        super::process_command_with_parent(&system, pid).unwrap_or_default();
+                    observed.push(ObservedProcess {
+                        pid,
+                        parent_pid,
+                        born: member.token(),
+                        argv,
+                        cwd,
+                    });
+                }
+                classify_infrastructure_identities(
+                    self.pid,
+                    &observed,
+                    &effective_baseline,
+                    &self.declared_infrastructure,
+                )
+            };
+            for &(target_pid, target_born) in targets {
+                if infra_set.contains(&(target_pid, target_born)) {
+                    return Err(failure("Cannot stop runtime infrastructure process"));
+                }
+            }
             for &(target_pid, target_born) in targets {
                 let Some(member) = native::Member::open(self, target_pid).map_err(failure)? else {
                     continue;
@@ -917,7 +1113,9 @@ impl Boundary {
                 if member.exited().map_err(failure)? {
                     continue;
                 }
-                if member.token() != target_born || self.infrastructure_process(target_pid, &member)
+                if member.token() != target_born
+                    || self.infrastructure_process(target_pid, &member)
+                    || infra_set.contains(&(target_pid, member.token()))
                 {
                     return Err(failure("Background process identity changed"));
                 }

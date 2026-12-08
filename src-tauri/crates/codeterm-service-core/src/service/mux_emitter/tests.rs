@@ -308,3 +308,31 @@ fn trailing_batch_does_not_inherit_previous_causes() {
         [MuxEmitCause::Title.bit(), MuxEmitCause::Cwd.bit()]
     );
 }
+
+#[test]
+fn shutdown_completes_queued_emission_and_releases_service_handles_before_returning() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+    let (state, tab_id) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(state);
+    let service = &fixture.service;
+    let handles = Arc::strong_count(&service.usage_store);
+    let emitter = service.ext::<MuxEmitter>();
+    emitter.request(service, Some(tab_id.clone()), None);
+    emitter.shutdown().unwrap();
+    assert_eq!(Arc::strong_count(&service.usage_store), handles);
+    let focuses = || {
+        fixture
+            .ui
+            .0
+            .lock()
+            .iter()
+            .filter(|(event, _)| event == "tab-focused")
+            .count()
+    };
+    assert_eq!(focuses(), 1);
+    emitter.request(service, Some(tab_id), None);
+    emitter.shutdown().unwrap();
+    assert_eq!(focuses(), 1, "shutdown seals admission and is idempotent");
+    assert_eq!(Arc::strong_count(&service.usage_store), handles);
+}

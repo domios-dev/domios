@@ -12,6 +12,7 @@ pub enum RuntimeManifestError {
     InvalidProfile,
     SubprocessDenied,
     InvalidEnvironmentExclusion,
+    InvalidStoreEnvironment,
     InvalidMethods,
     InvalidHttpTransport,
     ConsentRequired,
@@ -217,6 +218,9 @@ impl AgentRuntimeCapability {
             return Err(RuntimeManifestError::InvalidMethods);
         }
         validate_command(&self.command)?;
+        if !valid_infrastructure_processes(&self.infrastructure_processes) {
+            return Err(RuntimeManifestError::InvalidCommand);
+        }
         if !crate::agent_runtime::limits_source::valid_registry_defaults(&self.registry_defaults) {
             return Err(RuntimeManifestError::InvalidProfile);
         }
@@ -285,7 +289,11 @@ impl AgentRuntimeCapability {
                 {
                     return Err(RuntimeManifestError::InvalidProfile);
                 }
-                if !valid_auth_env(&profile.auth_env)
+                if profile
+                    .limit_message
+                    .as_ref()
+                    .is_some_and(|contract| !contract.valid())
+                    || !valid_auth_env(&profile.auth_env)
                     || profile
                         .limits_source
                         .as_ref()
@@ -295,6 +303,18 @@ impl AgentRuntimeCapability {
                 }
                 if !crate::agent_runtime::install_validation::validate(profile) {
                     return Err(RuntimeManifestError::InvalidProfile);
+                }
+                if !valid_store_environment(&profile.store_environment, |name| {
+                    profile
+                        .secret_env
+                        .keys()
+                        .any(|k| k.eq_ignore_ascii_case(name))
+                        || profile
+                            .auth_env
+                            .keys()
+                            .any(|k| k.eq_ignore_ascii_case(name))
+                }) {
+                    return Err(RuntimeManifestError::InvalidStoreEnvironment);
                 }
                 if let Some(detection) = &profile.detection {
                     validate_command(&crate::agent_runtime::AgentRuntimeCommand {
@@ -317,6 +337,18 @@ impl AgentRuntimeCapability {
             || has_duplicates(exclusions)
         {
             return Err(RuntimeManifestError::InvalidEnvironmentExclusion);
+        }
+        if !valid_store_environment(&self.store_environment, |name| {
+            self.http_sse.as_ref().is_some_and(|http| {
+                http.password_env.eq_ignore_ascii_case(name)
+                    || http.username_env.eq_ignore_ascii_case(name)
+                    || http.alternatives.iter().any(|alt| {
+                        alt.password_env.eq_ignore_ascii_case(name)
+                            || alt.username_env.eq_ignore_ascii_case(name)
+                    })
+            })
+        }) {
+            return Err(RuntimeManifestError::InvalidStoreEnvironment);
         }
         if let Some(login) = &self.login {
             if login.methods.is_empty()
@@ -382,6 +414,83 @@ impl AgentRuntimeCapability {
     }
 }
 
+fn valid_store_environment(
+    entries: &[crate::agent_runtime::RuntimeStoreEnvironmentEntry],
+    is_secret_var: impl Fn(&str) -> bool,
+) -> bool {
+    if entries.len() > 32 {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    entries.iter().all(|entry| {
+        let name = entry.variable.as_str();
+        let upper = name.to_ascii_uppercase();
+        if name.is_empty()
+            || name.len() > 128
+            || !name
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || upper.starts_with("CODETERM")
+            || upper.ends_with("_API_KEY")
+            || upper.ends_with("_TOKEN")
+            || upper.ends_with("_SECRET")
+            || upper.ends_with("_PASSWORD")
+            || is_secret_var(name)
+            || !seen.insert(upper)
+        {
+            return false;
+        }
+        if let Some(default_path) = entry.default_path.as_deref() {
+            if !valid_store_default_path(default_path) {
+                return false;
+            }
+        }
+        if let Some(instance_subdir) = entry.instance_subdir.as_deref() {
+            if !valid_store_subdir(instance_subdir) {
+                return false;
+            }
+        }
+        if let Some(subdir) = entry.subdir.as_deref() {
+            if !valid_store_subdir(subdir) {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+fn valid_store_default_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.len() > 512
+        || !path.starts_with("~/")
+        || path.contains(['\0', '\\'])
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let rest = &path[2..];
+    !rest.is_empty()
+        && rest
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn valid_store_subdir(subdir: &str) -> bool {
+    if subdir.is_empty()
+        || subdir.len() > 256
+        || subdir.starts_with(['/', '~'])
+        || subdir.contains(['\0', '\\', ':'])
+        || subdir.chars().any(char::is_control)
+    {
+        return false;
+    }
+    subdir
+        .split('/')
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
 fn has_duplicates(values: &[String]) -> bool {
     let mut seen = std::collections::HashSet::new();
     values.iter().any(|value| !seen.insert(value))
@@ -424,6 +533,70 @@ fn valid_auth_env(
 
 #[cfg(test)]
 mod tests;
+
+fn valid_infrastructure_processes(
+    specs: &[crate::agent_runtime::RuntimeInfrastructureProcess],
+) -> bool {
+    if specs.len() > 16 {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    specs.iter().all(|spec| {
+        if spec.executable.is_empty()
+            || spec.executable.len() > 256
+            || spec
+                .executable
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '\\'))
+        {
+            return false;
+        }
+        let lower = spec.executable.to_ascii_lowercase();
+        let stem = lower
+            .strip_suffix(".exe")
+            .or_else(|| lower.strip_suffix(".cmd"))
+            .or_else(|| lower.strip_suffix(".bat"))
+            .unwrap_or(&lower);
+        if stem.is_empty()
+            || matches!(
+                stem,
+                "sh" | "bash"
+                    | "zsh"
+                    | "fish"
+                    | "dash"
+                    | "csh"
+                    | "tcsh"
+                    | "ksh"
+                    | "cmd"
+                    | "powershell"
+                    | "pwsh"
+                    | "node"
+                    | "npx"
+                    | "npm"
+                    | "pnpm"
+                    | "bun"
+                    | "bunx"
+                    | "deno"
+                    | "python"
+                    | "python3"
+                    | "py"
+                    | "ruby"
+                    | "perl"
+            )
+        {
+            return false;
+        }
+        if spec.args_prefix.len() > 16
+            || spec
+                .args_prefix
+                .iter()
+                .any(|arg| arg.is_empty() || arg.len() > 256 || arg.chars().any(char::is_control))
+        {
+            return false;
+        }
+        seen.insert((stem.to_owned(), spec.args_prefix.clone()))
+    })
+}
 
 fn validate_command(
     command: &crate::agent_runtime::AgentRuntimeCommand,

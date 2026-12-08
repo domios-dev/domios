@@ -1,0 +1,406 @@
+/* ============================================================================
+ * Generalized Layer Compositing — Live Preview, Mask Handles & Inspector
+ * ============================================================================
+ * Strictly consumes --ct-* / --vs-* tokens for Dark, Light & Emerald parity.
+ * Zero hardcoded chrome hex colors, zero ALL CAPS, type floor >= 11px.
+ */
+
+/* Live Canvas Compositing Host */
+.vs-comp-canvas-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vs-comp-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Selected-Only Read-Only SVG Mask Overlay Handles (zero banners/labels) */
+.vs-mask-handles-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 26;
+  overflow: visible;
+}
+
+.vs-mask-stroke-halo {
+  fill: none;
+  stroke: var(--vs-media-scrim, rgba(0, 0, 0, 0.62));
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vs-mask-stroke-main {
+  fill: none;
+  stroke: var(--ct-accent, var(--vs-accent));
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vs-mask-stroke-feather-halo {
+  fill: none;
+  stroke: var(--vs-media-scrim, rgba(0, 0, 0, 0.5));
+  stroke-width: 1.8;
+  stroke-opacity: 0.55;
+}
+
+.vs-mask-stroke-feather {
+  fill: none;
+  stroke: var(--ct-on-accent, var(--vs-accent-fg));
+  stroke-width: 1;
+  stroke-opacity: 0.72;
+}
+
+.vs-mask-stroke-tangent {
+  fill: none;
+  stroke: var(--ct-on-accent, var(--vs-accent-fg));
+  stroke-width: 1;
+  stroke-opacity: 0.78;
+}
+
+.vs-mask-handle-dot {
+  fill: var(--ct-on-accent, var(--vs-accent-fg));
+  stroke: var(--ct-accent, var(--vs-accent));
+  stroke-width: 1.5;
+}
+
+.vs-mask-handle-halo {
+  fill: none;
+  stroke: var(--vs-media-scrim, rgba(0, 0, 0, 0.65));
+  stroke-width: 2.5;
+}
+
+.vs-mask-handle-square {
+  fill: var(--ct-on-accent, var(--vs-accent-fg));
+  stroke: var(--ct-accent, var(--vs-accent));
+  stroke-width: 1.4;
+}
+
+.vs-mask-handle-center {
+  fill: var(--ct-accent, var(--vs-accent));
+  stroke: var(--ct-on-accent, var(--vs-accent-fg));
+  stroke-width: 1.2;
+}
+
+/* Read-Only Compositing Inspector Section */
+.vs-comp-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 12px;
+}
+
+.vs-comp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-comp-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vs-comp-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-comp-readonly-caption {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-comp-comment-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.vs-comp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vs-comp-sublabel {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+/* Flat Hairline Transform Rows (strictly read-only, zero input-like boxes) */
+.vs-comp-transform-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.vs-comp-kv-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border: none;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.vs-comp-kv-cell:last-child {
+  border-bottom: none;
+}
+
+.vs-comp-kv-cell.is-wide {
+  width: 100%;
+}
+
+.vs-comp-kv-key {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.vs-comp-kv-val {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ct-fg, var(--vs-fg));
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-comp-kv-val.is-text {
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+}
+
+/* Masks List (flat read-only hairline details, zero action pills) */
+.vs-comp-mask-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vs-comp-mask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 0;
+  border: none;
+  border-top: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  border-radius: 0;
+  background: transparent;
+}
+
+.vs-comp-mask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding-bottom: 2px;
+}
+
+.vs-comp-mask-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-comp-mask-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.vs-comp-mask-datum {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  font-size: 12px;
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.vs-comp-mask-datum:last-child {
+  border-bottom: none;
+}
+
+.vs-comp-mask-datum-key {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  flex-shrink: 0;
+}
+
+.vs-comp-mask-datum-val {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  color: var(--ct-fg, var(--vs-fg));
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-comp-mask-datum-val.is-text {
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+}
+
+/* Keyframes List Grouped by Property */
+.vs-comp-kf-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vs-comp-kf-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  overflow: hidden;
+}
+
+.vs-comp-kf-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+}
+
+.vs-comp-kf-prop {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-comp-kf-interp {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  flex-shrink: 0;
+}
+
+.vs-comp-kf-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.vs-comp-kf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: transparent;
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  transition: background var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-comp-kf-row:last-child {
+  border-bottom: none;
+}
+
+.vs-comp-kf-row.is-clickable {
+  cursor: pointer;
+}
+
+.vs-comp-kf-row.is-clickable:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+.vs-comp-kf-row.is-active {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+}
+
+.vs-comp-kf-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vs-comp-kf-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-border-default, var(--vs-border-default));
+  flex-shrink: 0;
+}
+
+.vs-comp-kf-dot.is-active {
+  background: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-comp-kf-time {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  color: var(--ct-fg, var(--vs-fg));
+  white-space: nowrap;
+}
+
+.vs-comp-kf-beat {
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+.vs-comp-kf-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vs-comp-kf-val {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-comp-kf-ease {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}

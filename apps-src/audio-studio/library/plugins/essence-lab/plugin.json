@@ -1,0 +1,15 @@
+{
+  "id": "essence-lab",
+  "name": "Essence Lab",
+  "kind": "instrument",
+  "processorName": "essence-lab",
+  "license": "MIT",
+  "tailSec": 1,
+  "parameters": [
+    { "id": "mode", "name": "Technique", "min": 0, "max": 16, "default": 0 },
+    { "id": "gain", "name": "Gain", "min": 0, "max": 1, "default": 0.3 },
+    { "id": "color", "name": "Color", "min": 0, "max": 1, "default": 0.5 },
+    { "id": "rate", "name": "Motion rate", "min": 0.05, "max": 2, "default": 0.3 }
+  ],
+  "state": { "mode": 0, "gain": 0.3, "color": 0.5, "rate": 0.3 }
+}

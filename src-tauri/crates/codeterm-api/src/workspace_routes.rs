@@ -1109,7 +1109,7 @@ pub async fn rename_tab(
     Json(body): Json<RenameTabBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab::validate_tab_title(&body.title)
+        codeterm_service_core::service::tab::validate_manual_tab_title(&body.title)
             .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
         state
             .svc

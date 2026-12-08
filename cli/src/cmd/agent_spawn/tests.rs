@@ -194,6 +194,7 @@ fn a_mutating_worker_without_a_task_is_refused_and_names_both_shapes() {
         let error = validate_spawn_context(&worker(Some(MUTATING), has_plan))
             .expect_err("a mutating Worker owns a task");
         assert!(error.contains("--plan-task"), "{error}");
+        assert!(error.contains("--role reviewer --parent-tab"), "{error}");
         assert!(error.contains("--execution-intent read_only"), "{error}");
     }
     assert!(validate_spawn_context(&SpawnContext {
@@ -204,14 +205,19 @@ fn a_mutating_worker_without_a_task_is_refused_and_names_both_shapes() {
 }
 
 /// A refusal that only demanded the flag left the other supported shape
-/// invisible, which is how a verifier had nowhere to be spawned from.
+/// invisible, which is how a verifier or read-only helper had nowhere to be spawned from.
 #[test]
 fn the_plan_bound_worker_refusal_names_the_read_only_shape() {
     let error = validate_spawn_context(&worker(None, true))
         .expect_err("--plan without a task binding is refused");
+    assert!(error.contains("--role reviewer --parent-tab"), "{error}");
     assert!(error.contains("--execution-intent read_only"), "{error}");
     assert!(error.contains("--authorized-gate"), "{error}");
     assert!(error.contains("--plan-task"), "{error}");
+    assert!(
+        !error.contains("Omit --role/--plan"),
+        "refusal must not steer task-less helpers to drop --role: {error}"
+    );
 }
 
 #[test]

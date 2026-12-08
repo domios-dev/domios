@@ -449,6 +449,63 @@ fn role(check: &mut Check<'_>, document: &TeamDocument, name: &str, role: &TeamR
             "reasoning is a lowercase effort level".into(),
         );
     }
+    if let Some(spec) = &role.specialization {
+        let spec_path = format!("{path}.specialization");
+        if !is_harness(&spec.harness) {
+            check.error(
+                Code::InvalidHarness,
+                &format!("{spec_path}.harness"),
+                format!("`{}` is not a harness id", spec.harness),
+            );
+        }
+        if !crate::specialization::is_specialization_id(&spec.profile) {
+            check.error(
+                Code::InvalidValue,
+                &format!("{spec_path}.profile"),
+                format!("`{}` is not a specialization profile id", spec.profile),
+            );
+        }
+        if crate::specialization::parse_specialization_source(&spec.source).is_none() {
+            check.error(
+                Code::InvalidValue,
+                &format!("{spec_path}.source"),
+                format!(
+                    "`{}` must be `bundled`, `team`, or `plugin:<plugin-id>`",
+                    spec.source
+                ),
+            );
+        }
+        if let Some(summary) = &spec.summary {
+            if let Err(error) = crate::specialization::validate_specialization_summary(summary) {
+                check.error(Code::InvalidValue, &format!("{spec_path}.summary"), error);
+            }
+        }
+        if let Some(file) = &spec.file {
+            if spec.source != "team" {
+                check.error(
+                    Code::ConflictingFields,
+                    &format!("{spec_path}.file"),
+                    "specialization `file` is only allowed when `source` is `team`".into(),
+                );
+            }
+            if check.path(file, &format!("{spec_path}.file")) {
+                if !crate::specialization::has_specialization_extension(file) {
+                    check.error(
+                        Code::InvalidValue,
+                        &format!("{spec_path}.file"),
+                        format!("`{file}` must end with .json, .yaml, or .yml"),
+                    );
+                }
+                if !document.files.iter().any(|declared| &declared.path == file) {
+                    check.error(
+                        Code::UnknownFileReference,
+                        &format!("{spec_path}.file"),
+                        format!("`{file}` is not declared in top-level `files`"),
+                    );
+                }
+            }
+        }
+    }
     for (index, tool) in role.tools.iter().enumerate() {
         let valid = tool
             .strip_prefix("mcp:")

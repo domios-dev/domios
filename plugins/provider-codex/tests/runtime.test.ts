@@ -40,6 +40,7 @@ hooks.runtimeReduce = (...args) => {
   return JSON.parse(serialized);
 };
 const plain = <T>(value:T): T => JSON.parse(JSON.stringify(value));
+const compactCapabilities = JSON.parse(fs.readFileSync(new URL("../../../src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/fixtures/runtime-session-capabilities.json",import.meta.url),"utf8"));
 let count = 0;
 function check(name:string, run:()=>void) {run();count++;console.log(`  ✓ runtime ${name}`);}
 function assertHostOwnedConfig(plan:RuntimePlan, method:string) {
@@ -453,7 +454,7 @@ check("initialize guards handshake before publishing observed auth",()=> {
   step=hooks.runtimeResponse(ctx,operation,step.plan.state,{kind:"success",value:null});assert.equal(step.kind,"continue");if(step.kind !== "continue")return;
   assert.deepEqual(plain(step.plan.action),{kind:"request",call:{method:"account/read",params:{refreshToken:false}}});
   step=hooks.runtimeResponse(ctx,operation,step.plan.state,{kind:"success",value:{account:null,requiresOpenaiAuth:true}});
-  assert.deepEqual(plain(step),{kind:"complete",result:{kind:"initialized"},events:[{kind:"auth",state:"signedOut"}]});
+  assert.deepEqual(plain(step),{kind:"complete",result:{kind:"initialized",sessionCapabilities:compactCapabilities.native},events:[{kind:"auth",state:"signedOut"}]});
 });
 check("auth refresh and account updates retain unknown state honestly",()=> {
   const operation:Operation={kind:"control",action:"auth",value:null};const plan=hooks.runtimePlan(ctx,operation);
@@ -1068,7 +1069,7 @@ check("subscription initialization reads the recorded current limits",()=> {
 });
 check("API-key auth publishes session billing without requesting subscription limits",()=> {
   const step = hooks.runtimeResponse(ctx,{kind:"initialize"},{stage:"initializeAccount"},{kind:"success",value:{account:{type:"apiKey"}}});
-  assert.deepEqual(plain(step),{kind:"complete",result:{kind:"initialized"},events:[{kind:"auth",state:"signedIn",billingMode:"api"}]});
+  assert.deepEqual(plain(step),{kind:"complete",result:{kind:"initialized",sessionCapabilities:compactCapabilities.native},events:[{kind:"auth",state:"signedIn",billingMode:"api"}]});
   const params = {threadId:ctx.threadId!,tokenUsage:{total:{inputTokens:100,outputTokens:20,cachedInputTokens:30,costUsd:0.002}}};
   const result = hooks.runtimeReduce(ctx,null,[{kind:"notification",method:"thread/tokenUsage/updated",params}]);
   assert.deepEqual(plain(result.events),[{kind:"usage",threadId:ctx.threadId,usage:{input_tokens:100,output_tokens:20,cache_read_tokens:30,cost_micros:2000}}]);

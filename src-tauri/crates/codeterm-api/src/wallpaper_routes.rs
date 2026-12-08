@@ -90,7 +90,7 @@ fn require_wallpaper_writer(
     require_owner(origin).map_err(|(status, _)| {
         (status, Json(json!({
             "code": "wallpaper_owner_required",
-            "message": "Have the owner apply this wallpaper from a native proposal card. Read domios docs APPEARANCE, run domios appearance propose, and return its <ds-appearance> block in this chat."
+            "message": "Agents change wallpaper through an appearance proposal. Read domios docs APPEARANCE, run domios appearance propose and apply, and return the <ds-appearance> block in this chat."
         })))
     })
 }

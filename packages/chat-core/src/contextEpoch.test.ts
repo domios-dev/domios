@@ -53,4 +53,10 @@ assert(
   "without a reset a running tool stays live",
 );
 
+const beforeAppend = projectContextEpochs(transcript);
+const afterAppend = projectContextEpochs([...transcript, { id: "a1", type: "assistant", content: "streamed reply", seq: 4 }]);
+for (let index = 0; index < beforeAppend.length; index += 1) {
+  assert(afterAppend[index] === beforeAppend[index], `unchanged row ${index} keeps exact object identity across append`);
+}
+
 console.log("contextEpoch tests passed");

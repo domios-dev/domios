@@ -10,7 +10,7 @@ export function ComposerInputShell({
   children,
   header,
   footer,
-  actions,
+  toolbar,
   overlay,
 }: {
   voiceUi: ComposerVoiceHandle;
@@ -18,7 +18,7 @@ export function ComposerInputShell({
   children: ReactNode;
   header?: ReactNode;
   footer?: ReactNode;
-  actions?: ReactNode;
+  toolbar?: ReactNode;
   overlay?: ReactNode;
 }) {
   const {
@@ -42,7 +42,7 @@ export function ComposerInputShell({
       dictating={!hideEditor && dictationPhase && dictationPhase !== "idle" ? dictationPhase : undefined}
       header={!composerHidden ? header : undefined}
       footer={!hideEditor && footer ? <div className="flex flex-wrap items-center gap-1">{footer}</div> : undefined}
-      actions={!hideEditor && actions && <div className="ct-composer-inner-actions flex shrink-0 items-center gap-1">{actions}</div>}
+      toolbar={toolbar}
     >
       {composerHidden && (
         <div className="absolute inset-1 z-10 flex items-center px-1.5">

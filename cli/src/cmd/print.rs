@@ -22,6 +22,16 @@ pub struct CliError {
 impl CliError {
     pub fn new(message: impl Into<String>) -> Self {
         let message = message.into();
+        if let Some(hint) = message
+            .strip_prefix("browser_runtime_missing: ")
+            .map(str::to_owned)
+        {
+            return Self {
+                message,
+                code: None,
+                data: Some(serde_json::json!({"code": "browser_runtime_missing", "hint": hint})),
+            };
+        }
         if let Some((code, text)) = crate::client::parse_rpc_display(&message) {
             return Self {
                 message: rpc_explanation(text),
@@ -97,6 +107,10 @@ impl CliError {
             format!("HTTP {status}: {detail}\nrecovery: {recovery}")
         } else {
             format!("HTTP {status}: {detail}")
+        };
+        let message = match codeterm_types::launch_failure::render_launch_failure(&data) {
+            Some(failure) => format!("{message}\n{failure}"),
+            None => message,
         };
         Self {
             message,

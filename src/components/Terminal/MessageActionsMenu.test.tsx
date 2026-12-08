@@ -220,7 +220,7 @@ describe("thread history message actions", () => {
       await act(async () => {
         root.render(<ThreadRevertConfirmation turnId="turn-two" onConfirm={confirm} onCancel={cancel} />);
       });
-      const dialog = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Revert conversation history?"]');
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Revert conversation history?"]');
       const confirmButton = dialog?.querySelector<HTMLButtonElement>('[data-testid="thread-revert-confirm-confirm"]');
       expect(dialog?.getAttribute("role")).toBe("dialog");
       await act(async () => confirmButton?.click());

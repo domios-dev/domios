@@ -5,6 +5,7 @@ import { object, text, list } from "./runtimeProtocol";
 import { runtimeFileDiffs } from "./runtimeDiffs";
 import { runtimeQuestions } from "./runtimeQuestions";
 import { diffEdits } from "./fileDiffs";
+import { parsedCommandFields } from "./commandActions";
 
 export function json(value: unknown): import("@codeterm/plugin-sdk").JsonValue {
   return JSON.parse(JSON.stringify(value));
@@ -74,6 +75,7 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
       else if (previous?.toolResult !== undefined) row.toolResult = previous.toolResult;
       if (typeof item.exitCode === "number") row.toolExitCode = item.exitCode;
       if (item.status === "interrupted") row.toolInterrupted = true;
+      Object.assign(row, parsedCommandFields(item.commandActions));
       break;
     case "fileChange": {
       const diffs = runtimeFileDiffs(item.changes);

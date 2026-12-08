@@ -32,6 +32,13 @@ fn opencode_declared_sqlite_version_resumes_exact_session_with_history() {
             ),
             3,
         ),
+        (
+            "2.3.0",
+            include_str!(
+                "../../../../../../plugins/provider-opencode/tests/fixtures/sqlite-2.3.0.sql"
+            ),
+            2,
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join(STORE_FILE);
@@ -56,6 +63,12 @@ fn opencode_declared_sqlite_version_resumes_exact_session_with_history() {
         assert_eq!(
             provider.session_exists("/fixture", "ses_fixture_owned"),
             Some(true)
+        );
+        assert_eq!(
+            provider
+                .find_session("ses_fixture_owned")
+                .map(|meta| meta.session_id),
+            Some("ses_fixture_owned".to_string())
         );
         assert_eq!(
             provider.session_exists("/fixture", "ses_missing"),

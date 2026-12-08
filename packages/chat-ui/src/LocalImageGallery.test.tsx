@@ -48,10 +48,12 @@ test("single-image preview retains its region, filename/path caption, reveal and
     await act(async () => root.render(<LocalArtifactBlock {...props} />));
     assert(host.querySelector('[aria-label="image preview: single image.png"]'));
     assert(host.querySelector('figcaption[title="/work/single image.png"]'));
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Reveal single image.png"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Actions for single image.png"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Reveal single image.png"]')!.click());
     assert.equal(revealed, path);
     configureLocalArtifactLoader(async () => { throw new Error("opaque refusal reason"); });
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Reload single image.png"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Actions for single image.png"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Reload single image.png"]')!.click());
     assert.equal(host.querySelector('[role="alert"]')?.getAttribute("data-reason"), "opaque refusal reason");
     assert(host.querySelector('[aria-label="single image.png not available"]'));
     assert.equal(host.querySelector("img"), null);
@@ -74,7 +76,8 @@ test("a retry that finishes after a tab switch never lands in the new scope", as
   const view = (tabId: string) => <LocalArtifactScope tabId={tabId}><LocalArtifactBlock directive={{ kind: "image", path }} renderMarkdown={() => null} /></LocalArtifactScope>;
   try {
     await act(async () => root.render(view("old")));
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Reload shared.png"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Actions for shared.png"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Reload shared.png"]')!.click());
     assert(held, "the retry read is held in the old scope");
     await act(async () => root.render(view("new")));
     assert.equal(host.querySelector("img")?.getAttribute("src"), fromTab("new").data);

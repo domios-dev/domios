@@ -27,26 +27,31 @@ use crate::service::{
 mod delivery;
 mod forward;
 mod local;
-mod scout;
+mod local_policy;
 mod training_log;
 pub(in crate::service) use delivery::{external_handoff, is_transcript_delivery_token};
+pub(in crate::service) use local::cached_live_endpoint;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TranscriptTrigger {
-    #[default]
-    ScoutThenConcierge,
     WakeWord,
+    #[default]
     DirectBatch,
     Manual,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScoutStatus {
-    Ready,
-    Unavailable,
-    Disabled,
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerOutcome {
+    pub triggered: bool,
+    pub forwarded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_tab_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_title: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -55,9 +60,6 @@ pub struct LiveTranscriptStatus {
     pub committed_seq: u64,
     pub binding: super::TranscriptBinding,
     pub trigger: TranscriptTrigger,
-    pub scout: ScoutStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scout_reason: Option<String>,
     pub awaiting_delivery: bool,
     pub concierge: ConciergeStatus,
     pub configured: bool,
@@ -106,9 +108,18 @@ pub enum ConciergeStatus {
     Unavailable,
 }
 
+fn deserialize_routing_trigger<'de, D>(deserializer: D) -> Result<TranscriptTrigger, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    Ok(default_trigger(&raw))
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct RoutingState {
+    #[serde(default, deserialize_with = "deserialize_routing_trigger")]
     trigger: TranscriptTrigger,
     attempted_through: u64,
     pending: Option<delivery::PendingAction>,
@@ -164,10 +175,6 @@ impl ServiceContext {
         } else {
             None
         };
-        let scout_decision =
-            scout::resolve(self, binding.target == super::BindingTarget::Local, trigger).decision;
-        let scout = scout_decision.status();
-        let scout_reason = scout_decision.reason();
         let epoch = match &binding.target {
             super::BindingTarget::Attached { epoch_id } => store
                 .epoch(epoch_id)
@@ -237,8 +244,6 @@ impl ServiceContext {
             committed_seq: store.committed_seq(),
             binding,
             trigger,
-            scout,
-            scout_reason,
             awaiting_delivery: state.pending.is_some(),
             concierge,
             configured: setup.configured,
@@ -448,12 +453,8 @@ impl ServiceContext {
         }
         let trigger = trigger.or_else(|| {
             let setup = self.configuration().live_transcript;
-            (setup.configured && !store.inner.root.join("routing.json").exists()).then(|| {
-                let scout = scout::resolve(self, false, TranscriptTrigger::ScoutThenConcierge)
-                    .decision
-                    .status();
-                default_trigger(&setup.trigger, scout)
-            })
+            (setup.configured && !store.inner.root.join("routing.json").exists())
+                .then(|| default_trigger(&setup.trigger))
         });
         entry.running = true;
         drop(entries);
@@ -474,9 +475,17 @@ impl ServiceContext {
                         .clone()
                 }
             };
+            let target_changed = binding.target != previous_target;
             let entering_local = binding.target == super::BindingTarget::Local
                 && previous_target != super::BindingTarget::Local;
-            if entering_local {
+            let skip_backlog = start == super::CursorStart::Latest && target_changed;
+            if skip_backlog {
+                let committed = store.committed_seq();
+                if committed > 0 {
+                    let _ = store.ack(&binding, committed);
+                }
+                state.attempted_through = state.attempted_through.max(committed);
+            } else if entering_local {
                 state.attempted_through = store
                     .cursor(&binding)
                     .map_err(|error| error.to_string())?
@@ -485,7 +494,7 @@ impl ServiceContext {
             if let Some(trigger) = trigger {
                 state.trigger = trigger;
             }
-            if entering_local || trigger.is_some() {
+            if skip_backlog || entering_local || trigger.is_some() {
                 store.save_routing_state(&state)?;
             }
             Ok(binding)
@@ -539,7 +548,16 @@ impl ServiceContext {
             || matches!(binding.target, super::BindingTarget::Detached)
                 && local::selected(self, &store)
         {
-            local::route_range(self, &store, owner, binding, range, &mut state, false).map(|_| ())
+            local::route_range(
+                self,
+                &store,
+                owner,
+                binding,
+                range,
+                &mut state,
+                local::RouteMode::ManualRange,
+            )
+            .map(|_| ())
         } else {
             delivery::route(
                 self,
@@ -554,6 +572,109 @@ impl ServiceContext {
         if let Some(entry) = dispatch.owners.lock().get_mut(owner) {
             entry.running = false;
             entry.settle_route(result.clone());
+            entry.dispatch_finished.notify_waiters();
+        }
+        self.emit_live_transcript_changed(owner);
+        result
+    }
+
+    pub async fn trigger_live_transcript_now(
+        self: &Arc<Self>,
+        owner: &str,
+    ) -> Result<TriggerOutcome, String> {
+        if self.live_capture_sessions().active_for_owner(owner) {
+            let _ = self.live_capture_sessions().flush_owner(owner).await;
+        }
+        let svc = Arc::clone(self);
+        let owner = owner.to_owned();
+        tokio::task::spawn_blocking(move || svc.trigger_live_transcript(&owner))
+            .await
+            .map_err(|_| "Transcript trigger worker stopped".to_string())?
+    }
+
+    pub fn trigger_live_transcript(&self, owner: &str) -> Result<TriggerOutcome, String> {
+        let store = self.open_live_transcript(owner)?;
+        let dispatch = self.ext_or_init(Dispatch::default);
+        let mut entries = dispatch.owners.lock();
+        let entry = entries.entry(owner.into()).or_default();
+        if entry.running {
+            return Err("A transcript dispatch is in progress".into());
+        }
+        let mut state = store.routing_state()?;
+        delivery::settle(self, &store, &mut state)?;
+        if state.pending.is_some() {
+            return Err("A transcript delivery is awaiting confirmation".into());
+        }
+        let binding = store.binding();
+        let cursor = if binding.target == super::BindingTarget::Detached {
+            store.attached_cursor()
+        } else {
+            store.cursor(&binding)
+        }
+        .map_err(|error| error.to_string())?;
+        let from_seq = cursor.acked_seq.saturating_add(1);
+        let to_seq = store.committed_seq();
+        if from_seq > to_seq {
+            return Ok(TriggerOutcome {
+                triggered: false,
+                forwarded: false,
+                reason: Some("no_unread_speech".into()),
+                target_tab_id: None,
+                target_title: None,
+            });
+        }
+        let range = TranscriptRange { from_seq, to_seq };
+        entry.running = true;
+        drop(entries);
+        self.emit_live_transcript_changed(owner);
+        let result = if matches!(binding.target, super::BindingTarget::Local)
+            || matches!(binding.target, super::BindingTarget::Detached)
+                && local::selected(self, &store)
+        {
+            local::route_range(
+                self,
+                &store,
+                owner,
+                binding,
+                range,
+                &mut state,
+                local::RouteMode::ExplicitTrigger,
+            )
+            .map(|outcome| TriggerOutcome {
+                triggered: outcome.handled,
+                forwarded: outcome.forwarded,
+                reason: (!outcome.handled).then(|| "no_unread_speech".into()),
+                target_tab_id: outcome.target_tab_id,
+                target_title: outcome.target_title,
+            })
+        } else {
+            let external_target = match &binding.target {
+                super::BindingTarget::External { tab_id } => Some((
+                    tab_id.clone(),
+                    self.mux.read().display_label_for_tab(tab_id),
+                )),
+                _ => None,
+            };
+            delivery::route(
+                self,
+                &store,
+                owner,
+                &binding,
+                range,
+                "Owner fired the live transcript send trigger",
+                &mut state,
+            )
+            .map(|()| TriggerOutcome {
+                triggered: true,
+                forwarded: true,
+                reason: None,
+                target_tab_id: external_target.as_ref().map(|(id, _)| id.clone()),
+                target_title: external_target.map(|(_, title)| title),
+            })
+        };
+        if let Some(entry) = dispatch.owners.lock().get_mut(owner) {
+            entry.running = false;
+            entry.settle_route(result.as_ref().map(|_| ()).map_err(Clone::clone));
             entry.dispatch_finished.notify_waiters();
         }
         self.emit_live_transcript_changed(owner);
@@ -582,17 +703,8 @@ impl ServiceContext {
     }
 }
 
-fn default_trigger(configured: &str, scout: ScoutStatus) -> TranscriptTrigger {
-    serde_json::from_value::<TranscriptTrigger>(json!(configured))
-        .ok()
-        .filter(|trigger| {
-            *trigger != TranscriptTrigger::ScoutThenConcierge || scout == ScoutStatus::Ready
-        })
-        .unwrap_or(if scout == ScoutStatus::Ready {
-            TranscriptTrigger::ScoutThenConcierge
-        } else {
-            TranscriptTrigger::DirectBatch
-        })
+fn default_trigger(configured: &str) -> TranscriptTrigger {
+    serde_json::from_value(json!(configured)).unwrap_or_default()
 }
 
 fn router_activity(ready: bool, turn_ms: Option<u64>, dispatching: bool) -> RouterActivity {
@@ -717,6 +829,18 @@ fn on_commit(
 ) {
     if !receipt.sealed.is_empty() {
         super::maintenance::schedule(svc, store.clone());
+    }
+    if matches!(receipt.row.content, TranscriptContent::Resumed) {
+        if let Ok(mut state) = store.routing_state() {
+            if state.pending.is_none() && receipt.row.seq > state.attempted_through {
+                let binding = store.binding();
+                let _ = store.ack(&binding, receipt.row.seq);
+                state.attempted_through = receipt.row.seq;
+                let _ = store.save_routing_state(&state);
+            }
+        }
+        svc.emit_live_transcript_changed(owner);
+        return;
     }
     if matches!(receipt.row.content, TranscriptContent::Speech { .. }) {
         svc.emit_live_transcript_changed(owner);
@@ -966,8 +1090,9 @@ fn process(
                 to_seq: range.to_seq,
             },
             &mut state,
-            true,
-        );
+            local::RouteMode::Automatic,
+        )
+        .map(|outcome| outcome.handled);
     }
     let speech_owned: Vec<(u64, String)> = loop {
         let page = store
@@ -1003,12 +1128,6 @@ fn process(
     };
     let range = TranscriptRange { from_seq, to_seq };
     let rationale = match state.trigger {
-        TranscriptTrigger::ScoutThenConcierge => {
-            if scout::classify(svc, owner, &speech)? != Some(true) {
-                return Ok(false);
-            }
-            "Scout identified an explicit request"
-        }
         TranscriptTrigger::WakeWord => {
             if !speech.iter().any(|(_, text)| wake_word(text)) {
                 return Ok(false);

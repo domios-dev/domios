@@ -57,11 +57,16 @@ fn confident_provider_menu_remains_interactive() {
 
 #[test]
 fn provider_classifier_cannot_invent_options() {
-    assert!(resolve_live_prompt(
+    let (prompt, kind) = resolve_live_prompt(
         None,
-        Some(&classification(TabState::ClarifyingQuestion, 1.0))
+        Some(&classification(TabState::ClarifyingQuestion, 1.0)),
     )
-    .is_none());
+    .expect("classified unknown question offers terminal fallback");
+    assert!(prompt.options.is_empty());
+    assert_eq!(kind, PromptKind::Provider);
+    for state in [TabState::ClarifyingQuestion, TabState::WaitingOnAuth] {
+        assert!(resolve_live_prompt(None, Some(&classification(state, 0.79))).is_none());
+    }
 }
 
 #[test]

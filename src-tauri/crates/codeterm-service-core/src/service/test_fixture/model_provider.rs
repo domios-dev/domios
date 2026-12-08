@@ -115,6 +115,14 @@ impl SecretStore for Vault {
 struct Client(Arc<Calls>);
 
 impl ModelProviderClient for Client {
+    fn models_no_auth(
+        &self,
+        provider: &ModelProviderDefinition,
+    ) -> Result<Vec<String>, ModelProviderError> {
+        self.0.http_requests.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(provider.base_url, "http://127.0.0.1:18084/v1");
+        Ok(vec!["qwen4-35b-a3b".into()])
+    }
     fn models(
         &self,
         provider: &ModelProviderDefinition,

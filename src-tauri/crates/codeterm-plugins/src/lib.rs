@@ -37,7 +37,10 @@ mod git_tool;
 mod install;
 mod install_swap;
 mod lifecycle;
-pub use lifecycle::{with_install_lifecycle, InstallLifecycle, InstallOperation, Reload};
+pub use lifecycle::{
+    with_install_lifecycle, with_install_verifier, InstallLifecycle, InstallOperation,
+    InstallVerifier, Reload,
+};
 mod list;
 mod provenance;
 use provenance::*;
@@ -45,7 +48,11 @@ mod retirement;
 mod staging;
 mod state;
 mod types;
-pub use types::{ChannelDiffRow, ChannelKind, ChannelListRow, InstallSource, InstalledPluginRow};
+pub use types::{
+    CachedChannelSnapshot, ChannelAppEntry, ChannelDiffRow, ChannelKind, ChannelListRow,
+    ChannelManifest, ChannelPlugin, InstallSource, InstalledPluginRow,
+    OFFICIAL_PLUGIN_CHANNEL_NAME,
+};
 pub mod snapshot_contracts;
 mod update;
 mod user_config;
@@ -319,6 +326,74 @@ pub fn retire_unshipped_system_plugins(ctx: PluginCtx) -> Result<Vec<String>, St
 pub fn cleanup_stale_staging(ctx: PluginCtx) -> Result<(), String> {
     let _guard = enter_ctx(ctx);
     staging::cleanup_stale(&plugins_root())
+}
+
+/// Checks whether `id` may be installed as a third-party local `.dompl` package:
+/// refuses invalid IDs, reserved/system IDs, official-channel IDs, and replacing an
+/// existing official-channel install.
+pub fn check_third_party_import_id_allowed(data_root: &Path, id: &str) -> Result<(), String> {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: None,
+    });
+    install::check_third_party_import_id_allowed(id)
+}
+
+/// Checks `minCodeterm` semver compatibility against `host_version`.
+pub fn check_min_codeterm_compatible(
+    min_codeterm: Option<&str>,
+    host_version: &str,
+) -> Result<(), String> {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: PathBuf::new(),
+        version: Some(host_version.to_string()),
+    });
+    util::compat_check(min_codeterm)
+}
+
+/// Installs a validated, unpacked `.dompl` plugin directory as an unsigned third-party
+/// local install through the shared staging, config-preservation, audit, and lifecycle path.
+pub fn install_unpacked_package(
+    ctx: PluginCtx,
+    staged_dir: &Path,
+    id: &str,
+    file_hash: &str,
+) -> Result<serde_json::Value, String> {
+    let _guard = enter_ctx(ctx);
+    install::install_unpacked_package(staged_dir, id, file_hash)
+}
+
+/// Reads the local cached `channel.json` and audit refresh state for `channel_name`
+/// without performing any network or git operations.
+pub fn read_cached_channel_snapshot(data_root: &Path, channel_name: &str) -> CachedChannelSnapshot {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: None,
+    });
+    channel::read_cached_channel_snapshot_in_ctx(channel_name)
+}
+
+/// Resolves a channel plugin's validated relative path string (rejecting path traversal).
+pub fn resolve_channel_plugin_rel_path(plugin: &ChannelPlugin) -> Result<String, String> {
+    channel::plugin_path(plugin)
+}
+
+/// Computes a deterministic SHA-256 digest of the runtime files in a plugin bundle directory.
+pub fn compute_plugin_bundle_digest(dir: &Path) -> Result<String, String> {
+    install::compute_plugin_bundle_digest(dir)
+}
+
+/// Installs a plugin strictly from the verified local channel cache without re-fetching,
+/// preserving install provenance, compatibility checks, audit logging, and lifecycle hooks.
+/// When `expected_digest` is provided, the staged copy is verified against it before activation.
+pub fn install_from_channel_cache(
+    ctx: PluginCtx,
+    channel_name: &str,
+    plugin_id: &str,
+    expected_digest: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let _guard = enter_ctx(ctx);
+    install::install_from_channel_cache(channel_name, plugin_id, expected_digest)
 }
 
 #[cfg(test)]

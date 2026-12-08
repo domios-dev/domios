@@ -40,6 +40,8 @@ dev_build_phase() {
   [ -n "$timestamp" ] || timestamp="$(node -p 'Date.now()/1000')"
   printf '[dev-phase] time=%s pid=%s phase=%s\n' "$timestamp" "${BASHPID:-$$}" "$1" >&2
 }
+source scripts/build-caller-guard.sh
+ct_refuse_worker_rust_compile "$CMD" || exit $?
 dev_build_phase startup.begin
 if [ "$CMD" = dev-back ]; then
   export DEV_FRONT_EXTERNAL=1
@@ -659,7 +661,7 @@ run_nextest_scope() {
   confirmation_args=("$timing_dir/binaries.json" "$timing_dir/cargo.json")
   fi
   if CARGO_TEST_CMD="cargo nextest run" CARGO_TEST_BUILD_CMD="" NEXTEST_STATUS_LEVEL=pass TEST_RAW_OUTPUT=1 \
-    scripts/test-capped.sh \
+    with_temp_leak_guard scripts/test-capped.sh \
     --config-file "$(pwd -P)/.config/nextest.toml" \
     "${reuse_args[@]}" \
     "${filter_args[@]}" "${run_ignored_args[@]}" --no-fail-fast --no-tests="${NEXTEST_NO_TESTS_MODE:-fail}" > "$timing_dir/parallel.log" 2>&1; then
@@ -668,6 +670,7 @@ run_nextest_scope() {
     run_exit=$?
   fi
   node "${CT_GATEWAY_SCRIPT_ROOT:-.}/scripts/build-gateway-output.mjs" test-summary "$timing_dir/parallel.log" "$run_exit"
+  grep '^temp-leak:' "$timing_dir/parallel.log" >&2 || true
   if [ "${SLOW_UNIT_TESTS_MEASUREMENT:-}" = "off" ]; then
     echo "slow-unit measurement skipped (SLOW_UNIT_TESTS_MEASUREMENT=off)"
   elif [ "${SLOW_UNIT_TESTS_MEASUREMENT:-}" = "alone" ]; then
@@ -754,6 +757,13 @@ case "$CMD" in
     CT_CDP_PORT="${CODETERM_DEV_CDP_PORT:-}"
     export CODETERM_DEV_INSTANCE="$CT_INSTANCE"
     export CODETERM_DEV_API_PORT="$CT_PORT"
+    if [ -z "${CODETERM_EMBED_CACHE_DIR:-}" ]; then
+      CT_DEV_EMBED_CACHE_DIR="$HOME/.domios-dev/fastembed_cache"
+      if command -v cygpath >/dev/null 2>&1; then
+        CT_DEV_EMBED_CACHE_DIR="$(cygpath -m "$CT_DEV_EMBED_CACHE_DIR")"
+      fi
+      export CODETERM_EMBED_CACHE_DIR="$CT_DEV_EMBED_CACHE_DIR"
+    fi
     ;;
 esac
 if [ -n "$CT_INSTANCE" ]; then
@@ -843,6 +853,23 @@ prepare_dev_replacement() {
 refuse_named_dev_rebuild_while_running() {
   node scripts/dev-named-target.mjs refuse-running "$(named_dev_target_dir)" "$HOME" "$CT_INSTANCE" "rebuild ($CMD)"
 }
+
+# An unreadable tab model refuses nothing: only a recorded command timeout does.
+refuse_timed_dev_wait() {
+  local tab="${DEV_NOTIFY_PARENT_CODETERM_TAB_ID:-}" model
+  [ -n "$tab" ] && [ -n "${DEV_NOTIFY_PARENT_CLI:-}" ] || return 0
+  model="$(dev_notify_parent_cli tab inspect --json --tab "$tab" 2>/dev/null)" || return 0
+  printf '%s' "$model" | node scripts/dev-launch-refusals.mjs "$tab"
+}
+
+case "$CMD" in
+  dev|dev-prebuilt)
+    if [ "$CT_DEV_WAIT" = 1 ] && [ "$CT_DEV_BUILD_ONLY" != 1 ] &&
+        [ "${CODETERM_DEV_TARGET_CHILD:-0}${CODETERM_DEV_LAUNCH_CHILD:-0}" = 00 ]; then
+      refuse_timed_dev_wait || exit 2
+    fi
+    ;;
+esac
 
 case "$CMD" in
   dev|dev-prebuilt|dev-server)
@@ -957,8 +984,10 @@ source scripts/cache-policy.sh
 source scripts/build-gateway.sh
 source scripts/stable-build-path.sh
 source scripts/nextest-archive.sh
+source scripts/temp-leak-guard.sh
 source scripts/lane-check.sh
 source scripts/release-signing.sh
+source scripts/build-priority.sh
 
 if [ -n "${CODETERM_BUILD_GATEWAY_DIR:-}" ]; then
   echo "ERROR: CODETERM_BUILD_GATEWAY_DIR cannot redirect the machine build gateway" >&2
@@ -1499,7 +1528,8 @@ refuse_prebuilt() {
 require_prebuilt_command() {
   local command_name="$1"
   if ! command -v "$command_name" >/dev/null 2>&1; then
-    echo "ERROR: prebuilt dev requires command '$command_name'" >&2
+    echo "ERROR: prebuilt dev requires command '$command_name'; searched PATH entries:" >&2
+    printf '  %s\n' "${PATH//:/$'\n  '}" >&2
     return 1
   fi
 }
@@ -2064,11 +2094,8 @@ swap_dev_server_keep_window() {
   release_stable_build_path
   complete_build_gateway_before_handoff
   export CODETERM_CLI_PATH="$(dev_cli_path)"
-  # The retained window relaunches its server on detachment, so a refused start may only mean it won the race.
-  if ! node scripts/dev-server.mjs start "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT"; then
-    node scripts/dev-server.mjs inspect "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT" "$receipt"
-    echo "The retained window already relaunched the recorded DEV server build."
-  fi
+  # Start verifies the selected server after releasing the retained window's swap marker.
+  node scripts/dev-server.mjs start "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT" || return
   listener="$(dev_listener_pid)"
   echo "DEV server swapped; native client/window retained."
   if [ -n "$DEV_NOTIFY_TAB" ]; then
@@ -2087,6 +2114,9 @@ build_and_launch_dev() {
   dev_build_phase bundle-cli.end
   local split_logs="$(tauri_debug_dir)/.domios-dev-build"
   export CODETERM_SERVER_CLI_SHA256="$built_cli_hash"
+  dev_build_phase core-apps.begin
+  build_dev_core_apps
+  dev_build_phase core-apps.end
   dev_build_phase firebase-server.begin
   ct_with_firebase_build_config build_dev_server "$split_logs/server.jsonl"
   dev_build_phase firebase-server.end
@@ -2258,14 +2288,24 @@ windows_dev_leftover_cleanup() {
   "${cleanup_args[@]}" || true
 }
 
+build_dev_core_apps() {
+  local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
+  echo "Building dev core apps (log $log)..."
+  if ! ct_in_background node scripts/build-core-apps.mjs </dev/null >> "$log" 2>&1; then
+    echo "ERROR: dev core apps build failed; see $log" >&2
+    return 1
+  fi
+}
+
 # Provenance must hash the bytes the prebuilt watcher regenerates for this HEAD, not a prior session's dist/.
 build_dev_frontend() {
   local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
   echo "Building dev frontend bundle (log $log)..."
-  if ! CODETERM_FRONTEND_DEV=1 node node_modules/vite/bin/vite.js build </dev/null >> "$log" 2>&1; then
+  if ! CODETERM_FRONTEND_DEV=1 ct_in_background node node_modules/vite/bin/vite.js build </dev/null >> "$log" 2>&1; then
     echo "ERROR: dev frontend bundle build failed; see $log" >&2
     return 1
   fi
+  build_dev_core_apps
 }
 
 # The static server serves dist/ during the watcher's first rebuild, so the watcher overwrites in place.
@@ -2490,6 +2530,7 @@ prepare_release_bundle_inputs() {
   # A release run builds the frontend once; its jobs install those bytes with a verified digest.
   if [ -n "${CODETERM_FRONTEND_ARCHIVE:-}" ]; then
     node scripts/release-frontend-dist.mjs install "$CODETERM_FRONTEND_ARCHIVE" "${CODETERM_FRONTEND_SHA256:-}" dist
+    pnpm build:core-apps
   else
     pnpm build
   fi
@@ -2559,11 +2600,14 @@ package_platform() {
   esac
 }
 
+CT_LOCAL_COMPILE_ARGS=() CT_LOCAL_BUNDLE_ARGS=() CT_LOCAL_BUNDLES=
+
 # Compiles the client once, replaces the compile stage with the final pair resources, then bundles from it.
 # Arguments, when given, prefix each Tauri command (local builds add their build config).
 bundle_common_stage() {
   local target="${CARGO_BUILD_TARGET:-$(ct_host_triple)}" client_dir="${CARGO_TARGET_DIR:-src-tauri/target}"
   local platform client=domios-app target_args=() compile_config=() unsigned_config=() run=("$@")
+  local local_compile_args=("${CT_LOCAL_COMPILE_ARGS[@]}") local_bundle_args=("${CT_LOCAL_BUNDLE_ARGS[@]}") bundle_selection=()
   platform="$(package_platform "$target")" || return
   if [ -n "${CARGO_BUILD_TARGET:-}" ]; then
     target_args=(--target "$CARGO_BUILD_TARGET")
@@ -2579,15 +2623,22 @@ bundle_common_stage() {
     [ "$platform" != macos ] || { echo "Unsigned hosted compilation excludes macOS" >&2; return 2; }
     unsigned_config=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
   fi
-  "${run[@]}" pnpm tauri build --no-bundle "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${compile_config[@]}" "${unsigned_config[@]}"
+  "${run[@]}" pnpm tauri build --no-bundle "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${local_compile_args[@]}" "${compile_config[@]}" "${unsigned_config[@]}"
   node scripts/release-stage.mjs stage-full --target "$target" \
     --source-sha "$(git rev-parse HEAD)" \
     --cargo-log "release-artifacts/build-logs/$target/server.jsonl" \
     --tree-log "release-artifacts/build-logs/$target/closure.txt" \
     --client-file "$client_dir/release/$client"
   case "$platform" in
-    windows) "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} --bundles nsis "${unsigned_config[@]}" ;;
-    linux) "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} --bundles deb,appimage "${unsigned_config[@]}" ;;
+    windows)
+      bundle_selection=(--bundles "${CT_LOCAL_BUNDLES:-nsis}")
+      "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" "${unsigned_config[@]}" ;;
+    linux)
+      bundle_selection=(--bundles "${CT_LOCAL_BUNDLES:-deb,appimage}")
+      NO_STRIP=true "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      local linux_signing=signed
+      [ "${CODETERM_RELEASE_UNSIGNED:-0}" != 1 ] || linux_signing=unsigned
+      node scripts/release-linux-bundle.mjs "$client_dir/release/bundle" "$target" "$linux_signing" "${CT_LOCAL_BUNDLES:-deb,appimage}" ;;
     macos) "${run[@]}" node scripts/release-macos-bundle.mjs "$target" ;;
   esac
 }
@@ -2660,6 +2711,8 @@ case "$CMD" in
     peer_dispatch route "${@:2}"
     ;;
 esac
+
+ct_apply_build_priority "$CMD"
 
 case "$CMD" in
   dev-update-installer|process-probe|dev-link-measure|feature-cycle|embedding-parity|fmt-check|check|check-tests|ci-tests|ci-clippy|ci-cli-tests|release-inputs|release-bundle|release-finalize|release-arm64-compile|release-preflight|release-rust|test|test-one|nextest|verify|worktree-check|build|qa-prep|bootstrap|cli|cli-docs|clean|test:all)
@@ -2776,7 +2829,13 @@ EOF
       exit 2
     fi
     enter_build_gateway "gc"
-    ct_cache_retention gc "${2:-}"
+    gc_rc=0
+    ct_cache_retention gc "${2:-}" || gc_rc=$?
+    if [ "${2:-}" != "--dry-run" ] && command -v sccache >/dev/null 2>&1 && ! ct_sccache_server_live; then
+      export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-10G}"
+      ct_sccache_with_lock ct_sccache_start_shared_if_absent || true
+    fi
+    exit "$gc_rc"
     ;;
   fmt)
     ensure_deps
@@ -3027,6 +3086,32 @@ EOF
       require_release_source
       prepare_release_target
       bundle_args=("${@:3}")
+    fi
+    CT_LOCAL_COMPILE_ARGS=() CT_LOCAL_BUNDLE_ARGS=() CT_LOCAL_BUNDLES=
+    if [ "${CODETERM_RELEASE_COMMON_STAGE:-0}" != 1 ]; then
+      local_platform="$(package_platform "${CARGO_BUILD_TARGET:-$(ct_host_triple)}")"
+      if [ "$local_platform" != macos ]; then
+        while [ "${#bundle_args[@]}" -gt 0 ]; do
+          case "${bundle_args[0]}" in
+            --bundles)
+              [ "${#bundle_args[@]}" -ge 2 ] || { echo "Missing --bundles value" >&2; exit 2; }
+              CT_LOCAL_BUNDLES="${bundle_args[1]}"; bundle_args=("${bundle_args[@]:2}") ;;
+            --config)
+              [ "${#bundle_args[@]}" -ge 2 ] || { echo "Missing --config value" >&2; exit 2; }
+              CT_LOCAL_COMPILE_ARGS+=(--config "${bundle_args[1]}")
+              CT_LOCAL_BUNDLE_ARGS+=(--config "${bundle_args[1]}")
+              bundle_args=("${bundle_args[@]:2}") ;;
+            --ci)
+              CT_LOCAL_COMPILE_ARGS+=(--ci); CT_LOCAL_BUNDLE_ARGS+=(--ci); bundle_args=("${bundle_args[@]:1}") ;;
+            *) echo "Unsupported local release-bundle flag: ${bundle_args[0]}" >&2; exit 2 ;;
+          esac
+        done
+        case "$local_platform:${CT_LOCAL_BUNDLES:-default}" in
+          windows:default|windows:nsis|linux:default|linux:deb|linux:appimage|linux:deb,appimage|linux:appimage,deb) ;;
+          *) echo "Unsupported local package selection: $local_platform:${CT_LOCAL_BUNDLES}" >&2; exit 2 ;;
+        esac
+        export CODETERM_RELEASE_COMMON_STAGE=1 CODETERM_RELEASE_UNSIGNED=1
+      fi
     fi
     ensure_deps
     prepare_release_bundle_inputs bundle

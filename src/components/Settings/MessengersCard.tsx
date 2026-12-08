@@ -41,7 +41,7 @@ export function MessengersCard({
   }, [configuredUsers]);
 
   const allowedUsersInput = (
-    <FormRow label="Allowed user IDs" htmlFor={usersId} hint="Comma-separated Telegram user IDs. Empty allows anyone who finds the bot.">
+    <FormRow label="Allowed user IDs" htmlFor={usersId} hint="Comma-separated numeric Telegram user IDs. Only listed IDs can message the bot.">
       <input
         id={usersId}
         type="text"

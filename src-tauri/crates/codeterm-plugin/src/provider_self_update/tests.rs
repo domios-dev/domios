@@ -10,6 +10,24 @@ fn capability() -> ProviderSelfUpdateCapability {
 }
 
 #[test]
+fn pruning_keeps_current_previous_newer_and_foreign_releases() {
+    let names = [
+        "0.9.0-x86",
+        "0.172.0-x86",
+        "0.173.0-x86",
+        "0.174.0-x86",
+        "0.175.0-x86",
+        "0.1.0-arm",
+        "notes",
+    ];
+    assert_eq!(
+        super::prune::superseded("0.174.0-x86", &names),
+        ["0.9.0-x86", "0.172.0-x86"]
+    );
+    assert!(super::prune::superseded("unversioned", &names).is_empty());
+}
+
+#[test]
 fn npm_ownership_requires_matching_package_and_global_layout() {
     let metadata = r#"{"name":"@fixture/agent","version":"1.0.0"}"#;
     for (platform, prefix, root) in [

@@ -621,19 +621,22 @@ pub(super) fn dispatch(
                     codeterm_service_core::service::plan::mutations::task_ops::AcceptanceCriteriaUpdate::Replace(_)
                 )
             );
+            let owner_approved =
+                matches!(author, codeterm_service_core::plan::PlanningAuthor::User);
             let criteria_counts = if acceptance_criteria.is_some()
                 || test_plan.is_some()
                 || qa_plan.is_some()
                 || correctness.is_some()
             {
                 store
-                    .update_task_quality(
+                    .update_task_quality_with_owner_amendment(
                         &id,
                         &tid,
                         acceptance_criteria,
                         test_plan,
                         qa_plan,
                         correctness,
+                        owner_approved,
                         now,
                     )
                     .map_err(plan_rpc_err)?

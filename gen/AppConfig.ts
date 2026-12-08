@@ -41,4 +41,4 @@ agents: Record<string, import("../src/lib/configWireFallbacks").ProviderConfig>,
  * plugin defines its own settings schema (rendered by SchemaRenderer); the
  * plugin reads its own blob via `host.settingsJson()`.
  */
-plugins: { [key in string]: JsonValue }, general_agent: GeneralAgentConfig, live_transcript: LiveTranscriptConfig, memory: MemoryConfig, supporter: SupporterConfig, orchestration: OrchestrationConfig, usage: UsageConfig, integrations: IntegrationsConfig, mesh: MeshConfig, neighbors: NeighborsConfig, updater: UpdaterConfig, ui: import("../src/lib/configWireFallbacks").UiConfig, runaway: RunawayConfig, kpi: KpiConfig, model_defaults: ModelDefaultsConfig, };
+plugins: { [key in string]: JsonValue }, general_agent: GeneralAgentConfig, live_transcript: LiveTranscriptConfig, memory: MemoryConfig, supporter: SupporterConfig, orchestration: OrchestrationConfig, usage: UsageConfig, integrations: IntegrationsConfig, mesh: MeshConfig, neighbors: NeighborsConfig, updater: UpdaterConfig, ui: import("../src/lib/configWireFallbacks").UiConfig, runaway: RunawayConfig, kpi: KpiConfig, model_defaults: ModelDefaultsConfig, prompt_suggestions_enabled: boolean, };

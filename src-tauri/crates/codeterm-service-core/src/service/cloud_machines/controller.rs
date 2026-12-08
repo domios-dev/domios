@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -24,7 +25,7 @@ use super::state::{
 use super::store::{CloudMachineStore, CloudWakeQueueStore};
 use super::types::{
     CloudCostSummary, CloudEndpoint, CloudError, CloudLifecycleState, CloudMachineRecord,
-    CloudOwnershipReceipt, CloudPromoRedemption, CloudReceipt, CloudSleepMode, CloudUsageSummary,
+    CloudOwnershipReceipt, CloudPromoRedemption, CloudReceipt, CloudSleepMode,
     PendingProvisioningOp, PendingProvisioningRequest, DEFAULT_LEASE_RENEW_LEAD_MS,
 };
 
@@ -50,6 +51,9 @@ pub struct CloudMachineController {
     store: CloudMachineStore,
     wake_queue_store: CloudWakeQueueStore,
     pub(super) warm_ledger_store: super::warm_bootstrap::CloudWarmLedgerStore,
+    pub(super) needs_backend_sync: AtomicBool,
+    pub(super) usage_account_epoch: AtomicU64,
+    pub(super) backend_sync_running: tokio::sync::watch::Sender<bool>,
     pub(super) machines: Mutex<Vec<CloudMachineRecord>>,
     pub(super) wake_queue: Mutex<CloudWakeQueue>,
     pub(super) warm_ledger:
@@ -89,6 +93,9 @@ impl CloudMachineController {
             store,
             wake_queue_store,
             warm_ledger_store,
+            needs_backend_sync: AtomicBool::new(true),
+            usage_account_epoch: AtomicU64::new(0),
+            backend_sync_running: tokio::sync::watch::channel(false).0,
             machines: Mutex::new(loaded),
             wake_queue: Mutex::new(queue),
             warm_ledger: Mutex::new(warm_ledger),
@@ -361,20 +368,6 @@ impl CloudMachineController {
             .map(|rec| rec.cost_summary(now_ms))
     }
 
-    pub async fn usage(
-        &self,
-        provisioning: &dyn CloudProvisioningPort,
-    ) -> Result<CloudUsageSummary, CloudError> {
-        let mut summary = provisioning.usage().await?;
-        self.apply_usage_summary(&mut summary);
-        Ok(summary)
-    }
-
-    pub fn apply_usage_summary(&self, summary: &mut CloudUsageSummary) {
-        self.enrich_storage_usage_names(summary);
-        self.restore_credits_if_available(summary.remaining);
-    }
-
     pub async fn redeem_promo(
         &self,
         code: &str,
@@ -402,34 +395,6 @@ impl CloudMachineController {
             });
         }
         Ok(current)
-    }
-
-    fn enrich_storage_usage_names(&self, summary: &mut CloudUsageSummary) {
-        let Some(storage) = summary.storage.as_mut() else {
-            return;
-        };
-        let records = self.machines.lock();
-        for entry in &mut storage.machines {
-            let needs_name = entry
-                .name
-                .as_deref()
-                .map(str::trim)
-                .is_none_or(|name| name.is_empty() || name == entry.machine_id);
-            if !needs_name {
-                continue;
-            }
-            let matched = records.iter().find(|rec| {
-                rec.ownership.provider_machine_id == entry.machine_id
-                    || rec.machine_id == entry.machine_id
-                    || entry
-                        .create_request_id
-                        .as_deref()
-                        .is_some_and(|req_id| rec.create_request_id() == Some(req_id))
-            });
-            if let Some(rec) = matched.filter(|rec| !rec.name.trim().is_empty()) {
-                entry.name = Some(rec.name.clone());
-            }
-        }
     }
 
     pub async fn create(
@@ -1152,22 +1117,5 @@ impl CloudMachineController {
             transition(rec, LifecycleEvent::CreditsRestored, now_ms)
         })?;
         Ok(updated.receipt(now_ms, None))
-    }
-
-    fn restore_credits_if_available(&self, remaining: f64) {
-        if !remaining.is_finite() || remaining <= 0.0 {
-            return;
-        }
-        let exhausted_ids: Vec<String> = {
-            let machines = self.machines.lock();
-            machines
-                .iter()
-                .filter(|m| m.state == CloudLifecycleState::OutOfCredits)
-                .map(|m| m.machine_id.clone())
-                .collect()
-        };
-        for machine_id in exhausted_ids {
-            let _ = self.restore_credits(&machine_id);
-        }
     }
 }

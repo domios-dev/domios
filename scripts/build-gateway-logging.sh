@@ -41,6 +41,8 @@ finish_build_gateway_logging() {
 complete_build_gateway_before_handoff() {
   local reader_status=0 finish_status=0 outcome=""
   trap - EXIT INT TERM
+  # Everything after the handoff is interactive runtime.
+  if declare -F ct_restore_build_priority >/dev/null; then ct_restore_build_priority; fi
   if [ -n "${CT_BUILD_GATEWAY_LOG_PATH:-}" ]; then
     printf 'Build gateway job %s build exit: 0\n' "$CT_BUILD_JOB_ID"
     finish_build_gateway_logging || reader_status=$?
@@ -102,10 +104,6 @@ enter_build_gateway() {
   gateway_log="$(ct_gateway_log_path)"
   echo "Build gateway job $CT_BUILD_JOB_ID log: $gateway_log"
   [ "$CMD" = check-queue ] || [ "$CMD" = check-workspace ] || enter_stable_build_path || return $?
-  # Runs after the stable mapping so retention sees X: and refreshes the recorded gateway build directory.
-  if [ "$CMD" != gc ]; then
-    ct_cache_retention auto || echo "[cache-policy] retention refused; build continues" >&2
-  fi
   if [ "${CT_BUILD_GATEWAY_NO_TEE:-0}" = "1" ] && [ "${CODETERM_BUILD_FINGERPRINTS:-0}" != 1 ]; then
     echo "WARNING: build gateway log duplication is disabled by CT_BUILD_GATEWAY_NO_TEE=1" >&2
     return

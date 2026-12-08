@@ -1,7 +1,7 @@
 {
   "id": "browser",
-  "version": "1.16.0",
-  "minCodeterm": "1.21.0",
+  "version": "1.17.0",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "Browser",
   "description": "An agent-owned live browser: the agent drives a real Chromium, the user watches it inside the agent's tab, joins in, and points at elements to ask the agent about them.",
@@ -277,7 +277,7 @@
     "form-value @ref <true|false|option value|option text>",
     "console [--pattern TEXT] [--limit 1..200]",
     "network [--limit 1..200]",
-    "screenshot [file] [--region x,y,width,height] [--scale 0.1..4]",
+    "screenshot [file] [--region x,y,width,height | --ref @ref | --selector CSS] [--scale 0.1..4]",
     "snapshot [--ref @ref] [--depth 0..64]"
   ],
   "agentKeywords": [
@@ -292,6 +292,6 @@
     "login"
   ],
   "agentGuide": "BROWSER.md",
-  "agentPromptLine": "Browser: a real browser tab the user watches inside Domios — use it for any web page or UI testing task instead of Chrome extensions or other browser tools. How to use: `domios docs BROWSER`.",
+  "agentPromptLine": "Browser: built-in Chromium app — open a URL in one step with `domios app open browser --url <url>` (never the OS browser). Inspect/drive with `domios plugin browser <verb>` (`domios docs BROWSER`).",
   "hostIoJobs": true
 }

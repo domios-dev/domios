@@ -95,8 +95,8 @@ async function run() {
   assert(expand.getAttribute("aria-expanded") === "true", "reopening should expose expanded state");
 
   await act(async () => {
-    (Array.from(panel.querySelectorAll("button")).find((button) => button.textContent?.includes("Read all")) as HTMLElement).click();
-    (Array.from(panel.querySelectorAll("button")).find((button) => button.textContent?.includes("Clear all")) as HTMLElement).click();
+    (panel.querySelector('[aria-label="Mark all read"]') as HTMLElement).click();
+    (panel.querySelector('[aria-label="Clear all notifications"]') as HTMLElement).click();
     (panel.querySelector('[aria-label="Delete Agent needs input"]') as HTMLElement).click();
     (Array.from(panel.querySelectorAll("button")).find((button) => button.textContent?.includes("Show Tab")) as HTMLElement).click();
   });

@@ -1,5 +1,16 @@
 use super::{RuntimeFailure, RuntimeFailureCode, RuntimeSettings, ServiceContext};
 
+pub(super) fn validate_restored_arguments(
+    provider: &str,
+    launch: Option<&crate::multiplexer::types::RestorableLaunchParameters>,
+) -> Result<(), RuntimeFailure> {
+    let args = launch
+        .and_then(|launch| launch.args.as_deref())
+        .unwrap_or_default();
+    crate::service::spawn_capability::validate_runtime_launch_arguments(provider, args)
+        .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))
+}
+
 pub(super) fn refused_start(
     thread: Option<&str>,
     state: Option<&serde_json::Value>,

@@ -438,6 +438,13 @@ fn run_pipeline(
                 "probe_owner_capacity",
             ));
         }
+        if matches!(&result.outcome, StepOutcome::Bucket(bucket) if (bucket == "pending" || bucket == "failing") && !step.on.contains_key(bucket))
+        {
+            return Ok(RunCompletion::new(
+                JournalState::Skipped,
+                "skip:source_pending",
+            ));
+        }
         text = result.output.payload_text();
         envelope = result.output;
         let prior_index = index;

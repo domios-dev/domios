@@ -1,5 +1,35 @@
-import { anchoredPopoverPosition, pointAnchor } from "../shared/floatingPosition";
+import {
+  ASK_POPOVER_SIZE,
+  askDialogLabel,
+  askPlaceholder,
+  askPopoverPosition,
+  SNIP_DIALOG_LABEL,
+  SNIP_HINT,
+  SNIP_MIN_SIDE,
+  snipPlaceholder,
+  snipSizeLabel,
+  withTranscripts,
+  type ElementCard,
+  type ElementKind,
+  type PopoverAnchor,
+} from "../shared/areaAsk/areaAskModel";
 import type { PageRect } from "./streamModel";
+
+export {
+  ASK_POPOVER_SIZE,
+  askDialogLabel,
+  askPlaceholder,
+  askPopoverPosition,
+  SNIP_DIALOG_LABEL,
+  SNIP_HINT,
+  SNIP_MIN_SIDE,
+  snipPlaceholder,
+  snipSizeLabel,
+  withTranscripts,
+  type ElementCard,
+  type ElementKind,
+  type PopoverAnchor,
+};
 
 export const NEEDS_HUMAN_KINDS = ["captcha", "consent", "login", "dialog", "file_chooser"] as const;
 export type NeedsHumanKind = (typeof NEEDS_HUMAN_KINDS)[number];
@@ -64,12 +94,11 @@ export interface Invocation {
   args: Record<string, unknown>;
 }
 
-export const CHROME_ITEM = { pick: "pick", snip: "snip", copy: "copy-selection", paste: "paste-text", openExternal: "open-external", takeControl: "take-control" } as const;
+export const CHROME_ITEM = { pick: "pick", snip: "snip", openExternal: "open-external", takeControl: "take-control" } as const;
 
 export const CLEAN_PROFILE = "clean";
 const ATTACHED_PROFILE = "attached";
 export const NEW_PROFILE_OPTION = "__new";
-export const DELETE_PROFILE_OPTION = "__delete";
 export const PROFILE_NAME_MAX = 40;
 const PROFILE_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -109,9 +138,8 @@ export function profileOptions(state: SurfaceState): { options: SelectOption[]; 
   const names = (state.profiles ?? []).filter((name) => name && name !== CLEAN_PROFILE);
   const options = [
     { value: CLEAN_PROFILE, label: "Clean profile" },
-    ...names.map((name) => ({ value: name, label: `Profile: ${name}` })),
-    { value: NEW_PROFILE_OPTION, label: "+ New profile…" },
-    ...(names.length ? [{ value: DELETE_PROFILE_OPTION, label: "Delete profile…" }] : []),
+    ...names.map((name) => ({ value: name, label: name })),
+    { value: NEW_PROFILE_OPTION, label: "Add profile" },
   ];
   const locked = state.profile === ATTACHED_PROFILE;
   const current = state.profile && !locked ? state.profile : CLEAN_PROFILE;
@@ -171,14 +199,10 @@ export function resolveToolbar(spec: SurfaceChromeSpec, context: ToolbarContext)
   }
   if (external) navigation.push(external);
   const chrome: ResolvedToolbarItem[] = [];
-  if (spec.clipboard) {
-    chrome.push({ id: CHROME_ITEM.copy, kind: "button", label: "Copy selected text", icon: "copy", disabled: !context.interactive });
-    chrome.push({ id: CHROME_ITEM.paste, kind: "button", label: "Paste text", icon: "clipboard-paste", disabled: !context.interactive });
-  }
   if (spec.pointAndAsk) chrome.push({ id: CHROME_ITEM.pick, kind: "toggle", label: "Pick element", icon: "crosshair", pressed: context.picking, disabled: false });
   if (spec.snip) chrome.push({ id: CHROME_ITEM.snip, kind: "toggle", label: "Snip and ask", icon: "camera", pressed: context.snipping ?? false, disabled: context.busy?.has(CHROME_ITEM.snip) ?? false });
   const takeControl: ResolvedToolbarItem[] = spec.takeControl
-    ? [{ id: CHROME_ITEM.takeControl, kind: "toggle", label: "Take control", pressed: context.interactive, disabled: false }]
+    ? (context.interactive ? [{ id: CHROME_ITEM.takeControl, kind: "toggle", label: "You're in control · Give back", pressed: true, disabled: false }] : [])
     : [];
   return [...navigation, ...chrome, ...selects, ...takeControl];
 }
@@ -190,13 +214,12 @@ export function toolbarInvocation(item: ToolbarItemSpec, value?: string): Invoca
   return { method: item.invoke.method, args };
 }
 
-export type SelectChoice = { kind: "new-profile" } | { kind: "delete-profile" } | { kind: "value"; value: string };
+export type SelectChoice = { kind: "new-profile" } | { kind: "value"; value: string };
 
 // The core reads "" as the clean profile.
 export function selectChoice(item: Pick<ToolbarItemSpec, "source">, value: string): SelectChoice {
   if (item.source !== "profiles") return { kind: "value", value };
   if (value === NEW_PROFILE_OPTION) return { kind: "new-profile" };
-  if (value === DELETE_PROFILE_OPTION) return { kind: "delete-profile" };
   return { kind: "value", value: value === CLEAN_PROFILE ? "" : value };
 }
 
@@ -224,13 +247,11 @@ export function addressSubmission(raw: string): string | null {
   return value ? value : null;
 }
 
-export const SNIP_HINT = "Drag to select an area · Esc to cancel";
-
 export function canvasHint(interactive: boolean, picking: boolean, snipping = false): string {
   if (snipping) return SNIP_HINT;
   if (picking) return "Click an element to ask about it. Escape cancels.";
-  if (interactive) return "Interacting alongside the agent. Shift+Escape stops.";
-  return "Watch only. Press Take control to interact.";
+  if (interactive) return "You are in control. Shift+Escape gives control back.";
+  return "Click, type, or scroll to take control.";
 }
 
 export function blockedNotice(owner: string): string {
@@ -256,14 +277,6 @@ export type GrabAccessibility = Partial<import("../../../gen/GrabAccessibility")
 export type GrabTarget = Partial<Omit<Pick<import("../../../gen/GrabTarget").GrabTarget, "react" | "selector" | "tagName" | "text" | "accessibility">, "accessibility">> & { accessibility?: GrabAccessibility | null };
 
 export type GrabSelection = Omit<import("../../../gen/GrabSelection").GrabSelection, "target"> & { target: GrabTarget };
-
-export type ElementKind = "link" | "button" | "image" | "heading" | "input" | "text";
-
-export interface ElementCard {
-  kind: ElementKind;
-  name: string;
-  path: string;
-}
 
 export const ELEMENT_NAME_MAX = 28;
 
@@ -338,21 +351,12 @@ export function elementCard(selection: GrabSelection): ElementCard {
   return { kind, name: truncate(tag || squash(selection.label) || "element"), path };
 }
 
-export function askDialogLabel(card: ElementCard): string {
-  return `Ask about ${card.name}`;
-}
-
-export function askPlaceholder(owner: string): string {
-  return `Ask ${owner}…`;
-}
-
 export function grabSendArgs(selection: GrabSelection, comment: string, intent: AskIntent = "question"): { id: string; comment: string; intent: AskIntent } {
   return { id: selection.id, comment: comment.trim(), intent };
 }
 
 export type SnipCapture = import("../../../gen/SnipCapture").SnipCapture;
 
-export const SNIP_MIN_SIDE = 4;
 const SNIP_TITLE_MAX = 60;
 
 export function snipCaptureArgs(rect: PageRect): { x: number; y: number; w: number; h: number } {
@@ -361,10 +365,6 @@ export function snipCaptureArgs(rect: PageRect): { x: number; y: number; w: numb
 
 export function snipSendArgs(capture: SnipCapture, comment: string, image: boolean): { id: string; comment: string; image: boolean } {
   return { id: capture.id, comment: comment.trim(), image };
-}
-
-export function snipSizeLabel(rect: PageRect): string {
-  return `${rect.width} × ${rect.height}`;
 }
 
 /** "Area 420×180 at (312, 96) · Title · URL": the one line the snip composer shows. */
@@ -376,38 +376,6 @@ export function snipContext(rect: PageRect, state: Pick<SurfaceState, "title" | 
     squash(state.url),
   ];
   return parts.filter(Boolean).join(" · ");
-}
-
-export const SNIP_DIALOG_LABEL = "Ask about this area";
-
-export function snipPlaceholder(owner: string): string {
-  return `Ask ${owner} about this area`;
-}
-
-export function withTranscripts(comment: string, transcripts: readonly string[]): string {
-  return [comment, ...transcripts].map((part) => part.trim()).filter(Boolean).join("\n\n");
-}
-
-export interface PopoverAnchor {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export const ASK_POPOVER_SIZE = { width: 340, height: 200 } as const;
-const ASK_POPOVER_GAP = 12;
-const ASK_POPOVER_MARGIN = 8;
-
-export function askPopoverPosition(anchor: PopoverAnchor): { left: number; top: number } {
-  const { left, top } = anchoredPopoverPosition(
-    pointAnchor(anchor.x + ASK_POPOVER_GAP, anchor.y),
-    ASK_POPOVER_SIZE,
-    { width: anchor.width, height: anchor.height },
-    "bottom-start",
-    { margin: ASK_POPOVER_MARGIN, gap: ASK_POPOVER_GAP },
-  );
-  return { left, top };
 }
 
 export function sentNotice(owner: string): string {

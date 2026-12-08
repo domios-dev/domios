@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KeyboardSensor, MouseSensor, TouchSensor } from "@dnd-kit/core";
+import { KeyboardSensor, MouseSensor } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { POINTER_DRAG_ACTIVATION_DISTANCE, sortableSensorConfiguration } from "./sortableSensors";
+import { RowTouchSensor } from "./rowTouchSensor";
 
 test("touch drag requires a held press within movement tolerance", () => {
   const configuration = sortableSensorConfiguration("touch");
-  assert.equal(configuration.sensor, TouchSensor);
+  assert.equal(configuration.sensor, RowTouchSensor);
   assert.deepEqual(configuration.options.activationConstraint, { delay: 400, tolerance: 8 });
 });
 

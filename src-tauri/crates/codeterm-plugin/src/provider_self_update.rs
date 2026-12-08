@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 mod macos_app;
+mod prune;
 pub use macos_app::MacosAppBundle;
+pub use prune::prune_standalone_releases;
 
 fn small_text(path: &Path) -> Option<String> {
     let metadata = std::fs::metadata(path).ok()?;

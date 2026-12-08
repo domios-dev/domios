@@ -46,7 +46,10 @@ async function main() {
   assert.deepEqual(team.blueprints, ["Team pipeline", "Member pipeline"]);
   assert.deepEqual(team.lanes, ["Shared plan: Member task"]);
   await assert.rejects(readTeamClosePlanMetadata("workspace/a", "other-team", controller.signal, transport), /selected scope/);
-  await readTeamClosePlanMetadata("workspace/a", null, controller.signal, transport);
+  const full = await readTeamClosePlanMetadata("workspace/a", null, controller.signal, transport);
+  assert.deepEqual(full.crons, []);
+  assert.deepEqual(full.warnings, []);
+  assert.equal(full.remoteMemberCount, 0);
   assert.equal(requests[requests.length - 1], "/api/workspaces/workspace%2Fa/close-preview?resources_only=true");
 }
 

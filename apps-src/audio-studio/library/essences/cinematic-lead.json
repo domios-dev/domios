@@ -1,0 +1,83 @@
+{
+  "id": "cinematic-lead",
+  "name": "Weighty cinematic analog lead",
+  "tags": [
+    "lead",
+    "cinematic",
+    "analog",
+    "weighty",
+    "synthwave"
+  ],
+  "technique": "3-voice detuned saw through driven ladder LP filter with controlled sustain cutoff",
+  "knobReferences": [
+    "knob: native:subtractive.osc1.wave",
+    "knob: native:subtractive.osc2.detune",
+    "knob: native:subtractive.unison.voices",
+    "knob: native:subtractive.filter.type",
+    "knob: native:subtractive.filter.cutoff",
+    "knob: native:subtractive.filter.drive",
+    "knob: native:subtractive.filter.env",
+    "knob: native:subtractive.filter.env_amount",
+    "knob: native:subtractive.pitch.glide"
+  ],
+  "formulas": [
+    "fc(t) = cutoff * 2^((env_amount * env(t) + keytrack * (note - 60)) / 12)",
+    "sustain fc(A4) = 1500 * 2^((12 * 0.45 + 0.5 * 9) / 12) ≈ 2.6 kHz (<= 6 * f0)"
+  ],
+  "why": "3-voice unison at ±9 cents keeps a focused pitch centre instead of smearing like a 7-voice pad; ladder drive and an explicit filter envelope give brassy bloom without leaving the filter wide open like an 8-bit buzzer.",
+  "params": {
+    "filter.cutoff": {
+      "min": 800,
+      "max": 2400,
+      "default": 1500,
+      "unit": "Hz"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "osc1.wave": "saw",
+      "osc1.level": 0.8,
+      "osc2.wave": "saw",
+      "osc2.level": 0.5,
+      "osc2.detune": 7,
+      "osc2.octave": 0,
+      "sub.level": 0,
+      "unison.voices": 3,
+      "unison.detune": 9,
+      "unison.spread": 0.3,
+      "drift": 0.15,
+      "pitch.glide": 0.055,
+      "filter.type": "ladder",
+      "filter.cutoff": 1500,
+      "filter.q": 1.3,
+      "filter.drive": 0.4,
+      "filter.keytrack": 0.5,
+      "filter.env": {
+        "a": 0.05,
+        "d": 1.0,
+        "s": 0.45,
+        "r": 0.6,
+        "curve": "exp"
+      },
+      "filter.env_amount": 12,
+      "amp.env": {
+        "a": 0.03,
+        "d": 1.5,
+        "s": 0.9,
+        "r": 0.6,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.5,
+      "lfo.target": "off",
+      "amp.gain": -8
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

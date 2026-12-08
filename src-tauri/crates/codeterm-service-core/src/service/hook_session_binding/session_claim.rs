@@ -419,6 +419,17 @@ fn commit_reported_session(
             crate::service::session_model::clear_runtime_model_evidence(tab);
         }
     }
+    if source == SessionBindingSource::ValidatedRebind {
+        if let crate::multiplexer::types::TabBacking::ChatBackend {
+            plugin_id,
+            session_id: backing_session_id,
+        } = &mut tab.backing
+        {
+            if plugin_id == provider_id {
+                *backing_session_id = session_id.to_string();
+            }
+        }
+    }
     tab.reported_session_binding_nonce = if nonce_verified {
         Some(report_nonce.unwrap_or_default().to_string())
     } else if !changed {

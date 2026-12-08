@@ -187,3 +187,39 @@ fn restart_thaw_retires_existing_pty_readiness() {
     assert!(!tab.frozen);
     assert_eq!(tab.boot_stage, Some(BootStage::PtyStarting));
 }
+
+#[test]
+fn only_a_sleeping_tab_with_a_wake_in_flight_is_joined() {
+    assert_eq!(wake_claim(false, true), WakeClaim::Own);
+    assert_eq!(wake_claim(false, false), WakeClaim::Own);
+    assert_eq!(wake_claim(true, true), WakeClaim::Join);
+    assert_eq!(wake_claim(true, false), WakeClaim::AlreadyAwake);
+}
+
+#[test]
+fn a_request_behind_an_in_flight_wake_returns_only_after_the_tab_stopped_sleeping() {
+    let (mut mux, id) = MultiplexerState::new();
+    mux.get_tab_mut(&id).unwrap().frozen = true;
+    let fixture = ServiceFixture::new(mux);
+    assert!(WAKING.lock().insert(id.clone()));
+    let owner = WakeRequest(id.clone());
+    let (done, returned) = std::sync::mpsc::channel();
+    let (service, target) = (fixture.service.clone(), id.clone());
+    let waiter = std::thread::spawn(move || {
+        let result = service.wake_addressed_tab(&target);
+        let asleep = service.mux.read().get_tab(&target).unwrap().frozen;
+        done.send((result, asleep)).unwrap();
+    });
+    assert!(returned
+        .recv_timeout(std::time::Duration::from_millis(200))
+        .is_err());
+    fixture.service.mux.write().get_tab_mut(&id).unwrap().frozen = false;
+    announce_wake_progress();
+    let (result, asleep) = returned
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(!asleep);
+    waiter.join().unwrap();
+    drop(owner);
+}

@@ -367,16 +367,32 @@ fn typed_login_refusal(code: &str, reason: &str) -> String {
     .to_string()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ControlRequest {
+    Compact(codeterm_service_core::service::agent_runtime::compact::Request),
+    Selection(codeterm_service_core::service::agent_runtime::declared_controls::Selection),
+}
+
 async fn controls(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(tab): Path<String>,
-    Json(request): Json<
-        codeterm_service_core::service::agent_runtime::declared_controls::Selection,
-    >,
+    Json(request): Json<ControlRequest>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     use codeterm_service_core::service::agent_runtime::declared_controls::{
         select, ControlError, RUNTIME_BUSY_MESSAGE, RUNTIME_BUSY_REASON,
+    };
+    let request = match request {
+        ControlRequest::Compact(request) => {
+            return codeterm_service_core::service::agent_runtime::compact::operate(
+                &state.svc, &tab, request,
+            )
+            .await
+            .map(Json)
+            .map_err(|reason| (StatusCode::CONFLICT, reason));
+        }
+        ControlRequest::Selection(request) => request,
     };
     if state
         .svc

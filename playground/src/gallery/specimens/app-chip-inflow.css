@@ -1,0 +1,18 @@
+/* Stage layout for the app chip inflow specimen. The drop itself is product CSS (surfaceTether.css). */
+
+.app-inflow-stage {
+  display: grid;
+  gap: 14px;
+}
+
+.app-inflow-stage__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-inflow-stage__hint {
+  font-size: 12px;
+  color: var(--ct-muted-fg);
+}

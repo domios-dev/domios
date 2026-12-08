@@ -62,7 +62,7 @@ impl GithubProbe {
         }
         Ok(match self.resource {
             GithubResource::Run | GithubResource::Jobs => format!(
-                "gh run view {} --repo {} --json status,conclusion,jobs,url",
+                "gh run view {} --repo {} --json status,conclusion,jobs,url --jq '{{status,conclusion,url,jobs:[.jobs[]|{{name,status,conclusion,databaseId,startedAt,completedAt,url}}]}}'",
                 self.id, self.repo
             ),
             GithubResource::Runners => unreachable!(),

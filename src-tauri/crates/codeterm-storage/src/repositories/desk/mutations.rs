@@ -1,4 +1,8 @@
-use super::records::{DeskLayoutNode, DeskSnapshot, DeskTeam, DeskTeamLifecycle, DeskWorkspace};
+use super::reap_fence;
+use super::records::{
+    DeskLayoutNode, DeskSnapshot, DeskTeam, DeskTeamLifecycle, DeskWorkspace, DeskWorkspaceApp,
+    MAX_DESK_WORKSPACE_APPS,
+};
 use crate::error::{sqlite_error, StorageError};
 use crate::owner::WriteCx;
 use crate::repositories::{
@@ -130,6 +134,7 @@ pub(super) fn import(cx: &mut WriteCx<'_>, snapshot: DeskSnapshot) -> Result<(),
 }
 
 fn import_empty(cx: &mut WriteCx<'_>, snapshot: DeskSnapshot) -> Result<(), StorageError> {
+    reap_fence::reject_fenced_references(cx.conn, &snapshot)?;
     let existing: Option<i64> = cx
         .conn
         .query_row(
@@ -181,6 +186,7 @@ pub(super) fn additive_restore(
     cx: &mut WriteCx<'_>,
     snapshot: DeskSnapshot,
 ) -> Result<(), StorageError> {
+    reap_fence::reject_fenced_references(cx.conn, &snapshot)?;
     let initialized: bool = cx
         .conn
         .query_row(
@@ -928,4 +934,103 @@ fn bump_desk(cx: &mut WriteCx<'_>) -> Result<(), StorageError> {
 
 fn sql_revision(cx: &WriteCx<'_>) -> Result<i64, StorageError> {
     to_sql_u64("desk revision", cx.revision.0)
+}
+
+pub(super) fn upsert_workspace_app(
+    cx: &mut WriteCx<'_>,
+    app: DeskWorkspaceApp,
+) -> Result<(), StorageError> {
+    let exists: bool = cx
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM desk_workspace_apps WHERE app_id = ?1)",
+            [app.app_id.as_str()],
+            |row| row.get(0),
+        )
+        .map_err(|error| sqlite_error("check desk workspace app", error))?;
+    if !exists {
+        let count: i64 = cx
+            .conn
+            .query_row("SELECT COUNT(*) FROM desk_workspace_apps", [], |row| {
+                row.get(0)
+            })
+            .map_err(|error| sqlite_error("count desk workspace apps", error))?;
+        if count as usize >= MAX_DESK_WORKSPACE_APPS {
+            return Err(StorageError::invalid(
+                "desk workspace apps",
+                format!("must contain at most {MAX_DESK_WORKSPACE_APPS} records"),
+            ));
+        }
+    }
+    let ordinal: i64 = cx
+        .conn
+        .query_row(
+            "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM desk_workspace_apps",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| sqlite_error("allocate desk workspace app ordinal", error))?;
+    let revision = to_sql_u64("desk workspace app revision", app.revision)?;
+    let created_at = to_sql_u64("desk workspace app created_at", app.created_at)?;
+    cx.write(
+        "INSERT INTO desk_workspace_apps ( \
+            app_id, ordinal, slug, workspace_id, scope_json, bundled_by_team, \
+            bundled_by_plugin, bundled_by_plugin_name, title, description, icon, \
+            open_handles_json, saved, source_json, backend_spec_json, backend_base_dir, \
+            controller_tab_id, controller_tab_title, revision, state_json, created_at \
+         ) VALUES ( \
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21 \
+         ) ON CONFLICT(app_id) DO UPDATE SET \
+            slug = excluded.slug, \
+            workspace_id = excluded.workspace_id, \
+            scope_json = excluded.scope_json, \
+            bundled_by_team = excluded.bundled_by_team, \
+            bundled_by_plugin = excluded.bundled_by_plugin, \
+            bundled_by_plugin_name = excluded.bundled_by_plugin_name, \
+            title = excluded.title, \
+            description = excluded.description, \
+            icon = excluded.icon, \
+            open_handles_json = excluded.open_handles_json, \
+            saved = excluded.saved, \
+            source_json = excluded.source_json, \
+            backend_spec_json = excluded.backend_spec_json, \
+            backend_base_dir = excluded.backend_base_dir, \
+            controller_tab_id = excluded.controller_tab_id, \
+            controller_tab_title = excluded.controller_tab_title, \
+            revision = excluded.revision, \
+            state_json = excluded.state_json, \
+            created_at = excluded.created_at",
+        params![
+            app.app_id,
+            ordinal,
+            app.slug,
+            app.workspace_id,
+            app.scope_json,
+            app.bundled_by_team,
+            app.bundled_by_plugin,
+            app.bundled_by_plugin_name,
+            app.title,
+            app.description,
+            app.icon,
+            app.open_handles_json,
+            i64::from(app.saved),
+            app.source_json,
+            app.backend_spec_json,
+            app.backend_base_dir,
+            app.controller_tab_id,
+            app.controller_tab_title,
+            revision,
+            app.state_json,
+            created_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn delete_workspace_app(cx: &mut WriteCx<'_>, app_id: &str) -> Result<(), StorageError> {
+    cx.write(
+        "DELETE FROM desk_workspace_apps WHERE app_id = ?1",
+        [app_id],
+    )?;
+    Ok(())
 }

@@ -132,6 +132,15 @@ clean returns Done. The host owns pagination, exact root/descendant authority an
 termination verification. An acknowledgement never proves absence. No filesystem,
 network, subprocess or environment host function is added by this capability.
 
+`agentRuntime.infrastructureProcesses` declares bounded late-start helper daemons
+spawned directly by the runtime itself (`[{executable, argsPrefix?}]`, rejecting
+shells, generic script runners and paths). Core treats only matching direct runtime
+descendants (verified by live parent ancestry and exact `(pid, born)` incarnation) as
+transparent infrastructure: excluded from cancellable user background work and
+protected from Stop while preserving their own real user command descendants. No
+filesystem, network, subprocess or environment host function is added by this
+declaration.
+
 `agentRuntime.goals.actions` declares goal status reads and lifecycle controls.
 Include `read`; optional actions are `cancel`, `pause`, `resume`, and `complete`.
 The host issues `control` with action `goal` and value `{action: ...}`; a
@@ -607,6 +616,8 @@ instead.
 | `updatePromptAvailability(screen)` | classified ManualUpdate screen | `{currentVersion, latestVersion}` or `null` | one unambiguous structural three-component version pair (`->` or `→`); otherwise `null`. The target supplies the durable provider/version update key. |
 | `parsePrompt(text)` | screen text | `{question, options: [[id, label], …]}` or `null` | universal permission-prompt parser. |
 | `buildPromptResponse(optionIndex, screen)` | selected index, live screen | array of **base64-encoded** byte strings, one per PTY write step (vim j/k, arrows, escape sequences — whatever the TUI expects; `screen` lets you navigate relative to the live highlight) | arrow-down × index + Enter. |
+| `promptTextEntry(screen)` | live screen | `{link}` when the active prompt accepts one typed answer (a sign-in code); `link` is the page that issues it, shown in Chat as a link | `null` — typed answers stay in the terminal. |
+| `textPromptResponse(text, screen)` | owner's text, live screen | base64 steps typing it plus Enter, only while that exact screen is live; `null` refuses. Core writes them at most once per prompt occurrence and launch. | `null`. |
 | `directoryTrustPromptResponse(screen)` | live clean screen text | `[key]` (exactly one base64 key toward trusting the folder), `[]` to hold a recognized trust dialog for the user, or `null` when none is shown. Core writes one key per observed frame only when `isDirectoryTrusted(cwd)` confirms the exact current folder. | `null` — directory-trust dialogs stay with the user. |
 | `isDirectoryTrusted(cwd)` | current tab working directory | bool — true only when the provider's shared configuration explicitly trusts this exact folder; core fails closed on false or errors. | `false` — automatic trust responses stay disabled. |
 | `launchOnboardingResponse(screen)` | live clean screen text | `{frameKey, step}` for the next declared safe key (`step` is base64), or `null` | `null` — owner-facing prompts stay with the owner. Core checks delegated Worker/Planner screen changes off the PTY output path, deduplicates each focus frame, and re-observes after each key. |
@@ -845,6 +856,8 @@ manifest validator and the SDK `validLimitsSource` agree on
 `codeterm-plugin/src/js_runtime/parity_test/fixtures/limits-sources.json`.
 
 `agentRuntime.usage: true` declares live usage publication and earns the shared Usage Tracking setting. Runtime auth events declare `billingMode`; account rate windows reach the subscription meter and exact-thread token events reach the session chip. `TokenUsage.cost_micros` is optional reported USD cost, never an estimate. These pure data extensions grant no host filesystem, environment, network or subprocess access.
+
+`agentRuntime.storeEnvironment` (and per-profile `launchProfiles.<id>.storeEnvironment`) declares the non-secret environment variables and default home-relative paths (`variable`, optional `defaultPath`, `subdir`, `kind: "directory" | "file"`, `required`) that determine where the runtime persists session and config state. Domios records the effective store binding at launch, refreshes path existence on session bind, and reapplies exact overrides/unset removals on restore regardless of ambient daemon environment changes. If a recorded store path is unavailable on restore, the host refuses with `session_store_unavailable` naming expected vs actual store rather than launching against a different store. Multi-account `InvocationContext` environment entries keep precedence over store bindings.
 
 `agentRuntime.resetCreditsMinVersion` declares account rate-limit reset support
 and the minimum installed provider CLI version. The host hides reset data and

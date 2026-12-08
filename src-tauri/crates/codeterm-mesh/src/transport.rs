@@ -498,6 +498,99 @@ impl PeerClient {
             .await
             .map_err(|e| format!("Relay stream connect failed: {}", e))
     }
+
+    pub async fn open_relay_media(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        self.open_relay_content_request(method, path, range_header, "Relay media")
+            .await
+    }
+
+    pub async fn open_relay_app_content(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        self.open_relay_content_request(method, path, range_header, "Relay app content")
+            .await
+    }
+
+    pub async fn open_relay_app_content_with_body(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+        content_type: Option<&str>,
+        accept: Option<&str>,
+        body: Option<Vec<u8>>,
+    ) -> Result<reqwest::Response, String> {
+        let mut endpoint = &self.base_url;
+        let mut alternatives = self.relay_alternatives.iter();
+        loop {
+            let url = format!("{endpoint}{path}");
+            let mut req = PEER_STREAM_HTTP_CLIENT.request(method.clone(), &url);
+            if let Some((k, v)) = self.auth_header() {
+                req = req.header(&k, &v);
+            }
+            if let Some(range) = range_header {
+                req = req.header(reqwest::header::RANGE, range);
+            }
+            if let Some(ct) = content_type {
+                req = req.header(reqwest::header::CONTENT_TYPE, ct);
+            }
+            if let Some(acc) = accept {
+                req = req.header(reqwest::header::ACCEPT, acc);
+            }
+            if let Some(bytes) = body.as_ref() {
+                req = req.body(bytes.clone());
+            }
+            match req.send().await {
+                Ok(resp) => return Ok(resp),
+                Err(error) if error.is_connect() => {
+                    let Some(next) = alternatives.next() else {
+                        return Err(format!("Relay app content connect failed: {error}"));
+                    };
+                    endpoint = next;
+                }
+                Err(error) => return Err(format!("Relay app content connect failed: {error}")),
+            }
+        }
+    }
+
+    async fn open_relay_content_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+        label: &str,
+    ) -> Result<reqwest::Response, String> {
+        let mut endpoint = &self.base_url;
+        let mut alternatives = self.relay_alternatives.iter();
+        loop {
+            let url = format!("{endpoint}{path}");
+            let mut req = PEER_STREAM_HTTP_CLIENT.request(method.clone(), &url);
+            if let Some((k, v)) = self.auth_header() {
+                req = req.header(&k, &v);
+            }
+            if let Some(range) = range_header {
+                req = req.header(reqwest::header::RANGE, range);
+            }
+            match req.send().await {
+                Ok(resp) => return Ok(resp),
+                Err(error) if error.is_connect() => {
+                    let Some(next) = alternatives.next() else {
+                        return Err(format!("{label} connect failed: {error}"));
+                    };
+                    endpoint = next;
+                }
+                Err(error) => return Err(format!("{label} connect failed: {error}")),
+            }
+        }
+    }
 }
 
 const RELAY_DECODE_OFFLOAD_BYTES: usize = 16 * 1024;

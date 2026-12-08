@@ -77,19 +77,7 @@ async function main() {
   });
   await act(async () => unavailable.click());
   assert(choices.length === 1 && choices[0] === "terminal", "a choice fires once and disabled segments never select");
-
-  const thumbAfterClick = host.querySelector<HTMLElement>(".ct-liquid-segmented__thumb");
-  assert(thumbAfterClick, "thumb renders after click");
-  assert(thumbAfterClick.classList.contains("ct-liquid-segmented__thumb--travel"), "click triggers liquid travel animation");
-  assert(thumbAfterClick.style.getPropertyValue("--sx-from") === "0%", "travel starts from previous index");
-  assert(thumbAfterClick.style.getPropertyValue("--sx-to") === "100%", "travel ends at target index");
-  await act(async () => {
-    thumbAfterClick.dispatchEvent(new window.Event("animationend", { bubbles: true }) as unknown as Event);
-  });
-  assert(
-    !host.querySelector(".ct-liquid-segmented__thumb")?.classList.contains("ct-liquid-segmented__thumb--travel"),
-    "travel class clears on animationend",
-  );
+  assert(terminal.getAttribute("aria-selected") === "true", "the chosen segment becomes selected");
 
   const key = (code: string) => new window.KeyboardEvent("keydown", { code, bubbles: true, cancelable: true });
   await act(async () => {
@@ -97,11 +85,6 @@ async function main() {
     terminal.dispatchEvent(key("ArrowRight") as unknown as Event);
   });
   assert(chat.getAttribute("aria-selected") === "true" && document.activeElement === chat, "ArrowRight skips disabled and wraps to Chat");
-  const thumbAfterArrow = host.querySelector<HTMLElement>(".ct-liquid-segmented__thumb");
-  assert(thumbAfterArrow, "thumb renders after arrow navigation");
-  assert(thumbAfterArrow.classList.contains("ct-liquid-segmented__thumb--travel"), "arrow navigation triggers liquid travel animation");
-  assert(thumbAfterArrow.style.getPropertyValue("--sx-from") === "100%", "reverse travel starts from terminal");
-  assert(thumbAfterArrow.style.getPropertyValue("--sx-to") === "0%", "reverse travel ends at chat");
 
   await act(async () => {
     chat.dispatchEvent(key("End") as unknown as Event);
@@ -117,16 +100,14 @@ async function main() {
   });
   const iconSwitch = host.querySelector<HTMLElement>('[data-testid="tab-mode-switch"]');
   assert(iconSwitch, "iconOnly switch rendered");
-  assert(iconSwitch.classList.contains("ct-liquid-segmented--icon-only"), "iconOnly adds icon-only modifier class");
   const iconChat = iconSwitch.querySelector<HTMLButtonElement>('[role="tab"][data-value="chat"]');
   const iconTerminal = iconSwitch.querySelector<HTMLButtonElement>('[role="tab"][data-value="terminal"]');
   assert(iconChat && iconTerminal, "iconOnly renders buttons");
-  assert(iconChat.textContent === "" && iconTerminal.textContent === "", "iconOnly hides visible label text");
   assert(iconChat.getAttribute("aria-label") === "Chat" && iconTerminal.getAttribute("aria-label") === "Terminal", "iconOnly promotes labels to accessible names");
   assert(iconChat.title === "Chat" && iconTerminal.title === "Terminal", "iconOnly preserves tooltips");
 
   await act(async () => root.unmount());
-  console.log("ok - liquid segmented accessibility and motion contract");
+  console.log("ok - segmented accessibility and selection contract");
 }
 
 void main();

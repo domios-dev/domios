@@ -1,4 +1,4 @@
-import type { DsCanvas, DsCanvasItem, DsCanvasItemKind } from "@codeterm/chat-core";
+import type { DsCanvas, DsCanvasItem, DsCanvasItemKind, DsCanvasRegion } from "@codeterm/chat-core";
 import type { ViewportBox } from "@codeterm/canvas-camera";
 
 /** Live sandboxed frames one canvas keeps at once; measured in docs/design/ds-canvas-study.md §2.7. */
@@ -11,12 +11,16 @@ export const CANVAS_DEFAULT_SIZE: Record<DsCanvasItemKind, { w: number; h: numbe
   page: { w: 640, h: 480 },
   document: { w: 480, h: 400 },
   note: { w: 320, h: 180 },
+  audio: { w: 420, h: 110 },
+  video: { w: 520, h: 340 },
+  model3d: { w: 480, h: 360 },
+  compare: { w: 520, h: 360 },
 };
 const FLOW_GAP = 40;
 const FLOW_ROW_WIDTH = 1600;
 
 export interface PlacedCanvasItem { item: DsCanvasItem; index: number; x: number; y: number; w: number; h: number }
-export interface CanvasLayout { items: PlacedCanvasItem[]; bounds: ViewportBox }
+export interface CanvasLayout { items: PlacedCanvasItem[]; regions: DsCanvasRegion[]; bounds: ViewportBox }
 /** `key` names the view or item a target stands for, so the pager can follow it across reloads. */
 export interface CanvasPagerTarget { key: string; label: string; bounds: ViewportBox }
 export interface CanvasPagerPosition { key: string; index: number }
@@ -31,14 +35,37 @@ export function noteLabel(markdown: string): string {
   return line.length > NOTE_LABEL_CHARS ? `${line.slice(0, NOTE_LABEL_CHARS - 1).trimEnd()}…` : line;
 }
 
-export const canvasItemLabel = (item: DsCanvasItem) => item.title || ("src" in item ? item.src.split(/[\\/]/).pop() || item.src : item.kind === "html" ? "HTML" : noteLabel(item.markdown));
+export const canvasItemLabel = (item: DsCanvasItem) => {
+  if (item.title) return item.title;
+  if ("label" in item && item.label) return item.label;
+  if ("src" in item) return item.src.split(/[\\/]/).pop() || item.src;
+  if (item.kind === "compare") return item.after.split(/[\\/]/).pop() || "Compare";
+  if (item.kind === "html") return "HTML";
+  return noteLabel(item.markdown);
+};
 
 function union(boxes: ViewportBox[]): ViewportBox {
+  if (boxes.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
   const left = Math.min(...boxes.map((box) => box.x)), top = Math.min(...boxes.map((box) => box.y));
   const right = Math.max(...boxes.map((box) => box.x + box.width)), bottom = Math.max(...boxes.map((box) => box.y + box.height));
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 export const placedBox = (placed: PlacedCanvasItem): ViewportBox => ({ x: placed.x, y: placed.y, width: placed.w, height: placed.h });
+
+// A region header ends about 30px below the frame top; an item's author chip starts 20px above the item.
+const REGION_ITEM_CLEARANCE = 52;
+
+/** Grows a region frame upward when an item's author chip would land on the region header. */
+function clearRegionHeaders(regions: readonly DsCanvasRegion[], items: readonly PlacedCanvasItem[]): DsCanvasRegion[] {
+  return regions.map((region) => {
+    const crowding = items.filter((placed) => placed.item.author?.label
+      && placed.x < region.x + region.w && placed.x + placed.w > region.x
+      && placed.y >= region.y && placed.y < region.y + REGION_ITEM_CLEARANCE);
+    if (crowding.length === 0) return region;
+    const top = Math.min(...crowding.map((placed) => placed.y)) - REGION_ITEM_CLEARANCE;
+    return { ...region, y: top, h: region.h + region.y - top };
+  });
+}
 
 /** Items with both x and y keep them; the rest flow in wrapped rows below the placed ones. */
 export function layoutCanvas(canvas: DsCanvas): CanvasLayout {
@@ -55,7 +82,14 @@ export function layoutCanvas(canvas: DsCanvas): CanvasLayout {
     return placed;
   });
   const items = [...fixed, ...flowed].sort((a, b) => a.index - b.index);
-  return { items, bounds: union(items.map(placedBox)) };
+  const regions = clearRegionHeaders(canvas.regions ?? [], items);
+  const regionBoxes: ViewportBox[] = regions.map((region) => ({
+    x: region.x,
+    y: region.y,
+    width: region.w,
+    height: region.h,
+  }));
+  return { items, regions, bounds: union([...items.map(placedBox), ...regionBoxes]) };
 }
 
 /** A view name such as `side_by-side` reads as "Side by side"; written titles keep their case. */
@@ -64,9 +98,39 @@ export function sentenceCase(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The pager steps through named views, or through items when a canvas names none. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** True when a region's display label already names its owning agent as a standalone token. */
+export function regionLabelNamesOwner(name: string, ownerLabel?: string): boolean {
+  const owner = ownerLabel?.trim();
+  const label = name.trim();
+  if (!owner || !label) return false;
+  if (label.toLowerCase() === owner.toLowerCase()) return true;
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(owner)}(?![\\p{L}\\p{N}])`, "iu");
+  return pattern.test(label);
+}
+
+/** The pager steps through named views (plus regions), or regions, or items when none are named. */
 export function canvasPagerTargets(canvas: DsCanvas, layout: CanvasLayout): CanvasPagerTarget[] {
-  if (canvas.views.length) return canvas.views.map((view) => ({ key: `view:${view.name}`, label: sentenceCase(view.name), bounds: { x: view.x, y: view.y, width: view.w, height: view.h } }));
+  const regionTargets: CanvasPagerTarget[] = layout.regions.map((region) => {
+    const owner = region.owner_label?.trim();
+    return {
+      key: `region:${region.id}`,
+      label: owner && !regionLabelNamesOwner(region.name, owner) ? `${region.name} · ${owner}` : region.name,
+      bounds: { x: region.x, y: region.y, width: region.w, height: region.h },
+    };
+  });
+  if (canvas.views.length) {
+    const viewTargets = canvas.views.map((view) => ({
+      key: `view:${view.name}`,
+      label: sentenceCase(view.name),
+      bounds: { x: view.x, y: view.y, width: view.w, height: view.h },
+    }));
+    return [...viewTargets, ...regionTargets];
+  }
+  if (regionTargets.length) return regionTargets;
   return layout.items.map((placed) => ({ key: `item:${placed.item.id}`, label: canvasItemLabel(placed.item), bounds: placedBox(placed) }));
 }
 
@@ -118,7 +182,7 @@ export function canvasViewTarget(canvas: DsCanvas, name: string | undefined): { 
 
 export const CANVAS_MIN_ITEM = { w: 120, h: 80 };
 export const CANVAS_DRAG_THRESHOLD = 4;
-export const CANVAS_NUDGE = { step: 8, fine: 1 };
+export const CANVAS_NUDGE = { step: 1, shift: 10 };
 export const CANVAS_NOTE_SIZE = { w: 320, h: 180 };
 const NOTE_STACK_OFFSET = 24;
 

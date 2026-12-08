@@ -47,6 +47,7 @@ pub enum UserDrain {
 
 type UserReadiness = super::supporter_tab_state::UserDeliveryReadiness;
 
+mod authority;
 mod continuity;
 mod drain;
 mod handoff;
@@ -168,68 +169,12 @@ impl super::ServiceContext {
             .is_some_and(|tab| tab.agent_type.is_some() || exited_chat_authority(tab).is_some())
     }
 
-    pub fn user_send_authority(&self, tab_id: &str) -> Result<UserSendAuthority, String> {
-        self.resolve_user_send_authority(tab_id, false, None)
-    }
-
-    pub(super) fn resolve_user_send_authority(
-        &self,
-        tab_id: &str,
-        allow_exited: bool,
-        expected: Option<&super::chat_send_transaction::ExpectedChatRecipient>,
-    ) -> Result<UserSendAuthority, String> {
-        let runtime = super::agent_runtime::requested_for_tab(self, tab_id);
-        let (pty_id, binding_nonce, provider_id, session_id, observed_session_id, prelaunch) = {
-            let mux = self.mux.read();
-            let tab = mux.get_tab(tab_id).ok_or("user send tab is absent")?;
-            if expected.is_some_and(|recipient| !recipient.matches(tab)) {
-                return Err("The message recipient changed while preparing the message.".into());
-            }
-            if allow_exited {
-                if let Some(authority) = exited_chat_authority(tab) {
-                    return Ok(authority);
-                }
-            }
-            if !runtime && !matches!(&tab.backing, crate::multiplexer::types::TabBacking::Pty) {
-                return Err("user send owner requires PTY backing".into());
-            }
-            let session_id = tab.agent_session_id.clone();
-            (
-                tab.pty_id.clone(),
-                tab.session_binding_nonce
-                    .clone()
-                    .ok_or("user send has no launch nonce")?,
-                tab.agent_type
-                    .clone()
-                    .ok_or("user send has no agent identity")?,
-                tab.launch_session_authenticated()
-                    .then(|| session_id.clone())
-                    .flatten(),
-                session_id,
-                (tab.pty_id.is_none() || tab.agent_booting) && is_prelaunch_stage(tab.boot_stage),
-            )
-        };
-        let pty_session_generation = pty_id.as_deref().and_then(|pty_id| {
-            self.pty
-                .lock()
-                .get_session(pty_id)
-                .map(|session| session.generation)
-        });
-        Ok(UserSendAuthority {
-            tab_id: tab_id.to_string(),
-            pty_id,
-            binding_nonce,
-            pty_session_generation,
-            provider_id,
-            session_id,
-            observed_session_id,
-            prelaunch,
-        })
-    }
-
     pub fn user_authority_is_ready(&self, authority: &UserSendAuthority) -> bool {
         if super::agent_runtime::requested_for_tab(self, &authority.tab_id) {
             return super::agent_runtime::user_delivery::is_ready(self, authority);
+        }
+        if self.tab_chat_backing(&authority.tab_id).is_some() {
+            return self.chatbackend_inbound_authority_is_current(authority);
         }
         let owner = self
             .pending_delivery_payloads
@@ -264,25 +209,53 @@ impl super::ServiceContext {
             || self.latch_user_authority_ready(authority)
     }
 
-    fn claim_lazy_first_turn_user_send(&self, record: &UserSendRecord) -> bool {
-        let authority = &record.authority;
+    fn lazy_first_turn_owner_ready(&self, authority: &UserSendAuthority) -> bool {
         let owner = self
             .pending_delivery_payloads
             .user_sends
             .tab(&authority.tab_id);
-        if owner.revoked.load(Ordering::Acquire)
-            || owner.failed.load(Ordering::Acquire)
-            || !self.user_authority_pty_generation_is_current(authority)
-            || !self
+        !owner.revoked.load(Ordering::Acquire)
+            && !owner.failed.load(Ordering::Acquire)
+            && self.user_authority_pty_generation_is_current(authority)
+            && self
                 .agent_registry
                 .with_provider(&authority.provider_id, |provider| {
                     provider.session_starts_on_first_user_turn()
                 })
                 .unwrap_or(false)
-        {
+    }
+
+    fn claim_lazy_first_turn_user_send(&self, record: &UserSendRecord) -> bool {
+        let authority = &record.authority;
+        if !self.lazy_first_turn_owner_ready(authority) {
             return false;
         }
         self.claim_lazy_first_turn_input(authority, &record.send_id)
+    }
+
+    pub(super) fn can_claim_lazy_first_turn_user_send(&self, record: &UserSendRecord) -> bool {
+        let authority = &record.authority;
+        if !self.lazy_first_turn_owner_ready(authority) {
+            return false;
+        }
+        let mux = self.mux.read();
+        let Some(tab) = mux.get_tab(&authority.tab_id) else {
+            return false;
+        };
+        self.user_authority_matches_launch(tab, authority)
+            && crate::service::boot_stage::first_turn_input_is_ready(tab)
+            && lazy_first_turn_session_matches(tab, authority)
+            && tab.provisional_launch.as_ref().is_some_and(|launch| {
+                launch.pty_id == authority.pty_id.as_deref().unwrap_or_default()
+                    && launch.binding_nonce == authority.binding_nonce
+                    && launch.awaiting_binding_ack
+                    && launch.first_turn_input_ready
+                    && !launch.first_turn_payload_written
+                    && launch
+                        .first_turn_admitted_send_id
+                        .as_deref()
+                        .is_none_or(|admitted| admitted == record.send_id)
+            })
     }
 
     pub fn claim_lazy_first_turn_input(
@@ -445,6 +418,11 @@ impl super::ServiceContext {
                 binding_nonce,
             );
         }
+        if self.tab_chat_backing(&authority.tab_id).is_some() {
+            return authority.session_id.as_deref() == Some(session_id)
+                && authority.binding_nonce == binding_nonce
+                && self.chatbackend_inbound_authority_is_current(authority);
+        }
         self.user_authority_pty_generation_is_current(authority)
             && self
                 .mux
@@ -464,8 +442,22 @@ impl super::ServiceContext {
         tab: &crate::multiplexer::types::Tab,
         authority: &UserSendAuthority,
     ) -> bool {
-        matches!(&tab.backing, crate::multiplexer::types::TabBacking::Pty)
-            && tab.pty_id.as_deref() == authority.pty_id.as_deref()
+        let backing = match &tab.backing {
+            crate::multiplexer::types::TabBacking::Pty => {
+                tab.pty_id.as_deref() == authority.pty_id.as_deref()
+            }
+            crate::multiplexer::types::TabBacking::ChatBackend {
+                plugin_id,
+                session_id,
+            } => {
+                authority.pty_id.is_none()
+                    && plugin_id == &authority.provider_id
+                    && authority.session_id.as_ref() == Some(session_id)
+                    && authority.observed_session_id.as_ref() == Some(session_id)
+            }
+            _ => false,
+        };
+        backing
             && tab.session_binding_nonce.as_deref() == Some(authority.binding_nonce.as_str())
             && tab.agent_type.as_deref() == Some(authority.provider_id.as_str())
             && tab.agent_session_id.as_ref().is_none_or(|session| {
@@ -779,6 +771,11 @@ impl super::ServiceContext {
                 let boundary =
                     OwnerWakeBoundary::after_drain(generation, dispatch_generation, &outcome);
                 let refusal_generation = boundary.refusal_generation();
+                #[cfg(any(test, feature = "test-support"))]
+                owner.drained_dispatch_generation.fetch_max(
+                    refusal_generation.unwrap_or(dispatch_generation),
+                    Ordering::Release,
+                );
                 let changed = || {
                     boundary.changed(
                         owner.wake_generation.load(Ordering::Acquire),
@@ -870,6 +867,11 @@ impl super::ServiceContext {
     }
 
     fn user_authority_matches_launch_current(&self, authority: &UserSendAuthority) -> bool {
+        if !super::agent_runtime::requested_for_tab(self, &authority.tab_id)
+            && self.tab_chat_backing(&authority.tab_id).is_some()
+        {
+            return self.chatbackend_inbound_authority_is_current(authority);
+        }
         let owner = self
             .pending_delivery_payloads
             .user_sends
