@@ -104,6 +104,7 @@ fn start(
     let view = crate::view_host::current_view_call_context(&plugin);
     let caller = super::super::host_surface::current_agent_caller();
     let step = crate::blueprint_step::current_step_input(&plugin);
+    let session = super::super::chatbackend::session::capture();
     let cancel_operation = operation.clone();
     let owner_operation = operation.clone();
     let owner_root = root.clone();
@@ -126,6 +127,7 @@ fn start(
                 let _observer = observer.map(codeterm_decision::physical::RequestScope::enter);
                 let _files = FileLockCallScope::attach(resources);
                 let _operation = operation::Scope::enter(operation.clone());
+                let _session = session.map(super::super::chatbackend::session::Captured::enter);
                 let _caller = caller
                     .as_deref()
                     .map(super::super::host_surface::AgentCallerScope::enter);
@@ -346,5 +348,7 @@ fn execute(
 mod append_log_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod session_fetch_tests;
 #[cfg(test)]
 mod tests;

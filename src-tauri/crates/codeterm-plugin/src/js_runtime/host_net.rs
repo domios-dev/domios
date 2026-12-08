@@ -456,7 +456,7 @@ fn start_stream_job(plugin_id: &str, vm_instance: Option<&str>) -> Result<String
         job_id.clone(),
         StreamJob {
             plugin_id,
-            vm_instance: super::chatbackend::session::current_stream_owner()
+            vm_instance: super::chatbackend::session::current_session_owner()
                 .or_else(|| vm_instance.map(str::to_owned)),
             wake: super::chatbackend::session::current_wake(),
             ..StreamJob::default()

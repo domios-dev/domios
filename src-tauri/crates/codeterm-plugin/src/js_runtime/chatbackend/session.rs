@@ -75,13 +75,26 @@ pub(in crate::js_runtime) fn current_wake() -> Option<Arc<Notify>> {
     CURRENT.with(|current| current.borrow().as_ref().map(|scope| scope.wake.clone()))
 }
 
-/// The dedicated session VM a stream started on this thread belongs to, so
-/// closing that session ends its streams and no other session's.
-pub(in crate::js_runtime) fn current_stream_owner() -> Option<String> {
+/// The dedicated session VM a stream or fetch started on this thread belongs to,
+/// so closing that session ends its requests and no other session's.
+pub(in crate::js_runtime) fn current_session_owner() -> Option<String> {
     CURRENT.with(|current| {
         current
             .borrow()
             .as_ref()
             .and_then(|scope| scope.stream_owner.clone())
     })
+}
+
+/// The session call running on this thread, carried to the worker that serves its host I/O.
+pub(in crate::js_runtime) struct Captured(Scope);
+
+pub(in crate::js_runtime) fn capture() -> Option<Captured> {
+    CURRENT.with(|current| current.borrow().clone().map(Captured))
+}
+
+impl Captured {
+    pub(in crate::js_runtime) fn enter(self) -> ScopeGuard {
+        enter(self.0.stream_owner, self.0.wake)
+    }
 }

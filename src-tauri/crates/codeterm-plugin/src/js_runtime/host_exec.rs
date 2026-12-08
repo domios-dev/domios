@@ -1040,7 +1040,8 @@ pub(super) fn start_json_job<F>(
 where
     F: FnOnce() -> String + Send + 'static,
 {
-    let job_id = start_exec_job(plugin_id, vm_instance)?;
+    let owner = super::chatbackend::session::current_session_owner();
+    let job_id = start_exec_job(plugin_id, owner.as_deref().or(vm_instance))?;
     spawn_json_worker(job_id.clone(), work);
     Ok(job_id)
 }
