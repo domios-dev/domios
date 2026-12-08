@@ -53,7 +53,7 @@ function agentTab(id: string): Tab {
 
 function app(): ActiveAppInstance {
   return { app_id: "census-app", slug: null, workspace_id: "ws-1", title: "Census app", description: "", icon: "layout", open_handles: [],
-    saved: false, source: { kind: "dir", path: "/opaque/app" }, serve_url: "http://127.0.0.1:45123/index.html",
+    saved: false, source: { kind: "dir", path: "/opaque/app" }, serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: "tab-0", controller_tab_title: "Agent", revision: 1, state: null, created_at: 1000 };
 }
 

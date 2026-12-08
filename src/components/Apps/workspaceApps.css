@@ -898,6 +898,29 @@
   white-space: nowrap;
 }
 
+.workspace-app-stopped {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ct-fg-muted, var(--ct-fg));
+  background: var(--ct-bg);
+}
+
+.workspace-app-stopped button {
+  padding: 4px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
 .workspace-app-notice.is-warn {
   border-color: color-mix(in srgb, var(--ct-yellow, #d29922) 55%, var(--ct-border));
 }
@@ -1062,173 +1085,6 @@
   background: transparent;
 }
 
-/* Team and General apps share the exact compact wrapped chip presentation used by tab-bound apps
-   (see surfaceTether.css): one wrapping row of capsules with icon + name + running green dot, and
-   the menu button fading in over the trailing edge on hover/focus without stretching width. */
-.sidebar-team-member-list.scoped-apps-list:not([hidden]):not([data-touch-mode="true"] *),
-.scoped-apps-list.scoped-apps-list:not([hidden]):not([data-touch-mode="true"] *) {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 12px 8px 18px;
-}
-.scoped-apps-list:not([data-touch-mode="true"] *) > *,
-.scoped-apps-list:not([data-touch-mode="true"] *) > * > div {
-  display: block;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-.scoped-app-row:not(.is-touch) {
-  position: relative;
-  display: inline-flex;
-  flex: 0 1 auto;
-  width: auto;
-  max-width: 100%;
-  min-width: 0;
-  height: 23px;
-  min-height: 23px;
-  margin: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
-  color: var(--ct-fg);
-}
-.scoped-app-row:not(.is-touch):hover,
-.scoped-app-row:not(.is-touch).is-menu-open {
-  background: color-mix(in srgb, var(--ct-accent) 18%, transparent);
-}
-.scoped-app-row:not(.is-touch).is-active {
-  background: color-mix(in srgb, var(--ct-accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent);
-}
-.scoped-app-row:not(.is-touch) .scoped-app-row-main {
-  flex: 0 1 auto;
-  min-width: 0;
-  height: 100%;
-  min-height: 0;
-  gap: 5px;
-  padding: 0 10px 0 7px;
-  border-radius: 999px;
-}
-.scoped-app-row:not(.is-touch) .scoped-app-icon-tile {
-  width: 13px;
-  height: 13px;
-  background: transparent;
-  color: var(--ct-accent);
-}
-.scoped-app-row:not(.is-touch) .scoped-app-icon-tile svg {
-  width: 12px;
-  height: 12px;
-}
-.scoped-app-row:not(.is-touch) .scoped-app-title {
-  flex: 0 1 auto;
-  max-width: 140px;
-  font-size: 11.5px;
-  font-weight: 450;
-  line-height: 1;
-  color: var(--ct-fg);
-}
-.scoped-app-row:not(.is-touch)[data-state="stopped"] .scoped-app-title {
-  color: color-mix(in srgb, var(--ct-fg) 80%, var(--ct-muted-fg));
-}
-.scoped-app-row:not(.is-touch) .scoped-app-running {
-  margin-left: 0;
-  font-size: 0;
-  gap: 0;
-  opacity: 1;
-}
-.scoped-app-row:not(.is-touch) .scoped-app-row-trailing {
-  position: absolute;
-  top: 50%;
-  right: 3px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ct-accent) 22%, var(--ct-bg));
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
-}
-.scoped-app-row:not(.is-touch):is(:hover, :focus-within, .is-menu-open) .scoped-app-row-trailing,
-.scoped-app-row:not(.is-touch) .scoped-app-row-trailing:has([aria-expanded="true"]) {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none) {
-  .scoped-app-row:not(.is-touch) .scoped-app-row-trailing {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-.scoped-app-row:not(.is-touch) .scoped-app-row-menu {
-  position: static;
-  display: inline-flex;
-  padding-right: 0;
-  opacity: 1;
-  transform: none;
-}
-.scoped-app-row:not(.is-touch) .scoped-app-row-menu button {
-  height: 18px;
-}
-
-/* Drop targets inside a team card keep the card's breathing room: the hint is inset from the card edges with the
-   rows' rhythm, and a highlighted target is a soft inset wash that follows the card's corners, not a hard frame
-   pressed against them. */
-.sidebar-team-unit .workspace-apps-owner-drop-hint {
-  margin: 4px 8px 6px;
-  min-height: 30px;
-  border-radius: 9px;
-  border-color: color-mix(in srgb, var(--ct-accent) 35%, transparent);
-}
-.sidebar-team-unit [data-dnd-app-drop-target="true"] {
-  outline: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ct-accent) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 45%, transparent);
-}
-.sidebar-team-unit[data-dnd-app-drop-target="true"] {
-  outline: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ct-accent) 6%, var(--team-surface, transparent));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 45%, transparent);
-}
-/* The dragged app lifts as its full chip, never a truncated stub. */
-.app-card-drag-preview { max-width: none; white-space: nowrap; }
-
-/* One drop area per team: while an app is dragged, the whole team card is the target. Its header no longer lights
-   separately, the hint becomes a quiet line inside the card, and when the pointer is over any of the card's drop
-   zones the card itself takes one soft wash and ring that follow its corners. */
-.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) [data-dnd-app-drop-target="true"]:not(.sidebar-team-unit),
-.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) .scoped-apps-section.is-drop-over,
-.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) .workspace-apps-sidebar-list.is-drop-over {
-  outline: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.sidebar-team-unit .workspace-apps-owner-drop-hint {
-  margin: 2px 8px 6px;
-  min-height: 26px;
-  border: 0;
-  color: color-mix(in srgb, var(--ct-muted-fg) 80%, transparent);
-  transition: color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
-}
-.sidebar-team-unit:has(.workspace-apps-owner-drop-hint) {
-  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), box-shadow var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
-}
-.sidebar-team-unit:has(.workspace-apps-owner-drop-hint):has([data-dnd-app-drop-target="true"], .is-drop-over),
-.sidebar-team-unit[data-dnd-app-drop-target="true"]:has(.workspace-apps-owner-drop-hint) {
-  background: color-mix(in srgb, var(--ct-accent) 7%, var(--team-surface, transparent));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 50%, transparent);
-}
-.sidebar-team-unit:has(.workspace-apps-owner-drop-hint):has([data-dnd-app-drop-target="true"], .is-drop-over) .workspace-apps-owner-drop-hint,
-.sidebar-team-unit[data-dnd-app-drop-target="true"] .workspace-apps-owner-drop-hint {
-  color: var(--ct-accent);
-}
 /* The refresh icon turns while the app reloads. */
 .workspace-app-ico-btn[data-busy="true"] svg { animation: ct-spin 0.8s linear infinite; }
 @keyframes ct-spin { to { transform: rotate(360deg); } }

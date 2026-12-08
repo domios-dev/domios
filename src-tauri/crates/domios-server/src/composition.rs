@@ -445,6 +445,13 @@ pub(crate) fn compose_observed(
     let phase = startup::StartupStep::debug("service wiring");
     // Startup wiring may already restart or recover agents through the lifecycle port.
     codeterm_service_core::ports::lifecycle::install(&svc_ctx);
+    // Before any app site serves: only this instance's Domios UI may frame apps.
+    let app_host_origins =
+        codeterm_service_core::service::workspace_apps::app_server::AppHostOrigins::from_config(
+            &states.config.lock().api,
+            frontend_dev_url.as_ref(),
+        );
+    assert!(svc_ctx.set_ext(app_host_origins).is_ok());
     if let Some(account) = local_account {
         assert!(svc_ctx.set_ext(account).is_ok());
     }

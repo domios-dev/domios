@@ -131,12 +131,12 @@ async function copyWorkspaceAppUrl(app: ActiveAppInstance, peerId?: string | nul
     return;
   }
   const remotePeerId = normalizeAppPeerId(peerId) ?? relayTarget()?.id ?? null;
-  let localAppOrigin = remotePeerId ? peekLocalWorkspaceAppOrigin() : null;
-  if (remotePeerId && !localAppOrigin) {
-    localAppOrigin = await getLocalWorkspaceAppOrigin().catch(() => null);
+  let remoteAppOrigin = remotePeerId ? peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id) : null;
+  if (remotePeerId && !remoteAppOrigin) {
+    remoteAppOrigin = await getLocalWorkspaceAppOrigin(remotePeerId, app.app_id).catch(() => null);
   }
-  const resolved = resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin);
-  const urlToCopy = resolved?.iframeUrl ?? app.serve_url;
+  const resolved = resolveWorkspaceAppIframeUrl(app, remotePeerId, remoteAppOrigin);
+  const urlToCopy = resolved?.iframeUrl ?? app.frame_url;
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(urlToCopy).catch(() => undefined);
   }

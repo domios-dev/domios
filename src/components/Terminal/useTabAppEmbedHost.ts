@@ -10,6 +10,8 @@ import { createValueFeed } from "../../lib/chatBlocks/valueFeed";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import {
   getLocalWorkspaceAppOrigin,
+  nextRemoteFrameId,
+  releaseLocalWorkspaceAppOrigin,
   launchWorkspaceApp,
   peekLocalWorkspaceAppOrigin,
   useAllApps,
@@ -21,6 +23,12 @@ import {
   openWorkspaceAppLink,
 } from "../../lib/workspaceAppsDeepLink";
 import { relayTarget } from "../../lib/webApi";
+import {
+  admitAppFrameOrigin,
+  isAppFrameOriginAdmitted,
+  useAppFrameAdmissionVersion,
+} from "../../lib/appFrameAdmission";
+import { appTargetOrigin } from "../Apps/workspaceAppBridgeModel";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { applyOpenAppPlacementAndFocus } from "../Apps/workspaceAppBridgeOpenApp";
@@ -89,47 +97,58 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
   }, []);
 
   const apps = useAllApps(input.isActive, explicitPeerId);
-  const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
-    effectivePeerId ? peekLocalWorkspaceAppOrigin() : null,
-  );
+  const [remoteAppOrigins, setRemoteAppOrigins] = useState<Readonly<Record<string, string>>>({});
 
   useEffect(() => {
     if (!effectivePeerId || !input.isActive) return;
-    const cached = peekLocalWorkspaceAppOrigin();
-    if (cached) {
-      setLocalAppOrigin(cached);
-      return;
-    }
     let cancelled = false;
-    void getLocalWorkspaceAppOrigin()
-      .then((origin) => {
-        if (!cancelled) setLocalAppOrigin(origin);
-      })
-      .catch(() => undefined);
+    const record = (appId: string, origin: string) =>
+      setRemoteAppOrigins((prev) => (prev[appId] === origin ? prev : { ...prev, [appId]: origin }));
+    // Ask the daemon every time (sites can move) and hold each embedded app's site while shown.
+    const frameId = nextRemoteFrameId();
+    for (const instance of apps.active) {
+      const cached = peekLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id);
+      if (cached) record(instance.app_id, cached);
+      void getLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id, frameId)
+        .then((origin) => {
+          if (!cancelled) record(instance.app_id, origin);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       cancelled = true;
+      for (const instance of apps.active) {
+        releaseLocalWorkspaceAppOrigin(effectivePeerId, instance.app_id, frameId);
+      }
     };
-  }, [effectivePeerId, input.isActive]);
+  }, [apps.active, effectivePeerId, input.isActive]);
 
   const catalogFeed = useMemo(
     () =>
       createValueFeed<EmbedAppsCatalogSnapshot>({
         active: [],
         saved: [],
-        localAppOrigin: null,
+        remoteAppOrigins: {},
         loaded: false,
       }),
     [],
   );
 
+  // An embed frames an app only once the native shell admits its origin (see appFrameAdmission).
+  const admissionVersion = useAppFrameAdmissionVersion();
   useLayoutEffect(() => {
+    const frameable = (url: string, urlSource = false) => {
+      const origin = appTargetOrigin(url);
+      if (origin && !isAppFrameOriginAdmitted(origin)) void admitAppFrameOrigin(origin, urlSource);
+      return origin !== null && isAppFrameOriginAdmitted(origin);
+    };
     catalogFeed.set({
-      active: apps.active,
+      active: apps.active.map((app) => (frameable(app.frame_url, app.source.kind === "url") ? app : { ...app, frame_url: "" })),
       saved: apps.saved,
-      localAppOrigin,
+      remoteAppOrigins: Object.fromEntries(Object.entries(remoteAppOrigins).filter(([, origin]) => frameable(origin))),
       loaded: apps.loaded,
     });
-  }, [apps.active, apps.loaded, apps.saved, catalogFeed, localAppOrigin]);
+  }, [admissionVersion, apps.active, apps.loaded, apps.saved, catalogFeed, remoteAppOrigins]);
 
   const inputRef = useRef(input);
   inputRef.current = input;

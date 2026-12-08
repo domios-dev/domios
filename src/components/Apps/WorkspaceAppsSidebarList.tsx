@@ -64,6 +64,7 @@ import { decideSurfaceHostOpenAction } from "./workspaceAppHostModel";
 import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
 import "./appWindowMotion.css";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 
 const APPS_DISCLOSURE_STORAGE_KEY = "codeterm.sidebar.apps-disclosures.v1";
 const MAX_STORED_SCOPES = 64;
@@ -483,6 +484,7 @@ export function ScopedAppsSidebarSection({
           saved: true,
           source: { kind: "surface", plugin_id: "", surface_id: "" },
           serve_url: "",
+          frame_url: "",
           controller_tab_id: null,
           revision: 1,
           created_at: 0,

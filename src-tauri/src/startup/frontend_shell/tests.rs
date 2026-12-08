@@ -365,6 +365,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
     let active = ShellNavigationState {
         frontend_active: true,
         permit: None,
+        app_frame: false,
     };
 
     let starting_back = decide(&starting, active);
@@ -385,6 +386,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
         ShellNavigationState {
             frontend_active: false,
             permit: None,
+            app_frame: false,
         },
     );
     assert!(startup_starting.allowed && !startup_starting.open_externally);
@@ -399,6 +401,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit: Some(permit),
+                app_frame: false,
             },
         );
         assert!(
@@ -413,6 +416,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit,
+                app_frame: false,
             },
         );
         assert!(same_origin.allowed && !same_origin.open_externally);
@@ -1035,6 +1039,7 @@ fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
             ShellNavigationState {
                 frontend_active: true,
                 permit: None,
+                app_frame: false,
             },
         );
         assert!(

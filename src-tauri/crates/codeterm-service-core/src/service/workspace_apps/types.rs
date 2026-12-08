@@ -362,7 +362,11 @@ pub struct ActiveAppInstance {
     pub backend: Option<AppBackendSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend_runtime: Option<AppBackendRuntimeInfo>,
+    /// App URL for processes (app CLIs, agents, curl): always reachable through the OS resolver.
     pub serve_url: String,
+    /// The same content on the app's own browser site; only the webview frames it.
+    #[serde(default)]
+    pub frame_url: String,
     pub controller_tab_id: Option<String>,
     pub controller_tab_title: Option<String>,
     pub revision: u64,

@@ -175,11 +175,11 @@ function stripAppMount(path: string, appId: string): string {
 }
 
 export function buildMeshAppServeUrl(
-  localAppOrigin: string,
+  remoteAppOrigin: string,
   peerId: string,
   app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
 ): string {
-  const baseOrigin = localAppOrigin.replace(/\/+$/, "");
+  const baseOrigin = remoteAppOrigin.replace(/\/+$/, "");
   const { entry, search, hash } = extractAppEntryAndQuery(app);
   const encodedEntry = entry
     ? entry
@@ -199,34 +199,49 @@ export function buildMeshAppServeUrl(
   return `${baseOrigin}${fullPath}${search}${hash}`;
 }
 
+/**
+ * URL a frame loads for `app`: the daemon-issued `frame_url` locally, or the remote app's path on
+ * its own local Mesh site. `serve_url` is for processes and is never framed (on Windows it is the
+ * loopback IP shared by every app, so framing it would collapse per-app isolation).
+ */
 export function resolveWorkspaceAppIframeUrl(
-  app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url" | "revision">,
+  app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url" | "frame_url" | "revision">,
   peerId: string | null,
-  localAppOrigin: string | null,
+  remoteAppOrigin: string | null,
   reloadNonce = 0,
-): { serveUrl: string; iframeUrl: string } | null {
+): { frameUrl: string; iframeUrl: string } | null {
   if (!peerId) {
+    if (!app.frame_url) return null;
     return {
-      serveUrl: app.serve_url,
-      iframeUrl: buildAppIframeUrl(app.serve_url, app.revision, reloadNonce),
+      frameUrl: app.frame_url,
+      iframeUrl: buildAppIframeUrl(app.frame_url, app.revision, reloadNonce),
     };
   }
-  if (!localAppOrigin || app.source.kind === "surface") return null;
-  const serveUrl = buildMeshAppServeUrl(localAppOrigin, peerId, app);
+  if (!remoteAppOrigin || app.source.kind === "surface") return null;
+  const frameUrl = buildMeshAppServeUrl(remoteAppOrigin, peerId, app);
   return {
-    serveUrl,
-    iframeUrl: buildAppIframeUrl(serveUrl, app.revision, reloadNonce),
+    frameUrl,
+    iframeUrl: buildAppIframeUrl(frameUrl, app.revision, reloadNonce),
   };
 }
 
-export function appTargetOrigin(serveUrl: string): string {
+/**
+ * The exact origin of an app's frame, or null when its URL has none (unparsable, opaque).
+ * Fails closed: the bridge never posts to, or trusts, a frame without a concrete origin.
+ */
+export function appTargetOrigin(frameUrl: string): string | null {
   try {
-    const parsed = new URL(serveUrl);
-    if (parsed.origin && parsed.origin !== "null") return parsed.origin;
+    const parsed = new URL(frameUrl);
+    return parsed.origin && parsed.origin !== "null" ? parsed.origin : null;
   } catch {
-    return "*";
+    return null;
   }
-  return "*";
+}
+
+/** A frame that navigated away from its app's own origin loses the bridge. */
+export function isAppMessageOrigin(eventOrigin: string, frameUrl: string): boolean {
+  const expected = appTargetOrigin(frameUrl);
+  return expected !== null && eventOrigin === expected;
 }
 
 export function collectDomiosTheme(): DomiosAppTheme {

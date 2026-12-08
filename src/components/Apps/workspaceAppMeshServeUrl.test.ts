@@ -23,8 +23,8 @@ const TABLE: Array<[string, WorkspaceAppSource, string, string | null]> = [
 
 describe("workspace app serve URL by source kind", () => {
   it.each(TABLE)("%s: local keeps the owner URL, remote maps to the mesh mount", (_label, source, serveUrl, remote) => {
-    const app = { app_id: "app_1", source, serve_url: serveUrl, revision: 1 };
-    expect(resolveWorkspaceAppIframeUrl(app, null, LOCAL)?.serveUrl).toBe(serveUrl);
-    expect(resolveWorkspaceAppIframeUrl(app, "peer-a", LOCAL)?.serveUrl ?? null).toBe(remote);
+    const app = { app_id: "app_1", source, serve_url: serveUrl, frame_url: serveUrl, revision: 1 };
+    expect(resolveWorkspaceAppIframeUrl(app, null, LOCAL)?.frameUrl ?? "").toBe(serveUrl);
+    expect(resolveWorkspaceAppIframeUrl(app, "peer-a", LOCAL)?.frameUrl ?? null).toBe(remote);
   });
 });

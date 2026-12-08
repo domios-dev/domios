@@ -94,7 +94,7 @@ async function measure(name: string, cycle: (index: number) => Promise<void>, ex
 function app(id: string): ActiveAppInstance {
   return {
     app_id: id, slug: null, workspace_id: "ws-1", title: `Fixture ${id}`, description: "", icon: "layout", open_handles: [],
-    saved: false, source: { kind: "dir", path: "/opaque/app" }, serve_url: "http://127.0.0.1:45123/index.html",
+    saved: false, source: { kind: "dir", path: "/opaque/app" }, serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: "tab-1", controller_tab_title: "Fixture", revision: 1, state: null, created_at: 1000,
   };
 }

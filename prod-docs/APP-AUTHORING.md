@@ -42,6 +42,8 @@ window.domios.action("review_note", {
 
 Keep one typed project or board document per unit of work and serve its JSON Schema at `GET ./api/schema` (document, ops, and adapter/config schemas).
 
+- **GET never mutates state:** Any web page may read across app sites, but only the app itself (and agents and tools) may write, so a `GET` or `HEAD` that changes data is open to any page in the owner's browser. Put every change behind `POST`, `PUT`, `PATCH` or `DELETE`.
+
 - **Serialized ops endpoint:** Route all routine writes through `POST ./api/projects/:slug/ops` (or `POST ./api/boards/:id/ops`). Validate every op against the schema, stamp actor attribution (`tab`, `task`, or `owner`) from verified caller context when available, append a reversible changelog entry for undo (`POST ./api/projects/:slug/ops/:entryId/undo`), and return the new `revision` and diff.
 - **Optimistic concurrency (`409`) and ownership (`403`):** Require `expectedRevision` (or `If-Match: "<rev>"`). On mismatch, write nothing and return HTTP `409` with `{ "error": "revision_conflict", "currentRevision": 12 }`. In multi-agent workspaces with owned regions, reject foreign mutations with HTTP `403` (`region_owned_by_another_tab`). Reserve whole-document `PUT` for import or restore only.
 - **Live SSE updates:** Stream events from `GET ./api/events` (for example `ops_applied`). Highlight changed items with a brief subtle outline and append to a readable Changes list; never steal the owner's focus, scroll, or playhead, and avoid noisy toasts.
@@ -66,7 +68,7 @@ const events = new EventSource(apiUrl("events"));
 
 The app's CLI is the primary agent interface. Ship a small zero-URL command and declare it in the manifest's `cli` field.
 
-- **Auto-discover the running app:** Check `DOMIOS_APP_URL` / `DOMIOS_APP_PORT`, then fall back to `domios app list --json` filtered by slug (`serve_url` or `backend_runtime.port`) and probe `./api/health`. Agents never paste URLs or ports.
+- **Auto-discover the running app:** Honour an explicit `DOMIOS_APP_URL` override and, inside the managed backend, `DOMIOS_APP_PORT`; otherwise use `domios app list --json` filtered by slug (`serve_url`, the process-facing URL, or `backend_runtime.port`) and probe `./api/health`. Never use `frame_url` from a CLI: it is the browser-only site and the OS resolver may not resolve it. Agents never paste URLs or ports.
 - **Consistent `<noun> <verb>` grammar:** Group subcommands cleanly (`item list|show|add|rm`, `ops apply <file|->`, `comment ls|reply|resolve`, `config get|set`, `undo`, `log`).
 - **Predictable output and errors:** Support `--json` on every command, concise human-readable defaults, and `--help` with runnable examples. Print one plain sentence to stderr with a non-zero exit code on failure — for `409`: `project changed (rev 12), re-read with myapp status`. Accept optional `--expect-rev <N>`; without it, retry at most once only for provably non-conflicting ops.
 - **Ship `doctor`:** Provide `myapp doctor` to verify backend health, required local tools, config validity, and active project state in one command.
@@ -235,4 +237,4 @@ Agents inspect running apps through `domios app inspect <app>` (the WORKSPACE-AP
 </ul>
 ```
 
-<!-- revision: 15 -->
+<!-- revision: 17 -->

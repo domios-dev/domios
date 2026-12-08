@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -24,6 +25,8 @@ import {
   bindWorkspaceApp,
   closeWorkspaceApp,
   getLocalWorkspaceAppOrigin,
+  nextRemoteFrameId,
+  releaseLocalWorkspaceAppOrigin,
   normalizeAppPeerId,
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
@@ -48,7 +51,8 @@ import { buildMoreMenuEntries, WorkspaceAppHealthControl } from "./WorkspaceAppH
 import { splitBesideMain, splitMenuState } from "./splitDropActions";
 import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
 import type { AppAskTabCandidate } from "./workspaceAppAskModel";
-import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import { appTargetOrigin, resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import { useAppFrameOriginAdmitted } from "../../lib/appFrameAdmission";
 import {
   buildWorkspaceAppMoreMenuModel,
   resolveAskButtonChrome,
@@ -66,6 +70,7 @@ import {
 } from "./workspaceAppHostModel";
 import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
+import { isAppSurfaceCrash, subscribeAppSurfaceCrashed } from "./appSurfaceFaults";
 import {
   appSurface,
   createEmptyDockZones,
@@ -77,6 +82,7 @@ import {
 } from "./workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 import "./appFrameSwap.css";
 
 export type WorkspaceAppAgentTab = AppAskTabCandidate;
@@ -118,6 +124,14 @@ export interface WorkspaceAppViewProps {
   surfaceVisible?: boolean;
   surfaceZIndex?: number;
   surfaceTestHooks?: SurfaceHostTestHooks;
+}
+
+/**
+ * A hidden app is not rendered (display:none stops its animation frames and throttles timers).
+ * An app holding the keepalive lease is only made invisible, so its timers keep full rate.
+ */
+function hiddenFrameStyle(keepAlive: boolean): CSSProperties {
+  return keepAlive ? { visibility: "hidden", pointerEvents: "none" } : { display: "none" };
 }
 
 export function WorkspaceAppView({
@@ -170,7 +184,7 @@ export function WorkspaceAppView({
   const explicitPeerId = normalizeAppPeerId(peerId);
   const remotePeerId = explicitPeerId ?? relayTarget()?.id ?? null;
   const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
-    remotePeerId ? peekLocalWorkspaceAppOrigin() : null,
+    remotePeerId ? peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id) : null,
   );
   const [originError, setOriginError] = useState<string | null>(null);
 
@@ -189,30 +203,31 @@ export function WorkspaceAppView({
     setLiveSurfaceState(null);
   }, [app.app_id]);
 
+  // Every open and Reload asks the daemon again (a site can move after eviction or a re-pair)
+  // and holds the site for this frame until it goes away.
   useEffect(() => {
     if (isSurface || !remotePeerId) {
       setOriginError(null);
       return;
     }
-    const cached = peekLocalWorkspaceAppOrigin();
-    if (cached) {
-      setLocalAppOrigin(cached);
-      setOriginError(null);
-      return;
-    }
     let cancelled = false;
+    const frameId = nextRemoteFrameId();
+    setLocalAppOrigin(peekLocalWorkspaceAppOrigin(remotePeerId, app.app_id));
     setOriginError(null);
-    void getLocalWorkspaceAppOrigin()
+    void getLocalWorkspaceAppOrigin(remotePeerId, app.app_id, frameId)
       .then((origin) => {
         if (!cancelled) setLocalAppOrigin(origin);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setOriginError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return;
+        setLocalAppOrigin(null);
+        setOriginError(err instanceof Error ? err.message : String(err));
       });
     return () => {
       cancelled = true;
+      releaseLocalWorkspaceAppOrigin(remotePeerId, app.app_id, frameId);
     };
-  }, [isSurface, remotePeerId]);
+  }, [isSurface, remotePeerId, app.app_id, reloadNonce]);
 
   useEffect(() => {
     return () => {
@@ -240,11 +255,15 @@ export function WorkspaceAppView({
     () => (isSurface ? null : resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce)),
     [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
   );
+  const frameAdmitted = useAppFrameOriginAdmitted(
+    resolvedUrls ? appTargetOrigin(resolvedUrls.frameUrl) : null,
+    !remotePeerId && app.source.kind === "url",
+  );
   const bridgeApp = useMemo(
-    () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
+    () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
   );
-  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice } = useWorkspaceAppBridge(
+  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice, keepAliveWhenHidden } = useWorkspaceAppBridge(
     bridgeApp,
     controllerLabel,
     {
@@ -298,7 +317,7 @@ export function WorkspaceAppView({
     closeAllMenus();
     areaAsk.toggleAsk();
   };
-  const iframeUrl = resolvedUrls?.iframeUrl ?? null;
+  const iframeUrl = frameAdmitted ? (resolvedUrls?.iframeUrl ?? null) : null;
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
     const identityKey = `${app.app_id}:${remotePeerId ?? "self"}`;
@@ -328,6 +347,24 @@ export function WorkspaceAppView({
   });
   pendingReadyRef.current = handlePendingReady;
   activeReadyRef.current = handleActiveReady;
+  // Hidden apps are display:none so the webview stops rendering them (rAF and WebGL loops halt).
+  const framesHidden = surfaceVisible === false;
+  const exitingFrameKey = frames.find((frame) => frame.role === "exiting")?.key;
+  useEffect(() => {
+    if (framesHidden && exitingFrameKey) handleExitingTransitionEnd(exitingFrameKey, "opacity");
+  }, [framesHidden, exitingFrameKey, handleExitingTransitionEnd]);
+
+  // A crash belongs to one frame: any new frame (Reload, a revision reload, another app) clears it.
+  const frameKey = `${app.app_id}:${app.revision}:${reloadNonce}`;
+  const [stoppedFrameKey, setStoppedFrameKey] = useState<string | null>(null);
+  const appStopped = stoppedFrameKey === frameKey;
+  const crashFrameUrl = resolvedUrls?.frameUrl ?? null;
+  useEffect(() => {
+    if (!crashFrameUrl) return;
+    return subscribeAppSurfaceCrashed((event) => {
+      if (isAppSurfaceCrash(event, app.app_id, crashFrameUrl)) setStoppedFrameKey(frameKey);
+    });
+  }, [app.app_id, crashFrameUrl, frameKey]);
 
   // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
   const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
@@ -393,7 +430,7 @@ export function WorkspaceAppView({
   const handleCopyLink = async () => {
     const urlToCopy = isSurface
       ? resolveSurfaceAppCopyUrl(app, liveSurfaceState?.url)
-      : (resolvedUrls?.iframeUrl ?? app.serve_url);
+      : (resolvedUrls?.iframeUrl ?? app.frame_url);
     if (!urlToCopy) {
       showLocalNotice("No page URL yet");
       return;
@@ -914,7 +951,7 @@ export function WorkspaceAppView({
             testHooks={surfaceTestHooks}
             onLiveStateChange={setLiveSurfaceState}
           />
-        ) : resolvedUrls ? (
+        ) : resolvedUrls && frameAdmitted ? (
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";
@@ -929,7 +966,7 @@ export function WorkspaceAppView({
                 aria-hidden={isPending || isExiting ? true : undefined}
                 tabIndex={isPending || isExiting ? -1 : undefined}
                 className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
-                style={shieldFrame ? { pointerEvents: "none" } : undefined}
+                style={framesHidden ? hiddenFrameStyle(keepAliveWhenHidden) : shieldFrame ? { pointerEvents: "none" } : undefined}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
                 allow="autoplay; fullscreen; pointer-lock"
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}
@@ -957,6 +994,14 @@ export function WorkspaceAppView({
         )}
         {canAreaAsk && (
           <WorkspaceAppAreaAskLayer app={app} ask={areaAsk} onError={setActionError} />
+        )}
+        {appStopped && (
+          <div role="alert" data-testid="workspace-app-stopped" className="workspace-app-stopped">
+            <span>{app.title} stopped</span>
+            <button type="button" onClick={() => setReloadNonce((count) => count + 1)}>
+              Reload
+            </button>
+          </div>
         )}
       </div>
 

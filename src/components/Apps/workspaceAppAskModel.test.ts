@@ -27,7 +27,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     title: "Video Studio",
     saved: true,
     source: { kind: "dir", path: "/apps/video-studio" },
-    serve_url: "http://127.0.0.1:41234/apps/app_vid_1/index.html",
+    serve_url: "http://127.0.0.1:41234/apps/app_vid_1/index.html", frame_url: "http://127.0.0.1:41234/apps/app_vid_1/index.html",
     controller_tab_id: null,
     controller_tab_title: null,
     revision: 1,

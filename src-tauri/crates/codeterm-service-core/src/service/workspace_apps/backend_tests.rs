@@ -352,6 +352,8 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
     assert_eq!(ping_json["appId"], opened.app_id);
     assert_eq!(ping_json["custom"], "enabled");
 
+    super::backend_site_tests::assert_tooling_and_frame_sites(&client, &opened, base_app_url).await;
+
     let echo_resp = client
         .post(format!("{base_app_url}/api/echo"))
         .header("content-type", "text/plain")

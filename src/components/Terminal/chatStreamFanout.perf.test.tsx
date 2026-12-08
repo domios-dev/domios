@@ -59,7 +59,7 @@ function history(tabId: string): NormalizedChatMessage[] {
 
 const app: ActiveAppInstance = {
   app_id: "fanout-app", slug: null, workspace_id: "ws", title: "Fixture app", description: "", icon: "sparkles", saved: false,
-  source: { kind: "dir", path: "/opaque/app" }, serve_url: "http://127.0.0.1:45123/index.html", controller_tab_id: null,
+  source: { kind: "dir", path: "/opaque/app" }, serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html", controller_tab_id: null,
   controller_tab_title: null, revision: 1, state: null, created_at: 1000,
 };
 

@@ -567,7 +567,7 @@ test("chatEmbedActionModel enforces one-in-flight guard (no timers), gesture gat
 test("chatEmbedResolver resolves two distinct apps generically, enforces scopes, fallbacks, and Mesh URL proxy", () => {
   const catalog: EmbedAppsCatalogSnapshot = {
     loaded: true,
-    localAppOrigin: "http://127.0.0.1:49000",
+    remoteAppOrigins: {},
     active: [
       {
         app_id: "app_canvas_1",
@@ -576,6 +576,7 @@ test("chatEmbedResolver resolves two distinct apps generically, enforces scopes,
         scope: { kind: "general" },
         embeds: [CANVAS_BOARD_VIEW],
         serve_url: "http://127.0.0.1:49000/apps/app_canvas_1/index.html",
+        frame_url: "http://127.0.0.1:49000/apps/app_canvas_1/index.html",
         revision: 3,
       },
       {
@@ -585,6 +586,7 @@ test("chatEmbedResolver resolves two distinct apps generically, enforces scopes,
         scope: { kind: "team", team_id: "team-1" },
         embeds: [FIXTURE_SPARKLINE_VIEW],
         serve_url: "http://127.0.0.1:49000/apps/app_metrics_team/index.html",
+        frame_url: "http://127.0.0.1:49000/apps/app_metrics_team/index.html",
         revision: 2,
       },
     ],
@@ -665,17 +667,29 @@ test("chatEmbedResolver resolves two distinct apps generically, enforces scopes,
     "http://127.0.0.1:49999",
   );
   assert.ok(meshUrl?.iframeUrl.includes("http://127.0.0.1:49999/mesh-apps/peer-alpha/app_canvas_1/embed/board?"));
+
+  // A local embed frames the app's own browser site, never the process-facing serve_url.
+  const ownSite = "http://app-canvas-1.localhost:49000";
+  const localUrl = buildChatEmbedUrl(
+    { ...catalog.active[0], frame_url: `${ownSite}/apps/app_canvas_1/index.html` },
+    CANVAS_BOARD_VIEW,
+    { boardId: "brd_9" },
+    null,
+    null,
+  );
+  assert.equal(localUrl?.targetOrigin, ownSite);
+  assert.ok(localUrl?.iframeUrl.startsWith(`${ownSite}/apps/app_canvas_1/embed/board?`));
 });
 
 test("a board embed runs only on the instance of the board's owner scope", () => {
   const instance = (app_id: string, scope: { kind: "general" } | { kind: "tab"; tab_id: string }) => ({
     app_id, slug: "canvas", title: "Canvas", scope, embeds: [CANVAS_BOARD_VIEW],
-    serve_url: `http://127.0.0.1:4100/apps/${app_id}/index.html`, revision: 1,
+    serve_url: `http://127.0.0.1:4100/apps/${app_id}/index.html`, frame_url: `http://127.0.0.1:4100/apps/${app_id}/index.html`, revision: 1,
   });
   const resolve = (ownerScope: { kind: "tab"; tab_id: string } | null, active: ReturnType<typeof instance>[]) =>
     resolveChatEmbed({
       appSlug: "canvas", viewId: "board", params: { boardId: "b" }, tabScope: { tabId: "viewer" }, ownerScope,
-      catalog: { active, saved: [{ slug: "canvas", title: "Canvas", embeds: [CANVAS_BOARD_VIEW] }], localAppOrigin: null, loaded: true },
+      catalog: { active, saved: [{ slug: "canvas", title: "Canvas", embeds: [CANVAS_BOARD_VIEW] }], remoteAppOrigins: {}, loaded: true },
     });
   const general = instance("general", { kind: "general" });
   const owner = { kind: "tab" as const, tab_id: "author" };

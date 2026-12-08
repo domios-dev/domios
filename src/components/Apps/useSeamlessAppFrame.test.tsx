@@ -22,7 +22,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     icon: "sparkles",
     saved: false,
     source: { kind: "dir", path: "/tmp/sprite-studio" },
-    serve_url: "http://127.0.0.1:45123/apps/app-live-1/index.html",
+    serve_url: "http://127.0.0.1:45123/apps/app-live-1/index.html", frame_url: "http://127.0.0.1:45123/apps/app-live-1/index.html",
     controller_tab_id: "tab-main",
     controller_tab_title: "Main",
     revision: 1,
@@ -236,6 +236,7 @@ describe("Seamless workspace app frame swap", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: w2.win,
+          origin: "http://127.0.0.1:45123",
           data: { protocol: "domios.app/1", type: "domios:ready" },
         }),
       );
@@ -370,7 +371,7 @@ describe("Seamless workspace app frame swap", () => {
   it("routes manual Reload on a url source through the seamless hidden-iframe swap", async () => {
     const urlV1 = makeApp({
       source: { kind: "url", url: "http://127.0.0.1:5173" },
-      serve_url: "http://127.0.0.1:5173/",
+      serve_url: "http://127.0.0.1:5173/", frame_url: "http://127.0.0.1:5173/",
       revision: 1,
     });
     const urlV2 = { ...urlV1, revision: 2 };

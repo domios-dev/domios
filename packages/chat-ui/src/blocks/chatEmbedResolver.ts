@@ -32,6 +32,8 @@ export interface EmbedActiveAppLike {
   open_handles?: string[];
   embeds?: readonly AppEmbedSpec[] | null;
   serve_url: string;
+  /** Browser-site URL of a locally served app; embeds frame this, never `serve_url`. */
+  frame_url: string;
   revision: number;
   state?: unknown;
   backend_runtime?: { status: string; error?: string | null } | null;
@@ -51,7 +53,8 @@ export interface EmbedSavedAppLike {
 export interface EmbedAppsCatalogSnapshot {
   active: readonly EmbedActiveAppLike[];
   saved: readonly EmbedSavedAppLike[];
-  localAppOrigin: string | null;
+  /** Daemon-issued local origin per remote (Mesh) app id; empty for local tabs. */
+  remoteAppOrigins: Readonly<Record<string, string>>;
   loaded: boolean;
 }
 
@@ -196,11 +199,11 @@ function sameScope(a: EmbedAppScope | null | undefined, b: EmbedAppScope): boole
  * declared on `route` and working identically locally and over Owner Mesh.
  */
 export function buildChatEmbedUrl(
-  instance: Pick<EmbedActiveAppLike, "app_id" | "serve_url" | "revision">,
+  instance: Pick<EmbedActiveAppLike, "app_id" | "frame_url" | "revision">,
   view: Pick<AppEmbedSpec, "id" | "route">,
   params: Record<string, unknown>,
   peerId: string | null | undefined,
-  localAppOrigin: string | null,
+  remoteAppOrigin: string | null,
 ): { iframeUrl: string; targetOrigin: string } | null {
   const cleanRoute = view.route.trim().replace(/^\/+/, "");
   const [routePathRaw, routeQueryRaw] = cleanRoute.split("?", 2);
@@ -211,12 +214,12 @@ export function buildChatEmbedUrl(
   let basePrefix: string;
 
   if (peerId) {
-    if (!localAppOrigin) return null;
-    baseOrigin = localAppOrigin.replace(/\/+$/, "");
+    if (!remoteAppOrigin) return null;
+    baseOrigin = remoteAppOrigin;
     basePrefix = `/mesh-apps/${encodeURIComponent(peerId)}/${encodeURIComponent(instance.app_id)}`;
   } else {
     try {
-      const parsed = new URL(instance.serve_url);
+      const parsed = new URL(instance.frame_url);
       baseOrigin = parsed.origin;
       const appPathMatch = /^(\/apps\/[^/]+)/.exec(parsed.pathname);
       basePrefix = appPathMatch ? appPathMatch[1] : "";
@@ -380,7 +383,13 @@ export function resolveChatEmbed(input: {
     };
   }
 
-  const built = buildChatEmbedUrl(bestActive, view, params, tabScope.peerId, catalog.localAppOrigin);
+  const built = buildChatEmbedUrl(
+    bestActive,
+    view,
+    params,
+    tabScope.peerId,
+    catalog.remoteAppOrigins[bestActive.app_id] ?? null,
+  );
   if (!built) {
     return {
       status: "loading",

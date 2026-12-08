@@ -569,6 +569,7 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
                         "previous_root: {prev} (kept until deleted in Settings)"
                     ));
                 }
+                lines.extend(origin_port_lines(value.get("origin_port")));
                 lines
             }
             AppRootAction::Set { .. } => {
@@ -613,4 +614,44 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             }
         },
     }
+}
+
+/// `apps.origin_port` diagnostics: the port app origins use, and why it fell back if it did.
+fn origin_port_lines(status: Option<&Value>) -> Vec<String> {
+    let Some(status) = status else {
+        return Vec::new();
+    };
+    let port = |key: &str| status.get(key).and_then(Value::as_u64);
+    let preferred = port("preferred").map_or("ephemeral".to_string(), |p| p.to_string());
+    let mut line = format!("origin_port: {preferred}");
+    if let Some(active) = port("shared_port") {
+        line.push_str(&format!(" (listening on {active})"));
+    }
+    let mut lines = vec![line];
+    if let Some(strategy) = status.get("strategy").and_then(Value::as_str) {
+        let stable = status
+            .get("stable_across_restarts")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let note = if stable {
+            "app origins and storage survive restarts"
+        } else {
+            "app origins and storage change on restart"
+        };
+        lines.push(format!("origin_strategy: {strategy} ({note})"));
+    }
+    if let Some(fallback) = status.get("fallback") {
+        let wanted = fallback
+            .get("preferred")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let reason = fallback
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("unavailable");
+        lines.push(format!(
+            "origin_port_warning: {wanted} unavailable ({reason}); apps run on an ephemeral port this run, so their storage starts fresh. Free the port or set apps.origin_port."
+        ));
+    }
+    lines
 }

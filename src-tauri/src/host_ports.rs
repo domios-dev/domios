@@ -128,6 +128,22 @@ impl ClientRootRenderLatch {
     }
 }
 
+/// The frontend admits a Workspace App site before framing it: WKWebView and WebKitGTK route
+/// subframe navigations through the main view's navigation guard. Other windows have no guard.
+#[tauri::command]
+pub(crate) fn admit_app_frame_origin(
+    window: codeterm_client_shell::app_runtime::WebviewWindow,
+    origin: String,
+    url_source: Option<bool>,
+) -> bool {
+    window.label() == "main"
+        && crate::startup::frontend_shell::admit_app_frame_origin(
+            &window.app_handle(),
+            &origin,
+            url_source == Some(true),
+        )
+}
+
 #[tauri::command]
 pub(crate) async fn frontend_view_root_ready(
     window: codeterm_client_shell::app_runtime::WebviewWindow,

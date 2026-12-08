@@ -286,7 +286,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
         }
       : undefined,
     slotKey,
-    { active: [], saved: [], localAppOrigin: null, loaded: !embedHost },
+    { active: [], saved: [], remoteAppOrigins: {}, loaded: !embedHost },
   );
 
   const boardId = embedBoardId(app, view, params);

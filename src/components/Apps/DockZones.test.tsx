@@ -26,7 +26,7 @@ function makeApp(id: string, title: string, workspaceId = "ws-1"): ActiveAppInst
     icon: "layout",
     saved: false,
     source: { kind: "dir", path: "/tmp/app", entry: "index.html" },
-    serve_url: `http://127.0.0.1:41000/apps/${id}/index.html`,
+    serve_url: `http://127.0.0.1:41000/apps/${id}/index.html`, frame_url: `http://127.0.0.1:41000/apps/${id}/index.html`,
     controller_tab_id: "tab-agent-1",
     controller_tab_title: "Builder",
     revision: 1,
@@ -58,6 +58,7 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     __setWorkspaceAppsClientForTest({
       list: async () => ({ active: [], saved: [] }),
       localOrigin: async () => "http://127.0.0.1:41000",
+      releaseLocalOrigin: async () => undefined,
     });
     container = document.createElement("div");
     document.body.appendChild(container);

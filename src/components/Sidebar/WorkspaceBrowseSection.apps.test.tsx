@@ -62,7 +62,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     icon: "sparkles",
     saved: false,
     source: { kind: "dir", path: "/work/inspector", entry: "index.html" },
-    serve_url: "http://127.0.0.1:49999/apps/app-rog-1/index.html",
+    serve_url: "http://127.0.0.1:49999/apps/app-rog-1/index.html", frame_url: "http://127.0.0.1:49999/apps/app-rog-1/index.html",
     controller_tab_id: "tab-codex",
     controller_tab_title: "Codex",
     scope: { kind: "tab", tab_id: "tab-codex" },
@@ -290,7 +290,7 @@ describe("Observed remote workspace apps", () => {
       app_id: "app_rog_view",
       title: "ROG Viewer",
       source: { kind: "dir", path: "/work/viewer", entry: "dist/index.html" },
-      serve_url: "http://127.0.0.1:49999/apps/app_rog_view/dist/index.html?view=live",
+      serve_url: "http://127.0.0.1:49999/apps/app_rog_view/dist/index.html?view=live", frame_url: "http://127.0.0.1:49999/apps/app_rog_view/dist/index.html?view=live",
       controller_tab_id: "tab-codex",
       revision: 4,
     });
@@ -300,6 +300,7 @@ describe("Observed remote workspace apps", () => {
     __setWorkspaceAppsClientForTest((peerId) => ({
       list: vi.fn(async () => (peerId === "peer-rog" ? { active: [rogBoundApp], saved: [] } : { active: [], saved: [] })),
       localOrigin: vi.fn(async () => "http://127.0.0.1:54321"),
+      releaseLocalOrigin: vi.fn(async () => undefined),
       bind: vi.fn(async (appId, tabId) => {
         bindCalls.push({ peerId, appId, tabId });
         return { ...rogBoundApp, controller_tab_id: tabId };

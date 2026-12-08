@@ -301,7 +301,10 @@ export interface ActiveAppInstance {
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
   backend_runtime?: AppBackendRuntimeInfo | null;
+  /** App URL for processes (CLIs, agents); never framed. */
   serve_url: string;
+  /** The same app on its own browser site, issued by the daemon; the only URL a frame loads. */
+  frame_url: string;
   controller_tab_id: string | null;
   controller_tab_title?: string | null;
   scope?: AppScope;
@@ -626,7 +629,12 @@ export interface WorkspaceAppsClient {
   ): Promise<DropWorkspaceAppFilesResult>;
   updateInspectFrame?(appId: string, payload: WorkspaceAppInspectFramePayload): Promise<void>;
   submitInspectResult?(appId: string, payload: WorkspaceAppInspectResultPayload): Promise<void>;
-  localOrigin(): Promise<string>;
+  /**
+   * Local origin (issued by the daemon) under which `peerId`'s remote app `appId` is shown.
+   * With `frameId`, the daemon keeps that site up until {@link releaseLocalOrigin}.
+   */
+  localOrigin(peerId: string, appId: string, frameId?: string): Promise<string>;
+  releaseLocalOrigin?(peerId: string, appId: string, frameId: string): Promise<void>;
 }
 
 export type WorkspaceAppsClientOverride =

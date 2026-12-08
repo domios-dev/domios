@@ -156,6 +156,7 @@ impl WorkspaceAppsRegistry {
                     drop(mux);
                     for id in &duplicate_ids {
                         self.persist_delete(svc, id);
+                        self.release_app_site(id);
                     }
                     if changed || !duplicate_ids.is_empty() {
                         self.persist_app(svc, &primary.app_id);

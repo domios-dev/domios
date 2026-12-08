@@ -131,6 +131,7 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::service::durable_delivery::DurableDeliveryRuntime>();
         self.insert_late::<crate::service::model_providers::ModelProviderClientState>();
         self.insert_late::<crate::service::cloud_machines::CloudMachinesHandle>();
+        self.insert_late::<crate::service::workspace_apps::app_server::AppHostOrigins>();
     }
 
     pub fn finish(self) -> Extensions {

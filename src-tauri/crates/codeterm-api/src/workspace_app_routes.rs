@@ -26,6 +26,7 @@ mod browser_runtime;
 mod domapp;
 mod errors;
 mod focus;
+pub(crate) mod origin_port;
 pub(crate) mod root;
 mod source;
 use errors::{map_error, Refusal, RouteResult};
@@ -39,7 +40,10 @@ use crate::{
 
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
-        .route("/api/apps/local-origin", get(local_origin))
+        .route(
+            "/api/apps/local-origin",
+            get(local_origin).delete(release_local_origin_frame),
+        )
         .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
         .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
         .route(
@@ -760,14 +764,46 @@ async fn delete_saved_app(
     .await
 }
 
-async fn local_origin(State(state): State<AppState>) -> RouteResult {
+#[derive(Deserialize)]
+struct MeshAppOriginQuery {
+    peer: String,
+    app: String,
+    /// The frame showing the app; its site stays up until the frame releases it.
+    #[serde(default)]
+    frame: Option<String>,
+}
+
+/// Local origin under which a remote (Mesh) app is shown; each remote app is its own site.
+async fn local_origin(
+    State(state): State<AppState>,
+    Query(query): Query<MeshAppOriginQuery>,
+) -> RouteResult {
     let svc = state.svc.clone();
     let mesh = state.mesh.clone();
     run_blocking(move || {
-        let origin = svc
-            .workspace_apps()
-            .ensure_server_origin(&svc, Some(mesh))?;
+        let origin = svc.workspace_apps().ensure_mesh_app_origin(
+            &svc,
+            Some(mesh),
+            &query.peer,
+            &query.app,
+            query.frame.as_deref(),
+        )?;
         Ok(json!({ "origin": origin }))
+    })
+    .await
+}
+
+/// The frame no longer shows the remote app.
+async fn release_local_origin_frame(
+    State(state): State<AppState>,
+    Query(query): Query<MeshAppOriginQuery>,
+) -> RouteResult {
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        let frame = query.frame.as_deref().unwrap_or_default();
+        svc.workspace_apps()
+            .release_mesh_app_frame(&query.peer, &query.app, frame)?;
+        Ok(json!({ "ok": true }))
     })
     .await
 }
