@@ -9,7 +9,7 @@ use axum::{
     extract::{Path as AxumPath, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::{any, get},
+    routing::any,
     Router,
 };
 use parking_lot::Mutex;
@@ -118,7 +118,7 @@ impl Drop for AppServerHandle {
 
 fn build_router(state: AppServerState) -> Router {
     Router::new()
-        .route(BRIDGE_SCRIPT_PATH, get(serve_bridge_asset))
+        .route(BRIDGE_SCRIPT_PATH, any(serve_bridge_asset))
         .route("/apps/{app_id}", any(serve_entry))
         .route("/apps/{app_id}/", any(serve_entry))
         .route("/apps/{app_id}/{*rel_path}", any(serve_asset))
@@ -155,8 +155,12 @@ async fn serve_bridge_asset(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
+    // Every method reaches the site check first, so a cross-site write is always the explicit 403.
     if let Some(refused) = sites::refuse_foreign_asset(&state.gate, &method, &headers) {
         return refused;
+    }
+    if method != Method::GET && method != Method::HEAD {
+        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
     }
     bridge::serve_bridge_js(&frame_policy::host_origins(&state)).await
 }
