@@ -1,6 +1,6 @@
-//! Exact-input memo for the pure screen parsers (`parsePrompt`,
-//! `parseDirectoryTrustPrompt`). PTY output re-parses an unchanged screen on
-//! every chunk; the same screen text always yields the same parse.
+//! Exact-input memo for screen parsers (`parsePrompt`, `parseDirectoryTrustPrompt`)
+//! of plugins that declare `pureScreenParsers`. PTY output re-parses an unchanged
+//! screen on every chunk; for a pure parser the same text yields the same parse.
 
 use std::collections::VecDeque;
 
@@ -35,6 +35,13 @@ impl ScreenMemo {
         }
         let result = compute()?;
         let mut entries = self.entries.lock();
+        // A concurrent miss on the same screen may have stored it meanwhile.
+        if entries
+            .iter()
+            .any(|entry| entry.method == method && entry.screen == screen)
+        {
+            return Some(result);
+        }
         if entries.len() >= CAPACITY {
             entries.pop_front();
         }

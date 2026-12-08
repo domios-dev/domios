@@ -44,6 +44,16 @@ fn methods_are_keyed_separately_and_failures_are_not_memoized() {
 }
 
 #[test]
+fn a_concurrent_miss_on_the_same_screen_stores_one_entry() {
+    let memo = ScreenMemo::default();
+    let result = memo.get_or_compute("parsePrompt", "s", || {
+        memo.get_or_compute("parsePrompt", "s", || Some(json!(1)))
+    });
+    assert_eq!(result, Some(json!(1)));
+    assert_eq!(memo.entries.lock().len(), 1);
+}
+
+#[test]
 fn memo_stays_bounded_and_keeps_recently_used_screens() {
     let memo = ScreenMemo::default();
     memo.get_or_compute("parsePrompt", "kept", || Some(json!(0)));

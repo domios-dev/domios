@@ -13,19 +13,19 @@
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.89",
+      "version": "1.14.90",
       "minCodeterm": "1.24.0"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.47",
+      "version": "1.14.48",
       "minCodeterm": "1.24.0"
     },
     {
       "id": "cursor",
       "path": "provider-cursor",
-      "version": "1.4.12",
+      "version": "1.4.13",
       "minCodeterm": "1.23.3"
     },
     {

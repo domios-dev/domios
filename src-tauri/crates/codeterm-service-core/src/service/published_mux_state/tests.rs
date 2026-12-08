@@ -177,6 +177,36 @@ fn working_ticker_frames_defer_encoding_and_are_ticker_only() {
 }
 
 #[test]
+fn activity_on_any_tab_or_an_empty_delta_is_not_ticker_only() {
+    let snapshot = |generation: u64, elapsed: u64, b_active: u64| {
+        let mut snapshot = status_snapshot(generation);
+        snapshot["tabs"]["a"]["agent_state"] = json!({"state": "working", "elapsed_ms": elapsed});
+        snapshot["tabs"]["b"]["last_active_at_ms"] = json!(b_active);
+        snapshot
+    };
+    let published = PublishedMuxState::new(1, &snapshot(1, 1_000, 7)).unwrap();
+
+    let other_tab_active = published
+        .publish_frame(2, &snapshot(2, 2_000, 8))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        other_tab_active.event["status_deltas"]
+            .as_object()
+            .map(|tabs| tabs.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["a".to_string()])
+    );
+    assert!(!other_tab_active.ticker_only);
+
+    let only_activity = published
+        .publish_frame(3, &snapshot(3, 2_000, 9))
+        .unwrap()
+        .unwrap();
+    assert_eq!(only_activity.event["status_deltas"], json!({}));
+    assert!(!only_activity.ticker_only);
+}
+
+#[test]
 fn already_fenced_emits_never_serialize_the_offered_snapshot() {
     struct Unexpected;
     impl Serialize for Unexpected {

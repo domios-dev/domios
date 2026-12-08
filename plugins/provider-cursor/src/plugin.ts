@@ -76,6 +76,8 @@ const plugin = {
     return parseCursorPrompt(String(text || "")) ? ["permission_request"] : [];
   },
 
+  pureScreenParsers: () => true,
+
   parsePrompt(text: string): ParsedPrompt | null {
     return parseCursorPrompt(String(text || ""));
   },

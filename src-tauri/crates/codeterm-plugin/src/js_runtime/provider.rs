@@ -196,14 +196,17 @@ impl JsProvider {
         }
     }
 
-    /// A pure screen parser call, memoized on the exact screen text. The outer
-    /// `None` means not exported or failed; the inner one is a JS `null`.
+    /// A screen parser call, memoized on the exact screen text only when the
+    /// plugin declares `pureScreenParsers`. The outer `None` means not exported
+    /// or failed; the inner one is a JS `null`.
     fn try_call_screen(&self, method: &'static str, screen: &str) -> Option<Option<Value>> {
-        self.screen_memo
-            .get_or_compute(method, screen, || {
-                self.try_call::<Value>(method, &[json!(screen)])
-            })
-            .map(|value| (!value.is_null()).then_some(value))
+        let call = || self.try_call::<Value>(method, &[json!(screen)]);
+        let value = if self.static_capabilities.pure_screen_parsers {
+            self.screen_memo.get_or_compute(method, screen, call)
+        } else {
+            call()
+        };
+        value.map(|value| (!value.is_null()).then_some(value))
     }
 
     fn try_call_records<R: for<'de> Deserialize<'de>>(

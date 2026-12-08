@@ -232,6 +232,10 @@ flag, the provider's automatic compaction policy remains authoritative.
 `spawn.forkSessionArgs` declares session forking. Core opens a separate tab,
 resumes the source with those arguments, and accepts only a distinct session
 proved by the new launch's nonce. No session id is prebound for a fork.
+`pureScreenParsers()` returning true promises that `parsePrompt` and
+`parseDirectoryTrustPrompt` read only their screen argument (no module state, host
+calls or clock); the host then reuses results for identical screens. Omit it when
+any later export depends on what a parse saw.
 `tracksBackgroundWork()` plus `parseBackgroundWork(record)` declare structured
 background task observations. A structural compaction, summary, resume or harness
 initialization emits `{id:"",state:"session_boundary"}` to invalidate prior live

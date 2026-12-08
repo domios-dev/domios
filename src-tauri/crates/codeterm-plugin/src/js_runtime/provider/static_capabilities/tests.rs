@@ -35,3 +35,28 @@ fn immutable_capabilities_do_not_wait_for_a_held_provider_vm() {
     let _held_result = holder.join().unwrap();
     assert_eq!(result.unwrap(), (vec!["opaque".to_string()], true, true));
 }
+
+#[test]
+fn screen_parsers_are_memoized_only_when_declared_pure() {
+    let parsed_questions = |declared: &str| {
+        let manifest: PluginManifest = serde_json::from_value(
+            json!({"id":"screen-purity-fixture","version":"0.0.0","displayName":"Fixture"}),
+        )
+        .unwrap();
+        let source = format!(
+            "let calls=0;module.exports={{{declared}parsePrompt(t){{calls+=1;return {{question:String(calls),options:[['Yes','1'],['No','2']]}};}}}};"
+        );
+        let vm = Arc::new(PluginVm::from_source(&manifest.id, source).unwrap());
+        let provider = JsProvider::new(manifest, vm);
+        [
+            provider.parse_prompt("same screen").unwrap().question,
+            provider.parse_prompt("same screen").unwrap().question,
+            provider.parse_prompt("changed screen").unwrap().question,
+        ]
+    };
+    assert_eq!(parsed_questions(""), ["1", "2", "3"]);
+    assert_eq!(
+        parsed_questions("pureScreenParsers(){return true;},"),
+        ["1", "1", "2"]
+    );
+}

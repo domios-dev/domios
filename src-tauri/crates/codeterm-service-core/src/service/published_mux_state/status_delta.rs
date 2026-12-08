@@ -26,26 +26,38 @@ pub(super) fn frame(
     let Some(tabs) = status_changes(before, after) else {
         return (json!({"generation": generation}), None);
     };
-    let ticker_only = before.get("tab_statuses") == after.get("tab_statuses")
-        && tabs.keys().all(|id| ticker_only_tab(before, after, id));
+    // Activity churn on any tab, even one absent from the delta, is desk state.
+    let ticker_only = !tabs.is_empty()
+        && before.get("tab_statuses") == after.get("tab_statuses")
+        && same_last_activity(before, after)
+        && tabs.keys().all(|id| same_durable_state(before, after, id));
     (
         json!({"generation": generation, "base_generation": base, "status_deltas": tabs}),
         Some(ticker_only),
     )
 }
 
-fn ticker_only_tab(before: &Value, after: &Value, id: &str) -> bool {
-    let tab = |state: &Value| state.get("tabs").and_then(|tabs| tabs.get(id)).cloned();
-    let (Some(old), Some(new)) = (tab(before), tab(after)) else {
+fn tab<'a>(state: &'a Value, id: &str) -> Option<&'a Value> {
+    state.get("tabs")?.get(id)
+}
+
+fn same_last_activity(before: &Value, after: &Value) -> bool {
+    let Some(tabs) = after.get("tabs").and_then(Value::as_object) else {
         return false;
     };
-    let durable = |tab: &Value| {
-        serde_json::from_value::<AgentLiveState>(tab.get("agent_state")?.clone())
+    tabs.iter().all(|(id, new)| {
+        tab(before, id)
+            .is_some_and(|old| old.get("last_active_at_ms") == new.get("last_active_at_ms"))
+    })
+}
+
+fn same_durable_state(before: &Value, after: &Value, id: &str) -> bool {
+    let durable = |state: &Value| {
+        serde_json::from_value::<AgentLiveState>(tab(state, id)?.get("agent_state")?.clone())
             .ok()
             .map(|state| state.durable())
     };
-    old.get("last_active_at_ms") == new.get("last_active_at_ms")
-        && durable(&old).is_some_and(|old| Some(old) == durable(&new))
+    durable(before).is_some_and(|old| Some(old) == durable(after))
 }
 
 fn status_changes(before: &Value, after: &Value) -> Option<Map<String, Value>> {
