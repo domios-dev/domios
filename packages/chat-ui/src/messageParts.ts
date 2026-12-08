@@ -18,7 +18,7 @@ function originalOffset(offset: number, edits: readonly Edit[]): number {
 export function normalizedMarkdown(source: string) {
   const edits: Edit[] = [];
   const text = normalizeMultilineHtmlBlocks(source, (start, end) => edits.push({ start, end, text: "\n" }));
-  return { text, start: (offset: number) => originalOffset(offset, edits), end: (offset: number) => originalOffset(offset, edits) };
+  return { text, hasEdits: edits.length > 0, start: (offset: number) => originalOffset(offset, edits), end: (offset: number) => originalOffset(offset, edits) };
 }
 const MESSAGE_PARTS_CACHE_CHARS = 2_000_000;
 const cache = new Map<string, { scanner: DsBlockScanner; parts: MessagePart[] }>();

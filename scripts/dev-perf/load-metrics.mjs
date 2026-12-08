@@ -64,9 +64,10 @@ export function createPerfContext({ instance = "perf", apiPort = 7687, cdpPort =
     }
   }
 
-  function runNode(scriptPath, args, { extraEnv = {}, timeout = 30000, allowFail = false } = {}) {
+  function runNode(scriptPath, args, { extraEnv = {}, timeout = 30000, allowFail = false, cwd = dataDir } = {}) {
     try {
       const stdout = execFileSync(process.execPath, [scriptPath, ...args], {
+        cwd,
         env: cleanEnv(extraEnv),
         encoding: "utf8",
         timeout,
