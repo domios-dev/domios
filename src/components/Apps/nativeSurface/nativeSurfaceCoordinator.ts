@@ -302,7 +302,8 @@ class NativeSurfaceCoordinator {
       if (presentation.kind === "covered") {
         if (previousPhase === "live") {
           state.phase = "covering";
-          void registration.captureSnapshot().then(() => {
+          // Without a snapshot the slot shows its background while covered; it never stays live under host UI.
+          void registration.captureSnapshot().catch(() => undefined).then(() => {
             if (state.phase !== "covering" || this.states.get(key) !== state) return;
             state.phase = "covered";
             this.invalidate();

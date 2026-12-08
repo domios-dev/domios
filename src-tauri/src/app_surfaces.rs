@@ -45,7 +45,7 @@ pub(crate) fn app_surface_capabilities() -> AppSurfaceCapabilities {
     #[cfg(not(all(debug_assertions, not(windows))))]
     let probe = false;
     #[cfg(all(debug_assertions, not(windows)))]
-    log::info!("[app-surfaces] native_child_webviews={native_child_webviews} probe={probe}");
+    log::info!(target: "app_surfaces", "native_child_webviews={native_child_webviews} probe={probe}");
     AppSurfaceCapabilities {
         native_child_webviews,
         probe,

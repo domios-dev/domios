@@ -27,7 +27,7 @@ pub(super) async fn adopt(
 ) -> Result<(), String> {
     host.with_webview(|platform| {
         if let Err(error) = ensure_layer(&platform.inner()) {
-            log::warn!("[app-surfaces] {error}");
+            log::warn!(target: "app_surfaces", "{error}");
         }
     })
     .map_err(|error| format!("app surface: host webview unavailable: {error}"))?;

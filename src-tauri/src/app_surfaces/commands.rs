@@ -57,7 +57,7 @@ pub(super) fn emit_stopped(app: &AppHandle, app_id: &str) {
         EVENT_APP_SURFACE_CRASHED,
         payload,
     ) {
-        log::warn!("[app-surfaces] stopped event for '{app_id}' not delivered: {error}");
+        log::warn!(target: "app_surfaces", "stopped event for '{app_id}' not delivered: {error}");
     }
 }
 
@@ -218,7 +218,8 @@ pub(crate) async fn app_surface_probe_report(
     let registered = registry().lock().surface_count();
     let webviews = native::surface_webview_count(&app);
     log::info!(
-        "[app-surfaces][probe] registered={registered} webviews={webviews} syncs={syncs} passes={passes} placements={placements} host={report}"
+        target: "app_surfaces",
+        "probe registered={registered} webviews={webviews} syncs={syncs} passes={passes} placements={placements} host={report}"
     );
     Ok(())
 }
