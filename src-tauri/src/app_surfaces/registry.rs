@@ -43,6 +43,7 @@ impl SurfaceRegistry {
         Some(record)
     }
 
+    #[cfg(not(windows))]
     pub(crate) fn get(&self, key: &str) -> Option<&SurfaceRecord> {
         self.by_key.get(key)
     }
