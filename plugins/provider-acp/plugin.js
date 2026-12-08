@@ -541,6 +541,15 @@ function usageFromReply(value) {
   return usage(raw.usage) ?? usage(object(raw._meta).usage) ?? usage(object(raw._meta).tokenUsage);
 }
 
+// plugins/provider-shared/textCut.ts
+var isHigh = (unit) => unit >= 55296 && unit <= 56319;
+var isLow = (unit) => unit >= 56320 && unit <= 57343;
+function headUnits(text2, units) {
+  if (units >= text2.length) return text2;
+  const end = Math.max(0, units);
+  return end > 0 && isHigh(text2.charCodeAt(end - 1)) && isLow(text2.charCodeAt(end)) ? text2.slice(0, end - 1) : text2.slice(0, end);
+}
+
 // plugins/provider-acp/src/limits.ts
 var decimal = /^-?\d{1,15}(?:\.\d{1,8})?$/;
 var currency = /^[A-Z]{3}$/;
@@ -1217,8 +1226,8 @@ function commands(value) {
     const hint = object2(command.input).hint;
     return [{
       name: command.name,
-      description: typeof command.description === "string" ? command.description.slice(0, 4096) : "",
-      ...typeof hint === "string" ? { argumentHint: hint.slice(0, 4096) } : {}
+      description: typeof command.description === "string" ? headUnits(command.description, 4096) : "",
+      ...typeof hint === "string" ? { argumentHint: headUnits(hint, 4096) } : {}
     }];
   });
 }
@@ -1263,7 +1272,7 @@ function configOptions(value) {
     if (config.type !== "select" || !label(config.currentValue)) return [{
       id: config.id,
       name: config.name,
-      currentValue: String(config.currentValue).slice(0, 256) || "Unknown",
+      currentValue: headUnits(String(config.currentValue), 256) || "Unknown",
       options: [],
       ...optionDescription ? { description: optionDescription } : {}
     }];
@@ -1774,7 +1783,7 @@ function warnInvalidToolCallId(state, events) {
   if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: "Refused ACP tool update with invalid or oversized toolCallId" });
 }
 function warn(state, events, rawKind) {
-  const kind = rawKind.slice(0, 128);
+  const kind = headUnits(rawKind, 128);
   if (!Object.prototype.hasOwnProperty.call(state.warnings, kind) && Object.keys(state.warnings).length >= 32) return;
   const count2 = state.warnings[kind] ?? 0;
   putEntry(state, "warnings", kind, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
@@ -2135,7 +2144,7 @@ ${body2}`;
         continue;
       } else if (kind === "agent_notice") {
         if (typeof update.message === "string" && update.message.length)
-          events.push({ kind: "notice", threadId: ctx.threadId, message: update.message.slice(0, 4096) });
+          events.push({ kind: "notice", threadId: ctx.threadId, message: headUnits(update.message, 4096) });
       } else warn(state, events, kind);
     } finally {
       boundState(state);
@@ -2818,7 +2827,7 @@ function decodeListedSessions(raw) {
     const cwd = typeof item.cwd === "string" ? normalizeSessionCwd(item.cwd) : "";
     if (!sessionId || sessionId.length > 4096 || !cwd || cwd.length > 4096 || seen.has(sessionId)) continue;
     seen.add(sessionId);
-    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0, 256) : void 0;
+    const title = typeof item.title === "string" && item.title.trim() ? headUnits(item.title.trim(), 256) : void 0;
     const updatedAt = typeof item.updatedAt === "string" && item.updatedAt.trim() ? item.updatedAt.trim().slice(0, 64) : void 0;
     sessions.push({ sessionId, cwd, ...title ? { title } : {}, ...updatedAt ? { updatedAt } : {} });
   }

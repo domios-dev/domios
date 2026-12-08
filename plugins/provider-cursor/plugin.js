@@ -98,6 +98,22 @@ function* detectCursorLaunchSession(evidence, sessionExists) {
   return { sessionId: record.sessionId, source: "launch_marker" };
 }
 
+// plugins/provider-shared/textCut.ts
+function clipCodePoints(text, limit, marker = "\u2026") {
+  if (text.length <= limit) return text;
+  let kept = 0;
+  let count = 0;
+  for (const point of text) {
+    if (++count > limit) break;
+    if (count <= limit - [...marker].length) kept += point.length;
+  }
+  return count > limit ? text.slice(0, kept) + marker : text;
+}
+function cleanToolText(value, fallback) {
+  const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
+  return text ? clipCodePoints(text, 120, "...") : fallback;
+}
+
 // plugins/provider-cursor/src/plugin.ts
 var TITLE_RE = /cursor/i;
 var OUTPUT_FINGERPRINTS = [
@@ -625,11 +641,6 @@ function extractCanonicalEdits(input) {
   if (Array.isArray(input.edits)) return input.edits.map((edit) => pair(edit, parentPath)).filter((e) => e !== null);
   const single = pair(input, parentPath);
   return single ? [single] : [];
-}
-function cleanToolText(value, fallback) {
-  const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
-  if (!text) return fallback;
-  return text.length > 120 ? text.slice(0, 117) + "..." : text;
 }
 function cleanText(raw, role) {
   let t = String(raw || "");
