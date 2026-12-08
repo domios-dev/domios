@@ -576,6 +576,34 @@ button.ct-card__head {
   color: var(--ct-muted-fg);
   font: 11px/16px var(--ct-font-mono), monospace;
 }
+/* The running call echoed at the tail once a reply landed below its card: same live edge, one quiet line. */
+.ct-chat-live-tail { margin-top: 4px; }
+.ct-chat-live-tail__label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ct-fg);
+  font: 12px/16px var(--ct-font-mono), monospace;
+}
+.ct-chat-live-tail__time {
+  flex: none;
+  color: var(--ct-muted-fg);
+  font: 11px/16px var(--ct-font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+}
+.ct-chat-live-tail__reveal {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  color: var(--ct-muted-fg);
+}
+.ct-chat-live-tail__reveal:hover { color: var(--ct-fg); background: var(--ct-bg-hover); }
 .ct-live-line[data-mark="+"] { color: color-mix(in srgb, var(--ct-green) 72%, var(--ct-muted-fg)); }
 .ct-live-line[data-mark="-"] { color: color-mix(in srgb, var(--ct-red) 62%, var(--ct-muted-fg)); }
 

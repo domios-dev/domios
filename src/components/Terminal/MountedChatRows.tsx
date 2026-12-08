@@ -8,6 +8,8 @@ import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, 
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
 import { queuedReleasedByStop } from "./ownerStopQueue";
+import { ChatLiveTail } from "./ChatLiveTail";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -31,6 +33,8 @@ export interface MountedChatRowsProps {
   identities: readonly ChatAnchorIdentity[];
   liveToolId: string | null;
   liveActivityLabel?: string;
+  /** A running call the agent already wrote below; echoed at the tail, ahead of any queued messages. */
+  buriedTool?: NormalizedChatMessage;
   daySeparators: ReadonlyMap<number, string>;
   originPropsById: ReadonlyMap<string, OriginRowProps>;
   reportRowsByRow: ReadonlyMap<number, readonly OutboundReportEntry[]>;
@@ -63,6 +67,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   identities,
   liveToolId,
   liveActivityLabel,
+  buriedTool,
   daySeparators,
   originPropsById,
   reportRowsByRow,
@@ -114,7 +119,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   }, [queue]);
   return (
     <HoldWhileHidden visible={visible}>
-      {rows.slice(start, end).map((entry, mountedIndex) => {
+      {rows.slice(start, end).flatMap((entry, mountedIndex) => {
         const { msg } = entry;
         const messageIndex = start + mountedIndex;
         const following = reportAfterIndex.get(messageIndex) ?? NO_RAIL_INDICES;
@@ -122,7 +127,7 @@ export const MountedChatRows = memo(function MountedChatRows({
         const nextId = rows[messageIndex + 1]?.msg.id;
         const reports = rowReports(reportRowsByRow.get(messageIndex), following, outboundReports);
         const deliverySend = deliverySendForRow(deliverySends, msg);
-        return (
+        const row = (
           <ChatTranscriptRow
             key={msg.id}
             entry={stopEntries.get(msg.id) ?? entry}
@@ -153,7 +158,9 @@ export const MountedChatRows = memo(function MountedChatRows({
             context={rowContext}
           />
         );
+        return buriedTool && queue[0] === msg.id ? [<ChatLiveTail key="chat-live-tail" message={buriedTool} />, row] : [row];
       })}
+      {buriedTool && !queue.length && end === rows.length && <ChatLiveTail key="chat-live-tail" message={buriedTool} />}
     </HoldWhileHidden>
   );
 });

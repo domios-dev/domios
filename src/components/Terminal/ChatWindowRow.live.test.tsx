@@ -6,6 +6,7 @@ import { ChatBlockHostProvider } from "../../../packages/chat-ui/src/blocks/Chat
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { chatLiveOperationLabel } from "./chatTranscriptActivity";
+import { ChatLiveTail } from "./ChatLiveTail";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -124,4 +125,22 @@ it.each([true, false])("retains manual expansion %s across a transcript remount 
   expect(restoredToggle?.getAttribute("aria-expanded")).toBe(String(expanded));
   if (!expanded) await act(async () => restoredToggle?.click());
   expect(restored.textContent).toContain("opaque-restored-result");
+});
+
+it("echoes a buried running call at the tail with its summary, elapsed time and a way back to its card", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(161_000);
+  host ??= document.body.appendChild(document.createElement("div"));
+  root ??= createRoot(host);
+  const timer: NormalizedChatMessage = { id: "timer", type: "tool_call", content: "", toolKind: "generic", toolTitle: "Run schedule",
+    toolStatus: "running", toolStartedAtMs: 1_000, toolInput: { DurationSeconds: 240, toolSummary: "Check ubunta after reboot" } };
+  await act(async () => root?.render(<><div data-chat-window-row="timer" /><ChatLiveTail message={timer} /></>));
+  const tail = host.querySelector<HTMLElement>('[data-testid="chat-live-tail"]')!;
+  expect(tail.getAttribute("data-live")).toBe("true");
+  expect(tail.getAttribute("aria-label")).toBe("Still running Run schedule");
+  expect(tail.textContent).toContain("Check ubunta after reboot");
+  expect(tail.textContent).toContain("2m 40s");
+  const card = host.querySelector<HTMLElement>('[data-chat-window-row="timer"]')!;
+  card.scrollIntoView = vi.fn();
+  await act(async () => tail.querySelector<HTMLButtonElement>('button[aria-label="Show the running call"]')!.click());
+  expect(card.scrollIntoView).toHaveBeenCalledOnce();
 });

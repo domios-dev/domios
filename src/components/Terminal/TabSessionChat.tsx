@@ -1043,7 +1043,7 @@ function TabSessionChatBody({
           end={mountedWindow.range.end}
           identities={mountedWindow.identities}
           liveToolId={chatTranscriptActivity.liveToolId}
-          liveActivityLabel={chatTranscriptActivity.label}
+          liveActivityLabel={chatTranscriptActivity.label} buriedTool={chatTranscriptActivity.buriedTool}
           daySeparators={daySeparators}
           originPropsById={originPropsById}
           reportRowsByRow={reportRows.byRow}
