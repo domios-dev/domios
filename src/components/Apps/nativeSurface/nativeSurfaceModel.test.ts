@@ -8,6 +8,7 @@ import {
   revealStep,
   snapToDevicePixels,
   surfacesHeldOverCovering,
+  stillFitsSlot,
   syncEntryFor,
   type HostLayer,
   type StackingCandidate,
@@ -155,6 +156,15 @@ describe("sync entries", () => {
     expect(covered).toEqual({ ...live, visible: false });
     const firstCovered = syncEntryFor("k", { kind: "covered", rect: { ...slot, x: 110 }, reason: "overlay" }, 2, undefined);
     expect(firstCovered).toEqual({ key: "k", bounds: { x: 220, y: 100, width: 800, height: 600 }, visible: false });
+    // Covered at rest, its hidden webview takes the slot's current size so the still fits it.
+    const resizedCovered = syncEntryFor("k", { kind: "covered", rect: { ...slot, height: 600 }, reason: "overlay" }, 2, live);
+    expect(resizedCovered).toEqual({ key: "k", bounds: { x: 200, y: 100, width: 800, height: 1200 }, visible: false });
+  });
+
+  it("keeps a still only for the slot size it was taken at", () => {
+    expect(stillFitsSlot({ width: 400, height: 300 }, slot)).toBe(true);
+    expect(stillFitsSlot({ width: 400, height: 150 }, slot)).toBe(false);
+    expect(stillFitsSlot(undefined, slot)).toBe(false);
   });
 
   it("sends only entries whose native state changed", () => {

@@ -119,6 +119,7 @@ export function NativeAppSurfaceSlot({
           }
           replaceSnapshot(url);
         },
+        dropSnapshot: () => replaceSnapshot(null),
         onPresentation: (_presentation, nextPhase) => {
           phaseRef.current = nextPhase;
           setPhase(nextPhase);
@@ -157,6 +158,8 @@ export function NativeAppSurfaceSlot({
         }
         expectReadyRef.current = false;
         setChildReady(true);
+      } else if (message.kind === "content-ready") {
+        nativeSurfaceCoordinator.requestStill(surfaceKey);
       } else if (message.kind === "focused") {
         // Focus inside the child brings a floating surface forward, like a click in the host would.
         slotRef.current?.focus({ preventScroll: true });

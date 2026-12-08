@@ -207,7 +207,10 @@ function EmbeddedAppFrames({
             style={framesHidden ? hiddenFrameStyle(bridge.keepAliveWhenHidden) : undefined}
             sandbox={APP_FRAME_SANDBOX}
             allow={APP_FRAME_ALLOW}
-            onLoad={() => handleFrameLoad(frame.role, frame.key)}
+            onLoad={() => {
+              handleFrameLoad(frame.role, frame.key);
+              if (frame.role === "active") send({ kind: "content-ready" });
+            }}
             onError={() => handleFrameError(frame.role, frame.key)}
             onTransitionEnd={
               isExiting

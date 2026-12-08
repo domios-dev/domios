@@ -31,6 +31,11 @@ function rectsIntersect(a: CssRect, b: CssRect): boolean {
   );
 }
 
+/** A still shows a slot undistorted only at the size it was taken for. */
+export function stillFitsSlot(stillSize: { width: number; height: number } | undefined, rect: CssRect): boolean {
+  return stillSize !== undefined && Math.abs(stillSize.width - rect.width) < 0.5 && Math.abs(stillSize.height - rect.height) < 0.5;
+}
+
 export function sameCssRect(a: CssRect | null, b: CssRect | null, epsilon = 0.01): boolean {
   if (a === null || b === null) return a === b;
   return (
@@ -141,7 +146,11 @@ export function syncEntryFor(
   if (presentation.kind === "live") {
     return { key, bounds: snapToDevicePixels(presentation.rect, devicePixelRatio), visible: true };
   }
-  // An off-screen webview keeps its bounds: resizing it per frame makes WebKit relayout and
+  // A covered slot at rest moves its hidden webview there once, so its still has the slot's size.
+  if (presentation.kind === "covered" && presentation.reason !== "moving") {
+    return { key, bounds: snapToDevicePixels(presentation.rect, devicePixelRatio), visible: false };
+  }
+  // A hidden or moving webview keeps its bounds: resizing it per frame makes WebKit relayout and
   // repaint a page nobody sees (a busy one stalls the host). Going live moves it, then shows it.
   const bounds =
     previous?.bounds ??

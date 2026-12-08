@@ -42,6 +42,8 @@ export interface ForwardedShortcut {
 
 export type ChildToHostMessage =
   | { kind: "ready" }
+  /** The app's frame loaded: a still taken before now may show nothing of it. */
+  | { kind: "content-ready" }
   | { kind: "alive"; seq: number }
   | { kind: "ask-shortcut" }
   | { kind: "notice"; notice: { kind: "info" | "warn"; text: string } | null }
@@ -86,6 +88,7 @@ export function parseChildToHostMessage(value: unknown): ChildToHostMessage | nu
   if (!isRecord(value) || typeof value.kind !== "string") return null;
   switch (value.kind) {
     case "ready":
+    case "content-ready":
     case "ask-shortcut":
     case "focused":
     case "release-focus":

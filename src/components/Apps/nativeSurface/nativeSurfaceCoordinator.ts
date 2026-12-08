@@ -9,7 +9,8 @@
  * - host cover (area Ask, "stopped · Reload"), or a move or resize of the slot in progress.
  * Covering takes a snapshot of the live webview first, then hides the webview and shows the
  * snapshot in the slot, so the swap is invisible; the webview goes live again once the cover ends.
- * A surface covered straight from hidden or under a drag gets its still once nothing moves.
+ * A surface covered straight from hidden or under a drag gets its still once nothing moves; a
+ * still is retaken when the slot size changes or the app's frame loads.
  * Host UI that floats above app slots without a portal must carry `data-host-layer`.
  */
 import {
@@ -24,6 +25,7 @@ import {
   orphanedSurfaceKeys,
   sameCssRect,
   revealStep,
+  stillFitsSlot,
   surfacesHeldOverCovering,
   syncEntryFor,
   type CssRect,
@@ -49,6 +51,8 @@ interface NativeSurfaceRegistration {
   hasHostCover: () => boolean;
   /** Takes a snapshot of the live webview and shows it in the slot; resolves either way. */
   captureSnapshot: () => Promise<void>;
+  /** The still no longer fits the slot; the slot shows its background until a new one arrives. */
+  dropSnapshot: () => void;
   onPresentation: (presentation: SurfacePresentation, phase: CoverPhase) => void;
   /** The live webview is placed and visible again, so a covering snapshot may go. */
   onLiveApplied: () => void;
@@ -112,6 +116,8 @@ class NativeSurfaceCoordinator {
   private readonly revealArmed = new Set<string>();
   /** Covered without a still (from hidden, or under a drag): one is taken once things are at rest. */
   private readonly stillWanted = new Set<string>();
+  /** Slot size each surface's last still was requested at. */
+  private readonly stillSize = new Map<string, { width: number; height: number }>();
   /** Shell commands run concurrently, so a mount waits for the same key's unmount to finish. */
   private readonly unmounting = new Map<string, Promise<void>>();
   private frame: number | null = null;
@@ -208,6 +214,14 @@ class NativeSurfaceCoordinator {
     this.awaitingLive.delete(key);
     this.movedDuringInteraction.delete(key);
     this.stillWanted.delete(key);
+    this.stillSize.delete(key);
+  }
+
+  /** The page changed in a way a covered surface's still cannot show (its app frame loaded). */
+  requestStill(key: string): void {
+    if (!this.registrations.has(key)) return;
+    this.stillWanted.add(key);
+    this.invalidate();
   }
 
   private get interactionActive(): boolean {
@@ -329,6 +343,7 @@ class NativeSurfaceCoordinator {
     const entries: NativeSurfaceSyncEntry[] = [];
     const becameLive: string[] = [];
     const decided: DecidedSurface[] = [];
+    const stills: NativeSurfaceRegistration[] = [];
 
     for (const registration of this.registrations.values()) {
       const key = registration.key;
@@ -359,6 +374,7 @@ class NativeSurfaceCoordinator {
           this.stillWanted.add(key);
         } else if (previousPhase === "live") {
           state.phase = "covering";
+          this.stillSize.set(key, { width: presentation.rect.width, height: presentation.rect.height });
           // Without a snapshot the slot shows its background while covered; it never stays live under host UI.
           const snapshot = registration.captureSnapshot().catch(() => undefined);
           void Promise.race([snapshot, coverDeadline()]).then(() => {
@@ -374,9 +390,15 @@ class NativeSurfaceCoordinator {
         state.phase = presentation.kind;
         this.stillWanted.delete(key);
       }
-      if (state.phase === "covered" && !this.interactionActive && this.ready.has(key) && this.stillWanted.delete(key)) {
-        // The webview is already hidden; its still comes from WebKit without a screen update.
-        void registration.captureSnapshot().catch(() => undefined);
+      if (presentation.kind === "covered" && state.phase === "covered" && this.stillSize.has(key) && !stillFitsSlot(this.stillSize.get(key), presentation.rect)) {
+        registration.dropSnapshot();
+        this.stillSize.delete(key);
+        this.stillWanted.add(key);
+      }
+      if (presentation.kind === "covered" && state.phase === "covered" && !this.interactionActive && this.ready.has(key) && this.stillWanted.delete(key)) {
+        // Taken once this pass's bounds are applied; the hidden webview renders without a screen update.
+        this.stillSize.set(key, { width: presentation.rect.width, height: presentation.rect.height });
+        stills.push(registration);
       }
       decided.push({ registration, state, presentation, previousPhase, z });
     }
@@ -428,12 +450,19 @@ class NativeSurfaceCoordinator {
         this.registrations.get(key)?.onLiveApplied();
       }
     };
+    const takeStills = () => {
+      for (const registration of stills) void registration.captureSnapshot().catch(() => undefined);
+    };
     if (changed.length > 0) {
       void syncNativeSurfaces(changed, { width: window.innerWidth * dpr, height: window.innerHeight * dpr })
         .catch(() => undefined)
-        .then(() => requestAnimationFrame(settleLive));
-    } else if (this.awaitingLive.size > 0) {
-      settleLive();
+        .then(() => {
+          takeStills();
+          requestAnimationFrame(settleLive);
+        });
+    } else {
+      takeStills();
+      if (this.awaitingLive.size > 0) settleLive();
     }
     if (this.activeAnimations > 0) this.invalidate();
   }

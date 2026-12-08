@@ -21,6 +21,7 @@ import {
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
+import { traceDockEvent } from "./dockZoneTrace";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
@@ -191,6 +192,7 @@ export function WorkspaceAppHostLayer({
     const previous = settledWorkspaceIdRef.current;
     settledWorkspaceIdRef.current = activeWorkspaceId;
     if (appSelectionLeftBehind(selectionRef.current, previous, activeWorkspaceId)) {
+      traceDockEvent({ cause: "app-tab-left-behind", app: selectionRef.current.activeAppId, from: previous, to: activeWorkspaceId });
       workspaceAppsSelectionStore.close();
     }
   }, [activeWorkspaceId]);

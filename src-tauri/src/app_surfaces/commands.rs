@@ -251,6 +251,10 @@ pub(crate) async fn app_surface_probe_report(
     report: serde_json::Value,
 ) -> Result<(), String> {
     require_host(&webview)?;
+    if let Some(event) = report.get("dockZones") {
+        log::info!(target: "app_surfaces", "dock zones {event}");
+        return Ok(());
+    }
     let (syncs, passes, placements) = probe::take();
     let registered = registry().lock().surface_count();
     let webviews = native::surface_webview_count(&app);
