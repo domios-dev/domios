@@ -2,10 +2,10 @@ import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 
-export function createMarkdownParser<T>(parse: (source: string) => T, maxChars = 500_000, maxEntries = 3000) {
+export function createMarkdownParser<T>(parse: (source: string) => T, maxChars = 150_000, maxEntries = 256) {
   const cache = new Map<string, T>();
   let chars = 0;
-  return (source: string): T => {
+  const run = Object.assign((source: string): T => {
     if (cache.has(source)) {
       const hit = cache.get(source)!;
       cache.delete(source);
@@ -23,7 +23,12 @@ export function createMarkdownParser<T>(parse: (source: string) => T, maxChars =
       cache.delete(oldest);
     }
     return tree;
-  };
+  }, {
+    forget(source: string): void {
+      if (cache.delete(source)) chars -= source.length;
+    },
+  });
+  return run;
 }
 
 interface Point { line: number; column: number; offset?: number }
@@ -92,7 +97,11 @@ function openItemIndex(items: readonly SyntaxNode[], source: string): number {
  * Appending to a source re-parses only from its last open root block; earlier blocks are shared, so trees are immutable.
  * Reference definitions resolve across the whole document, so sources that may contain one always parse in full.
  */
-export function createIncrementalMarkdownParser<T extends SyntaxRoot>(parse: (source: string) => T, maxStreams = 8) {
+export function createIncrementalMarkdownParser<T extends SyntaxRoot>(
+  parse: (source: string) => T,
+  maxStreams = 8,
+  onSupersede?: (previousSource: string) => void,
+) {
   const streams: Array<{ source: string; tree: T }> = [];
   return (source: string): T => {
     if (source.includes("]:")) return parse(source);
@@ -106,6 +115,7 @@ export function createIncrementalMarkdownParser<T extends SyntaxRoot>(parse: (so
       streams.unshift(previous);
       return previous.tree;
     }
+    if (previous) onSupersede?.(previous.source);
     const tree = previous ? extend(previous, source, parse) : parse(source);
     streams.unshift({ source, tree });
     if (streams.length > maxStreams) streams.length = maxStreams;
@@ -143,7 +153,15 @@ function extend<T extends SyntaxRoot>({ source: previousSource, tree: previous }
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 type MarkdownRoot = ReturnType<typeof parser.parse>;
-export const parsedMarkdown = createMarkdownParser(createIncrementalMarkdownParser((source: string) => parser.parse(source) as MarkdownRoot & SyntaxRoot));
+// Evict superseded streaming prefixes from the outer LRU so intermediate chunks do not accumulate.
+let forgetParsedMarkdown: ((source: string) => void) | undefined;
+const incrementalMarkdown = createIncrementalMarkdownParser(
+  (source: string) => parser.parse(source) as MarkdownRoot & SyntaxRoot,
+  8,
+  (previousSource) => forgetParsedMarkdown?.(previousSource),
+);
+export const parsedMarkdown = createMarkdownParser(incrementalMarkdown);
+forgetParsedMarkdown = parsedMarkdown.forget;
 
 export function remarkCachedParse(this: Processor) {
   // Shared trees are never mutated: remark transformers here copy the paths they change.

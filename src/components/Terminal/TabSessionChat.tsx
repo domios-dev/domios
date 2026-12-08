@@ -41,7 +41,7 @@ import { createDocumentInventory } from "./chatDocuments";
 import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
-import { memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "../../lib/bridge";
 import { chatDaySeparators, chatLocalDay, isUndatedTranscriptRow, messageRowTime, isSessionIntentOnlyMessage } from "@codeterm/chat-ui";
 import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider, extractPlanRefs } from "@codeterm/chat-ui";
@@ -107,7 +107,7 @@ import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
 import { useOutboundReportRows } from "./useOutboundReportRows";
 import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
-import { chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
+import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
 import { firstTurnLocalSends, isLocalSendRow, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
 import { dockedTabFailure, type RestoreStageView } from "../../lib/restoreStageView";
@@ -378,7 +378,7 @@ function TabSessionChatBody({
   const restoreLoadRefused = effectiveRestoreState(runtime.state) !== null || runtimeSessionUnavailable(runtime.state);
   const undelivered = useMemo(() => sendsOfCurrentAttempt(undeliveredSends(deliverySends), tab?.pty_id, tab?.session_binding_nonce),
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
-  const setupView = showRemoteState ? { kind: "none" as const } : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? { kind: "none" as const } : chatBodyView({
+  const setupView = showRemoteState ? CHAT_BODY_NONE : runtimeUnavailable && snapshotReady && !tabLock.locked && attachmentState !== "failed" && bootSetupView.kind !== "launch_failed" ? CHAT_BODY_NONE : chatBodyView({
     restoreLoadRefused,
     firstTurnReady,
     hasTranscript,
@@ -473,9 +473,8 @@ function TabSessionChatBody({
   const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
   const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: choiceHost, appEmbed: appEmbedHost }), [tabBlockHost, choiceHost, appEmbedHost]);
 
-  const willSendMessage = useLatestCallback(() => {
-    followSentMessage();
-  }, [followSentMessage]);
+  const willSendMessage = useLatestCallback(() => { followSentMessage(); }, []);
+  const resendRecovery = useLatestCallback((text: string) => submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError), [tabId]);
 
   const [answeredInteractiveIds, setAnsweredInteractiveIds] = useState<Set<string>>(new Set());
   const [pendingThreadRevertTurn, setPendingThreadRevertTurn] = useState<string | null>(null);
@@ -935,26 +934,69 @@ function TabSessionChatBody({
 
   // With a composer card, the live status sits in its toolbar (dots and what the agent is doing); without one it
   // keeps its own row above the bubble, where it also carries the agent's identity and Stop.
-  const composerStatus = <AgentStateIndicator
-    tab={tab}
-    activity={composerActivity}
-    activeTool={activeComposerTool}
-    runtimeState={runtime.state}
-    suppressLastTurn={sendFeedback.unsettled}
-    showActivity={!showRemoteState && setupView.kind === "none" && !chatLoading}
-    channelLoadingLabel={chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
-      ? `${provider?.displayName ?? tabProvider} loading chat` : undefined}
-    providerName={provider?.displayName ?? tabProvider}
-    identityLabel={identityLabel}
-    identityElsewhere={showChatComposer}
-    model={workingModelBadge}
-    reasoningEffort={tab?.reasoning_effort_identity}
-    className="ct-composer-lane mx-auto w-full"
-    onStop={canInterrupt && !showChatComposer ? handleStopAgent : undefined}
-    onCancel={effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent}
-    onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
-    renderIdentity={tab ? (label) => <TabStatusLineModelPicker tab={tab} label={label} /> : undefined}
-  />;
+  const composerProviderName = provider?.displayName ?? tabProvider;
+  const showComposerActivity = !showRemoteState && setupView.kind === "none" && !chatLoading;
+  const channelLoadingLabel = chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
+    ? `${composerProviderName} loading chat` : undefined;
+  const renderComposerIdentity = useCallback((label: string) => (tab ? <TabStatusLineModelPicker tab={tab} label={label} /> : null), [tab]);
+  const statusOnStop = canInterrupt && !showChatComposer ? handleStopAgent : undefined;
+  const statusOnCancel = effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent;
+  const statusOnOpenTerminal = effectiveChatBackend ? undefined : onOpenTerminalFallback;
+  const composerStatus = useMemo(() => (
+    <AgentStateIndicator tab={tab} activity={composerActivity} activeTool={activeComposerTool} runtimeState={runtime.state}
+      suppressLastTurn={sendFeedback.unsettled} showActivity={showComposerActivity} channelLoadingLabel={channelLoadingLabel}
+      providerName={composerProviderName} identityLabel={identityLabel} identityElsewhere={showChatComposer}
+      model={workingModelBadge} reasoningEffort={tab?.reasoning_effort_identity} className="ct-composer-lane mx-auto w-full"
+      onStop={statusOnStop} onCancel={statusOnCancel} onOpenTerminal={statusOnOpenTerminal}
+      renderIdentity={tab ? renderComposerIdentity : undefined} />
+  ), [tab, composerActivity, activeComposerTool, runtime.state, sendFeedback.unsettled, showComposerActivity, channelLoadingLabel,
+    composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
+
+  const toolbarOnStop = canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined;
+  const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
+  const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
+  const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder;
+  const turnInProgress = agentActivity.active || agentActivity.kind === "waiting-on-user";
+  const composerDock = useMemo(() => (
+    <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>
+      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress}
+        above={(isWatcherTab && watcherSpec) || showChatComposer ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
+        {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
+        {isWatcherTab && watcherSpec ? (
+          <WatcherReadOnlyBar watcher={watcherSpec} modelBubble={watcherModelBubble} />
+        ) : (
+          <>
+            <div ref={setContextSlot} className="ct-ctx-slot">
+              {!showChatComposer && sendFeedback.items.length > 0 && (
+                <div className="ct-ctx"><ComposerQueueTray key={tabId} tabId={tabId} items={sendFeedback.items} editable={queueEditable} inline /></div>
+              )}
+            </div>
+            {deliveryPlansSink}
+            {tab?.managed && <ManagedTabBar managed={tab.managed} activity={agentActivity} onStop={handleStopAgent} />}
+            {inputStatus && <div className="ct-composer-lane mx-auto w-full">{inputStatus}</div>}
+            {pendingThreadRevertTurn && <ThreadRevertConfirmation turnId={pendingThreadRevertTurn} onCancel={() => setPendingThreadRevertTurn(null)}
+              onConfirm={(turnId) => { setPendingThreadRevertTurn(null); void runThreadHistory("revert", turnId, true); }} />}
+            {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
+            {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus} label={toolbarLabel} onStop={toolbarOnStop} queued={queuedSendCount}>
+              <ChatComposer idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)} tabId={tabId} tabProvider={tabProvider}
+                isActive={isActive} pendingPrompt={pendingPrompt}
+                promptDock={dockPrompt && !readOnly ? <ComposerApprovalDock prompt={dockPrompt} tabId={tabId} active={isActive} onRespond={handleRespondPrompt} /> : undefined}
+                attachments={attachments} addAttachments={addAttachments} removeAttachment={removeAttachment} clearAttachments={clearAttachments}
+                handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
+                contextSlot={contextSlot} queueItems={sendFeedback.items} queueEditable={queueEditable} onWillSendMessage={willSendMessage}
+                addOptimistic={addOptimistic} updateOptimistic={updateOptimistic} observeChatSendStatus={observeChatSendStatus}
+                showComposerError={showComposerError} sendUnavailableReason={composerUnavailableReason} />
+            </ComposerToolbarProvider>}
+          </>
+        )}
+      </ChatComposerSurface>
+    </ComposerBackgroundWorkProvider>
+  ), [tabId, allMessages, tab, tabLock, setupView, tabProvider, turnInProgress, isWatcherTab, watcherSpec, showChatComposer, composerStatus,
+    remoteChatReconnecting, remoteChat.state, watcherModelBubble, sendFeedback.items, queueEditable, deliveryPlansSink, agentActivity,
+    handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, queuedSendCount,
+    ptyComposerPlaceholder, signInState, isActive, pendingPrompt, dockPrompt, readOnly, handleRespondPrompt, attachments, addAttachments,
+    removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
+    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerUnavailableReason]);
 
   return (
     <ChatHighlightBudgetProvider>
@@ -1120,71 +1162,10 @@ function TabSessionChatBody({
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
         composerError={composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
         bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={provider?.displayName ?? "The agent"}
-        onResend={readOnly ? undefined : text => submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError)} />
+        onResend={readOnly ? undefined : resendRecovery} />
       {uploadStatus}
       <RecoveryDock />
-      <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>
-      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={agentActivity.active || agentActivity.kind === "waiting-on-user"}
-        above={(isWatcherTab && watcherSpec) || showChatComposer ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
-        {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
-      {isWatcherTab && watcherSpec ? (
-        <WatcherReadOnlyBar
-          watcher={watcherSpec}
-          modelBubble={watcherModelBubble}
-        />
-      ) : (
-      <>
-      <div ref={setContextSlot} className="ct-ctx-slot">
-        {!showChatComposer && sendFeedback.items.length > 0 && (
-          <div className="ct-ctx">
-            <ComposerQueueTray key={tabId} tabId={tabId} items={sendFeedback.items} editable={queueEditable} inline />
-          </div>
-        )}
-      </div>
-      {deliveryPlansSink}
-      {tab?.managed && <ManagedTabBar managed={tab.managed} activity={agentActivity} onStop={handleStopAgent} />}
-      {inputStatus && <div className="ct-composer-lane mx-auto w-full">{inputStatus}</div>}
-      {pendingThreadRevertTurn && <ThreadRevertConfirmation
-        turnId={pendingThreadRevertTurn}
-        onCancel={() => setPendingThreadRevertTurn(null)}
-        onConfirm={(turnId) => {
-          setPendingThreadRevertTurn(null);
-          void runThreadHistory("revert", turnId, true);
-        }}
-      />}
-        {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
-        {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus}
-          label={identityLabel ?? agentIdentity(provider?.displayName ?? tabProvider, workingModelBadge, tab?.reasoning_effort_identity)}
-          onStop={canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined}
-          queued={queuedSendCount}><ChatComposer
-          idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)}
-          tabId={tabId}
-          tabProvider={tabProvider}
-          isActive={isActive}
-          pendingPrompt={pendingPrompt}
-          promptDock={dockPrompt && !readOnly ? <ComposerApprovalDock prompt={dockPrompt} tabId={tabId} active={isActive} onRespond={handleRespondPrompt} /> : undefined}
-          attachments={attachments}
-          addAttachments={addAttachments}
-          removeAttachment={removeAttachment}
-          clearAttachments={clearAttachments}
-          handlePasteEvent={pasteIntoComposer}
-          inlineAttachmentSink={inlineSinkRef}
-          pluginError={!remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null}
-          sessionIntent={sessionIntent}
-          contextSlot={contextSlot}
-          queueItems={sendFeedback.items}
-          queueEditable={queueEditable}
-          onWillSendMessage={willSendMessage}
-          addOptimistic={addOptimistic}
-          updateOptimistic={updateOptimistic}
-          observeChatSendStatus={observeChatSendStatus}
-          showComposerError={showComposerError}
-          sendUnavailableReason={remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder}
-        /></ComposerToolbarProvider>}
-      </>
-      )}
-      </ChatComposerSurface>
-      </ComposerBackgroundWorkProvider>
+      {composerDock}
     </div>
     </HistoryGapProvider>
     </PluginNameProvider>

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { Tab } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
@@ -11,7 +12,7 @@ import { restartRecovery } from "./recovery/restartRecovery";
 import { LostTurnRecovery } from "./recovery/LostTurnRecovery";
 
 /** The chat tab's problems that no other surface owns. */
-export function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
+export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
   tabId: string;
   tab: Tab | null | undefined;
   activity: TabActivity;
@@ -38,7 +39,7 @@ export function ChatTabRecovery({ tabId, tab, activity, restartable, composerErr
     {heldElsewhere > 0 && <RecoveryNotice cause="held" severity="yellow" testId="chat-unowned-held"
       title={`${heldElsewhere} ${heldElsewhere === 1 ? "message" : "messages"} from another window held for this agent`} />}
   </>;
-}
+});
 
 /** The lowest-ranked runtime card: shows only when no more specific surface describes the same failure. */
 function StripFailureRecovery({ tabId, label }: { tabId: string; label: string }) {

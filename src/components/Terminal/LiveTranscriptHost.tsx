@@ -70,6 +70,20 @@ import { useLiveTranscriptCapture } from "./voice/useLiveTranscriptCapture";
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 let nextGlobalSnapshotVersion = 0;
 let nextSnapshotEpochSeq = 0;
+const EMPTY_BOUND_SESSIONS: ReadonlyArray<{ app: ActiveAppInstance; tab: Tab }> = [];
+const EMPTY_TAB_ID_SET: ReadonlySet<string> = new Set();
+
+function boundSessionsEqual(
+  left: ReadonlyArray<{ app: ActiveAppInstance; tab: Tab }>,
+  right: ReadonlyArray<{ app: ActiveAppInstance; tab: Tab }>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    if (left[index].app !== right[index].app || left[index].tab !== right[index].tab) return false;
+  }
+  return true;
+}
 
 const GENERAL_SETUP_PROMPT =
   "Set up Live Transcript for me (clicking Set up with General is my consent to install what dictation needs). Keep it fast: skip `mem search`, `domios docs`, `--help`, `channel list/diff`, `plugin get`, and `domios live-transcript status` (live-transcript status is owner-only); plugin verbs take no `--json`.\n" +
@@ -160,11 +174,14 @@ function scheduleArrivalMarker(appId: string): void {
 
 export function LiveTranscriptHost({ children }: { children: ReactNode }) {
   const store = useMuxStateStore();
-  const tabs = useMuxSelector((state) => state.tabs);
   const identity = useMuxSelector(webRequestContext);
   const allApps = useAllApps(true);
   const allAppsRef = useRef(allApps.active);
   allAppsRef.current = allApps.active;
+  const liveTranscriptApps = useMemo(
+    () => allApps.active.filter((app) => isLiveTranscriptApp(app)),
+    [allApps.active],
+  );
   const [autoStartByTab, setAutoStartByTab] = useState<Record<string, number>>({});
   const [activeCaptureByTab, setActiveCaptureByTab] = useState<Record<string, boolean>>({});
   const [indicatorByTab, setIndicatorByTab] = useState<Record<string, LiveTranscriptIndicatorState>>({});
@@ -187,29 +204,32 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
   const activeCaptureByTabRef = useRef(activeCaptureByTab);
   activeCaptureByTabRef.current = activeCaptureByTab;
 
-  // Live Transcript is a single global instance; if a stale duplicate ever appears
-  // transiently, keep the instance whose tab currently owns capture.
-  const boundSessions = useMemo(() => {
-    if (!directTranscriptAvailable()) return [];
-    let chosen: { app: ActiveAppInstance; tab: Tab } | null = null;
-    for (const app of allApps.active) {
-      if (!isLiveTranscriptApp(app)) continue;
-      const scope = resolveAppScope(app);
-      if (scope.kind !== "tab") continue;
-      const tab = tabs[scope.tab_id];
-      if (!tab || !usableTab(tab)) continue;
-      if (!chosen) {
-        chosen = { app, tab };
-      } else if (activeCaptureByTab[tab.id] && !activeCaptureByTab[chosen.tab.id]) {
-        chosen = { app, tab };
+  // Live Transcript is a single global instance; select only its bound tab so unrelated mux tab updates do not re-render consumers.
+  const selectBoundSessions = useCallback(
+    (state: { tabs: Record<string, Tab> }): ReadonlyArray<{ app: ActiveAppInstance; tab: Tab }> => {
+      if (!directTranscriptAvailable() || liveTranscriptApps.length === 0) return EMPTY_BOUND_SESSIONS;
+      let chosen: { app: ActiveAppInstance; tab: Tab } | null = null;
+      for (const app of liveTranscriptApps) {
+        const scope = resolveAppScope(app);
+        if (scope.kind !== "tab") continue;
+        const tab = state.tabs[scope.tab_id];
+        if (!tab || !usableTab(tab)) continue;
+        if (!chosen) {
+          chosen = { app, tab };
+        } else if (activeCaptureByTab[tab.id] && !activeCaptureByTab[chosen.tab.id]) {
+          chosen = { app, tab };
+        }
       }
-    }
-    return chosen ? [chosen] : [];
-  }, [activeCaptureByTab, allApps.active, tabs]);
+      return chosen ? [chosen] : EMPTY_BOUND_SESSIONS;
+    },
+    [activeCaptureByTab, liveTranscriptApps],
+  );
+  const boundSessions = useMuxSelector(selectBoundSessions, boundSessionsEqual);
+  const boundTabId = boundSessions[0]?.tab.id ?? null;
 
   const sessionTabIds = useMemo(
-    () => new Set(boundSessions.map((entry) => entry.tab.id)),
-    [boundSessions],
+    () => (boundTabId ? new Set([boundTabId]) : EMPTY_TAB_ID_SET),
+    [boundTabId],
   );
 
   const reportCaptureState = useCallback(

@@ -19,6 +19,7 @@ export interface ComposerSendQueue {
 }
 
 export const EMPTY_QUEUE: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+const EMPTY_QUEUE_ITEMS: QueuedSendItem[] = [];
 
 export function applyQueuedSendEdit(send: DeliverySend, edit: QueuedSendEdit): DeliverySend {
   if (send.correlationId !== edit.correlationId || (send.status && send.status.send_id !== edit.sendId)
@@ -37,10 +38,11 @@ export function applyQueuedSendEdit(send: DeliverySend, edit: QueuedSendEdit): D
 export function composerSendFeedback(
   sends: readonly DeliverySend[], statuses: readonly ChatSendStatus[], queue: ComposerSendQueue,
 ) {
-  const items = queue.items.filter(item => {
+  const filtered = queue.items.filter(item => {
     const status = statuses.find(status => status.send_id === item.sendId);
     return !status || status.state === "held";
   });
+  const items = filtered.length > 0 ? filtered : EMPTY_QUEUE_ITEMS;
   const sending = sends.some(send => {
     if (send.dismissed || send.status?.system_send) return false;
     const state = deliveryPresentation(send);

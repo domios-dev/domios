@@ -1,4 +1,4 @@
-import { createContext, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
+import { createContext, memo, useMemo, useRef, type MutableRefObject, type ReactNode } from "react";
 import type { Tab } from "../../lib/types";
 import { TabStatusLineModelPicker } from "./StatusLineModelPicker";
 
@@ -17,7 +17,7 @@ export const ComposerToolbarContext = createContext<ComposerToolbarSlots>({});
 /** The current Stop, behind a ref that never changes, so Esc in the composer can press it without re-rendering it. */
 export const ComposerStopRefContext = createContext<MutableRefObject<(() => void) | undefined>>({ current: undefined });
 
-export function ComposerToolbarProvider({ tab, label, onStop, queued = 0, status, children }: {
+export const ComposerToolbarProvider = memo(function ComposerToolbarProvider({ tab, label, onStop, queued = 0, status, children }: {
   tab?: Tab | null;
   label: string;
   onStop?: () => void;
@@ -36,4 +36,4 @@ export function ComposerToolbarProvider({ tab, label, onStop, queued = 0, status
   return <ComposerStopRefContext.Provider value={stopRef}>
     <ComposerToolbarContext.Provider value={value}>{children}</ComposerToolbarContext.Provider>
   </ComposerStopRefContext.Provider>;
-}
+});

@@ -80,15 +80,25 @@ export function RateUsTray({ locked = false, now = Date.now }: { locked?: boolea
   }, []);
 
   const finished = state === null || state.done;
+  const wasDue = useRef(false);
   useEffect(() => {
     if (finished) return;
     const note = () => {
       const previous = current.current;
       if (!previous) return;
-      const next = recordActivity(previous, now());
+      const timestamp = now();
+      const next = recordActivity(previous, timestamp);
       if (next !== previous) persist(next);
-      setBlocked(attentionElsewhere());
-      setTick((tick) => tick + 1);
+      const nextDue = isRateUsDue(next, timestamp);
+      if (nextDue) {
+        setBlocked(attentionElsewhere());
+      } else {
+        setBlocked(false);
+      }
+      if (nextDue !== wasDue.current) {
+        wasDue.current = nextDue;
+        setTick((tick) => tick + 1);
+      }
     };
     note();
     const options = { capture: true, passive: true } as const;
