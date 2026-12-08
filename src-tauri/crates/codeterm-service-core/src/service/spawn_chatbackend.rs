@@ -392,6 +392,15 @@ impl ServiceContext {
                     tab.cwd = Some(dir.clone());
                 }
             }
+            super::spawn::inherit_remote_origin_from_callers(
+                &mut mux,
+                &tab_id,
+                &[
+                    launch.and_then(|l| l.params.spawned_by_tab_id.as_deref()),
+                    spec.creator_tab_id.as_deref(),
+                    spec.parent_tab_id.as_deref(),
+                ],
+            );
         }
         if let Some(ref role) = role {
             let role_result = self.assign_chatbackend_spawn_role(

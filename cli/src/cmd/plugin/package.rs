@@ -293,14 +293,13 @@ pub(crate) fn import_preview_lines(value: &Value) -> Vec<String> {
         .and_then(|c| c.get("decision_id"))
         .and_then(Value::as_str)
         .is_some();
-    lines.push(
-        "consent: explicit owner approval required (unsigned third-party plugin)".to_string(),
-    );
+    lines.push("consent: explicit confirmation required (unsigned third-party plugin)".to_string());
     if has_decision {
         lines.push("hint: run again with --accept to approve and install".to_string());
     } else {
         lines.push(
-            "hint: ask the owner to import this plugin from the Store or owner CLI".to_string(),
+            "hint: import unavailable for this caller (confined launch profile or insufficient access)"
+                .to_string(),
         );
     }
     lines

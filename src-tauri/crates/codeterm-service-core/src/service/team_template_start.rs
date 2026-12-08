@@ -20,7 +20,7 @@ use super::ServiceContext;
 mod consent;
 mod resolve;
 
-pub use consent::{consent_reasons, ConsentLedger};
+pub use consent::{consent_reasons, ConsentActor, ConsentLedger};
 pub use resolve::{
     builtin_templates, host_policy, refuse_host_owned_roles, resolve, ResolvedTemplate,
 };

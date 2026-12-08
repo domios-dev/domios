@@ -562,7 +562,7 @@ fn refresh_fetched_channel_with_commit(
         path.file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("channel"),
-        uuid::Uuid::new_v4()
+        crate::util::short_scratch_id()
     ));
     if tmp.exists() {
         fs::remove_dir_all(&tmp).map_err(|e| local(format!("clear {}: {e}", tmp.display())))?;

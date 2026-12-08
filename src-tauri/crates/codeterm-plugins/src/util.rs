@@ -80,10 +80,15 @@ pub(super) fn local_path_from_url(value: &str) -> Option<PathBuf> {
     }
 }
 
+/// Short random suffix for scratch dirs: full UUIDs nested twice overflowed Windows MAX_PATH.
+pub(crate) fn short_scratch_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
+}
+
 pub(super) fn clone_git_channel(source: &ChannelSource, cache_path: &Path) -> Result<(), String> {
     // Unique scratch dir per clone: a fixed "<cache>.git-clone" let racing clones of one
     // channel share a working tree and corrupt each other's git metadata.
-    let tmp = cache_path.with_extension(format!("git-clone-{}", uuid::Uuid::new_v4()));
+    let tmp = cache_path.with_extension(format!("clone-{}", short_scratch_id()));
     if tmp.exists() {
         fs::remove_dir_all(&tmp).map_err(|e| format!("clear {}: {e}", tmp.display()))?;
     }

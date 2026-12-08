@@ -41,6 +41,7 @@ const LEAF_FIELDS: &[&str] = &[
     "report_target_tab_id",
     "report_target_mesh_peer",
     "ownership",
+    "remote_origin_peer_id",
     "can_spawn",
     "depth",
     "chat_view",
@@ -198,6 +199,7 @@ fn valid_leaf_value(field: &str, value: &Value) -> bool {
         | "spawned_by_tab_id"
         | "report_target_tab_id"
         | "report_target_mesh_peer"
+        | "remote_origin_peer_id"
         | "audience"
         | "agent_session_model"
         | "agent_planned_model"

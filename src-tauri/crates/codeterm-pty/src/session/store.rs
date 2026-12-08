@@ -211,6 +211,8 @@ pub enum SplitNodeSnapshot {
         report_target_mesh_peer: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         ownership: Option<codeterm_types::pty::RemoteOwnership>,
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        remote_origin_peer_id: Option<String>,
         /// Can spawn children.
         #[serde(default)]
         can_spawn: bool,

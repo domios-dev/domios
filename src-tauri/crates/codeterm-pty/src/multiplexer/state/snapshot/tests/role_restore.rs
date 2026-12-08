@@ -30,6 +30,7 @@ fn role_claim_leaf(role: &str, role_profile: Option<&str>) -> SplitNodeSnapshot 
         report_target_tab_id: None,
         report_target_mesh_peer: None,
         ownership: None,
+        remote_origin_peer_id: None,
         can_spawn: true,
         depth: 1,
         chat_view: Some(false),

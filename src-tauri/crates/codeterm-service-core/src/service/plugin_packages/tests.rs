@@ -3,9 +3,10 @@ use std::path::Path;
 
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::package_container::{PACKAGE_FORMAT_VERSION, PACKAGE_MANIFEST_FILE};
-use crate::service::team_template_start::ConsentLedger;
+use crate::service::team_template_start::{ConsentActor, ConsentLedger};
 use crate::service::test_fixture::ServiceFixture;
 use crate::service::workspace_apps::{ListAppsFilter, WorkspaceAppError};
+use codeterm_types::plan::{ExecutionIntent, ExecutionSandboxPolicy};
 
 use super::format::{pack_dompl, read_dompl};
 use super::ops::{export_dompl_bytes, import_dompl_with_ledger, preview_dompl_import_with_ledger};
@@ -112,7 +113,7 @@ fn export_preview_consent_refusal_and_import_round_trip() {
     )
     .unwrap();
 
-    // Agent preview sees sensitive permissions and doc head, but receives NO decision_id.
+    // Local unconfined agent preview sees sensitive permissions, doc head, and receives a decision_id.
     let agent_preview =
         preview_dompl_import_with_ledger(&fixture.service, Some(&tab_id), &exported.bytes, &ledger)
             .expect("agent preview");
@@ -121,7 +122,11 @@ fn export_preview_consent_refusal_and_import_round_trip() {
     assert!(agent_preview.unsigned);
     assert!(agent_preview.consent.required);
     assert!(!agent_preview.consent.accepted);
-    assert!(agent_preview.consent.decision_id.is_none());
+    let agent_decision_id = agent_preview
+        .consent
+        .decision_id
+        .clone()
+        .expect("unconfined agent decision_id");
     assert_eq!(agent_preview.doc_source.as_deref(), Some("SKILL.md"));
     assert!(agent_preview
         .doc_preview
@@ -141,7 +146,84 @@ fn export_preview_consent_refusal_and_import_round_trip() {
         .iter()
         .any(|p| p.category == "host_io" && p.key == "subprocess"));
 
-    // Owner preview receives decision_id.
+    // Agent without decision_id is refused with ConsentRequired; with decision_id succeeds and
+    // records the agent tab as the consent actor.
+    let agent_no_consent = import_dompl_with_ledger(
+        &fixture.service,
+        Some(&tab_id),
+        &exported.bytes,
+        PluginPackageImportRequest::default(),
+        &ledger,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        agent_no_consent,
+        PluginPackageError::ConsentRequired { .. }
+    ));
+
+    let agent_imported = import_dompl_with_ledger(
+        &fixture.service,
+        Some(&tab_id),
+        &exported.bytes,
+        PluginPackageImportRequest {
+            decision_id: Some(agent_decision_id.clone()),
+            ..Default::default()
+        },
+        &ledger,
+    )
+    .expect("unconfined agent import with decision_id succeeds");
+    assert_eq!(agent_imported.id, "greeter-ext");
+    let dompl_consent_id = format!("dompl:{}", exported.content_hash);
+    assert_eq!(
+        ledger.accepted_actor(&dompl_consent_id),
+        Some(ConsentActor::AgentTab {
+            tab_id: tab_id.clone(),
+        })
+    );
+    fs::remove_dir_all(Path::new(&agent_imported.path)).unwrap();
+
+    // Confined agent tab gets no decision_id and is refused Forbidden even with a decision_id.
+    let confined_tab = {
+        let mut mux = fixture.service.mux.write();
+        let ws_id = mux.find_workspace_for_tab(&tab_id).unwrap();
+        let id = mux.create_tab(&ws_id).unwrap();
+        if let Some(tab) = mux.get_tab_mut(&id) {
+            tab.restorable_launch.execution_sandbox = Some(ExecutionSandboxPolicy {
+                intent: ExecutionIntent::ReadOnly,
+                cwd: fixture.service.agent_pad_data_dir.display().to_string(),
+                launch_args: Vec::new(),
+                runtime_mode: None,
+                writable_roots: Vec::new(),
+                environment: Default::default(),
+            });
+        }
+        id
+    };
+    let confined_preview = preview_dompl_import_with_ledger(
+        &fixture.service,
+        Some(&confined_tab),
+        &exported.bytes,
+        &ledger,
+    )
+    .expect("confined preview");
+    assert!(confined_preview.consent.decision_id.is_none());
+    let confined_err = import_dompl_with_ledger(
+        &fixture.service,
+        Some(&confined_tab),
+        &exported.bytes,
+        PluginPackageImportRequest {
+            decision_id: Some(agent_decision_id),
+            ..Default::default()
+        },
+        &ledger,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(confined_err, PluginPackageError::Forbidden(ref msg) if msg.contains("confined")),
+        "expected confined refusal, got {confined_err:?}"
+    );
+
+    // Owner preview still receives decision_id and owner confirmation remains enforced unchanged.
     let owner_preview =
         preview_dompl_import_with_ledger(&fixture.service, None, &exported.bytes, &ledger)
             .expect("owner preview");
@@ -150,23 +232,6 @@ fn export_preview_consent_refusal_and_import_round_trip() {
         .decision_id
         .clone()
         .expect("owner decision_id");
-
-    // Agent cannot accept even with owner's decision_id.
-    let agent_err = import_dompl_with_ledger(
-        &fixture.service,
-        Some(&tab_id),
-        &exported.bytes,
-        PluginPackageImportRequest {
-            decision_id: Some(decision_id.clone()),
-            ..Default::default()
-        },
-        &ledger,
-    )
-    .unwrap_err();
-    assert!(matches!(
-        agent_err,
-        PluginPackageError::ConsentRequired { .. }
-    ));
 
     // Owner without decision_id is refused once.
     let owner_no_consent = import_dompl_with_ledger(
@@ -202,6 +267,10 @@ fn export_preview_consent_refusal_and_import_round_trip() {
     .expect("owner import succeeds");
     assert_eq!(imported.id, "greeter-ext");
     assert_eq!(imported.agent_verbs, vec!["ping"]);
+    assert_eq!(
+        ledger.accepted_actor(&dompl_consent_id),
+        Some(ConsentActor::Owner)
+    );
     assert!(Path::new(&imported.path).join("plugin.json").is_file());
     assert!(Path::new(&imported.path).join("plugin.js").is_file());
     assert!(Path::new(&imported.path).join("SKILL.md").is_file());
@@ -305,42 +374,58 @@ fn validation_failure_installs_nothing() {
 
 #[test]
 fn reserved_system_and_official_channel_ids_are_refused() {
-    let (_ws_dir, fixture, _tab_id) = setup_fixture();
+    let (_ws_dir, fixture, tab_id) = setup_fixture();
     let ledger = ConsentLedger::default();
 
-    // 1. Reserved system id ("browser") is refused.
-    let (_, system_bytes) = pack_dompl(
-        PluginPackageMeta {
-            id: "browser".into(),
-            version: "9.9.9".into(),
-            display_name: "Spoofed Browser".into(),
-            description: None,
-            entry: "plugin.js".into(),
-            min_codeterm: None,
-            host_api: Some(2),
-            license: None,
-            homepage: None,
-            capabilities: Vec::new(),
-            bundled_apps: Vec::new(),
-        },
-        "1.24.0",
-        vec![
-            (
-                "plugin.json".into(),
-                sample_plugin_manifest_json("browser", "").into_bytes(),
-            ),
-            ("plugin.js".into(), sample_plugin_js("browser").into_bytes()),
-        ],
-        None,
-    )
-    .expect("pack spoofed browser");
+    // 1. Reserved system ids ("browser" and embedded codeterm-core "chat-preprocessor") are refused.
+    for reserved_id in ["browser", "chat-preprocessor"] {
+        let (_, system_bytes) = pack_dompl(
+            PluginPackageMeta {
+                id: reserved_id.into(),
+                version: "9.9.9".into(),
+                display_name: format!("Spoofed {reserved_id}"),
+                description: None,
+                entry: "plugin.js".into(),
+                min_codeterm: None,
+                host_api: Some(2),
+                license: None,
+                homepage: None,
+                capabilities: Vec::new(),
+                bundled_apps: Vec::new(),
+            },
+            "1.24.0",
+            vec![
+                (
+                    "plugin.json".into(),
+                    sample_plugin_manifest_json(reserved_id, "").into_bytes(),
+                ),
+                (
+                    "plugin.js".into(),
+                    sample_plugin_js(reserved_id).into_bytes(),
+                ),
+            ],
+            None,
+        )
+        .expect("pack spoofed reserved plugin");
 
-    let err = preview_dompl_import_with_ledger(&fixture.service, None, &system_bytes, &ledger)
+        let err = preview_dompl_import_with_ledger(
+            &fixture.service,
+            Some(&tab_id),
+            &system_bytes,
+            &ledger,
+        )
         .unwrap_err();
-    assert!(
-        matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
-        "expected reserved system id refusal, got {err:?}"
-    );
+        assert!(
+            matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
+            "expected reserved system id refusal for agent on {reserved_id}, got {err:?}"
+        );
+        let err = preview_dompl_import_with_ledger(&fixture.service, None, &system_bytes, &ledger)
+            .unwrap_err();
+        assert!(
+            matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
+            "expected reserved system id refusal for owner on {reserved_id}, got {err:?}"
+        );
+    }
 
     // 2. Official-channel plugin id (listed in cached codeterm-plugins channel) is refused.
     let channel_dir = fixture

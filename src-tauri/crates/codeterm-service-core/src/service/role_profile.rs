@@ -161,6 +161,7 @@ impl SpawnAgentParams {
                 .get("ownership")
                 .cloned()
                 .and_then(|value| serde_json::from_value(value).ok()),
+            remote_origin_peer_id: None,
             model: json_str(params, "model"),
             speed: json_str(params, "speed"),
             planned_model: json_str(params, "planned_model"),

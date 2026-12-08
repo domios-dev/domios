@@ -253,6 +253,7 @@ impl ServiceContext {
                 || current.backing != expected.backing
                 || current.frozen != expected.frozen
                 || current.ownership != expected.ownership
+                || current.remote_origin_peer_id != expected.remote_origin_peer_id
                 || current.protected != expected.protected
                 || current
                     .close_restore

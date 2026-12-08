@@ -447,6 +447,7 @@ fn matches(a: &Tab, b: &Tab) -> bool {
     matches_patch(a, b)
         && same_launch(a, b)
         && a.ownership == b.ownership
+        && a.remote_origin_peer_id == b.remote_origin_peer_id
         && a.neighbor_authority == b.neighbor_authority
         && a.agent_booting == b.agent_booting
         && a.frozen == b.frozen

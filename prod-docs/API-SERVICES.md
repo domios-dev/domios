@@ -74,8 +74,8 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | POST | `/api/plugins/chatbackend/switch-model` | Switch a plugin chat-backend model. |
 | POST | `/api/plugins/export` | Local callers or paired Full-access Owner Mesh: `{id, out?, inline_base64?}` export an installed plugin as a `.dompl` (`domios.package/1`) package to disk or inline base64. |
 | POST | `/api/plugins/glance` | Read a plugin glance. |
-| POST | `/api/plugins/import` | Local owner or paired Full-access Owner Mesh (requires explicit owner consent `decision_id` or owner `accept: true`; agents refused `403`): install a validated `.dompl` package after staging manifest + QuickJS checks, refusing reserved/system/official-channel IDs. |
-| POST | `/api/plugins/import/preview` | Local callers or paired Full-access Owner Mesh: multipart / binary / `{path\|archive_base64}` validate a `.dompl` archive (integrity, path safety, manifest, QuickJS load, `minCodeterm`, ID policy) and return permissions, bundled apps, doc preview, and owner consent `decision_id`. |
+| POST | `/api/plugins/import` | Local callers (owner or unconfined agent tab) or paired Full-access Owner Mesh (requires preview `decision_id`; confined tabs and non-Full peers refused `403`): install a validated `.dompl` package after staging manifest + QuickJS checks, refusing reserved/system/official-channel IDs and recording the actor in the consent ledger. |
+| POST | `/api/plugins/import/preview` | Local callers or paired Full-access Owner Mesh: multipart / binary / `{path\|archive_base64}` validate a `.dompl` archive (integrity, path safety, manifest, QuickJS load, `minCodeterm`, ID policy) and return permissions, bundled apps, doc preview, and consent `decision_id` (omitted for confined tabs). |
 | POST | `/api/plugins/tab-menu/action` | Invoke a plugin tab-menu action. |
 | POST | `/api/plugins/remote-task-call` | Local owner only: `{tabId,pluginId,sessionId,method,args?}`, only live remote `read/refresh/submit`; claims must match live backing. |
 | POST | `/api/plugins/recording-setup` | Local owner only: read recording status/input devices or enable/disable local recording for a declared plugin. |
@@ -91,4 +91,4 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | POST | `/api/services/smart-add-inspect` | Inspect a candidate service before registration. |
 | PUT | `/api/plugins/{id}/receiver-target` | Set a plugin receiver destination. |
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->
