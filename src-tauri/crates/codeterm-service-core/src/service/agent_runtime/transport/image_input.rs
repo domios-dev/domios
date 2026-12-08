@@ -271,7 +271,11 @@ fn stage_attachments(
     }
 }
 
-fn stage_file_into_inbox(source: &Path, inbox: &Path, prefix: &str) -> Result<String, String> {
+pub(in crate::service) fn stage_file_into_inbox(
+    source: &Path,
+    inbox: &Path,
+    prefix: &str,
+) -> Result<String, String> {
     std::fs::create_dir_all(inbox).map_err(|error| error.to_string())?;
     let canonical_inbox = inbox.canonicalize().map_err(|error| error.to_string())?;
     let canonical_source = source.canonicalize().map_err(|error| error.to_string())?;
@@ -337,12 +341,15 @@ fn staged_filename(source: &Path, prefix: &str) -> String {
     }
 }
 
-fn rewrite_attachment_paths(text: &str, rewrites: &HashMap<String, String>) -> String {
+pub(in crate::service) fn rewrite_attachment_paths(
+    text: &str,
+    rewrites: &HashMap<String, String>,
+) -> String {
     let mut result = String::new();
     let mut cursor = 0;
     for item in parse_envelope_spans(text) {
         match item.segment {
-            MessageSegment::Attachment { kind, path, .. } if kind == "image" || kind == "voice" => {
+            MessageSegment::Attachment { kind, path, .. } if kind != "folder" => {
                 let Some(new_path) = rewrites.get(&path) else {
                     continue;
                 };

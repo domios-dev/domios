@@ -399,6 +399,65 @@ it("capability-driven composer /compact routes to runtime control, advertises sl
   expect(resolveComposerCompactCommand(ptyTab, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
 });
 
+it("enables Compact on classic chat_backend tabs with declared compact_command at any occupancy", async () => {
+  const classicDescriptor: ProviderDescriptor = {
+    ...CURRENT,
+    transport: "chat_backend",
+    compact_command: "/compact",
+    agent_runtime: undefined,
+  };
+  const classicTab = tab({
+    agent_session_id: "cb-sess",
+    session_binding_nonce: "cb-nonce",
+    reported_session_binding_nonce: "cb-nonce",
+    backing: { kind: "chat_backend", plugin_id: classicDescriptor.id, session_id: "cb-sess" },
+    agent_runtime_state: undefined,
+  });
+  expect(compactTarget(classicTab, classicDescriptor)).toEqual({
+    threadId: "cb-sess",
+    bindingNonce: "cb-nonce",
+  });
+  expect(runtimeCompactCommand(classicTab, classicDescriptor)).toBe("/compact");
+  expect(runtimeSlashCommands(classicTab, classicDescriptor, [])).toEqual([
+    { name: "/compact", description: "Compact the conversation context" },
+  ]);
+  expect(resolveComposerCompactCommand(classicTab, classicDescriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "compact",
+    target: { threadId: "cb-sess", bindingNonce: "cb-nonce" },
+  });
+
+  const entries = buildTabMenu(input("header", { tab: classicTab, descriptor: classicDescriptor }));
+  const compact = entries.find((entry) => entry.kind === "item" && entry.id === "compact");
+  if (compact?.kind !== "item" || compact.action?.type !== "compact") {
+    throw new Error("Expected enabled classic chat_backend compact menu item");
+  }
+  expect(compact.disabled).toBe(false);
+  expect(compact.action.target).toEqual({ threadId: "cb-sess", bindingNonce: "cb-nonce" });
+
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true, status: "completed", compacted: true } as T;
+  });
+  try { await performTabMenuAction(classicTab.id, compact.action); } finally { __setInvokeForTest(null); }
+  expect(calls.length).toBe(1);
+  expect(calls[0].command).toBe("agent_runtime_controls");
+  const request = calls[0].args?.request as Record<string, unknown>;
+  expect({ ...request, operationId: "op" }).toEqual({
+    action: "compact",
+    threadId: "cb-sess",
+    bindingNonce: "cb-nonce",
+    operationId: "op",
+  });
+  expect("epoch" in request).toBe(false);
+
+  const withoutCompact = { ...classicDescriptor, compact_command: undefined };
+  expect(compactTarget(classicTab, withoutCompact)).toBe(null);
+  const disabledEntries = buildTabMenu(input("header", { tab: classicTab, descriptor: withoutCompact }));
+  const disabledCompact = disabledEntries.find((entry) => entry.kind === "item" && entry.id === "compact");
+  expect(disabledCompact?.kind === "item" ? disabledCompact.disabled : null).toBe(true);
+});
+
 it("offers Sleep for eligible awake idle agent tabs and invokes sleep_tab", async () => {
   const idleAgent = tab({
     agent_type: "fixture-provider",

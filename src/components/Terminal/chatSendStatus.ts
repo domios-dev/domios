@@ -254,6 +254,9 @@ export function isProvenAdmissionRefusal(error: unknown): boolean {
     "user original exceeds 4 MiB storage bound",
     "The message recipient changed while preparing the message.",
     "Context compaction must use the runtime compact control action",
+    "chat_backend_inbound_plain_text_required_before_admission",
+    "Image was not sent:",
+    "Attachment was not sent:",
   ].some((refusal) => message.includes(refusal));
 }
 

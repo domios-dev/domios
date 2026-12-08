@@ -11,8 +11,10 @@ describe("composer attachment capabilities", () => {
     expect(composerAttachmentError(inline, "inspect", [path], [], {})).toContain("cannot read");
     expect(composerAttachmentError(undefined, "inspect", [path], [], {})).toContain("unavailable");
   });
-  it("treats file and image support independently", () => {
+  it("treats file and image support independently and allows file-path image fallback when enabled", () => {
     expect(composerAttachmentError({ ...paths, imagePaths: false }, "", ["a.png"], [], {})).toContain("image");
+    expect(composerAttachmentError({ ...paths, imagePaths: false }, "", ["a.png"], [], {}, null, true)).toBeNull();
+    expect(composerAttachmentError(inline, "", ["a.png"], [], {}, null, true)).toContain("image");
     expect(composerAttachmentError({ ...paths, filePaths: false }, "", ["a.png"], [], {})).toBeNull();
     expect(composerAttachmentError({ ...paths, filePaths: false }, "", ["a.txt"], [], {})).toContain("file");
   });

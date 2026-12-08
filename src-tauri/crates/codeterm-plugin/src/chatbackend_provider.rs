@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use codeterm_types::agent::chat_types::{ChatMsg, StructuredChat};
+use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg, StructuredChat};
 use parking_lot::RwLock;
 
 use crate::model_catalog::{self, RegisteredDefaults};
@@ -38,6 +38,15 @@ pub struct ChatSessionInfo {
 pub struct ChatBackendCloseReceipt {
     pub session_id: String,
     pub process_exited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatBackendCompactReceipt {
+    pub session_id: String,
+    pub compacted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_tokens: Option<u64>,
 }
 
 /// One user entry plus everything the assistant produced in response to it, in
@@ -190,6 +199,35 @@ pub trait ChatBackendProvider: Send + Sync {
     /// Deliver one user turn to the session.
     fn send_message(&self, session_id: &str, text: &str) -> Result<(), ChatBackendError>;
 
+    /// Deliver one user turn with optional structured attachments (`path` and
+    /// bounded base64 `data` for images). Backends that do not override this
+    /// fall back to [`send_message`](Self::send_message), whose `text` still
+    /// carries staged attachment paths.
+    fn send_message_with_attachments(
+        &self,
+        session_id: &str,
+        text: &str,
+        attachments: &[ChatAttachment],
+    ) -> Result<(), ChatBackendError> {
+        let _ = attachments;
+        self.send_message(session_id, text)
+    }
+
+    fn supports_compact(&self) -> bool {
+        false
+    }
+
+    fn compact_session(
+        &self,
+        session_id: &str,
+        instructions: Option<&str>,
+    ) -> Result<ChatBackendCompactReceipt, ChatBackendError> {
+        let _ = (session_id, instructions);
+        Err(ChatBackendError::Call(
+            "this chatBackend does not support manual context compaction".into(),
+        ))
+    }
+
     /// Who composes this backend's context. `Plugin` (default) ⇒ the backend
     /// owns its own history, which is today's behaviour for every provider.
     fn context_owner(&self) -> ContextOwner {
@@ -266,6 +304,12 @@ pub trait ChatBackendProvider: Send + Sync {
         ))
     }
 
+    /// Release host-side session state after an unconfirmed close so owner tab
+    /// closure never leaks a session VM or invokes `closeSession` a second time.
+    fn retire_session(&self, session_id: &str) {
+        let _ = self.close_session(session_id);
+    }
+
     /// Models this backend offers, for the tab's model picker.
     fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError>;
 
@@ -328,6 +372,10 @@ pub trait ChatBackendProvider: Send + Sync {
         Vec::new()
     }
 
+    fn attachment_capabilities(&self) -> crate::provider::AttachmentCapabilities {
+        crate::provider::AttachmentCapabilities::default()
+    }
+
     fn model_group_usage(&self) -> Vec<crate::provider::ModelGroupUsage> {
         Vec::new()
     }
@@ -351,7 +399,7 @@ pub trait ChatBackendProvider: Send + Sync {
         ProviderDescriptor {
             accounts: None,
             general_agent_offer_when_absent: self.general_agent_offer_when_absent(),
-            attachments: Default::default(),
+            attachments: self.attachment_capabilities(),
             remote_task: self.remote_task_capability(),
             agent_runtime: runtime,
             cli_login: None,
@@ -384,7 +432,7 @@ pub trait ChatBackendProvider: Send + Sync {
             update_command: None,
             model_switch: self.model_switch(),
             fresh_context_command: None,
-            compact_command: None,
+            compact_command: self.supports_compact().then(|| "/compact".to_string()),
             integration_trust_grant: None,
             supports_stop: false,
             supports_subagent_visibility: false,
