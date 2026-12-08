@@ -14,12 +14,12 @@ mod server_signals;
 mod start_recovery;
 mod surfaces;
 use main_thread::run_on_main_thread;
+#[cfg(any(not(windows), test))]
+use navigation_guard::app_surface_navigation_decision;
 use navigation_guard::{
     evaluate_main_navigation, guarded_shell_document, mark_frontend_active, navigate_main_guarded,
     GuardedShellDocument, ShellNavigationGuard,
 };
-#[cfg(any(not(windows), test))]
-use navigation_guard::app_surface_navigation_decision;
 #[cfg(test)]
 use navigation_guard::{
     same_document_without_fragment, shell_navigation_decision, ShellNavigationState,
