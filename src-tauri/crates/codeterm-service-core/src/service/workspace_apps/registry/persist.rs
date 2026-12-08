@@ -572,17 +572,9 @@ impl WorkspaceAppsRegistry {
                     }
                     let canonical_dir = dir_path.canonicalize().unwrap_or(dir_path);
                     let is_ephemeral = store::is_ephemeral_app_dir(apps_root, &canonical_dir);
-                    let port = match self.ensure_server_port(svc) {
-                        Ok(port) => port,
-                        Err(err) => {
-                            log::warn!(
-                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
-                                row.app_id
-                            );
-                            continue;
-                        }
+                    let Some(serve_url) = self.restore_serve_url(svc, &row.app_id, &entry) else {
+                        continue;
                     };
-                    let serve_url = format!("http://127.0.0.1:{port}/apps/{}/{entry}", row.app_id);
                     (
                         WorkspaceAppSource::Dir { path, entry },
                         serve_url,
@@ -680,17 +672,9 @@ impl WorkspaceAppsRegistry {
                     let is_ephemeral = base_dir
                         .as_deref()
                         .is_some_and(|dir| store::is_ephemeral_app_dir(apps_root, dir));
-                    let port = match self.ensure_server_port(svc) {
-                        Ok(port) => port,
-                        Err(err) => {
-                            log::warn!(
-                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
-                                row.app_id
-                            );
-                            continue;
-                        }
+                    let Some(serve_url) = self.restore_serve_url(svc, &row.app_id, "") else {
+                        continue;
                     };
-                    let serve_url = format!("http://127.0.0.1:{port}/apps/{}/", row.app_id);
                     (
                         WorkspaceAppSource::Backend,
                         serve_url,
@@ -709,18 +693,10 @@ impl WorkspaceAppsRegistry {
                         );
                         continue;
                     }
-                    let port = match self.ensure_server_port(svc) {
-                        Ok(port) => port,
-                        Err(err) => {
-                            log::warn!(
-                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
-                                row.app_id
-                            );
-                            continue;
-                        }
+                    let Some(serve_url) = self.restore_serve_url(svc, &row.app_id, "index.html")
+                    else {
+                        continue;
                     };
-                    let serve_url =
-                        format!("http://127.0.0.1:{port}/apps/{}/index.html", row.app_id);
                     (
                         WorkspaceAppSource::Builtin { id },
                         serve_url,
@@ -767,17 +743,9 @@ impl WorkspaceAppsRegistry {
                     } else {
                         None
                     };
-                    let port = match self.ensure_server_port(svc) {
-                        Ok(port) => port,
-                        Err(err) => {
-                            log::warn!(
-                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
-                                row.app_id
-                            );
-                            continue;
-                        }
+                    let Some(serve_url) = self.restore_serve_url(svc, &row.app_id, &entry) else {
+                        continue;
                     };
-                    let serve_url = format!("http://127.0.0.1:{port}/apps/{}/{entry}", row.app_id);
                     (
                         WorkspaceAppSource::Core { slug, entry },
                         serve_url,
@@ -1005,6 +973,7 @@ impl WorkspaceAppsRegistry {
                     }
                 },
             );
+            self.publish_app_site(&row.app_id);
 
             if matches!(&inserted, Ok(true)) {
                 if let Some(backend) = backend_for_watch {

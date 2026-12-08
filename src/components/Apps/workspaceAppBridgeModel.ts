@@ -175,11 +175,11 @@ function stripAppMount(path: string, appId: string): string {
 }
 
 export function buildMeshAppServeUrl(
-  localAppOrigin: string,
+  remoteAppOrigin: string,
   peerId: string,
   app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
 ): string {
-  const baseOrigin = localAppOrigin.replace(/\/+$/, "");
+  const baseOrigin = remoteAppOrigin.replace(/\/+$/, "");
   const { entry, search, hash } = extractAppEntryAndQuery(app);
   const encodedEntry = entry
     ? entry
@@ -202,7 +202,7 @@ export function buildMeshAppServeUrl(
 export function resolveWorkspaceAppIframeUrl(
   app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url" | "revision">,
   peerId: string | null,
-  localAppOrigin: string | null,
+  remoteAppOrigin: string | null,
   reloadNonce = 0,
 ): { serveUrl: string; iframeUrl: string } | null {
   if (!peerId) {
@@ -211,8 +211,8 @@ export function resolveWorkspaceAppIframeUrl(
       iframeUrl: buildAppIframeUrl(app.serve_url, app.revision, reloadNonce),
     };
   }
-  if (!localAppOrigin || app.source.kind === "surface") return null;
-  const serveUrl = buildMeshAppServeUrl(localAppOrigin, peerId, app);
+  if (!remoteAppOrigin || app.source.kind === "surface") return null;
+  const serveUrl = buildMeshAppServeUrl(remoteAppOrigin, peerId, app);
   return {
     serveUrl,
     iframeUrl: buildAppIframeUrl(serveUrl, app.revision, reloadNonce),
@@ -227,6 +227,12 @@ export function appTargetOrigin(serveUrl: string): string {
     return "*";
   }
   return "*";
+}
+
+/** A frame that navigated away from its app's own origin loses the bridge. */
+export function isAppMessageOrigin(eventOrigin: string, serveUrl: string): boolean {
+  const expected = appTargetOrigin(serveUrl);
+  return expected === "*" || eventOrigin === expected;
 }
 
 export function collectDomiosTheme(): DomiosAppTheme {

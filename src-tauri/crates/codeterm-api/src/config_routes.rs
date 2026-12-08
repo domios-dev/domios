@@ -219,6 +219,16 @@ pub async fn patch_config_api(
         .await
         .into_response();
     }
+    if body.key.as_deref() == Some(crate::workspace_app_routes::origin_port::APPS_ORIGIN_PORT_KEY) {
+        return crate::workspace_app_routes::origin_port::handle_config_apps_origin_port_patch(
+            &state,
+            origin,
+            headers,
+            body.value.as_ref(),
+        )
+        .await
+        .into_response();
+    }
     if body.key.iter().chain(body.partial.keys()).any(|key| {
         if key == "apps" {
             return body.partial.get("apps").is_none_or(|apps| {

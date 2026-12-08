@@ -38,6 +38,7 @@ import {
   buildDomiosThemeSyncMessage,
   createAppRevealGate,
   formatAppOutboundMessage,
+  isAppMessageOrigin,
   handleAppRevealRequest,
   isAcceptedInboundProtocol,
   type AppRevealIntent,
@@ -353,6 +354,7 @@ export function useWorkspaceAppBridge(
       if (!isAcceptedInboundProtocol(data.protocol)) return;
       const type = data.type;
       if (typeof type !== "string") return;
+      if (!isAppMessageOrigin(event.origin, appRef.current.serve_url)) return;
 
       const pendingWindow = pendingIframeRef?.current?.contentWindow;
       if (pendingWindow && event.source === pendingWindow) {

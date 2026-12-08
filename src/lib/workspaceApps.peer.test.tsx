@@ -307,7 +307,7 @@ describe("workspaceApps per-peer store keying and routing", () => {
       const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) : null;
       requests.push({ url, method, body });
-      if (url.endsWith("/api/apps/local-origin")) {
+      if (url.includes("/api/apps/local-origin?")) {
         return new Response(JSON.stringify({ origin: "http://127.0.0.1:54321" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -338,7 +338,7 @@ describe("workspaceApps per-peer store keying and routing", () => {
     await peerClient.list();
     await peerClient.bind("app-rog", "tab-codex", { kind: "tab", tab_id: "tab-codex" });
     await peerClient.close("app-rog");
-    const origin = await peerClient.localOrigin();
+    const origin = await peerClient.localOrigin("peer-rog", "app-rog");
 
     expect(origin).toBe("http://127.0.0.1:54321");
     expect(requests.slice(0, 3).map((r) => ({ url: r.url, body: r.body }))).toEqual([
@@ -360,6 +360,6 @@ describe("workspaceApps per-peer store keying and routing", () => {
         body: { target_instance_id: "peer-rog", method: "DELETE", path: "/api/apps/app-rog", body: null },
       },
     ]);
-    expect(requests[3].url).toBe(`${originUrl}/api/apps/local-origin`);
+    expect(requests[3].url).toBe(`${originUrl}/api/apps/local-origin?peer=peer-rog&app=app-rog`);
   });
 });

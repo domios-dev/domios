@@ -83,6 +83,7 @@ fn create(
         return Err(error);
     }
     crate::webview_watchdog::spawn(window.clone());
+    crate::app_surface_faults::install(&window);
     log::debug!("[desktop] main frontend created");
     Ok(window)
 }

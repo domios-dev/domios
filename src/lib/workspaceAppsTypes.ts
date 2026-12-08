@@ -626,7 +626,8 @@ export interface WorkspaceAppsClient {
   ): Promise<DropWorkspaceAppFilesResult>;
   updateInspectFrame?(appId: string, payload: WorkspaceAppInspectFramePayload): Promise<void>;
   submitInspectResult?(appId: string, payload: WorkspaceAppInspectResultPayload): Promise<void>;
-  localOrigin(): Promise<string>;
+  /** Local origin (issued by the daemon) under which `peerId`'s remote app `appId` is shown. */
+  localOrigin(peerId: string, appId: string): Promise<string>;
 }
 
 export type WorkspaceAppsClientOverride =

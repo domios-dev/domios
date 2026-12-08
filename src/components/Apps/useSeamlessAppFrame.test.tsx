@@ -236,6 +236,7 @@ describe("Seamless workspace app frame swap", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: w2.win,
+          origin: "http://127.0.0.1:45123",
           data: { protocol: "domios.app/1", type: "domios:ready" },
         }),
       );

@@ -252,7 +252,7 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | Method | Path | Body / Query | Description |
 |--------|------|--------------|-------------|
 | GET | `/api/apps` | `?workspace_id=&scope=&team_id=&tab_id=` | List running Workspace App instances and saved catalog entries. |
-| GET | `/api/apps/local-origin` | — | Local owner only. Ensure and return the isolated loopback app-content origin. |
+| GET | `/api/apps/local-origin?peer=<peer_id>&app=<app_id>` | — | Local owner only. Ensure and return the local origin under which that remote (Mesh) app is shown; each remote app is its own origin. |
 | POST | `/api/apps/open` | `OpenWorkspaceAppRequest` | Open an ephemeral or saved Workspace App (static dir, loopback URL, or managed backend). |
 | POST | `/api/apps/launch` | `LaunchWorkspaceAppRequest` | Launch a new independent instance of a saved Workspace App slug in a scope. |
 | POST | `/api/apps/open-link` | `OpenAppLinkRequest` | Reuse or launch an installed Workspace App in the caller's scope and deliver `{object, payload?}` to its `open` (or explicit) handle (`404 app_not_available` with `install_hint` if unavailable). |
@@ -330,4 +330,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 279 -->
+<!-- revision: 280 -->
