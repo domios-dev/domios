@@ -362,7 +362,7 @@ async fn browser_cdp_input_batch_sends_every_phase_before_any_reply() {
     assert_eq!(sent.await.unwrap().unwrap().len(), 2);
 }
 
-fn batch_connection() -> (SocketConnection, mpsc::Receiver<Vec<Message>>) {
+fn batch_connection() -> (SocketConnection, mpsc::Receiver<Outbound>) {
     let (outgoing, receiver) = mpsc::channel(1);
     let (closed, _) = watch::channel(None);
     let connection = SocketConnection(Arc::new(Inner {
@@ -371,6 +371,7 @@ fn batch_connection() -> (SocketConnection, mpsc::Receiver<Vec<Message>>) {
         next_subscriber: AtomicU64::new(1),
         state: Mutex::new(State::default()),
         outgoing,
+        dialogs_changed: Arc::default(),
         closed,
     }));
     (connection, receiver)
@@ -406,7 +407,7 @@ async fn browser_cdp_batch_on_closed_socket_returns_close_reason() {
 #[tokio::test]
 async fn browser_cdp_batch_writer_loss_keeps_close_reason_for_every_pending_phase() {
     let (connection, receiver) = batch_connection();
-    connection.0.outgoing.try_send(vec![]).unwrap();
+    connection.0.outgoing.try_send(vec![].into()).unwrap();
     let batch = connection.send_batch_to(Some("page"), click_phases(), COMMAND_DEADLINE);
     tokio::pin!(batch);
     assert!(futures_util::poll!(&mut batch).is_pending());

@@ -124,3 +124,78 @@ async fn browser_cdp_exclusive_commands_never_pipeline_in_a_batch() {
     );
     assert!(page.emulation_gate.is_free());
 }
+
+fn capture_command() -> Vec<(String, Value)> {
+    vec![("Page.captureScreenshot".into(), json!({}))]
+}
+
+#[tokio::test]
+async fn browser_cdp_cancelled_capture_never_written_releases_the_gate() {
+    let (connection, mut receiver) = batch_connection();
+    let gate = EmulationGate::default();
+    connection.0.outgoing.try_send(vec![].into()).unwrap();
+    let mut stuck = Box::pin(connection.dispatch(
+        Some("S"),
+        capture_command(),
+        COMMAND_DEADLINE,
+        Some(gate.exclusive().await),
+    ));
+    assert!(futures_util::poll!(&mut stuck).is_pending());
+    assert!(!gate.is_free());
+    drop(stuck);
+    assert!(gate.is_free());
+    assert!(connection.0.state.lock().pending.is_empty());
+
+    receiver.try_recv().unwrap();
+    let mut queued = Box::pin(connection.dispatch(
+        Some("S"),
+        capture_command(),
+        COMMAND_DEADLINE,
+        Some(gate.exclusive().await),
+    ));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    drop(queued);
+    assert!(gate.is_free());
+    assert!(connection.0.state.lock().pending.is_empty());
+    let withdrawn = receiver.try_recv().unwrap();
+    assert!(!withdrawn.wire.unwrap().claim_for_write());
+}
+
+fn event(method: &str, session: &str) -> Incoming {
+    Incoming::Event(CdpEvent {
+        method: method.into(),
+        params: json!({}),
+        session_id: Some(session.into()),
+    })
+}
+
+#[tokio::test]
+async fn browser_cdp_tracks_open_dialogs_per_session_and_wakes_on_close() {
+    let (connection, _receiver) = batch_connection();
+    let inner = &connection.0;
+    inner
+        .route(event("Page.javascriptDialogOpening", "S"))
+        .await;
+    inner
+        .route(event("Page.javascriptDialogOpening", "P"))
+        .await;
+    assert!(inner.state.lock().dialogs.contains("S"));
+
+    let closed = inner.dialogs_changed.notified();
+    tokio::pin!(closed);
+    inner.route(event("Page.javascriptDialogClosed", "S")).await;
+    assert!(futures_util::poll!(&mut closed).is_ready());
+    assert!(!inner.state.lock().dialogs.contains("S"));
+
+    let detached = inner.dialogs_changed.notified();
+    tokio::pin!(detached);
+    inner
+        .route(Incoming::Event(CdpEvent {
+            method: "Target.detachedFromTarget".into(),
+            params: json!({"sessionId": "P"}),
+            session_id: None,
+        }))
+        .await;
+    assert!(futures_util::poll!(&mut detached).is_ready());
+    assert!(inner.state.lock().dialogs.is_empty());
+}

@@ -1,5 +1,54 @@
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+
+const QUEUED: u8 = 0;
+const ON_WIRE: u8 = 1;
+const WITHDRAWN: u8 = 2;
+
+/// Where a held message is. Only one Chrome has actually received can wedge its emulation.
+#[derive(Default)]
+pub(crate) struct Wire(AtomicU8);
+
+impl Wire {
+    /// The writer's claim just before writing; false means the sender withdrew it first.
+    pub(crate) fn claim_for_write(&self) -> bool {
+        self.transition(ON_WIRE)
+    }
+
+    /// An abandoning sender's claim; false means Chrome may already have the message.
+    pub(crate) fn withdraw(&self) -> bool {
+        self.transition(WITHDRAWN)
+    }
+
+    pub(crate) fn on_wire(&self) -> bool {
+        self.0.load(Ordering::Acquire) == ON_WIRE
+    }
+
+    fn transition(&self, to: u8) -> bool {
+        self.0
+            .compare_exchange(QUEUED, to, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+}
+
+/// What the abandonment bound does with a held command Chrome still has not answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Watchdog {
+    /// Never written: Chrome never saw it, so drop it from the queue and release.
+    Withdraw,
+    /// A JS dialog blocks rendering; the capture is waiting, not wedged.
+    AwaitDialog,
+    Detach,
+}
+
+pub(crate) fn watchdog_verdict(on_wire: bool, dialog_open: bool) -> Watchdog {
+    match (on_wire, dialog_open) {
+        (false, _) => Watchdog::Withdraw,
+        (true, true) => Watchdog::AwaitDialog,
+        (true, false) => Watchdog::Detach,
+    }
+}
 
 /// How one CDP command touches the page's device emulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

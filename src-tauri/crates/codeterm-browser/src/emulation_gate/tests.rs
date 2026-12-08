@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn browser_emulation_gate_withdrawn_message_is_never_written() {
+    let wire = Wire::default();
+    assert!(!wire.on_wire());
+    assert!(wire.withdraw());
+    assert!(!wire.claim_for_write());
+    assert!(!wire.on_wire());
+}
+
+#[test]
+fn browser_emulation_gate_written_message_cannot_be_withdrawn() {
+    let wire = Wire::default();
+    assert!(wire.claim_for_write());
+    assert!(wire.on_wire());
+    assert!(!wire.withdraw());
+    assert!(!wire.claim_for_write());
+}
+
+#[test]
+fn browser_emulation_gate_watchdog_waits_out_dialogs_and_never_detaches_unwritten_work() {
+    assert_eq!(watchdog_verdict(false, false), Watchdog::Withdraw);
+    assert_eq!(watchdog_verdict(false, true), Watchdog::Withdraw);
+    assert_eq!(watchdog_verdict(true, true), Watchdog::AwaitDialog);
+    assert_eq!(watchdog_verdict(true, false), Watchdog::Detach);
+}
+
+#[test]
 fn browser_emulation_gate_captures_and_metrics_are_exclusive_input_is_shared() {
     for method in [
         "Page.captureScreenshot",
