@@ -116,6 +116,8 @@ class NativeSurfaceCoordinator {
   private readonly revealArmed = new Set<string>();
   /** Covered without a still (from hidden, or under a drag): one is taken once things are at rest. */
   private readonly stillWanted = new Set<string>();
+  /** One capture per surface at a time; a request meanwhile is taken after it (content-ready). */
+  private readonly capturing = new Set<string>();
   /** Slot size each surface's last still was requested at. */
   private readonly stillSize = new Map<string, { width: number; height: number }>();
   /** Shell commands run concurrently, so a mount waits for the same key's unmount to finish. */
@@ -395,7 +397,14 @@ class NativeSurfaceCoordinator {
         this.stillSize.delete(key);
         this.stillWanted.add(key);
       }
-      if (presentation.kind === "covered" && state.phase === "covered" && !this.interactionActive && this.ready.has(key) && this.stillWanted.delete(key)) {
+      if (
+        presentation.kind === "covered" &&
+        state.phase === "covered" &&
+        !this.interactionActive &&
+        this.ready.has(key) &&
+        !this.capturing.has(key) &&
+        this.stillWanted.delete(key)
+      ) {
         // Taken once this pass's bounds are applied; the hidden webview renders without a screen update.
         this.stillSize.set(key, { width: presentation.rect.width, height: presentation.rect.height });
         stills.push(registration);
@@ -451,7 +460,17 @@ class NativeSurfaceCoordinator {
       }
     };
     const takeStills = () => {
-      for (const registration of stills) void registration.captureSnapshot().catch(() => undefined);
+      for (const registration of stills) {
+        const key = registration.key;
+        this.capturing.add(key);
+        void registration
+          .captureSnapshot()
+          .catch(() => undefined)
+          .then(() => {
+            this.capturing.delete(key);
+            if (this.stillWanted.has(key)) this.invalidate();
+          });
+      }
     };
     if (changed.length > 0) {
       void syncNativeSurfaces(changed, { width: window.innerWidth * dpr, height: window.innerHeight * dpr })
