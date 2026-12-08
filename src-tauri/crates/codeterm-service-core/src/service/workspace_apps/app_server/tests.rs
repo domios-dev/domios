@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use axum::{
     body::{to_bytes, Body},
-    http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode},
+    http::{header, HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode},
     routing::get,
     Router,
 };
@@ -22,7 +22,7 @@ fn tooling_gate() -> Arc<origin::SiteGate> {
 }
 
 #[tokio::test]
-async fn proxy_managed_backend_strips_set_cookie_and_service_worker_allowed() {
+async fn proxy_managed_backend_strips_credentials_service_worker_scope_and_cors_grants() {
     let upstream_router = Router::new().route(
         "/api/ping",
         get(|| async {
@@ -38,6 +38,14 @@ async fn proxy_managed_backend_strips_set_cookie_and_service_worker_allowed() {
             headers.insert(
                 HeaderName::from_static("x-app-custom"),
                 HeaderValue::from_static("kept"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
             );
             (StatusCode::OK, headers, "ok")
         }),
@@ -77,6 +85,15 @@ async fn proxy_managed_backend_strips_set_cookie_and_service_worker_allowed() {
         response.headers().get("service-worker-allowed").is_none(),
         "Service-Worker-Allowed must be stripped from backend proxy responses"
     );
+    for cors in [
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+    ] {
+        assert!(
+            response.headers().get(&cors).is_none(),
+            "{cors} would let another site read this app's backend"
+        );
+    }
     assert_eq!(
         response
             .headers()

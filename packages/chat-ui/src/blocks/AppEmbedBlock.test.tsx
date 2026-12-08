@@ -103,6 +103,7 @@ function makeCatalog(overrides?: Partial<EmbedAppsCatalogSnapshot>): EmbedAppsCa
         scope: { kind: "general" },
         embeds: [CANVAS_VIEW],
         serve_url: "http://127.0.0.1:49000/apps/app_canvas_1/index.html",
+        frame_url: "http://127.0.0.1:49000/apps/app_canvas_1/index.html",
         revision: 1,
       },
       {
@@ -112,6 +113,7 @@ function makeCatalog(overrides?: Partial<EmbedAppsCatalogSnapshot>): EmbedAppsCa
         scope: { kind: "general" },
         embeds: [METRICS_VIEW],
         serve_url: "http://127.0.0.1:49000/apps/app_metrics_1/index.html",
+        frame_url: "http://127.0.0.1:49000/apps/app_metrics_1/index.html",
         revision: 1,
       },
     ],
@@ -366,6 +368,18 @@ test("AppEmbedBlock delivers interactive actions as clean owner bubble + collaps
       configurable: true,
     });
 
+    // The embed's own window after it navigated to another origin is no longer the app.
+    await act(async () => {
+      const foreign = new (browser.MessageEvent as unknown as typeof MessageEvent)("message", {
+        origin: "http://evil.example",
+        source: fakeSource,
+        data: { protocol: EMBED_APP_PROTOCOL, type: "domios:action", action: "approve", payload: { label: "x" } },
+      });
+      browser.dispatchEvent(foreign);
+      await Promise.resolve();
+    });
+    assert.equal(sentMessages.length, 0, "a foreign origin is ignored even from the embed's window");
+
     await act(async () => {
       const evt = new (browser.MessageEvent as unknown as typeof MessageEvent)("message", {
         origin: "http://127.0.0.1:49000",
@@ -470,6 +484,7 @@ test("AppEmbedBlock hides Active/Idle header badges, renders human overflow card
         scope: { kind: "general" },
         embeds: [renderProgressView],
         serve_url: "http://127.0.0.1:49000/apps/app_studio_1/index.html",
+        frame_url: "http://127.0.0.1:49000/apps/app_studio_1/index.html",
         revision: 1,
       },
     ],

@@ -46,6 +46,8 @@ pub struct BackendLaunchContext<'a> {
     pub app_dir: &'a Path,
     pub cwd: &'a Path,
     pub data_dir: &'a Path,
+    /// The app's process-facing base URL (`DOMIOS_APP_URL`), when it is served under the app tree.
+    pub app_url: Option<&'a str>,
 }
 
 fn primary_app_data_dir(apps_root: &Path, app_id: &str, slug: Option<&str>) -> Option<PathBuf> {
@@ -575,6 +577,9 @@ fn build_backend_command(
     if let Some(slug) = ctx.slug {
         cmd.env("DOMIOS_APP_SLUG", slug);
     }
+    if let Some(app_url) = ctx.app_url {
+        cmd.env("DOMIOS_APP_URL", app_url);
+    }
     if let Some(app_data_dir) = primary_app_data_dir(ctx.data_dir, ctx.app_id, ctx.slug) {
         let clean_data_dir = codeterm_paths::strip_verbatim_prefix(&app_data_dir.to_string_lossy());
         cmd.env("DOMIOS_APP_DATA_DIR", clean_data_dir);
@@ -902,6 +907,7 @@ pub fn start_admitted_backend_for_app(
     app_dir: Option<&Path>,
     fallback_base: Option<&Path>,
     data_dir: &Path,
+    serve_url: Option<&str>,
 ) -> Result<(Arc<ManagedBackend>, PathBuf), WorkspaceAppError> {
     let mut resolved = spec.clone();
     if super::node_runtime::is_node_core_backend(source, core, &spec.command) {
@@ -910,7 +916,15 @@ pub fn start_admitted_backend_for_app(
             .ok_or_else(|| WorkspaceAppError::BackendStartFailed("Node.js is missing".into()))?;
         resolved.command = path.to_string_lossy().into_owned();
     }
-    start_backend_for_app(&resolved, app_id, slug, app_dir, fallback_base, data_dir)
+    start_backend_for_app(
+        &resolved,
+        app_id,
+        slug,
+        app_dir,
+        fallback_base,
+        data_dir,
+        serve_url,
+    )
 }
 
 pub fn start_backend_for_app(
@@ -920,8 +934,10 @@ pub fn start_backend_for_app(
     app_dir: Option<&Path>,
     fallback_base: Option<&Path>,
     data_dir: &Path,
+    serve_url: Option<&str>,
 ) -> Result<(Arc<ManagedBackend>, PathBuf), WorkspaceAppError> {
     let cwd = resolve_backend_cwd(spec.cwd.as_deref(), app_dir, fallback_base)?;
+    let app_url = serve_url.and_then(|url| super::app_server::origin::app_base_url(url, app_id));
     let effective_app_dir = app_dir
         .and_then(|p| p.canonicalize().ok())
         .unwrap_or_else(|| cwd.clone());
@@ -931,6 +947,7 @@ pub fn start_backend_for_app(
         app_dir: &effective_app_dir,
         cwd: &cwd,
         data_dir,
+        app_url: app_url.as_deref(),
     };
     let backend = ManagedBackend::start(spec, &ctx)?;
     Ok((backend, effective_app_dir))

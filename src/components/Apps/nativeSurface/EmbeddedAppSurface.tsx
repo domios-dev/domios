@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { APP_FRAME_ALLOW, APP_FRAME_SANDBOX } from "../appSurfaceHost";
+import { APP_FRAME_ALLOW, APP_FRAME_SANDBOX, hiddenFrameStyle } from "../appSurfaceHost";
 import { useSeamlessAppFrame } from "../useSeamlessAppFrame";
 import { useWorkspaceAppBridge } from "../useWorkspaceAppBridge";
 import { sendToHost, subscribeHostMessages } from "./nativeSurfaceIpc";
@@ -204,7 +204,7 @@ function EmbeddedAppFrames({
             aria-hidden={isPending || isExiting ? true : undefined}
             tabIndex={isPending || isExiting ? -1 : undefined}
             className={`workspace-app-iframe is-layered is-${frame.role}`}
-            style={framesHidden ? { display: "none" } : undefined}
+            style={framesHidden ? hiddenFrameStyle(bridge.keepAliveWhenHidden) : undefined}
             sandbox={APP_FRAME_SANDBOX}
             allow={APP_FRAME_ALLOW}
             onLoad={() => handleFrameLoad(frame.role, frame.key)}

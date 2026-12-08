@@ -245,7 +245,7 @@ pub async fn patch_config_api(
             Json(serde_json::json!({
                 "error": {
                     "code": "apps_root_route_required",
-                    "message": "Use POST /api/apps/root, `domios app root set <path>`, or `domios config set apps.root <path>` to change the apps folder.",
+                    "message": "App settings have their own routes: change the apps folder with POST /api/apps/root, `domios app root set <path>` or `domios config set apps.root <path>`, and the app origin port with `domios config set apps.origin_port <port|0|null>`.",
                     "method": "POST",
                     "path": "/api/apps/root",
                 }
@@ -301,6 +301,11 @@ async fn apply_config_patch(
     let mut new_cfg: codeterm_service_core::config::schema::AppConfig =
         serde_json::from_value(cfg_json)
             .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    crate::workspace_app_routes::origin_port::check_api_port_against_origin_port(
+        new_cfg.api.port,
+        new_cfg.apps.origin_port,
+    )
+    .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
     if new_cfg.chat_wallpaper != cfg.chat_wallpaper || new_cfg.appearance != cfg.appearance {
         return Err((
             StatusCode::BAD_REQUEST,

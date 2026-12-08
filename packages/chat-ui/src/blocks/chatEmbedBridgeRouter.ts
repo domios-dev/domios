@@ -61,6 +61,11 @@ export function collectEmbedTheme(): EmbedThemeSnapshot {
   return { mode, vars };
 }
 
+/** Fails closed: a registration without a concrete origin never receives messages. */
+export function isEmbedMessageOrigin(eventOrigin: string, targetOrigin: string): boolean {
+  return targetOrigin !== "" && targetOrigin !== "*" && targetOrigin !== "null" && eventOrigin === targetOrigin;
+}
+
 export interface EmbedBridgeRegistration {
   iframe: HTMLIFrameElement;
   targetOrigin: string;
@@ -89,7 +94,8 @@ export function createEmbedBridgeRouter() {
     if (typeof data.type !== "string") return;
     for (const reg of byFrame) {
       if (reg.iframe.contentWindow && event.source === reg.iframe.contentWindow) {
-        reg.onMessage(data);
+        // The frame's window and its exact origin: a frame that navigated elsewhere is not the app.
+        if (isEmbedMessageOrigin(event.origin, reg.targetOrigin)) reg.onMessage(data);
         return;
       }
     }

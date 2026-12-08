@@ -8,11 +8,14 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { __emitAppSurfaceCrashedForTest, isAppSurfaceCrash } from "./appSurfaceFaults";
-import { isAppMessageOrigin } from "./workspaceAppBridgeModel";
+import { isEmbedMessageOrigin } from "../../../packages/chat-ui/src/blocks/chatEmbedBridgeRouter";
+import { appTargetOrigin, isAppMessageOrigin } from "./workspaceAppBridgeModel";
 import { WorkspaceAppView } from "./WorkspaceAppView";
 
 const SITE_A = "http://app-a.localhost:17685";
 const SITE_B = "http://app-b.localhost:17685";
+// serve_url: what processes use. Shared by every app on Windows, so it must never be framed or trusted.
+const TOOLING = "http://127.0.0.1:17685";
 
 function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance {
   return {
@@ -24,7 +27,8 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     icon: null,
     saved: false,
     source: { kind: "dir", path: "/tmp/stroika" },
-    serve_url: `${SITE_A}/apps/app_a/index.html`,
+    serve_url: `${TOOLING}/apps/app_a/index.html`,
+    frame_url: `${SITE_A}/apps/app_a/index.html`,
     controller_tab_id: null,
     controller_tab_title: null,
     revision: 1,
@@ -73,6 +77,18 @@ describe("app identity", () => {
     expect(isAppMessageOrigin("null", serveUrl)).toBe(false);
   });
 
+  it("fails closed when a frame URL has no concrete origin", () => {
+    for (const unusable of ["", "not a url", "about:blank", "data:text/html,x"]) {
+      expect(appTargetOrigin(unusable)).toBeNull();
+      expect(isAppMessageOrigin("null", unusable)).toBe(false);
+      expect(isAppMessageOrigin(SITE_A, unusable)).toBe(false);
+    }
+    expect(isEmbedMessageOrigin(SITE_A, SITE_A)).toBe(true);
+    expect(isEmbedMessageOrigin(SITE_B, SITE_A)).toBe(false);
+    expect(isEmbedMessageOrigin(SITE_A, "*")).toBe(false);
+    expect(isEmbedMessageOrigin("null", "null")).toBe(false);
+  });
+
   it("attributes a renderer crash to the app by id or by its site origin only", () => {
     const serveUrl = `${SITE_A}/apps/app_a/index.html`;
     expect(isAppSurfaceCrash({ app_ids: [], origins: [SITE_A] }, "app_a", serveUrl)).toBe(true);
@@ -85,6 +101,7 @@ describe("WorkspaceAppView isolation", () => {
   it("ignores a message from the app's frame window once it is no longer on the app's origin", async () => {
     const host = await render(makeApp());
     const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+    expect(new URL(iframe.getAttribute("src") ?? "").origin).toBe(SITE_A);
     const posted: string[] = [];
     const frameWindow = { postMessage: (_message: unknown, origin: string) => posted.push(origin) } as unknown as Window;
     Object.defineProperty(iframe, "contentWindow", { configurable: true, value: frameWindow });
@@ -97,6 +114,7 @@ describe("WorkspaceAppView isolation", () => {
 
     await act(async () => {
       window.dispatchEvent(ready(SITE_B));
+      window.dispatchEvent(ready(TOOLING));
     });
     expect(posted.length).toBe(afterInit);
 
@@ -127,5 +145,53 @@ describe("WorkspaceAppView isolation", () => {
     expect(host.querySelector('[data-testid="workspace-app-stopped"]')).toBeNull();
     const srcs = [...host.querySelectorAll("iframe")].map((frame) => frame.getAttribute("src"));
     expect(srcs.some((src) => src !== firstSrc)).toBe(true);
+  });
+
+  it("does not render a hidden app unless the app holds the keepalive lease", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    mounted = { host, root: createRoot(host) };
+    await act(async () => {
+      mounted!.root.render(<WorkspaceAppView app={makeApp()} agentTabs={[]} surfaceVisible={false} />);
+    });
+    const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+    expect(iframe.style.display).toBe("none");
+    const frameWindow = { postMessage: () => undefined } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: frameWindow });
+    const keepalive = (origin: string, active: boolean) =>
+      new MessageEvent("message", {
+        data: { protocol: "domios.app/1", type: "domios:keepalive", active },
+        source: frameWindow,
+        origin,
+      });
+
+    await act(async () => {
+      window.dispatchEvent(keepalive(TOOLING, true));
+    });
+    expect(iframe.style.display).toBe("none");
+
+    await act(async () => {
+      window.dispatchEvent(keepalive(SITE_A, true));
+    });
+    expect(iframe.style.display).toBe("");
+    expect(iframe.style.visibility).toBe("hidden");
+
+    await act(async () => {
+      window.dispatchEvent(keepalive(SITE_A, false));
+    });
+    expect(iframe.style.display).toBe("none");
+  });
+
+  it("clears the stopped state when the app reloads to a new revision", async () => {
+    const host = await render(makeApp());
+    await act(async () => {
+      __emitAppSurfaceCrashedForTest({ app_ids: ["app_a"], origins: [] });
+    });
+    expect(host.querySelector('[data-testid="workspace-app-stopped"]')).not.toBeNull();
+
+    await act(async () => {
+      mounted!.root.render(<WorkspaceAppView app={makeApp({ revision: 2 })} agentTabs={[]} />);
+    });
+    expect(host.querySelector('[data-testid="workspace-app-stopped"]')).toBeNull();
   });
 });

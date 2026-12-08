@@ -101,7 +101,7 @@ function makeBrowserApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppIn
       surface_id: "browser",
       tab_id: "tab-browser-1",
     },
-    serve_url: "",
+    serve_url: "", frame_url: "",
     controller_tab_id: null,
     controller_tab_title: null,
     revision: 1,

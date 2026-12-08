@@ -1056,7 +1056,7 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
         scope: { kind: "tab" as const, tab_id: "tab-1" },
         controller_tab_id: "tab-1",
         saved: false,
-        serve_url: "http://127.0.0.1:45123",
+        serve_url: "http://127.0.0.1:45123", frame_url: "http://127.0.0.1:45123",
         revision: 1,
         created_at: 1,
         source: { kind: "builtin" as const, id: "live-transcript" },

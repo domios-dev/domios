@@ -244,6 +244,7 @@ impl WorkspaceAppsRegistry {
             drop(guard);
             drop(mux);
             self.persist_delete(svc, &current.app_id);
+            self.release_app_site(&current.app_id);
             Ok(removed)
         })
     }
@@ -517,6 +518,7 @@ impl WorkspaceAppsRegistry {
                 app_dir.as_deref(),
                 fallback_base.as_deref(),
                 apps_paths.root(),
+                Some(&snapshot.serve_url),
             ) {
                 Ok((new_backend, resolved_base)) => {
                     let runtime = new_backend.runtime_info();
@@ -643,6 +645,7 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+            self.release_app_site(id);
         }
 
         let mut cleared_bundle_slugs: Vec<String> = Vec::new();
@@ -892,6 +895,7 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+            self.release_app_site(id);
         }
         emit_apps_changed(svc, "");
         crate::service::workspace_apps::mem_index::refresh(svc);

@@ -82,6 +82,8 @@ impl super::ServiceContext {
 }
 
 #[cfg(test)]
+mod backend_site_tests;
+#[cfg(test)]
 mod backend_tests;
 #[cfg(test)]
 mod plugin_bundled_tests;

@@ -67,7 +67,7 @@ import {
 import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import { isAppSurfaceCrash, subscribeAppSurfaceCrashed } from "./appSurfaceFaults";
-import { APP_FRAME_ALLOW, APP_FRAME_SANDBOX } from "./appSurfaceHost";
+import { APP_FRAME_ALLOW, APP_FRAME_SANDBOX, hiddenFrameStyle } from "./appSurfaceHost";
 import { NativeAppSurfaceSlot } from "./nativeSurface/NativeAppSurfaceSlot";
 import { useNativeAppSurface } from "./nativeSurface/useNativeAppSurface";
 import {
@@ -80,6 +80,7 @@ import {
   type WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 import "./appFrameSwap.css";
 
 export type WorkspaceAppAgentTab = AppAskTabCandidate;
@@ -245,7 +246,7 @@ export function WorkspaceAppView({
     [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
   );
   const bridgeApp = useMemo(
-    () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
+    () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
   );
   const native = useNativeAppSurface({
@@ -255,7 +256,7 @@ export function WorkspaceAppView({
     mode,
     onAskShortcut: () => onAskShortcutRef.current(),
   });
-  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice } = useWorkspaceAppBridge(
+  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice, keepAliveWhenHidden } = useWorkspaceAppBridge(
     bridgeApp,
     controllerLabel,
     {
@@ -346,16 +347,17 @@ export function WorkspaceAppView({
     if (framesHidden && exitingFrameKey) handleExitingTransitionEnd(exitingFrameKey, "opacity");
   }, [framesHidden, exitingFrameKey, handleExitingTransitionEnd]);
 
-  // A crash is tied to the load it happened in; any reload (new nonce) clears it.
-  const [stoppedAtNonce, setStoppedAtNonce] = useState<number | null>(null);
-  const appStopped = stoppedAtNonce === reloadNonce;
-  const crashServeUrl = resolvedUrls?.serveUrl ?? null;
+  // A crash belongs to one frame: any new frame (Reload, a revision reload, another app) clears it.
+  const frameKey = `${app.app_id}:${app.revision}:${reloadNonce}`;
+  const [stoppedFrameKey, setStoppedFrameKey] = useState<string | null>(null);
+  const appStopped = stoppedFrameKey === frameKey;
+  const crashFrameUrl = resolvedUrls?.frameUrl ?? null;
   useEffect(() => {
-    if (!crashServeUrl) return;
+    if (!crashFrameUrl) return;
     return subscribeAppSurfaceCrashed((event) => {
-      if (isAppSurfaceCrash(event, app.app_id, crashServeUrl)) setStoppedAtNonce(reloadNonce);
+      if (isAppSurfaceCrash(event, app.app_id, crashFrameUrl)) setStoppedFrameKey(frameKey);
     });
-  }, [app.app_id, crashServeUrl, reloadNonce]);
+  }, [app.app_id, crashFrameUrl, frameKey]);
 
   // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
   const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
@@ -421,7 +423,7 @@ export function WorkspaceAppView({
   const handleCopyLink = async () => {
     const urlToCopy = isSurface
       ? resolveSurfaceAppCopyUrl(app, liveSurfaceState?.url)
-      : (resolvedUrls?.iframeUrl ?? app.serve_url);
+      : (resolvedUrls?.iframeUrl ?? app.frame_url);
     if (!urlToCopy) {
       showLocalNotice("No page URL yet");
       return;
@@ -970,7 +972,7 @@ export function WorkspaceAppView({
                 aria-hidden={isPending || isExiting ? true : undefined}
                 tabIndex={isPending || isExiting ? -1 : undefined}
                 className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
-                style={framesHidden ? { display: "none" } : shieldFrame ? { pointerEvents: "none" } : undefined}
+                style={framesHidden ? hiddenFrameStyle(keepAliveWhenHidden) : shieldFrame ? { pointerEvents: "none" } : undefined}
                 sandbox={APP_FRAME_SANDBOX}
                 allow={APP_FRAME_ALLOW}
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}

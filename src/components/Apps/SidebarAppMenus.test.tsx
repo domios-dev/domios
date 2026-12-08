@@ -35,7 +35,7 @@ function makeActiveApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppIns
     icon: "sparkles",
     saved: true,
     source: { kind: "dir", path: "/tmp/live-tool" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: null,
     controller_tab_title: null,
     scope: { kind: "team", team_id: "team-alpha" },
@@ -341,7 +341,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       scope: { kind: "general" },
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-1" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
       controller_tab_id: null,
     });
     const savedBrowser: SavedWorkspaceApp = {
@@ -473,7 +473,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       scope: { kind: "general" },
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-unowned" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
       controller_tab_id: null,
       created_at: 1000,
     });
@@ -486,7 +486,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       scope: { kind: "tab", tab_id: "agent-1" },
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-agent" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
       controller_tab_id: "agent-1",
       created_at: 5000,
     });

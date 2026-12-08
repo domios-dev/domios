@@ -6,6 +6,8 @@
 
 use std::net::Ipv4Addr;
 
+use sha2::{Digest, Sha256};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppSiteStrategy {
     /// `http://<label>.localhost:<port>` on one shared listener: Chromium resolves `*.localhost`
@@ -28,6 +30,14 @@ impl AppSiteStrategy {
             Self::LoopbackPort
         }
     }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalhostSubdomain => "localhost_subdomain",
+            Self::LoopbackAddress => "loopback_address",
+            Self::LoopbackPort => "loopback_port",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,25 +47,36 @@ pub enum SiteKey {
 }
 
 const LOCALHOST_SUFFIX: &str = ".localhost";
+/// Label shapes never overlap: `app-<8 hex>` only for canonical ids, `apph-<32 hex>` for every
+/// other app id and `mesh-<32 hex>` for remote apps, so no id can claim another site's label.
+const CANONICAL_APP_PREFIX: &str = "app_";
+const CANONICAL_LABEL_PREFIX: &str = "app-";
+const HASHED_APP_LABEL_PREFIX: &str = "apph-";
 const MESH_HOST_PREFIX: &str = "mesh-";
+const CANONICAL_ID_HEX: usize = 8;
+const LABEL_DIGEST_BYTES: usize = 16;
 const STABLE_PORT_OFFSET: u16 = 10_000;
 const FIRST_LOOPBACK_SLOT: u32 = 2;
 const LOOPBACK_SLOTS: u32 = 0xFEFE;
 
-/// DNS label for an app id; ids that are not already a clean label get a stable hashed label.
+/// DNS label of an app id. Canonical ids (`app_` + 8 lowercase hex) keep a readable label; any
+/// other id gets a SHA-256 label in its own reserved shape.
 pub fn app_host_label(app_id: &str) -> String {
-    let candidate = app_id.to_ascii_lowercase().replace('_', "-");
-    if is_dns_label(&candidate) && !candidate.starts_with(MESH_HOST_PREFIX) {
-        return candidate;
+    match canonical_app_hex(app_id) {
+        Some(hex) => format!("{CANONICAL_LABEL_PREFIX}{hex}"),
+        None => format!(
+            "{HASHED_APP_LABEL_PREFIX}{}",
+            hex_digest(&site_key_bytes(&SiteKey::App(app_id.to_string())))
+        ),
     }
-    format!("app-{:016x}", fnv1a64(app_id.as_bytes()))
 }
 
 pub fn mesh_app_host_label(peer: &str, app: &str) -> String {
-    format!(
-        "{MESH_HOST_PREFIX}{:016x}",
-        fnv1a64(site_key_bytes(peer, app).as_slice())
-    )
+    let key = SiteKey::MeshApp {
+        peer: peer.to_string(),
+        app: app.to_string(),
+    };
+    format!("{MESH_HOST_PREFIX}{}", hex_digest(&site_key_bytes(&key)))
 }
 
 pub fn localhost_site_host(key: &SiteKey) -> String {
@@ -68,10 +89,8 @@ pub fn localhost_site_host(key: &SiteKey) -> String {
 
 /// Linux loopback address for a site key; `attempt` probes past addresses already taken.
 pub fn loopback_site_address(key: &SiteKey, attempt: u32) -> Ipv4Addr {
-    let seed = match key {
-        SiteKey::App(app_id) => fnv1a64(app_id.as_bytes()),
-        SiteKey::MeshApp { peer, app } => fnv1a64(site_key_bytes(peer, app).as_slice()),
-    };
+    let digest = Sha256::digest(site_key_bytes(key));
+    let seed = u64::from_be_bytes(digest[..8].try_into().expect("8 digest bytes"));
     let slot = FIRST_LOOPBACK_SLOT
         + ((seed % u64::from(LOOPBACK_SLOTS)) as u32 + attempt) % LOOPBACK_SLOTS;
     Ipv4Addr::new(127, 0, (slot >> 8) as u8, (slot & 0xFF) as u8)
@@ -102,19 +121,37 @@ pub fn app_serve_url(origin: &str, app_id: &str, entry: &str) -> String {
     format!("{origin}/apps/{app_id}/{entry}")
 }
 
-/// Same app URL addressed by IP, for in-process HTTP clients: the OS resolver (unlike Chromium)
-/// may not resolve `*.localhost`, and the site gate accepts loopback literals from non-browsers.
-pub fn loopback_equivalent(url: &str) -> String {
-    let Ok(mut parsed) = url::Url::parse(url) else {
-        return url.to_string();
-    };
-    let is_localhost_site = parsed
-        .host_str()
-        .is_some_and(|host| host.ends_with(LOCALHOST_SUFFIX));
-    if is_localhost_site && parsed.set_host(Some("127.0.0.1")).is_ok() {
-        return parsed.to_string();
+/// Process-facing base URL of an app (`.../apps/<id>/`) from its `serve_url`; none for apps not
+/// served under the app tree (external URL apps). Given to its managed backend as `DOMIOS_APP_URL`.
+pub fn app_base_url(serve_url: &str, app_id: &str) -> Option<String> {
+    let mount = format!("/apps/{app_id}/");
+    let end = serve_url.find(&mount)? + mount.len();
+    Some(serve_url[..end].to_string())
+}
+
+/// Every app has two URLs for the same content. `serve_url` is for processes (app CLIs, agents,
+/// curl): it names a loopback IP the OS resolver always resolves. `frame_url` is for the webview
+/// only: on the shared listener it names the app's own `*.localhost` site, which only the
+/// browser engine resolves. Dedicated sites are already their own IP origin, so both coincide.
+pub fn frame_url(strategy: AppSiteStrategy, app_id: &str, serve_url: &str) -> String {
+    if strategy != AppSiteStrategy::LocalhostSubdomain {
+        return serve_url.to_string();
     }
-    url.to_string()
+    let Ok(mut parsed) = url::Url::parse(serve_url) else {
+        return serve_url.to_string();
+    };
+    let host = localhost_site_host(&SiteKey::App(app_id.to_string()));
+    match parsed.set_host(Some(&host)) {
+        Ok(()) => parsed.to_string(),
+        Err(_) => serve_url.to_string(),
+    }
+}
+
+/// Browser and tooling origins of one site (identical for dedicated sites).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteOrigins {
+    pub frame: String,
+    pub tooling: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +165,8 @@ pub enum ListenerBinding {
 /// Request admission for one listener. A request is served only on its own site's Host. On the
 /// shared listener a bare loopback literal is also accepted from non-browser clients (local
 /// tooling), whose resolver may not resolve `*.localhost`; dedicated sites are already addressed by IP.
+/// Remote (Mesh) apps get no tooling address: their proxy signs as the Owner and exists only for
+/// frames. Host routing separates browser sites; it is not authentication against local processes.
 #[derive(Clone, Debug)]
 pub struct SiteGate {
     pub binding: ListenerBinding,
@@ -139,7 +178,7 @@ impl SiteGate {
         let Some(host) = self.request_host(authority) else {
             return false;
         };
-        if self.admits_tooling(&host, from_browser) {
+        if matches!(key, SiteKey::App(_)) && self.admits_tooling(&host, from_browser) {
             return true;
         }
         match &self.binding {
@@ -191,8 +230,34 @@ fn split_authority(authority: &str) -> Option<(&str, u16)> {
     Some((host, port.parse().ok()?))
 }
 
-fn site_key_bytes(peer: &str, app: &str) -> Vec<u8> {
-    [peer.as_bytes(), &[0], app.as_bytes()].concat()
+fn canonical_app_hex(app_id: &str) -> Option<&str> {
+    let hex = app_id.strip_prefix(CANONICAL_APP_PREFIX)?;
+    let canonical = hex.len() == CANONICAL_ID_HEX
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    canonical.then_some(hex)
+}
+
+/// Unambiguous encoding of a site key: a kind tag, then the length-prefixed peer, then the app.
+fn site_key_bytes(key: &SiteKey) -> Vec<u8> {
+    match key {
+        SiteKey::App(app) => [b"app\0".as_slice(), app.as_bytes()].concat(),
+        SiteKey::MeshApp { peer, app } => [
+            b"mesh\0".as_slice(),
+            &(peer.len() as u64).to_be_bytes(),
+            peer.as_bytes(),
+            app.as_bytes(),
+        ]
+        .concat(),
+    }
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)[..LABEL_DIGEST_BYTES]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn is_dns_label(label: &str) -> bool {
@@ -203,12 +268,6 @@ fn is_dns_label(label: &str) -> bool {
         && label
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 #[cfg(test)]

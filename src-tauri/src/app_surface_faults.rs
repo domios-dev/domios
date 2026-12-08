@@ -41,9 +41,12 @@ pub(crate) fn install(window: &codeterm_client_shell::app_runtime::WebviewWindow
 
 #[cfg(windows)]
 mod windows_impl {
-    use tauri::Emitter;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use tauri::{Emitter, Manager, WindowEvent};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2ProcessFailedEventArgs, ICoreWebView2ProcessFailedEventArgs2,
+        ICoreWebView2, ICoreWebView2ProcessFailedEventArgs, ICoreWebView2ProcessFailedEventArgs2,
         COREWEBVIEW2_PROCESS_FAILED_KIND,
         COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
     };
@@ -52,9 +55,28 @@ mod windows_impl {
 
     use super::{crashed_frame_origins, AppSurfaceCrashed, EVENT_APP_SURFACE_CRASHED};
 
+    thread_local! {
+        /// Handler registrations per window label. WebView2 objects live on the UI thread, which
+        /// is also where `with_webview` and window events run, so they never leave it.
+        static REGISTRATIONS: RefCell<HashMap<String, (ICoreWebView2, i64)>> =
+            RefCell::new(HashMap::new());
+    }
+
+    fn unregister(label: &str) {
+        let registration = REGISTRATIONS.with(|map| map.borrow_mut().remove(label));
+        if let Some((core, token)) = registration {
+            if let Err(error) = unsafe { core.remove_ProcessFailed(token) } {
+                log::debug!("[app-faults] remove handler for '{label}': {error}");
+            }
+        }
+    }
+
     pub(super) fn install(window: &codeterm_client_shell::app_runtime::WebviewWindow) {
-        let emitter = window.clone();
+        // The handler holds the app handle and the window label, never the window itself, and
+        // reports only to that window.
+        let app = window.app_handle().clone();
         let label = window.label().to_string();
+        let target = label.clone();
         let posted = window.with_webview(move |wv| {
             let core = match unsafe { wv.controller().CoreWebView2() } {
                 Ok(core) => core,
@@ -68,7 +90,8 @@ mod windows_impl {
                     let origins = failed_app_frame_origins(&args);
                     if !origins.is_empty() {
                         log::warn!("[app-faults] app frame renderer exited: {origins:?}");
-                        let _ = emitter.emit(
+                        let _ = app.emit_to(
+                            target.as_str(),
                             EVENT_APP_SURFACE_CRASHED,
                             AppSurfaceCrashed {
                                 app_ids: Vec::new(),
@@ -79,14 +102,27 @@ mod windows_impl {
                 }
                 Ok(())
             }));
+            unregister(&label);
             let mut token = 0_i64;
-            if let Err(error) = unsafe { core.add_ProcessFailed(&handler, &mut token) } {
-                log::warn!("[app-faults] cannot watch app frame renderers for '{label}': {error}");
+            match unsafe { core.add_ProcessFailed(&handler, &mut token) } {
+                Ok(()) => REGISTRATIONS.with(|map| {
+                    map.borrow_mut().insert(label.clone(), (core, token));
+                }),
+                Err(error) => log::warn!(
+                    "[app-faults] cannot watch app frame renderers for '{label}': {error}"
+                ),
             }
         });
         if let Err(error) = posted {
             log::warn!("[app-faults] cannot reach webview: {error}");
+            return;
         }
+        let destroyed_label = window.label().to_string();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                unregister(&destroyed_label);
+            }
+        });
     }
 
     fn failed_app_frame_origins(args: &ICoreWebView2ProcessFailedEventArgs) -> Vec<String> {

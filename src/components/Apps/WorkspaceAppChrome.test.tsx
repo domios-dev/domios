@@ -37,7 +37,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     open_handles: ["open"],
     saved: true,
     source: { kind: "dir", path: "/tmp/video-studio" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: "tab-lumiere",
     controller_tab_title: "Lumiere",
     revision: 1,
@@ -515,7 +515,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
       title: "Browser",
       scope: { kind: "general" },
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-1" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
     });
     await act(async () => {
       deliver!({

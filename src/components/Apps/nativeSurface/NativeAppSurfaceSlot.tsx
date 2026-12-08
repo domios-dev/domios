@@ -20,7 +20,7 @@ const UNRESPONSIVE_AFTER_MS = 15_000;
 
 export interface NativeAppSurfaceSlotProps {
   surfaceKey: string;
-  /** The app as the bridge sees it, serve_url already resolved for the owning peer. */
+  /** The app as the bridge sees it, frame_url already resolved for the owning peer. */
   app: ActiveAppInstance;
   bridgePeerId: string | null;
   frame: { identityKey: string; frameKey: string; src: string } | null;

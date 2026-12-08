@@ -164,7 +164,7 @@ describe("storeAppScopeModel", () => {
           icon: "layout",
           saved: true,
           source: { kind: "core", slug: "canvas", entry: "index.html" },
-          serve_url: "http://127.0.0.1:45000/index.html",
+          serve_url: "http://127.0.0.1:45000/index.html", frame_url: "http://127.0.0.1:45000/index.html",
           controller_tab_id: null,
           revision: 1,
           created_at: 1000,

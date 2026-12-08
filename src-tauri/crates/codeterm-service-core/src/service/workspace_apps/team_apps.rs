@@ -602,6 +602,7 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+            self.release_app_site(id);
         }
         let cleaned = cleanup_team_bundled_apps(apps_paths.root(), team_id)?;
         for ws_id in workspaces {

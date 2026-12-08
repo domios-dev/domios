@@ -494,6 +494,7 @@ impl WorkspaceAppsRegistry {
                 base_dir.as_deref(),
                 None,
                 &admission.apps_root,
+                Some(&current.serve_url),
             ) {
                 Ok((backend, resolved_base)) => Some((backend, resolved_base)),
                 Err(err) => {

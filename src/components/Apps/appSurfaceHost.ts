@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 
 /**
@@ -22,6 +23,14 @@ export type AppSurfaceBackendDecision = AppSurfaceBackend | "pending";
 export const APP_FRAME_SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox";
 export const APP_FRAME_ALLOW = "autoplay; fullscreen; pointer-lock";
+
+/**
+ * A hidden app is not rendered (display:none stops its animation frames and throttles timers).
+ * An app holding the keepalive lease is only made invisible, so its timers keep full rate.
+ */
+export function hiddenFrameStyle(keepAlive: boolean): CSSProperties {
+  return keepAlive ? { visibility: "hidden", pointerEvents: "none" } : { display: "none" };
+}
 
 export function resolveAppSurfaceBackend(input: AppSurfaceBackendInput): AppSurfaceBackendDecision {
   if (input.embedded || input.isSurfaceApp || input.mode === "detached") return "iframe";

@@ -475,10 +475,11 @@ impl WorkspaceAppsRegistry {
                         spec,
                         app_dir,
                         entry.backend_base_dir.clone(),
+                        entry.instance.serve_url.clone(),
                     ))
                 })
             };
-            let Some((slug, spec, app_dir, fallback_base)) = launch_info else {
+            let Some((slug, spec, app_dir, fallback_base, serve_url)) = launch_info else {
                 continue;
             };
             match start_backend_for_app(
@@ -488,6 +489,7 @@ impl WorkspaceAppsRegistry {
                 app_dir.as_deref(),
                 fallback_base.as_deref(),
                 apps_root,
+                Some(&serve_url),
             ) {
                 Ok((backend, resolved_base)) => {
                     let runtime = backend.runtime_info();

@@ -431,6 +431,7 @@ fn build_active_instance_for_tab(
         backend: None,
         backend_runtime: None,
         serve_url: String::new(),
+        frame_url: String::new(),
         controller_tab_id: tab.parent_tab_id.clone(),
         controller_tab_title: owner_title,
         revision: 1,

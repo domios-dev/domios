@@ -628,6 +628,18 @@ fn origin_port_lines(status: Option<&Value>) -> Vec<String> {
         line.push_str(&format!(" (listening on {active})"));
     }
     let mut lines = vec![line];
+    if let Some(strategy) = status.get("strategy").and_then(Value::as_str) {
+        let stable = status
+            .get("stable_across_restarts")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let note = if stable {
+            "app origins and storage survive restarts"
+        } else {
+            "app origins and storage change on restart"
+        };
+        lines.push(format!("origin_strategy: {strategy} ({note})"));
+    }
     if let Some(fallback) = status.get("fallback") {
         let wanted = fallback
             .get("preferred")

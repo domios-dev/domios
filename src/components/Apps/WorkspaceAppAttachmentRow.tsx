@@ -25,6 +25,7 @@ import { appSurface, surfaceKey, type SurfaceWindowState } from "./surfaceWindow
 import { splitKeys } from "./splitTreeModel";
 import "./appWindowMotion.css";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 
 export interface WorkspaceAppAttachmentRowProps {
   app: ActiveAppInstance;

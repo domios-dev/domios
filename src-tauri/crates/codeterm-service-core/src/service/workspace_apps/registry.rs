@@ -380,6 +380,7 @@ impl WorkspaceAppsRegistry {
         }
 
         let app_id = new_app_id();
+        let _site_lease = self.app_site_lease(&app_id);
         let apps_paths = AppsPaths::from_service(svc);
         let apps_root = apps_paths.root();
         let pad_data_dir = &svc.agent_pad_data_dir;
@@ -690,6 +691,7 @@ impl WorkspaceAppsRegistry {
                 app_dir_opt.as_deref(),
                 None,
                 apps_root,
+                Some(&serve_url),
             ) {
                 Ok((b, base)) => (Some(b), Some(base)),
                 Err(err) => {
@@ -727,6 +729,7 @@ impl WorkspaceAppsRegistry {
             source,
             backend: backend_spec,
             backend_runtime,
+            frame_url: self.app_frame_url(&app_id, &serve_url),
             serve_url,
             controller_tab_id: target.controller_tab_id,
             controller_tab_title: target.controller_tab_title,
@@ -862,6 +865,7 @@ impl WorkspaceAppsRegistry {
             .transpose()?;
 
         let app_id = new_app_id();
+        let _site_lease = self.app_site_lease(&app_id);
         let (source, serve_url, app_dir_opt) = match saved.source {
             WorkspaceAppSource::Dir { path, entry } => {
                 let entry = validate_entry(&entry)?;
@@ -938,6 +942,7 @@ impl WorkspaceAppsRegistry {
                 &saved.slug,
                 app_dir_opt,
                 apps_paths.root(),
+                &serve_url,
             )?;
 
         let instance = ActiveAppInstance {
@@ -964,6 +969,7 @@ impl WorkspaceAppsRegistry {
             source,
             backend: backend_spec,
             backend_runtime,
+            frame_url: self.app_frame_url(&app_id, &serve_url),
             serve_url,
             controller_tab_id: target.controller_tab_id,
             controller_tab_title: target.controller_tab_title,

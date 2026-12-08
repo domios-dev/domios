@@ -159,6 +159,8 @@ export function useWorkspaceAppBridge(
   );
 
   const [notice, setNotice] = useState<BridgeNotice | null>(null);
+  // Lease declared by the app (domios.keepAliveWhenHidden): while held, hiding keeps it running.
+  const [keepAliveWhenHidden, setKeepAliveWhenHidden] = useState(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -173,8 +175,9 @@ export function useWorkspaceAppBridge(
 
   const postToIframe = useCallback((message: unknown): boolean => {
     const win = iframeRef.current?.contentWindow;
-    if (!win) return false;
-    win.postMessage(message, appTargetOrigin(appRef.current.serve_url));
+    const origin = appTargetOrigin(appRef.current.frame_url);
+    if (!win || !origin) return false;
+    win.postMessage(message, origin);
     return true;
   }, []);
 
@@ -204,6 +207,7 @@ export function useWorkspaceAppBridge(
 
   const handleIframeLoad = useCallback(() => {
     frameGenerationRef.current += 1;
+    setKeepAliveWhenHidden(false);
     frameReadyForMessagesRef.current = true;
     settleAllPendingInspects();
     postToIframe(buildDomiosThemeSyncMessage());
@@ -214,7 +218,8 @@ export function useWorkspaceAppBridge(
   const requestInspectSnapshot = useCallback(
     (timeoutMs = APP_ASK_INSPECT_TIMEOUT_MS): Promise<AppInspectSnapshot | null> => {
       const frameWindow = iframeRef.current?.contentWindow;
-      if (!frameWindow) return Promise.resolve(null);
+      const inspectOrigin = appTargetOrigin(appRef.current.frame_url);
+      if (!frameWindow || !inspectOrigin) return Promise.resolve(null);
       inspectSeqRef.current += 1;
       const requestId = `ask_${inspectSeqRef.current}`;
       const generation = frameGenerationRef.current;
@@ -236,7 +241,7 @@ export function useWorkspaceAppBridge(
             maxLines: 120,
             appTarget: appRef.current.app_id,
           },
-          appTargetOrigin(appRef.current.serve_url),
+          inspectOrigin,
         );
       });
     },
@@ -358,17 +363,20 @@ export function useWorkspaceAppBridge(
       if (!isAcceptedInboundProtocol(data.protocol)) return;
       const type = data.type;
       if (typeof type !== "string") return;
-      if (!isAppMessageOrigin(event.origin, appRef.current.serve_url)) return;
+      if (!isAppMessageOrigin(event.origin, appRef.current.frame_url)) return;
 
       const pendingWindow = pendingIframeRef?.current?.contentWindow;
       if (pendingWindow && event.source === pendingWindow) {
         if (type === "domios:ready") {
           readySeenRef.current = true;
           onPendingReadyRef.current?.();
-          pendingWindow.postMessage(
-            buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }),
-            appTargetOrigin(appRef.current.serve_url),
-          );
+          const pendingOrigin = appTargetOrigin(appRef.current.frame_url);
+          if (pendingOrigin) {
+            pendingWindow.postMessage(
+              buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }),
+              pendingOrigin,
+            );
+          }
           if (isLiveTranscriptApp(appRef.current)) {
             notifyLiveTranscriptReady(appRef.current.app_id);
           }
@@ -382,6 +390,11 @@ export function useWorkspaceAppBridge(
 
       if (type === "domios:ask-shortcut") {
         onAskShortcutRef.current?.();
+        return;
+      }
+
+      if (type === "domios:keepalive") {
+        setKeepAliveWhenHidden(data.active === true);
         return;
       }
 
@@ -407,7 +420,8 @@ export function useWorkspaceAppBridge(
         if (requestId === null) return;
         const generation = frameGenerationRef.current;
         const currentAppId = appRef.current.app_id;
-        const targetOrigin = appTargetOrigin(appRef.current.serve_url);
+        const targetOrigin = appTargetOrigin(appRef.current.frame_url);
+        if (!targetOrigin) return;
         const intent: AppRevealIntent = {
           shown: surfaceVisibleRef.current && Boolean(frameEl?.isConnected),
           frameFocused: frameEl !== null && document.activeElement === frameEl,
@@ -443,7 +457,8 @@ export function useWorkspaceAppBridge(
         if (requestId === null) return;
         const generation = frameGenerationRef.current;
         const currentAppId = appRef.current.app_id;
-        const targetOrigin = appTargetOrigin(appRef.current.serve_url);
+        const targetOrigin = appTargetOrigin(appRef.current.frame_url);
+        if (!targetOrigin) return;
         const targetPeer = peerIdRef.current;
         const intent: AppRevealIntent = {
           shown: surfaceVisibleRef.current && Boolean(frameEl?.isConnected),
@@ -587,7 +602,8 @@ export function useWorkspaceAppBridge(
         const dropId = `drop_${appId}_${dropSeqRef.current}_${Date.now()}`;
         const generation = frameGenerationRef.current;
         const frameWindow = iframeRef.current?.contentWindow;
-        const targetOrigin = appTargetOrigin(appRef.current.serve_url);
+        const targetOrigin = appTargetOrigin(appRef.current.frame_url);
+        if (!targetOrigin) return;
         void dropWorkspaceAppFiles(appId, paths, { dropId }).then((result) => {
           if (
             frameGenerationRef.current === generation &&
@@ -748,6 +764,7 @@ export function useWorkspaceAppBridge(
   useEffect(() => {
     frameGenerationRef.current += 1;
     frameReadyForMessagesRef.current = false;
+    setKeepAliveWhenHidden(false);
     settleAllPendingInspects();
   }, [app.app_id, settleAllPendingInspects]);
 
@@ -765,5 +782,6 @@ export function useWorkspaceAppBridge(
     handleIframeLoad,
     requestInspectSnapshot,
     notice,
+    keepAliveWhenHidden,
   };
 }

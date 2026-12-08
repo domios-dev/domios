@@ -1298,6 +1298,11 @@
     sendToAgent: function (text) {
       post({ protocol: PROTOCOL, type: "domios:send", text: String(text) });
     },
+    // Hidden apps stop rendering. Hold this lease only while work must run at full timer rate
+    // when hidden (an export, an audio scheduler); release it when done.
+    keepAliveWhenHidden: function (active) {
+      return post({ protocol: PROTOCOL, type: "domios:keepalive", active: active !== false });
+    },
     action: function (action, payload) {
       post({ protocol: PROTOCOL, type: "domios:action", action: String(action), payload: payload });
     },

@@ -48,7 +48,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     open_handles: [],
     saved: true,
     source: { kind: "dir", path: "/tmp/app-1" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: null,
     controller_tab_title: null,
     scope: { kind: "general" },

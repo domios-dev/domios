@@ -38,6 +38,8 @@ fn app_root_show_builds_get_request_and_formats_human_lines() {
             "previous_root": "/home/me/.domios",
             "origin_port": {
                 "preferred": 17685,
+                "strategy": "localhost_subdomain",
+                "stable_across_restarts": false,
                 "shared_port": 51234,
                 "fallback": { "preferred": 17685, "reason": "address in use" }
             }
@@ -46,6 +48,9 @@ fn app_root_show_builds_get_request_and_formats_human_lines() {
     .join("\n");
     assert!(out.contains("origin_port: 17685 (listening on 51234)"));
     assert!(out.contains("origin_port_warning: 17685 unavailable (address in use)"));
+    assert!(out.contains(
+        "origin_strategy: localhost_subdomain (app origins and storage change on restart)"
+    ));
     assert!(out.contains("root: /mnt/fast/domios-apps (custom)"));
     assert!(out.contains("saved_dir: /mnt/fast/domios-apps/apps"));
     assert!(out.contains("data_dir: /mnt/fast/domios-apps/apps-data"));

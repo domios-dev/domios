@@ -211,7 +211,7 @@ test("General inventory places APPS first before JOBS, SERVICES, and UTILITIES a
     icon: "music",
     saved: true,
     source: { kind: "dir" as const, path: "/tmp/music-pad" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: null,
     scope: { kind: "general" as const },
     revision: 1,
