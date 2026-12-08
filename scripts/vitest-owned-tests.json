@@ -595,5 +595,6 @@
   "src/components/Terminal/chatStreamFanout.perf.test.tsx",
   "src/test/mountCycleLeak.test.tsx",
   "src/test/listenerCensus.perf.test.tsx",
-  "src/components/shared/SlotContent.test.tsx"
+  "src/components/shared/SlotContent.test.tsx",
+  "src/components/Terminal/voice/useComposerVoice.test.tsx"
 ]
