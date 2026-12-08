@@ -204,8 +204,9 @@ body {
 [data-layer-hidden="true"] *,
 [data-layer-hidden="true"] *::before,
 [data-layer-hidden="true"] *::after {
+  /* Unprefixed only: LightningCSS 1.33 keeps just the -webkit- copy when both are
+     written with !important, which let the unprefixed blur win. It adds the prefix itself. */
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 /* Suspend live backdrop-filter readbacks while dragging the window frame. */
@@ -217,5 +218,4 @@ body {
 :root[data-window-resizing="true"] .bp-canvas-notices > .bp-notice,
 :root[data-window-resizing="true"] .neighbors-privacy {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
