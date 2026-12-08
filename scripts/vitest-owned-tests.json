@@ -605,5 +605,6 @@
   "src/components/Apps/nativeSurface/nativeSurfaceModel.test.ts",
   "src/components/Apps/nativeSurface/nativeSurfaceCoordinator.test.ts",
   "src/components/Apps/nativeSurface/nativeSurfaceDaemonRelay.test.ts",
-  "src/components/Apps/appMountMembership.test.ts"
+  "src/components/Apps/appMountMembership.test.ts",
+  "src/lib/workspaceApps.inflight.test.ts"
 ]

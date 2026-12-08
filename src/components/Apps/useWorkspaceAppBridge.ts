@@ -689,6 +689,8 @@ export function useWorkspaceAppBridge(
           return;
         }
         unlistenInspect = release;
+        // Registered again once requests can arrive: a relayed listen is live only from here.
+        publishPresence(true);
       })
       .catch(() => undefined);
 

@@ -8,6 +8,7 @@ import {
   type FeedPruneInput,
   type UnlistedAppInput,
 } from "./appMountMembership";
+import { updateExtraFeedRecord, type ExtraWorkspaceSnapshot } from "./workspaceAppHostFeeds";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 
 /** An app of workspace W with a window entry, absent from W's loaded feed; no restore gate is involved. */
@@ -120,5 +121,30 @@ describe("feed prune plan", () => {
     listings.record(ALL_APPS_FEED, ["elsewhere"]);
     const result = plan({ workspaceId: undefined, feedKey: ALL_APPS_FEED, listings });
     expect([...result.closed]).toEqual(["elsewhere"]);
+  });
+
+  it("keeps a CLI tab-scoped app when its workspace turns extra again after a switch", () => {
+    const feedOf = (...ids: string[]): ExtraWorkspaceSnapshot => ({
+      active: ids.map((app_id) => ({ app_id }) as ExtraWorkspaceSnapshot["active"][number]),
+      loaded: true,
+      loading: false,
+    });
+    const extraPrune = (records: Record<string, ExtraWorkspaceSnapshot>, listings: FeedListings) => {
+      const feed = records.Probe;
+      if (!feed) return [];
+      return [...plan({ feedAppIds: new Set(feed.active.map((app) => app.app_id)), listings }).closed];
+    };
+    const listings = new FeedListings();
+    // Probe was extra once (Other primary) while it held only "old".
+    let records = updateExtraFeedRecord({}, "Probe", feedOf("old"));
+    // Switch to Probe: its extra feed goes away, and a CLI `--scope tab` open lands there.
+    records = updateExtraFeedRecord(records, "Probe", null);
+    listings.record("Probe", ["old", "fresh"]);
+    // Switch to Other: Probe is extra again; nothing prunes before its own feed reports.
+    expect(extraPrune(records, listings)).toEqual([]);
+    records = updateExtraFeedRecord(records, "Probe", feedOf("old", "fresh"));
+    expect(extraPrune(records, listings)).toEqual([]);
+    // The record from Probe's previous extra turn would have closed the new app.
+    expect(extraPrune({ Probe: feedOf("old") }, listings)).toEqual(["fresh"]);
   });
 });

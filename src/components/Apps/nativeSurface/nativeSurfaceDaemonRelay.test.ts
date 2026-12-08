@@ -111,7 +111,10 @@ describe("app surface daemon relay", () => {
     daemon.setState.mockResolvedValueOnce(undefined);
     const relay = loadPage();
 
-    await expect(relay.invoke("chat_send_text", { tabId: "mesh:peer-a/t1", text: "hi" })).resolves.toEqual({ sent: true });
+    await expect(
+      relay.invoke("chat_send_text", { tabId: "mesh:peer-a/t1", text: "hi", callerTabId: "t9" }),
+    ).resolves.toEqual({ sent: true });
+    expect(daemon.invoke).toHaveBeenCalledWith("chat_send_text", { tabId: "mesh:peer-a/t1", text: "hi" });
     await relay.client("peer-a").setState?.("app_1", { n: 1 });
     expect(daemon.setState).toHaveBeenCalledWith("app_1", { n: 1 });
     expect(daemon.clientPeers).toEqual(["peer-a"]);
@@ -167,7 +170,7 @@ describe("app surface daemon relay", () => {
 
     stop();
     await settle();
-    daemon.emit("workspace-app-message", { app_id: "late" });
+    daemon.emit("workspace-app-message", { app_id: "app_1", late: true });
     expect(received).toHaveLength(1);
     expect(daemon.listenerCount("workspace-app-message")).toBe(0);
   });
@@ -177,10 +180,12 @@ describe("app surface daemon relay", () => {
     const first = loadPage("first");
     const firstGot: string[] = [];
     await first.listen<{ id: string }>("workspace-app-message", (event) => firstGot.push(`msg ${event.payload.id}`));
-    await first.listen<{ id: string }>("workspace-app-inspect-request", (event) => firstGot.push(`inspect ${event.payload.id}`));
+    await first.listen<{ id: string }>("workspace-app-inspect-request", (event) =>
+      firstGot.push(`inspect ${event.payload.id}`),
+    );
     // The page's ready message, sent after it subscribed, leaves the relay alone.
     expect(handleSurfaceDaemonMessage(KEY, { kind: "ready" }, post)).toBe(false);
-    daemon.emit("workspace-app-message", { id: "a" });
+    daemon.emit("workspace-app-message", { app_id: "app_1", id: "a" });
     expect(firstGot).toEqual(["msg a"]);
 
     // Reload: the new page's ids start over and collide with the old page's.
@@ -190,13 +195,64 @@ describe("app surface daemon relay", () => {
     await second.listen<{ id: string }>("workspace-app-inspect-request", (event) => secondGot.push(`inspect ${event.payload.id}`));
     expect(handleSurfaceDaemonMessage(KEY, { kind: "ready" }, post)).toBe(false);
 
-    daemon.emit("workspace-app-inspect-request", { id: "1" });
-    daemon.emit("workspace-app-inspect-request", { id: "2" });
-    for (let index = 0; index < 8; index += 1) daemon.emit("workspace-app-message", { id: String(index) });
+    daemon.emit("workspace-app-inspect-request", { app_id: "app_1", id: "1" });
+    daemon.emit("workspace-app-inspect-request", { app_id: "app_1", id: "2" });
+    for (let index = 0; index < 8; index += 1) daemon.emit("workspace-app-message", { app_id: "app_1", id: String(index) });
     expect(secondGot).toEqual(["inspect 1", "inspect 2", ...Array.from({ length: 8 }, (_, index) => `msg ${index}`)]);
     expect(firstGot).toEqual(["msg a"]);
     expect(surfaceDaemonSubscriptionCount(KEY)).toBe(2);
     expect(daemon.listenerCount("workspace-app-message")).toBe(1);
+  });
+
+  it("sends a surface only its own app's events", async () => {
+    mountBound();
+    const relay = loadPage();
+    const received: unknown[] = [];
+    await relay.listen("workspace-app-message", (event) => received.push(event.payload));
+    daemon.emit("workspace-app-message", { app_id: "app_2", n: 1 });
+    daemon.emit("workspace-app-message", { n: 2 });
+    daemon.emit("workspace-app-message", { app_id: "app_1", n: 3 });
+    expect(received).toEqual([{ app_id: "app_1", n: 3 }]);
+  });
+
+  it("ignores a reply addressed to the page it replaced", async () => {
+    mountBound();
+    const sent: unknown[] = [];
+    let deliver: (message: HostToChildMessage) => void = () => undefined;
+    const relay = createEmbeddedDaemonRelay(
+      {
+        send: async (message) => {
+          sent.push(message);
+        },
+        subscribe: async (handler) => {
+          deliver = handler;
+        },
+      },
+      "second",
+    );
+    const pending = relay.client("peer-a").setState?.("app_1", {}) ?? Promise.resolve();
+    await settle();
+    expect(sent).toHaveLength(1);
+    deliver({ kind: "daemon-result", page: "first", callId: 1, ok: true, value: "stale" });
+    expect(await outcome(pending)).toBe("pending");
+    deliver({ kind: "daemon-result", page: "second", callId: 1, ok: true, value: "own" });
+    await expect(pending).resolves.toBe("own");
+  });
+
+  it("runs a page's client calls in the order it sent them", async () => {
+    mountBound();
+    let finishFirst: () => void = () => undefined;
+    daemon.setState
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (finishFirst = resolve)))
+      .mockResolvedValueOnce(undefined);
+    const relay = loadPage();
+    const first = relay.client("peer-a").setState?.("app_1", { n: 1 });
+    const second = relay.client("peer-a").setState?.("app_1", { n: 2 });
+    await settle();
+    expect(daemon.setState).toHaveBeenCalledTimes(1);
+    finishFirst();
+    await Promise.all([first, second]);
+    expect(daemon.setState.mock.calls.map((call) => call[1])).toEqual([{ n: 1 }, { n: 2 }]);
   });
 
   it("forwards a peer's events only to that peer's surface", async () => {
@@ -206,6 +262,7 @@ describe("app surface daemon relay", () => {
     relay.observePeer("peer-a", (event) => peerReceived.push(event));
     await settle();
     daemon.peerObservers.get("peer-a")?.({ type: "workspace-app-message", data: { app_id: "app_1" } });
+    daemon.peerObservers.get("peer-a")?.({ type: "workspace-app-message", data: { app_id: "app_9" } });
     daemon.peerObservers.get("peer-a")?.({ type: "plans-loaded" });
     expect(peerReceived).toEqual([{ type: "workspace-app-message", data: { app_id: "app_1" } }]);
 

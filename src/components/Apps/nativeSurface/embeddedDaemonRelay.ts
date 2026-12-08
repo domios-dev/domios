@@ -89,6 +89,7 @@ export function createEmbeddedDaemonRelay(port: EmbeddedRelayPort, page: string 
   const subscriptions = new Map<number, (payload: unknown) => void>();
   const pendingSubscriptions = new Map<number, PendingSubscription>();
   const ready = port.subscribe((message) => {
+    if ("page" in message && message.page !== page) return;
     if (message.kind === "daemon-result") {
       const pending = calls.get(message.callId);
       if (!pending) return;

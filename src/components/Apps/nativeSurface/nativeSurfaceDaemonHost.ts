@@ -2,7 +2,7 @@ import { invoke, listen } from "../../../lib/bridge";
 import { peerEventRail } from "../../../lib/peerEventRail";
 import { resolveWorkspaceAppsClient } from "../../../lib/workspaceAppsClient";
 import { traceDockEvent } from "../dockZoneTrace";
-import type { ChildToHostMessage, DaemonCall, HostToChildMessage } from "./nativeSurfaceProtocol";
+import type { ChildToHostMessage, DaemonCall, DaemonReply, HostToChildMessage } from "./nativeSurfaceProtocol";
 
 /** The app a surface shows, as the host last sent it to the page. */
 export interface SurfaceBinding {
@@ -22,6 +22,8 @@ interface SurfaceRelay {
   page: string | null;
   generation: number;
   subscriptions: Map<number, () => void>;
+  /** The page's client calls reach the daemon in the order it sent them (state, frame updates). */
+  clientCalls: Promise<unknown>;
 }
 
 type Post = (key: string, message: HostToChildMessage) => void;
@@ -42,7 +44,14 @@ export function openSurfaceDaemonRelay(key: string, appId: string): void {
   if (existing?.appId === appId) return;
   if (existing) releaseAll(existing);
   generations += 1;
-  relays.set(key, { appId, binding: null, page: null, generation: generations, subscriptions: new Map() });
+  relays.set(key, {
+    appId,
+    binding: null,
+    page: null,
+    generation: generations,
+    subscriptions: new Map(),
+    clientCalls: Promise.resolve(),
+  });
 }
 
 /** The surface's webview is gone: its subscriptions end and late replies are dropped. */
@@ -79,6 +88,11 @@ function controllerTarget(binding: SurfaceBinding): string | null {
   const tabId = binding.controllerTabId;
   if (!tabId) return null;
   return binding.peerId && !tabId.startsWith("mesh:") ? `mesh:${binding.peerId}/${tabId}` : tabId;
+}
+
+/** Every relayed event names its app; a surface is sent only its own app's events. */
+export function eventConcernsApp(payload: unknown, appId: string): boolean {
+  return typeof payload === "object" && payload !== null && (payload as { app_id?: unknown }).app_id === appId;
 }
 
 /** Why `call` is refused for a surface bound as `binding`, or null when it may run. */
@@ -157,8 +171,9 @@ export function handleSurfaceDaemonMessage(key: string, message: ChildToHostMess
   adoptPage(key, relay, message.page);
   const generation = relay.generation;
   // A reply for a page that reloaded or went away meanwhile is dropped.
-  const reply = (answer: HostToChildMessage) => {
-    if (relays.get(key) === relay && relay.generation === generation) post(key, answer);
+  const { page } = message;
+  const reply = (answer: DaemonReply) => {
+    if (relays.get(key) === relay && relay.generation === generation) post(key, { ...answer, page });
   };
   if (message.kind === "daemon-unlisten") {
     relay.subscriptions.get(message.subId)?.();
@@ -173,7 +188,11 @@ export function handleSurfaceDaemonMessage(key: string, message: ChildToHostMess
       reply({ kind: "daemon-result", callId, ok: false, error: refusal });
       return true;
     }
-    runDaemonCall(message.call).then(
+    const { call } = message;
+    const result =
+      call.op === "client" ? relay.clientCalls.then(() => runDaemonCall(call)) : runDaemonCall(call);
+    if (call.op === "client") relay.clientCalls = result.catch(() => undefined);
+    result.then(
       (value) => reply({ kind: "daemon-result", callId, ok: true, value: value ?? null }),
       (error: unknown) => reply({ kind: "daemon-result", callId, ok: false, error: errorText(error) }),
     );
@@ -191,6 +210,7 @@ export function handleSurfaceDaemonMessage(key: string, message: ChildToHostMess
     // Each forwarded message or inspect request is logged in DEV; drop progress is too chatty.
     const traced = event !== "workspace-app-drop-progress";
     subscribe(relay, message, (payload) => {
+      if (!eventConcernsApp(payload, relay.appId)) return;
       if (traced) traceDockEvent({ cause: "relay-event", key, event, subId });
       reply({ kind: "daemon-event", subId, payload });
     }, settled);

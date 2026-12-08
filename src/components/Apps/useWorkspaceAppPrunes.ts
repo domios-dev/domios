@@ -4,6 +4,7 @@ import { workspaceAppsSelectionStore } from "../../lib/workspaceAppsSelection";
 import { ALL_APPS_FEED, feedPrunePlan, type FeedListings } from "./appMountMembership";
 import type { ExtraWorkspaceSnapshot } from "./workspaceAppHostFeeds";
 import { closeWorkspaceAppWindow, markRememberedDetachedState } from "./workspaceAppNativeWindows";
+import { traceDockEvent } from "./dockZoneTrace";
 import { canPruneWorkspaceApps } from "./workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
@@ -26,8 +27,13 @@ export interface WorkspaceAppPrunesInput {
 }
 
 /** What a loaded feed may prune from the layout: only apps it affirmatively no longer has. */
-function planFor(input: WorkspaceAppPrunesInput, workspaceId: string | undefined, liveIds: ReadonlySet<string>) {
-  return feedPrunePlan({
+function planFor(
+  input: WorkspaceAppPrunesInput,
+  workspaceId: string | undefined,
+  liveIds: ReadonlySet<string>,
+  source: { feed: "primary" | "all-apps" | "extra"; receivedAt?: number },
+) {
+  const plan = feedPrunePlan({
     entries: workspaceAppWindowStore.get().entries,
     workspaceId,
     feedKey: workspaceId ?? ALL_APPS_FEED,
@@ -36,6 +42,17 @@ function planFor(input: WorkspaceAppPrunesInput, workspaceId: string | undefined
     restoredAppIds: workspaceAppWindowStore.getRestoredAppIds(),
     isRemote: (appId) => Boolean(workspaceAppsSelectionStore.getAppPeer(appId)),
   });
+  if (plan.closed.size > 0) {
+    traceDockEvent({
+      cause: "feed-prune",
+      feed: source.feed,
+      feedKey: workspaceId ?? ALL_APPS_FEED,
+      feedSize: liveIds.size,
+      feedAgeMs: source.receivedAt === undefined ? null : Date.now() - source.receivedAt,
+      closed: plan.knownBy,
+    });
+  }
+  return plan;
 }
 
 function liveIdsOf(feed: FeedState): Set<string> {
@@ -65,7 +82,7 @@ export function useWorkspaceAppPrunes(input: WorkspaceAppPrunesInput): void {
     if (!primaryWorkspaceId || primaryPeerId || !primaryFeed.loaded || primaryFeed.loading) return;
     const activeIds = liveIdsOf(primaryFeed);
     if (!passGate(primaryFeed, activeIds)) return;
-    const plan = planFor(input, primaryWorkspaceId, activeIds);
+    const plan = planFor(input, primaryWorkspaceId, activeIds, { feed: "primary" });
     const allLiveIds = liveIdsOf(allAppsFeed);
     for (const entry of Object.values(workspaceAppWindowStore.get().entries)) {
       if (
@@ -88,7 +105,7 @@ export function useWorkspaceAppPrunes(input: WorkspaceAppPrunesInput): void {
     const allLiveIds = liveIdsOf(allAppsFeed);
     if (!passGate(allAppsFeed, allLiveIds)) return;
     const primaryLiveIds = primaryPeerId ? new Set<string>() : liveIdsOf(primaryFeed);
-    const plan = planFor(input, undefined, allLiveIds);
+    const plan = planFor(input, undefined, allLiveIds, { feed: "all-apps" });
     for (const entry of Object.values(workspaceAppWindowStore.get().entries)) {
       if (entry.surfaceKind !== "app" || !plan.closed.has(entry.surfaceId)) continue;
       if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.surfaceId)) continue;
@@ -109,7 +126,8 @@ export function useWorkspaceAppPrunes(input: WorkspaceAppPrunesInput): void {
     for (const wsId of extraWorkspaceIds) {
       const feed = extraFeeds[wsId];
       if (!feed || !feed.loaded || feed.loading) continue;
-      workspaceAppWindowStore.pruneWorkspaceApps(wsId, planFor(input, wsId, liveIdsOf(feed)).keep);
+      const plan = planFor(input, wsId, liveIdsOf(feed), { feed: "extra", receivedAt: feed.receivedAt });
+      workspaceAppWindowStore.pruneWorkspaceApps(wsId, plan.keep);
     }
   }, [extraWorkspaceIds, extraFeeds, pruneGateOpen]);
 }

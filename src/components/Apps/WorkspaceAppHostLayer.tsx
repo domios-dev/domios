@@ -261,11 +261,12 @@ export function WorkspaceAppHostLayer({
     return Array.from(ids).sort();
   }, [windowState.entries, selectedPeerId]);
 
-  const handleExtraSnapshot = useCallback((workspaceId: string, snapshot: ExtraWorkspaceSnapshot) => {
-    setExtraFeeds((prev) => updateExtraFeedRecord(prev, workspaceId, snapshot));
+  const handleExtraSnapshot = useCallback((workspaceId: string, snapshot: ExtraWorkspaceSnapshot | null) => {
+    const received = snapshot && { ...snapshot, receivedAt: Date.now() };
+    setExtraFeeds((prev) => updateExtraFeedRecord(prev, workspaceId, received));
   }, []);
 
-  const handleExtraPeerSnapshot = useCallback((peerId: string, snapshot: ExtraWorkspaceSnapshot) => {
+  const handleExtraPeerSnapshot = useCallback((peerId: string, snapshot: ExtraWorkspaceSnapshot | null) => {
     setExtraPeerFeeds((prev) => updateExtraFeedRecord(prev, peerId, snapshot));
   }, []);
 
@@ -475,9 +476,10 @@ export function WorkspaceAppHostLayer({
     };
   }, []);
 
-  const { activeAppsById, appPeerById, keptFromEntry, closedWithEntry } = useMemo(() => {
+  const { activeAppsById, appPeerById, keptFromEntry, dropped, closedWithEntry } = useMemo(() => {
     const map = new Map<string, ActiveAppInstance>();
     const keptFromEntry: string[] = [];
+    const dropped: string[] = [];
     const closedWithEntry: string[] = [];
     const peers = new Map<string, string>();
     const authoritativeWorkspaces = new Set<string>();
@@ -536,7 +538,7 @@ export function WorkspaceAppHostLayer({
         ),
       });
       if (!fate.keep) {
-        lastKnownAppsRef.current.delete(appId);
+        dropped.push(appId);
         if (entryMode === "docked" || entryMode === "floating") closedWithEntry.push(appId);
         continue;
       }
@@ -544,7 +546,7 @@ export function WorkspaceAppHostLayer({
       if (rememberedPeer) peers.set(appId, rememberedPeer);
       if (fate.fromEntry) keptFromEntry.push(appId);
     }
-    return { activeAppsById: map, appPeerById: peers, keptFromEntry, closedWithEntry };
+    return { activeAppsById: map, appPeerById: peers, keptFromEntry, dropped, closedWithEntry };
   }, [
     allAppsFeed.active,
     allAppsFeed.loaded,
@@ -564,10 +566,11 @@ export function WorkspaceAppHostLayer({
   ]);
 
   useMountMembershipTrace(primaryWorkspaceId, windowState.entries, activeAppsById, keptFromEntry);
-  // Its feed saw the app close: the entry goes too, whether or not the restore prune gate opened.
+  // A feed saw these apps close: they are forgotten, and their entries go whether or not the restore gate opened.
   useEffect(() => {
+    for (const appId of dropped) lastKnownAppsRef.current.delete(appId);
     for (const appId of closedWithEntry) workspaceAppWindowStore.removeApp(appId, "closed-in-feed");
-  }, [closedWithEntry]);
+  }, [dropped, closedWithEntry]);
 
   const appPeerByIdRef = useRef(appPeerById);
   appPeerByIdRef.current = appPeerById;
