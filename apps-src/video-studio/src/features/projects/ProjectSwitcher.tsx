@@ -12,6 +12,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import './ProjectSwitcher.css';
+import { ANCHORED_MENU_ATTR, AnchoredRowMenu } from './AnchoredRowMenu';
 import { canRevealInFolder, revealPathViaHost } from '../../bridge/domios-bridge';
 
 // ============================================================================
@@ -190,6 +191,7 @@ const ProjectRow: React.FC<ProjectRowProps> = ({
 }) => {
   const [draftTitle, setDraftTitle] = useState(project.title);
   const [busy, setBusy] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -355,6 +357,7 @@ const ProjectRow: React.FC<ProjectRowProps> = ({
         </button>
 
         <button
+          ref={setMenuAnchor}
           type="button"
           className="vs-proj-menu-btn"
           aria-label={`Project options for ${project.title}`}
@@ -370,10 +373,11 @@ const ProjectRow: React.FC<ProjectRowProps> = ({
       </div>
 
       {menuOpen && (
-        <div
-          role="menu"
-          aria-label={`Actions for ${project.title}`}
+        <AnchoredRowMenu
+          anchor={menuAnchor}
+          label={`Actions for ${project.title}`}
           className="vs-proj-row-menu"
+          onClose={() => onToggleMenu(project.slug)}
         >
           {project.dir && canRevealInFolder() && (
             <button
@@ -425,7 +429,7 @@ const ProjectRow: React.FC<ProjectRowProps> = ({
             <IconTrash size={14} stroke={1.75} />
             <span>Delete project</span>
           </button>
-        </div>
+        </AnchoredRowMenu>
       )}
     </div>
   );
@@ -547,7 +551,10 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Element | null;
+      // A row's menu is portaled out of the popover; a click in it is still inside the switcher.
+      if (target?.closest?.(`[${ANCHORED_MENU_ATTR}]`)) return;
+      if (containerRef.current && !containerRef.current.contains(target as Node)) {
         closePopover();
       }
     };

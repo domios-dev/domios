@@ -320,16 +320,16 @@
 }
 
 /* Row Dropdown Menu */
+/* Portaled to the body with fixed coordinates (AnchoredRowMenu), so the list never clips it. */
 .vs-proj-row-menu {
-  position: absolute;
-  right: 8px;
-  top: 34px;
-  z-index: 70;
+  position: fixed;
+  z-index: 1000;
   min-width: 152px;
   padding: 4px;
   border-radius: 6px;
   border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
   background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  box-shadow: var(--ct-shadow, var(--vs-shadow));
   display: flex;
   flex-direction: column;
   gap: 2px;
