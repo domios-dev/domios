@@ -504,6 +504,7 @@ function TabItemInner({
               iconHint={provider.iconHint}
               className={`leading-none ${touchMode ? "text-[15px]" : isSubTab ? "text-[10px]" : "text-[12px]"}`}
               title={remote ? undefined : iconStatusLabel ? `${providerName} · ${iconStatusLabel}` : providerName}
+              ariaLabel={remote ? providerName : undefined}
             />
           ) : surfaceBacking(tab) ? (
             ownerBadgeTab ? (
@@ -525,10 +526,12 @@ function TabItemInner({
       ? "sidebar-tab-appear"
       : "";
 
+  const keepActiveRemoteGeneral = inGeneralList && !wholeTeam && Boolean(remote) && isActive && typeof machineFilter !== "object";
+
   return (
     <div
       ref={selectedRowRef}
-      hidden={!wholeWorkspace && !wholeTeam && !matchesSidebarMachine(machineFilter, remote?.peerId)}
+      hidden={!wholeWorkspace && !wholeTeam && !keepActiveRemoteGeneral && !matchesSidebarMachine(machineFilter, remote?.peerId)}
       role="group"
       aria-label={accessibleRowLabel}
       data-testid="tab-item"
@@ -789,7 +792,7 @@ function AccountTabItem({ providerName, ...props }: TabItemProps & { providerNam
 
 export const TabItem = memo(function TabItem(props: TabItemProps) {
   const descriptor = useAgentDescriptor(props.tab.agent_type);
-  return descriptor?.accounts && !props.tab.remote_peer_id
+  return descriptor?.accounts && !props.tab.remote_peer_id && !props.observedMachine
     ? <AccountTabItem {...props} providerName={descriptor.display_name} />
     : <TabItemInner {...props} />;
 }, tabItemPropsEqual);

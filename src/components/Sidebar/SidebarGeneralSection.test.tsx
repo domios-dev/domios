@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Tab, Team, Workspace } from "../../lib/types";
+import type { ProviderDescriptor, Tab, Team, Workspace } from "../../lib/types";
 import type { PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { PairedWorkspaceInventoryContext } from "../../store/multiplexer/context";
 import { SidebarGeneralSection } from "./SidebarGeneralSection";
@@ -11,6 +11,7 @@ import { publishNeighborGateways } from "../Neighbors/neighborGateways";
 import { tabAttention, type TabAttention } from "./tabAttention";
 import { setSidebarMachineFilter } from "./sidebarMachineFilter";
 import { projectAttachedRemoteTab } from "../../lib/remoteTabPortal";
+import { setAgentDescriptors } from "../../lib/agentDescriptorCache";
 import { rememberAccountMachineNames } from "../../lib/useMeshMachineIdentities";
 import { machine, pair, snapshot } from "../MeshPanel/accountMachines.testdata";
 
@@ -27,7 +28,7 @@ vi.mock("../../store/multiplexer/hooks", async actual => ({
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-afterEach(() => { localStorage.clear(); publishNeighborGateways({}); setSidebarMachineFilter("all"); });
+afterEach(() => { localStorage.clear(); publishNeighborGateways({}); setAgentDescriptors([]); setSidebarMachineFilter("all"); });
 
 const main: Tab = { id: "main", title: "Main", protected: true, role: "Manager", role_profile: "general_agent", agent_type: "fixture", pty_id: "main-pty", tab_type: "Terminal", cwd: "/general", sort_order: 10 };
 const manager: Tab = { id: "quartz", title: "Quartz", role: "Manager", role_profile: "orchestrator", agent_type: "fixture", team_id: "team", pty_id: "quartz-pty", tab_type: "Terminal", cwd: "/general", sort_order: 2 };
@@ -54,17 +55,19 @@ async function mount(
   pairedGenerals: PairedGeneral[] = [],
   onActivate: (workspaceId: string, tabId: string) => void = noop,
   independentGeneralTabs: Tab[] = [],
+  localMain: Tab = main,
+  providerId?: string,
 ) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async (_expanded: boolean, attachedTabs: Tab[] = [], activeTabId: string = main.id, peers = pairedGenerals) => {
+  const render = async (_expanded: boolean, attachedTabs: Tab[] = [], activeTabId: string = localMain.id, peers = pairedGenerals) => {
     const renderWorkspace = {
       ...workspace,
-      tabs: [...workspace.tabs, ...independentGeneralTabs.map((tab) => tab.id), ...attachedTabs.map((tab) => tab.id)],
+      tabs: [...shells.map((tab) => tab.id), manager.id, agent.id, localMain.id, surface.id, ...independentGeneralTabs.map((tab) => tab.id), ...attachedTabs.map((tab) => tab.id)],
       active_tab_id: activeTabId,
     };
-    const tabs = Object.fromEntries([main, manager, agent, ...shells, surface, ...independentGeneralTabs, ...attachedTabs].map((tab) => [tab.id, tab]));
+    const tabs = Object.fromEntries([localMain, manager, agent, ...shells, surface, ...independentGeneralTabs, ...attachedTabs].map((tab) => [tab.id, tab]));
     const data: SidebarWorkspaceDetailData = {
       tabs, tabStatuses: {}, attention, teams: [team], planIndex: [], plans: [], providers: [], providersLoading: false,
       closingTabIds: new Set(), closingTeamIds: new Set(), activeTabIds: { general: activeTabId },
@@ -74,7 +77,7 @@ async function mount(
     await act(async () => root.render(
       <SidebarDnd handlers={{ reorderTabs: noop, reorderDisplay: noop, reorderWorkspaces: noop }}>
         <PairedWorkspaceInventoryContext.Provider value={{ generals: peers, browse: null }}>
-          <SidebarGeneralSection workspace={renderWorkspace} data={data}
+          <SidebarGeneralSection workspace={renderWorkspace} providerId={providerId} data={data}
             actions={{ ...actions, activateTab: onActivate }} workspaces={[renderWorkspace]} />
         </PairedWorkspaceInventoryContext.Provider>
       </SidebarDnd>,
@@ -428,5 +431,95 @@ it("collapsed Utilities tile carries no attention mark and the highlighted shell
     expect(toggle.querySelector("[data-kind]")).toBeNull();
     const row = view.host.querySelector('button[aria-label="Open tab qa shell, Probe"]')!;
     expect(row.closest("li")?.querySelector('[data-kind="requested"]')).not.toBeNull();
+  } finally { await view.close(); }
+});
+
+it("shows the displayed remote peer General row as current with its own provider icon under the default machine filter", async () => {
+  setSidebarMachineFilter("local");
+  setAgentDescriptors([
+    {
+      schema_version: 1,
+      id: "codex",
+      display_name: "Codex",
+      transport: "pty",
+      system_prompt_delivery: "cli_flag",
+      settings_schema: {},
+      notifications_schema: {},
+      supports_lazy_skills: false,
+      has_hooks: false,
+      available_models: [],
+      icon_svg: '<svg viewBox="0 0 16 16"><path d="M2 2h12v12H2z"/></svg>',
+    },
+    {
+      schema_version: 1,
+      id: "claude",
+      display_name: "Claude Code",
+      transport: "pty",
+      system_prompt_delivery: "cli_flag",
+      settings_schema: {},
+      notifications_schema: {},
+      supports_lazy_skills: false,
+      has_hooks: false,
+      available_models: [],
+      icon_svg: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>',
+    },
+  ] as unknown as ProviderDescriptor[]);
+  const localMain: Tab = { ...main, id: "f10f4ae8", title: "Domios", agent_type: "codex", boot_stage: "agent_ready" };
+  const airMain: Tab = { ...main, id: "air-main", title: "Domios", agent_type: "claude", boot_stage: "agent_ready", workspace_id: "air-general" };
+  const otherMain: Tab = { ...main, id: "other-main", title: "Domios", agent_type: "codex", boot_stage: "agent_ready", workspace_id: "other-general" };
+  const airViewerId = "mesh:peer-air/air-main";
+  const otherViewerId = "mesh:peer-other/other-main";
+  const attachedAir = projectAttachedRemoteTab(airMain, { peer_id: "peer-air", peer_name: "air" }, workspace.id);
+  const pairedGenerals: PairedGeneral[] = [
+    { peerId: "peer-air", name: "air", availability: "online", sessions: [{ viewerId: airViewerId, tab: airMain, status: "Idle" }] },
+    { peerId: "peer-other", name: "other", availability: "online", sessions: [{ viewerId: otherViewerId, tab: otherMain, status: "Idle" }] },
+  ];
+  const view = await mount({}, pairedGenerals, noop, [], localMain, "codex");
+  const visibleCurrentIds = () => [...view.host.querySelectorAll<HTMLElement>('[data-testid="tab-item"]')]
+    .filter((row) => !row.closest("[hidden]") && row.querySelector('button[aria-current="page"]') !== null)
+    .map((row) => row.dataset.tabId);
+  const iconOf = (tabId: string) => view.host.querySelector<HTMLElement>(`[data-tab-id="${tabId}"] [data-testid="tab-tab-icon"] [role="img"]`);
+
+  try {
+    await view.render(true, [], airViewerId);
+    expect(visibleCurrentIds()).toEqual([airViewerId]);
+    expect(iconOf(airViewerId)?.getAttribute("aria-label")).toBe("Claude Code");
+
+    await view.render(true, [attachedAir], airViewerId);
+
+    const localRow = view.host.querySelector<HTMLElement>(`[data-tab-id="${localMain.id}"]`)!;
+    const airRow = view.host.querySelector<HTMLElement>(`[data-tab-id="${airViewerId}"]`)!;
+    const otherRow = view.host.querySelector<HTMLElement>(`[data-tab-id="${otherViewerId}"]`)!;
+
+    expect(visibleCurrentIds()).toEqual([airViewerId]);
+    expect(airRow.closest("[hidden]")).toBeNull();
+    expect(airRow.querySelector('button[aria-current="page"]')?.getAttribute("aria-label")).toContain("air");
+    expect(airRow.querySelector('[data-testid="tab-subline"]')?.textContent).toBe("air");
+    expect(iconOf(airViewerId)?.getAttribute("aria-label")).toBe("Claude Code");
+    expect(iconOf(airViewerId)?.querySelector("circle")).not.toBeNull();
+    expect(iconOf(airViewerId)?.querySelector("path")).toBeNull();
+
+    expect(localRow.closest("[hidden]")).toBeNull();
+    expect(localRow.querySelector('button[aria-current="page"]')).toBeNull();
+    expect(iconOf(localMain.id)?.getAttribute("aria-label")).toBe("Codex");
+    expect(iconOf(localMain.id)?.querySelector("path")).not.toBeNull();
+    expect(otherRow.closest("[hidden]")).not.toBeNull();
+
+    await act(async () => setSidebarMachineFilter("all"));
+    expect(visibleCurrentIds()).toEqual([airViewerId]);
+    expect(airRow.closest("[hidden]")).toBeNull();
+    expect(otherRow.closest("[hidden]")).not.toBeNull();
+
+    await act(async () => setSidebarMachineFilter({ id: "peer-other", name: "other" }));
+    expect(airRow.closest("[hidden]")).not.toBeNull();
+    expect(otherRow.closest("[hidden]")).toBeNull();
+
+    await act(async () => setSidebarMachineFilter("local"));
+    await view.render(true, [attachedAir], localMain.id);
+    expect(visibleCurrentIds()).toEqual([localMain.id]);
+    expect(localRow.closest("[hidden]")).toBeNull();
+    expect(localRow.querySelector('button[aria-current="page"]')).not.toBeNull();
+    expect(iconOf(localMain.id)?.getAttribute("aria-label")).toBe("Codex");
+    expect(airRow.closest("[hidden]")).not.toBeNull();
   } finally { await view.close(); }
 });
