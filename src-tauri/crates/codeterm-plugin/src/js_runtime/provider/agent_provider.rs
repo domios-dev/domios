@@ -428,7 +428,7 @@ impl AgentProvider for JsProvider {
     }
 
     fn parse_prompt(&self, text: &str) -> Option<PendingPrompt> {
-        if let Some(v) = self.try_call::<Option<Value>>("parsePrompt", &[json!(text)]) {
+        if let Some(v) = self.try_call_screen("parsePrompt", text) {
             return v.and_then(prompt_parse::parsed_prompt_from_js);
         }
         crate::detector::parse_permission_prompt(text)
@@ -436,9 +436,7 @@ impl AgentProvider for JsProvider {
     }
 
     fn parse_directory_trust_prompt(&self, screen: &str) -> Option<PendingPrompt> {
-        if let Some(value) =
-            self.try_call::<Option<Value>>("parseDirectoryTrustPrompt", &[json!(screen)])
-        {
+        if let Some(value) = self.try_call_screen("parseDirectoryTrustPrompt", screen) {
             return value.and_then(prompt_parse::parsed_prompt_from_js);
         }
         self.native()
