@@ -541,7 +541,7 @@ export interface ChatBackend {
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});
   sendMessage(sessionId: string, text: string, attachments?: import("./gen/ChatAttachment").ChatAttachment[]): void;
   // Optional manual context compaction, enabled when manifest declares `capabilities.chatBackend.compact: true`.
-  // Runs under the host's 5-minute compaction call deadline to allow LLM summarisation; overlapping calls on one session are refused.
+  // Runs under the host's 10-minute compaction call deadline to allow LLM summarisation; overlapping calls on one session are refused.
   compactSession?(sessionId: string, instructions?: string): import("./chatBackend").ChatBackendCompactReceipt;
   // Optional Stop: cancel the session's in-flight turn. Nothing or `true` means cancelled; omit if turns cannot stop.
   cancelTurn?(sessionId: string): void | boolean | {cancelled: boolean};

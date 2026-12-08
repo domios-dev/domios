@@ -10,7 +10,7 @@ pub(crate) const STANDARD: Duration = Duration::from_secs(60);
 /// Transcription is long by nature: local engines and remote APIs scale with the note.
 const TRANSCRIPTION: Duration = Duration::from_secs(300);
 /// Manual compaction may invoke an LLM summarisation call over the session history.
-const COMPACTION: Duration = Duration::from_secs(300);
+const COMPACTION: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LongCall {
