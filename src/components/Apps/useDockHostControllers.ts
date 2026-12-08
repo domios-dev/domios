@@ -23,6 +23,7 @@ import {
 } from "./workspaceAppNativeWindows";
 import {
   ZONE_AXIS,
+  clampOuterDividerValue,
   normalizeDockZone,
   resizeZoneRatios,
   type DockLayoutSolution,
@@ -153,9 +154,13 @@ export function useDockDividerControllers(params: {
             : divider.track === "right"
               ? startX - moveEvent.clientX
               : startY - moveEvent.clientY;
-        workspaceAppWindowStore.setZoneTrackSize(divider.track, startValue + delta, vp, bounds.height, {
-          persist: false,
-        });
+        workspaceAppWindowStore.setZoneTrackSize(
+          divider.track,
+          clampOuterDividerValue(divider, startValue + delta),
+          vp,
+          bounds.height,
+          { persist: false },
+        );
       };
 
       const finish = () => {
@@ -185,16 +190,18 @@ export function useDockDividerControllers(params: {
 
   const handleOuterDividerStep = useCallback(
     (track: OuterDividerTrack, deltaPx: number) => {
-      const current = dockLayoutRef.current.effectiveSizes;
+      const layout = dockLayoutRef.current;
+      const current = layout.effectiveSizes;
       const base =
         track === "top"
           ? current.topHeight
           : track === "right"
             ? current.rightColWidth
             : current.bottomRowHeight;
+      const divider = layout.outerDividers.find((spec) => spec.track === track);
       workspaceAppWindowStore.setZoneTrackSize(
         track,
-        base + deltaPx,
+        divider ? clampOuterDividerValue(divider, base + deltaPx) : base + deltaPx,
         getViewport(),
         getShellBounds().height,
       );
@@ -216,6 +223,8 @@ export function useDockDividerControllers(params: {
       const startY = event.clientY;
       const startRight = dockLayoutRef.current.effectiveSizes.rightColWidth;
       const startBottom = dockLayoutRef.current.effectiveSizes.bottomRowHeight;
+      const rightDivider = dockLayoutRef.current.outerDividers.find((spec) => spec.track === "right");
+      const bottomDivider = dockLayoutRef.current.outerDividers.find((spec) => spec.track === "bottom");
       const bounds = getShellBounds();
       const vp = getViewport();
 
@@ -231,8 +240,10 @@ export function useDockDividerControllers(params: {
         ) {
           return;
         }
-        const nextRight = startRight + (startX - moveEvent.clientX);
-        const nextBottom = startBottom + (startY - moveEvent.clientY);
+        const rawRight = startRight + (startX - moveEvent.clientX);
+        const rawBottom = startBottom + (startY - moveEvent.clientY);
+        const nextRight = rightDivider ? clampOuterDividerValue(rightDivider, rawRight) : rawRight;
+        const nextBottom = bottomDivider ? clampOuterDividerValue(bottomDivider, rawBottom) : rawBottom;
         workspaceAppWindowStore.resizeCrossJunction(nextRight, nextBottom, vp, bounds.height, {
           persist: false,
         });

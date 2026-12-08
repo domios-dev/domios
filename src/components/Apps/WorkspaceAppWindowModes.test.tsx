@@ -36,6 +36,7 @@ import {
   DEFAULT_SPLIT_WIDTH,
   detachAppToOsWindow,
   dockApp,
+  MAIN_MIN_WIDTH,
   MAX_DOCKED_RIGHT_APPS,
   MIN_DOCKED_PANE_HEIGHT,
   MIN_FLOATING_HEIGHT,
@@ -46,6 +47,7 @@ import {
   resizeZoneDivider,
   setAppWindowMode,
   shouldSnapToRightDock,
+  SPLIT_DIVIDER_WIDTH,
   undockAppToTab,
 } from "./workspaceAppWindowModel";
 import {
@@ -262,11 +264,12 @@ describe("workspaceAppWindowModel pure unit tests", () => {
     expect(shouldSnapToRightDock(100, 0)).toBe(false);
   });
 
-  it("clamps docked split width to 320..min(720, viewportWidth*0.6) with 440px default", () => {
+  it("clamps docked split width to its 320px minimum and the main area's minimum, with 440px default", () => {
     expect(clampSplitWidth(Number.NaN, 1280)).toBe(DEFAULT_SPLIT_WIDTH);
     expect(clampSplitWidth(180, 1280)).toBe(320);
-    expect(clampSplitWidth(900, 1400)).toBe(720);
-    expect(clampSplitWidth(650, 900)).toBe(540);
+    expect(clampSplitWidth(900, 1400)).toBe(900);
+    expect(clampSplitWidth(1300, 1400)).toBe(1400 - SPLIT_DIVIDER_WIDTH - MAIN_MIN_WIDTH);
+    expect(clampSplitWidth(650, 900)).toBe(900 - SPLIT_DIVIDER_WIDTH - MAIN_MIN_WIDTH);
     expect(clampSplitWidth(500, 480)).toBe(320);
   });
 
