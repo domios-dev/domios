@@ -1,9 +1,7 @@
 //! Linux: tauri packs child webviews into the window's vertical box, where bounds have no effect.
-//! The host webview moves once into a GtkOverlay; every app webview becomes an overlay child whose
-//! allocation the overlay asks us for (`get-child-position`). A pass stores the new rectangles and
-//! queues one overlay allocation: no size negotiation up the window, no per-widget resize queue,
-//! and children may extend past the window edge without being pushed back in.
-//! Everything here runs on the main thread, which also owns (and drops) every GTK object kept below.
+//! The host webview moves once into a GtkOverlay; every app webview becomes an overlay child,
+//! start-aligned and placed by its margins and size request. Everything here runs on the main
+//! thread, which also owns (and drops) every GTK object kept below.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,8 +16,6 @@ use super::registry::SurfaceSyncEntry;
 struct Surface {
     widget: gtk::Widget,
     view: webkit2gtk::WebView,
-    /// Logical pixels relative to the overlay; None until the host placed it once.
-    allocation: Option<gtk::Allocation>,
 }
 
 thread_local! {
@@ -64,18 +60,6 @@ fn ensure_layer(host: &webkit2gtk::WebView) -> Result<(), String> {
         .and_then(|parent| parent.downcast::<gtk::Box>().ok())
         .ok_or_else(|| "app surface: host webview is not inside the window box".to_string())?;
     let overlay = gtk::Overlay::new();
-    overlay.connect_get_child_position(|_, widget| {
-        let allocation = SURFACES.with(|surfaces| {
-            surfaces
-                .borrow()
-                .values()
-                .find(|surface| &surface.widget == widget)
-                .and_then(|surface| surface.allocation)
-        })?;
-        // GTK expects a measure before every allocation; the result is cached and cheap.
-        let _ = widget.preferred_size();
-        Some(allocation)
-    });
     container.remove(&host_widget);
     overlay.add(&host_widget);
     container.pack_start(&overlay, true, true, 0);
@@ -118,59 +102,54 @@ fn attach(
             Surface {
                 widget,
                 view: view.clone(),
-                allocation: None,
             },
         )
     });
     Ok(())
 }
 
-/// Main thread only. GTK places overlay children in logical pixels. Widgets are shown and hidden
-/// after the surface map is released, because GTK may call back into it (`get-child-position`).
+/// Main thread only. GTK places overlay children in logical pixels. Widgets are taken out of the
+/// surface map first, because GTK may run handlers that reach it while they change.
 pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
-    let mut moved = false;
-    let mut hide = Vec::new();
-    let mut show = Vec::new();
-    SURFACES.with(|surfaces| {
-        let mut surfaces = surfaces.borrow_mut();
-        for (label, entry) in placements {
-            let Some(surface) = surfaces.get_mut(label) else {
-                continue;
-            };
-            let placement = entry.bounds.to_physical();
-            if let Some(placement) = placement {
-                let scale = f64::from(surface.widget.scale_factor().max(1));
-                let logical = |value: f64| (value / scale).round() as i32;
-                let allocation = gtk::Allocation::new(
-                    logical(f64::from(placement.x)),
-                    logical(f64::from(placement.y)),
-                    logical(f64::from(placement.width)).max(1),
-                    logical(f64::from(placement.height)).max(1),
-                );
-                if surface.allocation != Some(allocation) {
-                    surface.allocation = Some(allocation);
-                    moved = true;
-                }
-            }
-            if !entry.visible {
-                hide.push(surface.widget.clone());
-            } else if placement.is_some() {
-                show.push(surface.widget.clone());
-            }
-        }
+    let widgets: Vec<(&str, gtk::Widget, &SurfaceSyncEntry)> = SURFACES.with(|surfaces| {
+        let surfaces = surfaces.borrow();
+        placements
+            .iter()
+            .filter_map(|(label, entry)| {
+                let surface = surfaces.get(label)?;
+                Some((label.as_str(), surface.widget.clone(), entry))
+            })
+            .collect()
     });
-    for widget in hide.iter().filter(|widget| widget.is_visible()) {
-        widget.hide();
-    }
-    if moved {
-        LAYER.with(|layer| {
-            if let Some(overlay) = layer.borrow().as_ref() {
-                overlay.queue_allocate();
-            }
-        });
-    }
-    for widget in show.iter().filter(|widget| !widget.is_visible()) {
-        widget.show_all();
+    for (label, widget, entry) in widgets {
+        let placement = entry.bounds.to_physical();
+        if !entry.visible {
+            widget.hide();
+        }
+        if let Some(placement) = placement {
+            let scale = f64::from(widget.scale_factor().max(1));
+            let logical = |value: f64| (value / scale).round() as i32;
+            widget.set_margin_start(logical(f64::from(placement.x)).max(0));
+            widget.set_margin_top(logical(f64::from(placement.y)).max(0));
+            widget.set_size_request(
+                logical(f64::from(placement.width)).max(1),
+                logical(f64::from(placement.height)).max(1),
+            );
+        }
+        if entry.visible && placement.is_some() {
+            widget.show_all();
+        }
+        if super::probe_enabled() {
+            log::info!(
+                target: "app_surfaces",
+                "gtk {label} visible={} placement={placement:?} widget_visible={} mapped={} allocated={}x{}",
+                entry.visible,
+                widget.is_visible(),
+                widget.is_mapped(),
+                widget.allocated_width(),
+                widget.allocated_height(),
+            );
+        }
     }
 }
 
