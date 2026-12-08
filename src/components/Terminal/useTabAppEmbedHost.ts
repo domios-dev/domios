@@ -23,6 +23,12 @@ import {
   openWorkspaceAppLink,
 } from "../../lib/workspaceAppsDeepLink";
 import { relayTarget } from "../../lib/webApi";
+import {
+  admitAppFrameOrigin,
+  isAppFrameOriginAdmitted,
+  useAppFrameAdmissionVersion,
+} from "../../lib/appFrameAdmission";
+import { appTargetOrigin } from "../Apps/workspaceAppBridgeModel";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { applyOpenAppPlacementAndFocus } from "../Apps/workspaceAppBridgeOpenApp";
@@ -128,14 +134,21 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
     [],
   );
 
+  // An embed frames an app only once the native shell admits its origin (see appFrameAdmission).
+  const admissionVersion = useAppFrameAdmissionVersion();
   useLayoutEffect(() => {
+    const frameable = (url: string) => {
+      const origin = appTargetOrigin(url);
+      if (origin && !isAppFrameOriginAdmitted(origin)) void admitAppFrameOrigin(origin);
+      return origin !== null && isAppFrameOriginAdmitted(origin);
+    };
     catalogFeed.set({
-      active: apps.active,
+      active: apps.active.map((app) => (frameable(app.frame_url) ? app : { ...app, frame_url: "" })),
       saved: apps.saved,
-      remoteAppOrigins,
+      remoteAppOrigins: Object.fromEntries(Object.entries(remoteAppOrigins).filter(([, origin]) => frameable(origin))),
       loaded: apps.loaded,
     });
-  }, [apps.active, apps.loaded, apps.saved, catalogFeed, remoteAppOrigins]);
+  }, [admissionVersion, apps.active, apps.loaded, apps.saved, catalogFeed, remoteAppOrigins]);
 
   const inputRef = useRef(input);
   inputRef.current = input;

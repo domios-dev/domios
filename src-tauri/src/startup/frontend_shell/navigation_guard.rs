@@ -4,6 +4,8 @@ use super::{
 };
 use codeterm_client_shell::app_runtime::{AppHandle, WebviewWindow};
 use parking_lot::Mutex;
+use std::collections::HashSet;
+use std::net::Ipv4Addr;
 use tauri::Manager;
 use url::Url;
 
@@ -20,12 +22,16 @@ struct NavigationPermit {
     operation: u64,
 }
 
+/// Workspace App sites the frontend frames, bounded; they outlive view reloads.
+const MAX_APP_FRAME_ORIGINS: usize = 1024;
+
 #[derive(Default)]
 struct GuardState {
     frontend_active: bool,
     permit: Option<NavigationPermit>,
     current_guarded_document: Option<GuardedShellDocument>,
     next_operation: u64,
+    app_frame_origins: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -37,6 +43,8 @@ pub(super) struct ShellNavigationGuard {
 pub(super) struct ShellNavigationState {
     pub(super) frontend_active: bool,
     pub(super) permit: Option<GuardedShellDocument>,
+    /// The target is an admitted Workspace App site (see [`app_frame_origin`]).
+    pub(super) app_frame: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +89,21 @@ impl ShellNavigationGuard {
         Some(operation)
     }
 
+    /// Admits a Workspace App site for frame navigations; false when `raw` is not one.
+    pub(super) fn admit_app_frame_origin(&self, raw: &str) -> bool {
+        let Some(origin) = app_frame_origin(raw) else {
+            return false;
+        };
+        let mut state = self.state.lock();
+        if !state.app_frame_origins.contains(&origin)
+            && state.app_frame_origins.len() >= MAX_APP_FRAME_ORIGINS
+        {
+            return false;
+        }
+        state.app_frame_origins.insert(origin);
+        true
+    }
+
     pub(super) fn revoke_operation(&self, operation: u64) {
         let mut state = self.state.lock();
         if state
@@ -106,6 +129,8 @@ impl ShellNavigationGuard {
             };
         }
         let mut state = self.state.lock();
+        let app_frame =
+            tuple_origin(url).is_some_and(|origin| state.app_frame_origins.contains(&origin));
         let guard = guarded_shell_document(url, unavailable);
         let permit = guard.and_then(|document| {
             if state
@@ -129,6 +154,7 @@ impl ShellNavigationGuard {
             ShellNavigationState {
                 frontend_active: state.frontend_active,
                 permit,
+                app_frame,
             },
         );
         if decision.allowed {
@@ -179,6 +205,33 @@ fn is_srcdoc_subframe_url(url: &Url) -> bool {
         && url.password().is_none()
 }
 
+/// The origin of a Workspace App site the daemon serves: `http`, an explicit port, no
+/// credentials, and a loopback IPv4 literal (Linux own addresses, macOS own ports) or an
+/// `app-`/`mesh-` `*.localhost` label (Windows). Anything else is never admitted.
+pub(super) fn app_frame_origin(raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    url.port()?;
+    let host = url.host_str()?;
+    let app_site = match host.parse::<Ipv4Addr>() {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => host.strip_suffix(".localhost").is_some_and(|label| {
+            (label.starts_with("app-") || label.starts_with("mesh-")) && !label.contains('.')
+        }),
+    };
+    if !app_site {
+        return None;
+    }
+    tuple_origin(&url)
+}
+
+fn tuple_origin(url: &Url) -> Option<String> {
+    let origin = url.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
 pub(super) fn shell_navigation_decision(
     url: &Url,
     origin: Option<&str>,
@@ -187,7 +240,9 @@ pub(super) fn shell_navigation_decision(
     fallback: &Url,
     state: ShellNavigationState,
 ) -> ShellNavigationDecision {
-    if is_srcdoc_subframe_url(url) {
+    // App frames are sandboxed without top navigation, so an app site reaching this guard is a
+    // subframe (WKWebView and WebKitGTK route those here); it never leaves for the OS browser.
+    if is_srcdoc_subframe_url(url) || state.app_frame {
         return ShellNavigationDecision {
             allowed: true,
             open_externally: false,
@@ -236,6 +291,7 @@ pub(super) fn evaluate_main_navigation(
             ShellNavigationState {
                 frontend_active: false,
                 permit: None,
+                app_frame: false,
             },
         )
     }

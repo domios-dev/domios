@@ -741,6 +741,15 @@ fn next_generation(generation: &AtomicU64) -> Option<u64> {
         .checked_add(1)
 }
 
+/// Lets the main view frame the Workspace App site `origin`; false when it is not one.
+pub(crate) fn admit_app_frame_origin(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    origin: &str,
+) -> bool {
+    app.try_state::<ShellSupervisor>()
+        .is_some_and(|supervisor| supervisor.navigation_guard.admit_app_frame_origin(origin))
+}
+
 pub(crate) fn active_view_matches(
     app: &codeterm_client_shell::app_runtime::AppHandle,
     generation: u64,

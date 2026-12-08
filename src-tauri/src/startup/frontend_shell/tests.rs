@@ -365,6 +365,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
     let active = ShellNavigationState {
         frontend_active: true,
         permit: None,
+        app_frame: false,
     };
 
     let starting_back = decide(&starting, active);
@@ -385,6 +386,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
         ShellNavigationState {
             frontend_active: false,
             permit: None,
+            app_frame: false,
         },
     );
     assert!(startup_starting.allowed && !startup_starting.open_externally);
@@ -399,6 +401,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit: Some(permit),
+                app_frame: false,
             },
         );
         assert!(
@@ -413,6 +416,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit,
+                app_frame: false,
             },
         );
         assert!(same_origin.allowed && !same_origin.open_externally);
@@ -1035,6 +1039,7 @@ fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
             ShellNavigationState {
                 frontend_active: true,
                 permit: None,
+                app_frame: false,
             },
         );
         assert!(
@@ -1085,4 +1090,94 @@ fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
     let external_decision = guard.decide(&external, origin, None, &unavailable, &fallback);
     assert!(!external_decision.allowed);
     assert!(external_decision.open_externally);
+}
+
+#[test]
+fn admitted_app_sites_load_in_frames_and_never_open_the_os_browser() {
+    let origin = Some("http://127.0.0.1:7686");
+    let unavailable = unavailable_url().unwrap();
+    let fallback = fallback_url().unwrap();
+    let active = |app_frame| ShellNavigationState {
+        frontend_active: true,
+        permit: None,
+        app_frame,
+    };
+    for raw in [
+        "http://127.0.4.17:45123/apps/app_a/index.html",
+        "http://127.0.0.1:51234/mesh-apps/peer/app_r/",
+        "http://app-0123456789abcdef0123456789abcdef.localhost:17685/apps/app_a/",
+    ] {
+        let url = Url::parse(raw).unwrap();
+        let admitted =
+            shell_navigation_decision(&url, origin, None, &unavailable, &fallback, active(true));
+        assert!(admitted.allowed && !admitted.open_externally, "{raw}");
+        let unknown =
+            shell_navigation_decision(&url, origin, None, &unavailable, &fallback, active(false));
+        assert!(
+            !unknown.allowed,
+            "{raw}: an unadmitted site stays cancelled"
+        );
+    }
+
+    let guard = ShellNavigationGuard::default();
+    guard.mark_frontend_active();
+    let site = Url::parse("http://127.0.4.17:45123/apps/app_a/index.html?rev=2").unwrap();
+    let before = guard.decide(&site, origin, None, &unavailable, &fallback);
+    assert!(!before.allowed);
+    assert!(guard.admit_app_frame_origin("http://127.0.4.17:45123"));
+    let after = guard.decide(&site, origin, None, &unavailable, &fallback);
+    assert!(after.allowed && !after.open_externally);
+    let other_port = Url::parse("http://127.0.4.17:45124/").unwrap();
+    assert!(
+        !guard
+            .decide(&other_port, origin, None, &unavailable, &fallback)
+            .allowed
+    );
+    // macOS: every app has its own port on 127.0.0.1 (WKWebView routes its frames here too).
+    let mac_site = Url::parse("http://127.0.0.1:55012/apps/app_a/index.html?rev=1").unwrap();
+    let blocked = guard.decide(&mac_site, origin, None, &unavailable, &fallback);
+    assert!(!blocked.allowed);
+    assert!(guard.admit_app_frame_origin("http://127.0.0.1:55012"));
+    let framed = guard.decide(&mac_site, origin, None, &unavailable, &fallback);
+    assert!(framed.allowed && !framed.open_externally);
+    let external = Url::parse("https://example.com/").unwrap();
+    let decision = guard.decide(&external, origin, None, &unavailable, &fallback);
+    assert!(
+        !decision.allowed && decision.open_externally,
+        "the main view stays confined"
+    );
+}
+
+#[test]
+fn only_daemon_app_sites_can_be_admitted() {
+    for (raw, expected) in [
+        ("http://127.0.4.17:45123", Some("http://127.0.4.17:45123")),
+        (
+            "http://127.0.0.1:51234/apps/x",
+            Some("http://127.0.0.1:51234"),
+        ),
+        (
+            "http://APP-ab.localhost:17685",
+            Some("http://app-ab.localhost:17685"),
+        ),
+        (
+            "http://mesh-cd.localhost:17685/",
+            Some("http://mesh-cd.localhost:17685"),
+        ),
+        ("http://127.0.0.1", None),
+        ("https://127.0.0.1:443", None),
+        ("http://user@127.0.0.1:8080", None),
+        ("http://10.0.0.5:8080", None),
+        ("http://example.com:8080", None),
+        ("http://evil.app-ab.localhost:17685", None),
+        ("http://other.localhost:17685", None),
+        ("tauri://localhost", None),
+        ("not a url", None),
+    ] {
+        assert_eq!(
+            super::navigation_guard::app_frame_origin(raw).as_deref(),
+            expected,
+            "{raw}"
+        );
+    }
 }
