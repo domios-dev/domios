@@ -1,7 +1,8 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
+import { daemonRelay } from "../../lib/daemonRelay";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { peerEventRail } from "../../lib/peerEventRail";
+import { peerEventRail, type PeerEvent } from "../../lib/peerEventRail";
 import { relayTarget } from "../../lib/webApi";
 import {
   dropWorkspaceAppFiles,
@@ -304,11 +305,13 @@ export function useWorkspaceAppBridge(
       );
     };
     if (explicitPeerId) {
-      unlisten = peerEventRail.observe(explicitPeerId, (event) => {
+      const onPeerEvent = (event: PeerEvent) => {
         if (event.type === "workspace-app-message") {
           deliverMessage(event.data);
         }
-      });
+      };
+      const relay = daemonRelay();
+      unlisten = relay ? relay.observePeer(explicitPeerId, onPeerEvent) : peerEventRail.observe(explicitPeerId, onPeerEvent);
       messageListenerReadyRef.current = true;
       if (readySeenRef.current && isLiveTranscriptApp(appRef.current)) {
         notifyLiveTranscriptReady(appRef.current.app_id);

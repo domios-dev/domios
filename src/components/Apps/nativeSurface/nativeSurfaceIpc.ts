@@ -2,6 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DEV_BUILD } from "../../../lib/devBuild";
+import {
+  bindSurfaceDaemonRelay,
+  closeSurfaceDaemonRelay,
+  handleSurfaceDaemonMessage,
+  openSurfaceDaemonRelay,
+} from "./nativeSurfaceDaemonHost";
 import type { NativeSurfaceSyncEntry } from "./nativeSurfaceModel";
 import {
   EVENT_CHILD_TO_HOST,
@@ -60,10 +66,12 @@ export interface MountNativeSurfaceParams {
 }
 
 export function mountNativeSurface(params: MountNativeSurfaceParams): Promise<void> {
+  openSurfaceDaemonRelay(params.key, params.appId);
   return invoke("app_surface_mount", { request: params });
 }
 
 export function unmountNativeSurface(key: string): Promise<void> {
+  closeSurfaceDaemonRelay(key);
   return invoke("app_surface_unmount", { key });
 }
 
@@ -78,6 +86,11 @@ export function syncNativeSurfaces(entries: readonly NativeSurfaceSyncEntry[], v
 }
 
 export function postToNativeSurface(key: string, message: HostToChildMessage): Promise<void> {
+  // The page's daemon calls are checked against the app the host last showed in it.
+  if (message.kind === "state") {
+    const { app, peerId } = message.state;
+    bindSurfaceDaemonRelay(key, { appId: app.app_id, peerId, controllerTabId: app.controller_tab_id ?? null });
+  }
   return invoke("app_surface_post", { key, message });
 }
 
@@ -102,6 +115,10 @@ export async function snapshotNativeSurface(key: string): Promise<Blob | null> {
   }
 }
 
+function relayToChild(key: string, message: HostToChildMessage): void {
+  void postToNativeSurface(key, message).catch(() => undefined);
+}
+
 type ChildMessageHandler = (message: ChildToHostMessage) => void;
 const childHandlers = new Map<string, Set<ChildMessageHandler>>();
 let childListen: Promise<void> | null = null;
@@ -113,6 +130,8 @@ function ensureChildListener(): void {
     if (!envelope || typeof envelope.key !== "string") return;
     const message = parseChildToHostMessage(envelope.message);
     if (!message) return;
+    // The relay serves the surface whether or not a slot is mounted for it right now.
+    if (handleSurfaceDaemonMessage(envelope.key, message, relayToChild)) return;
     for (const handler of childHandlers.get(envelope.key) ?? []) handler(message);
   }).then(() => undefined);
 }

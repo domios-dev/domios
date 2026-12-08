@@ -965,7 +965,6 @@ export function WorkspaceAppView({
             zIndex={surfaceZIndex ?? (isFloating ? 45 : 26)}
             hostCover={areaAsk.active}
             stopped={appStopped}
-            reloadNonce={reloadNonce}
             chromeRef={rootRef}
           />
         ) : resolvedUrls && native.backend === "pending" ? null : resolvedUrls && frameAdmitted ? (

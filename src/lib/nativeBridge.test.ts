@@ -232,11 +232,15 @@ describe("nativeBridge", () => {
       path.join(repoRoot, "src-tauri/src/command_registration.rs"),
       "utf8",
     );
-    const handlerMatch = /tauri::generate_handler!\[([\s\S]*?)\]/.exec(registrationSrc);
+    // The list ends at `])`: cfg attributes inside it contain `]` themselves.
+    const handlerMatch = /tauri::generate_handler!\[([\s\S]*?)\]\s*\)/.exec(registrationSrc);
     expect(handlerMatch).not.toBeNull();
+    // Every command any platform registers: a cfg attribute only narrows where it exists.
     const registered = handlerMatch![1]
+      .replace(/\/\/[^\n]*/g, "")
+      .replace(/#\[[^\n]*\]/g, "")
       .split(",")
-      .map((entry) => entry.replace(/\/\/[^\n]*/g, "").trim())
+      .map((entry) => entry.trim())
       .filter(Boolean)
       .map((entry) => entry.split("::").pop()!)
       .sort();
@@ -254,8 +258,10 @@ describe("nativeBridge", () => {
 
     const defaultCap = JSON.parse(
       readFileSync(path.join(repoRoot, "src-tauri/capabilities/default.json"), "utf8"),
-    ) as { windows?: string[]; permissions?: string[] };
-    expect(defaultCap.windows).toContain("main");
+    ) as { windows?: string[]; webviews?: string[]; permissions?: string[] };
+    // Scoped to the main webview, not its window: app surfaces are child webviews of that window.
+    expect(defaultCap.webviews).toContain("main");
+    expect(defaultCap.windows).toBeUndefined();
     expect(defaultCap.permissions).toContain("allow-native-shell");
 
     const appWindowsSrc = readFileSync(

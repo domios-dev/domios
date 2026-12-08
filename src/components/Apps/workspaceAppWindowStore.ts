@@ -519,10 +519,10 @@ export const workspaceAppWindowStore = {
   setAppWorkspace(appId: string, workspaceId: string): void {
     commit(setSurfaceWorkspace(state, appSurface(appId), workspaceId), { persist: true });
   },
-  removeSurface(surface: SurfaceRef): void {
+  removeSurface(surface: SurfaceRef, cause?: string): void {
     if (surface.kind === "tab") restoredTabIds.delete(surface.id);
     else restoredAppIds.delete(surface.id);
-    commit(rememberRemoved(state, removeSurfaceWindow(state, surface)), { persist: true });
+    commit(rememberRemoved(state, removeSurfaceWindow(state, surface)), { persist: true, cause });
   },
   rememberIdentity(surface: SurfaceRef, identity: string): void {
     // Saved with the next layout write: syncing must never persist an in-progress drag.
@@ -558,8 +558,8 @@ export const workspaceAppWindowStore = {
     }
     commit(result.state, { persist: true });
   },
-  removeApp(appId: string): void {
-    workspaceAppWindowStore.removeSurface(appSurface(appId));
+  removeApp(appId: string, cause?: string): void {
+    workspaceAppWindowStore.removeSurface(appSurface(appId), cause);
   },
   /** Whether a dock zone can take this surface, counting only open docked surfaces. */
   zoneHasRoomFor(zone: DockZone, surface: SurfaceRef): boolean {

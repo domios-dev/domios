@@ -32,7 +32,9 @@ pub(super) async fn create(
     let navigation_embed = target.clone();
     let popup_app = app.clone();
     let popup_embed = target.clone();
-    let mut builder = WebviewBuilder::new(
+    // No daemon bootstrap: the page reaches the daemon only through the host page (one daemon
+    // connection per host window, whatever the number of apps), and holds no credentials.
+    let builder = WebviewBuilder::new(
         &record.label,
         crate::app_windows::webview_url_for_detached(&target),
     )
@@ -55,9 +57,6 @@ pub(super) async fn create(
         crate::startup::frontend_shell::open_app_surface_link(&popup_app, &url, &popup_embed);
         tauri::webview::NewWindowResponse::Deny
     });
-    if let Some(script) = crate::app_windows::detached_bootstrap_script(app, &target) {
-        builder = builder.initialization_script(&script);
-    }
     let window = host.window();
     #[cfg(all(unix, not(target_os = "macos")))]
     {

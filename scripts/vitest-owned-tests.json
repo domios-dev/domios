@@ -603,5 +603,7 @@
   "src/components/shared/SlotContent.test.tsx",
   "src/components/Terminal/voice/useComposerVoice.test.tsx",
   "src/components/Apps/nativeSurface/nativeSurfaceModel.test.ts",
-  "src/components/Apps/nativeSurface/nativeSurfaceCoordinator.test.ts"
+  "src/components/Apps/nativeSurface/nativeSurfaceCoordinator.test.ts",
+  "src/components/Apps/nativeSurface/nativeSurfaceDaemonRelay.test.ts",
+  "src/components/Apps/appMountMembership.test.ts"
 ]

@@ -29,6 +29,7 @@ vi.mock("../../lib/workspaceApps", async (importOriginal) => ({
   subscribeWorkspaceAppPlacement: () => () => {},
   workspaceAppsSelectionStore: {
     subscribeActivation: () => () => {},
+    get: () => ({ activeAppId: null, activeAppWorkspaceId: null }),
     openApp: vi.fn(),
     closeApp: vi.fn(),
     close: vi.fn(),
