@@ -1,6 +1,7 @@
 use super::*;
 pub(in crate::js_runtime) fn start_scoped_json_job<F>(
     plugin_id: &str,
+    vm_instance: Option<&str>,
     scope: &str,
     deadline: Instant,
     cancel: Arc<dyn Fn() + Send + Sync>,
@@ -12,6 +13,7 @@ where
 {
     start_admitted_scoped_json_job(
         plugin_id,
+        vm_instance,
         scope,
         deadline,
         cancel,
@@ -49,6 +51,7 @@ impl Drop for Unlaunched {
 /// a capacity token immediately or later; the job id is valid for awaiting either way.
 pub(in crate::js_runtime) fn start_admitted_scoped_json_job<T, F>(
     plugin_id: &str,
+    vm_instance: Option<&str>,
     scope: &str,
     deadline: Instant,
     cancel: Arc<dyn Fn() + Send + Sync>,
@@ -60,7 +63,7 @@ where
     T: Send + 'static,
     F: FnOnce(T) -> String + Send + 'static,
 {
-    let job_id = start_exec_job(plugin_id)?;
+    let job_id = start_exec_job(plugin_id, vm_instance)?;
     let mut failure = timeout_result.clone();
     failure["error"] = serde_json::Value::String(
         if failure["requestMayHaveStarted"] == true {

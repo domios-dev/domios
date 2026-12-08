@@ -73,7 +73,8 @@ fn decision_physical_async_fetch_propagates_scope_and_deadline() {
     .build()
     .unwrap();
     assert!(request.timeout().unwrap() <= &Duration::from_secs(2));
-    let started: serde_json::Value = serde_json::from_str(&start("physical-async", &opts)).unwrap();
+    let started: serde_json::Value =
+        serde_json::from_str(&start("physical-async", None, &opts)).unwrap();
     drop(scope);
     let super::super::host_exec::WaitResult::Completed(done) =
         super::super::host_exec::wait_json("physical-async", started["jobId"].as_str().unwrap())

@@ -114,13 +114,13 @@ pub(super) fn run(opts_json: &str) -> String {
     }
 }
 
-pub(super) fn start(plugin_id: &str, opts_json: &str) -> String {
+pub(super) fn start(plugin_id: &str, vm_instance: Option<&str>, opts_json: &str) -> String {
     if let Err(error) = serde_json::from_str::<FetchOpts>(opts_json) {
         return err(&format!("bad fetch opts: {error}"));
     }
     let owned = opts_json.to_string();
     let observer = physical::current();
-    match super::host_exec::start_json_job(plugin_id, move || {
+    match super::host_exec::start_json_job(plugin_id, vm_instance, move || {
         let _scope = observer.map(physical::RequestScope::enter);
         run_sync(&owned)
     }) {

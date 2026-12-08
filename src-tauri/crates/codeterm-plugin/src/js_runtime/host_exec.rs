@@ -552,7 +552,7 @@ pub(super) fn start_with_host_env(
         }
     }
 
-    let job_id = match start_exec_job(plugin_id) {
+    let job_id = match start_exec_job(plugin_id, sandbox.vm_instance()) {
         Ok(job_id) => job_id,
         Err(e) => return err(&e),
     };
@@ -562,7 +562,6 @@ pub(super) fn start_with_host_env(
     let Some(process) = ({
         let mut jobs = EXEC_JOBS.lock();
         jobs.get_mut(&job_id).map(|job| {
-            job.vm_instance = sandbox.vm_instance().map(str::to_owned);
             job.live = Some(Arc::new(output::Live::waking(job.wake.clone())));
             job.process.clone()
         })
@@ -1004,7 +1003,7 @@ pub(super) fn start_retained_json_job<F>(plugin_id: &str, work: F) -> Result<Str
 where
     F: FnOnce() -> String + Send + 'static,
 {
-    let job_id = start_exec_job(plugin_id)?;
+    let job_id = start_exec_job(plugin_id, None)?;
     if let Some(job) = EXEC_JOBS.lock().get_mut(&job_id) {
         job.retained = true;
         job.consumers = 1;
@@ -1033,11 +1032,15 @@ where
     }
 }
 
-pub(super) fn start_json_job<F>(plugin_id: &str, work: F) -> Result<String, String>
+pub(super) fn start_json_job<F>(
+    plugin_id: &str,
+    vm_instance: Option<&str>,
+    work: F,
+) -> Result<String, String>
 where
     F: FnOnce() -> String + Send + 'static,
 {
-    let job_id = start_exec_job(plugin_id)?;
+    let job_id = start_exec_job(plugin_id, vm_instance)?;
     spawn_json_worker(job_id.clone(), work);
     Ok(job_id)
 }
@@ -1049,7 +1052,7 @@ pub(super) fn start_gated_job<F>(plugin_id: &str, gate: F) -> String
 where
     F: FnOnce() + Send + 'static,
 {
-    let job_id = match start_exec_job(plugin_id) {
+    let job_id = match start_exec_job(plugin_id, None) {
         Ok(id) => id,
         Err(e) => return err(&e),
     };
@@ -1064,7 +1067,8 @@ where
     job_id
 }
 
-fn start_exec_job(plugin_id: &str) -> Result<String, String> {
+/// Registers a job owned by `vm_instance`, the VM whose drop closes it.
+fn start_exec_job(plugin_id: &str, vm_instance: Option<&str>) -> Result<String, String> {
     let plugin_id = normalize_plugin_id(plugin_id);
     let mut jobs = EXEC_JOBS.lock();
     reap_expired_jobs(&mut jobs, Instant::now());
@@ -1083,6 +1087,7 @@ fn start_exec_job(plugin_id: &str) -> Result<String, String> {
         job_id.clone(),
         ExecJob {
             plugin_id,
+            vm_instance: vm_instance.map(str::to_owned),
             wake: super::chatbackend::session::current_wake(),
             ..ExecJob::default()
         },

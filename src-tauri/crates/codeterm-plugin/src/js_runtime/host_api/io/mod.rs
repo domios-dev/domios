@@ -109,8 +109,10 @@ fn start(
     let owner_root = root.clone();
     let admitted = plugin.clone();
     let ticket = admission::ticket();
+    let vm_instance = sandbox.vm_instance().map(str::to_owned);
     let job = host_exec::start_admitted_scoped_json_job(
         &plugin,
+        vm_instance.as_deref(),
         &root,
         operation.deadline,
         Arc::new(move || cancel_operation.revoke()),
@@ -296,6 +298,7 @@ fn execute(
                 .map_err(|error| error.to_string())?;
             serde_json::from_str(&super::super::host_net::start(
                 sandbox.plugin_id(),
+                sandbox.vm_instance(),
                 &prepared,
             ))
             .map_err(|error| Failure::from(error.to_string()))

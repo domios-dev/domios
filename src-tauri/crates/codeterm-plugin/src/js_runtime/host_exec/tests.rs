@@ -88,7 +88,7 @@ fn exec_output_at_the_cap_is_complete() {
 #[test]
 fn async_exec_preserves_truncation_in_completion() {
     let _guard = TEST_LOCK.lock();
-    let id = start_exec_job("truncation-fixture").unwrap();
+    let id = start_exec_job("truncation-fixture", None).unwrap();
     finish_exec_job(
         &id,
         &serde_json::json!({
@@ -343,13 +343,13 @@ fn exec_job_cap_is_per_plugin() {
     let _guard = TEST_LOCK.lock();
     reset_exec_jobs();
     for _ in 0..MAX_EXEC_JOBS_PER_PLUGIN {
-        start_exec_job("cap-plugin").unwrap();
+        start_exec_job("cap-plugin", None).unwrap();
     }
     assert_eq!(
-        start_exec_job("cap-plugin").unwrap_err(),
+        start_exec_job("cap-plugin", None).unwrap_err(),
         format!("plugin cap-plugin reached the exec job limit ({MAX_EXEC_JOBS_PER_PLUGIN})")
     );
-    let other_plugin_job = start_exec_job("other-plugin").unwrap();
+    let other_plugin_job = start_exec_job("other-plugin", None).unwrap();
     close("other-plugin", &other_plugin_job);
     drop_plugin_jobs("cap-plugin");
 }
@@ -358,13 +358,13 @@ fn exec_job_cap_is_per_plugin() {
 fn completed_job_survives_an_unrelated_start_until_polled() {
     let _guard = TEST_LOCK.lock();
     reset_exec_jobs();
-    let completed = start_exec_job("owner-plugin").unwrap();
+    let completed = start_exec_job("owner-plugin", None).unwrap();
     finish_exec_job(
         &completed,
         &serde_json::json!({ "code": 0, "stdout": "owned", "stderr": "" }),
     );
 
-    let unrelated = start_exec_job("other-plugin").unwrap();
+    let unrelated = start_exec_job("other-plugin", None).unwrap();
     let result: serde_json::Value =
         serde_json::from_str(&poll("owner-plugin", &completed)).unwrap();
 
@@ -377,7 +377,7 @@ fn completed_job_survives_an_unrelated_start_until_polled() {
 fn insertion_reaps_completed_unpolled_jobs_past_retention() {
     let _guard = TEST_LOCK.lock();
     reset_exec_jobs();
-    let completed = start_exec_job("leaky-plugin").unwrap();
+    let completed = start_exec_job("leaky-plugin", None).unwrap();
     finish_exec_job(
         &completed,
         &serde_json::json!({ "code": 0, "stdout": "done", "stderr": "" }),
@@ -385,7 +385,7 @@ fn insertion_reaps_completed_unpolled_jobs_past_retention() {
     EXEC_JOBS.lock().get_mut(&completed).unwrap().finished_at =
         Some(Instant::now() - EXEC_JOB_RETENTION - Duration::from_millis(1));
 
-    let next = start_exec_job("leaky-plugin").unwrap();
+    let next = start_exec_job("leaky-plugin", None).unwrap();
     let result: serde_json::Value =
         serde_json::from_str(&poll("leaky-plugin", &completed)).unwrap();
 
