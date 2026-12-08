@@ -45,6 +45,14 @@ pub(crate) fn host_window_destroyed(app: &codeterm_client_shell::app_runtime::Ap
     let _ = app;
 }
 
+/// Main thread. The host reached desk-interactive; app surfaces may show from now on.
+pub(crate) fn host_interactive(app: &codeterm_client_shell::app_runtime::AppHandle) {
+    #[cfg(not(windows))]
+    commands::host_interactive(app);
+    #[cfg(windows)]
+    let _ = app;
+}
+
 /// `1` in a DEV build starts the host-side measurement probe (see `commands::app_surface_probe_report`).
 const PROBE_ENV: &str = "CODETERM_APP_SURFACE_PROBE";
 

@@ -194,3 +194,36 @@ fn gtk_app_webviews_map_only_inside_a_committed_slot_of_a_laid_out_overlay() {
         GtkMapping::Unmapped
     );
 }
+
+fn placement(key: &str, visible: bool) -> SurfaceSyncEntry {
+    SurfaceSyncEntry {
+        key: key.to_owned(),
+        bounds: SurfaceBounds {
+            x: 10.0,
+            y: 20.0,
+            width: 300.0,
+            height: 200.0,
+        },
+        visible,
+    }
+}
+
+#[test]
+fn no_surface_shows_before_the_host_is_interactive() {
+    let mut gate = RevealGate::default();
+    let applied = gate.pass(vec![placement("a", true), placement("b", false)]);
+    assert!(applied.iter().all(|entry| !entry.visible));
+    assert_eq!(applied[0].bounds, placement("a", true).bounds);
+    // The newest placement wins; one hidden again before the reveal is not shown by it.
+    gate.pass(vec![placement("b", true)]);
+    gate.pass(vec![placement("a", false)]);
+    gate.forget("c");
+    assert_eq!(gate.open(), vec![placement("b", true)]);
+    // Open: placements pass unchanged until a new host document closes it again.
+    assert_eq!(
+        gate.pass(vec![placement("a", true)]),
+        vec![placement("a", true)]
+    );
+    gate.close();
+    assert!(!gate.pass(vec![placement("a", true)])[0].visible);
+}

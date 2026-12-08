@@ -10,7 +10,7 @@ use tauri::{Emitter, EventTarget};
 
 use super::native;
 use super::registry::{
-    validate_surface_key, HostViewport, PendingSync, SurfaceRegistry, SurfaceSyncEntry,
+    validate_surface_key, HostViewport, PendingSync, RevealGate, SurfaceRegistry, SurfaceSyncEntry,
 };
 use crate::app_surface_faults::{AppSurfaceCrashed, EVENT_APP_SURFACE_CRASHED};
 
@@ -28,6 +28,20 @@ fn registry() -> &'static Mutex<SurfaceRegistry> {
 fn pending() -> &'static Mutex<PendingSync> {
     static PENDING: OnceLock<Mutex<PendingSync>> = OnceLock::new();
     PENDING.get_or_init(Mutex::default)
+}
+
+fn reveal_gate() -> &'static Mutex<RevealGate> {
+    static GATE: OnceLock<Mutex<RevealGate>> = OnceLock::new();
+    GATE.get_or_init(Mutex::default)
+}
+
+/// Main thread. The host revealed its first full UI: held placements are shown now.
+pub(crate) fn host_interactive(app: &AppHandle) {
+    let released = reveal_gate().lock().open();
+    if !released.is_empty() {
+        pending().lock().merge(released);
+        apply_pending(app);
+    }
 }
 
 fn host_viewport() -> &'static Mutex<Option<HostViewport>> {
@@ -65,6 +79,7 @@ pub(crate) enum SurfaceTeardown {
 pub(crate) fn close_all(app: &AppHandle, teardown: SurfaceTeardown) {
     registry().lock().clear();
     pending().lock().clear();
+    reveal_gate().lock().close();
     match teardown {
         SurfaceTeardown::CloseWebviews => {
             for label in native::surface_labels(app) {
@@ -164,6 +179,7 @@ pub(crate) async fn app_surface_unmount(
         (record, registry.surface_count())
     };
     pending().lock().forget(&key);
+    reveal_gate().lock().forget(&key);
     log::debug!(
         "[app-surfaces] closing {} for {key}; {surfaces} surfaces",
         record.label
@@ -194,7 +210,7 @@ pub(crate) async fn app_surface_sync(
 
 /// Main thread: one pass applies the newest placement of every surface that changed.
 fn apply_pending(app: &AppHandle) {
-    let entries = pending().lock().take();
+    let entries = reveal_gate().lock().pass(pending().lock().take());
     let placements: Vec<(String, SurfaceSyncEntry)> = {
         let registry = registry().lock();
         entries

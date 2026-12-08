@@ -22,6 +22,7 @@ import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
 import { traceDockEvent } from "./dockZoneTrace";
+import { appSurfaceVisible } from "./appSurfaceVisibility";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
@@ -771,12 +772,13 @@ export function WorkspaceAppHostLayer({
         zIndex: 45,
       };
       const edgeAnchor: StickyEdgeAnchor | null = entry?.edgeAnchor ?? null;
-      const visible =
-        mode === "floating"
-          ? true
-          : mode === "docked"
-            ? navigationReady && mainView === "workspace" && dockLayout.slotsByKey.has(appId)
-            : navigationReady && mainView === "workspace" && selection.activeAppId === app.app_id;
+      const visible = appSurfaceVisible({
+        mode,
+        navigationReady,
+        workspaceViewShown: mainView === "workspace",
+        hasDockSlot: dockLayout.slotsByKey.has(appId),
+        selected: selection.activeAppId === app.app_id,
+      });
       items.push({ app, mode, dockZone, floating, edgeAnchor, visible });
     }
     return items;

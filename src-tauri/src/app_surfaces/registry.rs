@@ -225,6 +225,53 @@ impl PendingSync {
     }
 }
 
+/// No app surface shows before the host reports desk-interactive (its first full UI is revealed):
+/// until then placements apply hidden and the newest visible ones are held, then released at once.
+#[derive(Debug, Default)]
+pub(crate) struct RevealGate {
+    open: bool,
+    held: Vec<SurfaceSyncEntry>,
+}
+
+impl RevealGate {
+    /// The placements to apply now.
+    pub(crate) fn pass(&mut self, entries: Vec<SurfaceSyncEntry>) -> Vec<SurfaceSyncEntry> {
+        if self.open {
+            return entries;
+        }
+        entries
+            .into_iter()
+            .map(|entry| {
+                self.held.retain(|held| held.key != entry.key);
+                let hidden = SurfaceSyncEntry {
+                    visible: false,
+                    ..entry.clone()
+                };
+                if entry.visible {
+                    self.held.push(entry);
+                }
+                hidden
+            })
+            .collect()
+    }
+
+    /// The host is interactive: the held placements to apply.
+    pub(crate) fn open(&mut self) -> Vec<SurfaceSyncEntry> {
+        self.open = true;
+        std::mem::take(&mut self.held)
+    }
+
+    /// A new host document starts closed again.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+        self.held.clear();
+    }
+
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.held.retain(|held| held.key != key);
+    }
+}
+
 /// The embed page next to the host page: same origin, same bundle directory.
 pub(crate) fn embed_page_url(host_page: &url::Url) -> Result<url::Url, String> {
     let mut url = host_page

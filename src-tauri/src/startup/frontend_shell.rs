@@ -909,6 +909,7 @@ fn observe_navigation(
                         crate::host_ports::native_client::startup_reached(
                             crate::host_ports::native_client::ClientStartupStage::DeskInteractive,
                         );
+                        crate::app_surfaces::host_interactive(&handle);
                         reconnect::root_ready(&handle, generation);
                     }
                     Ok(())
