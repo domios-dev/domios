@@ -121,13 +121,12 @@ impl ControlLease {
         self.viewport_generation
     }
 
-    pub fn observe_temporary(&mut self, caller: &str) -> u64 {
+    /// A temporary-viewport capture has no live generation; its unreachable marker stays internal.
+    pub fn observe_temporary(&mut self, caller: &str) {
         if self.observations.len() >= 256 && !self.observations.contains_key(caller) {
             self.observations.clear();
         }
-        let generation = u64::MAX;
-        self.observations.insert(caller.to_owned(), generation);
-        generation
+        self.observations.insert(caller.to_owned(), u64::MAX);
     }
 
     pub fn admit_agent(

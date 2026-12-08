@@ -672,7 +672,7 @@ impl SurfaceRuntime for BrowserRuntime {
                 && args.iter().any(|arg| arg == "--restore")
                 && args.iter().any(|arg| arg == "--viewport")
             {
-                screenshot_generation = Some(control.observe_temporary(caller));
+                control.observe_temporary(caller);
             } else {
                 control.observe(caller);
                 screenshot_generation = Some(control.generation());
@@ -683,13 +683,18 @@ impl SurfaceRuntime for BrowserRuntime {
                 if verb != "screenshot" {
                     return self.redact_text(&result);
                 }
-                let generation = screenshot_generation.unwrap_or_default();
                 if let Ok(mut json) = serde_json::from_str::<Value>(&result) {
                     if let Some(object) = json.as_object_mut() {
-                        object.insert("viewportGeneration".into(), json!(generation));
+                        object.insert("viewportGeneration".into(), json!(screenshot_generation));
                         return self.redact_text(&json.to_string());
                     }
                 }
+                let generation = match screenshot_generation {
+                    Some(generation) => generation.to_string(),
+                    None => {
+                        "none (temporary viewport; re-snapshot before coordinate actions)".into()
+                    }
+                };
                 self.redact_text(&format!("{result}\nviewport generation: {generation}"))
             })
             .map_err(|error| {
