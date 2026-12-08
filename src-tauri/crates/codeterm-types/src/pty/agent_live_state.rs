@@ -55,6 +55,21 @@ pub struct AgentLiveState {
     pub question: Option<String>,
 }
 
+impl AgentLiveState {
+    /// The state without its live working ticker (status line, phase, running
+    /// elapsed time), which repaints every second and is never restored.
+    pub fn durable(&self) -> Self {
+        Self {
+            status_line: None,
+            phase: None,
+            elapsed_ms: (self.state != TimelineState::Working)
+                .then_some(self.elapsed_ms)
+                .flatten(),
+            ..self.clone()
+        }
+    }
+}
+
 impl From<AgentLiveState> for TabVerdict {
     fn from(s: AgentLiveState) -> Self {
         TabVerdict {
