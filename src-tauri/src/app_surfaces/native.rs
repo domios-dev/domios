@@ -8,7 +8,7 @@ use tauri::webview::WebviewBuilder;
 use tauri::{Manager, PhysicalPosition, PhysicalSize};
 
 use super::commands::CallerWebview;
-use super::registry::{embed_page_url, SurfaceRecord, SurfaceSyncEntry};
+use super::registry::{embed_page_url, HostViewport, SurfaceRecord, SurfaceSyncEntry};
 
 /// A covered surface shows a stand-in image; a child that cannot answer this fast is left out.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(400);
@@ -69,12 +69,18 @@ fn log_failure(result: tauri::Result<()>, label: &str, action: &str) {
 
 /// Main thread only. Hide before moving and move before showing, so no frame shows a surface at
 /// a stale place.
-pub(super) fn apply(app: &AppHandle, placements: &[(String, SurfaceSyncEntry)]) {
+pub(super) fn apply(
+    app: &AppHandle,
+    placements: &[(String, SurfaceSyncEntry)],
+    viewport: Option<HostViewport>,
+) {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let _ = app;
-        super::gtk_layer::apply(placements);
+        super::gtk_layer::apply(placements, viewport);
     }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = viewport;
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     for (label, entry) in placements {
         let Some(child) = app.get_webview(label) else {

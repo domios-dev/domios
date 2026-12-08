@@ -141,3 +141,17 @@ fn embed_page_sits_next_to_the_host_page() {
         "http://localhost:1420/app-embed.html"
     );
 }
+
+#[test]
+fn gtk_placement_follows_the_host_widget_not_the_display_scale() {
+    let viewport = Some(HostViewport {
+        width: 2940.0,
+        height: 1856.0,
+    });
+    // A page zoom of 1.25 on a 1x display: 2940 device px of viewport fill 2352 logical px.
+    assert!((logical_per_device_pixel(2352, viewport, 1) - 0.8).abs() < 1e-9);
+    assert!((logical_per_device_pixel(1470, viewport, 2) - 0.5).abs() < 1e-9);
+    // Before the host widget is allocated or without a viewport, the display scale stands in.
+    assert!((logical_per_device_pixel(0, viewport, 2) - 0.5).abs() < 1e-9);
+    assert!((logical_per_device_pixel(2352, None, 1) - 1.0).abs() < 1e-9);
+}

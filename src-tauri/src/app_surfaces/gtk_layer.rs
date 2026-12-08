@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
 
 use super::commands::{emit_stopped, CallerWebview};
-use super::registry::SurfaceSyncEntry;
+use super::registry::{logical_per_device_pixel, HostViewport, SurfaceSyncEntry};
 
 struct Surface {
     widget: gtk::Widget,
@@ -110,7 +110,10 @@ fn attach(
 
 /// Main thread only. GTK places overlay children in logical pixels. Widgets are taken out of the
 /// surface map first, because GTK may run handlers that reach it while they change.
-pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
+pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)], viewport: Option<HostViewport>) {
+    let Some(overlay) = LAYER.with(|layer| layer.borrow().clone()) else {
+        return;
+    };
     let widgets: Vec<(&str, gtk::Widget, &SurfaceSyncEntry)> = SURFACES.with(|surfaces| {
         let surfaces = surfaces.borrow();
         placements
@@ -121,14 +124,47 @@ pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
             })
             .collect()
     });
-    for (label, widget, entry) in widgets {
+    let measure = || {
+        let host_width = overlay.child().map_or(0, |host| host.allocated_width());
+        (
+            host_width,
+            logical_per_device_pixel(host_width, viewport, overlay.scale_factor()),
+        )
+    };
+    let (mut host_width, mut factor) = measure();
+    place(&widgets, factor);
+    lay_out(&overlay);
+    // The host itself may have been allocated only now (first pass at startup): place again with
+    // the scale it really has.
+    let (settled_width, settled_factor) = measure();
+    if (settled_factor - factor).abs() > 1e-4 {
+        (host_width, factor) = (settled_width, settled_factor);
+        place(&widgets, factor);
+        lay_out(&overlay);
+    }
+    if super::probe_enabled() {
+        for (label, widget, entry) in &widgets {
+            log::info!(
+                target: "app_surfaces",
+                "gtk {label} visible={} placement={:?} factor={factor:.4} host_width={host_width} viewport={viewport:?} mapped={} allocated={}x{}",
+                entry.visible,
+                entry.bounds.to_physical(),
+                widget.is_mapped(),
+                widget.allocated_width(),
+                widget.allocated_height(),
+            );
+        }
+    }
+}
+
+fn place(widgets: &[(&str, gtk::Widget, &SurfaceSyncEntry)], factor: f64) {
+    let logical = |value: f64| (value * factor).round() as i32;
+    for (_, widget, entry) in widgets {
         let placement = entry.bounds.to_physical();
         if !entry.visible {
             widget.hide();
         }
         if let Some(placement) = placement {
-            let scale = f64::from(widget.scale_factor().max(1));
-            let logical = |value: f64| (value / scale).round() as i32;
             widget.set_margin_start(logical(f64::from(placement.x)).max(0));
             widget.set_margin_top(logical(f64::from(placement.y)).max(0));
             widget.set_size_request(
@@ -139,17 +175,17 @@ pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
         if entry.visible && placement.is_some() {
             widget.show_all();
         }
-        if super::probe_enabled() {
-            log::info!(
-                target: "app_surfaces",
-                "gtk {label} visible={} placement={placement:?} widget_visible={} mapped={} allocated={}x{}",
-                entry.visible,
-                widget.is_visible(),
-                widget.is_mapped(),
-                widget.allocated_width(),
-                widget.allocated_height(),
-            );
-        }
+    }
+}
+
+/// GTK lays out on its next frame, which a window that is not drawing yet (startup) never
+/// reaches; a webview shown before it was allocated stayed at 1x1 until the window resized.
+fn lay_out(overlay: &gtk::Overlay) {
+    if let Some(window) = overlay
+        .toplevel()
+        .and_then(|toplevel| toplevel.downcast::<gtk::Container>().ok())
+    {
+        window.check_resize();
     }
 }
 

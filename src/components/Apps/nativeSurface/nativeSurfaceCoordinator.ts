@@ -418,7 +418,7 @@ class NativeSurfaceCoordinator {
       }
     };
     if (changed.length > 0) {
-      void syncNativeSurfaces(changed)
+      void syncNativeSurfaces(changed, { width: window.innerWidth * dpr, height: window.innerHeight * dpr })
         .catch(() => undefined)
         .then(() => requestAnimationFrame(settleLive));
     } else if (this.awaitingLive.size > 0) {

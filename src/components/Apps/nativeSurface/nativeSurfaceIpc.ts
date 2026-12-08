@@ -67,8 +67,14 @@ export function unmountNativeSurface(key: string): Promise<void> {
   return invoke("app_surface_unmount", { key });
 }
 
-export function syncNativeSurfaces(entries: readonly NativeSurfaceSyncEntry[]): Promise<void> {
-  return invoke("app_surface_sync", { entries });
+/** The host viewport in device pixels: the native side derives its own pixel scale from it. */
+export interface HostViewport {
+  width: number;
+  height: number;
+}
+
+export function syncNativeSurfaces(entries: readonly NativeSurfaceSyncEntry[], viewport: HostViewport): Promise<void> {
+  return invoke("app_surface_sync", { entries, viewport });
 }
 
 export function postToNativeSurface(key: string, message: HostToChildMessage): Promise<void> {

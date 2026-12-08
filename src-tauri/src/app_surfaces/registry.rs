@@ -108,6 +108,34 @@ impl SurfaceBounds {
     }
 }
 
+/// The host page's viewport in device pixels, measured with the placements it travels with.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+// macOS places in device pixels and never needs it.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) struct HostViewport {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+/// GTK places children in its logical pixels. The host widget's logical width over the host's
+/// viewport width in device pixels converts one into the other, whatever page zoom or display
+/// scale lies between; without a usable measure the display scale stands in.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+pub(crate) fn logical_per_device_pixel(
+    host_logical_width: i32,
+    viewport: Option<HostViewport>,
+    scale_factor: i32,
+) -> f64 {
+    match viewport {
+        Some(viewport)
+            if host_logical_width > 0 && viewport.width.is_finite() && viewport.width >= 1.0 =>
+        {
+            f64::from(host_logical_width) / viewport.width
+        }
+        _ => 1.0 / f64::from(scale_factor.max(1)),
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(crate) struct SurfaceSyncEntry {
     pub(crate) key: String,

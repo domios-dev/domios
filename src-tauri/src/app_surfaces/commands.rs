@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, EventTarget};
 
 use super::native;
-use super::registry::{validate_surface_key, PendingSync, SurfaceRegistry, SurfaceSyncEntry};
+use super::registry::{
+    validate_surface_key, HostViewport, PendingSync, SurfaceRegistry, SurfaceSyncEntry,
+};
 use crate::app_surface_faults::{AppSurfaceCrashed, EVENT_APP_SURFACE_CRASHED};
 
 pub(super) use crate::main_view::CallerWebview;
@@ -26,6 +28,11 @@ fn registry() -> &'static Mutex<SurfaceRegistry> {
 fn pending() -> &'static Mutex<PendingSync> {
     static PENDING: OnceLock<Mutex<PendingSync>> = OnceLock::new();
     PENDING.get_or_init(Mutex::default)
+}
+
+fn host_viewport() -> &'static Mutex<Option<HostViewport>> {
+    static VIEWPORT: OnceLock<Mutex<Option<HostViewport>>> = OnceLock::new();
+    VIEWPORT.get_or_init(Mutex::default)
 }
 
 /// Placement, relay and lifecycle commands belong to the host page; a child page may only speak
@@ -169,10 +176,14 @@ pub(crate) async fn app_surface_sync(
     app: AppHandle,
     webview: CallerWebview,
     entries: Vec<SurfaceSyncEntry>,
+    viewport: Option<HostViewport>,
 ) -> Result<(), String> {
     require_host(&webview)?;
     #[cfg(debug_assertions)]
     probe::record_sync();
+    if viewport.is_some() {
+        *host_viewport().lock() = viewport;
+    }
     if !pending().lock().merge(entries) {
         return Ok(());
     }
@@ -197,7 +208,8 @@ fn apply_pending(app: &AppHandle) {
     };
     #[cfg(debug_assertions)]
     probe::record_pass(placements.len());
-    native::apply(app, &placements);
+    let viewport = *host_viewport().lock();
+    native::apply(app, &placements, viewport);
 }
 
 /// DEV-only counters behind `app_surface_probe_report`: placement passes on the main thread and
