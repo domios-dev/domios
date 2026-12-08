@@ -405,8 +405,14 @@ async fn capture_platform_region(
                     let _ = sender.send(outcome);
                 }
             });
-            unsafe {
+            // A WebKit exception must not cross into Rust: it would abort the whole client.
+            let requested = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
                 wk.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
+            }));
+            if let Err(exception) = requested {
+                finish(Err(format!(
+                    "capture_window_region: WKWebView snapshot raised {exception:?}"
+                )));
             }
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;

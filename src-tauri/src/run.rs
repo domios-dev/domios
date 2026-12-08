@@ -195,7 +195,7 @@ pub fn run(
                         if let Err(error) = app_handle.run_on_main_thread(move || {
                             if let Some(window) = handle
                                 .get_webview_window("starting")
-                                .or_else(|| handle.get_webview_window("main"))
+                                .or_else(|| crate::main_view::main_view(&handle))
                             {
                                 startup::frontend_shell::show_start_failure(
                                     &window,

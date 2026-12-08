@@ -42,6 +42,30 @@ fn reserve_gives_each_mount_a_fresh_label_and_refuses_a_second_webview_per_key()
 }
 
 #[test]
+fn clearing_for_a_new_host_document_drops_every_surface_and_never_reuses_a_label() {
+    let mut registry = SurfaceRegistry::default();
+    let notes = registry.reserve("self:notes", "notes").expect("notes");
+    let board = registry.reserve("self:board", "board").expect("board");
+    let mut cleared: Vec<String> = registry
+        .clear()
+        .into_iter()
+        .map(|record| record.label)
+        .collect();
+    cleared.sort();
+    let mut expected = vec![notes.label.clone(), board.label.clone()];
+    expected.sort();
+    assert_eq!(cleared, expected);
+    assert_eq!(registry.surface_count(), 0);
+    let again = registry.reserve("self:notes", "notes").expect("remount");
+    assert!(again.label != notes.label && again.label != board.label);
+
+    let mut pending = PendingSync::default();
+    assert!(pending.merge(vec![entry("self:notes", 1.0, true)]));
+    pending.clear();
+    assert!(pending.take().is_empty());
+}
+
+#[test]
 fn surface_keys_are_bounded_and_free_of_control_characters() {
     assert!(validate_surface_key("peer-1:app_a").is_ok());
     assert!(validate_surface_key("").is_err());

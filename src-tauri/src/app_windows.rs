@@ -384,8 +384,7 @@ fn read_window_info(app_id: &str, window: &Window) -> Option<DetachedAppWindowIn
 }
 
 pub(crate) fn resolve_base_frontend_url(app: &AppHandle) -> Result<Url, String> {
-    if let Some(url) = app
-        .get_webview_window("main")
+    if let Some(url) = crate::main_view::main_view(app)
         .and_then(|window| window.url().ok())
         .filter(|url| matches!(url.scheme(), "http" | "https" | "tauri"))
     {

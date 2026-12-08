@@ -22,6 +22,7 @@ import {
   decideSurfacePresentation,
   orphanedSurfaceKeys,
   sameCssRect,
+  revealStep,
   surfacesHeldOverCovering,
   syncEntryFor,
   type CssRect,
@@ -100,7 +101,11 @@ class NativeSurfaceCoordinator {
   private readonly lastSent = new Map<string, NativeSurfaceSyncEntry>();
   private readonly movedDuringInteraction = new Set<string>();
   private readonly awaitingLive = new Set<string>();
+  private readonly revealArmed = new Set<string>();
+  /** Shell commands run concurrently, so a mount waits for the same key's unmount to finish. */
+  private readonly unmounting = new Map<string, Promise<void>>();
   private frame: number | null = null;
+  private flushQueued = false;
   private pointerActive = false;
   private activeAnimations = 0;
   private installed = false;
@@ -132,11 +137,31 @@ class NativeSurfaceCoordinator {
   recreate(mount: MountNativeSurfaceParams): void {
     const key = mount.key;
     this.forget(key);
-    void unmountNativeSurface(key)
-      .catch(() => undefined)
-      .then(() => {
-        if (this.registrations.has(key)) this.mount(mount);
-      });
+    this.unmount(key);
+    if (this.registrations.has(key)) this.mount(mount);
+  }
+
+  private unmount(key: string): void {
+    const previous = this.unmounting.get(key) ?? Promise.resolve();
+    const done = previous.then(() => unmountNativeSurface(key)).catch(() => undefined);
+    this.unmounting.set(key, done);
+    void done.then(() => {
+      if (this.unmounting.get(key) === done) this.unmounting.delete(key);
+    });
+  }
+
+  /** Runs the pass before the host paints, so a switched-away app never lingers over the next view. */
+  flushBeforePaint(): void {
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    queueMicrotask(() => {
+      this.flushQueued = false;
+      if (this.frame !== null) {
+        cancelAnimationFrame(this.frame);
+        this.frame = null;
+      }
+      this.runPass();
+    });
   }
 
   invalidate(): void {
@@ -150,7 +175,9 @@ class NativeSurfaceCoordinator {
   private mount(params: MountNativeSurfaceParams): void {
     const key = params.key;
     this.mounted.add(key);
-    mountNativeSurface(params)
+    const afterUnmount = this.unmounting.get(key) ?? Promise.resolve();
+    afterUnmount
+      .then(() => (this.mounted.has(key) ? mountNativeSurface(params) : undefined))
       .then(() => {
         if (!this.mounted.has(key)) return;
         this.ready.add(key);
@@ -282,7 +309,7 @@ class NativeSurfaceCoordinator {
   private runPass(): void {
     for (const key of orphanedSurfaceKeys(this.pendingOrphans, new Set(this.registrations.keys()))) {
       this.forget(key);
-      void unmountNativeSurface(key).catch(() => undefined);
+      this.unmount(key);
     }
     this.pendingOrphans.clear();
 
@@ -345,7 +372,15 @@ class NativeSurfaceCoordinator {
     for (const { registration, state, presentation: decidedPresentation, previousPhase } of decided) {
       const key = registration.key;
       let presentation = decidedPresentation;
-      if (held.has(key) && presentation.kind === "live") {
+      const reveal = revealStep({
+        wasHidden: previousPhase === "hidden",
+        decidedLive: presentation.kind === "live",
+        armed: this.revealArmed.has(key),
+      });
+      if (reveal.armed) this.revealArmed.add(key);
+      else this.revealArmed.delete(key);
+      if (reveal.hold) this.invalidate();
+      if ((held.has(key) || reveal.hold) && presentation.kind === "live") {
         state.phase = previousPhase;
         presentation = { kind: "covered", rect: presentation.rect, reason: "overlay" };
       }

@@ -5,6 +5,7 @@ import {
   decideSurfacePresentation,
   isSurfaceUnresponsive,
   orphanedSurfaceKeys,
+  revealStep,
   snapToDevicePixels,
   surfacesHeldOverCovering,
   syncEntryFor,
@@ -106,6 +107,19 @@ describe("decideSurfacePresentation", () => {
     expect(decideSurfacePresentation(input({ hostCover: true }))).toMatchObject({ kind: "covered", reason: "host" });
     expect(decideSurfacePresentation(input({ moving: true }))).toMatchObject({ kind: "covered", reason: "moving" });
     expect(decideSurfacePresentation(input({ moving: true, visible: false })).kind).toBe("hidden");
+  });
+});
+
+describe("revealStep", () => {
+  it("shows a surface coming back from hidden one host frame later, never in the frame that reveals its slot", () => {
+    const first = revealStep({ wasHidden: true, decidedLive: true, armed: false });
+    expect(first).toEqual({ hold: true, armed: true });
+    expect(revealStep({ wasHidden: true, decidedLive: true, armed: first.armed })).toEqual({ hold: false, armed: false });
+  });
+
+  it("does not delay surfaces that were already on screen and disarms when the slot hides again", () => {
+    expect(revealStep({ wasHidden: false, decidedLive: true, armed: false }).hold).toBe(false);
+    expect(revealStep({ wasHidden: true, decidedLive: false, armed: true })).toEqual({ hold: false, armed: false });
   });
 });
 

@@ -13,7 +13,7 @@ fn reveal_with(
 }
 
 pub(crate) fn reveal_main(app: &codeterm_client_shell::app_runtime::AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = crate::main_view::main_view(app) else {
         return;
     };
     let shown = reveal_with(

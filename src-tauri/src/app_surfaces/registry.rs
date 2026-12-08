@@ -58,6 +58,11 @@ impl SurfaceRegistry {
     pub(crate) fn surface_count(&self) -> usize {
         self.by_key.len()
     }
+
+    /// Forgets every surface; labels keep counting, so a later mount never reuses a closing label.
+    pub(crate) fn clear(&mut self) -> Vec<SurfaceRecord> {
+        self.by_key.drain().map(|(_, record)| record).collect()
+    }
 }
 
 pub(crate) fn validate_surface_key(key: &str) -> Result<(), String> {
@@ -145,6 +150,10 @@ impl PendingSync {
 
     pub(crate) fn forget(&mut self, key: &str) {
         self.entries.retain(|entry| entry.key != key);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
     }
 }
 

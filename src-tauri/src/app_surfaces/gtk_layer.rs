@@ -124,6 +124,12 @@ pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
     });
 }
 
+/// Main thread. The window owning the overlay was destroyed; a new main window builds its own.
+pub(super) fn reset() {
+    SURFACES.with(|surfaces| surfaces.borrow_mut().clear());
+    LAYER.with(|layer| layer.borrow_mut().take());
+}
+
 pub(super) fn release(app: &AppHandle, label: &str) -> Result<(), String> {
     let label = label.to_owned();
     app.run_on_main_thread(move || {

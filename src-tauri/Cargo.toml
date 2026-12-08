@@ -63,7 +63,7 @@ sha2 = { version = "0.10", features = ["asm"] }
 codeterm-crash = { path = "crates/codeterm-crash" }
 block2 = "0.6"
 core-foundation = "0.10"
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSView", "NSResponder", "NSPasteboard", "NSImage", "NSBitmapImageRep", "NSImageRep"] }
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSString"] }

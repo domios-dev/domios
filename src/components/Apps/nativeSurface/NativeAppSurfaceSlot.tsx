@@ -124,6 +124,11 @@ export function NativeAppSurfaceSlot({
 
   useEffect(() => () => replaceSnapshot(null), [replaceSnapshot]);
 
+  // Hiding cannot wait for the next frame: the host paints the view it switched to first.
+  useLayoutEffect(() => {
+    if (!visible) nativeSurfaceCoordinator.flushBeforePaint();
+  }, [visible]);
+
   // Props that move or hide the surface re-run the frame pass; layout changes reach it through observers.
   useEffect(() => {
     nativeSurfaceCoordinator.invalidate();
@@ -224,7 +229,8 @@ export function NativeAppSurfaceSlot({
           alt=""
           aria-hidden="true"
           draggable={false}
-          className="pointer-events-none absolute inset-0 h-full w-full select-none"
+          // A slot resized while covered keeps the still undistorted, anchored where the app starts.
+          className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-left-top"
         />
       )}
       {mountError && (

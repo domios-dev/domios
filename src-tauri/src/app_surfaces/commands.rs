@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use codeterm_client_shell::app_runtime::{AppHandle, Runtime};
+use codeterm_client_shell::app_runtime::AppHandle;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, EventTarget};
@@ -12,11 +12,11 @@ use super::native;
 use super::registry::{validate_surface_key, PendingSync, SurfaceRegistry, SurfaceSyncEntry};
 use crate::app_surface_faults::{AppSurfaceCrashed, EVENT_APP_SURFACE_CRASHED};
 
-pub(super) const HOST_WEBVIEW_LABEL: &str = "main";
+pub(super) use crate::main_view::CallerWebview;
+use crate::main_view::MAIN_VIEW_LABEL as HOST_WEBVIEW_LABEL;
+
 const EVENT_HOST_TO_CHILD: &str = "app-surface://host";
 const EVENT_CHILD_TO_HOST: &str = "app-surface://child";
-
-pub(super) type CallerWebview = tauri::Webview<Runtime>;
 
 fn registry() -> &'static Mutex<SurfaceRegistry> {
     static REGISTRY: OnceLock<Mutex<SurfaceRegistry>> = OnceLock::new();
@@ -44,6 +44,30 @@ fn surface_label(key: &str) -> Result<String, String> {
         .get(key)
         .map(|record| record.label.clone())
         .ok_or_else(|| "app surface: unknown surface".to_string())
+}
+
+pub(crate) enum SurfaceTeardown {
+    /// The host window lives on: close every child webview it holds.
+    CloseWebviews,
+    /// The host window is destroyed and its child webviews with it.
+    ForgetOnly,
+}
+
+/// Main thread. Drops every surface of the host; labels come from the live webviews, so a
+/// surface the registry no longer knows is closed too.
+pub(crate) fn close_all(app: &AppHandle, teardown: SurfaceTeardown) {
+    registry().lock().clear();
+    pending().lock().clear();
+    match teardown {
+        SurfaceTeardown::CloseWebviews => {
+            for label in native::surface_labels(app) {
+                if let Err(error) = native::close(app, &label) {
+                    log::warn!(target: "app_surfaces", "surface {label} not closed with its host: {error}");
+                }
+            }
+        }
+        SurfaceTeardown::ForgetOnly => native::forget_host_window(),
+    }
 }
 
 /// The view turns this into "stopped · Reload", the same event the Windows backend raises.
@@ -76,6 +100,7 @@ pub(crate) async fn app_surface_mount(
     request: MountRequest,
 ) -> Result<(), String> {
     require_host(&webview)?;
+    super::arm_probe_diagnostics();
     let MountRequest {
         key,
         app_id,

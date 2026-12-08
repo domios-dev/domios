@@ -115,13 +115,24 @@ pub(super) fn close(app: &AppHandle, label: &str) -> Result<(), String> {
     }
 }
 
-/// DEV probe: child webviews that exist right now, whatever the registry believes.
+/// Child webviews that exist right now, whatever the registry believes.
+pub(super) fn surface_labels(app: &AppHandle) -> Vec<String> {
+    app.webviews()
+        .into_keys()
+        .filter(|label| label.starts_with(super::SURFACE_LABEL_PREFIX))
+        .collect()
+}
+
+/// Main thread. The host window is gone; drop what the platform layer kept of it.
+pub(super) fn forget_host_window() {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    super::gtk_layer::reset();
+}
+
+/// DEV probe: child webviews that exist right now.
 #[cfg(debug_assertions)]
 pub(super) fn surface_webview_count(app: &AppHandle) -> usize {
-    app.webviews()
-        .keys()
-        .filter(|label| label.starts_with(super::SURFACE_LABEL_PREFIX))
-        .count()
+    surface_labels(app).len()
 }
 
 pub(super) async fn snapshot(app: &AppHandle, label: &str) -> Result<Vec<u8>, String> {

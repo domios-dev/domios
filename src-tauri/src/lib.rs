@@ -3,6 +3,7 @@ mod app_surfaces;
 mod app_windows;
 mod command_registration;
 mod host_ports;
+mod main_view;
 mod run;
 mod startup;
 

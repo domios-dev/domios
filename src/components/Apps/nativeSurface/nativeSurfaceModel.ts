@@ -82,6 +82,18 @@ export function decideSurfacePresentation(input: SurfacePresentationInput): Surf
   return { kind: "live", rect };
 }
 
+/**
+ * A surface shown again after being hidden waits one host frame: the native show must not land
+ * before the host has painted the frame that contains its slot (a workspace or tab switch).
+ */
+export function revealStep(input: { wasHidden: boolean; decidedLive: boolean; armed: boolean }): {
+  hold: boolean;
+  armed: boolean;
+} {
+  if (!input.decidedLive || !input.wasHidden) return { hold: false, armed: false };
+  return input.armed ? { hold: false, armed: false } : { hold: true, armed: true };
+}
+
 export interface StackingCandidate {
   key: string;
   rect: CssRect | null;

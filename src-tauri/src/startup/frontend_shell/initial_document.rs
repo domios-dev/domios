@@ -335,7 +335,7 @@ pub(super) fn supervise(app: codeterm_client_shell::app_runtime::AppHandle, view
                 && !crate::crash::exit::is_client_exit_pending()
             {
                 if let Some(window) = handle.get_webview_window("starting")
-                    .or_else(|| handle.get_webview_window("main"))
+                    .or_else(|| crate::main_view::main_view(&handle))
                 {
                     show_start_failure(&window, FailureCode::InitialDocumentFailed, "The initial Domios window did not finish loading. Retry to create a new window.");
                 }
