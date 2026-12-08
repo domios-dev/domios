@@ -376,7 +376,7 @@ export function TabTopBar({
         <TabLockMark tab={menuTab} />
       </div>
       <div className="ml-auto flex min-w-0 flex-1 items-start justify-end gap-1 sm:gap-1.5">
-      <TabHeaderOverflow isActive={isActive}>
+      <TabHeaderOverflow isActive={isActive} isFocused={effectiveFocused}>
         {shellTab && isUtilityShell(shellTab) && <>
           <ShellPurposeIcon purpose={shellTab.purpose} icon={shellTab.icon} running={tabActivity(shellTab).active} />
           <ShellStatus tab={shellTab} />
