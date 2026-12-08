@@ -11,7 +11,7 @@ import { File, Image, Info, Mic, Play, Settings } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { MarkdownLink, markdownUrlTransform } from "./MarkdownLink";
 import remarkGfm from "remark-gfm";
-import { remarkCachedParse } from "./markdownParse";
+import { remarkBlockCachedParse, remarkCachedParse } from "./markdownParse";
 import { remarkBareDomains, remarkCodeMetadata } from "./remarkBareDomains";
 import { CompactCode } from "./CompactCode";
 import rehypeRaw from "rehype-raw";
@@ -24,7 +24,8 @@ import { useDsSegments } from "./blocks/useDsSegments";
 import { groupImageRuns } from "./blocks/groupImageRuns";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { markdownMessageParts, normalizedMarkdown } from "./messageParts";
-import { MessagePartView, MessagePartsContext } from "./MessagePartsContext";
+import { IDLE_MESSAGE_PARTS_SELECTION, MessagePartView, MessagePartsContext, MessagePartsSelectionContext, type MessagePartsSelection } from "./MessagePartsContext";
+import { cachedMarkdownRender, createProseBlocksState, forgetMarkdownRender, markdownRenderCacheKey, splitProseBlocks, type ProseBlocksState } from "./markdownBlocks";
 import { rehypeMessageParts, rehypeSourceOffsets } from "./sourceOffsets";
 import { rehypeMarkdownLineBreaks } from "./markdownLineBreaks";
 import { SyntaxHighlighter, createElement } from "./syntaxHighlighter";
@@ -226,6 +227,91 @@ export function RichMarkdown(props: RichMarkdownProps) {
   })}</>;
 }
 
+interface MemoMarkdownBlockProps {
+  slice: string;
+  baseOriginalOffset: number;
+  partId: string | null;
+  origStart: number;
+  origEnd: number;
+  hasRawHtml: boolean;
+  fences: readonly DsFenceSpan[];
+  pendingFence?: number;
+  fontScale?: number;
+  localArtifacts: boolean;
+  interactivePreviews: boolean;
+  sourcePositions: boolean;
+  hasOpenPlan: boolean;
+  components: NonNullable<React.ComponentProps<typeof ReactMarkdown>["components"]>;
+}
+
+const MemoMarkdownBlock = React.memo(function MemoMarkdownBlock({
+  slice,
+  baseOriginalOffset,
+  partId,
+  origStart,
+  origEnd,
+  hasRawHtml,
+  fences,
+  pendingFence,
+  fontScale,
+  localArtifacts,
+  interactivePreviews,
+  sourcePositions,
+  hasOpenPlan,
+  components,
+}: MemoMarkdownBlockProps) {
+  const cacheKey = markdownRenderCacheKey(
+    slice,
+    fontScale ?? null,
+    localArtifacts,
+    interactivePreviews,
+    sourcePositions,
+    false,
+    hasOpenPlan,
+    null,
+    baseOriginalOffset,
+  );
+  const cachedKeyRef = useRef<string | null>(null);
+  const rendered = useMemo(() => {
+    const previousKey = cachedKeyRef.current;
+    cachedKeyRef.current = cacheKey;
+    if (previousKey !== null && previousKey !== cacheKey) forgetMarkdownRender(previousKey);
+    const baseRehype = hasRawHtml ? HTML_REHYPE_PLUGINS : LINE_BREAK_REHYPE_PLUGINS;
+    const offsetMapper = sourcePositions
+      ? { start: (o: number) => baseOriginalOffset + o, end: (o: number) => baseOriginalOffset + o }
+      : undefined;
+    const rehypePlugins: RehypePlugins = [
+      ...(baseRehype ?? []),
+      ...(offsetMapper ? [[rehypeSourceOffsets, offsetMapper]] : []),
+      ...(interactivePreviews ? [rehypePlanRefs] : []),
+    ] as unknown as RehypePlugins;
+    return cachedMarkdownRender(cacheKey, slice, () => ReactMarkdown({
+      urlTransform: (url, key) => markdownUrlTransform(url, key, localArtifacts),
+      remarkPlugins: BLOCK_REMARK_PLUGINS,
+      rehypePlugins,
+      components,
+      children: slice,
+    }));
+  }, [cacheKey, slice, hasRawHtml, baseOriginalOffset, localArtifacts, interactivePreviews, sourcePositions, components]);
+
+  const fenceContextValue = useMemo(
+    () => ({ fences, pending: pendingFence, original: (offset: number) => offset < 0 ? -1 : baseOriginalOffset + offset }),
+    [fences, pendingFence, baseOriginalOffset],
+  );
+  const body = <MarkdownFenceContext.Provider value={fenceContextValue}>{rendered}</MarkdownFenceContext.Provider>;
+  if (!partId) return body;
+  return (
+    <MessagePartView
+      className="ct-message-part"
+      data-message-part-id={partId}
+      data-src-start={String(origStart)}
+      data-src-end={String(origEnd)}
+    >
+      {body}
+    </MessagePartView>
+  );
+});
+
 function MarkdownProse({
   text,
   inlineParagraphs = false,
@@ -252,20 +338,59 @@ function MarkdownProse({
   planLinks?: MarkdownPlanLinks;
 }) {
   const partContext = useContext(MessagePartsContext);
-  const associated = partContext?.source.slice(sourceOffset, sourceOffset + text.length) === text;
-  const parts = useMemo(() => partContext && associated ? markdownMessageParts(partContext.id, text, sourceOffset) : null, [partContext?.id, associated, text, sourceOffset]);
+  const associated = Boolean(
+    partContext && (
+      (sourceOffset === 0 && partContext.source === text) ||
+      partContext.source.slice(sourceOffset, sourceOffset + text.length) === text
+    ),
+  );
+  const partIdPrefix = partContext && associated ? partContext.id : null;
+  const partSelection = useMemo<MessagePartsSelection | null>(() => {
+    if (!partContext) return null;
+    if (!partContext.selecting && !partContext.preview && !partContext.selected && !partContext.cursor && !partContext.joinNext) {
+      return IDLE_MESSAGE_PARTS_SELECTION;
+    }
+    return {
+      selecting: partContext.selecting,
+      selected: partContext.selected,
+      cursor: partContext.cursor,
+      joinNext: partContext.joinNext,
+      preview: partContext.preview,
+    };
+  }, [partContext?.selecting, partContext?.selected, partContext?.cursor, partContext?.joinNext, partContext?.preview, Boolean(partContext)]);
   const h1Text = pickUiFontScaleValue(fontScale, ["text-sm", "text-base", "text-lg", "text-xl"]);
   const h2Text = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
   const h3Text = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
   const normalized = useMemo(() => {
     const local = normalizedMarkdown(text);
-    return { text: local.text, start: (offset: number) => local.start(offset) + sourceOffset, end: (offset: number) => local.end(offset) + sourceOffset };
+    return { text: local.text, hasEdits: local.hasEdits, start: (offset: number) => local.start(offset) + sourceOffset, end: (offset: number) => local.end(offset) + sourceOffset };
   }, [text, sourceOffset]);
   const renderedText = normalized.text;
+  const blockStateRef = useRef<ProseBlocksState | null>(null);
+  if (!blockStateRef.current) blockStateRef.current = createProseBlocksState();
+  const proseBlocks = useMemo(
+    () => (inlineParagraphs
+      ? null
+      : splitProseBlocks({
+          renderedText,
+          hasEdits: normalized.hasEdits,
+          sourceOffset,
+          partIdPrefix,
+          fences,
+          pendingFence,
+          state: blockStateRef.current!,
+        })),
+    [inlineParagraphs, renderedText, normalized.hasEdits, sourceOffset, partIdPrefix, fences, pendingFence],
+  );
+  const parts = useMemo(
+    () => (proseBlocks === null && partContext && associated ? markdownMessageParts(partContext.id, text, sourceOffset) : null),
+    [proseBlocks, partContext?.id, associated, text, sourceOffset],
+  );
   const rehypePlugins = useMemo(() => {
+    if (proseBlocks !== null) return undefined;
     const plugins = containsHtmlMarkup(renderedText) ? HTML_REHYPE_PLUGINS : LINE_BREAK_REHYPE_PLUGINS;
     return sourcePositions ? [...(plugins ?? []), [rehypeSourceOffsets, normalized]] as unknown as RehypePlugins : plugins;
-  }, [renderedText, sourcePositions, normalized]);
+  }, [proseBlocks, renderedText, sourcePositions, normalized]);
   const components = useMemo<NonNullable<React.ComponentProps<typeof ReactMarkdown>["components"]>>(
     () => ({
         div: MessagePartView,
@@ -392,19 +517,21 @@ function MarkdownProse({
     [fontScale, h1Text, h2Text, h3Text, localArtifacts, inlineParagraphs],
   );
   const splitParts = parts;
-  const cacheKey = markdownRenderCacheKey(
+  const hasOpenPlan = Boolean(planLinks?.onOpenPlan);
+  const cacheKey = proseBlocks !== null ? "" : markdownRenderCacheKey(
     renderedText,
     fontScale ?? null,
     localArtifacts,
     interactivePreviews,
     sourcePositions,
     inlineParagraphs,
-    Boolean(planLinks?.onOpenPlan),
+    hasOpenPlan,
     splitParts ? partContext?.id ?? null : null,
     sourceOffset,
   );
   const cachedKeyRef = useRef<string | null>(null);
   const rendered = useMemo(() => {
+    if (proseBlocks !== null) return null;
     const previousKey = cachedKeyRef.current;
     cachedKeyRef.current = cacheKey;
     if (previousKey !== null && previousKey !== cacheKey) forgetMarkdownRender(previousKey);
@@ -415,75 +542,52 @@ function MarkdownProse({
       components,
       children: renderedText,
     }));
-  }, [cacheKey, renderedText, rehypePlugins, splitParts, components, planLinks?.onOpenPlan, interactivePreviews]);
-  const planLinksValue = planLinks ?? EMPTY_PLAN_LINKS;
+  }, [proseBlocks, cacheKey, renderedText, rehypePlugins, splitParts, components, hasOpenPlan, interactivePreviews, localArtifacts]);
+  const onOpenPlan = planLinks?.onOpenPlan;
+  const resolvePlanRef = planLinks?.resolvePlanRef;
+  const planLinksValue = useMemo<MarkdownPlanLinks>(
+    () => (!onOpenPlan && !resolvePlanRef ? EMPTY_PLAN_LINKS : { onOpenPlan, resolvePlanRef }),
+    [onOpenPlan, resolvePlanRef],
+  );
   const fenceContextValue = useMemo(
     () => ({ fences, pending: pendingFence, original: normalized.start }),
     [fences, pendingFence, normalized.start],
   );
-  return <InteractivePreviewsContext.Provider value={interactivePreviews}><MarkdownPlanLinksContext.Provider value={planLinksValue}><MarkdownFenceContext.Provider value={fenceContextValue}>{inlineParagraphs && text.match(/^\s*/)?.[0]}{rendered}{inlineParagraphs && text.trim() && text.match(/\s*$/)?.[0]}</MarkdownFenceContext.Provider></MarkdownPlanLinksContext.Provider></InteractivePreviewsContext.Provider>;
+  if (proseBlocks !== null) {
+    return (
+      <MessagePartsSelectionContext.Provider value={partSelection}>
+        <InteractivePreviewsContext.Provider value={interactivePreviews}>
+          <MarkdownPlanLinksContext.Provider value={planLinksValue}>
+            {proseBlocks.map((block) => (
+              <MemoMarkdownBlock
+                key={block.key}
+                slice={block.slice}
+                baseOriginalOffset={sourceOffset + block.sliceStart}
+                partId={block.partId}
+                origStart={block.origStart}
+                origEnd={block.origEnd}
+                hasRawHtml={block.hasRawHtml}
+                fences={block.fences}
+                pendingFence={block.pendingFence}
+                fontScale={fontScale}
+                localArtifacts={localArtifacts}
+                interactivePreviews={interactivePreviews}
+                sourcePositions={sourcePositions}
+                hasOpenPlan={hasOpenPlan}
+                components={components}
+              />
+            ))}
+          </MarkdownPlanLinksContext.Provider>
+        </InteractivePreviewsContext.Provider>
+      </MessagePartsSelectionContext.Provider>
+    );
+  }
+  return <MessagePartsSelectionContext.Provider value={partSelection}><InteractivePreviewsContext.Provider value={interactivePreviews}><MarkdownPlanLinksContext.Provider value={planLinksValue}><MarkdownFenceContext.Provider value={fenceContextValue}>{inlineParagraphs && text.match(/^\s*/)?.[0]}{rendered}{inlineParagraphs && text.trim() && text.match(/\s*$/)?.[0]}</MarkdownFenceContext.Provider></MarkdownPlanLinksContext.Provider></InteractivePreviewsContext.Provider></MessagePartsSelectionContext.Provider>;
 }
 
 const EMPTY_PLAN_LINKS: MarkdownPlanLinks = {};
 const REMARK_PLUGINS = [remarkGfm, remarkCachedParse, remarkBareDomains, remarkCodeMetadata, remarkReferenceMarkers];
-const MARKDOWN_RENDER_CACHE_ENTRIES = 256;
-const MARKDOWN_RENDER_CACHE_CHARS = 150_000;
-const markdownRenderCache = new Map<string, { element: React.ReactElement; text: string; chars: number }>();
-let markdownRenderCacheChars = 0;
-
-function hashMarkdownText(text: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 0x01000193);
-    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
-  }
-  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
-}
-
-function markdownRenderCacheKey(
-  text: string,
-  fontScale: number | null,
-  localArtifacts: boolean,
-  interactivePreviews: boolean,
-  sourcePositions: boolean,
-  inlineParagraphs: boolean,
-  hasOpenPlan: boolean,
-  partId: string | null,
-  sourceOffset: number,
-): string {
-  return `${hashMarkdownText(text)}|${fontScale ?? ""}|${+localArtifacts}${+interactivePreviews}${+sourcePositions}${+inlineParagraphs}${+hasOpenPlan}|${partId ?? ""}|${sourceOffset}`;
-}
-
-// Remounting a transcript (tab switch, reopened panel) would otherwise re-parse every message; elements are immutable and safe to reuse.
-function cachedMarkdownRender(key: string, text: string, render: () => React.ReactElement): React.ReactElement {
-  const hit = markdownRenderCache.get(key);
-  if (hit && hit.text === text) {
-    markdownRenderCache.delete(key);
-    markdownRenderCache.set(key, hit);
-    return hit.element;
-  }
-  const element = render();
-  const chars = text.length;
-  if (chars > MARKDOWN_RENDER_CACHE_CHARS / 10) return element;
-  if (hit) markdownRenderCacheChars -= hit.chars;
-  markdownRenderCache.set(key, { element, text, chars });
-  markdownRenderCacheChars += chars;
-  while (markdownRenderCache.size > MARKDOWN_RENDER_CACHE_ENTRIES || markdownRenderCacheChars > MARKDOWN_RENDER_CACHE_CHARS) {
-    const oldest = markdownRenderCache.keys().next().value;
-    if (oldest === undefined) break;
-    forgetMarkdownRender(oldest);
-  }
-  return element;
-}
-
-function forgetMarkdownRender(key: string): void {
-  const entry = markdownRenderCache.get(key);
-  if (!entry) return;
-  markdownRenderCacheChars -= entry.chars;
-  markdownRenderCache.delete(key);
-}
+const BLOCK_REMARK_PLUGINS = [remarkGfm, remarkBlockCachedParse, remarkBareDomains, remarkCodeMetadata, remarkReferenceMarkers];
 
 type DiffLineKind = "del" | "add";
 interface DiffLine {

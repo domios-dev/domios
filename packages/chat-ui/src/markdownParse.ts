@@ -50,7 +50,13 @@ function shiftPositions(node: SyntaxNode, lines: number, offset: number): void {
   node.children?.forEach((child) => shiftPositions(child, lines, offset));
 }
 
-function lineStart(source: string, offset: number): number {
+export const HAS_REFERENCE_DEFINITION_RE = /^[ \t]{0,3}\[[^\]\n]+\]:/m;
+
+export function hasReferenceDefinition(source: string): boolean {
+  return HAS_REFERENCE_DEFINITION_RE.test(source);
+}
+
+export function lineStart(source: string, offset: number): number {
   let index = offset;
   while (index > 0 && source[index - 1] !== "\n" && source[index - 1] !== "\r") index--;
   return index;
@@ -63,22 +69,40 @@ function lineTerminated(source: string, offset: number): boolean {
   return false;
 }
 
-function endsInCode(node: SyntaxNode): boolean {
+function isClosedFencedCode(node: SyntaxNode, source: string): boolean {
+  if (node.type !== "code") return false;
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  if (start === undefined || end === undefined || end <= start) return false;
+  const raw = source.slice(lineStart(source, start), end);
+  const open = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(raw);
+  if (!open) return false;
+  const nl = raw.lastIndexOf("\n");
+  if (nl < 0) return false;
+  const fenceChar = open[1][0];
+  const fenceLen = open[1].length;
+  const closingLine = raw.slice(nl + 1).replace(/\r$/, "");
+  const closeMatch = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(closingLine);
+  return Boolean(closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen);
+}
+
+function endsInOpenCode(node: SyntaxNode, source: string): boolean {
   let last = node;
   while (last.children?.length) last = last.children[last.children.length - 1];
-  return last.type === "code";
+  return last.type === "code" && !isClosedFencedCode(last, source);
 }
 
 /**
  * Index of the first block that later text can still change. A root block parses alone like in context only after a blank
- * line that closed the block above and once its first line is terminated (`2` may become `2.`); code blocks carry flow state across blank lines.
+ * line that closed the block above and once its first line is terminated (`2` may become `2.`); indented or unclosed code blocks carry flow state across blank lines.
  */
 function openBlockIndex(children: readonly SyntaxNode[], source: string): number {
   for (let index = children.length - 1; index > 0; index--) {
     const start = children[index].position?.start;
     const previousEnd = children[index - 1].position?.end;
     if (start?.offset === undefined || !previousEnd || start.line <= previousEnd.line + 1) continue;
-    if (children[index].type === "code" || endsInCode(children[index - 1])) continue;
+    if (children[index].type === "code" && !isClosedFencedCode(children[index], source)) continue;
+    if (endsInOpenCode(children[index - 1], source)) continue;
     if (lineTerminated(source, start.offset)) return index;
   }
   return 0;
@@ -104,7 +128,7 @@ export function createIncrementalMarkdownParser<T extends SyntaxRoot>(
 ) {
   const streams: Array<{ source: string; tree: T }> = [];
   return (source: string): T => {
-    if (source.includes("]:")) return parse(source);
+    if (hasReferenceDefinition(source)) return parse(source);
     let base = -1;
     for (let index = 0; index < streams.length; index++) {
       const candidate = streams[index].source;
@@ -163,7 +187,18 @@ const incrementalMarkdown = createIncrementalMarkdownParser(
 export const parsedMarkdown = createMarkdownParser(incrementalMarkdown);
 forgetParsedMarkdown = parsedMarkdown.forget;
 
+// Dedicated block-slice parser so per-block renders never evict active whole-document streams from `incrementalMarkdown`.
+const parsedBlockMarkdown = createMarkdownParser(
+  (source: string) => parser.parse(source) as MarkdownRoot & SyntaxRoot,
+  120_000,
+  256,
+);
+
 export function remarkCachedParse(this: Processor) {
   // Shared trees are never mutated: remark transformers here copy the paths they change.
   this.parser = (source: string) => parsedMarkdown(source);
+}
+
+export function remarkBlockCachedParse(this: Processor) {
+  this.parser = (source: string) => parsedBlockMarkdown(source);
 }
