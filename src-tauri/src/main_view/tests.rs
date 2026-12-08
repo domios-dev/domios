@@ -94,7 +94,7 @@ fn webview_window_commands(source: &str) -> Vec<String> {
 
 #[test]
 fn the_host_is_never_looked_up_as_a_webview_window() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate::test_support::fixture_manifest_dir();
     let mut sources = Vec::new();
     rust_sources(&root.join("src"), &mut sources);
     rust_sources(&root.join("crates"), &mut sources);

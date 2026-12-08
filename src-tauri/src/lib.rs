@@ -38,6 +38,9 @@ mod team_files;
 mod webview_watchdog;
 mod window_capture;
 
+#[cfg(test)]
+mod test_support;
+
 const LOCAL_WEBVIEW_DIAGNOSTICS_ARGUMENT: &str = "--local-webview-diagnostics-port";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
