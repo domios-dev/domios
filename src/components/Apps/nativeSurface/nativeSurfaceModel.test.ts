@@ -6,8 +6,10 @@ import {
   isSurfaceUnresponsive,
   orphanedSurfaceKeys,
   snapToDevicePixels,
+  surfacesHeldOverCovering,
   syncEntryFor,
   type HostLayer,
+  type StackingCandidate,
   type NativeSurfaceSyncEntry,
   type SurfacePresentationInput,
 } from "./nativeSurfaceModel";
@@ -104,6 +106,28 @@ describe("decideSurfacePresentation", () => {
     expect(decideSurfacePresentation(input({ hostCover: true }))).toMatchObject({ kind: "covered", reason: "host" });
     expect(decideSurfacePresentation(input({ moving: true }))).toMatchObject({ kind: "covered", reason: "moving" });
     expect(decideSurfacePresentation(input({ moving: true, visible: false })).kind).toBe("hidden");
+  });
+});
+
+describe("surfacesHeldOverCovering", () => {
+  const docked: StackingCandidate = { key: "docked", rect: slot, z: 26, goingLive: false, covering: true };
+  const floating: StackingCandidate = {
+    key: "floating",
+    rect: { x: 300, y: 200, width: 300, height: 200 },
+    z: 45,
+    goingLive: true,
+    covering: false,
+  };
+
+  it("holds a surface going live over a lower one still on screen for its snapshot", () => {
+    expect(surfacesHeldOverCovering([docked, floating])).toEqual(new Set(["floating"]));
+  });
+
+  it("releases it once the lower one is covered, and never holds an already live or higher-covered surface", () => {
+    expect(surfacesHeldOverCovering([{ ...docked, covering: false }, floating]).size).toBe(0);
+    expect(surfacesHeldOverCovering([docked, { ...floating, goingLive: false }]).size).toBe(0);
+    expect(surfacesHeldOverCovering([{ ...docked, z: 50 }, floating]).size).toBe(0);
+    expect(surfacesHeldOverCovering([docked, { ...floating, rect: { x: 600, y: 0, width: 10, height: 10 } }]).size).toBe(0);
   });
 });
 

@@ -22,6 +22,7 @@ import {
   decideSurfacePresentation,
   orphanedSurfaceKeys,
   sameCssRect,
+  surfacesHeldOverCovering,
   syncEntryFor,
   type CssRect,
   type HostLayer,
@@ -39,7 +40,8 @@ export type CoverPhase = "live" | "covering" | "covered" | "hidden";
 interface NativeSurfaceRegistration {
   key: string;
   slot: HTMLElement;
-  chrome: HTMLElement | null;
+  /** Read per pass: an ancestor's ref is attached only after this slot's layout effect registers. */
+  getChrome: () => HTMLElement | null;
   getZ: () => number;
   isVisible: () => boolean;
   hasHostCover: () => boolean;
@@ -54,6 +56,14 @@ interface NativeSurfaceRegistration {
 interface KeyState {
   phase: CoverPhase;
   previousRect: CssRect | null;
+}
+
+interface DecidedSurface {
+  registration: NativeSurfaceRegistration;
+  state: KeyState;
+  presentation: SurfacePresentation;
+  previousPhase: CoverPhase;
+  z: number;
 }
 
 function rectOf(element: Element): CssRect {
@@ -191,17 +201,20 @@ class NativeSurfaceCoordinator {
     };
     listen("resize", invalidate);
     listen("scroll", invalidate);
-    listen("pointerdown", () => {
-      this.pointerActive = true;
-    });
-    listen("pointermove", () => {
-      if (this.pointerActive) this.invalidate();
-    });
     const endPointer = () => {
       this.pointerActive = false;
       this.movedDuringInteraction.clear();
       this.invalidate();
     };
+    listen("pointerdown", () => {
+      this.pointerActive = true;
+    });
+    listen("pointermove", (event) => {
+      if (!this.pointerActive) return;
+      // A release over a native webview never reaches the host page; the next host move shows it.
+      if (event.buttons === 0) endPointer();
+      else this.invalidate();
+    });
     listen("pointerup", endPointer);
     listen("pointercancel", endPointer);
     listen("blur", endPointer);
@@ -259,8 +272,9 @@ class NativeSurfaceCoordinator {
       this.resizeObserver?.unobserve(element);
     }
     for (const registration of this.registrations.values()) {
-      if (!registration.chrome || !registration.isVisible()) continue;
-      layers.push({ rect: rectOf(registration.chrome), z: registration.getZ(), ownerKey: registration.key });
+      const chrome = registration.getChrome();
+      if (!chrome || !registration.isVisible()) continue;
+      layers.push({ rect: rectOf(chrome), z: registration.getZ(), ownerKey: registration.key });
     }
     return layers;
   }
@@ -276,6 +290,7 @@ class NativeSurfaceCoordinator {
     const dpr = window.devicePixelRatio || 1;
     const entries: NativeSurfaceSyncEntry[] = [];
     const becameLive: string[] = [];
+    const decided: DecidedSurface[] = [];
 
     for (const registration of this.registrations.values()) {
       const key = registration.key;
@@ -313,6 +328,26 @@ class NativeSurfaceCoordinator {
         }
       } else {
         state.phase = presentation.kind;
+      }
+      decided.push({ registration, state, presentation, previousPhase, z });
+    }
+
+    const held = surfacesHeldOverCovering(
+      decided.map(({ registration, state, presentation, previousPhase, z }) => ({
+        key: registration.key,
+        rect: presentation.kind === "hidden" ? null : presentation.rect,
+        z,
+        goingLive: state.phase === "live" && (previousPhase === "hidden" || previousPhase === "covered"),
+        covering: state.phase === "covering",
+      })),
+    );
+
+    for (const { registration, state, presentation: decidedPresentation, previousPhase } of decided) {
+      const key = registration.key;
+      let presentation = decidedPresentation;
+      if (held.has(key) && presentation.kind === "live") {
+        state.phase = previousPhase;
+        presentation = { kind: "covered", rect: presentation.rect, reason: "overlay" };
       }
       if (state.phase === "live" && previousPhase !== "live") becameLive.push(key);
       registration.onPresentation(presentation, state.phase);

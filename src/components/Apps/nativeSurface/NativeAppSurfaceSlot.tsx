@@ -100,7 +100,7 @@ export function NativeAppSurfaceSlot({
       {
         key: surfaceKey,
         slot,
-        chrome: chromeRef.current,
+        getChrome: () => chromeRef.current,
         getZ: () => live.current.zIndex,
         isVisible: () => live.current.visible,
         hasHostCover: () => live.current.hostCover || live.current.stopped,

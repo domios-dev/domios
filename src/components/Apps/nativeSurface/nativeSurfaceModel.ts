@@ -82,6 +82,34 @@ export function decideSurfacePresentation(input: SurfacePresentationInput): Surf
   return { kind: "live", rect };
 }
 
+export interface StackingCandidate {
+  key: string;
+  rect: CssRect | null;
+  z: number;
+  /** Decided live this frame after being hidden or covered. */
+  goingLive: boolean;
+  /** Still live on screen while its covering snapshot is taken. */
+  covering: boolean;
+}
+
+/**
+ * Native webviews do not stack like host z-order, so a surface never goes live over a lower one
+ * that is still on screen while being snapshotted; it waits until that one is covered.
+ */
+export function surfacesHeldOverCovering(candidates: readonly StackingCandidate[]): Set<string> {
+  const held = new Set<string>();
+  for (const candidate of candidates) {
+    const rect = candidate.rect;
+    if (!candidate.goingLive || rect === null) continue;
+    const overLowerCovering = candidates.some(
+      (other) =>
+        other.covering && other.key !== candidate.key && other.z < candidate.z && other.rect !== null && rectsIntersect(other.rect, rect),
+    );
+    if (overLowerCovering) held.add(candidate.key);
+  }
+  return held;
+}
+
 /**
  * What the native side needs per surface: placement and visibility. Native stacking never shows,
  * because a surface under a higher app's chrome is covered (snapshot) rather than live.
