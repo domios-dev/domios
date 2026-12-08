@@ -672,7 +672,7 @@ pub(crate) fn server_disconnected(
 ) {
     if let Some(window) = app
         .get_webview_window("starting")
-        .or_else(|| crate::main_view::main_view(app))
+        .or_else(|| crate::main_view::main_view(&app))
     {
         show_unavailable(
             &window,

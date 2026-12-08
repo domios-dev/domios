@@ -125,9 +125,12 @@ fn attach(
     Ok(())
 }
 
-/// Main thread only. GTK places overlay children in logical pixels.
+/// Main thread only. GTK places overlay children in logical pixels. Widgets are shown and hidden
+/// after the surface map is released, because GTK may call back into it (`get-child-position`).
 pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
     let mut moved = false;
+    let mut hide = Vec::new();
+    let mut show = Vec::new();
     SURFACES.with(|surfaces| {
         let mut surfaces = surfaces.borrow_mut();
         for (label, entry) in placements {
@@ -135,9 +138,6 @@ pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
                 continue;
             };
             let placement = entry.bounds.to_physical();
-            if !entry.visible && surface.widget.is_visible() {
-                surface.widget.hide();
-            }
             if let Some(placement) = placement {
                 let scale = f64::from(surface.widget.scale_factor().max(1));
                 let logical = |value: f64| (value / scale).round() as i32;
@@ -152,17 +152,25 @@ pub(super) fn apply(placements: &[(String, SurfaceSyncEntry)]) {
                     moved = true;
                 }
             }
-            if entry.visible && placement.is_some() && !surface.widget.is_visible() {
-                surface.widget.show_all();
+            if !entry.visible {
+                hide.push(surface.widget.clone());
+            } else if placement.is_some() {
+                show.push(surface.widget.clone());
             }
         }
     });
+    for widget in hide.iter().filter(|widget| widget.is_visible()) {
+        widget.hide();
+    }
     if moved {
         LAYER.with(|layer| {
             if let Some(overlay) = layer.borrow().as_ref() {
                 overlay.queue_allocate();
             }
         });
+    }
+    for widget in show.iter().filter(|widget| !widget.is_visible()) {
+        widget.show_all();
     }
 }
 
