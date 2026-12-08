@@ -2200,7 +2200,8 @@ function extractCanonicalEdits(input) {
 function cleanToolText(value, fallback) {
   const text2 = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
   if (!text2) return fallback;
-  return text2.length > 120 ? text2.slice(0, 117) + "..." : text2;
+  const chars = [...text2];
+  return chars.length > 120 ? chars.slice(0, 117).join("") + "..." : text2;
 }
 
 // plugins/provider-claude/src/subagents.ts
