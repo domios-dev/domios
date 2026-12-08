@@ -4,7 +4,7 @@ import type {
 } from "@codeterm/plugin-sdk";
 import {decodeAuthMethods, agentAuthMethod, type AuthMethod} from "./auth";
 import { methods, protocolVersion } from "./runtimeProtocol";
-import { clientRequest, reduceStream, sessionUpdate, settleStream, streamTurnUsage, type StreamCursor } from "./runtimeReduce";
+import { clientRequest, reduceStream, sessionUpdate, settleResumedStream, settleStream, streamTurnUsage, type StreamCursor } from "./runtimeReduce";
 import { pathToFileUri } from "./runtimeReduceTools";
 import { usageFromReply } from "./runtimeReducePlan";
 import { fitTextReduction } from "./runtimeReduceBudget";
@@ -148,27 +148,33 @@ function modeAttempt(raw:JsonValue):boolean {
   return Array.isArray(attempted) && attempted[attempted.length-1] === "mode";
 }
 
-function loadedThread(ctx:RuntimeContext, op:Extract<Operation,{kind:"openThread"|"resumeThread"}>, state:Negotiation, sessionId:string, attempted:string[]=[], confirmAuthentication=true):RuntimeStep {
+function loadedThread(ctx:RuntimeContext, op:Extract<Operation,{kind:"openThread"|"resumeThread"}>, state:Negotiation, sessionId:string, attempted:string[]=[], confirmAuthentication=true, settleResumed=false):RuntimeStep {
   const selection=launchSelection(op.settings,state.settings,attempted);
   if (selection.kind === "refused") return refuseThread(op,state,"provider_refused",selection.message);
   if (selection.kind === "set") {
     const plan=optionRequest(state,sessionId,selection.id,selection.value);
-    plan.state={...object(plan.state),attempted:[...attempted,selection.category],confirmAuthentication};
+    plan.state={...object(plan.state),attempted:[...attempted,selection.category],confirmAuthentication,settleResumed};
     return {kind:"continue",plan};
   }
   const entry=attempted.includes("mode") ? undefined : launchMode(ctx,state);
   if (entry?.optionId) {
     const plan=optionRequest(state,sessionId,entry.optionId,entry.mode);
-    plan.state={...object(plan.state),attempted:[...attempted,"mode"],confirmAuthentication};
+    plan.state={...object(plan.state),attempted:[...attempted,"mode"],confirmAuthentication,settleResumed};
     return {kind:"continue",plan};
   }
   if (entry) {
     const plan=request("session/set_mode",{sessionId,modeId:entry.mode});
-    plan.state={method:"session/set_mode",modeId:entry.mode,attempted:[...attempted,"mode"],confirmAuthentication};
+    plan.state={method:"session/set_mode",modeId:entry.mode,attempted:[...attempted,"mode"],confirmAuthentication,settleResumed};
     return {kind:"continue",plan};
   }
+  const events=confirmAuthentication ? sessionAuthentication(state) : [];
+  if (settleResumed && ctx.threadId === sessionId && state.projection !== undefined) {
+    const settled=settleResumedStream(ctx,state.projection);
+    state.projection=settled.state;
+    events.push(...settled.events);
+  }
   return {kind:"complete",result:{kind:"threadLoaded",threadId:sessionId,settings:state.settings ?? {}},
-    ...threadNotices(state,sessionId,confirmAuthentication ? sessionAuthentication(state) : [])};
+    ...threadNotices(state,sessionId,events)};
 }
 
 // A refused mode leaves the session as it was: the host still answers its permission requests.
@@ -180,7 +186,7 @@ function modeContinuation(ctx:RuntimeContext, op:Extract<Operation,{kind:"openTh
     || !attempted.every(value=>value === "model" || value === "thought_level" || value === "mode"))
     return refused("protocol_error","Invalid session selection continuation");
   if (mode) applySettings(state,{mode});
-  return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true);
+  return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true,object(raw).settleResumed === true);
 }
 
 function refuseThread(op:Operation, state:Negotiation, code:RuntimeFailure["code"], message:string):RuntimeStep {
@@ -651,7 +657,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     const attempted=object(raw).attempted;
     if (!Array.isArray(attempted) || attempted.length > 3 || !attempted.every(value=>value === "model" || value === "thought_level" || value === "mode"))
       return refused("protocol_error","Invalid session selection continuation");
-    return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true);
+    return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true,object(raw).settleResumed === true);
   }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && method === "session/set_mode") {
     if (typeof object(raw).modeId !== "string") return refused("protocol_error","Invalid session mode continuation");
@@ -659,7 +665,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
   }
   if (op.kind === "resumeThread" && method === "boundSession") {
     if (!state.sessionActive || state.sessionId !== op.threadId) return refused("binding_mismatch", "ACP session is not active in this runtime");
-    return loadedThread(ctx,op,state,ownSession(ctx,state),[],false);
+    return loadedThread(ctx,op,state,ownSession(ctx,state),[],false,false);
   }
   if (op.kind === "openThread" || op.kind === "resumeThread") {
     if (op.kind === "resumeThread") {
@@ -678,7 +684,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     state.cursor.loading=op.kind === "resumeThread";
     state.settings={commands:[],configOptions:[],modes:[],...sessionSettings(value)};
     state.modelStateId=sessionModel(value.models,configOptions(value.configOptions))?.id;
-    return loadedThread(ctx,op,state,sessionId);
+    return loadedThread(ctx,op,state,sessionId,[],true,op.kind === "resumeThread");
   }
   if (op.kind === "control" && ["config","mode","settings"].includes(op.action)) {
     const sessionId=ownSession(ctx,state);
@@ -773,8 +779,9 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       && !liveCompaction
       && ["user_message_chunk","agent_message_chunk","agent_thought_chunk","tool_call","tool_call_update","plan",
         "compaction_update","compaction_summary_chunk"].includes(String(updateKind))) continue;
-    const cursor=attributable ? state.cursor : {...state.cursor,prompt:Number(object(projection).prompt) || 0,
-      loading:state.cursor.loading || object(projection).loading === true,unattributed:true};
+    const sameBinding=object(projection).epoch === ctx.epoch && object(projection).nonce === ctx.bindingNonce && object(projection).sessionId === ctx.threadId;
+    const cursor=attributable ? state.cursor : {...state.cursor,prompt:sameBinding ? Number(object(projection).prompt) || 0 : 0,
+      loading:state.cursor.loading || (sameBinding && object(projection).loading === true),unattributed:true};
     if (liveCompaction) cursor.loading=false;
     if (!attributable && projection === null)
       projection={...object(reduceStream(ctx,null,[],cursor).state),turn:0};

@@ -1567,10 +1567,50 @@ function toolPatch(row, previous) {
   }
   return patch;
 }
+function hasRunningTool(items) {
+  if (!items) return false;
+  for (const row of Object.values(items)) if (row?.toolStatus === "running") return true;
+  return false;
+}
+function cloneStreamState(source) {
+  const state = source;
+  const next = {
+    ...state,
+    items: Object.assign(/* @__PURE__ */ Object.create(null), object(source.items)),
+    offsetById: Object.assign(/* @__PURE__ */ Object.create(null), object(source.offsetById)),
+    warnings: Object.assign(/* @__PURE__ */ Object.create(null), object(source.warnings)),
+    controls: { ...object(source.controls) },
+    evidenced: Array.isArray(state.evidenced) ? [...state.evidenced] : [],
+    compacted: Array.isArray(state.compacted) ? [...state.compacted] : [],
+    seenItems: Array.isArray(state.seenItems) ? [...state.seenItems] : [],
+    ...state.compactionStatuses ? { compactionStatuses: Object.assign(/* @__PURE__ */ Object.create(null), state.compactionStatuses) } : {},
+    ...state.agents ? { agents: Object.assign(/* @__PURE__ */ Object.create(null), state.agents) } : {},
+    ...state.chunk ? { chunk: { ...state.chunk } } : {},
+    ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
+  };
+  if (mapKeys.every((key) => state[key] && typeof state[key] === "object")) copyAccounting(state, next);
+  return next;
+}
+function interruptRunningTools(state, events) {
+  for (const row of Object.values(state.items)) if (row.toolStatus === "running") {
+    const agent = state.agents?.[row.id] && settledAgent(state.agents[row.id]);
+    if (agent) state.agents[row.id] = agent;
+    emit(state, events, {
+      id: row.id,
+      seq: row.seq,
+      type: row.type,
+      content: "",
+      ...row.toolId ? { toolId: row.toolId } : {},
+      toolStatus: "interrupted",
+      toolInterrupted: true,
+      ...agent ? agentFields(row.id, agent) : {}
+    }, true);
+  }
+}
 function initial(ctx, raw, cursor) {
   const previous = object(raw);
-  if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId)
-    return {
+  if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId) {
+    const fresh = {
       epoch: ctx.epoch,
       nonce: ctx.bindingNonce,
       sessionId: ctx.threadId,
@@ -1590,22 +1630,23 @@ function initial(ctx, raw, cursor) {
       settled: false,
       started: false
     };
-  const state = previous;
-  const copy = {
-    ...state,
-    items: Object.assign(/* @__PURE__ */ Object.create(null), state.items),
-    offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById),
-    warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings),
-    controls: { ...state.controls },
-    evidenced: [...state.evidenced],
-    compacted: [...state.compacted],
-    seenItems: [...state.seenItems],
-    ...state.compactionStatuses ? { compactionStatuses: Object.assign(/* @__PURE__ */ Object.create(null), state.compactionStatuses) } : {},
-    ...state.agents ? { agents: Object.assign(/* @__PURE__ */ Object.create(null), state.agents) } : {},
-    ...state.chunk ? { chunk: { ...state.chunk } } : {},
-    ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
-  };
-  copyAccounting(state, copy);
+    if (previous.sessionId === ctx.threadId) {
+      const priorItems = object(previous.items);
+      const priorAgents = object(previous.agents);
+      for (const [id, entry] of Object.entries(priorItems)) {
+        if (object(entry).toolStatus !== "running") continue;
+        putEntry(fresh, "items", id, { ...entry });
+        const agent = priorAgents[id];
+        if (agent && typeof agent === "object" && !Array.isArray(agent)) {
+          const record2 = agent;
+          (fresh.agents ?? (fresh.agents = /* @__PURE__ */ Object.create(null)))[id] = { ...record2, actions: Array.isArray(record2.actions) ? [...record2.actions] : [] };
+        }
+        fresh.unsettledPrior = true;
+      }
+    }
+    return fresh;
+  }
+  const copy = cloneStreamState(previous);
   if (copy.replay !== cursor.replay) {
     copy.replay = cursor.replay;
     copy.turn = 1;
@@ -1618,6 +1659,7 @@ function initial(ctx, raw, cursor) {
     delete copy.finalAssistant;
     copy.settled = false;
     copy.started = false;
+    if (hasRunningTool(copy.items)) copy.unsettledPrior = true;
   } else if (copy.prompt !== cursor.prompt) {
     copy.turn = Math.max(copy.turn + 1, cursor.prompt);
     copy.ordinal = 0;
@@ -1629,6 +1671,9 @@ function initial(ctx, raw, cursor) {
     delete copy.finalAssistant;
     copy.settled = false;
     copy.started = false;
+    if (!cursor.loading && hasRunningTool(copy.items)) copy.unsettledPrior = true;
+  } else if (copy.loading && !cursor.loading && hasRunningTool(copy.items)) {
+    copy.unsettledPrior = true;
   }
   copy.prompt = cursor.prompt;
   copy.loading = cursor.loading;
@@ -1752,34 +1797,36 @@ function streamTurnUsage(raw) {
   const value = object(object(raw).turnUsage);
   return typeof value.input_tokens === "number" && typeof value.output_tokens === "number" ? value : void 0;
 }
+function settleResumedStream(ctx, raw) {
+  const source = object(raw);
+  if (!ctx.threadId || source.sessionId !== ctx.threadId) return { state: raw, events: [] };
+  if (!hasRunningTool(object(source.items))) return { state: raw, events: [] };
+  const next = cloneStreamState(source);
+  delete next.unsettledPrior;
+  const events = [];
+  interruptRunningTools(next, events);
+  boundState(next);
+  return { state: json(next), events };
+}
 function settleStream(ctx, raw, reason, apiError, nowMs) {
   const source = object(raw);
   if (!ctx.threadId) return { state: raw, events: [] };
   let detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" ? { detail: "failed" } : {};
-  if (source.sessionId !== ctx.threadId || source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce)
+  if (source.sessionId !== ctx.threadId)
     return { state: raw, events: [{ kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
+  if (source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce) {
+    const settled = settleResumedStream(ctx, raw);
+    return { state: settled.state, events: [...settled.events, { kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
+  }
   const state = source;
   if (state.settled) return { state: raw, events: [] };
-  const next = { ...state, items: Object.assign(/* @__PURE__ */ Object.create(null), state.items), offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById), controls: { ...state.controls }, warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings), evidenced: [...state.evidenced], settled: true };
+  const next = cloneStreamState(source);
+  next.settled = true;
   delete next.turnUsage;
-  copyAccounting(state, next);
+  delete next.unsettledPrior;
   const events = [];
   closeChunk(ctx, next, events);
-  if (state.agents) next.agents = Object.assign(/* @__PURE__ */ Object.create(null), state.agents);
-  for (const row of Object.values(next.items)) if (row.toolStatus === "running") {
-    const agent = next.agents?.[row.id] && settledAgent(next.agents[row.id]);
-    if (agent) next.agents[row.id] = agent;
-    emit(next, events, {
-      id: row.id,
-      seq: row.seq,
-      type: row.type,
-      content: "",
-      ...row.toolId ? { toolId: row.toolId } : {},
-      toolStatus: "interrupted",
-      toolInterrupted: true,
-      ...agent ? agentFields(row.id, agent) : {}
-    }, true);
-  }
+  interruptRunningTools(next, events);
   const turnId = `${state.sessionId}:turn:${state.turn}`;
   const contract = object(ctx.providerSettings).limitMessage;
   const signal = reason === "end_turn" && typeof next.finalAssistant === "string" ? classifyLimitMessage(next.finalAssistant, contract, nowMs) : null;
@@ -1882,6 +1929,10 @@ function reduceStream(ctx, raw, frames, cursor, submitted, retainSubmitted = fal
   if (!ctx.threadId) return { state: raw, events: [] };
   const state = initial(ctx, raw, cursor);
   const events = [];
+  if (state.unsettledPrior && !state.loading && !cursor.unattributed) {
+    delete state.unsettledPrior;
+    interruptRunningTools(state, events);
+  }
   const ownSubmitted = submitted && ctx.claimedSends.some((claim) => claim.sendId === submitted.sendId && claim.threadId === state.sessionId) ? submitted : void 0;
   if (retainSubmitted && ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, false);
   let bounded = false;
@@ -2023,6 +2074,7 @@ ${body2}`;
         const imageNotices = [];
         let row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
         if (row && (previous || kind === "tool_call")) {
+          if (previous?.toolInterrupted && row.toolStatus && row.toolStatus !== "interrupted") row.toolInterrupted = false;
           if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
             const record2 = withLaunch(state.agents?.[id], row, update);
             rememberAgent(state.agents ?? (state.agents = /* @__PURE__ */ Object.create(null)), id, record2);
@@ -2673,29 +2725,35 @@ function modeAttempt(raw) {
   const attempted = object4(raw).attempted;
   return Array.isArray(attempted) && attempted[attempted.length - 1] === "mode";
 }
-function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthentication = true) {
+function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthentication = true, settleResumed = false) {
   const selection = launchSelection(op.settings, state.settings, attempted);
   if (selection.kind === "refused") return refuseThread(op, state, "provider_refused", selection.message);
   if (selection.kind === "set") {
     const plan = optionRequest(state, sessionId, selection.id, selection.value);
-    plan.state = { ...object4(plan.state), attempted: [...attempted, selection.category], confirmAuthentication };
+    plan.state = { ...object4(plan.state), attempted: [...attempted, selection.category], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
   }
   const entry = attempted.includes("mode") ? void 0 : launchMode(ctx, state);
   if (entry?.optionId) {
     const plan = optionRequest(state, sessionId, entry.optionId, entry.mode);
-    plan.state = { ...object4(plan.state), attempted: [...attempted, "mode"], confirmAuthentication };
+    plan.state = { ...object4(plan.state), attempted: [...attempted, "mode"], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
   }
   if (entry) {
     const plan = request("session/set_mode", { sessionId, modeId: entry.mode });
-    plan.state = { method: "session/set_mode", modeId: entry.mode, attempted: [...attempted, "mode"], confirmAuthentication };
+    plan.state = { method: "session/set_mode", modeId: entry.mode, attempted: [...attempted, "mode"], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
+  }
+  const events = confirmAuthentication ? sessionAuthentication(state) : [];
+  if (settleResumed && ctx.threadId === sessionId && state.projection !== void 0) {
+    const settled = settleResumedStream(ctx, state.projection);
+    state.projection = settled.state;
+    events.push(...settled.events);
   }
   return {
     kind: "complete",
     result: { kind: "threadLoaded", threadId: sessionId, settings: state.settings ?? {} },
-    ...threadNotices(state, sessionId, confirmAuthentication ? sessionAuthentication(state) : [])
+    ...threadNotices(state, sessionId, events)
   };
 }
 function modeContinuation(ctx, op, state, raw, mode) {
@@ -2705,7 +2763,7 @@ function modeContinuation(ctx, op, state, raw, mode) {
   if (!Array.isArray(attempted) || attempted.length > 3 || attempted[attempted.length - 1] !== "mode" || !attempted.every((value) => value === "model" || value === "thought_level" || value === "mode"))
     return refused("protocol_error", "Invalid session selection continuation");
   if (mode) applySettings(state, { mode });
-  return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true);
+  return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true, object4(raw).settleResumed === true);
 }
 function refuseThread(op, state, code, message) {
   if (op.kind === "openThread") {
@@ -3179,7 +3237,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     const attempted = object4(raw).attempted;
     if (!Array.isArray(attempted) || attempted.length > 3 || !attempted.every((value2) => value2 === "model" || value2 === "thought_level" || value2 === "mode"))
       return refused("protocol_error", "Invalid session selection continuation");
-    return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true);
+    return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true, object4(raw).settleResumed === true);
   }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && method === "session/set_mode") {
     if (typeof object4(raw).modeId !== "string") return refused("protocol_error", "Invalid session mode continuation");
@@ -3187,7 +3245,7 @@ function runtimeResponse(ctx, op, raw, reply) {
   }
   if (op.kind === "resumeThread" && method === "boundSession") {
     if (!state.sessionActive || state.sessionId !== op.threadId) return refused("binding_mismatch", "ACP session is not active in this runtime");
-    return loadedThread(ctx, op, state, ownSession(ctx, state), [], false);
+    return loadedThread(ctx, op, state, ownSession(ctx, state), [], false, false);
   }
   if (op.kind === "openThread" || op.kind === "resumeThread") {
     if (op.kind === "resumeThread") {
@@ -3204,7 +3262,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     state.cursor.loading = op.kind === "resumeThread";
     state.settings = { commands: [], configOptions: [], modes: [], ...sessionSettings(value) };
     state.modelStateId = sessionModel(value.models, configOptions(value.configOptions))?.id;
-    return loadedThread(ctx, op, state, sessionId);
+    return loadedThread(ctx, op, state, sessionId, [], true, op.kind === "resumeThread");
   }
   if (op.kind === "control" && ["config", "mode", "settings"].includes(op.action)) {
     const sessionId = ownSession(ctx, state);
@@ -3297,10 +3355,11 @@ function runtimeReduce(ctx, raw, frames) {
       "compaction_update",
       "compaction_summary_chunk"
     ].includes(String(updateKind))) continue;
+    const sameBinding = object4(projection).epoch === ctx.epoch && object4(projection).nonce === ctx.bindingNonce && object4(projection).sessionId === ctx.threadId;
     const cursor = attributable ? state.cursor : {
       ...state.cursor,
-      prompt: Number(object4(projection).prompt) || 0,
-      loading: state.cursor.loading || object4(projection).loading === true,
+      prompt: sameBinding ? Number(object4(projection).prompt) || 0 : 0,
+      loading: state.cursor.loading || sameBinding && object4(projection).loading === true,
       unattributed: true
     };
     if (liveCompaction) cursor.loading = false;
