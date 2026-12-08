@@ -86,7 +86,7 @@ export function scanRepository(root, allowances) {
     const stat = lstatSync(absolute);
     if (!stat.isFile()) throw new Error('nonregular tracked entry');
     bytes += stat.size;
-    if (bytes > 512 * 1024 * 1024) throw new Error('tracked tree exceeds scan bound');
+    if (bytes > 640 * 1024 * 1024) throw new Error('tracked tree exceeds scan bound');
     findings.push(...scanText(path, path, allowances), ...scanFile(absolute, path, stat.size, allowances));
   }
   return { files: files.length, bytes, findings };
@@ -104,5 +104,5 @@ function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(); } catch { console.error('public-privacy: scan failed; coverage incomplete'); process.exitCode = 2; }
+  try { main(); } catch (error) { console.error(`public-privacy: scan failed; coverage incomplete: ${error.message}`); process.exitCode = 2; }
 }

@@ -34,6 +34,8 @@ pub mod task_files;
 pub mod tcp_listener;
 pub mod terminal;
 pub mod test_env;
+#[cfg(test)]
+mod test_support;
 pub mod user_path;
 pub mod watch_plan;
 pub mod windows_env;
