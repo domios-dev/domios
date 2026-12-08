@@ -736,6 +736,7 @@ pub(super) fn drop_plugin_jobs(plugin_id: &str) {
         plugin_id: normalize_plugin_id(plugin_id),
         vm_instance: None,
     });
+    super::host_net::drop_plugin_jobs(plugin_id);
 }
 
 pub(super) fn drop_vm_jobs(plugin_id: &str, vm_instance: &str) {
@@ -750,6 +751,7 @@ pub fn close_plugin_execs(plugin_id: &str) {
 }
 
 pub fn shutdown_all() -> usize {
+    super::host_net::drop_all_jobs();
     close_matching(&lifecycle::CloseTarget::All)
 }
 
@@ -1040,7 +1042,7 @@ pub(super) fn start_json_job<F>(
 where
     F: FnOnce() -> String + Send + 'static,
 {
-    let owner = super::chatbackend::session::current_session_owner();
+    let owner = super::chatbackend::session::current_session_owner(plugin_id);
     let job_id = start_exec_job(plugin_id, owner.as_deref().or(vm_instance))?;
     spawn_json_worker(job_id.clone(), work);
     Ok(job_id)

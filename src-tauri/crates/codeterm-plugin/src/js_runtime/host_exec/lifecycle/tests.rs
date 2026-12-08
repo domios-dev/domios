@@ -163,6 +163,36 @@ fn vm_drop_selects_only_that_vms_jobs_and_plugin_close_selects_unbound_too() {
 }
 
 #[test]
+fn a_session_thread_stamps_only_its_own_plugins_json_jobs_with_the_session_vm() {
+    let _guard = TEST_LOCK.lock();
+    let owner = |job: &str| {
+        super::super::EXEC_JOBS
+            .lock()
+            .get(job)
+            .and_then(|job| job.vm_instance.clone())
+    };
+    let (session_job, nested_job) = {
+        let _scope = crate::js_runtime::chatbackend::session::enter(
+            Some(crate::js_runtime::chatbackend::session::SessionOwner::new(
+                "session-json-plugin",
+                "vm-session",
+            )),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        (
+            super::super::start_json_job("session-json-plugin", Some("vm-parent"), || "{}".into())
+                .unwrap(),
+            super::super::start_json_job("nested-json-plugin", Some("vm-nested"), || "{}".into())
+                .unwrap(),
+        )
+    };
+    assert_eq!(owner(&session_job).as_deref(), Some("vm-session"));
+    assert_eq!(owner(&nested_job).as_deref(), Some("vm-nested"));
+    super::super::drop_plugin_jobs("session-json-plugin");
+    super::super::drop_plugin_jobs("nested-json-plugin");
+}
+
+#[test]
 fn replaced_vm_drop_spares_the_new_vms_json_job_and_plugin_close_still_ends_it() {
     let _guard = TEST_LOCK.lock();
     super::super::EXEC_JOBS.lock().clear();

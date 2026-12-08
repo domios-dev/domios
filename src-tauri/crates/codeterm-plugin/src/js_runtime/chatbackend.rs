@@ -109,7 +109,7 @@ impl JsChatBackend {
                 _scope: None,
             };
         };
-        let owner = vm.as_ref().map(|vm| vm.runtime_identity().to_owned());
+        let owner = vm.as_ref().map(|vm| vm.session_owner());
         SessionCall {
             vm: vm.unwrap_or_else(|| self.vm.clone()),
             _env: env,
@@ -561,9 +561,7 @@ impl ChatBackendProvider for JsChatBackend {
         let wake = Arc::new(tokio::sync::Notify::new());
         let vm = session_vm.clone().unwrap_or_else(|| self.vm.clone());
         let _guard = super::host_exec::host_env_scope(exec_env.clone());
-        let owner = session_vm
-            .as_ref()
-            .map(|vm| vm.runtime_identity().to_owned());
+        let owner = session_vm.as_ref().map(|vm| vm.session_owner());
         let _scope = session::enter(owner, wake.clone());
         let out: OpenOut =
             call_json(&vm, "openSession", &[ctx]).map_err(|e| map_err("openSession", e))?;

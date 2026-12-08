@@ -25,7 +25,7 @@ fn start_fetch(vm: &PluginVm, url: &str) -> String {
     let started: Value = call_json(
         vm,
         "request",
-        &[json!({"op":"fetchStart","options":{"url":url}})],
+        &[json!({"op":"fetchStart","options":{"url":url,"timeoutMs":30000}})],
     )
     .unwrap();
     started["jobId"]
@@ -36,7 +36,7 @@ fn start_fetch(vm: &PluginVm, url: &str) -> String {
 
 fn start_fetch_in_session(session_vm: &PluginVm, url: &str) -> String {
     let _scope = session::enter(
-        Some(session_vm.runtime_identity().to_owned()),
+        Some(session_vm.session_owner()),
         Arc::new(tokio::sync::Notify::new()),
     );
     start_fetch(session_vm, url)
