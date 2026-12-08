@@ -176,7 +176,9 @@ export function useChatWindowView({
   // memo keeps skipping untouched bubbles on every streamed chunk.
   const enrichmentCacheRef = useRef<EnrichmentCache>(createEnrichmentCache());
   const [historyEnrichRevision, setHistoryEnrichRevision] = useState(0);
-  const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd);
+  // Built only when an older page arrives, never on the stream path.
+  const transcriptIds = useLatestCallback(() => new Set(allMessages.map(row => row.id)), [windowKey]);
+  const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd, transcriptIds);
   const visibleMessages = useVisibleChatTools(allMessages, liveToolsScope);
   const reducedTimelineRef = useRef<TimelineItem[] | undefined>(undefined);
   const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);

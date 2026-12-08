@@ -14,8 +14,11 @@ pub(super) fn handles(request: &Request) -> bool {
             | Request::ReadFile { .. }
             | Request::ReadFileHead { .. }
             | Request::ReadFileTail { .. }
+            | Request::ReadFileRange { .. }
+            | Request::FileSize { .. }
             | Request::WriteFile { .. }
             | Request::WriteFileAtomic { .. }
+            | Request::AppendFile { .. }
             | Request::LockFile { .. }
             | Request::UnlockFile { .. }
             | Request::RemoveFile { .. }
@@ -72,6 +75,31 @@ pub(super) fn execute(
         ReadFileTail { path, max_bytes } => {
             bounded_read(&path, max_bytes, true, sandbox, operation)
         }
+        ReadFileRange {
+            path,
+            offset,
+            max_bytes,
+        } => {
+            if max_bytes > TAIL_READ_LIMIT {
+                return Err(Failure::range("host I/O file read size limit".into()));
+            }
+            if !sandbox.can_read(&path) {
+                return Ok(Value::Null);
+            }
+            check(operation)?;
+            Ok(json!(super::file_range::read(
+                Path::new(&path),
+                offset,
+                max_bytes
+            )))
+        }
+        FileSize { path } => {
+            if !sandbox.can_read(&path) {
+                return Ok(Value::Null);
+            }
+            check(operation)?;
+            Ok(json!(super::file_range::size(Path::new(&path))))
+        }
         CanonicalPath { path } => {
             if !sandbox.can_canonicalize(&path) {
                 return Ok(Value::Null);
@@ -87,12 +115,7 @@ pub(super) fn execute(
                 return Ok(json!(false));
             }
             effect(operation)?;
-            if let Some(parent) = Path::new(&path)
-                .parent()
-                .filter(|path| !path.as_os_str().is_empty())
-            {
-                let _ = std::fs::create_dir_all(parent);
-            }
+            create_parent_dirs(&path);
             check(operation)?;
             Ok(json!(std::fs::write(&path, contents).is_ok()))
         }
@@ -106,6 +129,18 @@ pub(super) fn execute(
                 contents
             )
             .is_ok()))
+        }
+        AppendFile { path, contents } => {
+            if !sandbox.can_write(&path) {
+                return Ok(json!(false));
+            }
+            effect(operation)?;
+            create_parent_dirs(&path);
+            check(operation)?;
+            Ok(json!(super::file_range::append(
+                Path::new(&path),
+                contents.as_bytes()
+            )))
         }
         WriteTempFile { contents, suffix } => {
             if !codeterm_decision::physical::effects_allowed() {
@@ -212,6 +247,17 @@ pub(super) fn execute(
     }
 }
 
+fn create_parent_dirs(path: &str) {
+    if let Some(parent) = Path::new(path)
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+}
+
+const TAIL_READ_LIMIT: u64 = 4 * 1024 * 1024;
+
 fn bounded_read(
     path: &str,
     max_bytes: u64,
@@ -219,7 +265,6 @@ fn bounded_read(
     sandbox: &PluginSandbox,
     operation: &operation::Context,
 ) -> Result<Value, Failure> {
-    const TAIL_READ_LIMIT: u64 = 4 * 1024 * 1024;
     let limit = if tail {
         TAIL_READ_LIMIT
     } else {

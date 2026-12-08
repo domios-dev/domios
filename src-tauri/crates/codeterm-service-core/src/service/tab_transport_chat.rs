@@ -15,6 +15,7 @@ use crate::multiplexer::commands::MuxState;
 mod activity;
 mod attachments;
 mod close;
+mod history_page;
 mod inbound;
 mod liveness;
 mod model_switch;

@@ -486,7 +486,7 @@ export function useChatSession({
     if (!isCurrentOlderRead(generationAtRequest, signal)) return null;
     try {
       const res = await invoke<{ messages?: ChatMessage[] }>("chat_history_page", {
-        tabId, source: marker.source, sessionId: marker.session_id, beforeOffset: marker.before_offset, signal,
+        tabId, source: marker.source, sessionId: marker.session_id, beforeOffset: marker.before_offset, cursor: marker.cursor, signal,
       });
       return isCurrentOlderRead(generationAtRequest, signal) ? res.messages ?? [] : null;
     } catch (e) {

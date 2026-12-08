@@ -95,6 +95,8 @@ Backfill accepts `offset_kind` (`bytes` or `items`) alongside `before_offset`; p
 
 A transcript read that starts after its source's first record begins with a gap row: `type: "system"`, `systemSubtype: "history_gap"`, `timelineMarker: {kind: "history_gap", source, session_id, before_offset}` with `source` `provider_session` (an archived context epoch) or `chat_backend` (a chat-backend log). `POST /api/tabs/{id}/chat-raw/history` with `{source, session_id, before_offset}` returns `{messages}`: the older page ending at that offset, led by a new gap row while older records remain. The session must be the Tab's own chat-backend session or one of its archived epochs; any other session is refused with 409.
 
+A chat backend that declares `capabilities.chatBackend.historyPage` keeps older rows in its own log. When the host log reaches its first record, the window starts with a `backend_log` gap whose optional `cursor` is the backend's opaque page cursor (`before_offset` is 0). Send `{source: "backend_log", session_id, cursor}` to the same route; each page holds about 100 rows, oldest first, led by the next `backend_log` gap while older rows remain. Only the Tab's current, live session pages; a cursor is valid only while that session stays open. A page that repeats its request cursor is refused with 409. Rows keep their live `id`s, so clients drop rows they already show. Clients request a page only when the reader reaches the top of the transcript, never on a timer.
+
 
 ## Additional REST routes
 
@@ -109,4 +111,4 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming. |
 | POST | `/api/tabs/{id}/chat-send/admissions` | Read admission results for submitted chat sends. |
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

@@ -7,6 +7,9 @@ use crate::service::ServiceContext;
 
 pub const SUBTYPE: &str = "history_gap";
 
+mod backend_log;
+pub use backend_log::{continue_below as continue_in_backend_log, page as backend_log_page};
+
 pub(super) fn visit_key(id: &str, session: &str) -> String {
     format!("visit:{id}:{session}")
 }
@@ -54,6 +57,7 @@ pub fn marker(source: ChatHistorySource, session_id: &str, before_offset: u64) -
             source,
             session_id: session_id.into(),
             before_offset,
+            cursor: None,
         }),
         ..Default::default()
     }
@@ -109,7 +113,9 @@ fn owner(
             return Err("History visit identity is ambiguous".into());
         }
         let transport = match source {
-            ChatHistorySource::ChatBackend => ContextEpochTransport::ChatBackend,
+            ChatHistorySource::ChatBackend | ChatHistorySource::BackendLog => {
+                ContextEpochTransport::ChatBackend
+            }
             ChatHistorySource::ProviderSession => ContextEpochTransport::AgentProvider,
         };
         if archive.transport != transport {
@@ -171,7 +177,9 @@ fn owner(
         }
     }
     let transport = match source {
-        ChatHistorySource::ChatBackend => ContextEpochTransport::ChatBackend,
+        ChatHistorySource::ChatBackend | ChatHistorySource::BackendLog => {
+            ContextEpochTransport::ChatBackend
+        }
         ChatHistorySource::ProviderSession => ContextEpochTransport::AgentProvider,
     };
     tab.context_epoch_archives
@@ -265,6 +273,9 @@ fn page_scoped(
                 .keep_last(super::snapshot_rows::SNAPSHOT_ROW_LIMIT);
                 (window.start_offset, window.messages)
             }
+        }
+        ChatHistorySource::BackendLog => {
+            return Err("Backend log history pages by cursor".into());
         }
         ChatHistorySource::ProviderSession => {
             let (provider, cwd) = match &owner {
@@ -377,6 +388,13 @@ fn page_scoped(
     } else {
         messages
     };
+    if matches!(owner, Owner::Current) && source == ChatHistorySource::ChatBackend {
+        let pages = svc
+            .chatbackend_registry
+            .get(&provider_id)
+            .is_some_and(|provider| provider.supports_history_page());
+        backend_log::continue_below(pages, session_id, &mut rows);
+    }
     if let Owner::CurrentVisit(_, expected) = &owner {
         if !svc.mux.read().get_tab(&expected.id).is_some_and(|tab| {
             crate::service::messenger::switch_handoff::same_binding(expected, tab)

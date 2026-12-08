@@ -105,6 +105,24 @@ acquires ordered locks with fail-fast contention and releases them on completion
 `sqliteQueryNullable` preserves unknown/unavailable separately from an empty
 successful query. The non-nullable query helper returns an empty array instead.
 
+### Append-only logs
+
+Domios 1.24.1 adds three optional `host.io.fs` methods for logs that a plugin
+never reads or rewrites whole. Older hosts lack them, so detect each one with
+`typeof host.io.fs.<name> === "function"` and keep a fallback.
+
+- `appendFile(path, contents)` opens with create+append, creates missing parent
+  directories, and returns `true` only when every byte was written. It uses the
+  `writeFile` sandbox and effect checks. After `false`, treat the file tail as
+  unknown and continue in a new file.
+- `readFileRange(path, offset, maxBytes)` reads at most `maxBytes` (4 MiB, as
+  `readFileTail`) from `offset` with a seek and returns
+  `{text, offset, bytes, size, eof}` or `null` for a denied, missing or
+  non-regular file. A start inside a code point moves `offset` forward; a window
+  that ends inside one leaves it out of `bytes`. Continue at `offset + bytes`.
+  Other invalid bytes decode as U+FFFD.
+- `fileSize(path)` returns the byte size of a readable regular file, or `null`.
+
 Ordinary calls have bounded admission, an absolute operation deadline and
 cancellation; every VM frame of a call shares that deadline. Immutable
 capabilities remain outside VM execution.
@@ -455,6 +473,20 @@ Fallback transcript I/O failures log once per session and operation, then allow
 runtime startup and turn settlement to continue. Binding changes still supersede
 a restore.
 
+
+### ChatBackend history paging
+
+A backend that keeps its transcript in its own append-only log declares
+`capabilities.chatBackend.historyPage: true` and exports
+`historyPage(sessionId, cursor, limit)`, returning `{messages, cursor}`. The host
+calls it only when the reader scrolls to the top of the tab, one request at a
+time, never on a timer. `cursor: null` asks for rows older than `poll` still
+returns; each page holds rows strictly older than its cursor, oldest first, with
+the `id`s they had live, and `cursor: null` in the reply means nothing older
+remains. `limit` is 1 to 200; a page may exceed it by 16 rows to keep one record
+whole. Cursors are opaque and valid only while the session stays open; throw
+`"session is not open"` or `"invalid cursor"` for a foreign request. The host
+refuses an oversized page, an empty cursor or a cursor that does not advance.
 
 ### Persisted ChatBackend input boundaries
 

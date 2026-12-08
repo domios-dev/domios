@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import type { ChatTimelineMarker, NormalizedChatMessage } from "@codeterm/chat-core";
 import { conversationEntries, CHAT_PAGE_SIZE, earlierMessageLabel } from "./chatPagingModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
@@ -12,10 +12,24 @@ interface GapPage {
 }
 
 const EMPTY_PAGES = new Map<string, GapPage>();
+const NO_IDS: ReadonlySet<string> = new Set();
+
+type GapMarker = Extract<ChatTimelineMarker, { kind: "history_gap" }>;
+
+/** Bytes an older page consumed; throws when the next gap does not move past the previous one. */
+export function gapProgress(before: GapMarker, after: GapMarker): number {
+  if (after.source === "backend_log") {
+    if (before.source === "backend_log" && after.cursor === before.cursor) throw new Error("Older history cursor did not advance");
+    return 0;
+  }
+  if (after.before_offset >= before.before_offset) throw new Error("Older history cursor did not advance");
+  return before.before_offset - after.before_offset;
+}
 
 export function useChatHistoryGaps(windowKey: string,
   loadPage?: (message: NormalizedChatMessage, signal: AbortSignal) => Promise<NormalizedChatMessage[] | null>,
   cwd?: string | null,
+  knownIds: () => ReadonlySet<string> = () => NO_IDS,
 ) {
   const [snapshot, setSnapshot] = useState({ key: windowKey, pages: new Map<string, GapPage>() });
   const pages = useMemo(() => {
@@ -51,11 +65,17 @@ export function useChatHistoryGaps(windowKey: string,
         if (signal.aborted || currentKey.current !== windowKey || rows == null) return 0;
         const next = rows.find(row => row.timelineMarker?.kind === "history_gap") ?? null;
         const after = next?.timelineMarker;
-        if (before?.kind === "history_gap" && after?.kind === "history_gap") {
-          if (after.before_offset >= before.before_offset) throw new Error("Older history cursor did not advance");
-          consumed += before.before_offset - after.before_offset;
+        if (before?.kind === "history_gap" && after?.kind === "history_gap") consumed += gapProgress(before, after);
+        // A backend log may resend rows the live transcript or an earlier page already shows.
+        const known = knownIds();
+        const seen = new Set(page.rows.map(row => row.id));
+        const fresh: NormalizedChatMessage[] = [];
+        for (const row of rows) {
+          if (row === next || known.has(row.id) || seen.has(row.id)) continue;
+          seen.add(row.id);
+          fresh.push(row);
         }
-        const merged = [...rows.filter(row => row !== next), ...page.rows];
+        const merged = [...fresh, ...page.rows];
         page = { rows: merged, cwd, entries: conversationEntries(merged, undefined, cwd), revealed: page.revealed, next };
       }
       const revealed = Math.min(target, page.entries.length);

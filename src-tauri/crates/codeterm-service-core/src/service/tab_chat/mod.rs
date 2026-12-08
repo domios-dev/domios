@@ -942,7 +942,14 @@ pub fn tab_current_transcript_snapshot(
                 .chatbackend_registry
                 .get(&plugin_id)
                 .ok_or_else(|| super::tab_transport_chat::removed_chatbackend_error(&plugin_id))?;
-            chatbackend_transcript_snapshot(provider.as_ref(), &session_id, since)
+            let path = chatbackend_history::session_path(provider.id(), &session_id);
+            let mut rows = chatbackend_rows(provider.as_ref(), &session_id, &path)?;
+            history_gap::continue_in_backend_log(
+                provider.supports_history_page(),
+                &session_id,
+                &mut rows,
+            );
+            Ok(snapshot_slice(rows, since))
         }
         crate::multiplexer::types::TabBacking::Surface(_) => Ok((Vec::new(), 0)),
         crate::multiplexer::types::TabBacking::Pty => {
@@ -991,6 +998,14 @@ fn chatbackend_snapshot_from(
     since: usize,
     history_path: &std::path::Path,
 ) -> Result<(Vec<ChatMsg>, usize), String> {
+    chatbackend_rows(provider, session_id, history_path).map(|rows| snapshot_slice(rows, since))
+}
+
+fn chatbackend_rows(
+    provider: &dyn crate::chatbackend::ChatBackendProvider,
+    session_id: &str,
+    history_path: &std::path::Path,
+) -> Result<Vec<ChatMsg>, String> {
     let from_disk = match chatbackend_history::read_tail(history_path) {
         Ok(window) => window,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -999,7 +1014,7 @@ fn chatbackend_snapshot_from(
         Err(error) => return Err(error.to_string()),
     }
     .keep_last(snapshot_rows::SNAPSHOT_ROW_LIMIT);
-    let all = if from_disk.messages.is_empty() && !from_disk.truncated() {
+    Ok(if from_disk.messages.is_empty() && !from_disk.truncated() {
         provider
             .poll(session_id, None)
             .map_err(|e| e.to_string())?
@@ -1011,14 +1026,17 @@ fn chatbackend_snapshot_from(
             from_disk.start_offset,
             from_disk.messages,
         )
-    };
+    })
+}
+
+fn snapshot_slice(all: Vec<ChatMsg>, since: usize) -> (Vec<ChatMsg>, usize) {
     let total = all.len();
     let slice = all
         .into_iter()
         .skip(since)
         .map(ChatMsg::with_segments)
         .collect();
-    Ok((slice, total))
+    (slice, total)
 }
 
 /// Tab-less twin of [`tab_chat_snapshot`]: parse a session's transcript
