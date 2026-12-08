@@ -97,6 +97,13 @@ impl PublishedMuxState {
         (snapshot.generation, snapshot.json())
     }
 
+    /// The current snapshot's bytes only if already encoded; never serializes.
+    pub(crate) fn read_encoded(&self) -> Option<(u64, Bytes)> {
+        let snapshot = self.current.load();
+        let json = snapshot.json.get()?.clone();
+        Some((snapshot.generation, json))
+    }
+
     pub(super) fn publish_frame(
         &self,
         generation: u64,
@@ -164,8 +171,15 @@ impl PublishedMuxState {
 }
 
 impl super::ServiceContext {
+    /// Published bytes, encoding them first if a status frame deferred that; the
+    /// encode is O(state), so async callers use `published_mux_state_encoded` first.
     pub fn published_mux_state_versioned(&self) -> (u64, Bytes) {
         self.ext::<Arc<PublishedMuxState>>().read_versioned()
+    }
+
+    /// Published bytes only when already encoded: a cheap read safe on the async runtime.
+    pub fn published_mux_state_encoded(&self) -> Option<(u64, Bytes)> {
+        self.ext::<Arc<PublishedMuxState>>().read_encoded()
     }
 
     pub fn published_mux_state(&self) -> Bytes {

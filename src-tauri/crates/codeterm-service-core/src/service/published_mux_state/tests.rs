@@ -147,11 +147,16 @@ fn working_ticker_frames_defer_encoding_and_are_ticker_only() {
         2_000
     );
     assert_eq!(encodings(), before);
+    assert!(published.read_encoded().is_none());
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&published.read()).unwrap(),
         ticking(2, 2_000, 7)
     );
     assert_eq!(published.read_versioned().0, 2);
+    assert_eq!(
+        published.read_encoded().map(|(generation, _)| generation),
+        Some(2)
+    );
     assert_eq!(encodings(), before + 1);
 
     let activity = published

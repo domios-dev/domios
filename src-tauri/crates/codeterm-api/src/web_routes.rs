@@ -38,7 +38,21 @@ pub async fn mux_state(
         .ensure_storage_available()
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
 
-    let (generation, json) = state.svc.published_mux_state_versioned();
+    let (generation, json) = match state.svc.published_mux_state_encoded() {
+        Some(published) => published,
+        None => {
+            // A status delta deferred the O(state) encode; keep it off the async runtime.
+            let svc = state.svc.clone();
+            tokio::task::spawn_blocking(move || svc.published_mux_state_versioned())
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Mux state encoding worker failed".to_string(),
+                    )
+                })?
+        }
+    };
     Ok(generation_response(&headers, generation, || {
         (
             [(axum::http::header::CONTENT_TYPE, "application/json")],
