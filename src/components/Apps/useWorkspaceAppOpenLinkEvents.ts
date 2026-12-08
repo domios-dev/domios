@@ -26,7 +26,7 @@ function handleOpenLinkEvent(
       payload: event.payload,
     });
   }
-  applyOpenAppPlacementAndFocus(event.instance, peerId);
+  applyOpenAppPlacementAndFocus(event.instance, peerId, { focus: event.focus === true });
 }
 
 export function useWorkspaceAppOpenLinkEvents(selectedPeerId?: string | null): void {

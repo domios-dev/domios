@@ -127,7 +127,7 @@ fn find_saved_app_by_slug(
     store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok()
 }
 
-pub fn emit_app_focus(svc: &ServiceContext, instance: &ActiveAppInstance) {
+pub fn emit_app_open(svc: &ServiceContext, instance: &ActiveAppInstance, focus: bool) {
     svc.ui.emit(
         "workspace-app-open-link",
         json!({
@@ -136,6 +136,7 @@ pub fn emit_app_focus(svc: &ServiceContext, instance: &ActiveAppInstance) {
             "workspace_id": instance.workspace_id,
             "slug": instance.slug,
             "reused": true,
+            "focus": focus,
             "instance": instance,
         }),
     );
@@ -179,6 +180,17 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         req: OpenAppLinkRequest,
         api_port: u16,
+    ) -> Result<OpenAppLinkResponse, WorkspaceAppError> {
+        self.open_link_with_focus(svc, caller_tab_id, req, api_port, caller_tab_id.is_none())
+    }
+
+    pub fn open_link_with_focus(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        req: OpenAppLinkRequest,
+        api_port: u16,
+        focus: bool,
     ) -> Result<OpenAppLinkResponse, WorkspaceAppError> {
         let slug = req.slug.trim().to_ascii_lowercase();
         validate_slug(&slug)?;
@@ -381,6 +393,7 @@ impl WorkspaceAppsRegistry {
                 "workspace_id": instance.workspace_id,
                 "slug": slug,
                 "reused": reused,
+                "focus": focus,
                 "handle": handle,
                 "object": object,
                 "sender_tab_id": caller_tab_id,

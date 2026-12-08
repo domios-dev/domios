@@ -451,6 +451,7 @@ export interface WorkspaceAppOpenLinkEvent {
   workspace_id: string;
   slug: string;
   reused: boolean;
+  focus?: boolean;
   handle: string;
   object: string;
   sender_tab_id?: string | null;

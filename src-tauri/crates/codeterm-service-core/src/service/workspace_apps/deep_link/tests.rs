@@ -4,7 +4,7 @@ use codeterm_types::team::Team;
 use serde_json::json;
 
 use super::{
-    admit_target_app_in_scope, build_open_link_payload, install_hint_for_scope,
+    admit_target_app_in_scope, build_open_link_payload, emit_app_open, install_hint_for_scope,
     select_reusable_instance, ActiveAppCandidate,
 };
 use crate::multiplexer::state::MultiplexerState;
@@ -410,6 +410,7 @@ fn open_link_launches_reuses_delivers_and_enforces_scope_for_apps_and_agents() {
         .expect("workspace-app-open-link emitted");
     assert_eq!(link_ev.1["app_id"], first.app_id);
     assert_eq!(link_ev.1["reused"], false);
+    assert_eq!(link_ev.1["focus"], true);
 
     // 2. Second open_link from App A reuses the exact same App B instance.
     let second = apps
@@ -448,7 +449,8 @@ fn open_link_launches_reuses_delivers_and_enforces_scope_for_apps_and_agents() {
             if slug == "secret-b" && install_hint.contains(&team_a.id)
     ));
 
-    // 4. Agent tab in Team A opens audio-studio without a gesture -> reuses Team A instance.
+    // 4. Agent tab in Team A opens audio-studio without a gesture -> reuses Team A instance without taking focus.
+    fixture.ui.0.lock().clear();
     let agent_open = apps
         .open_link(
             &fixture.service,
@@ -463,6 +465,23 @@ fn open_link_launches_reuses_delivers_and_enforces_scope_for_apps_and_agents() {
         .expect("agent open-link in own team succeeds");
     assert!(agent_open.reused);
     assert_eq!(agent_open.app_id, first.app_id);
+    let agent_events = std::mem::take(&mut *fixture.ui.0.lock());
+    let agent_link_ev = agent_events
+        .iter()
+        .find(|(ev, _)| ev == "workspace-app-open-link")
+        .expect("agent workspace-app-open-link emitted");
+    assert_eq!(agent_link_ev.1["app_id"], first.app_id);
+    assert_eq!(agent_link_ev.1["focus"], false);
+
+    emit_app_open(&fixture.service, &agent_open.instance, false);
+    emit_app_open(&fixture.service, &agent_open.instance, true);
+    let open_events = std::mem::take(&mut *fixture.ui.0.lock());
+    let focus_flags: Vec<Option<bool>> = open_events
+        .iter()
+        .filter(|(ev, _)| ev == "workspace-app-open-link")
+        .map(|(_, payload)| payload["focus"].as_bool())
+        .collect();
+    assert_eq!(focus_flags, vec![Some(false), Some(true)]);
 
     // 5. Agent tab in Team A trying to target Team B explicitly -> Forbidden (launch authority).
     let agent_cross_team = apps

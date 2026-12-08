@@ -126,3 +126,135 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
     assert_eq!(owner_resp["actor"], "owner");
     assert!(owner_resp.get("caller_tab_id").is_none() || owner_resp["caller_tab_id"].is_null());
 }
+
+#[tokio::test]
+async fn open_launch_and_open_link_emit_focus_flag_from_caller_identity() {
+    let h = setup();
+
+    let take_open_link_focus = |fixture: &ServiceFixture| -> Vec<Option<bool>> {
+        std::mem::take(&mut *fixture.ui.0.lock())
+            .into_iter()
+            .filter(|(ev, _)| ev == "workspace-app-open-link")
+            .map(|(_, payload)| payload["focus"].as_bool())
+            .collect()
+    };
+
+    // Owner open (no tab header) sets focus: true and saves a General app for launch/open-link checks.
+    let (st, owner_open) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "title": "Focus Probe",
+            "icon": "box",
+            "description": "Tests open-link focus flag",
+            "scope": { "kind": "general" },
+            "html": "<h1>probe</h1>",
+            "save": true,
+            "slug": "focus-probe"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "owner open failed: {owner_open}");
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(true)]);
+
+    // Agent tab open sets focus: false.
+    let (st, agent_open) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(&h.tab_a_token),
+        Some(json!({
+            "title": "Agent Tool",
+            "icon": "wrench",
+            "description": "Agent-opened ephemeral tool",
+            "html": "<h1>agent</h1>"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "agent open failed: {agent_open}");
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(false)]);
+
+    // Local caller carrying x-codeterm-tab-id sets focus: false.
+    let (st, _, bytes) = send_raw(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(OWNER_TOKEN),
+        &[("x-codeterm-tab-id", h.tab_a.as_str())],
+        Some(json!({
+            "title": "Header Tool",
+            "icon": "wrench",
+            "description": "Tab-header open",
+            "html": "<h1>header</h1>"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "tab-header open failed: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(false)]);
+
+    // Agent tab launch with reveal: true (like `domios app open <slug>`) sets focus: false.
+    let (st, agent_launch) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/launch",
+        Some(&h.tab_a_token),
+        Some(json!({ "slug": "focus-probe", "reveal": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "agent launch failed: {agent_launch}");
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(false)]);
+
+    // Owner launch with reveal: true sets focus: true.
+    let (st, owner_launch) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/launch",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "focus-probe", "reveal": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "owner launch failed: {owner_launch}");
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(true)]);
+
+    // Launch without reveal emits no open-link event.
+    let (st, quiet_launch) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/launch",
+        Some(&h.tab_a_token),
+        Some(json!({ "slug": "focus-probe" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "quiet launch failed: {quiet_launch}");
+    assert!(take_open_link_focus(&h.fixture).is_empty());
+
+    // Agent open-link sets focus: false; owner open-link sets focus: true.
+    let (st, agent_link) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open-link",
+        Some(&h.tab_a_token),
+        Some(json!({ "slug": "focus-probe", "object": "obj-1" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "agent open-link failed: {agent_link}");
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(false)]);
+
+    let (st, owner_link) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open-link",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "focus-probe", "object": "obj-2" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "owner open-link failed: {owner_link}");
+    assert_eq!(take_open_link_focus(&h.fixture), vec![Some(true)]);
+}

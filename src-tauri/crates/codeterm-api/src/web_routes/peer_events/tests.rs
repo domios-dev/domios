@@ -341,6 +341,7 @@ fn peer_workspace_app_topics_require_full_access() {
         "workspace-app-updated",
         "workspace-app-message",
         "workspace-app-placement",
+        "workspace-app-open-link",
     ] {
         let event = SystemEvent::Generic {
             event_type: event_type.into(),

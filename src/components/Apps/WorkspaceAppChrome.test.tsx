@@ -13,6 +13,10 @@ import {
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { WorkspaceAppView } from "./WorkspaceAppView";
 import {
+  ScopedAppsSidebarSection,
+  resetScopedAppsDisclosureForTest,
+} from "./WorkspaceAppsSidebarList";
+import {
   __setNativeAppWindowsAdapterForTest,
   type DetachedAppWindowInfo,
   type NativeAppWindowsAdapter,
@@ -75,6 +79,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
   beforeEach(() => {
     __resetWorkspaceAppsStoreForTest();
     workspaceAppWindowStore.reset();
+    resetScopedAppsDisclosureForTest();
     __setNativeAppWindowsAdapterForTest(null);
     __setListenForTest(async () => () => {});
     __setInvokeForTest(async () => ({ ok: true }) as never);
@@ -92,6 +97,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     host.remove();
     __resetWorkspaceAppsStoreForTest();
     workspaceAppWindowStore.reset();
+    resetScopedAppsDisclosureForTest();
     __setNativeAppWindowsAdapterForTest(null);
     __setInvokeForTest(null);
     __setListenForTest(null);
@@ -335,7 +341,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     expect(surface.getAttribute("data-dragging")).toBeNull();
   });
 
-  it("shows a newly registered app when a creating open event arrives", async () => {
+  it("shows a newly registered app when an owner open event arrives", async () => {
     let deliver: ((event: { payload: unknown }) => void) | undefined;
     __setListenForTest(async (name, handler) => {
       if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
@@ -350,14 +356,14 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     });
     const app = makeApp({ app_id: "new-canvas", slug: "canvas", title: "Canvas" });
     expect(deliver).toBeDefined();
-    await act(async () => { deliver!({ payload: { delivery_id: "", app_id: app.app_id, instance: app } }); });
+    await act(async () => { deliver!({ payload: { delivery_id: "", app_id: app.app_id, focus: true, instance: app } }); });
     expect(workspaceAppsSelectionStore.get().activeAppId).toBe(app.app_id);
     const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`);
     expect(surface).not.toBeNull();
     expect(surface?.closest<HTMLElement>('[style*="display: none"]')).toBeNull();
   });
 
-  it("restores and displays a remembered pane on a CLI open event", async () => {
+  it("restores and displays a remembered pane on an owner CLI open event", async () => {
     let deliver: ((event: { payload: unknown }) => void) | undefined;
     __setListenForTest(async (name, handler) => {
       if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
@@ -377,14 +383,14 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     });
     const app = makeApp({ app_id: "reopened-canvas", slug: "canvas", title: "Canvas" });
     expect(deliver).toBeDefined();
-    await act(async () => { deliver!({ payload: { delivery_id: "", app_id: app.app_id, instance: app } }); });
+    await act(async () => { deliver!({ payload: { delivery_id: "", app_id: app.app_id, focus: true, instance: app } }); });
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
     const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`);
     expect(surface).not.toBeNull();
     expect(surface?.closest<HTMLElement>('[style*="display: none"]')).toBeNull();
   });
 
-  it("reveals a running main app when an agent reopens it from chat", async () => {
+  it("reveals a running main app on an owner focus:true open event", async () => {
     let deliver: ((event: { payload: unknown }) => void) | undefined;
     __setListenForTest(async (name, handler) => {
       if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
@@ -406,11 +412,207 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
     expect(deliver).toBeDefined();
     await act(async () => {
-      deliver!({ payload: { delivery_id: "", app_id: app.app_id, instance: app } });
+      deliver!({ payload: { delivery_id: "", app_id: app.app_id, focus: true, instance: app } });
     });
     expect(workspaceAppsSelectionStore.get().activeAppId).toBe(app.app_id);
     expect(host.querySelectorAll(`[data-testid="workspace-app-surface-${app.app_id}"]`)).toHaveLength(1);
     expect(activateWorkspace).toHaveBeenCalledWith("ws-1");
+  });
+
+  it("mounts an agent-opened app (focus:false) in sidebar and remembered dock zone without changing active tab, selection, or keyboard focus", async () => {
+    let deliver: ((event: { payload: unknown }) => void) | undefined;
+    __setListenForTest(async (name, handler) => {
+      if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
+      return () => {};
+    });
+    const openWindows = new Map<string, DetachedAppWindowInfo>();
+    const focusWindow = vi.fn(async (appId: string) => openWindows.has(appId));
+    __setNativeAppWindowsAdapterForTest({
+      supported: true,
+      openWindow: vi.fn(async () => null),
+      focusWindow,
+      closeWindow: vi.fn(async () => true),
+      listWindows: vi.fn(async () => Array.from(openWindows.values())),
+      emitRedock: vi.fn(async () => {}),
+      listenBounds: async () => () => {},
+      listenClosed: async () => () => {},
+      listenRedock: async () => () => {},
+    });
+
+    const priorDocked = makeApp({
+      app_id: "old-canvas",
+      slug: "canvas",
+      title: "Canvas",
+      scope: { kind: "general" },
+    });
+    const hiddenDocked = makeApp({
+      app_id: "app-docked-hidden",
+      slug: "audio-studio",
+      title: "Audio Studio",
+      scope: { kind: "general" },
+    });
+    const detachedNotes = makeApp({
+      app_id: "app-detached-notes",
+      slug: "notes",
+      title: "Notes",
+      scope: { kind: "general" },
+    });
+    workspaceAppWindowStore.setActiveWorkspace("ws-1");
+    workspaceAppWindowStore.dockApp(priorDocked.app_id, "ws-1", "right", { viewport: { width: 1280, height: 800 } });
+    workspaceAppWindowStore.rememberIdentity(appSurface(priorDocked.app_id), "slug:canvas");
+    workspaceAppWindowStore.removeSurface(appSurface(priorDocked.app_id));
+    workspaceAppWindowStore.dockApp(hiddenDocked.app_id, "ws-1", "bottom", { viewport: { width: 1280, height: 800 } });
+    workspaceAppWindowStore.toggleAppHidden(hiddenDocked.app_id);
+    workspaceAppWindowStore.detachToOsWindow(detachedNotes.app_id, "ws-1", { width: 1280, height: 800 });
+    openWindows.set(detachedNotes.app_id, {
+      app_id: detachedNotes.app_id,
+      x: 80,
+      y: 80,
+      width: 900,
+      height: 600,
+    });
+
+    __seedAllAppsForTest({ active: [hiddenDocked, detachedNotes], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [hiddenDocked, detachedNotes], saved: [] });
+    const activateWorkspace = vi.fn();
+    const clearOverlays = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppHostLayer
+          mainView="workspace"
+          navigationReady
+          workspaces={[makeWorkspace()]}
+          activeWorkspaceId="ws-1"
+          tabs={{ "tab-lumiere": makeTab() }}
+          onActivateWorkspace={activateWorkspace}
+          onClearOverlays={clearOverlays}
+          sidebar={
+            <ScopedAppsSidebarSection
+              scope={{ kind: "general" }}
+              workspaceId="ws-1"
+              sectionLabel="General apps"
+            />
+          }
+        >
+          <div role="tabpanel" aria-label="Active chat">
+            <textarea aria-label="Chat composer" />
+          </div>
+        </WorkspaceAppHostLayer>,
+      );
+    });
+
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chat composer"]')!;
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(deliver).toBeDefined();
+
+    // 1. Agent opens a brand-new main-mode app (e.g. Browser): appears in sidebar chip, never replaces active tab or steals focus.
+    const browserApp = makeApp({
+      app_id: "surface:tab-browser-1",
+      slug: "browser",
+      title: "Browser",
+      scope: { kind: "general" },
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-1" },
+      serve_url: "",
+    });
+    await act(async () => {
+      deliver!({
+        payload: {
+          delivery_id: "",
+          app_id: browserApp.app_id,
+          workspace_id: "ws-1",
+          slug: "browser",
+          reused: false,
+          focus: false,
+          instance: browserApp,
+        },
+      });
+    });
+
+    const sidebarButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('ul[aria-label="General apps"] button'));
+    const browserRowButton = sidebarButtons.find((btn) => (btn.getAttribute("aria-label") ?? "").includes("Browser"));
+    expect(browserRowButton).toBeDefined();
+    expect(browserRowButton?.getAttribute("aria-current")).toBeNull();
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(activateWorkspace).not.toHaveBeenCalled();
+    expect(clearOverlays).not.toHaveBeenCalled();
+
+    // 2. Agent reopens an app with remembered dock placement: mounts in its dock zone without taking selection or focus.
+    const reopenedCanvas = makeApp({
+      app_id: "reopened-canvas",
+      slug: "canvas",
+      title: "Canvas",
+      scope: { kind: "general" },
+    });
+    await act(async () => {
+      deliver!({
+        payload: {
+          delivery_id: "",
+          app_id: reopenedCanvas.app_id,
+          workspace_id: "ws-1",
+          slug: "canvas",
+          reused: false,
+          focus: false,
+          instance: reopenedCanvas,
+        },
+      });
+    });
+
+    expect(workspaceAppWindowStore.get().entries[reopenedCanvas.app_id]?.mode).toBe("docked");
+    const canvasSurface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${reopenedCanvas.app_id}"]`);
+    expect(canvasSurface).not.toBeNull();
+    expect(canvasSurface?.getAttribute("aria-hidden")).toBeNull();
+    expect(canvasSurface?.getAttribute("data-app-focus-highlight")).toBeNull();
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(activateWorkspace).not.toHaveBeenCalled();
+    expect(clearOverlays).not.toHaveBeenCalled();
+
+    // 3. Agent opens an already-docked hidden app: reveals it in its zone without stealing keyboard focus.
+    await act(async () => {
+      deliver!({
+        payload: {
+          delivery_id: "lnk-agent-hidden",
+          app_id: hiddenDocked.app_id,
+          workspace_id: "ws-1",
+          slug: "audio-studio",
+          reused: true,
+          focus: false,
+          handle: "open",
+          object: "clip-1",
+          payload: { object: "clip-1" },
+          instance: hiddenDocked,
+        },
+      });
+    });
+
+    expect(workspaceAppWindowStore.get().zones.bottom.hidden).not.toContain(hiddenDocked.app_id);
+    const audioSurface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${hiddenDocked.app_id}"]`);
+    expect(audioSurface?.getAttribute("aria-hidden")).toBeNull();
+    expect(audioSurface?.getAttribute("data-app-focus-highlight")).toBeNull();
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(document.activeElement).toBe(composer);
+
+    // 4. Agent opens a detached app: does not steal OS window focus.
+    await act(async () => {
+      deliver!({
+        payload: {
+          delivery_id: "lnk-agent-detach",
+          app_id: detachedNotes.app_id,
+          workspace_id: "ws-1",
+          slug: "notes",
+          reused: true,
+          focus: false,
+          instance: detachedNotes,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(focusWindow).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(composer);
   });
 
   it("focuses existing docked (including hidden), floating, and detached instances on workspace-app-open-link without replacing full caller or spawning duplicates", async () => {
@@ -485,6 +687,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         workspace_id: instance.workspace_id,
         slug: instance.slug ?? "",
         reused: true,
+        focus: true,
         handle: "open",
         object: "obj-1",
         payload: { object: "obj-1" },

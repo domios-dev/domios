@@ -6,9 +6,12 @@ import {
   type AppRevealIntent,
 } from "./workspaceAppBridgeModel";
 import {
+  applyOpenAppPlacementAndFocus,
   buildDomiosOpenAppResultMessage,
   handleAppOpenAppRequest,
 } from "./workspaceAppBridgeOpenApp";
+import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { workspaceAppsSelectionStore } from "../../lib/workspaceAppsSelection";
 import {
   drainPendingAppLinkMessages,
   enqueuePendingAppLinkMessage,
@@ -284,6 +287,31 @@ await test("pending open-link queue delivers once per delivery_id and drops dupl
   markAppMessageDelivered("peer-1", "app_remote", "lnk_remote");
   assert.equal(hasDeliveredAppMessage("peer-1", "app_remote", "lnk_remote"), true);
   assert.equal(hasDeliveredAppMessage(null, "app_remote", "lnk_remote"), false);
+});
+
+await test("applyOpenAppPlacementAndFocus respects focus:false without changing selection or firing activation", async () => {
+  workspaceAppWindowStore.reset();
+  workspaceAppsSelectionStore.resetForTest();
+  const seqBefore = workspaceAppsSelectionStore.getActivationSeq();
+
+  const remoteApp = sampleInstance("app_remote_bg", "browser");
+  applyOpenAppPlacementAndFocus(remoteApp, "peer-1", { focus: false });
+  assert.equal(workspaceAppsSelectionStore.get().activeAppId, null);
+  assert.equal(workspaceAppsSelectionStore.getActivationSeq(), seqBefore);
+  assert.equal(workspaceAppsSelectionStore.getAppPeer(remoteApp.app_id), "peer-1");
+
+  const dockedApp = sampleInstance("app_docked_bg", "canvas");
+  workspaceAppWindowStore.dockApp(dockedApp.app_id, dockedApp.workspace_id, "right");
+  workspaceAppWindowStore.toggleAppHidden(dockedApp.app_id);
+  applyOpenAppPlacementAndFocus(dockedApp, null, { focus: false });
+  assert.equal(workspaceAppWindowStore.get().zones.right.hidden.includes(dockedApp.app_id), false);
+  assert.equal(workspaceAppsSelectionStore.get().activeAppId, null);
+  assert.equal(workspaceAppsSelectionStore.getActivationSeq(), seqBefore);
+
+  const ownerApp = sampleInstance("app_owner_open", "canvas");
+  applyOpenAppPlacementAndFocus(ownerApp, null, { focus: true });
+  assert.equal(workspaceAppsSelectionStore.get().activeAppId, ownerApp.app_id);
+  assert.equal(workspaceAppsSelectionStore.getActivationSeq(), seqBefore + 1);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

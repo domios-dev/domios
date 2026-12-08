@@ -193,7 +193,12 @@ export async function handleAppOpenAppRequest({
 export function applyOpenAppPlacementAndFocus(
   instance: ActiveAppInstance,
   peerId?: string | null,
+  options?: { focus?: boolean },
 ): void {
+  const focus = options?.focus !== false;
+  if (peerId) {
+    workspaceAppsSelectionStore.rememberAppPeer(instance.app_id, peerId);
+  }
   const state = workspaceAppWindowStore.get();
   const entry = state.entries[instance.app_id];
   const targetZones = state.zonesByWorkspace[instance.workspace_id] ?? state.zones;
@@ -206,17 +211,19 @@ export function applyOpenAppPlacementAndFocus(
       ((targetZones[dockZone]?.hidden.includes(instance.app_id) ?? false) ||
         state.zones[dockZone].hidden.includes(instance.app_id)),
   );
+  const hasPerWorkspacePlacement =
+    !peerId && workspaceAppWindowStore.hasLastPlacement(instance.workspace_id, appIdentity(instance));
   const action = resolveOpenLinkAction({
     currentMode: entry?.mode,
     isDockHidden,
     // A per-workspace placement record beats the per-app default; the host restores it on activation.
-    rememberedMode:
-      !peerId && workspaceAppWindowStore.hasLastPlacement(instance.workspace_id, appIdentity(instance))
-        ? null
-        : readRememberedAppPlacement(instance.slug),
+    rememberedMode: hasPerWorkspacePlacement
+      ? null
+      : readRememberedAppPlacement(instance.slug),
   });
   switch (action.kind) {
     case "focus-detached":
+      if (!focus) return;
       void focusWorkspaceAppWindow(instance.app_id)
         .then((focused) => {
           if (!focused) {
@@ -235,22 +242,34 @@ export function applyOpenAppPlacementAndFocus(
       if (action.unhide) {
         workspaceAppWindowStore.setSurfaceHidden(appSurface(instance.app_id), false);
       }
-      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      if (focus) {
+        workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      }
       return;
     case "focus-floating":
-      workspaceAppWindowStore.bringToFront(instance.app_id);
-      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      if (focus) {
+        workspaceAppWindowStore.bringToFront(instance.app_id);
+        workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      }
       return;
     case "dock-right":
       workspaceAppWindowStore.dockApp(instance.app_id, instance.workspace_id, "right");
-      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      if (focus) {
+        workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      }
       return;
     case "open-floating":
       workspaceAppWindowStore.setMode(instance.app_id, instance.workspace_id, "floating");
-      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      if (focus) {
+        workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      }
       return;
     case "open-full":
-      workspaceAppsSelectionStore.openApp(instance.workspace_id, instance.app_id, peerId);
+      if (focus) {
+        workspaceAppsSelectionStore.openApp(instance.workspace_id, instance.app_id, peerId);
+      } else if (hasPerWorkspacePlacement) {
+        workspaceAppWindowStore.requestPlacementRestore(instance.app_id);
+      }
       return;
   }
 }

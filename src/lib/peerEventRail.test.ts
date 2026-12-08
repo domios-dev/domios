@@ -141,4 +141,33 @@ it("backs off exponentially with jitter on 401 refusal, refreshes credentials be
   stop();
 });
 
+it("preserves explicit focus flag on workspace-app-open-link peer frames and fails closed when absent", () => {
+  const calls: Parameters<TransportClient["subscribe"]>[] = [];
+  const subscribe: TransportClient["subscribe"] = (...args) => { calls.push(args); return () => {}; };
+  const rail = createPeerEventRail(() => ({ subscribe }) as TransportClient);
+  const events: PeerEvent[] = [];
+  const stop = rail.subscribe("peer", "key-open-link", event => events.push(event));
+  const receive = (kind: string, data: unknown, seq: number) =>
+    calls[0][1]("message", { event_type: kind, data, boot: "boot-a", seq });
+  const instance = {
+    app_id: "surface:tab-b",
+    slug: "browser",
+    workspace_id: "ws-1",
+    title: "Browser",
+    saved: true,
+    source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-b" },
+    serve_url: "",
+    controller_tab_id: "tab-agent",
+    revision: 1,
+    created_at: 1,
+  };
+  receive("peer-replay-complete", null, 1);
+  receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: false, focus: false, instance }, 2);
+  receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: true, focus: true, instance }, 3);
+  receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: true, instance }, 4);
+  const openLinks = events.filter((ev): ev is Extract<PeerEvent, { type: "workspace-app-open-link" }> => ev.type === "workspace-app-open-link");
+  expect(openLinks.map((ev) => ev.data.focus)).toEqual([false, true, false]);
+  stop();
+});
+
 void finish();
