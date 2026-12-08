@@ -1,6 +1,8 @@
 // Mirrored by agent_claude/provider/folder_trust.rs; parity-tested on shared fixtures.
 
-const FRAME_EDGES = /^[\s│┃║╭╮╰╯┌┐└┘╔╗╚╝─━═]+|[\s│┃║╭╮╰╯┌┐└┘╔╗╚╝─━═]+$/g;
+import { trimFrameEdges } from "./frameEdges";
+
+const FRAME_GLYPHS = "│┃║╭╮╰╯┌┐└┘╔╗╚╝─━═";
 const ENTER = "DQ==";
 const MOVE_DOWN = "G1tC";
 const MOVE_UP = "G1tB";
@@ -22,7 +24,7 @@ interface TrustChoices {
 }
 
 function frameContent(line: string): string {
-  return line.replace(FRAME_EDGES, "");
+  return trimFrameEdges(line, FRAME_GLYPHS);
 }
 
 function liveDialogRows(screen: string): string[] | null {
@@ -114,6 +116,7 @@ function answer(options: OptionRow[], hasPath: boolean): string[] | null {
 }
 
 export function claudeFolderTrustPrompt(screen: string): { question: string; options: [string, string][] } | null {
+  if (!mayHoldPathlessTrustPrompt(screen)) return null;
   const rows = liveDialogRows(screen);
   if (!rows) return null;
   const prompt = pathlessPrompt(rows);
@@ -128,6 +131,7 @@ export function claudeFolderTrustPrompt(screen: string): { question: string; opt
 }
 
 export function claudeFolderTrustHighlightedOptionIndex(screen: string): number | null {
+  if (!mayHoldPathlessTrustPrompt(screen)) return null;
   const rows = liveDialogRows(screen);
   if (!rows) return null;
   const prompt = pathlessPrompt(rows);
@@ -137,6 +141,13 @@ export function claudeFolderTrustHighlightedOptionIndex(screen: string): number 
     || !hasFolderTrustPromptChoices(prompt.choices.options)
   ) return null;
   return prompt.choices.options.findIndex((option) => option.focused);
+}
+
+// A pathless prompt needs a trust question row and an enter/esc footer row, both
+// substrings of the screen; without these words the full row scan is skipped.
+function mayHoldPathlessTrustPrompt(screen: string): boolean {
+  const lower = String(screen || "").toLowerCase();
+  return lower.indexOf("trust") !== -1 && lower.indexOf("enter") !== -1 && lower.indexOf("esc") !== -1;
 }
 
 function pathlessPrompt(rows: string[]): { header: TrustHeader; choices: TrustChoices; hasPath: boolean } | null {
