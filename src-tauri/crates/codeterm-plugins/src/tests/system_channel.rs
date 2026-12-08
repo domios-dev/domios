@@ -769,3 +769,184 @@ fn relocated_registry_refreshes_inside_the_active_root() {
         assert!(active_root.join("channels/moved/channel.json").is_file());
     });
 }
+
+struct EnvRestoreGuard(&'static str, Option<String>);
+
+impl EnvRestoreGuard {
+    fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let previous = std::env::var(key).ok();
+        std::env::set_var(key, value);
+        Self(key, previous)
+    }
+}
+
+impl Drop for EnvRestoreGuard {
+    fn drop(&mut self) {
+        restore_env(self.0, self.1.take());
+    }
+}
+
+#[test]
+fn in_flight_channel_fetch_does_not_block_ensure_or_cache_lock_and_respects_concurrent_remove() {
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+
+    struct HoldingDiscoverySource {
+        hold_channel: String,
+        entered: Mutex<Option<mpsc::Sender<()>>>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl update_source::UpdateDiscoverySource for HoldingDiscoverySource {
+        fn fetch(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+            update_source::OfficialUpdateSource.fetch(url, limit)
+        }
+
+        fn materialize_channel(
+            &self,
+            name: &str,
+            url: &str,
+            dest: &Path,
+        ) -> Result<(), ChannelFailure> {
+            if name == self.hold_channel {
+                if let Some(tx) = self.entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let _ = self.release.lock().unwrap().recv();
+            }
+            update_source::OfficialUpdateSource.materialize_channel(name, url, dest)
+        }
+    }
+
+    struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    with_data_root(|root| {
+        let official_plugins = root.join("official-plugins");
+        let community = root.join("community-src");
+        write_channel(
+            &official_plugins,
+            DEFAULT_PLUGIN_CHANNEL_NAME,
+            &[("demo", "demo")],
+        );
+        write_channel(&community, "community", &[("comm", "comm")]);
+        let _default_env = EnvRestoreGuard::set("CODETERM_PLUGIN_CHANNEL_URL", &official_plugins);
+        set_system_channel_source(root, &[("core-plugin", "core-plugin")]);
+
+        ensure_default_plugin_channel().unwrap();
+        ensure_system_channel().unwrap();
+        add_channel(&community.display().to_string(), Some("community".into())).unwrap();
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let source: Arc<dyn update_source::UpdateDiscoverySource> =
+            Arc::new(HoldingDiscoverySource {
+                hold_channel: "community".into(),
+                entered: Mutex::new(Some(entered_tx)),
+                release: Mutex::new(release_rx),
+            });
+
+        update_source::with_test_discovery_source(source, || {
+            let mut release_guard = ReleaseOnDrop(Some(release_tx));
+            let worker_root = root.to_path_buf();
+            let worker = std::thread::spawn(move || {
+                let _ctx = enter_ctx(PluginCtx {
+                    data_root: worker_root,
+                    version: None,
+                });
+                refresh_channel(Some("community"))
+            });
+
+            entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("in-flight fetch must enter materialize_channel");
+
+            assert!(
+                channel_cache_lock_is_free(),
+                "CHANNEL_CACHE_LOCK must not be held across channel fetches"
+            );
+            ensure_default_plugin_channel()
+                .expect("registered default channel must return immediately during fetch");
+            ensure_system_channel()
+                .expect("registered system channel must return immediately during fetch");
+
+            // Removing the channel while its refresh fetch is in flight must succeed immediately
+            // and must not be undone when the fetch finishes and tries to commit.
+            remove_channel("community", false)
+                .expect("concurrent remove must not block on in-flight refresh");
+            assert!(!channels_root().join("community").exists());
+
+            if let Some(tx) = release_guard.0.take() {
+                let _ = tx.send(());
+            }
+            let refresh_err = worker.join().expect("refresh worker joined").unwrap_err();
+            assert!(
+                refresh_err.contains("removed or changed during refresh"),
+                "{refresh_err}"
+            );
+            assert!(
+                !read_raw_channel_registry()
+                    .unwrap()
+                    .channels
+                    .contains_key("community"),
+                "concurrent remove must not be undone in registry"
+            );
+            assert!(
+                !channels_root().join("community").exists(),
+                "concurrent remove must not leave resurrected cache dir"
+            );
+        });
+    });
+}
+
+#[test]
+fn first_run_system_channel_refresh_fetches_once() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    struct CountingDiscoverySource(Arc<AtomicUsize>);
+
+    impl update_source::UpdateDiscoverySource for CountingDiscoverySource {
+        fn fetch(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+            update_source::OfficialUpdateSource.fetch(url, limit)
+        }
+
+        fn materialize_channel(
+            &self,
+            name: &str,
+            url: &str,
+            dest: &Path,
+        ) -> Result<(), ChannelFailure> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            update_source::OfficialUpdateSource.materialize_channel(name, url, dest)
+        }
+    }
+
+    with_data_root(|root| {
+        set_system_channel_source(root, &[("core-plugin", "provider-core")]);
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let source: Arc<dyn update_source::UpdateDiscoverySource> =
+            Arc::new(CountingDiscoverySource(fetches.clone()));
+
+        update_source::with_test_discovery_source(source, || {
+            refresh_channel(Some(SYSTEM_CHANNEL_NAME)).expect("first-run core refresh succeeds");
+        });
+
+        assert_eq!(
+            fetches.load(Ordering::SeqCst),
+            1,
+            "first-run refresh of unregistered codeterm-core must fetch once, not twice"
+        );
+        assert!(is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+        let manifest = read_channel_manifest(&channels_root().join(SYSTEM_CHANNEL_NAME)).unwrap();
+        assert_eq!(manifest.plugins[0].id, "core-plugin");
+    });
+}

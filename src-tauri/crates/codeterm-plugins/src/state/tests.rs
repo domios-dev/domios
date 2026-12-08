@@ -126,13 +126,31 @@ fn system_channel_migration_honors_explicit_developer_source() {
     );
 }
 
+struct EnvRestoreGuard(&'static str, Option<String>);
+
+impl EnvRestoreGuard {
+    fn remove(key: &'static str) -> Self {
+        let previous = std::env::var(key).ok();
+        std::env::remove_var(key);
+        Self(key, previous)
+    }
+}
+
+impl Drop for EnvRestoreGuard {
+    fn drop(&mut self) {
+        match self.1.take() {
+            Some(value) => std::env::set_var(self.0, value),
+            None => std::env::remove_var(self.0),
+        }
+    }
+}
+
 #[test]
 fn shadowed_system_channel_is_not_migrated_and_legacy_url_change_invalidates_cache() {
     let _lock = crate::test_env_lock()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let prev_system_url = std::env::var("CODETERM_SYSTEM_PLUGIN_CHANNEL_URL").ok();
-    std::env::remove_var("CODETERM_SYSTEM_PLUGIN_CHANNEL_URL");
+    let _env_guard = EnvRestoreGuard::remove("CODETERM_SYSTEM_PLUGIN_CHANNEL_URL");
     let root = tempfile::tempdir().unwrap();
     let _ctx = crate::enter_ctx(crate::PluginCtx {
         data_root: root.path().into(),
@@ -202,13 +220,8 @@ fn shadowed_system_channel_is_not_migrated_and_legacy_url_change_invalidates_cac
         Ok(())
     })
     .unwrap();
-    let cache_removed = !core_cache.exists();
-    match prev_system_url {
-        Some(value) => std::env::set_var("CODETERM_SYSTEM_PLUGIN_CHANNEL_URL", value),
-        None => std::env::remove_var("CODETERM_SYSTEM_PLUGIN_CHANNEL_URL"),
-    }
     assert!(
-        cache_removed,
+        !core_cache.exists(),
         "changing codeterm-core's stored URL must invalidate its cached directory"
     );
 }

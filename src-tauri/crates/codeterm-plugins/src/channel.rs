@@ -23,21 +23,18 @@ pub(super) fn channel_command(action: PluginChannelAction) -> Result<serde_json:
 
 static CHANNEL_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub(super) fn lock_channel_cache() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+fn lock_channel_cache() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     CHANNEL_CACHE_LOCK
         .lock()
         .map_err(|_| "Plugin channel cache lock poisoned".to_string())
 }
 
-pub(super) fn add_channel(
-    url: &str,
-    name_override: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let _guard = lock_channel_cache()?;
-    add_channel_locked(url, name_override)
+#[cfg(test)]
+pub(super) fn channel_cache_lock_is_free() -> bool {
+    CHANNEL_CACHE_LOCK.try_lock().is_ok()
 }
 
-pub(super) fn add_channel_locked(
+pub(super) fn add_channel(
     url: &str,
     name_override: Option<String>,
 ) -> Result<serde_json::Value, String> {
@@ -62,7 +59,8 @@ pub(super) fn add_channel_locked(
             ));
         }
         let final_path = channels_root().join(&name);
-        let reg_result =
+        let reg_result = {
+            let _guard = lock_channel_cache()?;
             install_swap::swap_channel_dir_with_commit(&scratch_path, &final_path, || {
                 mutate_channel_registry_for_replaced_cache(&name, |reg| {
                     if official_channel_url(&name).is_some() {
@@ -83,7 +81,8 @@ pub(super) fn add_channel_locked(
                     );
                     Ok(())
                 })
-            });
+            })
+        };
         audit_channel_result("channel_add", Some(&name), &reg_result);
         reg_result?;
         Ok(serde_json::json!({
@@ -210,23 +209,16 @@ fn selected_channels(name: Option<&str>) -> Result<Vec<ChannelRecord>, String> {
     Ok(channels)
 }
 
-fn materialize_view_channel(channel: &ChannelRecord) -> Result<ChannelRecord, String> {
+fn materialize_view_channel(channel: &ChannelRecord) -> Result<(ChannelRecord, bool), String> {
     if channel.name != SYSTEM_CHANNEL_NAME || !channel.path.is_empty() {
-        return Ok(channel.clone());
+        return Ok((channel.clone(), false));
     }
-    let _guard = lock_channel_cache()?;
-    materialize_view_channel_locked(channel)
-}
-
-fn materialize_view_channel_locked(channel: &ChannelRecord) -> Result<ChannelRecord, String> {
-    if channel.name != SYSTEM_CHANNEL_NAME || !channel.path.is_empty() {
-        return Ok(channel.clone());
-    }
-    ensure_system_channel_locked()?;
-    channels_view()
+    ensure_system_channel()?;
+    let registered = channels_view()
         .into_iter()
         .find(|registered| registered.name == SYSTEM_CHANNEL_NAME && !registered.path.is_empty())
-        .ok_or_else(|| "failed to register system plugin channel".to_string())
+        .ok_or_else(|| "failed to register system plugin channel".to_string())?;
+    Ok((registered, true))
 }
 
 pub(super) fn channel_diff(name: Option<&str>) -> Result<serde_json::Value, String> {
@@ -234,8 +226,8 @@ pub(super) fn channel_diff(name: Option<&str>) -> Result<serde_json::Value, Stri
     let mut rows = Vec::new();
     let mut errors = std::collections::BTreeMap::new();
     for ch in channels {
-        let result =
-            materialize_view_channel(&ch).and_then(|registered| diff_channel_rows(&registered));
+        let result = materialize_view_channel(&ch)
+            .and_then(|(registered, _)| diff_channel_rows(&registered));
         match result {
             Ok(mut channel_rows) => rows.append(&mut channel_rows),
             Err(err) => {
@@ -413,11 +405,15 @@ pub(super) fn remove_channel(name: &str, force: bool) -> Result<serde_json::Valu
 }
 
 pub(super) fn refresh_channel(name: Option<&str>) -> Result<(), String> {
-    let _guard = lock_channel_cache()?;
     let mut errors = Vec::new();
     for ch in selected_channels(name)? {
-        let result = materialize_view_channel_locked(&ch)
-            .and_then(|registered| refresh_channel_record_locked(&registered));
+        let result = materialize_view_channel(&ch).and_then(|(registered, just_fetched)| {
+            if just_fetched {
+                Ok(())
+            } else {
+                refresh_channel_record(&registered)
+            }
+        });
         if let Err(err) = result {
             // Refreshing all channels: one unavailable channel must not abort the
             // refresh of the rest. Propagate only when a single channel was named.
@@ -441,11 +437,6 @@ pub(super) fn refresh_channel(name: Option<&str>) -> Result<(), String> {
 }
 
 pub(super) fn refresh_channel_record(ch: &ChannelRecord) -> Result<(), String> {
-    let _guard = lock_channel_cache()?;
-    refresh_channel_record_locked(ch)
-}
-
-fn refresh_channel_record_locked(ch: &ChannelRecord) -> Result<(), String> {
     if let Some(official_url) = official_channel_url(&ch.name) {
         let cache_path = channels_root().join(&ch.name);
         fs::create_dir_all(channels_root()).map_err(|e| e.to_string())?;
@@ -486,10 +477,31 @@ fn refresh_channel_record_locked(ch: &ChannelRecord) -> Result<(), String> {
         .map_err(|failure| failure.to_string())?;
         return Ok(());
     }
-    refresh_materialized_channel(&ch.name, &ch.url, Path::new(&ch.path), |path| {
-        let _ = read_channel_manifest(path)?;
-        Ok(())
-    })
+    refresh_fetched_channel_with_commit(
+        &ch.name,
+        &ch.url,
+        Path::new(&ch.path),
+        |path| {
+            let _ = read_channel_manifest(path)?;
+            Ok(())
+        },
+        || {
+            let reg = read_raw_channel_registry()?;
+            if reg
+                .channels
+                .get(&ch.name)
+                .is_some_and(|entry| entry.name == ch.name && entry.url == ch.url)
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "channel '{}' was removed or changed during refresh",
+                    ch.name
+                ))
+            }
+        },
+    )
+    .map_err(|failure| failure.to_string())
 }
 
 pub fn validate_channel_name(name: &str) -> Result<(), String> {
@@ -563,7 +575,11 @@ fn refresh_fetched_channel_with_commit(
         return Err(err);
     }
     // Two renames with bounded Windows sharing retry, keeping the backup until commit succeeds.
-    let swap_result = install_swap::swap_channel_dir_with_commit(&tmp, path, commit);
+    // Acquire CHANNEL_CACHE_LOCK only around the swap+commit, never across network/git I/O.
+    let swap_result = {
+        let _guard = lock_channel_cache().map_err(local)?;
+        install_swap::swap_channel_dir_with_commit(&tmp, path, commit)
+    };
     if tmp.exists() {
         let _ = fs::remove_dir_all(&tmp);
     }

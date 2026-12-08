@@ -241,33 +241,31 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
     }))
 }
 
-pub(super) fn ensure_system_channel() -> Result<(), String> {
-    let _guard = lock_channel_cache()?;
-    ensure_system_channel_locked()
+fn is_channel_registered_with_url(name: &str, url: &str) -> bool {
+    read_raw_channel_registry().is_ok_and(|reg| {
+        reg.channels
+            .get(name)
+            .is_some_and(|ch| ch.name == name && ch.url == url)
+    })
 }
 
-pub(super) fn ensure_system_channel_locked() -> Result<(), String> {
+pub(super) fn ensure_system_channel() -> Result<(), String> {
     let url = system_channel_url();
-    let needs_add = match read_raw_channel_registry() {
-        Ok(reg) => match reg.channels.get(SYSTEM_CHANNEL_NAME) {
-            Some(ch) => ch.name != SYSTEM_CHANNEL_NAME || ch.url != url,
-            None => true,
-        },
-        Err(_) => true,
-    };
-    if !needs_add {
+    if is_channel_registered_with_url(SYSTEM_CHANNEL_NAME, &url) {
         return Ok(());
     }
-    let value = add_channel_locked(&url, Some(SYSTEM_CHANNEL_NAME.to_string()))?;
-    if value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let reg = read_raw_channel_registry().unwrap_or_default();
-        if reg
-            .channels
-            .get(SYSTEM_CHANNEL_NAME)
-            .is_some_and(|ch| ch.name == SYSTEM_CHANNEL_NAME && ch.url == url)
-        {
-            return Ok(());
-        }
+    static ENSURE_SYSTEM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_guard) = ENSURE_SYSTEM_LOCK.try_lock() else {
+        return Ok(());
+    };
+    if is_channel_registered_with_url(SYSTEM_CHANNEL_NAME, &url) {
+        return Ok(());
+    }
+    let value = add_channel(&url, Some(SYSTEM_CHANNEL_NAME.to_string()))?;
+    if value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+        && is_channel_registered_with_url(SYSTEM_CHANNEL_NAME, &url)
+    {
+        return Ok(());
     }
     Err("failed to register system plugin channel".to_string())
 }
@@ -280,18 +278,19 @@ pub(super) fn ensure_system_channel_locked() -> Result<(), String> {
 /// invoke it best-effort so an offline launch is a silent no-op (retried next
 /// time the marketplace is queried).
 pub(super) fn ensure_default_plugin_channel() -> Result<(), String> {
-    let _guard = lock_channel_cache()?;
     let url = default_plugin_channel_url();
-    let needs_add = match read_raw_channel_registry() {
-        Ok(reg) => match reg.channels.get(DEFAULT_PLUGIN_CHANNEL_NAME) {
-            Some(ch) => ch.name != DEFAULT_PLUGIN_CHANNEL_NAME || ch.url != url,
-            None => true,
-        },
-        Err(_) => true,
-    };
-    if !needs_add {
+    if is_channel_registered_with_url(DEFAULT_PLUGIN_CHANNEL_NAME, &url) {
         return Ok(());
     }
-    add_channel_locked(&url, Some(DEFAULT_PLUGIN_CHANNEL_NAME.to_string()))?;
+    // Every snapshot calls this; under rapid polling many threads would clone the same
+    // missing channel at once. try_lock: one ensure in flight, a slow clone stalls nobody.
+    static ENSURE_DEFAULT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_guard) = ENSURE_DEFAULT_LOCK.try_lock() else {
+        return Ok(());
+    };
+    if is_channel_registered_with_url(DEFAULT_PLUGIN_CHANNEL_NAME, &url) {
+        return Ok(());
+    }
+    add_channel(&url, Some(DEFAULT_PLUGIN_CHANNEL_NAME.to_string()))?;
     Ok(())
 }
