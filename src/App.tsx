@@ -1137,6 +1137,7 @@ function AppInner() {
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
               onFocusTab={setFocusedTab}
               onReturnTabToFull={(workspaceId, tabId) => { setActiveTab(workspaceId, tabId); handleNavigateToTab(); }}
+              onNewTab={handleNewTab}
               onTabPty={setTabPty}
               theme={stableTheme}
               fontConfig={stableFontConfig}

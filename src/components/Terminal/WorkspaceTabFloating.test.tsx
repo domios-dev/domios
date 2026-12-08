@@ -711,4 +711,70 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
     expect(getSurfaceEntry(surfaceWindowStore.get(), tabSurface("tab-b"))?.mode).toBe("docked");
     expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
   });
+
+  it("fills an emptied main pane with an offer to open or place a tab, and hands placement to the full-pane handler", async () => {
+    const tabA = makeTab("tab-a", { title: "Docked A" });
+    const tabB = makeTab("tab-b", { title: "Shell B" });
+    mockTabsMap[tabA.id] = tabA;
+    mockTabsMap[tabB.id] = tabB;
+    const workspaces: Workspace[] = [{ id: "ws-1", name: "Main", tabs: [tabA.id, tabB.id], cwd: "/repo" } as Workspace];
+    const onNewTab = vi.fn();
+    const onReturnTabToFull = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppHostLayer
+          mainView="workspace"
+          navigationReady
+          workspaces={workspaces}
+          activeWorkspaceId="ws-1"
+          tabs={mockTabsMap}
+          onActivateWorkspace={() => {}}
+          onClearOverlays={() => {}}
+        >
+          <WorkspaceTabLayer
+            workspaces={workspaces}
+            tabs={mockTabsMap}
+            activeWorkspaceId="ws-1"
+            activeTabIds={{ "ws-1": tabA.id }}
+            focusedTabId={tabA.id}
+            prewarmTabIds={new Set()}
+            workspaceViewActive
+            workspaceCanvasVisible={false}
+            coveredByOverlay={false}
+            onFocusTab={() => {}}
+            onReturnTabToFull={onReturnTabToFull}
+            onNewTab={onNewTab}
+            onTabPty={() => {}}
+            theme={THEME}
+            fontConfig={FONT}
+            terminalConfig={TERM_CFG}
+            usageEnabledByProvider={{}}
+            api={API}
+            uiFontScale={1}
+          />
+        </WorkspaceAppHostLayer>,
+      );
+    });
+    const emptyPane = () => container.querySelector<HTMLElement>('section[aria-label="Empty pane"]');
+    expect(emptyPane()).toBeNull();
+
+    await act(async () => {
+      surfaceWindowStore.dockSurface(tabSurface("tab-a"), "ws-1", "right");
+    });
+    const pane = emptyPane()!;
+    expect(pane).not.toBeNull();
+    const choices = Array.from(pane.querySelectorAll<HTMLButtonElement>("button"));
+    expect(choices.map((button) => button.textContent?.trim())).toEqual(["Open a tab here", "Shell B"]);
+
+    await act(async () => choices[0].click());
+    expect(onNewTab).toHaveBeenCalledTimes(1);
+    await act(async () => choices[1].click());
+    expect(onReturnTabToFull).toHaveBeenCalledWith("ws-1", "tab-b");
+
+    await act(async () => {
+      surfaceWindowStore.undockSurfaceToFull(tabSurface("tab-a"), "ws-1");
+    });
+    expect(emptyPane()).toBeNull();
+  });
 });

@@ -1,0 +1,97 @@
+/* The empty main pane: a quiet slot at rest with one action. The dashed outline is the
+   resting form of the dock ghost, so it reads as a place to put something. */
+.empty-main-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.empty-main-pane::before {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border: 1px dashed var(--ct-border);
+  border-radius: var(--ct-radius-md, 8px);
+  pointer-events: none;
+}
+
+.empty-main-pane-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(300px, 100%);
+}
+
+.empty-main-pane-tabs {
+  width: 100%;
+}
+
+.empty-main-pane-label {
+  margin: 0 0 6px;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  text-align: center;
+}
+
+.empty-main-pane-tabs ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.empty-main-pane-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ct-radius-sm, 6px);
+  background: transparent;
+  color: var(--ct-fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.empty-main-pane-row:hover {
+  background: var(--ct-hover);
+}
+
+.empty-main-pane-row:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.empty-main-pane-icon {
+  flex: none;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--ct-muted-fg);
+}
+
+.empty-main-pane-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty-main-pane-hint {
+  margin: 0;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+}
+
+.empty-main-pane-open {
+  gap: 6px;
+}
