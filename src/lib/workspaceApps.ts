@@ -463,6 +463,16 @@ export function refreshWorkspaceApps(workspaceId: string, peerId?: string | null
   return refreshEntry(workspaceId, peerId);
 }
 
+/**
+ * A cache edit outdates a list() already in flight: that response predates the edit, so it is
+ * dropped and fetched again instead of landing as a loaded feed without the edited app.
+ */
+function supersedeInFlight(entry: WorkspaceStoreEntry): void {
+  if (!entry.inFlight) return;
+  entry.generation += 1;
+  entry.needsRefresh = true;
+}
+
 function upsertActiveIntoEntry(
   entryId: string,
   instance: ActiveAppInstance,
@@ -471,6 +481,7 @@ function upsertActiveIntoEntry(
 ): void {
   const entry = entries.get(entryKey(entryId, peerKey));
   if (!entry) return;
+  supersedeInFlight(entry);
   const exists = entry.snapshot.active.some((item) => item.app_id === instance.app_id);
   const active = exists
     ? entry.snapshot.active.map((item) => (item.app_id === instance.app_id ? instance : item))
@@ -495,6 +506,7 @@ function upsertActiveInCache(instance: ActiveAppInstance, peerId?: string | null
       entry.entryId !== instance.workspace_id &&
       entry.snapshot.active.some((item) => item.app_id === instance.app_id)
     ) {
+      supersedeInFlight(entry);
       updateEntry(
         entry.entryId,
         {
@@ -515,6 +527,7 @@ function removeActiveFromCache(appId: string, peerId?: string | null): string[] 
   const touched: string[] = [];
   for (const entry of entries.values()) {
     if (entry.peerKey === targetPeer && entry.snapshot.active.some((item) => item.app_id === appId)) {
+      supersedeInFlight(entry);
       const active = entry.snapshot.active.filter((item) => item.app_id !== appId);
       updateEntry(entry.entryId, { ...entry.snapshot, active, error: null }, targetPeer, explicitPeerId);
       touched.push(entry.entryId);
@@ -805,6 +818,10 @@ export function __seedWorkspaceAppsForTest(
     loaded: true,
     error: null,
   }, peerKey, explicitPeerId);
+}
+
+export function __readWorkspaceAppsForTest(workspaceId: string): WorkspaceAppsSnapshot {
+  return readEntrySnapshot(workspaceId, currentPeerKey(), true);
 }
 
 export function __resetWorkspaceAppsStoreForTest(): void {

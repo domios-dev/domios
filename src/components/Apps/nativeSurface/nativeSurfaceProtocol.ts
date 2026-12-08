@@ -51,13 +51,20 @@ export type DaemonCall =
   | { op: "client"; method: RelayedClientMethod; peerId: string | null; args: unknown[] }
   | { op: "invoke"; cmd: RelayedCommand; args: Record<string, unknown> };
 
-export type HostToChildMessage =
-  | { kind: "state"; state: EmbeddedSurfaceState }
+/** The host's answers to a page's relay requests. */
+export type DaemonReply =
   | { kind: "daemon-result"; callId: number; ok: true; value: unknown }
   | { kind: "daemon-result"; callId: number; ok: false; error: string }
   | { kind: "daemon-subscribed"; subId: number; ok: true }
   | { kind: "daemon-subscribed"; subId: number; ok: false; error: string }
-  | { kind: "daemon-event"; subId: number; payload: unknown }
+  | { kind: "daemon-event"; subId: number; payload: unknown };
+
+/** A reply names the page load it answers: a reloaded page reuses ids and ignores its predecessor's. */
+export type AddressedDaemonReply = DaemonReply & { page: string };
+
+export type HostToChildMessage =
+  | { kind: "state"; state: EmbeddedSurfaceState }
+  | AddressedDaemonReply
   | { kind: "ping"; seq: number }
   | { kind: "inspect"; requestId: number; timeoutMs: number }
   | { kind: "focus-app" };
@@ -142,8 +149,11 @@ export function parseDaemonCall(value: unknown): DaemonCall | null {
     return { op: "client", method: value.method, peerId, args: value.args };
   }
   if (value.op === "invoke") {
+    // chat_send_text is the only relayed command: exactly its tab and text go through.
     if (!oneOf(RELAYED_COMMANDS, value.cmd) || !isRecord(value.args)) return null;
-    return { op: "invoke", cmd: value.cmd, args: value.args };
+    const { tabId, text } = value.args;
+    if (typeof tabId !== "string" || typeof text !== "string") return null;
+    return { op: "invoke", cmd: value.cmd, args: { tabId, text } };
   }
   return null;
 }
@@ -222,6 +232,19 @@ export function parseHostToChildMessage(value: unknown): HostToChildMessage | nu
         : null;
     case "focus-app":
       return { kind: "focus-app" };
+    case "daemon-result":
+    case "daemon-subscribed":
+    case "daemon-event": {
+      const reply = parseDaemonReply(value);
+      return reply && isPageId(value.page) ? { ...reply, page: value.page } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function parseDaemonReply(value: Record<string, unknown>): DaemonReply | null {
+  switch (value.kind) {
     case "daemon-result":
       if (!isFiniteInt(value.callId)) return null;
       if (value.ok === true) return { kind: "daemon-result", callId: value.callId, ok: true, value: value.value };

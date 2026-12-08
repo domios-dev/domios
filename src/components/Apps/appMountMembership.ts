@@ -94,16 +94,27 @@ export interface FeedPruneInput {
  * earlier this session or that predates this host. A feed that never saw an app (stale, or
  * scoped differently) cannot remove it. `keep` is the feed's apps plus every other entry.
  */
-export function feedPrunePlan(input: FeedPruneInput): { closed: Set<string>; keep: string[] } {
+export interface FeedPrunePlan {
+  closed: Set<string>;
+  keep: string[];
+  /** Why each closed app counted as known to the feed (DEV traces). */
+  knownBy: Record<string, "listed" | "restored">;
+}
+
+export function feedPrunePlan(input: FeedPruneInput): FeedPrunePlan {
   const closed = new Set<string>();
   const keep = new Set(input.feedAppIds);
+  const knownBy: Record<string, "listed" | "restored"> = {};
   for (const entry of Object.values(input.entries)) {
     if (entry.surfaceKind !== "app") continue;
     if (input.workspaceId !== undefined && entry.workspaceId !== input.workspaceId) continue;
     const appId = entry.surfaceId;
-    const known = input.listings.listed(appId, input.feedKey) || input.restoredAppIds.has(appId);
-    if (!input.feedAppIds.has(appId) && known && !input.isRemote(appId)) closed.add(appId);
-    else keep.add(appId);
+    const listed = input.listings.listed(appId, input.feedKey);
+    const known = listed || input.restoredAppIds.has(appId);
+    if (!input.feedAppIds.has(appId) && known && !input.isRemote(appId)) {
+      closed.add(appId);
+      knownBy[appId] = listed ? "listed" : "restored";
+    } else keep.add(appId);
   }
-  return { closed, keep: [...keep] };
+  return { closed, keep: [...keep], knownBy };
 }
