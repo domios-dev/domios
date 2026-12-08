@@ -9,6 +9,7 @@ import { orderOpencodeModels } from "./freeModel";
 import { bindingModelSwitchSource } from "./bindingModelSwitch";
 import { opencodeFileDiffs } from "./fileDiffs";
 import { taskAgentFields } from "./subagentActivity";
+import { cleanToolText } from "../../provider-shared/textCut";
 import { fileDiffFromEdit, type FileDiff } from "@codeterm/chat-core";
 
 // Constants and regexes
@@ -740,11 +741,7 @@ export function extractCanonicalEdits(input: Record<string, unknown>): Array<{ p
   return single ? [single] : [];
 }
 
-export function cleanToolText(value: string, fallback: string): string {
-  const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
-  if (!text) return fallback;
-  return text.length > 120 ? text.slice(0, 117) + "..." : text;
-}
+export { cleanToolText };
 
 // Config and path helpers
 export function opencodeDbPath(): string | null {

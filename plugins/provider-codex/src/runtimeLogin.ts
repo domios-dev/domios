@@ -1,6 +1,7 @@
 import type {AgentEvent, JsonValue, RuntimePlan, RuntimeStep} from "@codeterm/plugin-sdk";
 import {object,text} from "./runtimeProtocol";
 import {json} from "./runtimeMessages";
+import {headUnits} from "../../provider-shared/textCut";
 
 export function loginPlan(raw:JsonValue):RuntimePlan {
   const value=object(raw);
@@ -31,7 +32,7 @@ export function loginResponse(state:Record<string,unknown>,value:Record<string,u
 export function loginFailureReason(message:unknown,fallback:string):string {
   const reason=typeof message === "string" ? message.replace(/\bhttps?:\/\/\S+/gi,"<link>").replace(/\s+/g," ").trim() : "";
   if (!reason) return fallback;
-  return `${fallback.replace(/\. Try again\.$/,"")}: ${reason.length > 240 ? `${reason.slice(0,239)}…` : reason}`;
+  return `${fallback.replace(/\. Try again\.$/,"")}: ${reason.length > 240 ? `${headUnits(reason,239)}…` : reason}`;
 }
 export function loginCompleted(value:Record<string,unknown>):AgentEvent {
   const loginId=text(value.loginId);

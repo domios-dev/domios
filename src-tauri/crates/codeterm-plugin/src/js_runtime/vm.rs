@@ -805,7 +805,31 @@ fn call_prepared_blocking<R: serde::de::DeserializeOwned>(
 }
 
 mod awaits;
+mod json_text;
 use awaits::parse_await;
+
+/// Decodes a call result; a lone surrogate becomes U+FFFD rather than failing the whole call.
+fn decode_result<R: serde::de::DeserializeOwned>(
+    vm: &PluginVm,
+    method: &str,
+    result_json: &str,
+) -> Result<R, VmError> {
+    let invalid =
+        |error: serde_json::Error| VmError::InvalidJson(method.to_string(), error.to_string());
+    match serde_json::from_str(result_json) {
+        Ok(decoded) => Ok(decoded),
+        Err(error) => match json_text::repair_lone_surrogates(result_json) {
+            std::borrow::Cow::Borrowed(_) => Err(invalid(error)),
+            std::borrow::Cow::Owned(repaired) => {
+                log::warn!(
+                    "[plugin-vm] plugin '{}' `{method}` returned lone UTF-16 surrogates; decoded them as U+FFFD",
+                    vm.plugin_id
+                );
+                serde_json::from_str(&repaired).map_err(invalid)
+            }
+        },
+    }
+}
 
 fn call_json_inner_interruptible<R: serde::de::DeserializeOwned>(
     vm: &PluginVm,
@@ -865,8 +889,7 @@ fn call_json_inner_interruptible<R: serde::de::DeserializeOwned>(
         timing.enter("decode");
     }
     operation.finish_check()?;
-    let decoded = serde_json::from_str(&result_json)
-        .map_err(|e| VmError::InvalidJson(method.to_string(), e.to_string()));
+    let decoded = decode_result(vm, method, &result_json);
     operation.finish_check()?;
     decoded
 }

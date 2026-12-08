@@ -1,5 +1,6 @@
 import type {ChatMsg, JsonValue} from "@codeterm/plugin-sdk";
 import {list, object, text} from "./runtimeProtocol";
+import {headUnits} from "../../provider-shared/textCut";
 
 const MAX_PLAN_ENTRIES = 64;
 const STATUS_LINE_CHARS = 160;
@@ -20,7 +21,7 @@ export function retryStatusLine(status:Record<string,unknown>):string {
   const attempt=typeof status.attempt === "number" && Number.isSafeInteger(status.attempt) && status.attempt > 0 ? ` (attempt ${status.attempt})` : "";
   const message=text(status.message)?.replace(/\s+/g," ").trim();
   const line=`Retrying${attempt}${message ? `: ${message}` : ""}`;
-  return line.length > STATUS_LINE_CHARS ? `${line.slice(0,STATUS_LINE_CHARS-1)}…` : line;
+  return line.length > STATUS_LINE_CHARS ? `${headUnits(line,STATUS_LINE_CHARS-1)}…` : line;
 }
 
 function closed(prefix:string):string {

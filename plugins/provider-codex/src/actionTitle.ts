@@ -1,9 +1,11 @@
+import { headUnits } from "../../provider-shared/textCut";
+
 const MAX_TITLE_CHARS = 48;
 
 function clip(value: string): string {
   const compact = value.replace(/\s+/g, " ").trim();
   if (compact.length <= MAX_TITLE_CHARS) return compact;
-  return compact.substring(0, MAX_TITLE_CHARS - 3).trimEnd() + "...";
+  return headUnits(compact, MAX_TITLE_CHARS - 3).trimEnd() + "...";
 }
 
 function text(value: unknown): string {

@@ -13,25 +13,25 @@
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.90",
+      "version": "1.14.91",
       "minCodeterm": "1.24.0"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.48",
+      "version": "1.14.49",
       "minCodeterm": "1.24.0"
     },
     {
       "id": "cursor",
       "path": "provider-cursor",
-      "version": "1.4.13",
+      "version": "1.4.14",
       "minCodeterm": "1.23.3"
     },
     {
       "id": "chat-preprocessor",
       "path": "chat-preprocessor",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "minCodeterm": "1.19.0"
     },
     {
@@ -49,7 +49,7 @@
     {
       "id": "acp",
       "path": "provider-acp",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "minCodeterm": "1.24.0"
     }
   ],

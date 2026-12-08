@@ -1,6 +1,7 @@
 import type { AgentEvent, ChatMsg, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReduction, TokenUsage, TurnInput } from "@codeterm/plugin-sdk";
 import { object, text, reduceTool, validToolCallId, fileUriToPath } from "./runtimeReduceTools";
 import { planRow, contextUsage, usageFromPayload } from "./runtimeReducePlan";
+import { headUnits } from "../../provider-shared/textCut";
 import { parseStatusLineQuota } from "./limits";
 import { methods } from "./runtimeProtocol";
 import { classifyLimitMessage, type LimitMessageContract } from "./runtimeQuota";
@@ -291,7 +292,7 @@ function warnInvalidToolCallId(state:StreamState, events:AgentEvent[]):void {
   if (!count) events.push({kind:"notice",threadId:state.sessionId,message:"Refused ACP tool update with invalid or oversized toolCallId"});
 }
 function warn(state:StreamState, events:AgentEvent[], rawKind:string):void {
-  const kind=rawKind.slice(0,128);
+  const kind=headUnits(rawKind,128);
   if (!Object.prototype.hasOwnProperty.call(state.warnings,kind) && Object.keys(state.warnings).length >= 32) return;
   const count=state.warnings[kind] ?? 0;
   putEntry(state,"warnings",kind,Math.min(count+1,Number.MAX_SAFE_INTEGER));
@@ -656,7 +657,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         continue;
       } else if (kind === "agent_notice") {
         if (typeof update.message === "string" && update.message.length)
-          events.push({kind:"notice",threadId:ctx.threadId,message:update.message.slice(0,4096)});
+          events.push({kind:"notice",threadId:ctx.threadId,message:headUnits(update.message,4096)});
       }
       else warn(state,events,kind);
     } finally {

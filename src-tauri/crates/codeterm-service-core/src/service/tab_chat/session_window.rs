@@ -9,8 +9,10 @@ use codeterm_plugin::jsonl_window::page_before;
 
 use super::results::{ChatStartKind, KnownChatWindow};
 use super::resume_cursor::{plan_resume, ChatEpoch, ResumeCursor, ResumePlan};
-use crate::agent::chat_types::{ChatMsg, RichMessage};
+use crate::agent::chat_types::{ChatMsg, RichMessage, SessionDelta};
 use crate::agent::registry::AgentRegistry;
+
+mod isolate;
 
 pub fn attach_kind(
     known: &KnownChatWindow,
@@ -146,6 +148,8 @@ pub fn parse_window(
     try_parse_window(registry, provider_id, path, from, until).unwrap_or_default()
 }
 
+/// Every failure is logged where it happens: callers that fall back to an empty
+/// window would otherwise hide why a transcript shows nothing.
 pub fn try_parse_window(
     registry: &Arc<AgentRegistry>,
     provider_id: &str,
@@ -153,22 +157,32 @@ pub fn try_parse_window(
     from: u64,
     until: u64,
 ) -> Result<(Vec<RichMessage>, u64), String> {
+    let parse = |offset: u64, budget: u64| parse_delta(registry, provider_id, path, offset, budget);
     let mut offset = from;
     let mut out: Vec<RichMessage> = Vec::new();
     while offset < until {
-        let delta = registry
-            .with_provider(provider_id, |p| -> Result<_, String> {
-                let Some(mut delta) =
-                    super::jsonl_kernel::try_delta(p, path, offset, until - offset)?
+        let delta = match parse(offset, until - offset) {
+            Ok(delta) => delta,
+            Err(error) => {
+                let Some(isolated) = isolate::parse_around_failure(&parse, path, offset, until)
                 else {
-                    return Ok(None);
+                    log::warn!(
+                        "[session_window] parse failed provider={provider_id} path={} range={offset}..{until}: {error}",
+                        path.display()
+                    );
+                    return Err(error);
                 };
-                for m in &mut delta.messages {
-                    super::enrich_interactive(m, p);
+                for (start, end, reason) in &isolated.skipped {
+                    log::warn!(
+                        "[session_window] skipped unparseable record provider={provider_id} path={} range={start}..{end}: {reason}",
+                        path.display()
+                    );
                 }
-                Ok(Some(delta))
-            })
-            .ok_or_else(|| "Session provider is unavailable".to_owned())??;
+                out.extend(isolated.messages);
+                offset = isolated.end;
+                continue;
+            }
+        };
         let Some(delta) = delta else {
             break;
         };
@@ -179,6 +193,26 @@ pub fn try_parse_window(
         out.extend(delta.messages);
     }
     Ok((out, offset))
+}
+
+fn parse_delta(
+    registry: &Arc<AgentRegistry>,
+    provider_id: &str,
+    path: &Path,
+    offset: u64,
+    budget: u64,
+) -> Result<Option<SessionDelta>, String> {
+    registry
+        .with_provider(provider_id, |p| -> Result<_, String> {
+            let Some(mut delta) = super::jsonl_kernel::try_delta(p, path, offset, budget)? else {
+                return Ok(None);
+            };
+            for m in &mut delta.messages {
+                super::enrich_interactive(m, p);
+            }
+            Ok(Some(delta))
+        })
+        .ok_or_else(|| "Session provider is unavailable".to_owned())?
 }
 
 /// Soft byte limit for one complete-record history page.
@@ -211,7 +245,13 @@ pub fn parse_page_before(
 /// Bounded snapshot of a JSONL session: the whole transcript for ordinary
 /// files, the trailing [`SNAPSHOT_WINDOW_BYTES`] for oversized ones.
 pub fn snapshot(registry: &Arc<AgentRegistry>, provider_id: &str, path: &Path) -> SessionSnapshot {
-    try_snapshot(registry, provider_id, path).unwrap_or_default()
+    try_snapshot(registry, provider_id, path).unwrap_or_else(|error| {
+        log::debug!(
+            "[session_window] snapshot empty provider={provider_id} path={}: {error}",
+            path.display()
+        );
+        SessionSnapshot::default()
+    })
 }
 
 pub fn try_snapshot(
