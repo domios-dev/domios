@@ -15,8 +15,8 @@ mod start_recovery;
 mod surfaces;
 use main_thread::run_on_main_thread;
 use navigation_guard::{
-    evaluate_main_navigation, guarded_shell_document, mark_frontend_active, navigate_main_guarded,
-    GuardedShellDocument, ShellNavigationGuard,
+    app_surface_navigation_decision, evaluate_main_navigation, guarded_shell_document,
+    mark_frontend_active, navigate_main_guarded, GuardedShellDocument, ShellNavigationGuard,
 };
 #[cfg(test)]
 use navigation_guard::{
@@ -739,6 +739,47 @@ fn next_generation(generation: &AtomicU64) -> Option<u64> {
         })
         .ok()?
         .checked_add(1)
+}
+
+/// Navigation guard of a child app-surface webview showing the embed document `embed`.
+pub(crate) fn app_surface_navigation_allowed(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    url: &Url,
+    embed: &Url,
+) -> bool {
+    let app_frame = app
+        .try_state::<ShellSupervisor>()
+        .is_some_and(|supervisor| supervisor.navigation_guard.is_app_frame(url));
+    let api_origin = current_api_origin(app);
+    let decision = app_surface_navigation_decision(url, embed, api_origin.as_deref(), app_frame);
+    log::debug!(
+        "[app-surfaces] navigation allowed={} external={}: {}",
+        decision.allowed,
+        decision.open_externally,
+        navigation_identity(url)
+    );
+    if decision.open_externally {
+        open_external_link(
+            url,
+            Some(&embed.origin().ascii_serialization()),
+            api_origin.as_deref(),
+        );
+    }
+    decision.allowed
+}
+
+/// A popup or `target=_blank` link from an app surface opens in the OS browser, never in-app.
+pub(crate) fn open_app_surface_link(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    url: &Url,
+    embed: &Url,
+) {
+    let api_origin = current_api_origin(app);
+    open_external_link(
+        url,
+        Some(&embed.origin().ascii_serialization()),
+        api_origin.as_deref(),
+    );
 }
 
 /// Lets the main view frame the Workspace App site `origin`; false when it is not one.

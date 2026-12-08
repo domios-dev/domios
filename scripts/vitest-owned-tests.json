@@ -602,5 +602,6 @@
   "src/test/listenerCensus.perf.test.tsx",
   "src/components/shared/SlotContent.test.tsx",
   "src/components/Terminal/voice/useComposerVoice.test.tsx",
-  "src/components/Apps/nativeSurface/nativeSurfaceModel.test.ts"
+  "src/components/Apps/nativeSurface/nativeSurfaceModel.test.ts",
+  "src/components/Apps/nativeSurface/nativeSurfaceCoordinator.test.ts"
 ]

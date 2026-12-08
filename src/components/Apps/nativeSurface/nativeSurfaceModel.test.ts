@@ -3,7 +3,9 @@ import { resolveAppSurfaceBackend } from "../appSurfaceHost";
 import {
   changedSyncEntries,
   decideSurfacePresentation,
-  isSurfaceUnresponsive,
+  livenessAnswered,
+  livenessTick,
+  startLiveness,
   orphanedSurfaceKeys,
   revealStep,
   snapToDevicePixels,
@@ -184,10 +186,46 @@ describe("sync entries", () => {
   });
 });
 
-describe("isSurfaceUnresponsive", () => {
-  it("flags a watched surface silent past the timeout only", () => {
-    expect(isSurfaceUnresponsive({ now: 10_001, lastAliveAt: 0, timeoutMs: 10_000, watching: true })).toBe(true);
-    expect(isSurfaceUnresponsive({ now: 10_000, lastAliveAt: 0, timeoutMs: 10_000, watching: true })).toBe(false);
-    expect(isSurfaceUnresponsive({ now: 99_999, lastAliveAt: 0, timeoutMs: 10_000, watching: false })).toBe(false);
+describe("surface liveness", () => {
+  const config = { intervalMs: 5_000, missLimit: 3 };
+
+  function run(ticks: number[], answer: (seq: number, at: number) => boolean) {
+    let state = startLiveness(0);
+    const actions: string[] = [];
+    for (const at of ticks) {
+      const step = livenessTick(state, at, config);
+      state = step.state;
+      actions.push(step.action.kind);
+      if (step.action.kind === "ping" && answer(step.action.seq, at)) state = livenessAnswered(state, step.action.seq);
+    }
+    return actions;
+  }
+
+  const onTime = (count: number) => Array.from({ length: count }, (_, index) => (index + 1) * 5_000);
+
+  it("declares a page that stops answering hung after three missed pings", () => {
+    expect(run(onTime(5), () => false)).toEqual(["ping", "ping", "ping", "hung", "ping"]);
+  });
+
+  it("keeps a page that answers, even late, alive", () => {
+    expect(run(onTime(12), (seq) => seq % 2 === 0)).not.toContain("hung");
+  });
+
+  it("never counts a host suspension (sleep, App Nap, throttled timers) as a hang", () => {
+    // Two pings unanswered, the host sleeps for an hour, then the page answers right after waking.
+    const ticks = [5_000, 10_000, 15_000, 3_615_000, 3_620_000, 3_625_000];
+    expect(run(ticks, (_seq, at) => at >= 3_620_000)).not.toContain("hung");
+    // Timers throttled to once a minute while occluded: every tick is a suspension, never a miss.
+    expect(run([60_000, 120_000, 180_000, 240_000, 300_000], () => false)).not.toContain("hung");
+  });
+
+  it("still catches a hang that starts after a wake", () => {
+    expect(run([5_000, 3_605_000, 3_610_000, 3_615_000, 3_620_000], () => false)).toEqual(["ping", "ping", "ping", "ping", "hung"]);
+  });
+
+  it("ignores an answer to a ping older than the outstanding one", () => {
+    const pinged = livenessTick(startLiveness(0, 7), 5_000, config).state;
+    expect(livenessAnswered(pinged, 3).outstanding).not.toBeNull();
+    expect(livenessAnswered(pinged, null).outstanding).toBeNull();
   });
 });

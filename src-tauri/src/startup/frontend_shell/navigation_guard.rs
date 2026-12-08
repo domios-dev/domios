@@ -163,6 +163,12 @@ impl ShellNavigationGuard {
         decision
     }
 
+    /// An admitted Workspace App site; its navigations are app frames wherever they happen.
+    pub(super) fn is_app_frame(&self, url: &Url) -> bool {
+        tuple_origin(url)
+            .is_some_and(|origin| self.state.lock().app_frame_origins.contains(&origin))
+    }
+
     #[cfg(test)]
     pub(super) fn pending_permit(&self) -> Option<GuardedShellDocument> {
         self.state.lock().permit.map(|permit| permit.document)
@@ -269,6 +275,37 @@ pub(super) fn shell_navigation_decision(
         allowed,
         open_externally: !allowed && external_link(url, origin, api_origin).is_some(),
     }
+}
+
+/// A child app-surface webview loads its embed document; after that only app frames (admitted
+/// sites and srcdoc previews, which WKWebView and WebKitGTK route here as subframes) navigate.
+pub(super) fn app_surface_navigation_decision(
+    url: &Url,
+    embed: &Url,
+    api_origin: Option<&str>,
+    app_frame: bool,
+) -> ShellNavigationDecision {
+    let allowed = is_srcdoc_subframe_url(url) || app_frame || same_embed_document(url, embed);
+    let embed_origin = tuple_origin(embed);
+    ShellNavigationDecision {
+        allowed,
+        open_externally: !allowed
+            && external_link(url, embed_origin.as_deref(), api_origin).is_some(),
+    }
+}
+
+/// The embed page comes from the frontend's origin, or as a bundled asset through the app
+/// protocol, which WebKit reports as `tauri://localhost` and the host URL as `tauri.localhost`.
+fn same_embed_document(url: &Url, embed: &Url) -> bool {
+    let bundled = |url: &Url| {
+        url.host_str() == Some("tauri.localhost")
+            || (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+    };
+    let same_origin = tuple_origin(url).is_some_and(|origin| Some(origin) == tuple_origin(embed));
+    url.path() == embed.path()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (same_origin || (bundled(url) && bundled(embed)))
 }
 
 pub(super) fn evaluate_main_navigation(

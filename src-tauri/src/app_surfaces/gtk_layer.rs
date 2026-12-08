@@ -40,8 +40,9 @@ thread_local! {
     static INSET_BASIS: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
 }
 
-/// Moves a new child webview into the overlay layer and reports its content process crashes.
-pub(super) async fn adopt(
+/// Main thread, in the turn that created `child`: moves it into the overlay layer and reports its
+/// content process crashes. On the main thread `with_webview` runs before it returns.
+pub(super) fn adopt(
     app: &AppHandle,
     host: &CallerWebview,
     child: &CallerWebview,
@@ -53,7 +54,7 @@ pub(super) async fn adopt(
         }
     })
     .map_err(|error| format!("app surface: host webview unavailable: {error}"))?;
-    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let (sender, receiver) = std::sync::mpsc::channel();
     let label = child.label().to_owned();
     let app = app.clone();
     let app_id = app_id.to_owned();
@@ -62,9 +63,9 @@ pub(super) async fn adopt(
             let _ = sender.send(attach(label, &platform.inner(), app, app_id));
         })
         .map_err(|error| format!("app surface: webview unavailable: {error}"))?;
-    receiver
-        .await
-        .map_err(|_| "app surface: overlay placement was dropped".to_string())?
+    receiver.try_recv().map_err(|_| {
+        "app surface: overlay placement did not run in the creating turn".to_string()
+    })?
 }
 
 fn ensure_layer(host: &webkit2gtk::WebView) -> Result<(), String> {

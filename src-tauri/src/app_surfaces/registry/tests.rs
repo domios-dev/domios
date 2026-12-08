@@ -227,3 +227,23 @@ fn no_surface_shows_before_the_host_is_interactive() {
     gate.close();
     assert!(!gate.pass(vec![placement("a", true)])[0].visible);
 }
+
+#[test]
+fn pending_sync_schedules_again_after_a_clear_or_a_failed_schedule() {
+    let mut pending = PendingSync::default();
+    assert!(pending.merge(vec![entry("a", 1.0, true)]));
+    pending.clear();
+    assert!(
+        pending.merge(vec![entry("a", 2.0, true)]),
+        "a cleared queue schedules its next pass"
+    );
+    pending.unschedule();
+    assert!(
+        pending.merge(vec![entry("b", 3.0, true)]),
+        "a pass that was never scheduled is scheduled by the next merge"
+    );
+    assert_eq!(
+        pending.take(),
+        vec![entry("a", 2.0, true), entry("b", 3.0, true)]
+    );
+}
