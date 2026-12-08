@@ -15,9 +15,11 @@ mod start_recovery;
 mod surfaces;
 use main_thread::run_on_main_thread;
 use navigation_guard::{
-    app_surface_navigation_decision, evaluate_main_navigation, guarded_shell_document,
-    mark_frontend_active, navigate_main_guarded, GuardedShellDocument, ShellNavigationGuard,
+    evaluate_main_navigation, guarded_shell_document, mark_frontend_active, navigate_main_guarded,
+    GuardedShellDocument, ShellNavigationGuard,
 };
+#[cfg(any(not(windows), test))]
+use navigation_guard::app_surface_navigation_decision;
 #[cfg(test)]
 use navigation_guard::{
     same_document_without_fragment, shell_navigation_decision, ShellNavigationState,
@@ -742,6 +744,7 @@ fn next_generation(generation: &AtomicU64) -> Option<u64> {
 }
 
 /// Navigation guard of a child app-surface webview showing the embed document `embed`.
+#[cfg(not(windows))]
 pub(crate) fn app_surface_navigation_allowed(
     app: &codeterm_client_shell::app_runtime::AppHandle,
     url: &Url,
@@ -769,6 +772,7 @@ pub(crate) fn app_surface_navigation_allowed(
 }
 
 /// A popup or `target=_blank` link from an app surface opens in the OS browser, never in-app.
+#[cfg(not(windows))]
 pub(crate) fn open_app_surface_link(
     app: &codeterm_client_shell::app_runtime::AppHandle,
     url: &Url,

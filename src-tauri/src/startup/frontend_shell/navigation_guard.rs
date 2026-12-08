@@ -164,6 +164,7 @@ impl ShellNavigationGuard {
     }
 
     /// An admitted Workspace App site; its navigations are app frames wherever they happen.
+    #[cfg(not(windows))]
     pub(super) fn is_app_frame(&self, url: &Url) -> bool {
         tuple_origin(url)
             .is_some_and(|origin| self.state.lock().app_frame_origins.contains(&origin))
@@ -279,6 +280,7 @@ pub(super) fn shell_navigation_decision(
 
 /// A child app-surface webview loads its embed document; after that only app frames (admitted
 /// sites and srcdoc previews, which WKWebView and WebKitGTK route here as subframes) navigate.
+#[cfg(any(not(windows), test))]
 pub(super) fn app_surface_navigation_decision(
     url: &Url,
     embed: &Url,
@@ -296,6 +298,7 @@ pub(super) fn app_surface_navigation_decision(
 
 /// The embed page comes from the frontend's origin, or as a bundled asset through the app
 /// protocol, which WebKit reports as `tauri://localhost` and the host URL as `tauri.localhost`.
+#[cfg(any(not(windows), test))]
 fn same_embed_document(url: &Url, embed: &Url) -> bool {
     let bundled = |url: &Url| {
         url.host_str() == Some("tauri.localhost")
