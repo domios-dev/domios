@@ -632,7 +632,7 @@ Install an official channel app in one step, or add a saved Workspace App into a
 - `<slug>` — Workspace App slug (installed catalog slug or official channel app slug)
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
-- `--yes` — Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)
+- `--yes` — Approve owner consent when installing an official channel app that runs a backend or requests host permissions from an owner shell (agent tabs install official channel apps without --yes)
 
 #### `domios app launch`
 
