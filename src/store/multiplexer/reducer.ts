@@ -83,10 +83,16 @@ export type Action =
 function reconcileTabStatuses(
   prev: Record<string, TabStatus>,
   incoming: Record<string, TabStatus> | undefined,
+  prevTabs: Record<string, Tab>,
   tabs: Record<string, Tab>,
 ): Record<string, TabStatus> {
   const merged = incoming ? { ...prev, ...incoming } : { ...prev };
+  const snapshotCarriesTabs = Object.keys(tabs).length > 0;
   for (const id of Object.keys(merged)) {
+    if (!tabs[id] && !incoming?.[id] && (Boolean(prevTabs[id]) || snapshotCarriesTabs)) {
+      delete merged[id];
+      continue;
+    }
     if (
       merged[id] === "Waiting" &&
       !tabs[id]?.pending_prompt &&
@@ -301,10 +307,11 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         // Prefer the authoritative recently closed list when it is present.
         recently_closed: action.state.recently_closed ?? state.recently_closed,
         closed_structures: action.state.closed_structures ?? [],
-        // Keep newer live status events when a snapshot omits them.
+        // Keep newer live status events when a snapshot omits them, while pruning tabs gone from the snapshot.
         tabStatuses: reconcileTabStatuses(
           state.tabStatuses,
           action.state.tab_statuses,
+          state.tabs,
           mergedTabs,
         ),
         generation:

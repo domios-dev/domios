@@ -106,10 +106,12 @@ const send = (status?: ChatSendStatus["state"], extra: Partial<DeliverySend> = {
     retained_from: 1, error: null, correlationId: "token" } } : {}),
 });
 
-test("only unsettled, undismissed sends keep a hidden transcript live", () => {
+test("only written/unconfirmed undismissed sends keep a hidden transcript live", () => {
   assert.equal(awaitsTranscriptEcho([]), false);
   assert.equal(awaitsTranscriptEcho([send()]), true);
-  assert.equal(awaitsTranscriptEcho([send("held")]), true);
+  assert.equal(awaitsTranscriptEcho([send("held")]), false);
+  assert.equal(awaitsTranscriptEcho([send("written")]), true);
+  assert.equal(awaitsTranscriptEcho([send("held"), send("written")]), true);
   assert.equal(awaitsTranscriptEcho([send("submit_unconfirmed")]), true);
   assert.equal(awaitsTranscriptEcho([send("delivered")]), false);
   assert.equal(awaitsTranscriptEcho([send("failed")]), false);

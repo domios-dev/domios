@@ -93,11 +93,11 @@ export function deliveryState(send: DeliverySend): DeliveryState {
   return send.status?.state === "held" ? "queued" : "sending";
 }
 
-/** Echoes are recorded from the rendered projection, so a hidden chat stays live until its sends settle. */
+/** Echoes are recorded from the rendered projection once a send has been written; held/queued sends flush via host status events without keeping hidden tabs live. */
 export function awaitsTranscriptEcho(sends: readonly DeliverySend[]): boolean {
   return sends.some((send) => {
     const state = deliveryState(send);
-    return !send.dismissed && state !== "delivered" && state !== "failed";
+    return !send.dismissed && state !== "delivered" && state !== "failed" && state !== "queued";
   });
 }
 
