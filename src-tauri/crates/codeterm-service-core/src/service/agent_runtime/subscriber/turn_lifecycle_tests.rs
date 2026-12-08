@@ -285,3 +285,134 @@ async fn replayed_running_items_cannot_reopen_a_completed_command_or_turn() {
     let row = scene.session.cache.lock().snapshot().pop().unwrap();
     assert_eq!(row.tool_status.as_deref(), Some("completed"));
 }
+
+fn tool_row(id: &str, flow: Option<&str>, status: Option<&str>) -> ChatMsg {
+    ChatMsg {
+        id: id.into(),
+        kind: "tool_call".into(),
+        tool_flow_id: flow.map(str::to_string),
+        tool_status: status.map(str::to_string),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn settle_filter_settles_ended_and_unscoped_rows_without_touching_other_turns() {
+    let unscoped = tool_row("unscoped", None, Some("running"));
+    let own = tool_row("own", Some("ended"), Some("running"));
+    let other = tool_row("other", Some("live"), Some("running"));
+    let completed = tool_row("done", None, Some("completed"));
+    let interrupted = tool_row("stopped", Some("ended"), Some("interrupted"));
+    let plain = tool_row("plain", None, None);
+
+    assert!(turn_lifecycle::should_settle_tool(
+        &unscoped,
+        Some("ended"),
+        true
+    ));
+    assert!(turn_lifecycle::should_settle_tool(
+        &own,
+        Some("ended"),
+        true
+    ));
+    assert!(!turn_lifecycle::should_settle_tool(
+        &other,
+        Some("ended"),
+        true
+    ));
+
+    assert!(!turn_lifecycle::should_settle_tool(
+        &unscoped,
+        Some("ended"),
+        false
+    ));
+    assert!(turn_lifecycle::should_settle_tool(
+        &own,
+        Some("ended"),
+        false
+    ));
+    assert!(!turn_lifecycle::should_settle_tool(
+        &other,
+        Some("ended"),
+        false
+    ));
+
+    assert!(turn_lifecycle::should_settle_tool(&unscoped, None, false));
+    assert!(turn_lifecycle::should_settle_tool(&other, None, false));
+
+    for settled in [&completed, &interrupted, &plain] {
+        assert!(!turn_lifecycle::should_settle_tool(
+            settled,
+            Some("ended"),
+            true
+        ));
+        assert!(!turn_lifecycle::should_settle_tool(settled, None, true));
+    }
+}
+
+#[tokio::test]
+async fn lifecycle_interrupted_turn_settles_unscoped_running_tool_and_preserves_other_turn() {
+    let scene = fixtures::scene();
+    let item = |id: &str, flow: Option<&str>, status: &str| AgentRuntimeEvent::ChatItem {
+        thread_id: "thread".into(),
+        item: tool_row(id, flow, Some(status)),
+    };
+    publish(
+        &scene,
+        vec![
+            turn(Some("first"), RuntimeTurnState::Working),
+            item("unscoped", None, "running"),
+            item("own", Some("first"), "running"),
+            item("other", Some("other"), "running"),
+        ],
+        10,
+    )
+    .await;
+    let mut ended = turn(Some("first"), RuntimeTurnState::Idle);
+    if let AgentRuntimeEvent::TurnState { detail, .. } = &mut ended {
+        *detail = Some(RuntimeTurnDetail::Interrupted);
+    }
+    publish(&scene, vec![ended], 20).await;
+    assert_idle(&scene);
+    let rows = scene.session.cache.lock().snapshot();
+    for id in ["unscoped", "own"] {
+        let row = rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(row.tool_status.as_deref(), Some("interrupted"));
+        assert_eq!(row.tool_interrupted, Some(true));
+        assert_eq!(row.tool_completed_at_ms, Some(20));
+    }
+    let other = rows.iter().find(|row| row.id == "other").unwrap();
+    assert_eq!(other.tool_status.as_deref(), Some("running"));
+    assert_eq!(other.tool_interrupted, None);
+    assert_eq!(other.tool_completed_at_ms, None);
+
+    publish(
+        &scene,
+        vec![
+            turn(Some("live"), RuntimeTurnState::Working),
+            item("live-unscoped", None, "running"),
+        ],
+        30,
+    )
+    .await;
+    let mut stale = turn(Some("first"), RuntimeTurnState::Idle);
+    if let AgentRuntimeEvent::TurnState { detail, .. } = &mut stale {
+        *detail = Some(RuntimeTurnDetail::Interrupted);
+    }
+    publish(&scene, vec![stale], 40).await;
+    assert_eq!(
+        scene.session.context.lock().active_turn_id.as_deref(),
+        Some("live")
+    );
+    let live_unscoped = scene
+        .session
+        .cache
+        .lock()
+        .snapshot()
+        .into_iter()
+        .find(|row| row.id == "live-unscoped")
+        .unwrap();
+    assert_eq!(live_unscoped.tool_status.as_deref(), Some("running"));
+    assert_eq!(live_unscoped.tool_interrupted, None);
+    assert_eq!(live_unscoped.tool_completed_at_ms, None);
+}

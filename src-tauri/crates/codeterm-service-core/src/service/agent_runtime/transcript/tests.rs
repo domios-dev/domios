@@ -360,3 +360,145 @@ fn concurrent_refusal_next_tool_turn_settles_and_restore_retains_all_rows() {
         .iter()
         .any(|row| row.tool_status.as_deref() == Some("completed")));
 }
+
+#[test]
+fn restored_running_tool_rows_settle_as_interrupted_and_settled_rows_stay_unchanged() {
+    let running_no_flow = ChatMsg {
+        id: "call-unscoped".into(),
+        seq: 7,
+        kind: "tool_call".into(),
+        tool_status: Some("running".into()),
+        tool_started_at_ms: Some(10_000),
+        ..Default::default()
+    };
+    let running_scoped = ChatMsg {
+        id: "call-scoped".into(),
+        seq: 8,
+        kind: "tool_call".into(),
+        tool_flow_id: Some("turn-1".into()),
+        tool_status: Some("running".into()),
+        tool_started_at_ms: Some(11_000),
+        ..Default::default()
+    };
+    let completed = ChatMsg {
+        id: "call-done".into(),
+        seq: 9,
+        kind: "tool_call".into(),
+        tool_status: Some("completed".into()),
+        tool_started_at_ms: Some(1_000),
+        tool_completed_at_ms: Some(2_000),
+        ..Default::default()
+    };
+    let assistant = row("msg-1", 10, "assistant", "hello");
+
+    let settled = settle_restored_rows(
+        vec![
+            running_no_flow,
+            running_scoped,
+            completed.clone(),
+            assistant.clone(),
+        ],
+        42_000,
+    );
+    assert_eq!(settled.len(), 4);
+    for (item, seq, flow) in [(&settled[0], 7, None), (&settled[1], 8, Some("turn-1"))] {
+        assert_eq!(item.seq, seq);
+        assert_eq!(item.tool_flow_id.as_deref(), flow);
+        assert_eq!(item.tool_status.as_deref(), Some("interrupted"));
+        assert_eq!(item.tool_interrupted, Some(true));
+        assert_eq!(item.tool_completed_at_ms, Some(42_000));
+    }
+    assert_eq!(settled[2], completed);
+    assert_eq!(settled[3], assistant);
+}
+
+#[test]
+fn apply_restored_rows_settles_running_tools_in_cache_maps_and_archive() {
+    use super::super::events::{RuntimeEvent, RuntimeMaps};
+    use codeterm_plugin::agent_runtime::AgentRuntimeEvent;
+
+    let context = RuntimeContext {
+        epoch: 1,
+        thread_id: Some("thread".into()),
+        binding_nonce: "nonce".into(),
+        ..Default::default()
+    };
+    let cache = tracking_cache();
+    let maps = Mutex::new(RuntimeMaps::default());
+    assert!(maps.lock().prepare_restore(&context));
+
+    let running = ChatMsg {
+        id: "call-running".into(),
+        seq: 7,
+        kind: "tool_call".into(),
+        tool_status: Some("running".into()),
+        tool_started_at_ms: Some(5_000),
+        ..Default::default()
+    };
+    let completed = ChatMsg {
+        id: "call-completed".into(),
+        seq: 8,
+        kind: "tool_call".into(),
+        tool_status: Some("completed".into()),
+        tool_completed_at_ms: Some(6_000),
+        ..Default::default()
+    };
+    let assistant = row("reply", 9, "assistant", "done");
+
+    let ordinal = apply_restored_rows_at(
+        &cache,
+        &maps,
+        &context,
+        vec![running, completed, assistant],
+        99_000,
+        || true,
+    )
+    .unwrap();
+    assert_eq!(ordinal, 10);
+
+    let cached = cache.lock().snapshot();
+    let restored_running = cached
+        .iter()
+        .find(|item| item.id == "call-running")
+        .unwrap();
+    assert_eq!(restored_running.seq, 7);
+    assert_eq!(restored_running.tool_status.as_deref(), Some("interrupted"));
+    assert_eq!(restored_running.tool_interrupted, Some(true));
+    assert_eq!(restored_running.tool_completed_at_ms, Some(99_000));
+
+    let restored_completed = cached
+        .iter()
+        .find(|item| item.id == "call-completed")
+        .unwrap();
+    assert_eq!(restored_completed.tool_status.as_deref(), Some("completed"));
+    assert_eq!(restored_completed.tool_interrupted, None);
+    assert_eq!(restored_completed.tool_completed_at_ms, Some(6_000));
+
+    let dirty = cache.lock().take_archive_rows();
+    assert_eq!(
+        dirty
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["call-running"]
+    );
+    assert_eq!(dirty[0].tool_status.as_deref(), Some("interrupted"));
+
+    let patch = AgentRuntimeEvent::ChatItemPatch {
+        thread_id: "thread".into(),
+        item: ChatMsg {
+            id: "call-running".into(),
+            kind: "tool_call".into(),
+            tool_detail: Some("note".into()),
+            ..Default::default()
+        },
+    };
+    let Some(RuntimeEvent::ItemUpdated { item, .. }) =
+        events::translate_with_items(&patch, &mut maps.lock(), false)
+    else {
+        panic!("expected restored tool row in runtime maps");
+    };
+    assert_eq!(item.tool_status.as_deref(), Some("interrupted"));
+    assert_eq!(item.tool_interrupted, Some(true));
+    assert_eq!(item.tool_completed_at_ms, Some(99_000));
+}
