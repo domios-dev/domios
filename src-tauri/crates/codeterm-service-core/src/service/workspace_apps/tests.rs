@@ -714,12 +714,20 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
                     assert!(claims.agent.is_none());
                     assert_eq!(app_id, "app_remote");
                     assert_eq!(rel_path, "model.glb");
-                    assert_eq!(
-                        req.headers()
-                            .get(header::RANGE)
-                            .and_then(|v| v.to_str().ok()),
-                        Some("bytes=2-5")
-                    );
+                    let range = req
+                        .headers()
+                        .get(header::RANGE)
+                        .and_then(|v| v.to_str().ok());
+                    // Local tooling fetches the whole file; the browser asks for a range.
+                    let Some(range) = range else {
+                        let mut full = (StatusCode::OK, "0123456789").into_response();
+                        full.headers_mut().insert(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("model/gltf-binary"),
+                        );
+                        return full;
+                    };
+                    assert_eq!(range, "bytes=2-5");
                     let mut resp = (StatusCode::PARTIAL_CONTENT, "2345").into_response();
                     let headers = resp.headers_mut();
                     headers.insert(
@@ -804,6 +812,7 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
             .await
             .unwrap();
         assert_eq!(tooling.status(), 200, "local tooling reaches remote apps");
+        assert_eq!(tooling.text().await.unwrap(), "0123456789");
     } else {
         assert_eq!(
             mesh_origin, origin,
