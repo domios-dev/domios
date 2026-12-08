@@ -491,3 +491,74 @@ fn plugin_action_activity_maps_channel_operations() {
     assert_eq!(refresh_activity.kind, "channel");
     assert_eq!(refresh_activity.label, "Refreshing demo…");
 }
+
+#[test]
+fn agent_install_requires_guard_allows_only_verified_official_channels() {
+    let make = |kind: &str,
+                plugin_id: Option<&str>,
+                from_dir: Option<&str>,
+                channel: Option<&str>| PluginManagerAction {
+        kind: kind.into(),
+        plugin_id: plugin_id.map(str::to_string),
+        from_dir: from_dir.map(str::to_string),
+        id_override: None,
+        channel: channel.map(str::to_string),
+        url: None,
+        name: None,
+        permission: None,
+        permission_source: Default::default(),
+        allowed: false,
+        force: false,
+        remove_data: false,
+        allow_hosts: Vec::new(),
+        disallow_hosts: Vec::new(),
+        values: Default::default(),
+    };
+    let official_channels = |ch: &str| matches!(ch, "codeterm-core" | "codeterm-plugins");
+
+    // Verified official channels skip the third-party agent staging guard.
+    assert!(!agent_install_requires_guard_with(
+        &make("install", Some("studio"), None, Some("codeterm-plugins")),
+        official_channels,
+    ));
+    assert!(!agent_install_requires_guard_with(
+        &make("install", Some("browser"), None, Some("codeterm-core")),
+        official_channels,
+    ));
+
+    // Unverified/shadowed official channel name still stays guarded.
+    assert!(agent_install_requires_guard_with(
+        &make("install", Some("studio"), None, Some("codeterm-plugins")),
+        |_| false,
+    ));
+
+    // User-added channels, channel-less installs (even with an official-looking plugin id),
+    // and --from-dir (even when combined with an official channel name) all stay guarded.
+    assert!(agent_install_requires_guard_with(
+        &make("install", Some("studio"), None, Some("community")),
+        official_channels,
+    ));
+    assert!(agent_install_requires_guard_with(
+        &make("install", Some("browser"), None, None),
+        official_channels,
+    ));
+    assert!(agent_install_requires_guard_with(
+        &make("install", Some("studio"), Some("/tmp/local"), None),
+        official_channels,
+    ));
+    assert!(agent_install_requires_guard_with(
+        &make(
+            "install",
+            Some("studio"),
+            Some("/tmp/local"),
+            Some("codeterm-plugins"),
+        ),
+        official_channels,
+    ));
+
+    // Non-install actions do not trigger the install staging guard.
+    assert!(!agent_install_requires_guard_with(
+        &make("update", Some("studio"), None, None),
+        official_channels,
+    ));
+}

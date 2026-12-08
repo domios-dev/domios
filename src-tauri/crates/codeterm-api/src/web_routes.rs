@@ -844,7 +844,7 @@ pub async fn plugin_action(
     // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        if is_agent_tab && action.kind == "install" {
+        if is_agent_tab && commands::plugins::agent_install_requires_guard(&action) {
             codeterm_service_core::service::workspace_apps::channel_apps::with_agent_plugin_install_guard(
                 || commands::plugins::run_action(action, svc.as_ref()),
             )

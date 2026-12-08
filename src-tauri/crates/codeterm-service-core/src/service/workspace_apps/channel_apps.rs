@@ -42,6 +42,15 @@ pub enum ChannelInstallCaller {
     Agent,
 }
 
+/// Provenance of the bundle being installed, resolved from its source channel by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelInstallSource {
+    /// A registered official channel (`codeterm-core`, `codeterm-plugins`) at its official URL.
+    Official,
+    /// Local directories, `.dompl`/`.domapp` packages and user-added channels.
+    ThirdParty,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelAppCandidate {
     pub channel: String,
@@ -261,8 +270,10 @@ pub fn filter_for_capabilities_audience(
         .collect()
 }
 
+/// Agents install official-channel bundles without consent; every third-party source needs the owner.
 pub fn decide_channel_app_install(
     caller: ChannelInstallCaller,
+    source: ChannelInstallSource,
     profile: &ChannelInstallConsentProfile,
     owner_confirmed: bool,
     already_accepted: bool,
@@ -275,15 +286,22 @@ pub fn decide_channel_app_install(
 
     let reasons = vec!["new_grants".to_string()];
     let detail = describe_consent_grants(profile);
-    match caller {
-        ChannelInstallCaller::Agent => ChannelInstallDecision::RequireOwnerConsent {
-            reasons,
-            message: format!(
-                "Official app '{}' (plugin '{}') {detail} and requires owner consent; agents cannot install it or bypass consent. Ask the owner to install it from Store > Apps or run `domios app install {} --yes`.",
-                profile.slug, profile.plugin_id, profile.slug
-            ),
-        },
-        ChannelInstallCaller::Owner => {
+    match (caller, source) {
+        (ChannelInstallCaller::Agent, ChannelInstallSource::Official) => {
+            ChannelInstallDecision::Allow {
+                record_consent: false,
+            }
+        }
+        (ChannelInstallCaller::Agent, ChannelInstallSource::ThirdParty) => {
+            ChannelInstallDecision::RequireOwnerConsent {
+                reasons,
+                message: format!(
+                    "Plugin '{}' (app '{}') comes from a non-official source and {detail}; it requires owner consent and agents cannot install it or bypass consent. Ask the owner to install it from the Store.",
+                    profile.plugin_id, profile.slug
+                ),
+            }
+        }
+        (ChannelInstallCaller::Owner, _) => {
             if owner_confirmed || already_accepted {
                 ChannelInstallDecision::Allow {
                     record_consent: !already_accepted,
@@ -530,9 +548,10 @@ pub fn extract_plugin_consent_profile(
     }
 }
 
-/// Fail-closed staging verifier for agent-initiated plugin installs (`/api/plugins/action`).
-/// Runs inside `stage_and_activate` on the exact staged directory before activation, refusing
-/// unless `plugin.json` parses cleanly and declares zero app backends and zero sensitive permissions.
+/// Fail-closed staging verifier for agent-initiated third-party plugin installs (`/api/plugins/action`
+/// from a local directory or a non-official channel). Runs inside `stage_and_activate` on the exact
+/// staged directory before activation, refusing unless `plugin.json` parses cleanly and declares
+/// zero app backends and zero sensitive permissions.
 pub fn verify_staged_plugin_install_for_agent(id: &str, staged_dir: &Path) -> Result<(), String> {
     let manifest = PluginManifest::load(&staged_dir.join("plugin.json")).map_err(|error| {
         format!(
@@ -548,7 +567,13 @@ pub fn verify_staged_plugin_install_for_agent(id: &str, staged_dir: &Path) -> Re
     if !profile.requires_owner_consent() {
         return Ok(());
     }
-    match decide_channel_app_install(ChannelInstallCaller::Agent, &profile, false, false) {
+    match decide_channel_app_install(
+        ChannelInstallCaller::Agent,
+        ChannelInstallSource::ThirdParty,
+        &profile,
+        false,
+        false,
+    ) {
         ChannelInstallDecision::RequireOwnerConsent { message, .. } => {
             Err(format!("{CONSENT_REQUIRED_ERROR_PREFIX}{message}"))
         }
@@ -698,7 +723,15 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
     } else {
         false
     };
-    match decide_channel_app_install(caller, &profile, accept_consent, already_accepted) {
+    let source = if codeterm_plugins::is_registered_official_channel(
+        data_root,
+        OFFICIAL_PLUGIN_CHANNEL_NAME,
+    ) {
+        ChannelInstallSource::Official
+    } else {
+        ChannelInstallSource::ThirdParty
+    };
+    match decide_channel_app_install(caller, source, &profile, accept_consent, already_accepted) {
         ChannelInstallDecision::Allow { record_consent } => {
             if record_consent {
                 ledger.accept_identity(&identity).map_err(|error| {

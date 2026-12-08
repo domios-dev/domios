@@ -65,6 +65,64 @@ fn set_system_channel_source(root: &Path, plugins: &[(&str, &str)]) {
 }
 
 #[test]
+fn official_channel_names_resolve_only_from_their_official_url() {
+    with_data_root(|root| {
+        let previous_default = std::env::var("CODETERM_PLUGIN_CHANNEL_URL").ok();
+        let official = root.join("official-home");
+        let foreign = root.join("foreign-home");
+        write_channel(&official, DEFAULT_PLUGIN_CHANNEL_NAME, &[("demo", "demo")]);
+        write_channel(&foreign, DEFAULT_PLUGIN_CHANNEL_NAME, &[("demo", "demo")]);
+        std::env::set_var("CODETERM_PLUGIN_CHANNEL_URL", &official);
+        // Virtual system channel only ever materializes from system_channel_url().
+        assert!(is_registered_official_channel_in_ctx(SYSTEM_CHANNEL_NAME));
+        assert!(!is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+        ensure_default_plugin_channel().unwrap();
+        assert!(is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+
+        let foreign_url = foreign.display().to_string();
+        for name in [
+            Some(DEFAULT_PLUGIN_CHANNEL_NAME.to_string()),
+            Some(SYSTEM_CHANNEL_NAME.to_string()),
+            None,
+        ] {
+            let error = add_channel(&foreign_url, name).unwrap_err();
+            assert!(
+                error.contains("reserved for the official channel"),
+                "{error}"
+            );
+        }
+        let registry = read_channel_registry().unwrap();
+        assert_eq!(
+            registry.channels[DEFAULT_PLUGIN_CHANNEL_NAME].url,
+            official.display().to_string()
+        );
+        assert!(is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+
+        add_channel(&foreign_url, Some("community".into())).unwrap();
+        assert!(!is_registered_official_channel_in_ctx("community"));
+
+        // A pre-existing registry entry pointing an official name at a non-official URL fails closed.
+        let mut tampered = read_channel_registry().unwrap();
+        tampered
+            .channels
+            .get_mut(DEFAULT_PLUGIN_CHANNEL_NAME)
+            .unwrap()
+            .url = foreign_url;
+        write_channel_registry(&tampered).unwrap();
+        assert!(!is_registered_official_channel_in_ctx(
+            DEFAULT_PLUGIN_CHANNEL_NAME
+        ));
+        restore_env("CODETERM_PLUGIN_CHANNEL_URL", previous_default);
+    });
+}
+
+#[test]
 fn default_channel_url_change_preserves_installed_plugin_updates() {
     with_data_root(|root| {
         let previous_default = std::env::var("CODETERM_PLUGIN_CHANNEL_URL").ok();

@@ -31,6 +31,7 @@ pub(super) fn add_channel(
     let temp_name = name_override
         .clone()
         .unwrap_or_else(|| safe_channel_name(url));
+    refuse_official_channel_shadow(&temp_name, url)?;
     let cache_path = channels_root().join(&temp_name);
     if cache_path.exists() {
         fs::remove_dir_all(&cache_path)
@@ -45,6 +46,10 @@ pub(super) fn add_channel(
         }
     };
     let name = name_override.unwrap_or_else(|| manifest.name.clone());
+    if let Err(error) = refuse_official_channel_shadow(&name, url) {
+        let _ = fs::remove_dir_all(&cache_path);
+        return Err(error);
+    }
     let final_path = channels_root().join(&name);
     if final_path != cache_path {
         if final_path.exists() {
@@ -78,6 +83,42 @@ pub(super) fn add_channel(
         "message": format!("Added plugin channel '{}'", name),
         "name": name,
     }))
+}
+
+/// Official URL for an official channel name (`codeterm-core`, `codeterm-plugins`),
+/// or `None` for any other channel.
+pub fn official_channel_url(name: &str) -> Option<String> {
+    match name {
+        SYSTEM_CHANNEL_NAME => Some(system_channel_url()),
+        DEFAULT_PLUGIN_CHANNEL_NAME => Some(default_plugin_channel_url()),
+        _ => None,
+    }
+}
+
+/// Official channel names are provenance: only their official URL may register under them.
+fn refuse_official_channel_shadow(name: &str, url: &str) -> Result<(), String> {
+    match official_channel_url(name) {
+        Some(official) if official != url => Err(format!(
+            "channel name '{name}' is reserved for the official channel; add this channel under another name"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// True only when `name` is an official channel resolving to its official URL.
+/// `codeterm-core` resolves only from `system_channel_url()` even before first materialization;
+/// `codeterm-plugins` must be registered at its official URL.
+pub(super) fn is_registered_official_channel_in_ctx(name: &str) -> bool {
+    let Some(official) = official_channel_url(name) else {
+        return false;
+    };
+    let Ok(registry) = read_channel_registry() else {
+        return false;
+    };
+    match registry.channels.get(name) {
+        Some(ch) => ch.url == official,
+        None => name == SYSTEM_CHANNEL_NAME,
+    }
 }
 
 pub(super) fn list_channels() -> Result<serde_json::Value, String> {

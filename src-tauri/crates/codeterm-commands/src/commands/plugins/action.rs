@@ -391,6 +391,34 @@ fn is_protected_channel(channel: &str) -> bool {
     PROTECTED_PLUGIN_CHANNELS.contains(&channel)
 }
 
+/// Pure guard selector for agent-tab `/api/plugins/action` requests.
+/// Skips the fail-closed third-party staging guard only when the install is proven to come from a
+/// verified official channel; `--from-dir`, user-added channels, and channel-less installs (which
+/// search every registered channel) stay guarded. Never decides from `plugin_id` or display text.
+pub fn agent_install_requires_guard_with(
+    action: &PluginManagerAction,
+    is_official_channel: impl Fn(&str) -> bool,
+) -> bool {
+    if action.kind != "install" {
+        return false;
+    }
+    if action.from_dir.is_some() {
+        return true;
+    }
+    match action.channel.as_deref() {
+        Some(channel) => !is_official_channel(channel),
+        None => true,
+    }
+}
+
+/// Resolves official-channel provenance against the active plugin channel registry.
+pub fn agent_install_requires_guard(action: &PluginManagerAction) -> bool {
+    let data_root = super::cli::plugin_ctx().data_root;
+    agent_install_requires_guard_with(action, |channel| {
+        codeterm_plugins::is_registered_official_channel(&data_root, channel)
+    })
+}
+
 fn remove_channel_plugins(channel: &str, force: bool) -> Result<(), String> {
     let installed = run_plugin_cli(&["plugin", "list", "--json"])?;
     let ids: Vec<String> = installed

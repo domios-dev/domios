@@ -26,8 +26,8 @@ mod agent_surface;
 mod archive_channel;
 mod channel;
 pub use channel::{
-    channel_kind, fetch_channel, materialize_channel, refresh_fetched_channel,
-    refresh_materialized_channel, validate_channel_name,
+    channel_kind, fetch_channel, materialize_channel, official_channel_url,
+    refresh_fetched_channel, refresh_materialized_channel, validate_channel_name,
 };
 mod channel_failure;
 pub use channel_failure::{ChannelFailure, ChannelFailureKind};
@@ -371,6 +371,16 @@ pub fn read_cached_channel_snapshot(data_root: &Path, channel_name: &str) -> Cac
         version: None,
     });
     channel::read_cached_channel_snapshot_in_ctx(channel_name)
+}
+
+/// True only when `channel_name` is an official channel (`codeterm-core`, `codeterm-plugins`)
+/// resolving to its official URL; never decided from a plugin id.
+pub fn is_registered_official_channel(data_root: &Path, channel_name: &str) -> bool {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: None,
+    });
+    channel::is_registered_official_channel_in_ctx(channel_name)
 }
 
 /// Resolves a channel plugin's validated relative path string (rejecting path traversal).

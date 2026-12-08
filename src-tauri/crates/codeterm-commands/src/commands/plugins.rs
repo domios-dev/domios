@@ -7,8 +7,10 @@ mod settings;
 mod snapshot;
 mod view;
 
-pub use action::run_action;
-pub use action::PluginManagerAction;
+pub use action::{
+    agent_install_requires_guard, agent_install_requires_guard_with, run_action,
+    PluginManagerAction,
+};
 pub use host_action::{
     view_host_action, view_host_download, view_host_input, DocumentStamp, HostActionRequest,
     PickedSource,
