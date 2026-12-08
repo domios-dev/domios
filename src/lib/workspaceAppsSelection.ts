@@ -41,6 +41,21 @@ function emitActivation(workspaceId: string, appId: string, peerId: string | nul
   for (const listener of activationListeners) listener(event);
 }
 
+/**
+ * An app open as a tab belongs to its workspace: when the user switches to another local workspace
+ * it closes instead of covering that workspace's main pane. Opening an app in another workspace
+ * switches to it, which never counts as leaving it behind.
+ */
+export function appSelectionLeftBehind(
+  current: WorkspaceAppsSelection,
+  previousWorkspaceId: string | null,
+  nextWorkspaceId: string | null,
+): boolean {
+  if (previousWorkspaceId === null || nextWorkspaceId === null || previousWorkspaceId === nextWorkspaceId) return false;
+  if (current.activeAppId === null || current.activeAppPeerId || current.activeAppWorkspaceId === null) return false;
+  return current.activeAppWorkspaceId !== nextWorkspaceId;
+}
+
 export const workspaceAppsSelectionStore = {
   openApp(workspaceId: string, appId: string, peerId?: string | null) {
     const normalizedPeerId = normalizeAppPeerId(peerId);

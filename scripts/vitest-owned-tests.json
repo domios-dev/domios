@@ -583,6 +583,7 @@
   "src/components/Apps/SidebarAppsRows.test.tsx",
   "src/components/Apps/sidebarAppDropModel.test.ts",
   "src/lib/workspaceAppsSidebarModel.test.ts",
+  "src/lib/workspaceAppsSelection.test.ts",
   "packages/chat-ui/src/blocks/CanvasBoardSurface.test.tsx",
   "apps/canvas/src/canvasAppPort.test.ts",
   "apps/canvas/src/CanvasApp.test.tsx",

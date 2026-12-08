@@ -11,6 +11,7 @@ import type { Tab, Workspace } from "../../lib/types";
 import type { Notification } from "../../lib/notificationTypes";
 import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 import {
+  appSelectionLeftBehind,
   useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
@@ -179,6 +180,18 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (activeWorkspaceId) {
       workspaceAppWindowStore.setActiveWorkspace(activeWorkspaceId);
+    }
+  }, [activeWorkspaceId]);
+
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const settledWorkspaceIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    const previous = settledWorkspaceIdRef.current;
+    settledWorkspaceIdRef.current = activeWorkspaceId;
+    if (appSelectionLeftBehind(selectionRef.current, previous, activeWorkspaceId)) {
+      workspaceAppsSelectionStore.close();
     }
   }, [activeWorkspaceId]);
 
