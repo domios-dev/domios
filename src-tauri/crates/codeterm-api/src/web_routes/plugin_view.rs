@@ -312,4 +312,6 @@ pub async fn plugin_action(
 }
 
 #[cfg(test)]
+mod origin_tests;
+#[cfg(test)]
 mod tests;

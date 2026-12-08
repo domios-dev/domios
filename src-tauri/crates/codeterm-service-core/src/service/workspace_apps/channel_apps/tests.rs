@@ -548,9 +548,11 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
         id
     };
     let ledger = ConsentLedger::default();
-    for (restricted_tab, expected_word) in
-        [(&confined_tab, "confined"), (&neighbor_tab, "neighbor")]
-    {
+    for (restricted_tab, expected_word) in [
+        (confined_tab.as_str(), "confined"),
+        (neighbor_tab.as_str(), "neighbor"),
+        ("missing-tab-id", "no longer open"),
+    ] {
         let err = try_install_official_channel_app_with_ledger(
             &fixture.service,
             Some(restricted_tab),

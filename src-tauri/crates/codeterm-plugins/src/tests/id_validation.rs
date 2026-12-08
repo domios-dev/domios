@@ -25,13 +25,18 @@ fn plugin_id_rejects_traversal_empty_reserved_and_system_ids() {
     assert!(is_official_channel_name("codeterm-plugins."));
     assert!(is_official_channel_name("codeterm-core."));
     assert!(is_official_channel_name("Codeterm-Plugins."));
-    for reserved in SYSTEM_PLUGIN_IDS {
+    for reserved in SYSTEM_PLUGIN_IDS
+        .iter()
+        .copied()
+        .chain(["chat-preprocessor"])
+    {
         let trailing_dot = format!("{reserved}.");
         let mut chars = reserved.chars();
         let first = chars.next().unwrap().to_ascii_uppercase();
         let mixed_case_trailing_dot = format!("{first}{}.", chars.as_str());
         assert!(PluginId::parse(trailing_dot.clone()).is_err());
         assert!(validate_channel_name(&trailing_dot).is_err());
+        assert!(is_reserved_system_id(reserved));
         assert!(is_reserved_system_id(&trailing_dot));
         assert!(is_reserved_system_id(&mixed_case_trailing_dot));
     }

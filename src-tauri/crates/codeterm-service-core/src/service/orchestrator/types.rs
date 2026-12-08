@@ -194,6 +194,8 @@ pub struct SpawnAgentParams {
     /// Authenticated control ownership carried to the spawned tab (peer identity
     /// re-stamped at the relay boundary, never trusted from the payload).
     pub ownership: Option<codeterm_types::pty::RemoteOwnership>,
+    /// Immutable remote mesh peer id inherited from a remote-origin caller or direct remote spawn.
+    pub remote_origin_peer_id: Option<String>,
     /// Provider decides flag syntax via `AgentProvider::model_launch_args`.
     pub model: Option<String>,
     pub speed: Option<String>,

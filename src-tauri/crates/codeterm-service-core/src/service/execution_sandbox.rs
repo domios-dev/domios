@@ -60,7 +60,9 @@ pub fn refuse_confined_mesh_delegation(
 pub fn refuse_confined_install(svc: &ServiceContext, tab_id: &str) -> Result<(), String> {
     let mux = svc.mux.read();
     let Some(tab) = mux.get_tab(tab_id) else {
-        return Ok(());
+        return Err(format!(
+            "Tab '{tab_id}' is no longer open and cannot install plugins or apps"
+        ));
     };
     if let Some(policy) = &tab.restorable_launch.execution_sandbox {
         let mode = requested_label(&policy.intent);

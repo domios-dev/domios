@@ -349,8 +349,10 @@ async fn rest_export_download_multipart_preview_and_consent_gated_import_round_t
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let agent_imported: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(agent_imported["slug"], "exec-agent-app");
+    let isolated_ledger =
+        ConsentLedger::persistent(h.fixture.service.data_dir().join("team-template-consent"));
     assert_eq!(
-        ConsentLedger::global().accepted_actor(&exec_consent_id),
+        isolated_ledger.accepted_actor(&exec_consent_id),
         Some(ConsentActor::AgentTab {
             tab_id: h.tab_a_id.clone(),
         })
@@ -451,7 +453,7 @@ async fn rest_export_download_multipart_preview_and_consent_gated_import_round_t
         "1.24.0"
     );
     assert_eq!(
-        ConsentLedger::global().accepted_actor(&exec_consent_id),
+        isolated_ledger.accepted_actor(&exec_consent_id),
         Some(ConsentActor::Owner)
     );
 
@@ -491,4 +493,186 @@ async fn rest_export_download_multipart_preview_and_consent_gated_import_round_t
         .as_str()
         .unwrap()
         .contains("SKILL.md"));
+}
+
+#[tokio::test]
+async fn open_with_save_or_backend_and_save_route_refuse_confined_and_non_full_tabs() {
+    use codeterm_types::pty::RemoteOwnership;
+
+    let h = setup();
+    let isolated_tab = {
+        let mut mux = h.fixture.service.mux.write();
+        let id = mux.create_tab(&h.ws_id).expect("isolated tab");
+        if let Some(tab) = mux.get_tab_mut(&id) {
+            tab.title = "Isolated".into();
+            tab.session_binding_nonce = Some("nonce-iso".into());
+            tab.ownership = Some(RemoteOwnership {
+                controller_title: "Remote".into(),
+                controller_tab_id: Some("remote-tab".into()),
+                peer_id: "peer-readonly".into(),
+                peer_name: "peer-readonly".into(),
+                team: None,
+            });
+            tab.remote_origin_peer_id = Some("peer-readonly".into());
+        }
+        id
+    };
+    let isolated_token = h
+        .fixture
+        .service
+        .mint_tab_credential(&isolated_tab, "nonce-iso")
+        .expect("mint isolated tab token");
+
+    // Ephemeral open (save=false, backend=None) succeeds, then POST /api/apps/{id}/save is refused 403.
+    let mut ephemeral_apps = Vec::new();
+    for (token, expected) in [
+        (&h.confined_tab_token, "confined"),
+        (&isolated_token, "Full access"),
+    ] {
+        let (status, _, body) = send_request(
+            &h.state,
+            Method::POST,
+            "/api/apps/open",
+            token,
+            Some("application/json"),
+            serde_json::to_vec(&json!({
+                "title": "Ephemeral",
+                "icon": "box",
+                "description": "Ephemeral static view",
+                "html": "<html><body>Hi</body></html>"
+            }))
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let opened: Value = serde_json::from_slice(&body).unwrap();
+        let app_id = opened["app_id"].as_str().unwrap().to_string();
+        ephemeral_apps.push(app_id.clone());
+
+        // POST /api/apps/open with save: true -> 403 forbidden.
+        let (status, _, body) = send_request(
+            &h.state,
+            Method::POST,
+            "/api/apps/open",
+            token,
+            Some("application/json"),
+            serde_json::to_vec(&json!({
+                "title": "SavedAttempt",
+                "icon": "box",
+                "description": "Blocked save",
+                "html": "<html><body>No</body></html>",
+                "save": true,
+                "slug": "blocked-save"
+            }))
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+        let err: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(err["error"], "forbidden");
+        assert!(
+            err["message"].as_str().unwrap_or("").contains(expected),
+            "{err}"
+        );
+
+        // POST /api/apps/open with backend -> 403 forbidden.
+        let (status, _, body) = send_request(
+            &h.state,
+            Method::POST,
+            "/api/apps/open",
+            token,
+            Some("application/json"),
+            serde_json::to_vec(&json!({
+                "title": "BackendAttempt",
+                "icon": "box",
+                "description": "Blocked backend",
+                "html": "<html><body>No</body></html>",
+                "backend": { "command": "node", "args": ["server.mjs"], "mount": "/api" }
+            }))
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+        let err: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(err["error"], "forbidden");
+        assert!(
+            err["message"].as_str().unwrap_or("").contains(expected),
+            "{err}"
+        );
+
+        // POST /api/apps/{id}/save -> 403 forbidden.
+        let (status, _, body) = send_request(
+            &h.state,
+            Method::POST,
+            &format!("/api/apps/{app_id}/save"),
+            token,
+            Some("application/json"),
+            serde_json::to_vec(&json!({ "slug": "blocked-save-later" })).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+        let err: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(err["error"], "forbidden");
+        assert!(
+            err["message"].as_str().unwrap_or("").contains(expected),
+            "{err}"
+        );
+    }
+
+    // Even after self-releasing ownership, the non-Full-origin tab remains refused on save.
+    h.fixture
+        .service
+        .release_remote_ownership(&isolated_tab, Some(&isolated_tab))
+        .expect("self-release");
+    let isolated_app_id = &ephemeral_apps[1];
+    let (status, _, body) = send_request(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{isolated_app_id}/save"),
+        &isolated_token,
+        Some("application/json"),
+        serde_json::to_vec(&json!({ "slug": "blocked-after-release" })).unwrap(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    // Unconfined local agent tab still succeeds on open(save=true) and save.
+    let (status, _, body) = send_request(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        &h.tab_a_token,
+        Some("application/json"),
+        serde_json::to_vec(&json!({
+            "title": "AllowedSave",
+            "icon": "box",
+            "description": "Local agent saved app",
+            "html": "<html><body>Ok</body></html>",
+            "save": true,
+            "slug": "allowed-agent-save"
+        }))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 }

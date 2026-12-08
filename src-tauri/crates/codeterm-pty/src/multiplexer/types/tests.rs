@@ -226,6 +226,7 @@ fn tab_with(id: &str, backing: TabBacking) -> Tab {
         spawned_by_tab_id: None,
         neighbor_authority: None,
         ownership: None,
+        remote_origin_peer_id: None,
         title_level: TitleLevel::Default,
         chat_view: false,
         pending_prompt: None,

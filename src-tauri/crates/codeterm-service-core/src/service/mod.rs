@@ -153,6 +153,7 @@ pub use execution_sandbox::{
     refuse_confined_install as execution_sandbox_refuse_confined_install,
     refuse_confined_mesh_delegation as execution_sandbox_refuse_confined_mesh_delegation,
 };
+pub use spawn::inherit_remote_origin_agent_spawn;
 mod folder_trust_carryover;
 
 mod output;

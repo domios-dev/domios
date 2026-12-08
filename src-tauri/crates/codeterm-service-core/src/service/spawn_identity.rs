@@ -3,6 +3,81 @@ use codeterm_lanes::spawn_identity::first_live_tab_id;
 use super::{AgentSpawnSpec, SpawnTabSpec};
 use crate::multiplexer::types::TaskBinding;
 
+fn non_empty_peer(peer: Option<&str>) -> Option<String> {
+    peer.map(str::trim)
+        .filter(|peer| !peer.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn remote_origin_peer_of(tab: &crate::multiplexer::types::Tab) -> Option<String> {
+    non_empty_peer(tab.remote_origin_peer_id.as_deref())
+        .or_else(|| non_empty_peer(tab.ownership.as_ref().map(|owner| owner.peer_id.as_str())))
+        .or_else(|| non_empty_peer(tab.report_target_mesh_peer.as_deref()))
+}
+
+fn remote_origin_from_params(params: &crate::service::SpawnAgentParams) -> Option<String> {
+    non_empty_peer(params.remote_origin_peer_id.as_deref())
+        .or_else(|| {
+            non_empty_peer(
+                params
+                    .ownership
+                    .as_ref()
+                    .map(|owner| owner.peer_id.as_str()),
+            )
+        })
+        .or_else(|| {
+            non_empty_peer(
+                params
+                    .remote_task_binding
+                    .as_ref()
+                    .map(|binding| binding.origin_peer_id.as_str()),
+            )
+        })
+        .or_else(|| non_empty_peer(params.report_target_mesh_peer.as_deref()))
+}
+
+pub fn inherit_remote_origin_agent_spawn(
+    svc: &crate::service::ServiceContext,
+    params: &mut crate::service::SpawnAgentParams,
+    header_caller: Option<&str>,
+) {
+    let inherited = {
+        let mux = svc.mux.read();
+        [
+            header_caller,
+            params.spawned_by_tab_id.as_deref(),
+            params.creator_tab_id.as_deref(),
+            params.parent_tab_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|tab_id| mux.get_tab(tab_id).and_then(remote_origin_peer_of))
+    };
+    if let Some(origin) = inherited.or_else(|| remote_origin_from_params(params)) {
+        if non_empty_peer(params.remote_origin_peer_id.as_deref()).is_none() {
+            params.remote_origin_peer_id = Some(origin);
+        }
+    }
+}
+
+pub(crate) fn inherit_remote_origin_from_callers(
+    mux: &mut crate::multiplexer::state::MultiplexerState,
+    tab_id: &str,
+    callers: &[Option<&str>],
+) {
+    let inherited = callers
+        .iter()
+        .flatten()
+        .find_map(|caller_id| mux.get_tab(caller_id).and_then(remote_origin_peer_of));
+    if let Some(origin) = inherited {
+        if let Some(tab) = mux.get_tab_mut(tab_id) {
+            if tab.remote_origin_peer_id.is_none() {
+                tab.remote_origin_peer_id = Some(origin);
+            }
+        }
+    }
+}
+
 pub(crate) fn stamp_launch_authority(
     tab: &mut crate::multiplexer::types::Tab,
     params: &crate::service::SpawnAgentParams,
@@ -32,6 +107,9 @@ pub(crate) fn stamp_launch_authority(
         if !binding.origin_peer_id.is_empty() {
             tab.report_target_mesh_peer = Some(binding.origin_peer_id.clone());
         }
+    }
+    if tab.remote_origin_peer_id.is_none() {
+        tab.remote_origin_peer_id = remote_origin_from_params(params);
     }
 }
 

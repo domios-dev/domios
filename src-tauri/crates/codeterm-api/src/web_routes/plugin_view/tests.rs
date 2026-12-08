@@ -688,12 +688,24 @@ async fn plugin_action_route_allows_unconfined_local_agent_sources_and_refuses_c
         assert!(!data_root.join("plugins/local-backend").exists());
     }
 
-    // 3. Reserved system plugin ids and codeterm-core channel shadowing remain refused 403.
+    // 3. Reserved system plugin ids (including embedded codeterm-core chat-preprocessor) and
+    //    codeterm-core channel shadowing remain refused 403.
+    let chat_preproc_src = data_root.join("chat-preprocessor-spoof");
+    write_backend_plugin(&chat_preproc_src, "chat-preprocessor", "9.9.9");
     for payload in [
         serde_json::json!({
             "kind": "install",
             "fromDir": local_backend.display().to_string(),
             "idOverride": "browser"
+        }),
+        serde_json::json!({
+            "kind": "install",
+            "fromDir": chat_preproc_src.display().to_string()
+        }),
+        serde_json::json!({
+            "kind": "install",
+            "fromDir": local_backend.display().to_string(),
+            "idOverride": "chat-preprocessor"
         }),
         serde_json::json!({
             "kind": "install",
@@ -716,6 +728,7 @@ async fn plugin_action_route_allows_unconfined_local_agent_sources_and_refuses_c
         assert!(body.contains("reserved"), "{body}");
     }
     assert!(!data_root.join("plugins/browser").exists());
+    assert!(!data_root.join("plugins/chat-preprocessor").exists());
 
     // 4. Local unconfined agent `--from-dir` install of a subprocess + secrets + backend plugin
     //    succeeds without 403 and records the agent tab in the consent ledger.
@@ -841,7 +854,10 @@ async fn agent_official_channel_install_through_plugin_action_route_succeeds() {
 
     let _env_lock = OFFICIAL_CHANNEL_ENV_LOCK.lock().await;
     codeterm_build_info::install_version("1.24.0");
-    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let mut mux = MultiplexerState::empty();
+    let ws = mux.create_workspace("Work".into(), None);
+    let agent_tab = mux.create_tab(&ws.id).unwrap();
+    let fixture = ServiceFixture::new(mux);
     let data_root = fixture.service.data_dir().to_path_buf();
 
     let write_official_backend_plugin = |dir: &std::path::Path, id: &str| {
@@ -945,6 +961,7 @@ async fn agent_official_channel_install_through_plugin_action_route_succeeds() {
 
     let send_agent = |payload: serde_json::Value| {
         let app = router.clone();
+        let tab_id = agent_tab.clone();
         async move {
             let req = Request::post("/api/plugins/action")
                 .header("content-type", "application/json")
@@ -953,7 +970,7 @@ async fn agent_official_channel_install_through_plugin_action_route_succeeds() {
             let resp = app
                 .layer(Extension(AuthenticatedOrigin::Agent))
                 .layer(Extension(CallerIdentity::Tab(TabCaller {
-                    tab_id: "agent-tab".into(),
+                    tab_id,
                     binding_nonce: "nonce".into(),
                 })))
                 .oneshot(req)

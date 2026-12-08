@@ -414,13 +414,9 @@ impl WorkspaceAppsRegistry {
         archive_bytes: &[u8],
         req: &DomappImportRequest,
     ) -> Result<DomappImportPreview, WorkspaceAppError> {
-        self.preview_domapp_import_with_ledger(
-            svc,
-            caller_tab_id,
-            archive_bytes,
-            req,
-            ConsentLedger::global(),
-        )
+        ConsentLedger::with_for_data_dir(svc.data_dir(), |ledger| {
+            self.preview_domapp_import_with_ledger(svc, caller_tab_id, archive_bytes, req, ledger)
+        })
     }
 
     pub fn preview_domapp_import_with_ledger(
@@ -515,14 +511,9 @@ impl WorkspaceAppsRegistry {
         req: DomappImportRequest,
         api_port: u16,
     ) -> Result<DomappImportResponse, WorkspaceAppError> {
-        self.import_domapp_with_ledger(
-            svc,
-            caller_tab_id,
-            archive_bytes,
-            req,
-            api_port,
-            ConsentLedger::global(),
-        )
+        ConsentLedger::with_for_data_dir(svc.data_dir(), |ledger| {
+            self.import_domapp_with_ledger(svc, caller_tab_id, archive_bytes, req, api_port, ledger)
+        })
     }
 
     pub fn import_domapp_with_ledger(

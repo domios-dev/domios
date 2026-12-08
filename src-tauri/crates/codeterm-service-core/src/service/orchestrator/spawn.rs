@@ -70,6 +70,7 @@ impl ServiceContext {
     ) -> Result<SpawnResult, String> {
         self.neighbors()
             .inherit_neighbor_agent_spawn_sync(&mut params)?;
+        crate::service::spawn::inherit_remote_origin_agent_spawn(self, &mut params, None);
         self.validate_remote_spawn(&params)?;
         crate::service::execution_sandbox::enforce_delegation_ceiling(self, &params, None)?;
         params.title = spawn_title::normalize_agent_title(params.title.take());

@@ -103,6 +103,29 @@ impl ConsentLedger {
         })
     }
 
+    /// Uses `Self::global()` for the active data dir and an isolated cached ledger for other roots (tests).
+    pub fn with_for_data_dir<R>(data_dir: &std::path::Path, f: impl FnOnce(&Self) -> R) -> R {
+        let canonical = data_dir
+            .canonicalize()
+            .unwrap_or_else(|_| data_dir.to_path_buf());
+        let global_dir = crate::paths::data_dir();
+        let global_canonical = global_dir.canonicalize().unwrap_or(global_dir);
+        if canonical == global_canonical {
+            return f(Self::global());
+        }
+        let ledger = {
+            static ISOLATED: OnceLock<Mutex<HashMap<PathBuf, std::sync::Arc<ConsentLedger>>>> =
+                OnceLock::new();
+            let mut map = ISOLATED.get_or_init(|| Mutex::new(HashMap::new())).lock();
+            map.entry(canonical.clone())
+                .or_insert_with(|| {
+                    std::sync::Arc::new(Self::persistent(canonical.join("team-template-consent")))
+                })
+                .clone()
+        };
+        f(&ledger)
+    }
+
     pub fn issue_for_identity(&self, identity: &str, reasons: &[ConsentReason]) -> String {
         let key = safe_identity_key(identity);
         let decision_id = format!("consent_{}", uuid::Uuid::new_v4().simple());

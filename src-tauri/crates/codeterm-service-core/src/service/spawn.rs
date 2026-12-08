@@ -46,11 +46,12 @@ use spawn_hidden_delivery::hidden_launch_args;
 mod spawn_identity;
 #[path = "spawn_reasoning_effort.rs"]
 mod spawn_reasoning_effort;
+pub use spawn_identity::inherit_remote_origin_agent_spawn;
 #[cfg(test)]
 pub(crate) use spawn_identity::task_spawn_handle;
 pub(crate) use spawn_identity::{
-    now_unix_secs, params_caller_tab_id, roleless_spawner, spawn_caller_tab_id, spec_caller_tab_id,
-    stamp_launch_authority, task_binding_from_spawn,
+    inherit_remote_origin_from_callers, now_unix_secs, params_caller_tab_id, roleless_spawner,
+    spawn_caller_tab_id, spec_caller_tab_id, stamp_launch_authority, task_binding_from_spawn,
 };
 pub use spawn_reasoning_effort::validate_agent_reasoning_effort;
 
@@ -388,6 +389,15 @@ impl ServiceContext {
                 tab.audience = spec.audience;
             }
             spec.apply_pty_agent_identity(&mut mux, &result, agent.agent_name.as_deref());
+            inherit_remote_origin_from_callers(
+                &mut mux,
+                &result,
+                &[
+                    agent.spawned_by_tab_id.as_deref(),
+                    spec.creator_tab_id.as_deref(),
+                    spec.parent_tab_id.as_deref(),
+                ],
+            );
             if let Some(ref rtid) = agent.report_target_tab_id {
                 if let Some(tab) = mux.get_tab_mut(&result) {
                     tab.report_target_tab_id = Some(rtid.clone());
@@ -822,6 +832,15 @@ impl ServiceContext {
             let mut mux = self.mux.write();
             let result = create_cleared_agent_tab(&mut mux, &ws_id, &clearance, &gate)?;
             spec.apply_pty_agent_identity(&mut mux, &result, agent.agent_name.as_deref());
+            inherit_remote_origin_from_callers(
+                &mut mux,
+                &result,
+                &[
+                    agent.spawned_by_tab_id.as_deref(),
+                    spec.creator_tab_id.as_deref(),
+                    spec.parent_tab_id.as_deref(),
+                ],
+            );
             if let Some(tab) = mux.get_tab_mut(&result) {
                 tab.restorable_launch.account_id = agent.account_id.clone();
                 tab.restorable_launch.account_namespace = agent.account_namespace.clone();

@@ -626,25 +626,18 @@ pub fn with_agent_plugin_install_guard_for_tab<T>(
     let actor = ConsentActor::AgentTab {
         tab_id: tab_id.to_string(),
     };
-    let use_global = same_data_root(data_root, &crate::paths::data_dir());
-    let local_ledger = (!use_global).then(|| {
-        Arc::new(ConsentLedger::persistent(
-            data_root.join("team-template-consent"),
-        ))
-    });
+    let data_root = data_root.to_path_buf();
     codeterm_plugins::with_install_verifier(
         Arc::new(move |id, staged_dir, provenance| {
-            let ledger: &ConsentLedger = match local_ledger.as_deref() {
-                Some(local) => local,
-                None => ConsentLedger::global(),
-            };
-            verify_staged_plugin_install_for_agent_with_ledger(
-                id,
-                staged_dir,
-                provenance,
-                Some(&actor),
-                Some(ledger),
-            )
+            ConsentLedger::with_for_data_dir(&data_root, |ledger| {
+                verify_staged_plugin_install_for_agent_with_ledger(
+                    id,
+                    staged_dir,
+                    provenance,
+                    Some(&actor),
+                    Some(ledger),
+                )
+            })
         }),
         operation,
     )
@@ -685,14 +678,16 @@ pub(super) fn try_install_official_channel_app(
     resolved_scope: Option<AppScope>,
     accept_consent: bool,
 ) -> Result<Option<SavedWorkspaceApp>, WorkspaceAppError> {
-    try_install_official_channel_app_with_ledger(
-        svc,
-        caller_tab_id,
-        slug,
-        resolved_scope,
-        accept_consent,
-        ConsentLedger::global(),
-    )
+    ConsentLedger::with_for_data_dir(svc.data_dir(), |ledger| {
+        try_install_official_channel_app_with_ledger(
+            svc,
+            caller_tab_id,
+            slug,
+            resolved_scope,
+            accept_consent,
+            ledger,
+        )
+    })
 }
 
 pub(crate) fn try_install_official_channel_app_with_ledger(
@@ -874,7 +869,7 @@ pub(crate) fn try_install_official_channel_app_with_ledger(
             PluginManifest::load(&installed_path.join("plugin.json"))
         {
             for app in &mut installed_manifest.resolved_apps {
-                app.official_channel = true;
+                app.official_channel = source == ChannelInstallSource::Official;
             }
             if !installed_manifest.resolved_apps.is_empty() {
                 if let Some(bundled) = svc.try_ext::<BundledAppRegistryHandle>() {

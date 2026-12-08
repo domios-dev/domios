@@ -610,7 +610,9 @@ pub fn preview_dompl_import(
     caller_tab_id: Option<&str>,
     archive_bytes: &[u8],
 ) -> Result<PluginPackageImportPreview, PluginPackageError> {
-    preview_dompl_import_with_ledger(svc, caller_tab_id, archive_bytes, ConsentLedger::global())
+    ConsentLedger::with_for_data_dir(svc.data_dir(), |ledger| {
+        preview_dompl_import_with_ledger(svc, caller_tab_id, archive_bytes, ledger)
+    })
 }
 
 pub fn preview_dompl_import_with_ledger(
@@ -697,13 +699,9 @@ pub fn import_dompl(
     archive_bytes: &[u8],
     req: PluginPackageImportRequest,
 ) -> Result<PluginPackageImportResponse, PluginPackageError> {
-    import_dompl_with_ledger(
-        svc,
-        caller_tab_id,
-        archive_bytes,
-        req,
-        ConsentLedger::global(),
-    )
+    ConsentLedger::with_for_data_dir(svc.data_dir(), |ledger| {
+        import_dompl_with_ledger(svc, caller_tab_id, archive_bytes, req, ledger)
+    })
 }
 
 pub fn import_dompl_with_ledger(

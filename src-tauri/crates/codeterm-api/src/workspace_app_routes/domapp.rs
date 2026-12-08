@@ -8,6 +8,7 @@ use axum::{
 use base64::Engine as _;
 use codeterm_service_core::service::workspace_apps::{
     domapp::ops::read_archive_from_path, AppScope, DomappExportRequest, DomappImportRequest,
+    InstallWorkspaceAppRequest, SaveWorkspaceAppRequest, UninstallWorkspaceAppRequest,
     WorkspaceAppError, DOMAPP_MAX_ARCHIVE_BYTES,
 };
 use serde::Deserialize;
@@ -331,6 +332,53 @@ pub(super) async fn preview_import(
     run_blocking(move || {
         svc.workspace_apps()
             .preview_domapp_import(&svc, tab_id.as_deref(), &bytes, &req)
+    })
+    .await
+}
+
+pub(super) async fn install_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<InstallWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    check_install_caller(&state, tab_id.as_deref())?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        let saved = svc.workspace_apps().install(&svc, tab_id.as_deref(), req)?;
+        if saved.bundled_by_plugin.is_some() {
+            codeterm_commands::commands::plugins::invalidate_plugin_snapshot();
+        }
+        Ok(saved)
+    })
+    .await
+}
+
+pub(super) async fn uninstall_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<UninstallWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().uninstall(&svc, tab_id.as_deref(), req)).await
+}
+
+pub(super) async fn save_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    Json(req): Json<SaveWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    check_install_caller(&state, tab_id.as_deref())?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .save(&svc, tab_id.as_deref(), &app_id, req)
     })
     .await
 }

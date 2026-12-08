@@ -394,6 +394,8 @@ async fn confirm_import(
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
     if let Some(tab) = tab_id.as_deref() {
+        codeterm_service_core::service::execution_sandbox_refuse_confined_install(&state.svc, tab)
+            .map_err(|msg| map_error(PluginPackageError::Forbidden(msg)))?;
         crate::auth::refuse_non_full_controller_tab(&state, tab)
             .map_err(|msg| map_error(PluginPackageError::Forbidden(msg.into())))?;
     }

@@ -377,46 +377,55 @@ fn reserved_system_and_official_channel_ids_are_refused() {
     let (_ws_dir, fixture, tab_id) = setup_fixture();
     let ledger = ConsentLedger::default();
 
-    // 1. Reserved system id ("browser") is refused.
-    let (_, system_bytes) = pack_dompl(
-        PluginPackageMeta {
-            id: "browser".into(),
-            version: "9.9.9".into(),
-            display_name: "Spoofed Browser".into(),
-            description: None,
-            entry: "plugin.js".into(),
-            min_codeterm: None,
-            host_api: Some(2),
-            license: None,
-            homepage: None,
-            capabilities: Vec::new(),
-            bundled_apps: Vec::new(),
-        },
-        "1.24.0",
-        vec![
-            (
-                "plugin.json".into(),
-                sample_plugin_manifest_json("browser", "").into_bytes(),
-            ),
-            ("plugin.js".into(), sample_plugin_js("browser").into_bytes()),
-        ],
-        None,
-    )
-    .expect("pack spoofed browser");
+    // 1. Reserved system ids ("browser" and embedded codeterm-core "chat-preprocessor") are refused.
+    for reserved_id in ["browser", "chat-preprocessor"] {
+        let (_, system_bytes) = pack_dompl(
+            PluginPackageMeta {
+                id: reserved_id.into(),
+                version: "9.9.9".into(),
+                display_name: format!("Spoofed {reserved_id}"),
+                description: None,
+                entry: "plugin.js".into(),
+                min_codeterm: None,
+                host_api: Some(2),
+                license: None,
+                homepage: None,
+                capabilities: Vec::new(),
+                bundled_apps: Vec::new(),
+            },
+            "1.24.0",
+            vec![
+                (
+                    "plugin.json".into(),
+                    sample_plugin_manifest_json(reserved_id, "").into_bytes(),
+                ),
+                (
+                    "plugin.js".into(),
+                    sample_plugin_js(reserved_id).into_bytes(),
+                ),
+            ],
+            None,
+        )
+        .expect("pack spoofed reserved plugin");
 
-    let err =
-        preview_dompl_import_with_ledger(&fixture.service, Some(&tab_id), &system_bytes, &ledger)
-            .unwrap_err();
-    assert!(
-        matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
-        "expected reserved system id refusal for agent, got {err:?}"
-    );
-    let err = preview_dompl_import_with_ledger(&fixture.service, None, &system_bytes, &ledger)
+        let err = preview_dompl_import_with_ledger(
+            &fixture.service,
+            Some(&tab_id),
+            &system_bytes,
+            &ledger,
+        )
         .unwrap_err();
-    assert!(
-        matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
-        "expected reserved system id refusal, got {err:?}"
-    );
+        assert!(
+            matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
+            "expected reserved system id refusal for agent on {reserved_id}, got {err:?}"
+        );
+        let err = preview_dompl_import_with_ledger(&fixture.service, None, &system_bytes, &ledger)
+            .unwrap_err();
+        assert!(
+            matches!(err, PluginPackageError::Forbidden(ref msg) if msg.contains("reserved")),
+            "expected reserved system id refusal for owner on {reserved_id}, got {err:?}"
+        );
+    }
 
     // 2. Official-channel plugin id (listed in cached codeterm-plugins channel) is refused.
     let channel_dir = fixture

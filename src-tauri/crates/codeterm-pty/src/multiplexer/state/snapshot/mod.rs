@@ -237,6 +237,7 @@ impl MultiplexerState {
                 report_target_tab_id: tab.and_then(|p| p.report_target_tab_id.clone()),
                 report_target_mesh_peer: tab.and_then(|p| p.report_target_mesh_peer.clone()),
                 ownership: tab.and_then(|p| p.ownership.clone()),
+                remote_origin_peer_id: tab.and_then(|p| p.remote_origin_peer_id.clone()),
                 can_spawn: tab.map(|p| p.can_spawn).unwrap_or(false),
                 depth: tab.map(|p| p.depth).unwrap_or(0),
                 chat_view: tab.map(|p| p.chat_view),
@@ -632,6 +633,7 @@ fn install_leaf(
         report_target_tab_id,
         report_target_mesh_peer,
         ownership,
+        remote_origin_peer_id,
         can_spawn,
         depth,
         chat_view,
@@ -846,6 +848,9 @@ fn install_leaf(
             spawned_by_tab_id: spawned_by_tab_id.clone(),
             neighbor_authority: neighbor_authority.clone(),
             ownership: ownership.clone(),
+            remote_origin_peer_id: remote_origin_peer_id
+                .clone()
+                .or_else(|| ownership.as_ref().map(|owner| owner.peer_id.clone())),
             title_level: restored_level,
             chat_view: chat_view.unwrap_or(false),
             pending_prompt: None,

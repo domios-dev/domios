@@ -328,35 +328,53 @@ pub(super) struct PluginEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) error: Option<String>,
 }
+struct EmbeddedSystemIds {
+    plugins: Vec<String>,
+    retired: Vec<String>,
+}
+
+fn embedded_system_ids() -> &'static EmbeddedSystemIds {
+    static IDS: OnceLock<EmbeddedSystemIds> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let manifest: ChannelManifest = serde_json::from_str(EMBEDDED_SYSTEM_CHANNEL_MANIFEST)
+            .expect("embedded system channel manifest must parse");
+        assert_eq!(manifest.name, SYSTEM_CHANNEL_NAME);
+
+        let mut plugins: Vec<String> = manifest.plugins.into_iter().map(|p| p.id).collect();
+        let current_ids: BTreeSet<_> = plugins.iter().map(String::as_str).collect();
+        assert_eq!(current_ids.len(), plugins.len());
+        for id in &plugins {
+            PluginId::parse(id.clone()).expect("system plugin ids must be valid");
+        }
+        plugins.sort();
+
+        let mut retired = manifest.retired;
+        let unique_ids: BTreeSet<_> = retired.iter().map(String::as_str).collect();
+        assert_eq!(unique_ids.len(), retired.len());
+        for id in &retired {
+            PluginId::parse(id.clone()).expect("retired system plugin ids must be valid");
+            assert!(!current_ids.contains(id.as_str()));
+        }
+        retired.sort();
+        EmbeddedSystemIds { plugins, retired }
+    })
+}
+
 pub fn is_reserved_system_id(id: &str) -> bool {
+    let embedded = embedded_system_ids();
     SYSTEM_PLUGIN_IDS
         .iter()
         .any(|reserved| canonical_identifier_eq(id, reserved))
-        || retired_system_plugin_ids()
+        || embedded
+            .plugins
+            .iter()
+            .any(|plugin| canonical_identifier_eq(id, plugin))
+        || embedded
+            .retired
             .iter()
             .any(|retired| canonical_identifier_eq(id, retired))
 }
 
 pub(super) fn retired_system_plugin_ids() -> &'static [String] {
-    static RETIRED_IDS: OnceLock<Vec<String>> = OnceLock::new();
-    RETIRED_IDS.get_or_init(|| {
-        let manifest: ChannelManifest = serde_json::from_str(EMBEDDED_SYSTEM_CHANNEL_MANIFEST)
-            .expect("embedded system channel manifest must parse");
-        assert_eq!(manifest.name, SYSTEM_CHANNEL_NAME);
-
-        let current_ids: BTreeSet<_> = manifest
-            .plugins
-            .iter()
-            .map(|plugin| plugin.id.as_str())
-            .collect();
-        let mut retired_ids = manifest.retired;
-        let unique_ids: BTreeSet<_> = retired_ids.iter().map(String::as_str).collect();
-        assert_eq!(unique_ids.len(), retired_ids.len());
-        for id in &retired_ids {
-            PluginId::parse(id.clone()).expect("retired system plugin ids must be valid");
-            assert!(!current_ids.contains(id.as_str()));
-        }
-        retired_ids.sort();
-        retired_ids
-    })
+    &embedded_system_ids().retired
 }

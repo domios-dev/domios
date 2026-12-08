@@ -13,11 +13,10 @@ use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
         app_server, AskWorkspaceAppRequest, BindWorkspaceAppRequest, DockWorkspaceAppRequest,
-        DropError, ForkWorkspaceAppRequest, InspectAppQuery, InstallWorkspaceAppRequest,
-        LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
-        PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
-        SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
-        UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateInspectFrameRequest,
+        DropError, ForkWorkspaceAppRequest, InspectAppQuery, LaunchWorkspaceAppRequest,
+        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
+        RevealPathError, SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest,
+        UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest, UpdateInspectFrameRequest,
         UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
         DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
     },
@@ -124,9 +123,9 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/import",
             post(domapp::confirm_import).layer(DefaultBodyLimit::max(DOMAPP_MAX_UPLOAD_BODY_BYTES)),
         )
-        .route("/api/apps/install", post(install_app))
-        .route("/api/apps/uninstall", post(uninstall_app))
-        .route("/api/apps/{app_id}/save", post(save_app))
+        .route("/api/apps/install", post(domapp::install_app))
+        .route("/api/apps/uninstall", post(domapp::uninstall_app))
+        .route("/api/apps/{app_id}/save", post(domapp::save_app))
         .route("/api/apps/{app_id}/handles", post(set_app_handles))
         .route("/api/apps/{app_id}/post", post(post_app_message))
         .route(
@@ -427,6 +426,9 @@ async fn open_app(
     Json(req): Json<OpenWorkspaceAppRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    if req.save || req.backend.is_some() {
+        domapp::check_install_caller(&state, tab_id.as_deref())?;
+    }
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
@@ -533,52 +535,6 @@ async fn unfork_app(
     let tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();
     run_blocking(move || svc.workspace_apps().unfork(&svc, tab_id.as_deref(), req)).await
-}
-
-async fn install_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Json(req): Json<InstallWorkspaceAppRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    domapp::check_install_caller(&state, tab_id.as_deref())?;
-    let svc = state.svc.clone();
-    run_blocking(move || {
-        let saved = svc.workspace_apps().install(&svc, tab_id.as_deref(), req)?;
-        if saved.bundled_by_plugin.is_some() {
-            codeterm_commands::commands::plugins::invalidate_plugin_snapshot();
-        }
-        Ok(saved)
-    })
-    .await
-}
-
-async fn uninstall_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Json(req): Json<UninstallWorkspaceAppRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let svc = state.svc.clone();
-    run_blocking(move || svc.workspace_apps().uninstall(&svc, tab_id.as_deref(), req)).await
-}
-
-async fn save_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Path(app_id): Path<String>,
-    Json(req): Json<SaveWorkspaceAppRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let svc = state.svc.clone();
-    run_blocking(move || {
-        svc.workspace_apps()
-            .save(&svc, tab_id.as_deref(), &app_id, req)
-    })
-    .await
 }
 
 async fn ask_app(

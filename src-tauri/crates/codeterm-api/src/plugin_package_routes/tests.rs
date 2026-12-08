@@ -293,8 +293,10 @@ async fn rest_dompl_export_preview_agent_refusal_and_mesh_owner_consent_round_tr
     .await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     assert!(plugin_dir.join("plugin.json").is_file());
+    let isolated_ledger =
+        ConsentLedger::persistent(h.fixture.service.data_dir().join("team-template-consent"));
     assert_eq!(
-        ConsentLedger::global().accepted_actor(&consent_id),
+        isolated_ledger.accepted_actor(&consent_id),
         Some(ConsentActor::AgentTab {
             tab_id: h.tab_a_id.clone(),
         })
@@ -404,7 +406,7 @@ async fn rest_dompl_export_preview_agent_refusal_and_mesh_owner_consent_round_tr
     assert_eq!(imported["version"], "0.2.0");
     assert!(plugin_dir.join("plugin.json").is_file());
     assert_eq!(
-        ConsentLedger::global().accepted_actor(&consent_id),
+        isolated_ledger.accepted_actor(&consent_id),
         Some(ConsentActor::Owner)
     );
 }
