@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { bubblePoseFromPointer, type BubblePose } from "../composerBubble";
 import { useVoiceRecorder } from "./useVoiceRecorder";
 import { registerComposerRecording } from "./composerRecording";
@@ -199,7 +199,11 @@ export function useComposerVoice({
     };
   }, [tabId]);
 
-  useEffect(() => {
+  // Window listeners only while a press is held: every mounted composer used to keep three, idle, on every pointer move.
+  // Layout timing attaches them in the press's own commit, before the next pointer event can arrive.
+  const pressing = stateRef.current.pointerId !== null;
+  useLayoutEffect(() => {
+    if (!pressing) return;
     function onWindowPointerMove(e: globalThis.PointerEvent) {
       if (stateRef.current.pointerId !== e.pointerId) return;
       dispatch({
@@ -246,7 +250,7 @@ export function useComposerVoice({
       window.removeEventListener("pointerup", onWindowPointerUp);
       window.removeEventListener("pointercancel", onWindowPointerCancel);
     };
-  }, []);
+  }, [pressing]);
 
   const state = stateRef.current;
   const voiceMode: ComposerVoiceMode =

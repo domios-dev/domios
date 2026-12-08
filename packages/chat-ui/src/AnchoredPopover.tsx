@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { FloatingPlacement } from "./floatingPosition";
 import { useAnchoredPopoverPosition, type PopoverAnchor } from "./useAnchoredPopoverPosition";
@@ -27,7 +27,11 @@ export interface AnchoredPopoverProps {
   onPointerLeave?: (event: React.PointerEvent<HTMLDivElement>) => void;
   floatingRef?: RefObject<HTMLDivElement | null>;
   portalContainer?: Element | null;
+  /** Render in place instead of portaling, so content moved into it stays inside its own React container's DOM. */
+  inline?: boolean;
 }
+
+const ORIGIN_PROBE: CSSProperties = { position: "fixed", top: 0, left: 0, width: 0, height: 0, visibility: "hidden", pointerEvents: "none" };
 
 // A modal dialog above this popover owns its own presses and keys; one that contains the popover does not.
 function inForeignModalDialog(target: EventTarget | null, own: Element | null): boolean {
@@ -59,12 +63,22 @@ export function AnchoredPopover({
   onPointerLeave,
   floatingRef,
   portalContainer,
+  inline = false,
 }: AnchoredPopoverProps) {
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;
   const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift });
   const anchorElement = "current" in anchor ? anchor : null;
+  const probeRef = useRef<HTMLSpanElement>(null);
+  const [origin, setOrigin] = useState({ x: 0, y: 0 });
+
+  // In place, a contained or transformed ancestor can become the fixed-position containing block; offset by its origin.
+  useLayoutEffect(() => {
+    if (!inline || !open) return;
+    const box = probeRef.current?.getBoundingClientRect();
+    if (box && (box.left !== origin.x || box.top !== origin.y)) setOrigin({ x: box.left, y: box.top });
+  });
 
   // Capture phase: triggers often sit in containers that stop pointer and key propagation.
   // Presses and keys inside any popover belong to it, so a nested popover never closes its parent.
@@ -91,7 +105,7 @@ export function AnchoredPopover({
   if (!open) return null;
   const vertical = position?.side === "top" ? "bottom" : "top";
   const horizontal = position?.align === "end" ? "right" : position?.align === "center" ? "center" : "left";
-  return createPortal(
+  const content = (
     <div
       ref={contentRef}
       data-anchored-popover=""
@@ -104,8 +118,8 @@ export function AnchoredPopover({
       onPointerLeave={onPointerLeave}
       className={`ct-anchored-popover ${bottomSheet ? "ct-menu-sheet " : ""}${className}`.trim()}
       style={bottomSheet ? style : {
-        top: position?.top ?? 0,
-        left: position?.left ?? 0,
+        top: (position?.top ?? 0) - origin.y,
+        left: (position?.left ?? 0) - origin.x,
         width: width === "anchor" ? anchorElement?.current?.getBoundingClientRect().width : width ?? "max-content",
         maxWidth: position?.maxWidth,
         maxHeight: position?.maxHeight,
@@ -116,7 +130,8 @@ export function AnchoredPopover({
       } as CSSProperties}
     >
       {children}
-    </div>,
-    portalContainer ?? viewer?.current ?? document.fullscreenElement ?? document.body,
+    </div>
   );
+  if (inline) return <><span ref={probeRef} aria-hidden style={ORIGIN_PROBE} />{content}</>;
+  return createPortal(content, portalContainer ?? viewer?.current ?? document.fullscreenElement ?? document.body);
 }

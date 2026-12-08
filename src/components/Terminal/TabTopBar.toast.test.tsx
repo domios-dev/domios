@@ -216,6 +216,7 @@ it("opens a single set of overflow controls in a dialog and dismisses it from in
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Show all 1 hidden details"]')!;
     await act(async () => trigger.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Tab details"]')!;
+    expect(host.contains(dialog), "the panel renders inside the tab tree, not a body portal").toBe(true);
     expect(dialog.contains(details)).toBe(true);
     expect(document.activeElement).toBe(dialog);
     await act(async () => details.click());
