@@ -211,6 +211,10 @@ spawned_by_tab_id?: string, neighbor_authority?: NeighborAuthority,
  */
 ownership?: RemoteOwnership,
 /**
+ * Immutable mesh peer id that originated this tab or an ancestor; never cleared by ownership release.
+ */
+remote_origin_peer_id?: string,
+/**
  * Title naming priority level.
  */
 title_level: TitleLevel,
