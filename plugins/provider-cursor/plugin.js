@@ -158,6 +158,7 @@ var plugin = {
   detectEvents(text) {
     return parseCursorPrompt(String(text || "")) ? ["permission_request"] : [];
   },
+  pureScreenParsers: () => true,
   parsePrompt(text) {
     return parseCursorPrompt(String(text || ""));
   },

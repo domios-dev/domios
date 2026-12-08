@@ -7243,6 +7243,7 @@ var plugin = {
     return events;
   },
   updatePromptSafeChoice,
+  pureScreenParsers: () => true,
   parsePrompt(text8) {
     return parseCodexPrompt(String(text8 || ""));
   },

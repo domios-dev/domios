@@ -2424,8 +2424,9 @@ function optionRow(row) {
   const pointed = pointerLabel(row);
   return { focused: pointed !== null, label: stripIndex(pointed !== null ? pointed : row) };
 }
+var LEADING_WORD = { yes: /^yes(?:$|[, .])/i, no: /^no(?:$|[, .])/i };
 function leadsWith(label, word) {
-  return new RegExp("^" + word + "(?:$|[, .])", "i").test(label);
+  return LEADING_WORD[word].test(label);
 }
 function claudeFolderTrustResponse(screen) {
   const rows = liveDialogRows(screen);
@@ -3404,6 +3405,7 @@ var plugin = {
   authStatusProbe,
   accountIdentity,
   tracksBackgroundWork: () => true,
+  pureScreenParsers: () => true,
   parseBackgroundWork,
   parseBackgroundToolCalls,
   reasoningEffortLaunchArgsForModel,

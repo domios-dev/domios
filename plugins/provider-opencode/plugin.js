@@ -4415,7 +4415,7 @@ var plugin = {
     const ENTER = "DQ==";
     const steps = [];
     const target = optionIndex > 0 ? optionIndex : 0;
-    const promptShape = screen && isVerticalPrompt(String(screen)) ? "vertical" : lastPromptShape;
+    const promptShape = screen ? isVerticalPrompt(String(screen)) ? "vertical" : "horizontal" : lastPromptShape;
     if (promptShape === "vertical") {
       const current2 = screen ? verticalPromptHighlightIndex(String(screen)) : -1;
       const start = current2 >= 0 ? current2 : 0;
