@@ -47,7 +47,7 @@ function SidebarSelectionCue({ root, activeTabId, rows }: {
   useLayoutEffect(() => {
     const row = keyboardReveal.current;
     if (!row) return;
-    if (cue?.row !== row) {
+    if (cue?.row.element !== row.element) {
       keyboardReveal.current = null;
     } else if (!cue.visible) {
       keyboardReveal.current = null;
