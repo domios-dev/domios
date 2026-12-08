@@ -36,13 +36,29 @@ interface SpinalStatus {
   calls_last_day?: number;
 }
 
+const VERTEBRA_BONES = [
+  { x: 1.5, y: 0.5, width: 7 },
+  { x: 1, y: 6.2, width: 8 },
+  { x: 1.5, y: 11.9, width: 7 },
+] as const;
+
+/**
+ * Each bone is its own full-size SVG layer, so the vector edges match the old single SVG while the
+ * reflex and glint animate only the layer's transform and its flash copy's opacity (compositor-only).
+ */
 function Vertebrae({ className }: { className?: string }) {
   return (
-    <svg className={`ct-spinal-vertebrae ${className ?? ""}`} viewBox="0 0 10 16" aria-hidden="true">
-      <rect x="1.5" y="0.5" width="7" height="3.6" rx="1.6" />
-      <rect x="1" y="6.2" width="8" height="3.6" rx="1.6" />
-      <rect x="1.5" y="11.9" width="7" height="3.6" rx="1.6" />
-    </svg>
+    <span className={`ct-spinal-vertebrae ${className ?? ""}`} aria-hidden="true">
+      {VERTEBRA_BONES.map((bone) => (
+        <span key={bone.y} className="ct-spinal-bone">
+          {["", " ct-spinal-bone__flash"].map((variant) => (
+            <svg key={variant} className={`ct-spinal-bone__shape${variant}`} viewBox="0 0 10 16">
+              <rect x={bone.x} y={bone.y} width={bone.width} height="3.6" rx="1.6" />
+            </svg>
+          ))}
+        </span>
+      ))}
+    </span>
   );
 }
 
