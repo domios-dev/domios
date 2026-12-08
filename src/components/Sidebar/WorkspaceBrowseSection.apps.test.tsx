@@ -300,6 +300,7 @@ describe("Observed remote workspace apps", () => {
     __setWorkspaceAppsClientForTest((peerId) => ({
       list: vi.fn(async () => (peerId === "peer-rog" ? { active: [rogBoundApp], saved: [] } : { active: [], saved: [] })),
       localOrigin: vi.fn(async () => "http://127.0.0.1:54321"),
+      releaseLocalOrigin: vi.fn(async () => undefined),
       bind: vi.fn(async (appId, tabId) => {
         bindCalls.push({ peerId, appId, tabId });
         return { ...rogBoundApp, controller_tab_id: tabId };

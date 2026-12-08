@@ -891,7 +891,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
 
     let resolveOrigin!: (origin: string) => void;
     const localOriginSpy = vi.fn(
-      (_peerId: string, _appId: string) =>
+      (_peerId: string, _appId: string, _frameId?: string) =>
         new Promise<string>((resolve) => {
           resolveOrigin = resolve;
         }),
@@ -899,6 +899,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     __setWorkspaceAppsClientForTest({
       list: vi.fn(async () => ({ active: [], saved: [] })),
       localOrigin: localOriginSpy,
+      releaseLocalOrigin: async () => undefined,
     });
     setRelayTarget("peer-blackstar", "BLACKSTAR");
 
@@ -911,7 +912,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
 
     // Must NEVER mount an iframe pointed at the remote peer's 127.0.0.1:49999 before local origin resolves.
     expect(host.querySelector("iframe")).toBeNull();
-    expect(localOriginSpy.mock.calls).toEqual([["peer-blackstar", remoteDirApp.app_id]]);
+    expect(localOriginSpy.mock.calls).toEqual([["peer-blackstar", remoteDirApp.app_id, expect.any(String)]]);
 
     await act(async () => {
       resolveOrigin("http://127.0.0.1:54321");

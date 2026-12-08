@@ -117,30 +117,75 @@ function remoteAppKey(peerId: string, appId: string): string {
   return `${peerId}\u0000${appId}`;
 }
 
-/** Cached local origin of a remote (Mesh) app; each remote app is its own site. */
+let meshOriginInvalidation: Promise<UnlistenFn | null> | null = null;
+
+/** Pairing changes can move remote-app sites (re-pair, eviction); forget every cached origin. */
+function watchMeshForOriginChanges(): void {
+  if (meshOriginInvalidation) return;
+  meshOriginInvalidation = listen("mesh-state-changed", () => invalidateLocalWorkspaceAppOrigins()).catch(
+    () => null,
+  );
+}
+
+/** Forgets cached remote-app origins (all, or one peer's), e.g. after a frame failed to load. */
+export function invalidateLocalWorkspaceAppOrigins(peerId?: string): void {
+  if (!peerId) {
+    cachedLocalOrigins.clear();
+    return;
+  }
+  const prefix = remoteAppKey(peerId, "");
+  for (const key of [...cachedLocalOrigins.keys()]) {
+    if (key.startsWith(prefix)) cachedLocalOrigins.delete(key);
+  }
+}
+
+/** Last known local origin of a remote (Mesh) app: a first-paint hint only, never authoritative. */
 export function peekLocalWorkspaceAppOrigin(peerId: string, appId: string): string | null {
   return cachedLocalOrigins.get(remoteAppKey(peerId, appId)) ?? null;
 }
 
-export function getLocalWorkspaceAppOrigin(peerId: string, appId: string): Promise<string> {
+/**
+ * Asks the daemon for the remote app's current local origin on every call (cheap; it refreshes
+ * the site's recency). With `frameId` the site stays up until {@link releaseLocalWorkspaceAppOrigin}.
+ */
+export function getLocalWorkspaceAppOrigin(peerId: string, appId: string, frameId?: string): Promise<string> {
+  watchMeshForOriginChanges();
   const key = remoteAppKey(peerId, appId);
-  const cached = cachedLocalOrigins.get(key);
-  if (cached) return Promise.resolve(cached);
-  const inFlight = localOriginsInFlight.get(key);
+  const flightKey = frameId ? `${key}|frame:${frameId}` : key;
+  const inFlight = localOriginsInFlight.get(flightKey);
   if (inFlight) return inFlight;
   const epoch = storeEpoch;
   const pending = resolveWorkspaceAppsClient()
-    .localOrigin(peerId, appId)
+    .localOrigin(peerId, appId, frameId)
     .then((origin) => {
       const normalized = origin.replace(/\/+$/, "");
       if (epoch === storeEpoch) cachedLocalOrigins.set(key, normalized);
       return normalized;
     })
+    .catch((err: unknown) => {
+      cachedLocalOrigins.delete(key);
+      throw err;
+    })
     .finally(() => {
-      if (localOriginsInFlight.get(key) === pending) localOriginsInFlight.delete(key);
+      if (localOriginsInFlight.get(flightKey) === pending) localOriginsInFlight.delete(flightKey);
     });
-  localOriginsInFlight.set(key, pending);
+  localOriginsInFlight.set(flightKey, pending);
   return pending;
+}
+
+let remoteFrameSeq = 0;
+
+/** A fresh id for one showing of a remote app; a new id per showing keeps a late release from dropping a new hold. */
+export function nextRemoteFrameId(): string {
+  remoteFrameSeq += 1;
+  return `frame_${Date.now().toString(36)}_${remoteFrameSeq}`;
+}
+
+/** The frame no longer shows the remote app; the daemon may retire its site again. */
+export function releaseLocalWorkspaceAppOrigin(peerId: string, appId: string, frameId: string): void {
+  void resolveWorkspaceAppsClient()
+    .releaseLocalOrigin?.(peerId, appId, frameId)
+    .catch(() => undefined);
 }
 
 function errorMessage(error: unknown): string {

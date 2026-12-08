@@ -8,12 +8,12 @@ use futures_util::StreamExt;
 use url::Url;
 
 use super::super::validation::{validate_local_url, validate_path_segment};
+use super::backend_proxy::{
+    encode_path_segment, encode_rel_path, map_proxy_method, validate_proxy_rel_path,
+};
 use super::origin::SiteKey;
 use super::sites::refuse_foreign_site;
-use super::{
-    encode_path_segment, encode_rel_path, map_proxy_method, text_status, validate_proxy_rel_path,
-    AppServerState, LOOPBACK_PROXY_CLIENT, MAX_PROXY_BODY_BYTES,
-};
+use super::{text_status, AppServerState, LOOPBACK_PROXY_CLIENT, MAX_PROXY_BODY_BYTES};
 use crate::MeshStateHandle;
 
 fn extract_forward_range(
@@ -201,7 +201,7 @@ async fn serve_mesh_content(
         peer: peer_id.clone(),
         app: app_id.clone(),
     };
-    if let Some(refused) = refuse_foreign_site(&state.gate, &method, &headers, &site) {
+    if let Some(refused) = refuse_foreign_site(&state.gate, &method, &uri, &headers, &site) {
         return refused;
     }
     let Some(upstream_method) = map_proxy_method(&method) else {

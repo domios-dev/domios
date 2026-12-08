@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 
+/// Emitted on Windows by the WebView2 frame-crash handler and elsewhere by native app surfaces.
 pub(crate) const EVENT_APP_SURFACE_CRASHED: &str = "workspace-app-surface-crashed";
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]

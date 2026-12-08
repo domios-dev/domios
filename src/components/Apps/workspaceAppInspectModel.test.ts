@@ -18,7 +18,11 @@ const BRIDGE_JS_PATH = path.resolve(
   process.cwd(),
   "src-tauri/crates/codeterm-service-core/src/service/workspace_apps/app_server/bridge.js",
 );
-const BRIDGE_JS_SOURCE = fs.readFileSync(BRIDGE_JS_PATH, "utf8");
+// The app server fills in this instance's Domios UI origins, as it does when serving bridge.js.
+const HOST_ORIGIN = "http://tauri.localhost";
+const BRIDGE_JS_SOURCE = fs
+  .readFileSync(BRIDGE_JS_PATH, "utf8")
+  .replace("/*__DOMIOS_HOST_ORIGINS__*/[]", JSON.stringify([HOST_ORIGIN]));
 
 interface BridgeHarness {
   win: Window;
@@ -68,6 +72,7 @@ function createBridgeHarness(html: string, opts?: { width?: number; height?: num
         appTarget: req?.appTarget ?? "app_demo",
       },
       source: parentWin as unknown as Window,
+      origin: HOST_ORIGIN,
     });
     win.dispatchEvent(ev);
     const calls = parentWin.postMessage.mock.calls;
@@ -575,7 +580,7 @@ describe("embedded bridge.js domios:ask-shortcut forward", () => {
       expect(matchEv.defaultPrevented).toBe(true);
       expect(harness.parentWin.postMessage).toHaveBeenCalledWith(
         { protocol: DOMIOS_APP_PROTOCOL, type: "domios:ask-shortcut" },
-        "*",
+        HOST_ORIGIN,
       );
 
       harness.parentWin.postMessage.mockClear();
@@ -652,8 +657,58 @@ describe("embedded bridge.js domios:ask-shortcut forward", () => {
       expect(cmdEv.defaultPrevented).toBe(true);
       expect(harness.parentWin.postMessage).toHaveBeenCalledWith(
         { protocol: DOMIOS_APP_PROTOCOL, type: "domios:ask-shortcut" },
-        "*",
+        HOST_ORIGIN,
       );
+    } finally {
+      harness.dispose();
+    }
+  });
+});
+
+describe("embedded bridge.js host binding", () => {
+  const fromHost = (harness: BridgeHarness, data: Record<string, unknown>, origin = HOST_ORIGIN) =>
+    harness.win.dispatchEvent(
+      new harness.win.MessageEvent("message", {
+        data: { protocol: DOMIOS_APP_PROTOCOL, ...data },
+        source: harness.parentWin as unknown as Window,
+        origin,
+      }),
+    );
+  const bridgeApi = (harness: BridgeHarness) =>
+    (harness.win as unknown as { domios: { keepAliveWhenHidden: (active: boolean) => boolean } }).domios;
+
+  it("talks only to Domios: a page framing the app from elsewhere gets nothing and drives nothing", () => {
+    const harness = createBridgeHarness("<!doctype html><html><body><button>Safe</button></body></html>");
+    try {
+      harness.parentWin.postMessage.mockClear();
+      fromHost(harness, { type: "domios:inspect", requestId: "foreign", appTarget: "app_demo" }, "https://evil.example");
+      expect(harness.parentWin.postMessage).not.toHaveBeenCalled();
+
+      bridgeApi(harness).keepAliveWhenHidden(true);
+      for (const [, target] of harness.parentWin.postMessage.mock.calls) expect(target).toBe(HOST_ORIGIN);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("restates a keepalive lease taken before the host's init", () => {
+    const harness = createBridgeHarness("<!doctype html><html><body></body></html>");
+    try {
+      bridgeApi(harness).keepAliveWhenHidden(true);
+      harness.parentWin.postMessage.mockClear();
+      fromHost(harness, { type: "domios:init", appId: "app_demo" });
+      expect(harness.parentWin.postMessage).toHaveBeenCalledWith(
+        { protocol: DOMIOS_APP_PROTOCOL, type: "domios:keepalive", active: true },
+        HOST_ORIGIN,
+      );
+
+      bridgeApi(harness).keepAliveWhenHidden(false);
+      harness.parentWin.postMessage.mockClear();
+      fromHost(harness, { type: "domios:init", appId: "app_demo" });
+      const restated = harness.parentWin.postMessage.mock.calls.filter(
+        ([msg]) => msg && typeof msg === "object" && msg.type === "domios:keepalive",
+      );
+      expect(restated).toHaveLength(0);
     } finally {
       harness.dispose();
     }

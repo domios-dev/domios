@@ -58,6 +58,7 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     __setWorkspaceAppsClientForTest({
       list: async () => ({ active: [], saved: [] }),
       localOrigin: async () => "http://127.0.0.1:41000",
+      releaseLocalOrigin: async () => undefined,
     });
     container = document.createElement("div");
     document.body.appendChild(container);

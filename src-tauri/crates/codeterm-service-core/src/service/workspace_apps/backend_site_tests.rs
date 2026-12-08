@@ -22,12 +22,6 @@ pub(super) async fn assert_tooling_and_frame_sites(
         200,
         "Node fetch reaches the API"
     );
-    let as_browser = |host: &str| {
-        client
-            .get(&health_url)
-            .header("host", host)
-            .header("sec-fetch-site", "same-origin")
-    };
     let framed = url::Url::parse(&opened.frame_url).unwrap();
     let frame_host = format!("{}:{}", framed.host_str().unwrap(), framed.port().unwrap());
     let tooling_host = format!(
@@ -35,19 +29,49 @@ pub(super) async fn assert_tooling_and_frame_sites(
         tooling.host_str().unwrap(),
         tooling.port().unwrap()
     );
-    // A browser document reaches the app only on its own site (Windows: never the shared IP).
-    let on_tooling = as_browser(&tooling_host).send().await.unwrap().status();
-    assert_eq!(
-        on_tooling,
-        if frame_host == tooling_host { 200 } else { 421 }
-    );
-    assert_eq!(as_browser(&frame_host).send().await.unwrap().status(), 200);
-    let csrf = client
-        .post(format!("{base_app_url}/api/echo"))
-        .header("host", &frame_host);
-    let csrf = csrf
-        .header("sec-fetch-site", "cross-site")
-        .header("sec-fetch-mode", "no-cors");
+    let browser = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let from = |method: reqwest::Method, host: &str, site: &'static str, mode: &'static str| {
+        browser
+            .request(method, &health_url)
+            .header("host", host)
+            .header("sec-fetch-site", site)
+            .header("sec-fetch-mode", mode)
+    };
+    let get = reqwest::Method::GET;
+
+    // A browser opening the tooling URL (an agent's Browser surface) lands on the app's own site.
+    let opened_in_browser = from(get.clone(), &tooling_host, "none", "navigate")
+        .send()
+        .await
+        .unwrap();
+    if frame_host == tooling_host {
+        assert_eq!(opened_in_browser.status(), 200);
+    } else {
+        assert_eq!(opened_in_browser.status(), 307);
+        assert_eq!(
+            opened_in_browser.headers()["location"].to_str().unwrap(),
+            health_url.replacen(&tooling_host, &frame_host, 1)
+        );
+    }
+    // The app calling its own /api, and another page reading it (the body stays opaque to it).
+    for (host, site, mode) in [
+        (&frame_host, "same-origin", "cors"),
+        (&tooling_host, "cross-site", "no-cors"),
+    ] {
+        let status = from(get.clone(), host, site, mode)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, 200, "{host} {site}");
+    }
+    let own_write = from(reqwest::Method::POST, &frame_host, "same-origin", "cors");
+    assert_ne!(own_write.body("x").send().await.unwrap().status(), 403);
+    let csrf = from(reqwest::Method::POST, &frame_host, "cross-site", "no-cors");
     assert_eq!(
         csrf.body("x").send().await.unwrap().status(),
         403,

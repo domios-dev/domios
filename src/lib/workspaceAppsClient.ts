@@ -291,8 +291,13 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
       if (targetPeer) return;
       await localJson("POST", `/api/apps/${encodeURIComponent(appId)}/inspect-result`, payload);
     },
-    async localOrigin(peerId, appId) {
+    async releaseLocalOrigin(peerId, appId, frameId) {
+      const query = new URLSearchParams({ peer: peerId, app: appId, frame: frameId });
+      await localJson("DELETE", `/api/apps/local-origin?${query}`);
+    },
+    async localOrigin(peerId, appId, frameId) {
       const query = new URLSearchParams({ peer: peerId, app: appId });
+      if (frameId) query.set("frame", frameId);
       const res = await localJson<{ origin: string }>("GET", `/api/apps/local-origin?${query}`);
       if (!res || typeof res.origin !== "string" || !res.origin) {
         throw new Error("Local daemon did not return an isolated workspace app origin");

@@ -4,12 +4,14 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::sync::Arc;
 
 use axum::{
-    http::{header, HeaderMap, Method, StatusCode},
-    response::Response,
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
+    response::{IntoResponse, Response},
 };
 use parking_lot::Mutex;
 
-use super::origin::{self, AppSiteStrategy, ListenerBinding, SiteGate, SiteKey, SiteOrigins};
+use super::origin::{
+    self, Admission, AppSiteStrategy, ListenerBinding, RequestKind, SiteGate, SiteKey, SiteOrigins,
+};
 use super::{build_router, text_status, AppServerHandle, AppServerState};
 use crate::service::workspace_apps::types::WorkspaceAppError;
 
@@ -18,20 +20,28 @@ const LOOPBACK_ADDRESS_ATTEMPTS: u32 = 16;
 const MAX_IDLE_UNPUBLISHED_SITES: usize = 256;
 /// Remote (Mesh) apps shown at once with their own listener; least recently used go first.
 const MAX_MESH_SITES: usize = 32;
+/// Live frames remembered per remote-app site (and sites held at once); a held site is never evicted.
+const MAX_HELD_FRAMES_PER_SITE: usize = 64;
+const MAX_HELD_SITES: usize = 4 * MAX_MESH_SITES;
 
-/// Refuses a request that is not for `key`'s own site, or that a browser sends across sites for
-/// anything but loading a page or frame.
+/// Refuses a request for `key` sent to another app's site, and a browser write from another
+/// origin. A browser page asked for on another host of this listener is redirected to its own site.
 pub(super) fn refuse_foreign_site(
     gate: &SiteGate,
     method: &Method,
+    uri: &Uri,
     headers: &HeaderMap,
     key: &SiteKey,
 ) -> Option<Response> {
-    let browser = from_browser(headers);
-    if !gate.admits(request_authority(headers), key, browser) {
-        return Some(misdirected());
+    match gate.admission(
+        request_authority(headers),
+        key,
+        request_kind(method, headers),
+    ) {
+        Admission::Admit => refuse_cross_site(method, headers),
+        Admission::Redirect(origin) => Some(redirect_to_site(&origin, uri)),
+        Admission::Misdirected => Some(misdirected()),
     }
-    refuse_cross_site(method, headers)
 }
 
 pub(super) fn refuse_foreign_asset(
@@ -39,7 +49,7 @@ pub(super) fn refuse_foreign_asset(
     method: &Method,
     headers: &HeaderMap,
 ) -> Option<Response> {
-    if !gate.admits_any_site(request_authority(headers), from_browser(headers)) {
+    if !gate.admits_any_site(request_authority(headers)) {
         return Some(misdirected());
     }
     refuse_cross_site(method, headers)
@@ -55,6 +65,18 @@ fn dedicated_origins(origin: &str) -> SiteOrigins {
 
 fn misdirected() -> Response {
     text_status(StatusCode::MISDIRECTED_REQUEST, "Not this app's site")
+}
+
+fn redirect_to_site(origin: &str, uri: &Uri) -> Response {
+    let path = uri.path_and_query().map_or("/", |pq| pq.as_str());
+    let mut response = StatusCode::TEMPORARY_REDIRECT.into_response();
+    if let Ok(location) = HeaderValue::from_str(&format!("{origin}{path}")) {
+        response.headers_mut().insert(header::LOCATION, location);
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 fn cross_site_refused() -> Response {
@@ -75,14 +97,26 @@ pub(super) fn from_browser(headers: &HeaderMap) -> bool {
     headers.contains_key("sec-fetch-site") || headers.contains_key(header::ORIGIN)
 }
 
-/// CSRF/CORS rule. Another site (the Domios host, another app, any web page) may only load an
-/// app's page or frame (GET/HEAD navigation); writes, fetches and subresources must come from the
-/// app's own origin. Engines without Fetch Metadata are judged by `Origin` against the request Host.
+pub(super) fn request_kind(method: &Method, headers: &HeaderMap) -> RequestKind {
+    if !from_browser(headers) {
+        RequestKind::Tooling
+    } else if is_read_only(method) && is_navigation(headers) {
+        RequestKind::BrowserPage
+    } else {
+        RequestKind::BrowserResource
+    }
+}
+
+/// CSRF rule: a browser write (anything but GET/HEAD) must come from the app's own origin, so a
+/// web page elsewhere cannot change an app. Reads stay open across sites (the same-origin policy
+/// keeps responses from other pages; CORS grants are stripped), so apps, the host and Canvas may
+/// load each other's media and pages. Without Fetch Metadata, `Origin` is checked against Host.
 pub(super) fn refuse_cross_site(method: &Method, headers: &HeaderMap) -> Option<Response> {
-    let read_only = method == Method::GET || method == Method::HEAD;
+    if is_read_only(method) {
+        return None;
+    }
     let allowed = match header_str(headers, "sec-fetch-site") {
-        Some(site) if site.eq_ignore_ascii_case("same-origin") => true,
-        Some(_) => read_only && is_navigation(headers),
+        Some(site) => site.eq_ignore_ascii_case("same-origin"),
         None => match header_str(headers, header::ORIGIN.as_str()) {
             None => true,
             Some(origin) => request_authority(headers).is_some_and(|authority| {
@@ -91,6 +125,10 @@ pub(super) fn refuse_cross_site(method: &Method, headers: &HeaderMap) -> Option<
         },
     };
     (!allowed).then(cross_site_refused)
+}
+
+fn is_read_only(method: &Method) -> bool {
+    method == Method::GET || method == Method::HEAD
 }
 
 fn is_navigation(headers: &HeaderMap) -> bool {
@@ -266,6 +304,8 @@ struct PoolInner {
     shared: Option<AppServerHandle>,
     shared_fallback: Option<OriginPortFallback>,
     dedicated: HashMap<SiteKey, DedicatedSite>,
+    /// Live frames showing a remote-app site.
+    held: HashMap<SiteKey, HashSet<String>>,
     seq: u64,
 }
 
@@ -275,20 +315,28 @@ impl PoolInner {
         self.seq
     }
 
-    /// Drops the least recently used remote-app sites beyond the bound.
+    /// Drops the least recently used remote-app sites beyond the bound; a site a live frame
+    /// still shows counts toward the bound but is never dropped.
     fn evict_mesh_sites(&mut self, keep: usize) -> Vec<DedicatedSite> {
-        let mut mesh: Vec<(u64, SiteKey)> = self
+        let total = self
             .dedicated
-            .iter()
-            .filter(|(key, _)| matches!(key, SiteKey::MeshApp { .. }))
-            .map(|(key, site)| (site.seq, key.clone()))
-            .collect();
-        if mesh.len() <= keep {
+            .keys()
+            .filter(|key| matches!(key, SiteKey::MeshApp { .. }))
+            .count();
+        if total <= keep {
             return Vec::new();
         }
-        mesh.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-        mesh.into_iter()
-            .skip(keep)
+        let mut idle: Vec<(u64, SiteKey)> = self
+            .dedicated
+            .iter()
+            .filter(|(key, _)| {
+                matches!(key, SiteKey::MeshApp { .. }) && !self.held.contains_key(*key)
+            })
+            .map(|(key, site)| (site.seq, key.clone()))
+            .collect();
+        idle.sort_unstable_by_key(|(seq, _)| *seq);
+        idle.into_iter()
+            .take(total - keep)
             .filter_map(|(_, key)| self.dedicated.remove(&key))
             .collect()
     }
@@ -468,6 +516,36 @@ impl AppSitePool {
         drop(removed);
     }
 
+    /// Marks a remote-app site as shown by a live frame, so it is not evicted while shown.
+    pub fn hold(&self, key: &SiteKey, frame_id: &str) {
+        if self.strategy == AppSiteStrategy::LocalhostSubdomain {
+            return;
+        }
+        let mut inner = self.inner.lock();
+        if !inner.held.contains_key(key) && inner.held.len() >= MAX_HELD_SITES {
+            return;
+        }
+        let frames = inner.held.entry(key.clone()).or_default();
+        if frames.len() < MAX_HELD_FRAMES_PER_SITE {
+            frames.insert(frame_id.to_string());
+        }
+    }
+
+    /// The frame no longer shows the site; it may be evicted again once no frame holds it.
+    pub fn unhold(&self, key: &SiteKey, frame_id: &str) {
+        let mut inner = self.inner.lock();
+        let unheld = match inner.held.get_mut(key) {
+            Some(frames) => {
+                frames.remove(frame_id);
+                frames.is_empty()
+            }
+            None => false,
+        };
+        if unheld {
+            inner.held.remove(key);
+        }
+    }
+
     /// Stops dedicated listeners whose site is gone. `is_active` runs outside the pool lock.
     /// App sites without a finished registration (launches in flight) are kept up to a bound,
     /// newest first; remote-app sites live while `is_active` holds (their peer is paired).
@@ -504,6 +582,7 @@ impl AppSitePool {
         }
         let removed: Vec<DedicatedSite> = {
             let mut inner = self.inner.lock();
+            inner.held.retain(|key, _| !gone.contains(key));
             let keys: Vec<SiteKey> = inner
                 .dedicated
                 .iter()

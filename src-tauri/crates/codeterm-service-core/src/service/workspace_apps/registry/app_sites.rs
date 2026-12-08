@@ -37,7 +37,8 @@ impl WorkspaceAppsRegistry {
 
     /// The webview-only URL of an app instance (its own browser site); see `origin::frame_url`.
     pub(in super::super) fn app_frame_url(&self, app_id: &str, serve_url: &str) -> String {
-        origin::frame_url(self.sites.strategy(), app_id, serve_url)
+        let site_port = self.sites.site_port(&SiteKey::App(app_id.to_string()));
+        origin::frame_url(self.sites.strategy(), app_id, serve_url, site_port)
     }
 
     pub(super) fn restore_serve_url(
@@ -67,16 +68,21 @@ impl WorkspaceAppsRegistry {
     }
 
     /// Browser origin under which this machine frames `peer`'s remote app `app`. Only paired
-    /// peers get a site; remote-app sites are bounded and the least recently used go first.
+    /// peers get a site; remote-app sites are bounded and the least recently used go first,
+    /// except sites a live `frame` holds (released with [`Self::release_mesh_app_frame`]).
     pub fn ensure_mesh_app_origin(
         &self,
         svc: &ServiceContext,
         mesh: Option<MeshStateHandle>,
         peer: &str,
         app: &str,
+        frame: Option<&str>,
     ) -> Result<String, WorkspaceAppError> {
         validate_path_segment(peer, "peer")?;
         validate_path_segment(app, "app")?;
+        if let Some(frame_id) = frame {
+            validate_frame_id(frame_id)?;
+        }
         if let Some(handle) = mesh {
             *self.mesh.lock() = Some(handle);
         }
@@ -91,7 +97,29 @@ impl WorkspaceAppsRegistry {
             peer: peer.to_string(),
             app: app.to_string(),
         };
-        Ok(self.ensure_site(svc, key)?.frame)
+        let origin = self.ensure_site(svc, key.clone())?.frame;
+        if let Some(frame_id) = frame {
+            self.sites.hold(&key, frame_id);
+        }
+        Ok(origin)
+    }
+
+    /// A frame stopped showing `peer`'s remote app; its site may be evicted again.
+    pub fn release_mesh_app_frame(
+        &self,
+        peer: &str,
+        app: &str,
+        frame: &str,
+    ) -> Result<(), WorkspaceAppError> {
+        validate_path_segment(peer, "peer")?;
+        validate_path_segment(app, "app")?;
+        validate_frame_id(frame)?;
+        let key = SiteKey::MeshApp {
+            peer: peer.to_string(),
+            app: app.to_string(),
+        };
+        self.sites.unhold(&key, frame);
+        Ok(())
     }
 
     /// Stops the listeners of sites whose app is gone or whose peer is no longer paired.
@@ -238,5 +266,19 @@ impl Drop for AppSiteLease<'_> {
         } else {
             self.registry.release_app_site(&self.app_id);
         }
+    }
+}
+
+/// Frame ids are opaque client tokens: 1..=128 visible ASCII characters.
+fn validate_frame_id(frame_id: &str) -> Result<(), WorkspaceAppError> {
+    let valid = !frame_id.is_empty()
+        && frame_id.len() <= 128
+        && frame_id.bytes().all(|b| b.is_ascii_graphic());
+    if valid {
+        Ok(())
+    } else {
+        Err(WorkspaceAppError::BadRequest(
+            "frame must be 1..=128 visible ASCII characters".into(),
+        ))
     }
 }

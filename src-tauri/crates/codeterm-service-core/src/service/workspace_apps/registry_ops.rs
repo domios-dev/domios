@@ -614,6 +614,7 @@ impl WorkspaceAppsRegistry {
                 self.fan_out_upgrade_instances(svc, &saved_app, &saved_dir, &matching_ids, None);
         }
 
+        let _site_lease = self.app_site_lease(&new_app_id);
         let serve_url = self.serve_url_for_source(svc, &new_app_id, &saved_app.source)?;
         let app_dir_opt = match &saved_app.source {
             WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),

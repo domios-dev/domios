@@ -17,24 +17,23 @@ use parking_lot::Mutex;
 use super::builtin_apps;
 use super::canvas_boards;
 use super::core_apps;
-use super::types::{AppScope, WorkspaceAppError};
+use super::types::AppScope;
 use super::validation::{resolve_safe_file, PathResolveError};
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
 
 mod backend_proxy;
 mod bridge;
+mod frame_policy;
 mod mesh;
 pub mod origin;
 mod range;
 mod sites;
 
+use backend_proxy::note_proxy_agent_activity;
 pub use backend_proxy::proxy_managed_backend;
-pub(super) use backend_proxy::{
-    encode_path_segment, encode_rel_path, map_proxy_method, note_proxy_agent_activity,
-    validate_proxy_rel_path,
-};
-pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
+pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_SCRIPT_PATH};
+pub use frame_policy::AppHostOrigins;
 pub use mesh::proxy_local_url_content;
 use range::{extract_range, range_not_satisfiable, ByteRange};
 pub use sites::{AppSitePool, OriginPortFallback, OriginPortStatus};
@@ -132,6 +131,10 @@ fn build_router(state: AppServerState) -> Router {
             "/mesh-apps/{peer_id}/{app_id}/{*rel_path}",
             any(mesh::serve_mesh_asset),
         )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            frame_policy::add_frame_ancestors,
+        ))
         .with_state(state)
 }
 
@@ -155,18 +158,20 @@ async fn serve_bridge_asset(
     if let Some(refused) = sites::refuse_foreign_asset(&state.gate, &method, &headers) {
         return refused;
     }
-    bridge::serve_bridge_js().await
+    bridge::serve_bridge_js(&frame_policy::host_origins(&state)).await
 }
 
 fn refuse_foreign_app(
     state: &AppServerState,
     method: &Method,
+    uri: &Uri,
     headers: &HeaderMap,
     app_id: &str,
 ) -> Option<Response> {
     sites::refuse_foreign_site(
         &state.gate,
         method,
+        uri,
         headers,
         &origin::SiteKey::App(app_id.to_string()),
     )
@@ -180,7 +185,7 @@ async fn serve_entry(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Some(refused) = refuse_foreign_app(&state, &method, &headers, &app_id) {
+    if let Some(refused) = refuse_foreign_app(&state, &method, &uri, &headers, &app_id) {
         return refused;
     }
     let Some(target) = (state.lookup)(&app_id) else {
@@ -217,7 +222,7 @@ async fn serve_asset(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Some(refused) = refuse_foreign_app(&state, &method, &headers, &app_id) {
+    if let Some(refused) = refuse_foreign_app(&state, &method, &uri, &headers, &app_id) {
         return refused;
     }
     let Some(target) = (state.lookup)(&app_id) else {

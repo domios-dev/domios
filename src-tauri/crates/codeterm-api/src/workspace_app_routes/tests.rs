@@ -647,10 +647,32 @@ async fn owner_mesh_relay_and_content_routes_succeed_while_remote_agents_and_res
             "/api/apps/local-origin?peer=remote-peer&app=a%2Fb",
             StatusCode::BAD_REQUEST,
         ),
+        (
+            "/api/apps/local-origin?peer=remote-peer&app=app_r&frame=a%20b",
+            StatusCode::BAD_REQUEST,
+        ),
     ] {
         let (status, body) = send_json(&h.state, Method::GET, uri, Some(OWNER_TOKEN), None).await;
         assert_eq!(status, expected, "{uri}: {body}");
     }
+    // A frame holds its remote-app site while shown and releases it when it goes away.
+    let held = "/api/apps/local-origin?peer=remote-peer&app=app_r&frame=frame_1";
+    for (method, expected) in [
+        (Method::GET, StatusCode::OK),
+        (Method::DELETE, StatusCode::OK),
+    ] {
+        let (status, body) = send_json(&h.state, method, held, Some(OWNER_TOKEN), None).await;
+        assert_eq!(status, expected, "{held}: {body}");
+    }
+    let (status, _) = send_json(
+        &h.state,
+        Method::DELETE,
+        "/api/apps/local-origin?peer=remote-peer&app=app_r",
+        Some(OWNER_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a release names its frame");
 
     let (status, _) = send_json(
         &h.state,

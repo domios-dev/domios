@@ -42,6 +42,8 @@ window.domios.action("review_note", {
 
 Keep one typed project or board document per unit of work and serve its JSON Schema at `GET ./api/schema` (document, ops, and adapter/config schemas).
 
+- **GET never mutates state:** Any web page may read across app sites, but only the app itself (and agents and tools) may write, so a `GET` or `HEAD` that changes data is open to any page in the owner's browser. Put every change behind `POST`, `PUT`, `PATCH` or `DELETE`.
+
 - **Serialized ops endpoint:** Route all routine writes through `POST ./api/projects/:slug/ops` (or `POST ./api/boards/:id/ops`). Validate every op against the schema, stamp actor attribution (`tab`, `task`, or `owner`) from verified caller context when available, append a reversible changelog entry for undo (`POST ./api/projects/:slug/ops/:entryId/undo`), and return the new `revision` and diff.
 - **Optimistic concurrency (`409`) and ownership (`403`):** Require `expectedRevision` (or `If-Match: "<rev>"`). On mismatch, write nothing and return HTTP `409` with `{ "error": "revision_conflict", "currentRevision": 12 }`. In multi-agent workspaces with owned regions, reject foreign mutations with HTTP `403` (`region_owned_by_another_tab`). Reserve whole-document `PUT` for import or restore only.
 - **Live SSE updates:** Stream events from `GET ./api/events` (for example `ops_applied`). Highlight changed items with a brief subtle outline and append to a readable Changes list; never steal the owner's focus, scroll, or playhead, and avoid noisy toasts.
@@ -235,4 +237,4 @@ Agents inspect running apps through `domios app inspect <app>` (the WORKSPACE-AP
 </ul>
 ```
 
-<!-- revision: 16 -->
+<!-- revision: 17 -->

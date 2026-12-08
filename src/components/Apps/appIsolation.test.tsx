@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { clearRelayTarget, setRelayTarget } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
   __setWorkspaceAppsClientForTest,
@@ -66,6 +67,7 @@ afterEach(async () => {
   __resetWorkspaceAppsStoreForTest();
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearRelayTarget();
 });
 
 describe("app identity", () => {
@@ -180,6 +182,20 @@ describe("WorkspaceAppView isolation", () => {
       window.dispatchEvent(keepalive(SITE_A, false));
     });
     expect(iframe.style.display).toBe("none");
+
+    // A new document (reload, in-frame navigation) starts without a lease until its bridge restates it.
+    await act(async () => {
+      window.dispatchEvent(keepalive(SITE_A, true));
+    });
+    expect(iframe.style.visibility).toBe("hidden");
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+    });
+    expect(iframe.style.display).toBe("none");
+    await act(async () => {
+      window.dispatchEvent(keepalive(SITE_A, true));
+    });
+    expect(iframe.style.visibility).toBe("hidden");
   });
 
   it("clears the stopped state when the app reloads to a new revision", async () => {
@@ -193,5 +209,33 @@ describe("WorkspaceAppView isolation", () => {
       mounted!.root.render(<WorkspaceAppView app={makeApp({ revision: 2 })} agentTabs={[]} />);
     });
     expect(host.querySelector('[data-testid="workspace-app-stopped"]')).toBeNull();
+  });
+});
+
+describe("remote app sites", () => {
+  it("asks the daemon on every showing and holds the site only while the frame shows it", async () => {
+    const localOrigin = vi.fn(async (_peer: string, _app: string, _frame?: string) => "http://127.0.0.1:41001");
+    const releaseLocalOrigin = vi.fn(async (_peer: string, _app: string, _frame: string) => undefined);
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [] })),
+      localOrigin,
+      releaseLocalOrigin,
+    });
+    setRelayTarget("peer-b", "PEER B");
+    const remote = makeApp();
+
+    await render(remote);
+    expect(localOrigin.mock.calls).toEqual([["peer-b", "app_a", expect.any(String)]]);
+    const firstFrame = localOrigin.mock.calls[0][2];
+
+    await act(async () => mounted!.root.unmount());
+    mounted!.host.remove();
+    mounted = null;
+    expect(releaseLocalOrigin.mock.calls).toEqual([["peer-b", "app_a", firstFrame]]);
+
+    // A cached origin is only a first-paint hint: the next showing asks again, under a new frame id.
+    await render(remote);
+    expect(localOrigin).toHaveBeenCalledTimes(2);
+    expect(localOrigin.mock.calls[1][2]).not.toBe(firstFrame);
   });
 });

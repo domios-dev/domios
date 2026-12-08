@@ -26,7 +26,6 @@ use super::validation::{
     validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
-use crate::MeshStateHandle;
 
 pub(super) struct ActiveEntry {
     pub(super) instance: ActiveAppInstance,

@@ -207,6 +207,7 @@ export function useWorkspaceAppBridge(
 
   const handleIframeLoad = useCallback(() => {
     frameGenerationRef.current += 1;
+    // A new document starts without a lease; the bridge restates one after the init below.
     setKeepAliveWhenHidden(false);
     frameReadyForMessagesRef.current = true;
     settleAllPendingInspects();
@@ -367,6 +368,11 @@ export function useWorkspaceAppBridge(
 
       const pendingWindow = pendingIframeRef?.current?.contentWindow;
       if (pendingWindow && event.source === pendingWindow) {
+        // The incoming document replaces the shown one, so its lease is the one that counts.
+        if (type === "domios:keepalive") {
+          setKeepAliveWhenHidden(data.active === true);
+          return;
+        }
         if (type === "domios:ready") {
           readySeenRef.current = true;
           onPendingReadyRef.current?.();

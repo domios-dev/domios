@@ -169,6 +169,11 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         .await
         .unwrap();
     assert_eq!(static_resp.status(), StatusCode::OK);
+    // Only Domios (and the app itself) may frame an app; no instance origins without a service.
+    assert_eq!(
+        static_resp.headers()[header::CONTENT_SECURITY_POLICY],
+        "frame-ancestors 'self'"
+    );
 
     // Pure Backend mode: entry and subpaths return 502 with stderr detail instead of 404.
     let entry_resp = app
