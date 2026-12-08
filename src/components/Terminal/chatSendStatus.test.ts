@@ -400,6 +400,9 @@ test("only proven pre-admission refusal allows Retry", () => {
   assert.equal(isProvenAdmissionRefusal(new Error("user send capacity: 32 unsettled admissions")), true);
   assert.equal(isProvenAdmissionRefusal(new Error("The message recipient changed while preparing the message.")), true);
   assert.equal(isProvenAdmissionRefusal(new Error("Context compaction must use the runtime compact control action")), true);
+  assert.equal(isProvenAdmissionRefusal(new Error("chat_backend_inbound_plain_text_required_before_admission")), true);
+  assert.equal(isProvenAdmissionRefusal(new Error("Image was not sent: file missing")), true);
+  assert.equal(isProvenAdmissionRefusal(new Error("Attachment was not sent: file missing")), true);
   assert.equal(isProvenAdmissionRefusal(new Error("admission_unknown: recipient response lost")), false);
   assert.equal(isProvenAdmissionRefusal(new Error("admission_unknown: durability could not be qualified")), false);
   assert.equal(isProvenAdmissionRefusal(new TypeError("Failed to fetch")), false);

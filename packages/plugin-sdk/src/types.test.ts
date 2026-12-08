@@ -409,9 +409,12 @@ void commandBodyConformance;
 
 const boundaryBackend: import("./index").ChatBackend = {
   ...backend,
+  sendMessage: (_sessionId, _text, _attachments) => {},
+  compactSession: (sessionId, _instructions) => ({ sessionId, compacted: true, summaryTokens: 120 }),
   inboundBoundary: sessionId => ({sessionId,bindingNonce:"opaque-nonce",boundaryId:"opaque-boundary",run:1,round:0,kind:"idle",state:"ready"}),
   consumeInboundBoundary: (sessionId, request) => {
     const {claims,...identity} = request;
+    void claims.map(claim => claim.attachments?.[0]?.mimeType);
     return {sessionId,...identity,sendIds:claims.map(claim=>claim.sendId),state:"consumed"};
   },
   inboundBoundaryStatus: (sessionId, boundaryId) => ({sessionId,bindingNonce:"opaque-nonce",boundaryId,run:1,round:0,kind:"idle",sendIds:[],state:"unknown"}),

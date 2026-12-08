@@ -159,3 +159,54 @@ fn plugin_close_receipt_is_required_before_removing_the_bound_adapter() {
         assert!(fixture.service.mux.read().get_tab(&id).is_some());
     }
 }
+
+#[test]
+fn owner_tab_close_retires_session_and_closes_tab_on_invalid_close_session_reply() {
+    for source in [
+        "module.exports.default = { closeSession() {} };",
+        "module.exports.default = { closeSession() { return null; } };",
+        "module.exports.default = { closeSession() { return {error:'not closed'}; } };",
+        "module.exports.default = { closeSession() { throw new Error('close failed'); } };",
+        "module.exports.default = { closeSession() { return {sessionId:'foreign', processExited:true}; } };",
+    ] {
+        let (mut mux, _) = MultiplexerState::new();
+        let workspace = mux.list_workspaces()[0].id.clone();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.role = Some(crate::multiplexer::types::AgentRole::Worker);
+        tab.agent_type = Some("plugin-fixture".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "plugin-fixture".into(),
+            session_id: "thread".into(),
+        };
+        tab.agent_session_id = Some("thread".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+        let fixture = ServiceFixture::new(mux);
+        let vm = codeterm_plugin::js_runtime::PluginVm::from_source("plugin-fixture", source.into())
+            .unwrap();
+        let adapter =
+            codeterm_plugin::js_runtime::JsChatBackend::new(Arc::new(vm), "plugin-fixture");
+        let bound = Arc::new(super::super::liveness::BoundSession::new(
+            id.clone(),
+            Arc::new(adapter),
+            "nonce".into(),
+        ));
+        let key = ("plugin-fixture".into(), "thread".into());
+        let guards = fixture.service.ext::<Arc<TabReopenGuards>>();
+        guards.sessions.lock().insert(key.clone(), bound.clone());
+
+        fixture
+            .service
+            .close_tab_as_owner(&id)
+            .unwrap_or_else(|error| panic!("owner close must succeed for {source}: {error}"));
+        assert!(
+            !guards.sessions.lock().contains_key(&key),
+            "bound session must be retired for {source}"
+        );
+        assert!(
+            fixture.service.mux.read().get_tab(&id).is_none(),
+            "tab must be closed for {source}"
+        );
+    }
+}

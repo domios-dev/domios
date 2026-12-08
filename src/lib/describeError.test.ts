@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
 
 test("reorder failures retain their reason through transport and notification serialization", () => {
@@ -151,4 +151,25 @@ test("provider switch binding refusals preserve the reason without suggesting a 
   const missing = describeError("provider_switch_binding_missing: opaque", { operation: "switching providers" });
   assert.equal(missing.title, "The conversation binding is unavailable");
   assert.deepEqual(missing.actions, []);
+});
+
+test("authored causes keep optional backend raw details and chat-backend refusals classify clearly", () => {
+  const plain = describeError(authoredCause("Friendly message only."));
+  assert.equal(plain.title, "Friendly message only.");
+  assert.equal(plain.cause, "");
+  assert.equal(plain.raw, "");
+
+  const withRaw = describeError(authoredCause("Image could not be sent.", "HTTP 409: Image was not sent: missing file"));
+  assert.equal(withRaw.title, "Image could not be sent.");
+  assert.equal(withRaw.cause, "");
+  assert.equal(withRaw.raw, "HTTP 409: Image was not sent: missing file");
+
+  const plainTextOnly = describeError(
+    '/api/tabs/t1/chat-send → HTTP 409: {"ok":false,"error":{"code":"tab_busy_refused","message":"chat_backend_inbound_plain_text_required_before_admission"}}',
+  );
+  assert.equal(plainTextOnly.title, "This harness accepts plain text only");
+  assert.ok(plainTextOnly.raw.includes("chat_backend_inbound_plain_text_required_before_admission"));
+
+  const removed = describeError({ code: "chat_backend_plugin_removed", message: "Plugin removed." });
+  assert.equal(removed.title, "This chat's plugin was removed");
 });

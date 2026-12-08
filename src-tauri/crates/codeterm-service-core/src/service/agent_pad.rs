@@ -532,7 +532,11 @@ impl super::ServiceContext {
             return Ok((text, None, true));
         }
         let text = if is_chat_backend {
-            text
+            if super::agent_runtime::requested_for_tab(self, tab_id) {
+                text
+            } else {
+                self.stage_chatbackend_attachments(tab_id, text)?
+            }
         } else {
             let authority = match authority {
                 Some(authority) => authority,
@@ -547,6 +551,111 @@ impl super::ServiceContext {
         let (prepared, pad_file) =
             self.substitute_paste_limited_body(tab_id, text.clone(), text.len())?;
         Ok((prepared, pad_file, false))
+    }
+
+    fn stage_chatbackend_attachments(&self, tab_id: &str, text: String) -> Result<String, String> {
+        use codeterm_wire::envelope::{parse_envelope, MessageSegment};
+        use std::collections::HashMap;
+
+        fn collect(
+            segments: Vec<MessageSegment>,
+            caps: codeterm_plugin::provider::AttachmentCapabilities,
+            out: &mut Vec<(String, String)>,
+        ) {
+            for segment in segments {
+                match segment {
+                    MessageSegment::Attachment { kind, path, .. }
+                        if kind != "folder" && !path.is_empty() =>
+                    {
+                        let allowed = if kind == "image" {
+                            caps.image_paths || caps.file_paths
+                        } else {
+                            caps.file_paths
+                        };
+                        if allowed && !out.iter().any(|(_, existing)| existing == &path) {
+                            out.push((kind, path));
+                        }
+                    }
+                    MessageSegment::Frame { segments, .. } => collect(segments, caps, out),
+                    _ => {}
+                }
+            }
+        }
+
+        let Some((plugin_id, _)) = self.tab_chat_backing(tab_id) else {
+            return Ok(text);
+        };
+        let Some(provider) = self.chatbackend_registry.get(&plugin_id) else {
+            return Ok(text);
+        };
+        let caps = provider.attachment_capabilities();
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        collect(parse_envelope(&text), caps, &mut candidates);
+        if candidates.is_empty() {
+            return Ok(text);
+        }
+        let raw_cwd = {
+            let mux = self.mux.read();
+            let ws_cwd = mux
+                .find_workspace_for_tab(tab_id)
+                .and_then(|id| mux.get_workspace(&id))
+                .and_then(|ws| ws.cwd.clone());
+            mux.get_tab(tab_id)
+                .and_then(|tab| tab.cwd.clone().or_else(|| tab.provisioned_cwd.clone()))
+                .or(ws_cwd)
+                .filter(|cwd| !cwd.is_empty())
+        };
+        let tab_cwd = raw_cwd.and_then(|cwd| fs::canonicalize(&cwd).ok());
+        let pad = self.ensure_agent_pad(tab_id)?;
+        let inbox = pad.inbox_directory()?;
+        let canonical_pad = fs::canonicalize(&pad.path).ok();
+        let mut rewrites = HashMap::new();
+        for (kind, old_path) in candidates {
+            let source = Path::new(&old_path);
+            let label = if kind == "image" {
+                "Image"
+            } else {
+                "Attachment"
+            };
+            let limit = if kind == "image" {
+                super::image_attachments::MAX_SOURCE_BYTES
+            } else {
+                crate::attachments::CHAT_UPLOAD_CACHE_BYTES
+            };
+            crate::attachments::validate_complete_file(source, limit)
+                .map_err(|reason| format!("{label} was not sent: {reason}"))?;
+            let canonical_source = fs::canonicalize(source)
+                .map_err(|error| format!("{label} was not sent: {error}"))?;
+            let already_accessible = canonical_pad
+                .as_ref()
+                .is_some_and(|root| canonical_source.starts_with(root))
+                || tab_cwd
+                    .as_ref()
+                    .is_some_and(|root| canonical_source.starts_with(root));
+            if already_accessible {
+                continue;
+            }
+            let prefix = match kind.as_str() {
+                "image" => "image",
+                "voice" => "audio",
+                _ => "attachment",
+            };
+            let staged = super::agent_runtime::transport::image_input::stage_file_into_inbox(
+                source, &inbox, prefix,
+            )
+            .map_err(|reason| format!("{label} was not sent: {reason}"))?;
+            if staged != old_path {
+                rewrites.insert(old_path, staged);
+            }
+        }
+        if rewrites.is_empty() {
+            return Ok(text);
+        }
+        Ok(
+            super::agent_runtime::transport::image_input::rewrite_attachment_paths(
+                &text, &rewrites,
+            ),
+        )
     }
 
     pub(crate) fn prepare_deferred_pty_image_send(

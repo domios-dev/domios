@@ -10,7 +10,7 @@ use codeterm_plugin::agent_runtime::*;
 use serde_json::Value;
 use std::sync::Arc;
 
-mod image_input;
+pub(in crate::service) mod image_input;
 use image_input::prepare_image_input;
 
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";

@@ -14,8 +14,8 @@ export interface ErrorContext { operation?: string; cwd?: string | null; provide
 const AUTHORED_CAUSE = "authored_cause";
 
 /** Marks a cause Domios wrote for the owner, so every error surface shows it as written; it travels as plain text through string-typed error channels. */
-export function authoredCause(message: string): string {
-  return JSON.stringify({ code: AUTHORED_CAUSE, message });
+export function authoredCause(message: string, raw?: string): string {
+  return JSON.stringify(raw ? { code: AUTHORED_CAUSE, message, raw } : { code: AUTHORED_CAUSE, message });
 }
 
 export function isAuthoredCause(input: unknown): boolean {
@@ -132,7 +132,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const details = switching ? message.replace(/^Error:\s*/, "").slice(0, 2048) : raw;
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
-  if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: "" };
+  if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);
   }
@@ -220,7 +220,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "frontend_crash") return result("The interface could not render", "The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine.", []);
   if (kind === "plugin_load_failed") return result("The plugin could not load", "This plugin is unavailable. Review the details, then update or reinstall it before trying again.", ["retry"]);
   if (kind === "plugin_reload_failed") return result("The plugin could not reload", "The previous version is still running. Review the details and retry after fixing the plugin.", ["retry"]);
-  if (kind === "plugin_removed") return result("This chat's plugin was removed", "Open a new session with an installed harness to continue.", []);
+  if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result("This chat's plugin was removed", "Open a new session with an installed harness to continue.", []);
   if (kind === "mesh_partial_failure") return result("Some mesh resources could not be refreshed", "The last known resources remain visible. Refresh the connection before acting on stale results.", ["retry"]);
   if (kind === "close_inventory_unavailable" || inferred && /close (?:inventory|status)/i.test(context.operation ?? "")) {
     return result("The close status could not be checked", "Domios could not check which resources are still open. Retry before closing the workspace or Team.", ["retry"]);
@@ -271,6 +271,9 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (runtime) return result(runtime[1], runtime[2], ["retry"]);
   if (kind === "spawn_failed" || inferred && spawn) {
     return result("The tab could not start", "Domios could not start the shell or agent. Check its program and starting folder, then try again.", ["retry"]);
+  }
+  if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
+    return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
   }
   return result(`Something went wrong while ${context.operation ?? "completing this operation"}`,
     "The operation could not finish. Review the details before trying again.", ["retry"]);
