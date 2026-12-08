@@ -195,6 +195,11 @@ pub(crate) async fn capture_webview_viewport(
         viewport_width: size.width,
         viewport_height: size.height,
     })?;
+    // A covered app's webview is hidden right after this request, so its snapshot cannot wait
+    // for a screen update that a hidden view never gets.
+    #[cfg(target_os = "macos")]
+    return capture_macos_region(webview, region, timeout, false).await;
+    #[cfg(not(target_os = "macos"))]
     capture_platform_region(webview, region, scale, timeout).await
 }
 
@@ -315,6 +320,16 @@ async fn capture_platform_region(
     _scale: f64,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
+    capture_macos_region(webview, region, timeout, true).await
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_macos_region(
+    webview: tauri::Webview<Runtime>,
+    region: CaptureRegion,
+    timeout: Duration,
+    after_screen_updates: bool,
+) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
     use block2::RcBlock;
@@ -352,6 +367,7 @@ async fn capture_platform_region(
             let wk: &WKWebView = unsafe { &*wk_ptr };
             let config = unsafe { WKSnapshotConfiguration::new(mtm) };
             unsafe {
+                config.setAfterScreenUpdates(after_screen_updates);
                 config.setRect(CGRect {
                     origin: CGPoint {
                         x: region.x,

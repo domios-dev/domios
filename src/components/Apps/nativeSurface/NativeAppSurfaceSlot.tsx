@@ -72,6 +72,7 @@ export function NativeAppSurfaceSlot({
   const [childReady, setChildReady] = useState(false);
   const [mountError, setMountError] = useState<string | null>(null);
   const snapshotUrlRef = useRef<string | null>(null);
+  const phaseRef = useRef<CoverPhase>("hidden");
   const lastAliveAtRef = useRef(0);
   const pingSeqRef = useRef(0);
 
@@ -111,9 +112,17 @@ export function NativeAppSurfaceSlot({
           const image = new Image();
           image.src = url;
           await image.decode().catch(() => undefined);
+          // A still may arrive after the cover ended; a live surface no longer needs it.
+          if (phaseRef.current === "live") {
+            URL.revokeObjectURL(url);
+            return;
+          }
           replaceSnapshot(url);
         },
-        onPresentation: (_presentation, nextPhase) => setPhase(nextPhase),
+        onPresentation: (_presentation, nextPhase) => {
+          phaseRef.current = nextPhase;
+          setPhase(nextPhase);
+        },
         onLiveApplied: () => replaceSnapshot(null),
         onMountError: setMountError,
       },
@@ -218,7 +227,8 @@ export function NativeAppSurfaceSlot({
       data-surface-key={surfaceKey}
       data-cover-phase={phase}
       data-surface-stopped={stopped ? "true" : undefined}
-      className="absolute inset-0 outline-none"
+      // A native webview paints over host UI, so a floating one stops above the resize corner.
+      className={mode === "floating" ? "absolute inset-x-0 top-0 bottom-[18px] outline-none" : "absolute inset-0 outline-none"}
       onFocus={(event) => {
         if (event.target === event.currentTarget) void focusNativeSurface(surfaceKey).catch(() => undefined);
       }}

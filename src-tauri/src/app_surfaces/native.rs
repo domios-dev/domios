@@ -10,8 +10,9 @@ use tauri::{Manager, PhysicalPosition, PhysicalSize};
 use super::commands::CallerWebview;
 use super::registry::{embed_page_url, HostViewport, SurfaceRecord, SurfaceSyncEntry};
 
-/// A covered surface shows a stand-in image; a child that cannot answer this fast is left out.
-const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(400);
+/// A covered surface shows a stand-in image as soon as it arrives (the host hides the webview
+/// sooner); a child that cannot answer this fast is left without one.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub(super) async fn create(
     app: &AppHandle,
@@ -126,8 +127,8 @@ pub(super) fn close(app: &AppHandle, label: &str) -> Result<(), String> {
     }
 }
 
-/// WebKit's own `_killWebContentProcess`; a WebKit without it, or one that throws, leaves the
-/// process to WebKit's normal teardown and only logs.
+/// WebKit's `_killWebContentProcess` did not end a hung page's process on macOS, so the process
+/// WebKit names for this view is also killed if it is still a WebContent process afterwards.
 #[cfg(target_os = "macos")]
 fn end_content_process(child: &CallerWebview) {
     let label = child.label().to_owned();
@@ -137,17 +138,28 @@ fn end_content_process(child: &CallerWebview) {
         let Some(view) = (unsafe { view.as_ref() }) else {
             return;
         };
-        let ended = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
-            let responds: bool =
+        let asked = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            let knows_pid: bool =
+                objc2::msg_send![view, respondsToSelector: objc2::sel!(_webProcessIdentifier)];
+            let pid: libc::pid_t = if knows_pid {
+                objc2::msg_send![view, _webProcessIdentifier]
+            } else {
+                0
+            };
+            let can_kill: bool =
                 objc2::msg_send![view, respondsToSelector: objc2::sel!(_killWebContentProcess)];
-            if responds {
+            if can_kill {
                 let () = objc2::msg_send![view, _killWebContentProcess];
             }
-            responds
+            (pid, can_kill)
         }));
-        match ended {
-            Ok(true) => {}
-            Ok(false) => log::warn!(target: "app_surfaces", "{label}: WebKit cannot end its content process"),
+        match asked {
+            Ok((pid, can_kill)) => {
+                let signalled = pid > 0 && kill_if_web_content(pid);
+                if super::probe_enabled() {
+                    log::info!(target: "app_surfaces", "{label}: ended content process pid={pid} webkit_kill={can_kill} signalled={signalled}");
+                }
+            }
             Err(exception) => {
                 log::error!(target: "app_surfaces", "{label}: ending the content process raised {exception:?}")
             }
@@ -156,6 +168,22 @@ fn end_content_process(child: &CallerWebview) {
     if let Err(error) = scheduled {
         log::warn!(target: "app_surfaces", "content process of {} not ended: {error}", child.label());
     }
+}
+
+/// Kills `pid` only while it is still a WebKit WebContent process, so a pid already reused by
+/// something else is left alone.
+#[cfg(target_os = "macos")]
+fn kill_if_web_content(pid: libc::pid_t) -> bool {
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is writable for its full length, which is passed alongside it.
+    let written = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    let Ok(written) = usize::try_from(written) else {
+        return false;
+    };
+    let is_web_content = std::str::from_utf8(&path[..written.min(path.len())])
+        .is_ok_and(|path| path.contains("com.apple.WebKit.WebContent"));
+    // SAFETY: plain signal delivery to a process of this user.
+    is_web_content && unsafe { libc::kill(pid, libc::SIGKILL) } == 0
 }
 
 /// Child webviews that exist right now, whatever the registry believes.

@@ -1185,6 +1185,7 @@ dependencies = [
  "dirs 6.0.0",
  "gtk",
  "interprocess",
+ "libc",
  "log",
  "notify 8.2.0",
  "objc2",
