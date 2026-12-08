@@ -2,6 +2,8 @@
 //! wake handle that host jobs signal when they make progress for that session.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::Notify;
@@ -12,6 +14,32 @@ pub(super) struct SessionRuntime {
     /// `None` when the backend runs every session on its plugin VM.
     pub(super) vm: Option<Arc<PluginVm>>,
     pub(super) wake: Arc<Notify>,
+    pub(super) workspace_roots: Arc<WorkspaceRoots>,
+}
+
+/// Canonical sandbox roots of a session's cwd and pad, resolved through the
+/// filesystem once; every later call only re-grants them.
+#[derive(Default)]
+pub(super) struct WorkspaceRoots {
+    resolved: parking_lot::Mutex<HashMap<PathBuf, PathBuf>>,
+}
+
+impl WorkspaceRoots {
+    /// The root for `source`; an unresolved source (missing directory) is retried next call.
+    pub(super) fn root(
+        &self,
+        source: &Path,
+        resolve: impl FnOnce(&Path) -> Option<PathBuf>,
+    ) -> Option<PathBuf> {
+        if let Some(root) = self.resolved.lock().get(source) {
+            return Some(root.clone());
+        }
+        let root = resolve(source)?;
+        self.resolved
+            .lock()
+            .insert(source.to_path_buf(), root.clone());
+        Some(root)
+    }
 }
 
 #[derive(Clone)]

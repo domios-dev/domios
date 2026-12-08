@@ -486,6 +486,11 @@ impl PluginVm {
         self.sandbox.grant_tab_workspace(cwd);
     }
 
+    /// Grant a root resolved once by `tab_workspace_root`, skipping the filesystem.
+    pub(super) fn grant_tab_workspace_root(&self, root: std::path::PathBuf) {
+        self.sandbox.grant_tab_workspace_root(root);
+    }
+
     /// Re-stamp the plugin's settings into the existing sandbox without rebuilding the
     /// VM, so a config-only reload preserves in-memory state (open chatBackend sessions).
     pub fn reload_settings(&self, settings_json: String) {
