@@ -1,6 +1,6 @@
 {
   "id": "acp",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "ACP",

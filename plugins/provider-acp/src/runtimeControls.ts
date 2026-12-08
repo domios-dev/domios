@@ -1,5 +1,6 @@
 import type {JsonValue, RuntimeSettings, RuntimeAuthentication} from "@codeterm/plugin-sdk";
 import {authenticationState, type AuthMethod} from "./auth";
+import {headUnits} from "../../provider-shared/textCut";
 const object=(value:unknown):Record<string,JsonValue>=>value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string,JsonValue> : {};
 export function label(value:unknown):value is string {
   if (typeof value !== "string" || !value.length || value.length > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return false;
@@ -34,8 +35,8 @@ export function commands(value:unknown):NonNullable<RuntimeSettings["commands"]>
     if (!label(command.name) || /[\s/]/.test(command.name) || seen.has(command.name)) return [];
     seen.add(command.name);
     const hint=object(command.input).hint;
-    return [{name:command.name,description:typeof command.description === "string" ? command.description.slice(0,4096) : "",
-      ...(typeof hint === "string" ? {argumentHint:hint.slice(0,4096)} : {})}];
+    return [{name:command.name,description:typeof command.description === "string" ? headUnits(command.description,4096) : "",
+      ...(typeof hint === "string" ? {argumentHint:headUnits(hint,4096)} : {})}];
   });
 }
 export function configOptions(value:unknown):NonNullable<RuntimeSettings["configOptions"]> {
@@ -67,7 +68,7 @@ export function configOptions(value:unknown):NonNullable<RuntimeSettings["config
         ...(choiceDescription ? {description:choiceDescription} : {}),
         ...(group ? {group} : {})}];
     });
-    if (config.type !== "select" || !label(config.currentValue)) return [{id:config.id,name:config.name,currentValue:String(config.currentValue).slice(0,256) || "Unknown",options:[],
+    if (config.type !== "select" || !label(config.currentValue)) return [{id:config.id,name:config.name,currentValue:headUnits(String(config.currentValue),256) || "Unknown",options:[],
       ...(optionDescription ? {description:optionDescription} : {})}];
     return [{id:config.id,name:config.name,currentValue:config.currentValue,options,
       ...(label(config.category) ? {category:config.category} : {}),

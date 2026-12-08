@@ -1,6 +1,7 @@
 import { ioResolve } from "@codeterm/plugin-sdk";
 import { type HostIoSteps } from "@codeterm/plugin-sdk";
 import { CODETERM_CODEX_HOOK_MARKER } from "./hooks";
+import { headUnits } from "../../provider-shared/textCut";
 
 declare const host: import("@codeterm/plugin-sdk").Host;
 
@@ -90,9 +91,9 @@ function parseAppServerSession(raw: unknown): SessionOutcome {
   const init = responses[1];
   if (!init) {
     if (stderrIndicatesMissingAppServer(stderr)) {
-      return { kind: "unavailable", reason: "codex CLI does not support app-server: " + stderr.slice(0, 400) };
+      return { kind: "unavailable", reason: "codex CLI does not support app-server: " + headUnits(stderr, 400) };
     }
-    return { kind: "failed", reason: "codex app-server exited before responding" + (stderr ? ": " + stderr.slice(0, 400) : "") };
+    return { kind: "failed", reason: "codex app-server exited before responding" + (stderr ? ": " + headUnits(stderr, 400) : "") };
   }
   if (init.error) {
     if (isMethodNotFound(init.error)) return { kind: "unavailable", reason: "codex app-server does not support initialize" };

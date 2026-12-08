@@ -9,6 +9,7 @@ import { pathToFileUri } from "./runtimeReduceTools";
 import { usageFromReply } from "./runtimeReducePlan";
 import { fitTextReduction } from "./runtimeReduceBudget";
 import { imageAdmission } from "./runtimeOutput";
+import { headUnits } from "../../provider-shared/textCut";
 import { runtimePrompt, runtimeAnswer } from "./runtimePrompts";
 import { authentication, sessionSettings, modelOption, effortOption, label, sessionModel, selectedSessionModel, configOptions } from "./runtimeControls";
 import { launchSelection } from "./launchSelection";
@@ -248,7 +249,7 @@ function decodeListedSessions(raw:unknown):{sessionId:string;cwd:string;title?:s
     const cwd=typeof item.cwd === "string" ? normalizeSessionCwd(item.cwd) : "";
     if (!sessionId || sessionId.length > 4096 || !cwd || cwd.length > 4096 || seen.has(sessionId)) continue;
     seen.add(sessionId);
-    const title=typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0,256) : undefined;
+    const title=typeof item.title === "string" && item.title.trim() ? headUnits(item.title.trim(),256) : undefined;
     const updatedAt=typeof item.updatedAt === "string" && item.updatedAt.trim() ? item.updatedAt.trim().slice(0,64) : undefined;
     sessions.push({sessionId,cwd,...(title ? {title} : {}),...(updatedAt ? {updatedAt} : {})});
   }

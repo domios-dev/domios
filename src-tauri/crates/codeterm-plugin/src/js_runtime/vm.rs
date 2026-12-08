@@ -805,6 +805,7 @@ fn call_prepared_blocking<R: serde::de::DeserializeOwned>(
 }
 
 mod awaits;
+mod json_text;
 use awaits::parse_await;
 
 fn call_json_inner_interruptible<R: serde::de::DeserializeOwned>(
@@ -865,8 +866,7 @@ fn call_json_inner_interruptible<R: serde::de::DeserializeOwned>(
         timing.enter("decode");
     }
     operation.finish_check()?;
-    let decoded = serde_json::from_str(&result_json)
-        .map_err(|e| VmError::InvalidJson(method.to_string(), e.to_string()));
+    let decoded = json_text::decode_result(&vm.plugin_id, method, &result_json);
     operation.finish_check()?;
     decoded
 }

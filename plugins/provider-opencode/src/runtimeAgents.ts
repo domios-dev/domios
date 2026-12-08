@@ -2,6 +2,7 @@ import type {ChatMsg, JsonValue} from "@codeterm/plugin-sdk";
 import {canonicalToolFields} from "./helpers";
 import {object, text, utf8Length} from "./runtimeProtocol";
 import {taskChildSession} from "./subagentActivity";
+import {clipCodePoints} from "../../provider-shared/textCut";
 
 // Bounds keep live sub-agent steps inside the reducer state budget.
 const MAX_AGENTS = 6;
@@ -23,7 +24,7 @@ export function copyAgents(state:AgentState):AgentState {
 
 function clip(value:string, limit:number):string {
   const line=value.replace(/\s+/g," ").trim();
-  return line.length > limit ? `${line.slice(0,limit-1)}…` : line;
+  return clipCodePoints(line,limit);
 }
 
 function withActions(row:ChatMsg, actions:AgentAction[]):ChatMsg {
