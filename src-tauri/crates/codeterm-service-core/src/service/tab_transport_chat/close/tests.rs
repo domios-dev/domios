@@ -159,3 +159,143 @@ fn plugin_close_receipt_is_required_before_removing_the_bound_adapter() {
         assert!(fixture.service.mux.read().get_tab(&id).is_some());
     }
 }
+
+#[test]
+fn owner_tab_close_retires_session_and_closes_tab_on_invalid_close_session_reply() {
+    for source in [
+        "module.exports.default = { closeSession() {} };",
+        "module.exports.default = { closeSession() { return null; } };",
+        "module.exports.default = { closeSession() { return {error:'not closed'}; } };",
+        "module.exports.default = { closeSession() { throw new Error('close failed'); } };",
+        "module.exports.default = { closeSession() { return {sessionId:'foreign', processExited:true}; } };",
+    ] {
+        let (mut mux, _) = MultiplexerState::new();
+        let workspace = mux.list_workspaces()[0].id.clone();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.role = Some(crate::multiplexer::types::AgentRole::Worker);
+        tab.agent_type = Some("plugin-fixture".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "plugin-fixture".into(),
+            session_id: "thread".into(),
+        };
+        tab.agent_session_id = Some("thread".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+        let fixture = ServiceFixture::new(mux);
+        let vm = codeterm_plugin::js_runtime::PluginVm::from_source("plugin-fixture", source.into())
+            .unwrap();
+        let adapter =
+            codeterm_plugin::js_runtime::JsChatBackend::new(Arc::new(vm), "plugin-fixture");
+        let bound = Arc::new(super::super::liveness::BoundSession::new(
+            id.clone(),
+            Arc::new(adapter),
+            "nonce".into(),
+        ));
+        let key = ("plugin-fixture".into(), "thread".into());
+        let guards = fixture.service.ext::<Arc<TabReopenGuards>>();
+        guards.sessions.lock().insert(key.clone(), bound.clone());
+
+        fixture
+            .service
+            .close_tab_as_owner(&id)
+            .unwrap_or_else(|error| panic!("owner close must succeed for {source}: {error}"));
+        assert!(
+            !guards.sessions.lock().contains_key(&key),
+            "bound session must be retired for {source}"
+        );
+        assert!(
+            fixture.service.mux.read().get_tab(&id).is_none(),
+            "tab must be closed for {source}"
+        );
+    }
+}
+
+#[test]
+fn owner_tab_close_retires_adapter_and_orphan_keys_when_bound_key_is_absent() {
+    use codeterm_plugin::chatbackend_provider::{ChatBackendError, ChatBackendProvider};
+    use codeterm_plugin::provider::ModelInfo;
+    use codeterm_types::agent::chat_types::StructuredChat;
+    use parking_lot::Mutex;
+
+    struct RetireSpy {
+        retired: Mutex<Vec<String>>,
+    }
+
+    impl ChatBackendProvider for RetireSpy {
+        fn id(&self) -> &str {
+            "plugin-fixture"
+        }
+        fn open_session(&self, _: serde_json::Value) -> Result<String, ChatBackendError> {
+            unreachable!()
+        }
+        fn send_message(&self, _: &str, _: &str) -> Result<(), ChatBackendError> {
+            unreachable!()
+        }
+        fn poll(&self, _: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
+            unreachable!()
+        }
+        fn close_session(&self, _: &str) -> Result<(), ChatBackendError> {
+            panic!("retire path must not call close_session")
+        }
+        fn retire_session(&self, session_id: &str) {
+            self.retired.lock().push(session_id.to_string());
+        }
+        fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError> {
+            unreachable!()
+        }
+    }
+
+    let (mut mux, _) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let id = mux.create_tab(&workspace).unwrap();
+    {
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.role = Some(crate::multiplexer::types::AgentRole::Worker);
+        tab.agent_type = Some("plugin-fixture".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "plugin-fixture".into(),
+            session_id: "current-thread".into(),
+        };
+        tab.agent_session_id = Some("current-thread".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let spy = Arc::new(RetireSpy {
+        retired: Mutex::new(Vec::new()),
+    });
+    fixture
+        .service
+        .chatbackend_registry
+        .register("plugin-fixture", spy.clone());
+
+    let orphan_key = ("plugin-fixture".to_string(), "stale-thread".to_string());
+    let orphan_bound = Arc::new(super::super::liveness::BoundSession::new(
+        id.clone(),
+        spy.clone(),
+        "stale-nonce".into(),
+    ));
+    let guards = fixture.service.ext::<Arc<TabReopenGuards>>();
+    guards
+        .sessions
+        .lock()
+        .insert(orphan_key.clone(), orphan_bound);
+
+    fixture.service.close_tab_as_owner(&id).unwrap();
+    assert!(fixture.service.mux.read().get_tab(&id).is_none());
+    assert!(
+        !guards
+            .sessions
+            .lock()
+            .values()
+            .any(|session| session.tab_id == id),
+        "all guards.sessions entries for the closed tab must be removed"
+    );
+    let retired = spy.retired.lock().clone();
+    assert!(
+        retired.contains(&"current-thread".to_string()),
+        "{retired:?}"
+    );
+    assert!(retired.contains(&"stale-thread".to_string()), "{retired:?}");
+}

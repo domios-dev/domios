@@ -121,6 +121,7 @@ impl RunWatcherRegistry {
     }
 
     /// Waits until no detached cron-run-end thread can still write cron state.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn wait_for_cron_end_threads(&self, deadline: Duration) -> bool {
         self.cron_end_threads.wait_idle(deadline)
     }

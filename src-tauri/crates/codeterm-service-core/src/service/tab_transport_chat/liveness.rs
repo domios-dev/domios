@@ -6,23 +6,33 @@ use std::time::Duration;
 const TURN_START_DEADLINE: Duration = Duration::from_secs(60);
 
 pub(crate) struct BoundSession {
-    pub(super) tab_id: String,
-    pub(super) provider: Arc<dyn ChatBackendProvider>,
-    pub(super) binding_nonce: String,
+    pub(crate) tab_id: String,
+    pub(crate) provider: Arc<dyn ChatBackendProvider>,
+    pub(crate) binding_nonce: String,
     pub(super) usage_cursor: Mutex<super::usage::UsageCursor>,
     pub(super) inbound: super::inbound::InboundControl,
     pub(super) poll_gate: Mutex<()>,
     state: Mutex<Health>,
     sends: AtomicUsize,
+    compacting: AtomicBool,
     retiring: AtomicBool,
 }
 
 /// One send between its preflight and its write; a session never closes under it.
-pub(super) struct SendSlot<'a>(&'a BoundSession);
+pub(crate) struct SendSlot<'a>(&'a BoundSession);
 
 impl Drop for SendSlot<'_> {
     fn drop(&mut self) {
         self.0.sends.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Prevents overlapping manual compactions on one chatBackend session.
+pub(crate) struct CompactSlot<'a>(&'a BoundSession);
+
+impl Drop for CompactSlot<'_> {
+    fn drop(&mut self) {
+        self.0.compacting.store(false, Ordering::SeqCst);
     }
 }
 
@@ -48,18 +58,30 @@ impl BoundSession {
             poll_gate: Mutex::new(()),
             state: Mutex::new(Health::default()),
             sends: AtomicUsize::new(0),
+            compacting: AtomicBool::new(false),
             retiring: AtomicBool::new(false),
         }
     }
 
     /// Admits a send unless a reopen is retiring this session; the refusal is pre-write.
-    pub(super) fn enter_send(&self) -> Result<SendSlot<'_>, String> {
+    pub(crate) fn enter_send(&self) -> Result<SendSlot<'_>, String> {
         self.sends.fetch_add(1, Ordering::SeqCst);
         let slot = SendSlot(self);
         if self.retiring.load(Ordering::SeqCst) {
             return Err("tab_busy_refused: chat_backend_reopening: the session is moving to a reopened backend; message was not sent".into());
         }
         Ok(slot)
+    }
+
+    pub(crate) fn enter_compact(&self) -> Result<CompactSlot<'_>, String> {
+        if self
+            .compacting
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("Context compaction is already in progress".into());
+        }
+        Ok(CompactSlot(self))
     }
 
     /// Stops new sends; false (and nothing retired) while a send is between preflight and write.
@@ -76,7 +98,11 @@ impl BoundSession {
         self.retiring.store(false, Ordering::SeqCst);
     }
 
-    pub(super) fn current(&self) -> Result<(), String> {
+    pub(super) fn retiring(&self) -> bool {
+        self.retiring.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn current(&self) -> Result<(), String> {
         if let Some(reason) = &self.state.lock().failure {
             return Err(reason.clone());
         }

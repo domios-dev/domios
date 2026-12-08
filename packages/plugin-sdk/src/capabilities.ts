@@ -522,8 +522,9 @@ export interface ChatBackendOpenSessionCtx {
 // Live state of an open session (mirrors Rust ChatSessionInfo). `model` absent ⇒ no per-session model.
 export type ChatSessionInfo = OptionalWireFields<import("./gen/ChatSessionInfo").ChatSessionInfo, "model">;
 
-// `spawnable` makes the backend user-openable; `watcher` opts into host-driven watcher ticks.
-export type ChatBackendCapability = OptionalWireCases<import("./gen/ChatBackendCapability").ChatBackendCapability, "spawnable" | "watcher" | "sessionConfig" | "agentTasks" | "contextOwner">;
+// `spawnable` makes the backend user-openable; `watcher` opts into host-driven watcher ticks; `compact` opts into manual compaction;
+// `historyPage` lets the host page older rows of the backend's own log on scroll-to-top.
+export type ChatBackendCapability = OptionalWireCases<import("./gen/ChatBackendCapability").ChatBackendCapability, "spawnable" | "watcher" | "sessionConfig" | "agentTasks" | "contextOwner" | "compact" | "historyPage">;
 
 export type AgentTaskInput = import("./gen/AgentTaskInput").AgentTaskInput;
 
@@ -531,7 +532,13 @@ export type AgentTaskResult = OptionalWireFields<import("./gen/AgentTaskResult")
 
 export type ChatBackendCloseReceipt = import("./gen/ChatBackendCloseReceipt").ChatBackendCloseReceipt;
 
-export type {InboundBoundary, InboundBoundaryIdentity, ConsumeInboundBoundary, InboundBoundaryReceipt} from "./chatBackend";
+export type {InboundBoundary, InboundBoundaryIdentity, InboundBoundaryClaim, ConsumeInboundBoundary, InboundBoundaryReceipt, ChatBackendCompactReceipt} from "./chatBackend";
+
+// Rows strictly older than the request cursor, oldest first, with their live `id`s; `cursor: null` = no older rows.
+export interface ChatBackendHistoryPage {
+  messages: NormalizedChatMessage[];
+  cursor: string | null;
+}
 
 export interface ChatBackend {
   completedUsage?(sessionId: string): CompletedUsage[];
@@ -541,7 +548,10 @@ export interface ChatBackend {
   runAgentTask?(input: AgentTaskInput): AgentTaskResult;
   abortAgentTask?(runId: string): void;
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});
-  sendMessage(sessionId: string, text: string): void;
+  sendMessage(sessionId: string, text: string, attachments?: import("./gen/ChatAttachment").ChatAttachment[]): void;
+  // Optional manual context compaction, enabled when manifest declares `capabilities.chatBackend.compact: true`.
+  // Runs under the host's 10-minute compaction call deadline to allow LLM summarisation; overlapping calls on one session are refused.
+  compactSession?(sessionId: string, instructions?: string): import("./chatBackend").ChatBackendCompactReceipt;
   // Optional Stop: cancel the session's in-flight turn. Nothing or `true` means cancelled; omit if turns cannot stop.
   cancelTurn?(sessionId: string): void | boolean | {cancelled: boolean};
   // Optional turn-advance, called each tick before `poll` so an async backend drains its tickets. Best-effort; omit if synchronous.
@@ -550,6 +560,9 @@ export interface ChatBackend {
     sessionId: string,
     cursor?: string | null,
   ): (Omit<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>, "messages" | "done"> & {messages: NormalizedChatMessage[]; done?: NonNullable<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>["done"]>});
+  // Called on scroll to top, or once to fill a short view, only when the manifest declares `capabilities.chatBackend.historyPage: true`.
+  // `cursor: null` asks for rows older than `poll` still returns; `limit` is 1..200 and a page may exceed it by 16 rows.
+  historyPage?(sessionId: string, cursor: string | null, limit: number): ChatBackendHistoryPage;
   // Confirmed respawn requires an exact session receipt after all owned processes exit.
   closeSession(sessionId: string): void | ChatBackendCloseReceipt;
   listModels?(): Model[];

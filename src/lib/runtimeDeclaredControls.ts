@@ -36,8 +36,9 @@ export function compactTarget(tab: Tab, descriptor: ProviderDescriptor | null | 
   const threadId = tab.agent_session_id;
   const bindingNonce = tab.session_binding_nonce;
   if (!threadId || !bindingNonce || tab.reported_session_binding_nonce !== bindingNonce) return null;
-  const runtime = tab.backing?.kind === "chat_backend";
-  if (runtime) {
+  const isAgentRuntime = tab.backing?.kind === "chat_backend"
+    && (Boolean(tab.agent_runtime_state) || Boolean(descriptor?.agent_runtime));
+  if (isAgentRuntime) {
     const state = tab.agent_runtime_state;
     const caps = state?.sessionCapabilities;
     const available = caps?.compact || caps?.compactCommand && state?.controls?.commands?.some(command => command.name === caps.compactCommand);

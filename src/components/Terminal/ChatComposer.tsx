@@ -1,4 +1,5 @@
 import { AudioLines } from "lucide-react";
+import { authoredCause } from "../../lib/describeError";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { composerAttachmentError } from "./composerAttachmentAdmission";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
@@ -622,8 +623,8 @@ function ChatComposerImpl({
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
-      recordedVoiceAttachments, capsules.registryRef.current, quoted);
-    if (tabProvider && attachmentError) { flagComposerError(attachmentError); return; }
+      recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
+    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
     const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
       text,
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
@@ -727,8 +728,8 @@ function ChatComposerImpl({
     const body = text.trim();
     if (!body && draft.allAttachments.length === 0 && !draft.quoted) return;
     const attachmentError = composerAttachmentError(provider?.attachments, body, draft.allAttachments,
-      draft.recordedVoiceAttachments, capsules.registryRef.current, draft.quoted);
-    if (tabProvider && attachmentError) { flagComposerError(attachmentError); return; }
+      draft.recordedVoiceAttachments, capsules.registryRef.current, draft.quoted, provider?.transport === "chat_backend");
+    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
     setScheduleBusy(true);
     setTranscriptionFailure(null);
     try {
