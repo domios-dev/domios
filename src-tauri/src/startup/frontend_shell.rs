@@ -745,9 +745,14 @@ fn next_generation(generation: &AtomicU64) -> Option<u64> {
 pub(crate) fn admit_app_frame_origin(
     app: &codeterm_client_shell::app_runtime::AppHandle,
     origin: &str,
+    url_source: bool,
 ) -> bool {
     app.try_state::<ShellSupervisor>()
-        .is_some_and(|supervisor| supervisor.navigation_guard.admit_app_frame_origin(origin))
+        .is_some_and(|supervisor| {
+            supervisor
+                .navigation_guard
+                .admit_app_frame_origin(origin, url_source)
+        })
 }
 
 pub(crate) fn active_view_matches(
@@ -1091,6 +1096,8 @@ fn same_server_attachment(
         .is_some_and(|current| current.identity() == identity && current.epoch() == epoch)
 }
 
+#[cfg(test)]
+mod app_frame_tests;
 #[cfg(test)]
 mod tests;
 

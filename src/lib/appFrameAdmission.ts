@@ -32,12 +32,15 @@ export function isAppFrameOriginAdmitted(origin: string | null): boolean {
   return !nativeShell() || admitted.has(origin);
 }
 
-/** Admits `origin` with the native shell; settles once its navigations are allowed (or not needed). */
-export function admitAppFrameOrigin(origin: string): Promise<void> {
+/**
+ * Admits `origin` with the native shell; settles once its navigations are allowed (or not needed).
+ * `urlSource` marks a `url` app's own server, which may be a dev server on `localhost`.
+ */
+export function admitAppFrameOrigin(origin: string, urlSource = false): Promise<void> {
   if (isAppFrameOriginAdmitted(origin)) return Promise.resolve();
   const inFlight = pending.get(origin);
   if (inFlight) return inFlight;
-  const request = tauriInvoke<boolean>("admit_app_frame_origin", { origin })
+  const request = tauriInvoke<boolean>("admit_app_frame_origin", { origin, urlSource })
     // A refusal (an origin that is not an app site) still mounts the frame, as before admission existed.
     .catch(() => false)
     .then(() => {
@@ -55,12 +58,12 @@ export function useAppFrameAdmissionVersion(): number {
 }
 
 /** Whether a frame for `origin` may mount now; starts admission when it may not. */
-export function useAppFrameOriginAdmitted(origin: string | null): boolean {
+export function useAppFrameOriginAdmitted(origin: string | null, urlSource = false): boolean {
   useAppFrameAdmissionVersion();
   const ready = isAppFrameOriginAdmitted(origin);
   useEffect(() => {
-    if (origin && !ready) void admitAppFrameOrigin(origin);
-  }, [origin, ready]);
+    if (origin && !ready) void admitAppFrameOrigin(origin, urlSource);
+  }, [origin, ready, urlSource]);
   return ready;
 }
 

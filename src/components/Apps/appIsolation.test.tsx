@@ -265,11 +265,24 @@ describe("native shell navigation guard", () => {
 
     const host = await render(makeApp());
     expect(host.querySelector("iframe")).toBeNull();
-    expect(calls).toEqual([["admit_app_frame_origin", { origin: SITE_A }]]);
+    expect(calls).toEqual([["admit_app_frame_origin", { origin: SITE_A, urlSource: false }]]);
 
     await act(async () => {
       admit(true);
     });
     expect(host.querySelector("iframe")?.getAttribute("src")).toContain(SITE_A);
+  });
+
+  it("admits a url app's local dev server as a url source", async () => {
+    const calls: Array<Record<string, unknown> | undefined> = [];
+    shellInvoke.handler = async (_cmd, args) => {
+      calls.push(args);
+      return true;
+    };
+    __setNativeShellForAppFramesForTest(true);
+    const dev = "http://localhost:5173/";
+    const host = await render(makeApp({ source: { kind: "url", url: dev }, serve_url: dev, frame_url: dev }));
+    expect(calls).toEqual([{ origin: "http://localhost:5173", urlSource: true }]);
+    expect(host.querySelector("iframe")?.getAttribute("src")).toContain("http://localhost:5173/");
   });
 });

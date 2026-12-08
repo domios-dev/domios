@@ -134,9 +134,14 @@ impl ClientRootRenderLatch {
 pub(crate) fn admit_app_frame_origin(
     webview: crate::main_view::CallerWebview,
     origin: String,
+    url_source: Option<bool>,
 ) -> bool {
     webview.label() == crate::main_view::MAIN_VIEW_LABEL
-        && crate::startup::frontend_shell::admit_app_frame_origin(webview.app_handle(), &origin)
+        && crate::startup::frontend_shell::admit_app_frame_origin(
+            webview.app_handle(),
+            &origin,
+            url_source == Some(true),
+        )
 }
 
 #[tauri::command]

@@ -248,7 +248,10 @@ export function WorkspaceAppView({
     () => (isSurface ? null : resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce)),
     [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
   );
-  const frameAdmitted = useAppFrameOriginAdmitted(resolvedUrls ? appTargetOrigin(resolvedUrls.frameUrl) : null);
+  const frameAdmitted = useAppFrameOriginAdmitted(
+    resolvedUrls ? appTargetOrigin(resolvedUrls.frameUrl) : null,
+    !remotePeerId && app.source.kind === "url",
+  );
   const bridgeApp = useMemo(
     () => (resolvedUrls ? { ...app, frame_url: resolvedUrls.frameUrl } : app),
     [app, resolvedUrls],
