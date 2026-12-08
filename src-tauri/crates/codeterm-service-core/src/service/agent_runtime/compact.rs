@@ -34,11 +34,17 @@ fn normalize_slash_command(raw: &str) -> Option<String> {
     })
 }
 
-/// Declared slash command that triggers native compaction for a runtime tab, if any.
-/// PTY tabs keep sending their compact command as PTY input.
+/// Declared slash command that triggers native compaction for a chat-backend
+/// or agent-runtime tab, if any. PTY tabs keep sending their compact command
+/// as PTY input.
 pub fn declared_command(svc: &ServiceContext, tab: &str) -> Option<String> {
-    if svc.tab_chat_backing(tab).is_none() || !super::requested_for_tab(svc, tab) {
-        return None;
+    let (plugin_id, _) = svc.tab_chat_backing(tab)?;
+    if !super::requested_for_tab(svc, tab) {
+        return svc
+            .chatbackend_registry
+            .get(&plugin_id)
+            .filter(|provider| provider.supports_compact())
+            .map(|_| "/compact".to_owned());
     }
     let provider = svc
         .mux
@@ -100,9 +106,15 @@ pub async fn operate_current_runtime(
             .ok_or("Runtime session is not ready for compaction")?;
         (thread_id, binding_nonce)
     };
-    let epoch = engine::for_tab(tab)
-        .map(|session| session.context.lock().epoch)
-        .ok_or("Runtime unavailable")?;
+    let epoch = if super::requested_for_tab(svc, tab) {
+        Some(
+            engine::for_tab(tab)
+                .map(|session| session.context.lock().epoch)
+                .ok_or("Runtime unavailable")?,
+        )
+    } else {
+        None
+    };
     operate_with_source(
         svc,
         tab,
@@ -111,7 +123,7 @@ pub async fn operate_current_runtime(
             action: Action::Compact,
             thread_id,
             binding_nonce,
-            epoch: Some(epoch),
+            epoch,
             operation_id: uuid::Uuid::new_v4().to_string(),
         },
     )
@@ -148,6 +160,20 @@ async fn operate_with_source(
         return tokio::task::spawn_blocking(move || compact_pty(&svc, &tab, request))
             .await
             .map_err(|error| error.to_string())?;
+    }
+    if let TabBacking::ChatBackend {
+        plugin_id,
+        session_id,
+    } = backing
+    {
+        if !super::requested_for_tab(svc, tab) {
+            let svc = svc.clone();
+            let tab = tab.to_owned();
+            return crate::service::blocking::run(move || {
+                compact_chatbackend(&svc, &tab, &plugin_id, &session_id, request)
+            })
+            .await;
+        }
     }
     let session = engine::for_tab(tab).ok_or("Runtime unavailable")?;
     let _permit = session
@@ -214,6 +240,57 @@ async fn operate_with_source(
         return Err("Runtime did not acknowledge the compaction request; do not replay".into());
     }
     Ok(json!({"ok":true,"status":"requested"}))
+}
+
+fn compact_chatbackend(
+    svc: &ServiceContext,
+    tab: &str,
+    plugin_id: &str,
+    session_id: &str,
+    request: Request,
+) -> Result<Value, String> {
+    if request.epoch.is_some() {
+        return Err("Runtime compaction cannot target a chatBackend session".into());
+    }
+    let current = svc.mux.read().get_tab(tab).is_some_and(|target| {
+        target.launch_session_authenticated()
+            && target.agent_session_id.as_deref() == Some(&request.thread_id)
+            && target.session_binding_nonce.as_deref() == Some(&request.binding_nonce)
+            && matches!(
+                &target.backing,
+                TabBacking::ChatBackend {
+                    plugin_id: current_plugin,
+                    session_id: current_session,
+                } if current_plugin == plugin_id && current_session == session_id
+            )
+    });
+    if !current {
+        return Err("Compaction belongs to a different session binding".into());
+    }
+    let bound = svc.chatbackend_bound_session(plugin_id, session_id)?;
+    if bound.tab_id != tab || bound.binding_nonce != request.binding_nonce {
+        return Err("Compaction belongs to a different session binding".into());
+    }
+    if !bound.provider.supports_compact() {
+        return Err("Context compaction is unsupported by this chat backend".into());
+    }
+    let _send = bound.enter_send()?;
+    let _compact = bound.enter_compact()?;
+    bound.current()?;
+    let receipt = bound
+        .provider
+        .compact_session(session_id, None)
+        .map_err(|error| error.to_string())?;
+    let mut response = json!({
+        "ok": true,
+        "status": "completed",
+        "sessionId": receipt.session_id,
+        "compacted": receipt.compacted,
+    });
+    if let Some(tokens) = receipt.summary_tokens {
+        response["summaryTokens"] = json!(tokens);
+    }
+    Ok(response)
 }
 
 fn compact_pty(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {

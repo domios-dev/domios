@@ -255,3 +255,184 @@ async fn declared_compact_command_routes_via_current_runtime_and_refuses_literal
     let mut extra = String::new();
     assert!(peer.read_line(&mut extra).now_or_never().is_none());
 }
+
+#[tokio::test]
+async fn classic_chat_backend_compact_routes_through_provider_compact_session() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+    use codeterm_plugin::js_runtime::{JsChatBackend, PluginManifest, PluginVm};
+
+    let manifest: PluginManifest = serde_json::from_value(json!({
+        "id": "compact-chatbackend",
+        "version": "0.1.0",
+        "hostIoJobs": true,
+        "displayName": "Compact ChatBackend",
+        "capabilities": {
+            "chatBackend": { "spawnable": true, "compact": true }
+        }
+    }))
+    .unwrap();
+    let vm = PluginVm::from_source(
+        "compact-chatbackend",
+        r#"let count = 0;
+        module.exports.default = {
+            openSession(ctx) { return { sessionId: "cb-" + ctx.tabId }; },
+            sendMessage() {},
+            poll() { return { messages: [], cursor: String(count), done: true }; },
+            closeSession(id) { return { sessionId: id, processExited: true }; },
+            compactSession(id) { count += 1; return { sessionId: id, compacted: true, summaryTokens: 321 }; }
+        };"#
+        .into(),
+    )
+    .unwrap();
+    let provider = Arc::new(JsChatBackend::from_manifest(Arc::new(vm), &manifest));
+
+    let (mut mux, _) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let tab = mux.create_tab(&workspace).unwrap();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("compact-chatbackend".into());
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .chatbackend_registry
+        .register("compact-chatbackend", provider);
+
+    let open_svc = fixture.service.clone();
+    let open_tab = tab.clone();
+    let session_id = crate::service::blocking::run(move || {
+        open_svc.chatbackend_open_session("compact-chatbackend", &open_tab, json!({}))
+    })
+    .await
+    .unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .backing = TabBacking::ChatBackend {
+        plugin_id: "compact-chatbackend".into(),
+        session_id: session_id.clone(),
+    };
+    let nonce = fixture
+        .service
+        .bind_in_process_chatbackend_session(&tab, "compact-chatbackend", &session_id)
+        .unwrap();
+
+    assert_eq!(
+        declared_command(&fixture.service, &tab).as_deref(),
+        Some("/compact")
+    );
+    assert!(matches_command(&fixture.service, &tab, " /compact "));
+    assert!(!matches_command(&fixture.service, &tab, "explain /compact"));
+
+    let via_control = operate(
+        &fixture.service,
+        &tab,
+        Request {
+            action: Action::Compact,
+            thread_id: session_id.clone(),
+            binding_nonce: nonce.clone(),
+            epoch: None,
+            operation_id: uuid::Uuid::new_v4().to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(via_control["ok"], true);
+    assert_eq!(via_control["status"], "completed");
+    assert_eq!(via_control["sessionId"], session_id);
+    assert_eq!(via_control["compacted"], true);
+    assert_eq!(via_control["summaryTokens"], 321);
+
+    let via_command = operate_current_runtime(&fixture.service, &tab, None)
+        .await
+        .unwrap();
+    assert_eq!(via_command["status"], "completed");
+    assert_eq!(via_command["compacted"], true);
+
+    assert!(operate(
+        &fixture.service,
+        &tab,
+        Request {
+            action: Action::Compact,
+            thread_id: session_id.clone(),
+            binding_nonce: "stale-nonce".into(),
+            epoch: None,
+            operation_id: uuid::Uuid::new_v4().to_string(),
+        },
+    )
+    .await
+    .is_err());
+
+    let no_compact_manifest: PluginManifest = serde_json::from_value(json!({
+        "id": "no-compact-chatbackend",
+        "version": "0.1.0",
+        "hostIoJobs": true,
+        "displayName": "No Compact",
+        "capabilities": { "chatBackend": { "spawnable": true } }
+    }))
+    .unwrap();
+    let no_compact_vm = PluginVm::from_source(
+        "no-compact-chatbackend",
+        r#"module.exports.default = {
+            openSession(ctx) { return { sessionId: "nc-" + ctx.tabId }; },
+            sendMessage() {},
+            poll() { return { messages: [], cursor: "0", done: true }; },
+            closeSession(id) { return { sessionId: id, processExited: true }; }
+        };"#
+        .into(),
+    )
+    .unwrap();
+    fixture.service.chatbackend_registry.register(
+        "no-compact-chatbackend",
+        Arc::new(JsChatBackend::from_manifest(
+            Arc::new(no_compact_vm),
+            &no_compact_manifest,
+        )),
+    );
+    let tab2 = fixture.service.mux.write().create_tab(&workspace).unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab2)
+        .unwrap()
+        .agent_type = Some("no-compact-chatbackend".into());
+    let open_svc2 = fixture.service.clone();
+    let open_tab2 = tab2.clone();
+    let session2 = crate::service::blocking::run(move || {
+        open_svc2.chatbackend_open_session("no-compact-chatbackend", &open_tab2, json!({}))
+    })
+    .await
+    .unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab2)
+        .unwrap()
+        .backing = TabBacking::ChatBackend {
+        plugin_id: "no-compact-chatbackend".into(),
+        session_id: session2.clone(),
+    };
+    let nonce2 = fixture
+        .service
+        .bind_in_process_chatbackend_session(&tab2, "no-compact-chatbackend", &session2)
+        .unwrap();
+    assert_eq!(declared_command(&fixture.service, &tab2), None);
+    let err = operate(
+        &fixture.service,
+        &tab2,
+        Request {
+            action: Action::Compact,
+            thread_id: session2,
+            binding_nonce: nonce2,
+            epoch: None,
+            operation_id: uuid::Uuid::new_v4().to_string(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("unsupported"), "{err}");
+}

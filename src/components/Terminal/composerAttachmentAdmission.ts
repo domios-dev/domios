@@ -12,6 +12,7 @@ export function composerAttachmentError(
   recordedVoice: readonly string[],
   registry: CapsuleRegistry,
   reply: ComposerReply | null = null,
+  imageFilePathFallback = false,
 ): string | null {
   const transcribed = new Set(recordedVoice);
   const kinds: Array<AttachmentKind | "audio"> = [
@@ -26,7 +27,7 @@ export function composerAttachmentError(
   if (!capabilities) return "Attachment support is unavailable for this harness. Remove attachments before sending.";
   for (const kind of kinds) {
     const allowed = kind === "image"
-      ? capabilities.imagePaths
+      ? capabilities.imagePaths || (imageFilePathFallback && capabilities.filePaths)
       : kind === "audio" || kind === "voice"
         ? capabilities.audioPaths === true || capabilities.filePaths
         : kind === "quote"

@@ -9,6 +9,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatComposer } from "./ChatComposer";
+import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { replyInComposer } from "./composerReply";
 import { parseAttachmentMarkers } from "@codeterm/chat-core";
 import { createTabsTransport } from "../../lib/transport/tabs";
@@ -219,6 +220,216 @@ it("sends Reply quotes inline on filePaths:false inlineText:true (ACP) via Enter
     expect(errors).toEqual([]);
     expect(sent).toEqual(["Fermi:\n> Done **now**.\n\nfollow up", "Fermi:\n> Second quote"]);
     expect(host.querySelector('[data-testid="reply-quote"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]);
+  }
+});
+
+it("delivers a composer image send to an attachment-capable chat_backend tab", async () => {
+  setAgentDescriptors([{
+    id: "chat-backend-fixture",
+    transport: "chat_backend",
+    attachments: readable,
+  } as ProviderDescriptor]);
+  const sent: string[] = [];
+  const transport = createTabsTransport({ async json<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+    expect(method).toBe("POST");
+    expect(path).toBe("/api/tabs/chat-backend-img/chat-send");
+    const payload = body as { text: string; client_token: string };
+    sent.push(payload.text);
+    return {
+      send_id: "cb-send-1",
+      tab_id: "chat-backend-img",
+      correlationId: payload.client_token,
+      state: "delivered",
+      error: null,
+      ledger_id: "ledger",
+      sequence: 1,
+      retained_from: 0,
+    } as T;
+  } });
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") return await transport.chat_send_text(args ?? {}) as T;
+    if (["delayed_send_list", "cron_list"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = {
+    workspaces: [],
+    tabs: {
+      "chat-backend-img": {
+        id: "chat-backend-img",
+        pty_id: null,
+        tab_type: "Terminal",
+        title: "Scrivener",
+        cwd: "/work",
+        agent_type: "chat-backend-fixture",
+        agent_session_id: "cb-session",
+        session_binding_nonce: "cb-nonce",
+        reported_session_binding_nonce: "cb-nonce",
+        backing: { kind: "chat_backend", plugin_id: "chat-backend-fixture", session_id: "cb-session" },
+      },
+    },
+    teams: [],
+    notifications: [],
+    tabStatuses: {},
+    toasts: [],
+    activeTabIds: {},
+    generation: 1,
+    pendingCloses: [],
+    active_workspace_id: null,
+    focused_tab_id: null,
+  } as ExtendedState;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><>
+      <ChatComposer tabId="chat-backend-img" tabProvider="chat-backend-fixture" pendingPrompt={null}
+        attachments={[]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
+        handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "cb-opt-1"}
+        updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
+    </></MuxStateStoreContext.Provider>));
+    const picker = host.querySelector<HTMLInputElement>('[data-testid="composer-attach-input"]')!;
+    Object.defineProperty(picker, "files", { value: [new File(["pixels"], "picked.png", { type: "image/png" })] });
+    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    const editor = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, `${editor.value} check this screenshot`);
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send-button"]')!
+      .dispatchEvent(new PointerEvent("pointerup", { button: 0, bubbles: true })));
+    expect(editor.value).toBe("");
+    expect(sent).toHaveLength(1);
+    expect(parseAttachmentMarkers(sent[0]).attachments.map(item => item.path)).toEqual(["/opaque/picked.png"]);
+    expect(sent[0]).toContain("check this screenshot");
+  } finally {
+    await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]);
+  }
+});
+
+it("surfaces the real attachment refusal cause and details on an image-incapable chat_backend tab", async () => {
+  setAgentDescriptors([{
+    id: "chat-backend-no-img",
+    transport: "chat_backend",
+    attachments: inline,
+  } as ProviderDescriptor]);
+  let issue: ChatErrorIssue | null = null;
+  const notice = createChatErrorNotice("chat-backend-refused", {
+    upsertToast: vi.fn(),
+    dismissToast: vi.fn(),
+    report: (next) => { issue = next; },
+  });
+  __setInvokeForTest(async <T,>(command: string): Promise<T> => {
+    if (["delayed_send_list", "cron_list"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = {
+    workspaces: [],
+    tabs: {
+      "chat-backend-refused": {
+        id: "chat-backend-refused",
+        pty_id: null,
+        tab_type: "Terminal",
+        title: "Scrivener",
+        cwd: "/work",
+        agent_type: "chat-backend-no-img",
+        backing: { kind: "chat_backend", plugin_id: "chat-backend-no-img", session_id: "cb-session" },
+      },
+    },
+    teams: [],
+    notifications: [],
+    tabStatuses: {},
+    toasts: [],
+    activeTabIds: {},
+    generation: 1,
+    pendingCloses: [],
+    active_workspace_id: null,
+    focused_tab_id: null,
+  } as ExtendedState;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><>
+      <ChatComposer tabId="chat-backend-refused" tabProvider="chat-backend-no-img" pendingPrompt={null}
+        attachments={["/opaque/photo.png"]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
+        handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "unused"}
+        updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={notice.show} />
+    </></MuxStateStoreContext.Provider>));
+    const editor = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "describe this");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    expect(issue).not.toBeNull();
+    expect(issue!.title).toBe("That didn't go through");
+    expect(issue!.detail).toContain("cannot read image attachments");
+    expect(issue!.detail).not.toContain("The operation could not finish");
+    expect(issue!.raw).toContain("cannot read image attachments");
+  } finally {
+    await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]);
+  }
+});
+
+it("delivers an image as a file-path attachment on a chat_backend tab with filePaths only", async () => {
+  setAgentDescriptors([{
+    id: "chat-backend-files-only",
+    transport: "chat_backend",
+    attachments: { filePaths: true, inlineText: true, imagePaths: false },
+  } as ProviderDescriptor]);
+  const sent: string[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command === "chat_send_text") {
+      sent.push(String(args?.text));
+      return { send_id: "cb-file-fallback", tab_id: "chat-backend-files", state: "delivered", ledger_id: "ledger", sequence: 1, retained_from: 0 } as T;
+    }
+    if (["delayed_send_list", "cron_list"].includes(command)) return [] as T;
+    return { items: [], receiverTargets: {} } as T;
+  });
+  __setListenForTest(async () => () => {});
+  const state = {
+    workspaces: [],
+    tabs: {
+      "chat-backend-files": {
+        id: "chat-backend-files",
+        pty_id: null,
+        tab_type: "Terminal",
+        title: "Scrivener",
+        cwd: "/work",
+        agent_type: "chat-backend-files-only",
+        backing: { kind: "chat_backend", plugin_id: "chat-backend-files-only", session_id: "cb-session" },
+      },
+    },
+    teams: [],
+    notifications: [],
+    tabStatuses: {},
+    toasts: [],
+    activeTabIds: {},
+    generation: 1,
+    pendingCloses: [],
+    active_workspace_id: null,
+    focused_tab_id: null,
+  } as ExtendedState;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><>
+      <ChatComposer tabId="chat-backend-files" tabProvider="chat-backend-files-only" pendingPrompt={null}
+        attachments={["/opaque/photo.png"]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
+        handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "opt-1"}
+        updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(err) => { throw new Error(err); }} />
+    </></MuxStateStoreContext.Provider>));
+    const editor = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "saved path only");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", key: "Enter", bubbles: true })));
+    expect(sent).toHaveLength(1);
+    expect(parseAttachmentMarkers(sent[0]).attachments.map(item => item.path)).toEqual(["/opaque/photo.png"]);
+    expect(sent[0]).toContain("saved path only");
   } finally {
     await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]);
   }

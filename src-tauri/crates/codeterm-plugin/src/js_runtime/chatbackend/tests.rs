@@ -1,5 +1,7 @@
 use super::*;
 
+mod controls;
+
 #[test]
 fn inbound_ports_negotiate_together_and_share_exact_native_js_receipt_identity() {
     use crate::chatbackend_provider::inbound::*;

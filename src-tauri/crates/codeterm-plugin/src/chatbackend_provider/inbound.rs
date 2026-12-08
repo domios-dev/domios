@@ -1,8 +1,18 @@
+use codeterm_types::agent::chat_types::ChatAttachment;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_INBOUND_CLAIMS: usize = 32;
 pub const MAX_INBOUND_BYTES: usize = 32 * 1024;
 pub const MAX_INBOUND_ID_BYTES: usize = 4096;
+pub const MAX_INBOUND_ATTACHMENTS: usize = 16;
+pub const MAX_INBOUND_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
+
+pub fn attachment_data_bytes(attachments: &[ChatAttachment]) -> usize {
+    attachments
+        .iter()
+        .filter_map(|item| item.data.as_deref().map(str::len))
+        .fold(0usize, usize::saturating_add)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +74,8 @@ pub struct InboundBoundary {
 pub struct InboundBoundaryClaim {
     pub send_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ChatAttachment>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

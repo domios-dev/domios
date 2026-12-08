@@ -205,6 +205,8 @@ pub(super) enum ChatBackendCapability {
         context_owner: Option<String>,
         #[serde(default, rename = "agentTasks")]
         agent_tasks: bool,
+        #[serde(default)]
+        compact: bool,
     },
 }
 
@@ -227,6 +229,7 @@ pub struct ChatBackendCap {
     /// exact behaviour; an unrecognized string fails the parse.
     pub context_owner: ContextOwner,
     pub agent_tasks: bool,
+    pub compact: bool,
 }
 
 impl ChatBackendCap {
@@ -249,6 +252,10 @@ impl ChatBackendCap {
     pub fn context_owner(&self) -> ContextOwner {
         self.context_owner
     }
+
+    pub fn compact(&self) -> bool {
+        self.compact
+    }
 }
 
 impl<'de> Deserialize<'de> for ChatBackendCap {
@@ -264,6 +271,7 @@ impl<'de> Deserialize<'de> for ChatBackendCap {
                 session_config: false,
                 context_owner: ContextOwner::default(),
                 agent_tasks: false,
+                compact: false,
             },
             ChatBackendCapability::Obj {
                 spawnable,
@@ -271,6 +279,7 @@ impl<'de> Deserialize<'de> for ChatBackendCap {
                 session_config,
                 context_owner,
                 agent_tasks,
+                compact,
             } => {
                 let context_owner = match context_owner {
                     None => ContextOwner::default(),
@@ -291,6 +300,7 @@ impl<'de> Deserialize<'de> for ChatBackendCap {
                     session_config,
                     context_owner,
                     agent_tasks,
+                    compact,
                 }
             }
         })
@@ -309,13 +319,15 @@ impl Serialize for ChatBackendCap {
             || self.watcher
             || self.session_config
             || host_context
-            || self.agent_tasks;
+            || self.agent_tasks
+            || self.compact;
         if self.enabled && declares {
             use serde::ser::SerializeMap;
             let len = (if self.spawnable { 1 } else { 0 })
                 + (if self.watcher { 1 } else { 0 })
                 + (if self.session_config { 1 } else { 0 })
                 + (if self.agent_tasks { 1 } else { 0 })
+                + (if self.compact { 1 } else { 0 })
                 + (if host_context { 1 } else { 0 });
             let mut m = s.serialize_map(Some(len))?;
             if self.spawnable {
@@ -329,6 +341,9 @@ impl Serialize for ChatBackendCap {
             }
             if self.session_config {
                 m.serialize_entry("sessionConfig", &true)?;
+            }
+            if self.compact {
+                m.serialize_entry("compact", &true)?;
             }
             if host_context {
                 m.serialize_entry("contextOwner", &self.context_owner)?;

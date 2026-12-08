@@ -22,7 +22,7 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & { dism
       const microphone = !isAuthoredCause(message) && !message.toLowerCase().includes("needs https") && /microphone|mic api|media device|getusermedia|notallowederror|denied permission|permission denied|not allowed by the user agent/i.test(message);
       ports.report(microphone
         ? { title: "Microphone unavailable", detail: "Open microphone permissions in Settings if needed.", raw: message }
-        : { title: "That didn't go through", detail: description.cause || description.title, raw: isAuthoredCause(message) ? "" : message });
+        : { title: "That didn't go through", detail: description.cause || description.title, raw: description.raw });
     },
     dismiss() { lastError = null; ports.report(null); },
     recover() { if (recovered) return; recovered = true; lastError = null; ports.dismissToast(id); ports.report(null); },

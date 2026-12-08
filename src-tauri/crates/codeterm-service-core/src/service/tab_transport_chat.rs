@@ -13,6 +13,7 @@ use crate::agent::chat_types::StructuredChat;
 use crate::chatbackend::ChatBackendProvider;
 use crate::multiplexer::commands::MuxState;
 mod activity;
+pub(in crate::service) mod attachments;
 mod close;
 mod inbound;
 mod liveness;
@@ -376,9 +377,18 @@ pub(crate) fn dispatch_chatbackend_send(
     let text = rendered.as_ref();
     use crate::agent::provider::ContextOwner;
     match provider.context_owner() {
-        ContextOwner::Plugin => provider
-            .send_message(session_id, text)
-            .map_err(|e| e.to_string()),
+        ContextOwner::Plugin => {
+            let mut budget =
+                codeterm_plugin::chatbackend_provider::inbound::MAX_INBOUND_ATTACHMENT_BYTES;
+            let attachments = attachments::extract_attachments(
+                input,
+                provider.attachment_capabilities(),
+                &mut budget,
+            );
+            provider
+                .send_message_with_attachments(session_id, text, &attachments)
+                .map_err(|e| e.to_string())
+        }
         ContextOwner::Host => {
             crate::service::tab_chat::host_context::deliver_host_turn_for_session(
                 provider, plugin_id, session_id, input,
@@ -740,7 +750,24 @@ impl ServiceContext {
         let (plugin_id, session_id) = self
             .tab_chat_backing(tab_id)
             .ok_or("chatBackend Tab lost its backing")?;
-        self.chatbackend_send(&plugin_id, &session_id, input)
+        let staged_input;
+        let effective_input = match input {
+            super::messenger::AgentInput::Framed(frame)
+                if frame.provenance() != super::messenger::InputProvenance::Neighbor =>
+            {
+                let body = frame.to_frame().body;
+                let staged = self.stage_chatbackend_attachments_best_effort(tab_id, body.clone());
+                if staged != body {
+                    staged_input =
+                        super::messenger::AgentInput::Framed(frame.clone().with_body(staged));
+                    &staged_input
+                } else {
+                    input
+                }
+            }
+            _ => input,
+        };
+        self.chatbackend_send(&plugin_id, &session_id, effective_input)
     }
 
     pub(crate) fn captured_chat_identity(
