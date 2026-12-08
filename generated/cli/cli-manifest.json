@@ -2695,7 +2695,7 @@
               "value_name": "YES",
               "possible_values": [],
               "default": null,
-              "help": "Confirm and install the package (agents cannot use --yes when host commands require owner consent)",
+              "help": "Confirm and install the package (including packages with setup or backend host commands)",
               "aliases": []
             }
           ],
@@ -2805,7 +2805,7 @@
               "value_name": "YES",
               "possible_values": [],
               "default": null,
-              "help": "Approve owner consent when installing an official channel app that runs a backend or requests host permissions from an owner shell (agent tabs install official channel apps without --yes)",
+              "help": "Approve consent when installing an official channel app that runs a backend or requests host permissions from an owner shell",
               "aliases": []
             }
           ],
@@ -18927,7 +18927,7 @@
         },
         {
           "name": "import",
-          "about": "Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)",
+          "about": "Preview or install a portable `.dompl` plugin package (confirm with `--accept`)",
           "aliases": [],
           "args": [
             {
@@ -18937,7 +18937,7 @@
               "value_name": "ACCEPT",
               "possible_values": [],
               "default": null,
-              "help": "Confirm and install the validated plugin (owner-only; agents can preview but never accept)",
+              "help": "Confirm and install the validated plugin",
               "aliases": []
             },
             {

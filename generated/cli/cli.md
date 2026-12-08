@@ -613,7 +613,7 @@ Preview or import a portable .domapp Workspace App package
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
 - `--workspace` — Optional workspace ID
-- `--yes` — Confirm and install the package (agents cannot use --yes when host commands require owner consent)
+- `--yes` — Confirm and install the package (including packages with setup or backend host commands)
 
 #### `domios app inspect`
 
@@ -632,7 +632,7 @@ Install an official channel app in one step, or add a saved Workspace App into a
 - `<slug>` — Workspace App slug (installed catalog slug or official channel app slug)
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
-- `--yes` — Approve owner consent when installing an official channel app that runs a backend or requests host permissions from an owner shell (agent tabs install official channel apps without --yes)
+- `--yes` — Approve consent when installing an official channel app that runs a backend or requests host permissions from an owner shell
 
 #### `domios app launch`
 
@@ -3994,9 +3994,9 @@ Show a plugin's agent-facing config and guidance: its config.yaml, settings sche
 
 #### `domios plugin import`
 
-Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)
+Preview or install a portable `.dompl` plugin package (confirm with `--accept`)
 
-- `--accept` — Confirm and install the validated plugin (owner-only; agents can preview but never accept)
+- `--accept` — Confirm and install the validated plugin
 - `<file>` — Path to the `.dompl` package file
 
 #### `domios plugin install`
