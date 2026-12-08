@@ -125,7 +125,7 @@ fn durable_media_observation_cannot_consume_or_close_an_admitted_effect_receipt(
         }
     }
     let mut release = ReleaseOnDrop(Some(release));
-    let job = host_exec::start_json_job("lookup-effects-receipt", move || {
+    let job = host_exec::start_json_job("lookup-effects-receipt", None, move || {
         started.send(()).unwrap();
         held.recv().unwrap();
         json!({"job":"already-admitted","state":"queued"}).to_string()

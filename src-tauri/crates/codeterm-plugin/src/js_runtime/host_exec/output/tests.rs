@@ -15,7 +15,7 @@ fn oversized_fake_exec_result_reaches_plugin_with_size_and_limit() {
         Capture::default(),
         None,
     );
-    let job = host_exec::start_exec_job(plugin).unwrap();
+    let job = host_exec::start_exec_job(plugin, None).unwrap();
     host_exec::finish_exec_job(&job, &json!(output));
     let vm = PluginVm::from_source(
         plugin,

@@ -53,7 +53,7 @@ fn vm_with(src: &str) -> Arc<PluginVm> {
 #[test]
 fn continuation_limit_after_exec_keeps_the_specific_error_and_consumes_jobs() {
     let plugin = "command-continuation-limit";
-    let job = super::super::host_exec::start_json_job(plugin, || {
+    let job = super::super::host_exec::start_json_job(plugin, None, || {
         json!({"done":true,"code":0,"stdout":"x".repeat(85_854)}).to_string()
     })
     .unwrap();

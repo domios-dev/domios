@@ -135,7 +135,7 @@ fn plugin_unload_selects_all_owned_foreground_and_detached_execs_only() {
 }
 
 #[test]
-fn vm_drop_selects_only_matching_vm_instance_and_unbound_jobs_sparing_reloaded_vm() {
+fn vm_drop_selects_only_that_vms_jobs_and_plugin_close_selects_unbound_too() {
     let entries = vec![
         entry("old-det", "telegram", true, false, None, Some("vm-1")),
         entry("new-det", "telegram", true, false, None, Some("vm-2")),
@@ -150,7 +150,90 @@ fn vm_drop_selects_only_matching_vm_instance_and_unbound_jobs_sparing_reloaded_v
             vm_instance: Some("vm-1".into()),
         },
     );
-    assert_eq!(selected, vec!["old-det", "unbound"]);
+    assert_eq!(selected, vec!["old-det"]);
+
+    let selected = select_execs_to_close(
+        &entries,
+        &CloseTarget::Plugin {
+            plugin_id: "telegram".into(),
+            vm_instance: None,
+        },
+    );
+    assert_eq!(selected, vec!["old-det", "new-det", "unbound"]);
+}
+
+#[test]
+fn a_session_thread_stamps_only_its_own_plugins_json_jobs_with_the_session_vm() {
+    let _guard = TEST_LOCK.lock();
+    let owner = |job: &str| {
+        super::super::EXEC_JOBS
+            .lock()
+            .get(job)
+            .and_then(|job| job.vm_instance.clone())
+    };
+    let (session_job, nested_job) = {
+        let _scope = crate::js_runtime::chatbackend::session::enter(
+            Some(crate::js_runtime::chatbackend::session::SessionOwner::new(
+                "session-json-plugin",
+                "vm-session",
+            )),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        (
+            super::super::start_json_job("session-json-plugin", Some("vm-parent"), || "{}".into())
+                .unwrap(),
+            super::super::start_json_job("nested-json-plugin", Some("vm-nested"), || "{}".into())
+                .unwrap(),
+        )
+    };
+    assert_eq!(owner(&session_job).as_deref(), Some("vm-session"));
+    assert_eq!(owner(&nested_job).as_deref(), Some("vm-nested"));
+    super::super::drop_plugin_jobs("session-json-plugin");
+    super::super::drop_plugin_jobs("nested-json-plugin");
+}
+
+#[test]
+fn replaced_vm_drop_spares_the_new_vms_json_job_and_plugin_close_still_ends_it() {
+    let _guard = TEST_LOCK.lock();
+    super::super::EXEC_JOBS.lock().clear();
+    let plugin = "reload-json-fixture";
+    let old_vm = PluginSandbox::unrestricted().with_identity(plugin);
+    old_vm.set_vm_instance("vm-old");
+    let new_vm = PluginSandbox::unrestricted().with_identity(plugin);
+    new_vm.set_vm_instance("vm-new");
+
+    let replaced =
+        super::super::start_json_job(plugin, old_vm.vm_instance(), || "{}".into()).unwrap();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let in_flight = super::super::start_json_job(plugin, new_vm.vm_instance(), move || {
+        let _ = gate.recv();
+        r#"{"status":200}"#.into()
+    })
+    .unwrap();
+
+    super::super::drop_vm_jobs(plugin, "vm-old");
+    {
+        let jobs = super::super::EXEC_JOBS.lock();
+        assert!(!jobs.contains_key(&replaced));
+        assert!(jobs.contains_key(&in_flight));
+    }
+    release.send(()).unwrap();
+    match super::super::wait_json(plugin, &in_flight) {
+        super::super::WaitResult::Completed(raw) => {
+            let done: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(done["status"], 200, "{done}");
+        }
+        super::super::WaitResult::TimedOut => panic!("new VM's job timed out"),
+    }
+
+    let (_hold, gate) = std::sync::mpsc::channel::<()>();
+    let pending = super::super::start_json_job(plugin, new_vm.vm_instance(), move || {
+        let _ = gate.recv();
+        "{}".into()
+    })
+    .unwrap();
+    super::super::drop_plugin_jobs(plugin);
+    assert!(!super::super::EXEC_JOBS.lock().contains_key(&pending));
 }
 
 #[test]

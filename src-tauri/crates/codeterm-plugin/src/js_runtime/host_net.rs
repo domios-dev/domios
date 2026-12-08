@@ -114,13 +114,13 @@ pub(super) fn run(opts_json: &str) -> String {
     }
 }
 
-pub(super) fn start(plugin_id: &str, opts_json: &str) -> String {
+pub(super) fn start(plugin_id: &str, vm_instance: Option<&str>, opts_json: &str) -> String {
     if let Err(error) = serde_json::from_str::<FetchOpts>(opts_json) {
         return err(&format!("bad fetch opts: {error}"));
     }
     let owned = opts_json.to_string();
     let observer = physical::current();
-    match super::host_exec::start_json_job(plugin_id, move || {
+    match super::host_exec::start_json_job(plugin_id, vm_instance, move || {
         let _scope = observer.map(physical::RequestScope::enter);
         run_sync(&owned)
     }) {
@@ -202,16 +202,25 @@ pub(super) fn stream_close(plugin_id: &str, job_id: &str) {
         .retain(|id, job| id != job_id || job.plugin_id != plugin_id);
 }
 
-/// A dropped VM ends only its own streams, so a reloaded VM's streams outlive the one it replaced.
+/// A dropped VM ends only its own streams, so a reloaded VM's streams outlive the one it replaced;
+/// an unowned stream is left to a plugin-wide close.
 pub(super) fn drop_vm_jobs(plugin_id: &str, vm_instance: &str) {
     let plugin_id = normalize_plugin_id(plugin_id);
     STREAM_JOBS.lock().retain(|_, job| {
-        job.plugin_id != plugin_id
-            || job
-                .vm_instance
-                .as_deref()
-                .is_some_and(|owner| owner != vm_instance)
+        job.plugin_id != plugin_id || job.vm_instance.as_deref() != Some(vm_instance)
     });
+}
+
+/// Disable, reload or unload ends every stream of the plugin; its workers stop at their next chunk.
+pub(super) fn drop_plugin_jobs(plugin_id: &str) {
+    let plugin_id = normalize_plugin_id(plugin_id);
+    STREAM_JOBS
+        .lock()
+        .retain(|_, job| job.plugin_id != plugin_id);
+}
+
+pub(super) fn drop_all_jobs() {
+    STREAM_JOBS.lock().clear();
 }
 
 fn build_fetch_client() -> Result<reqwest::Client, String> {
@@ -452,12 +461,13 @@ fn start_stream_job(plugin_id: &str, vm_instance: Option<&str>) -> Result<String
     }
 
     let job_id = format!("fetch:{plugin_id}:{}", uuid::Uuid::new_v4().simple());
+    let owner = super::chatbackend::session::current_session_owner(&plugin_id)
+        .or_else(|| vm_instance.map(str::to_owned));
     jobs.insert(
         job_id.clone(),
         StreamJob {
             plugin_id,
-            vm_instance: super::chatbackend::session::current_stream_owner()
-                .or_else(|| vm_instance.map(str::to_owned)),
+            vm_instance: owner,
             wake: super::chatbackend::session::current_wake(),
             ..StreamJob::default()
         },

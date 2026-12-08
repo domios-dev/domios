@@ -11,6 +11,7 @@ fn scoped_deadline_returns_a_typed_unknown_dispatch_result_and_cancels_once() {
         serde_json::json!({"error":"deadline","requestMayHaveStarted":true,"status":null});
     let job = start_scoped_json_job(
         &plugin,
+        None,
         "epoch",
         Instant::now(),
         Arc::new(move || {
@@ -45,6 +46,7 @@ fn scoped_worker_panic_preserves_a_typed_conservative_failure() {
     let plugin = format!("scoped-panic-{}", uuid::Uuid::new_v4().simple());
     let job = start_scoped_json_job(
         &plugin,
+        None,
         "epoch",
         Instant::now() + Duration::from_secs(2),
         Arc::new(|| {}),

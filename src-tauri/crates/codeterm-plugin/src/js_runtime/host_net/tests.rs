@@ -1,13 +1,14 @@
 use super::*;
+use crate::js_runtime::chatbackend::session;
 use crate::js_runtime::host_api::PluginSandbox;
+// Shared with host_exec tests: their shutdown_all also clears STREAM_JOBS.
+use crate::js_runtime::PROCESS_TEST_LOCK as TEST_LOCK;
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
-
-static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[test]
 fn fetch_timeout_is_bounded() {
@@ -330,6 +331,7 @@ fn dropping_a_replaced_vm_keeps_the_reloaded_vms_streams() {
     reset_stream_jobs();
     let replaced = start_stream_job("reload-plugin", Some("vm-old")).unwrap();
     let reloaded = start_stream_job("reload-plugin", Some("vm-new")).unwrap();
+    let unowned = start_stream_job("reload-plugin", None).unwrap();
     let other = start_stream_job("other-plugin", Some("vm-old")).unwrap();
 
     drop_vm_jobs("reload-plugin", "vm-old");
@@ -337,6 +339,23 @@ fn dropping_a_replaced_vm_keeps_the_reloaded_vms_streams() {
     let jobs = STREAM_JOBS.lock();
     assert!(!jobs.contains_key(&replaced));
     assert!(jobs.contains_key(&reloaded));
+    assert!(jobs.contains_key(&unowned));
+    assert!(jobs.contains_key(&other));
+}
+
+#[test]
+fn a_plugin_wide_close_ends_every_stream_of_that_plugin_only() {
+    let _guard = TEST_LOCK.lock();
+    reset_stream_jobs();
+    let owned = start_stream_job("unload-plugin", Some("vm-a")).unwrap();
+    let unowned = start_stream_job("unload-plugin", None).unwrap();
+    let other = start_stream_job("other-plugin", Some("vm-a")).unwrap();
+
+    super::super::host_exec::drop_plugin_jobs("unload-plugin");
+
+    let jobs = STREAM_JOBS.lock();
+    assert!(!jobs.contains_key(&owned));
+    assert!(!jobs.contains_key(&unowned));
     assert!(jobs.contains_key(&other));
 }
 
@@ -344,11 +363,21 @@ fn dropping_a_replaced_vm_keeps_the_reloaded_vms_streams() {
 fn a_session_stream_belongs_to_its_session_vm_and_wakes_that_session() {
     let _guard = TEST_LOCK.lock();
     let wake = std::sync::Arc::new(tokio::sync::Notify::new());
-    let job = {
-        let _scope =
-            super::super::chatbackend::session::enter(Some("vm-session".into()), wake.clone());
-        start_stream_job("session-plugin", Some("vm-plugin")).unwrap()
+    let (job, nested) = {
+        let _scope = session::enter(
+            Some(session::SessionOwner::new("session-plugin", "vm-session")),
+            wake.clone(),
+        );
+        (
+            start_stream_job("session-plugin", Some("vm-plugin")).unwrap(),
+            start_stream_job("nested-plugin", Some("vm-nested")).unwrap(),
+        )
     };
+    assert_eq!(
+        STREAM_JOBS.lock()[&nested].vm_instance.as_deref(),
+        Some("vm-nested"),
+        "another plugin's stream on a session thread keeps its own VM"
+    );
 
     assert!(push_stream_chunk(&job, "chunk".into()));
     let woken = tokio::runtime::Builder::new_current_thread()
@@ -365,4 +394,5 @@ fn a_session_stream_belongs_to_its_session_vm_and_wakes_that_session() {
     assert!(STREAM_JOBS.lock().contains_key(&job));
     drop_vm_jobs("session-plugin", "vm-session");
     assert!(!STREAM_JOBS.lock().contains_key(&job));
+    stream_close("nested-plugin", &nested);
 }
