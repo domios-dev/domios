@@ -12,7 +12,8 @@ on:
 jobs:
   publish:
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    environment: release
+    # Single owner publish gate for npm SDK publication via OIDC.
+    environment: release-publish
     runs-on: ${{ fromJSON(vars.CI_LINUX_LIGHT_RUNNER || '"ubuntu-24.04"') }}
     permissions:
       id-token: write # required for OIDC trusted publishing

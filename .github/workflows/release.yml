@@ -113,7 +113,7 @@ jobs:
     name: prepare release
     needs: qualified-source
     if: ${{ always() && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/next')) && needs.qualified-source.result == 'success' && needs.qualified-source.outputs.source_sha != '' }}
-    environment: release
+    environment: release-build
     # GitHub's runner: ubunta's single runner is often busy with the Rust suite, and every build waits on this job.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && '"ubuntu-24.04"' || vars.CI_LINUX_LIGHT_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 30
@@ -277,7 +277,7 @@ jobs:
     name: frontend bundle
     needs: prepare
     if: ${{ !cancelled() && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/next')) && needs.prepare.result == 'success' && needs.prepare.outputs.published != 'true' && needs.prepare.outputs.kind == 'app' && needs.prepare.outputs.promote_run_id == '' }}
-    environment: release
+    environment: release-build
     # GitHub's runner: ubunta's single runner is often busy with the Rust suite, and every build waits on this job.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && '"ubuntu-24.04"' || vars.CI_LINUX_LIGHT_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 20
@@ -443,7 +443,8 @@ jobs:
     name: promote qualified dry-run evidence
     needs: prepare
     if: ${{ !cancelled() && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/next')) && needs.prepare.result == 'success' && needs.prepare.outputs.promote_run_id != '' && vars.RELEASE_PUBLISH_ENABLED == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.published != 'true' && needs.prepare.outputs.kind == 'app' }}
-    environment: release
+    # Touches only hidden drafts; public promotion stays gated by release-manifest (release-publish).
+    environment: release-build
     # The LAN store makes our Linux runner fastest; CI_RELEASE_EVIDENCE_RUNNER=hosted moves it to the public edge.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && '"ubuntu-24.04"' || vars.CI_RELEASE_EVIDENCE_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 120

@@ -30,14 +30,16 @@ checks the exact master diff and whitespace, verifies local README images,
 and runs the public privacy guard. The docs route publishes no packages.
 Use `release/next` for everything outside these scoped PR routes.
 
-The effective `release` environment has two deployment branch policies, `release/*` for release branches and `master` for publication. Workflow actor, ref and event checks still govern individual jobs. Read back the branch policies and reviewer:
+Release workflows split into two protected environments, provisioned via `.github/admin/release-environments.sh` (rollback: `.github/admin/release-environments-rollback.sh`):
+
+- `release-build`: no required reviewers, `can_admins_bypass=false`, custom deployment branch policies `release/next` and `master` (both protected by `owner-only-trusted-branches`). Holds signing credentials so `release/next` packaging and dry-run verification run unattended while blocking PRs, forks, tags, and unprotected branches.
+- `release-publish`: required reviewer `rollacode` (`prevent_self_review=false`, `can_admins_bypass=false`), custom deployment branch policies `master` and `release/next`. Used exclusively by the single entry-gate job of each public publication path (`release-manifest-validate.yml:validate`, `frontend-release.yml:publish`, `plugin-release.yml:publish`, `publish-plugin-sdk.yml:publish`).
+
+Workflow actor, ref and event checks still govern individual jobs. Read back both environments, branch policies, secret names, repo duplicates, and the `domios-trusted` runner group:
 
 ```bash
-gh api repos/domios-dev/domios/environments/release/deployment-branch-policies --jq '.branch_policies[] | {type,name}'
-gh api repos/domios-dev/domios/environments/release --jq '.protection_rules[] | select(.type == "required_reviewers")'
+bash .github/admin/release-environments.sh --readback
 ```
-
-The sole required reviewer is `rollacode`, with self-review enabled. Disable environment administrator bypass in the environment settings if available. The checked-in [provisioning script](../../.github/admin/public-repo.sh) still replaces `release/*` with the older exact `release/next` rule. The release owner must review that drift before the script is applied.
 
 If develop has a live rule requiring the old `CI result` context, the owner replaces it with `PR result`; a rule naming a context no PR emits blocks every develop merge.
 
@@ -58,7 +60,7 @@ Audit installed GitHub Apps and token grants with repository write access; revok
 
 ## CI environment
 
-Only release jobs use an environment (`release`). Other jobs read repository-level secrets: the public client configuration, the S3/sccache keys, the store addresses and the webhook token. GitHub withholds them from fork pull requests, and privileged CI jobs reject every PR event regardless of actor. PR light checks and the qualification reader use only hosted runners and read-only tokens; `tests-side.yml` and `release-pr.yml` are the only `pull_request` workflows. The Docker archive smoke needs the build configuration, so it is an owner dispatch from release/next and never a PR job. The warning-summary reusable workflow selects `release` on release branches and no environment otherwise.
+Only release jobs use `release-build` or `release-publish`. Other jobs read repository-level secrets: the public client configuration, the S3/sccache keys, the store addresses and the webhook token. GitHub withholds them from fork pull requests, and privileged CI jobs reject every PR event regardless of actor. PR light checks and the qualification reader use only hosted runners and read-only tokens; `tests-side.yml` and `release-pr.yml` are the only `pull_request` workflows. The Docker archive smoke needs the build configuration, so it is an owner dispatch from release/next and never a PR job. The warning-summary reusable workflow selects `release-build` on `release/next` and no environment otherwise.
 
 ## Secret inventory
 
@@ -66,14 +68,15 @@ Before enabling public Actions, move signing keys, release tokens, Firebase/buil
 
 ```bash
 gh secret list --repo domios-dev/domios
-gh secret list --repo domios-dev/domios --env release
+gh secret list --repo domios-dev/domios --env release-build
+gh secret list --repo domios-dev/domios --env release-publish
 gh secret list --repo domios-dev/domios --env ci
 ```
 
 Re-provision each environment secret from the owner's secret store through stdin, then remove its repository duplicate; GitHub cannot read existing secret values back:
 
 ```bash
-gh secret set SECRET_NAME --repo domios-dev/domios --env release < /owner/private/secret-value
+gh secret set SECRET_NAME --repo domios-dev/domios --env release-build < /owner/private/secret-value
 gh secret delete SECRET_NAME --repo domios-dev/domios
 ```
 
@@ -182,7 +185,7 @@ Application publication has one supported path: the master merge push of the own
 It finds its merged PR and selects the green push run by exact SHA, branch, repository and owner
 actors. `promote_run_id` pins receipt lookup and retained packaging to that run. Qualification,
 attempt provenance, expiry, warnings, all platform and Debian receipts, manifest validation, the
-protected `release` environment (branch policy `master`) and the publication switch remain required.
+protected `release-publish` environment (single owner gate on `release-manifest-validate.yml`) and the publication switch remain required.
 The admitted run's draft source SHA/run ID are checked once; publication retargets that draft to
 `vX.Y.Z` and publishes it with the qualified manifests, without downloading or re-hashing assets.
 A missing/incomplete own-run draft uses the verified fetch path with parallel platform downloads

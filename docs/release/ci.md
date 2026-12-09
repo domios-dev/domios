@@ -80,7 +80,7 @@ An admin merges the green release PR with a merge commit, preserving its branch.
 requires the merged PR and qualified head tree, selects its exact owner push run and sets
 promote_run_id. Qualification and packaging must belong to that same run. The master merge commit
 is never built. Existing attempt provenance, expiry, warning, platform, Debian and manifest guards,
-release environment and publication switch remain required.
+`release-publish` gate and publication switch remain required.
 
 Qualification pushes upload verified signed assets to hidden source and mirror drafts as each
 platform finishes. Each run has its own draft, recording source SHA/run ID and per-platform
@@ -150,7 +150,7 @@ plugin's directory, its sole versioned channel entry and explicitly assigned
 shared fixtures can qualify. Mixed changes require a full `release/next` push
 and PR. After the plugin PR merges, real-merge master into develop, then tag
 the master merge and dispatch `plugin-release.yml` on master with the exact tag.
-Both publication jobs still require the `release` environment.
+`publish` requires the `release-publish` owner gate; `publish_core_channel` follows under `release-build` gated by `needs: publish` so plugin publication needs one owner approval.
 
 ## macOS x64 compilation split: 1.15.4 design
 
@@ -209,7 +209,7 @@ and queue time before keeping both jobs there. BLACKSTAR WSL is retired from wor
 ## Hosted switch prerequisites
 
 Linux compilation is hosted by default. Linux x64 packaging uses the configured release runner
-and receives signing credentials through the protected `release` environment. Before moving more
+and receives signing credentials through the protected `release-build` environment. Before moving more
 work to hosted runners:
 
 - Install Linux GUI development dependencies (WebKitGTK 4.1, GTK, appindicator,

@@ -30,7 +30,8 @@ jobs:
   publish:
     name: publish ${{ inputs.tag }}
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    environment: release
+    # Rehearsal-only workflow (rehearsal=true required); mutates nothing public.
+    environment: release-build
     runs-on: ${{ fromJSON(vars.CI_LINUX_LIGHT_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 60
     env:
