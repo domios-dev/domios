@@ -32,7 +32,7 @@ export interface ProjectedViewport {
   deferredIndices: readonly number[];
 }
 
-function sameViewportEnrichKeys(left: ViewportEnrichKeys, right: ViewportEnrichKeys): boolean {
+export function sameViewportEnrichKeys(left: ViewportEnrichKeys, right: ViewportEnrichKeys): boolean {
   return left.startKey === right.startKey && left.endKey === right.endKey && left.atTail === right.atTail;
 }
 

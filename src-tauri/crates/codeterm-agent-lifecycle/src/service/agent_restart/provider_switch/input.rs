@@ -209,10 +209,9 @@ pub(super) fn finalize_retired_source_handoff(
     mode: SwitchHandoffMode<'_>,
 ) -> Result<crate::service::messenger::AgentInput, String> {
     prepare_retired_source_handoff(svc, tab, source_authority, target, model, archive, mode)
-        .map_err(|reason| {
+        .inspect_err(|reason| {
             if !reason.starts_with("provider_switch_superseded:") {
-                model::rollback_failed_source_retirement(svc, source_authority, &reason);
+                model::rollback_failed_source_retirement(svc, source_authority, reason);
             }
-            reason
         })
 }

@@ -389,6 +389,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
       data-edge-anchor={mode === "floating" && edgeAnchor && !dragging ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
       aria-hidden={!visible ? true : undefined}
+      data-content-motion={!visible ? "paused" : undefined}
       className={`workspace-app-surface is-${mode}${mode === "docked" && !visible ? " is-dock-hidden" : ""}`}
       style={surfaceStyle}
       onPointerDown={() => {

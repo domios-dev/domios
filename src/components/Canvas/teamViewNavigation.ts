@@ -1,13 +1,8 @@
 import { useCallback } from "react";
 import type { ReturnToRoute } from "../../lib/returnTo";
 import type { Team, Workspace } from "../../lib/types";
-import { useMultiplexer, useMuxSelector } from "../../store/multiplexer/hooks";
-import {
-  planNavContextEqual,
-  selectPlanNavContext,
-  selectTeams,
-  teamsEqual,
-} from "../../store/multiplexer/selectors";
+import { useMultiplexer } from "../../store/multiplexer/hooks";
+import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { planSidePanelStore } from "./planSidePanelStore";
 import type { PlanIndexEntry } from "./plansApi";
 import { usePlanIndexOptional } from "./PlansProvider";
@@ -80,17 +75,20 @@ export function openPlanTarget(target: PlanTarget, ctx: PlanTargetContext): bool
 
 export function usePlanTargetNavigation(): (target: PlanTarget) => boolean {
   const { setActiveWorkspace } = useMultiplexer();
-  const nav = useMuxSelector(selectPlanNavContext, planNavContextEqual);
-  const teams = useMuxSelector(selectTeams, teamsEqual);
+  // Workspaces and teams are read when navigating, so a tab switch does not re-render every holder.
+  const store = useMuxStateStore();
   const { index } = usePlanIndexOptional();
   return useCallback(
-    (target: PlanTarget) => openPlanTarget(target, {
-      index,
-      workspaces: nav.workspaces,
-      teams,
-      activeWorkspaceId: nav.activeWorkspaceId,
-      setActiveWorkspace,
-    }),
-    [index, nav.workspaces, nav.activeWorkspaceId, teams, setActiveWorkspace],
+    (target: PlanTarget) => {
+      const state = store.getState();
+      return openPlanTarget(target, {
+        index,
+        workspaces: state.workspaces,
+        teams: state.teams,
+        activeWorkspaceId: state.active_workspace_id,
+        setActiveWorkspace,
+      });
+    },
+    [index, store, setActiveWorkspace],
   );
 }

@@ -154,6 +154,7 @@ function EmbeddedAppFrames({
     handleActiveReady,
     handleExitingTransitionEnd,
     handleHairlineTransitionEnd,
+    bindHairlineRef,
   } = useSeamlessAppFrame({
     target,
     activeIframeRef: bridge.iframeRef,
@@ -186,6 +187,7 @@ function EmbeddedAppFrames({
     <div className="workspace-app-iframe-wrap" style={{ position: "fixed", inset: 0 }}>
       {hairline !== "hidden" && (
         <div
+          ref={bindHairlineRef}
           data-testid="workspace-app-reload-hairline"
           data-state={hairline}
           className={`app-frame-hairline${hairline === "leaving" ? " is-leaving" : ""}${reducedMotionActive ? " is-reduced-motion" : ""}`}

@@ -351,7 +351,7 @@ pub(super) fn render_overview(
 
     let reg_block_lines = reg_hdr_needed + page_regions.len();
     if let Some(views_line) = format_views_line(board) {
-        if lines.len() + 1 + grid_lines.len() + reg_block_lines + 1 <= opts.max_lines {
+        if lines.len() + 1 + grid_lines.len() + reg_block_lines < opts.max_lines {
             lines.push(views_line);
         }
     }
@@ -529,7 +529,7 @@ pub(super) fn render_items_view(
     }
     lines.extend(grid_render.lines.iter().cloned());
 
-    if has_regions && lines.len() + 1 + legend_hdr_lines + body_lines + 1 <= opts.max_lines {
+    if has_regions && lines.len() + 1 + legend_hdr_lines + body_lines < opts.max_lines {
         if let Some(rl) = format_regions_compact_line(&window.regions) {
             lines.push(rl);
         }
