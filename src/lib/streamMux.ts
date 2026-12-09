@@ -71,7 +71,7 @@ interface MuxJsonBody {
   parsed: { value: unknown } | null;
   /** Set until a raw reader pulls the body's re-serialized bytes. */
   unread: boolean;
-  /** The parsed body once the request settles; `null` for other bodies and failures. */
+  /** The parsed body once the request settles; `null` at a chunked body's first chunk or on failure. */
   settled: Promise<{ value: unknown } | null>;
   settle: (found: { value: unknown } | null) => void;
 }
@@ -379,7 +379,8 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     } else if (frame.kind === "chunk") {
       if (!entry.head) { failure(entry, new Error("Mux body preceded response headers")); return; }
       if (entry.bodyKind === "json") { failure(entry, new Error("Mux body chunk after a JSON body")); return; }
-      entry.bodyKind = "chunk";
+      // JSON readers stream a chunked body at once, so its chunks never pile up awaiting the end.
+      if (!entry.bodyKind) { entry.bodyKind = "chunk"; entry.json.settle(null); }
       let bytes: Uint8Array;
       try {
         bytes = frame.enc === "utf8" ? new TextEncoder().encode(frame.chunk)

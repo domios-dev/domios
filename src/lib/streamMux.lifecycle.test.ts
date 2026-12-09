@@ -86,6 +86,24 @@ describe("mux request lifecycle", () => {
     await expect(unread.text()).resolves.toBe('{"large":"payload"}');
   });
 
+  it("streams a chunked JSON body larger than the per-request buffer to JSON readers", async () => {
+    const f = fixture();
+    const value = { large: "x".repeat(600 * 1024) };
+    const text = JSON.stringify(value);
+    const send = async () => {
+      const post = await f.next();
+      f.head(post);
+      for (let at = 0; at < text.length; at += 60 * 1024) f.chunk(post, text.slice(at, at + 60 * 1024));
+      f.end(post);
+    };
+    const viaJson = f.client.json("GET", "/api/large-json");
+    await send();
+    await expect(viaJson).resolves.toEqual(value);
+    const viaRequest = f.client.request!("/api/large-raw").then(response => response.json());
+    await send();
+    await expect(viaRequest).resolves.toEqual(value);
+  });
+
   it("keeps every byte in order when a partial read spans the end of the request", async () => {
     const f = fixture();
     const response = f.client.request!("/api/partial");
