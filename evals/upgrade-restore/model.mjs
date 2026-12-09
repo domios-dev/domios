@@ -16,6 +16,12 @@ export function leaves(document) {
 }
 
 export const FORMAT = 'upgrade-restore-v2';
+export const FAKE_PROVIDERS = ['codex', 'claude', 'acp'];
+const CHAT_BACKENDS = ['codex', 'acp'];
+const TERMINAL_TASK_STATUSES = ['done', 'cancelled'];
+// ACP session/load replays only agent-carried rows; system/status rows exist only in the host transcript.
+export const ACP_REPLAYED_KINDS = new Set(['user', 'assistant', 'thinking', 'tool_call']);
+export const ACP_HOST_KINDS = new Set(['system', 'status']);
 const PAGE_SIZE = 100;
 const SHAPE_KEYS = new Set(['kind', 'group', 'bytes', 'result_bytes', 'input_bytes', 'image_bytes', 'image_data_bytes']);
 const HISTORY_KEYS = new Set(['tab_id', 'page_size', 'shape', 'transcript']);
@@ -123,7 +129,8 @@ export function requireBackings(document) {
     if (!ids.has(live.tab_id)) throw new Error(`tab=${live.tab_id}: hidden/live tab has no persisted replay backing`);
   }
   for (const tab of tabs) {
-    const transcript = document.histories.find(row => row.tab_id === tab.tab_id)?.transcript;
+    const history = document.histories.find(row => row.tab_id === tab.tab_id);
+    const transcript = history?.transcript;
     if (transcript?.status === 'failed_launch') {
       if (!capturedFailedLaunch(document, tab)) throw new Error(`tab=${tab.tab_id}: failed launch evidence changed or incomplete`);
       continue;
@@ -131,32 +138,36 @@ export function requireBackings(document) {
     if (transcript?.status === 'unavailable' && !capturedUnavailable(document, tab)) {
       throw new Error(`tab=${tab.tab_id}: transcript unavailable (backing=${transcript.backing_kind}, provider=${transcript.provider ?? 'none'})`);
     }
-    if (tab.chatbackend_plugin_id || tab.chatbackend_session_id || transcript?.backing_kind === 'chat_backend'
-      && transcript.status === 'captured') {
-      requireCodexChatBacking(tab, transcript);
+    if (tab.chatbackend_plugin_id || tab.chatbackend_session_id || tab.agent_type === 'acp'
+      || transcript?.backing_kind === 'chat_backend' && transcript.status === 'captured') {
+      requireChatBacking(tab, history);
     }
-    if (!tab.agent_type) requireUtility(tab, document.histories.find(row => row.tab_id === tab.tab_id));
+    if (!tab.agent_type) requireUtility(tab, history);
     if (tab.agent_type && !(tab.claude_session_id ?? tab.agent_session_id)) {
       throw new Error(`tab=${tab.tab_id}: provider thread identity missing`);
     }
-    if (tab.agent_type && !['codex', 'claude'].includes(tab.agent_type)) {
+    if (tab.agent_type && !FAKE_PROVIDERS.includes(tab.agent_type)) {
       throw new Error(`tab=${tab.tab_id}: fake provider backing missing for ${tab.agent_type}`);
     }
     const binding = tab.agent_identity?.task_binding;
     if (!binding?.plan_id || !binding?.task_id) continue;
     const plan = document.plans.find(plan => plan.id === binding.plan_id);
     const task = plan?.tasks.find(task => task.id === binding.task_id);
-    const attempts = task?.execution_attempts.filter(attempt => attempt.executor_tab_id === tab.tab_id
-      && !attempt.closed_at && !attempt.retired_at
+    const own = task?.execution_attempts.filter(attempt => attempt.executor_tab_id === tab.tab_id && !attempt.retired_at
       && (!binding.attempt_id || binding.attempt_id === attempt.id)) ?? [];
-    if (attempts.length !== 1) throw new Error(`tab=${tab.tab_id}: binding incomplete: ${attempts.length} matching live attempts`);
+    const live = own.filter(attempt => !attempt.closed_at);
+    // A finished Worker left open keeps its binding to its exact own closed attempt.
+    const finished = TERMINAL_TASK_STATUSES.includes(task?.status) && binding.attempt_id && !live.length && own.length === 1;
+    if (live.length !== 1 && !finished) throw new Error(`tab=${tab.tab_id}: binding incomplete: ${live.length} matching live attempts`);
   }
   return tabs;
 }
 
-function requireCodexChatBacking(tab, transcript) {
-  if (tab.agent_type !== 'codex' || tab.chatbackend_plugin_id !== 'codex' || tab.surface
-    || transcript?.backing_kind !== 'chat_backend' || transcript.provider !== 'codex'
+function requireChatBacking(tab, history) {
+  const transcript = history?.transcript;
+  const provider = tab.agent_type;
+  if (!CHAT_BACKENDS.includes(provider) || tab.chatbackend_plugin_id !== provider || tab.surface
+    || transcript?.backing_kind !== 'chat_backend' || transcript.provider !== provider
     || !['captured', 'unavailable'].includes(transcript.status)) {
     throw new Error(`tab=${tab.tab_id}: unsupported chat backend evidence`);
   }
@@ -168,6 +179,18 @@ function requireCodexChatBacking(tab, transcript) {
   const maskedSession = /^[ -~]+$/.test(session) && !/["\\]/.test(session) ? 'x'.repeat(session.length) : null;
   if (typeof saved !== 'string' || (saved !== session && saved !== maskedSession)) {
     throw new Error(`tab=${tab.tab_id}: chat backend session identity differs`);
+  }
+  if (provider === 'acp') requireAcpHistory(tab, history.shape);
+}
+
+function requireAcpHistory(tab, shape) {
+  for (const [index, row] of shape.entries()) {
+    if (!ACP_REPLAYED_KINDS.has(row.kind) && !ACP_HOST_KINDS.has(row.kind)) {
+      throw new Error(`tab=${tab.tab_id}: ACP history row ${index} kind ${row.kind} has no fake ACP backing`);
+    }
+    if ((row.kind === 'tool_call' && row.bytes) || 'image_data_bytes' in row) {
+      throw new Error(`tab=${tab.tab_id}: ACP history row ${index} carries content an ACP update cannot replay`);
+    }
   }
 }
 

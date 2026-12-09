@@ -5,6 +5,8 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch} from './model.mjs';
 import {unavailableVerdict, failedLaunchVerdict} from './unavailable.mjs';
+import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
+import {isDeepStrictEqual} from 'node:util';
 import {cliResult} from './cli-result.mjs';
 import {CONNECT_SCRIPT, devApi, isolatedConnection} from './transport.mjs';
 import {Events} from '../core-journeys/lib/env.mjs';
@@ -39,7 +41,16 @@ const currentHealth = await daemon.health();
 if (currentHealth.instance?.name !== dev.instance) throw new Error('Daemon instance differs from the resolved DEV instance');
 if (currentHealth.build_sha !== expectedBuild) throw new Error('Running full build SHA differs from required replay SHA');
 const providers = await daemon.providers();
-for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(document, tab) && tab.agent_type).map(tab => tab.agent_type))) {
+const acpActive = active.filter(tab => tab.agent_type === 'acp');
+const acpProfile = acpActive.length ? JSON.parse(readFileSync(join(root, 'acp-profile.json'), 'utf8')) : null;
+if (acpProfile && (acpProfile.name !== ACP_FIXTURE_PROFILE || !acpProfile.args?.length
+  || realpathSync(acpProfile.args[0]) !== realpathSync(fileURLToPath(new URL('./fake-acp.mjs', import.meta.url)))
+  || acpActive.some(tab => tab.agent_identity?.agent_runtime_config?.launchProfile !== ACP_FIXTURE_PROFILE))) {
+  throw new Error('Fake ACP backing is not the prepared fixture profile');
+}
+// ACP launches through its stage-registered absolute command, never the provider's PATH binary.
+for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(document, tab) && tab.agent_type
+  && tab.agent_type !== 'acp').map(tab => tab.agent_type))) {
   const provider = providers.find(row => row.id === providerId);
   const resolvedBinary = provider?.cli_status?.resolved_path;
   const executable = process.platform === 'win32' ? `${providerId}.cmd` : providerId;
@@ -51,19 +62,25 @@ for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(do
 }
 if (mode === 'stage') {
   await dc('config', 'set', 'general_agent.enabled', 'false', '--json');
+  const registered = acpProfile ? await dc('agent', 'acp', 'add', acpProfile.name, '--binary', acpProfile.binary,
+    ...acpProfile.args.flatMap(arg => ['--arg', arg]), '--json') : null;
   const imported = await dc('sessions', 'backups', 'import', '--file', file, '--json');
   if (imported.imported_tabs !== expected.length || imported.restart_required !== true) {
     throw new Error('Import lost tabs or omitted the required restart acknowledgement');
   }
   if (!imported.boot_id) throw new Error('Import omitted the daemon boot identity');
   writeFileSync(join(root, 'stage-result.json'), JSON.stringify({...imported,
-    fixture_sha256: fixtureDigest, build_sha: currentHealth.build_sha}, null, 2));
+    fixture_sha256: fixtureDigest, build_sha: currentHealth.build_sha,
+    ...(acpProfile ? {acp_profile: acpProfile, acp_profile_registered: registered} : {})}, null, 2));
   console.log(JSON.stringify(imported));
   process.exit(0);
 }
 if (mode !== 'verify') throw new Error('Unknown replay mode');
-requireRestart(JSON.parse(readFileSync(join(root, 'stage-result.json'), 'utf8')),
-  currentHealth.boot_id, fixtureDigest);
+const staged = JSON.parse(readFileSync(join(root, 'stage-result.json'), 'utf8'));
+requireRestart(staged, currentHealth.boot_id, fixtureDigest);
+if (acpProfile && (!staged.acp_profile_registered || !isDeepStrictEqual(staged.acp_profile, acpProfile))) {
+  throw new Error('Fake ACP profile was not registered when the fixture was staged');
+}
 const results = await Promise.all(active.map(async tab => {
   const events = new Events(dev, AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))));
   try {
@@ -84,10 +101,15 @@ const results = await Promise.all(active.map(async tab => {
       const chat = await daemon.chat(tab.tab_id);
       const messages = chat.messages ?? [];
       const history = document.histories.find(history => history.tab_id === tab.tab_id);
-      for (const row of synthesizeHistory(history.shape)) {
-        const observed = messages.find(message => message.id === row.id);
-        if (!historyMatches(row, observed)) {
-          return {tab_id: tab.tab_id, ready: false, reason: `restored history missing or truncated at item ${row.id}`};
+      if (tab.agent_type === 'acp') {
+        const missing = acpHistoryVerdict(tab, history, messages);
+        if (missing) return missing;
+      } else {
+        for (const row of synthesizeHistory(history.shape)) {
+          const observed = messages.find(message => message.id === row.id);
+          if (!historyMatches(row, observed)) {
+            return {tab_id: tab.tab_id, ready: false, reason: `restored history missing or truncated at item ${row.id}`};
+          }
         }
       }
     }
@@ -96,6 +118,9 @@ const results = await Promise.all(active.map(async tab => {
     const live = document.live_tab_metadata.find(row => row.tab_id === tab.tab_id);
     if (live && (live.hidden !== record?.hidden || live.show_in_tabbar !== record?.show_in_tabbar)) {
       return {tab_id: tab.tab_id, ready: false, reason: 'hidden/tabbar visibility changed after restore'};
+    }
+    if (tab.agent_type === 'acp') {
+      return {...result, acp_host_only: acpHostOnly(document.histories.find(row => row.tab_id === tab.tab_id).shape)};
     }
     return result;
   } catch (error) {
@@ -127,6 +152,12 @@ for (const tab of active.filter(tab => tab.agent_type)) {
   const session = tab.claude_session_id ?? tab.agent_session_id;
   if (tab.agent_type === 'codex' && !trace.some(row => row.thread_id === session && row.method === 'thread/turns/list')) {
     results.push({tab_id: tab.tab_id, ready: false, reason: 'history backing was not consumed by restored runtime'});
+  }
+  if (tab.agent_type === 'acp') {
+    const detached = acpAttachVerdict(tab, await daemon.inspect(tab.tab_id), trace, pid => {
+      try { process.kill(pid, 0); return true; } catch { return false; }
+    });
+    if (detached) results.push(detached);
   }
   if (tab.agent_type === 'claude') {
     const actual = await daemon.inspect(tab.tab_id);
@@ -171,7 +202,11 @@ const record = {build: expectedBuild, boot_id: currentHealth.boot_id, fixture_sh
   passed: results.every(row => row.ready) && preservedUnavailable.every(row => row.preserved)
     && preservedFailedLaunches.every(row => row.preserved)};
 writeFileSync(join(root, 'replay-result.json'), JSON.stringify(record, null, 2));
-for (const row of results) console.log(`${row.ready ? 'PASS' : 'FAIL'} tab=${row.tab_id}: ${row.reason}`);
+for (const row of results) {
+  const hostOnly = row.acp_host_only ? ` (not staged, host transcript only: ${row.acp_host_only.host_rows} system/status rows, `
+    + `${row.acp_host_only.user_attachments} user attachments)` : '';
+  console.log(`${row.ready ? 'PASS' : 'FAIL'} tab=${row.tab_id}: ${row.reason}${hostOnly}`);
+}
 for (const row of preservedUnavailable) console.log(`${row.preserved ? 'PRESERVED' : 'FAIL'} tab=${row.tab_id} [preserved-unavailable]: ${row.reason}`);
 for (const row of preservedFailedLaunches) console.log(`${row.preserved ? 'PRESERVED' : 'FAIL'} tab=${row.tab_id} [preserved-failed-launch]: ${row.reason}`);
 if (!record.passed) process.exitCode = 1;

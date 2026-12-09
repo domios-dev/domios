@@ -6,6 +6,7 @@ import {leaves, validateCapture, requireBackings, verdict, failureReason, measur
   synthesizeHistory} from './model.mjs';
 import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
+import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -116,6 +117,136 @@ test('a sanitized Codex chat backend replays through its isolated app-server thr
   }
 });
 
+const ACP_SESSION = '01900000-0000-7000-8000-0000000000ac';
+const ACP_PARKED = '01900000-0000-7000-8000-0000000000ad';
+function acpFixture() {
+  const document = fixture();
+  const [, parked, tab] = leaves(document);
+  for (const [leaf, session] of [[tab, ACP_SESSION], [parked, ACP_PARKED]]) {
+    Object.assign(leaf, {agent_type: 'acp', agent_session_id: session, chatbackend_plugin_id: 'acp',
+      chatbackend_session_id: 'x'.repeat(36), agent_session_model: 'gemini-4-neon'});
+  }
+  tab.agent_identity.restorable_launch.requested_reasoning_effort = 'xhigh';
+  tab.agent_identity.agent_runtime_config.zzzzzzzzzzzzy = 'xxxxxxxxxxx';
+  parked.agent_identity.agent_runtime_state = {state: 'degraded', epoch: 5, reason: 'opaque'};
+  document.histories[1].transcript = {status: 'unavailable', backing_kind: 'chat_backend', provider: 'acp', reason: 'x'};
+  document.histories[2].shape = [{kind: 'user', group: 0, bytes: 5, image_bytes: [0]}, {kind: 'thinking', group: 0, bytes: 3},
+    {kind: 'tool_call', group: 0, bytes: 0, input_bytes: 40, result_bytes: 4}, {kind: 'assistant', group: 0, bytes: 7},
+    {kind: 'assistant', group: 0, bytes: 2}, {kind: 'system', group: 0, bytes: 0}, {kind: 'status', group: 0, bytes: 48},
+    {kind: 'user', group: 0, bytes: 1}];
+  document.histories[2].transcript = {status: 'captured', backing_kind: 'chat_backend', provider: 'acp', reason: null};
+  document.measurements = measurements(document.snapshot, document.histories);
+  return document;
+}
+
+test('ACP chat backends classify by provider, plugin, session identity and replayable history', () => {
+  assert.equal(requireBackings(acpFixture()).length, 6);
+  const refusals = [
+    [document => { leaves(document)[2].chatbackend_plugin_id = 'codex'; }, /unsupported chat backend evidence/],
+    [document => { delete leaves(document)[2].chatbackend_plugin_id; }, /unsupported chat backend evidence/],
+    [document => { document.histories[2].transcript.provider = 'codex'; }, /unsupported chat backend evidence/],
+    [document => { document.histories[2].transcript.backing_kind = 'pty'; }, /unsupported chat backend evidence/],
+    [document => { leaves(document)[2].chatbackend_session_id = 'foreign'; }, /session identity differs/],
+    [document => { leaves(document)[2].claude_session_id = ACP_SESSION; }, /agent session identity missing/],
+    [document => { document.histories[2].shape[1].kind = 'custom'; }, /row 1 kind custom has no fake ACP backing/],
+    [document => { document.histories[2].shape[2].bytes = 3; }, /row 2 carries content an ACP update cannot replay/],
+    [document => { leaves(document)[1].agent_identity.agent_runtime_state.state = 'loaded'; }, /transcript unavailable \(backing=chat_backend, provider=acp\)/],
+  ];
+  for (const [change, error] of refusals) {
+    const document = acpFixture();
+    change(document);
+    document.measurements = measurements(document.snapshot, document.histories);
+    assert.throws(() => requireBackings(document), error);
+  }
+});
+
+test('prepared ACP leaves reattach their captured session through the fake agent and fixture profile', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'upgrade-restore-acp-'));
+  try {
+    const capture = join(directory, 'capture.json');
+    writeFileSync(capture, JSON.stringify(acpFixture()));
+    execFileSync(process.execPath, [fileURLToPath(new URL('./prepare.mjs', import.meta.url)), capture, directory]);
+    const prepared = JSON.parse(readFileSync(join(directory, 'desk.json'), 'utf8'));
+    const [, parked, restored] = requireBackings(prepared);
+    assert.equal(restored.chatbackend_session_id, ACP_SESSION);
+    assert.equal(restored.agent_identity.agent_runtime_config.launchProfile, ACP_FIXTURE_PROFILE);
+    assert.equal(parked.agent_identity.agent_runtime_config.launchProfile, undefined);
+    assert.deepEqual(prepared.replay_acp, [{tab_id: restored.tab_id, captured_launch_profile: null}]);
+    const profile = JSON.parse(readFileSync(join(directory, 'acp-profile.json'), 'utf8'));
+    assert.equal(profile.name, ACP_FIXTURE_PROFILE);
+    assert.equal(profile.binary, process.execPath);
+    assert.equal(profile.args[0], fileURLToPath(new URL('./fake-acp.mjs', import.meta.url)));
+    const sessions = JSON.parse(readFileSync(profile.args[1], 'utf8'));
+    assert.deepEqual(Object.keys(sessions), [ACP_SESSION]);
+    assert.deepEqual([sessions[ACP_SESSION].models, sessions[ACP_SESSION].efforts], [['gemini-4-neon'], ['xhigh']]);
+
+    const cwd = restored.cwd;
+    const requests = [
+      {id: 1, method: 'session/load', params: {sessionId: ACP_SESSION, cwd, mcpServers: []}},
+      {id: 2, method: 'initialize', params: {protocolVersion: 1, clientCapabilities: {}}},
+      {id: 3, method: 'session/load', params: {sessionId: ACP_SESSION, cwd, mcpServers: []}},
+      {id: 4, method: 'session/set_config_option', params: {sessionId: ACP_SESSION, configId: 'thought_level', value: 'low'}},
+      {id: 5, method: 'session/load', params: {sessionId: ACP_PARKED, cwd, mcpServers: []}},
+      {id: 6, method: 'session/new', params: {cwd, mcpServers: []}},
+      {id: 7, method: 'session/prompt', params: {sessionId: ACP_SESSION, prompt: []}},
+    ];
+    const output = execFileSync(process.execPath, profile.args, {input: requests.map(row => JSON.stringify(row)).join('\n')});
+    const frames = output.toString().trim().split('\n').map(line => JSON.parse(line));
+    const replies = new Map(frames.filter(frame => frame.id != null).map(frame => [frame.id, frame]));
+    assert.equal(replies.get(1).error.code, -32600);
+    assert.equal(replies.get(2).result.agentCapabilities.loadSession, true);
+    assert.equal(replies.get(2).result.agentCapabilities.sessionCapabilities, undefined);
+    assert.deepEqual(replies.get(3).result.configOptions.map(option => [option.category, option.currentValue]),
+      [['model', 'gemini-4-neon'], ['thought_level', 'xhigh']]);
+    for (const id of [4, 6, 7]) assert.ok(replies.get(id).error, `request ${id} is refused`);
+    assert.equal(replies.get(5).error.code, -32002);
+    const updates = frames.filter(frame => frame.method === 'session/update').map(frame => frame.params.update);
+    assert.deepEqual(updates.map(update => update.sessionUpdate), ['user_message_chunk', 'agent_thought_chunk', 'tool_call',
+      'agent_message_chunk', 'agent_message_chunk', 'user_message_chunk']);
+    assert.equal(frames.findIndex(frame => frame.method === 'session/update') > frames.indexOf(replies.get(2)), true);
+    assert.equal(frames.indexOf(replies.get(3)) > frames.findLastIndex(frame => frame.method === 'session/update'), true);
+    assert.equal(Buffer.byteLength(JSON.stringify(updates[2].rawInput)), 40);
+    assert.equal(updates[2].rawOutput, 'xxxx');
+    const trace = readFileSync(profile.args[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(trace.filter(row => row.ok && row.method === 'session/load').map(row => [row.thread_id, row.cwd]), [[ACP_SESSION, cwd]]);
+
+    // Host rows follow the reducer's documented identities: messageId text rows and toolCallId tool rows.
+    let turn = 1;
+    const messages = updates.map((update, index) => {
+      if (update.sessionUpdate === 'tool_call') return {id: update.toolCallId, type: 'tool_call', content: ''};
+      if (update.sessionUpdate === 'user_message_chunk' && index) turn++;
+      const type = {user_message_chunk: 'user', agent_thought_chunk: 'thinking', agent_message_chunk: 'assistant'}[update.sessionUpdate];
+      return {id: `${ACP_SESSION}:turn:${turn}:message:${update.sessionUpdate}:${update.messageId}`, type, content: update.content.text};
+    });
+    const history = prepared.histories.find(row => row.tab_id === restored.tab_id);
+    assert.equal(acpHistoryVerdict(restored, history, messages), null);
+    assert.deepEqual(acpHostOnly(history.shape), {host_rows: 2, user_attachments: 1});
+    assert.match(acpHistoryVerdict(restored, history, messages.slice(0, -1)).reason, /truncated at item message-7/);
+    assert.match(acpHistoryVerdict(restored, history, messages.map(row => ({...row, content: row.content.slice(1)}))).reason,
+      /at item message-0/);
+    assert.match(acpHistoryVerdict(restored, history, messages.map(row => ({...row, id: row.id.replace(ACP_SESSION, 'foreign')}))).reason,
+      /at item message-0/);
+
+    const actual = {...ready(restored), backing: {kind: 'chat_backend', plugin_id: 'acp', session_id: ACP_SESSION}};
+    assert.equal(verdict(restored, actual).ready, true);
+    assert.equal(verdict(restored, {...actual, agent_type: 'codex'}).ready, false);
+    assert.equal(verdict(restored, {...actual, backing: {...actual.backing, plugin_id: 'codex'}}).ready, false);
+    assert.equal(verdict(restored, {...actual, backing: {kind: 'pty'}, pty_id: 'p'}).ready, false);
+    const alive = () => true;
+    assert.equal(acpAttachVerdict(restored, actual, trace, alive), null);
+    assert.match(acpAttachVerdict(restored, actual, trace, () => false).reason, /did not reattach/);
+    assert.match(acpAttachVerdict(restored, {...actual, cwd: '/foreign'}, trace, alive).reason, /did not reattach/);
+    assert.match(acpAttachVerdict({...restored, agent_session_id: ACP_PARKED}, actual, trace, alive).reason, /did not reattach/);
+    const parkedActual = {...parked, backing: {kind: 'chat_backend', plugin_id: 'acp', session_id: ACP_PARKED},
+      session_binding_nonce: parked.agent_identity.session_binding_nonce,
+      agent_runtime_state: structuredClone(parked.agent_identity.agent_runtime_state), frozen: true, pty_id: null};
+    assert.equal(unavailableVerdict(prepared, parked, parkedActual, []).preserved, true);
+    assert.match(unavailableVerdict(prepared, parked, parkedActual, trace).reason, /reached provider runtime/);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 test('captured unavailable state has a separate passive oracle and rejects activation or identity drift', () => {
   const document = fixture();
   const tab = leaves(document)[1];
@@ -150,6 +281,37 @@ test('capture refuses a retired execution attempt', () => {
   const document = fixture();
   document.plans[0].tasks[0].execution_attempts[0].retired_at = 3;
   assert.throws(() => requireBackings(document), /fixture-legacy-worker.*0 matching live attempts/);
+});
+
+test('a finished Worker keeps its exact closed own attempt; missing or ambiguous attempts still refuse', () => {
+  const finished = () => {
+    const document = fixture();
+    const tab = leaves(document)[3];
+    const task = document.plans[0].tasks[0];
+    tab.agent_identity.task_binding.attempt_id = task.execution_attempts[0].id;
+    task.status = 'done';
+    task.execution_attempts[0].closed_at = 3;
+    document.measurements = measurements(document.snapshot, document.histories);
+    return {document, tab, task};
+  };
+  const {document, tab} = finished();
+  assert.equal(requireBackings(document).length, 6);
+  const actual = ready(tab);
+  assert.equal(verdict(tab, actual).ready, true);
+  assert.match(verdict(tab, {...actual, task_binding: {...actual.task_binding, attempt_id: 'other'}}).reason, /attempt binding changed/);
+  assert.match(verdict(tab, {...actual, task_binding: undefined}).reason, /binding incomplete/);
+  const missing = finished();
+  missing.tab.agent_identity.task_binding.attempt_id = 'attempt_absent';
+  missing.document.measurements = measurements(missing.document.snapshot, missing.document.histories);
+  assert.throws(() => requireBackings(missing.document), /fixture-legacy-worker.*0 matching live attempts/);
+  const ambiguous = finished();
+  delete ambiguous.tab.agent_identity.task_binding.attempt_id;
+  ambiguous.task.execution_attempts.push({...ambiguous.task.execution_attempts[0], id: 'other'});
+  ambiguous.document.measurements = measurements(ambiguous.document.snapshot, ambiguous.document.histories);
+  assert.throws(() => requireBackings(ambiguous.document), /fixture-legacy-worker.*0 matching live attempts/);
+  const unfinished = finished();
+  unfinished.task.status = 'in_progress';
+  assert.throws(() => requireBackings(unfinished.document), /fixture-legacy-worker.*0 matching live attempts/);
 });
 
 test('capture refuses ambiguous live execution attempts', () => {

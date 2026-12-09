@@ -124,6 +124,28 @@ leaf's retained agent session ID. Verification checks both session fields and th
 chat backend provider, requires a loaded app-server without a PTY, and compares
 the replayed history with the captured shape.
 
+ACP chat backend leaves (`agent_type = chatbackend_plugin_id = acp`) replay through
+`fake-acp.mjs`, an ACP v1 stdio agent that only restores. It answers `initialize`
+with `loadSession` and no resume capability. `session/load` replays the captured
+shape as `session/update` frames before it replies: text rows carry their row id as
+`messageId` and tools carry it as `toolCallId`. The agent offers model and effort
+options from the leaf's visible values and refuses `session/new`, prompts, unknown
+sessions and undeclared options. Every request is traced to `provider-trace.jsonl`
+with session, cwd and PID. The captured launch profile is masked, and ACP refuses to
+launch without one. `prepare` therefore binds each captured ACP leaf to the
+`upgrade-restore-fixture` profile and writes `acp-sessions.json` and `acp-profile.json`.
+`stage` registers that exact absolute command through `dc agent acp add` before
+import, so no PATH lookup can reach a real ACP agent. Verification checks the
+registered command, and that the same tab id, agent type, chat backend plugin and
+session were restored with a loaded runtime. A live fake process must have loaded
+that session from the restored cwd, and every replayed row must be present with its
+exact content.
+The host's own transcript rows (`system`/`status`) and user image attachments are
+not ACP wire content. The import stages no host transcript, so the replay cannot
+prove them. Each ACP PASS line and `replay-result.json` reports these counts. Unknown
+row kinds and tool rows with body bytes are refused. Unavailable ACP leaves keep
+their captured config and follow the preserved-unavailable rules above.
+
 Check required desk fields in an existing sanitized capture before booting DEV:
 
 ```bash
@@ -170,7 +192,9 @@ for CLI/process completion and provider runtime protocol handles, not elapsed-ti
 readiness. It checks build SHA, every captured leaf's role/provider/session,
 confirmed runtime nonce, loaded runtime epoch, completed history paging
 (`agent_runtime_state.history = complete`; a loaded runtime keeps paging older
-history in the background, and `failed` ends the wait), Worker attempt identity, visibility
+history in the background, and `failed` ends the wait), Worker attempt identity (exactly one
+live own attempt, or for a finished Worker left open on a done/cancelled task, the exact
+closed own attempt its binding names; missing or ambiguous attempts refuse), visibility
 and consumed fake history. It also requires a changed daemon boot id and the
 SHA256 of the staged fixture, so import without restart cannot pass. Failures name their tab and exact runtime reason,
 including SizeLimit, binding incomplete, missing tab and deadline. Evidence is
@@ -195,7 +219,7 @@ Canonical Rust selectors: `./build.sh test-one app api::session_exchange` and
 `./build.sh test-one cli cmd::manifest`; rebuild CLI with `./build.sh cli` to
 regenerate its contract artifacts before the manifest check.
 
-The harness provides isolated fake Codex and Claude backings. It never reads
+The harness provides isolated fake Codex, Claude and ACP backings. It never reads
 owner Claude credentials or session directories. A capture containing other
 providers fails closed before replay. Hidden tabs omitted by
 Domios's snapshot writer also fail closed because no persisted replay backing

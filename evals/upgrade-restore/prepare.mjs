@@ -1,9 +1,10 @@
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {requireBackings, leaves, measurements, synthesizeHistory, capturedFailedLaunch} from './model.mjs';
+import {requireBackings, leaves, measurements, synthesizeHistory, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
 import {peer} from './fake-peer.mjs';
 import {utilityKind} from './utility.mjs';
+import {ACP_FIXTURE_PROFILE, acpSession} from './acp.mjs';
 
 const [input, outputRoot] = process.argv.slice(2);
 if (!input || !outputRoot) throw new Error('Usage: node prepare.mjs CAPTURE OUTPUT_ROOT');
@@ -16,7 +17,11 @@ const claudePath = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url));
 const shellTrace = join(root, 'shell-trace.jsonl');
 const claudeTrace = join(root, 'claude-trace.jsonl');
 const claudeConfig = join(root, 'claude-config');
+const acpPath = fileURLToPath(new URL('./fake-acp.mjs', import.meta.url));
+const acpSessionsPath = join(root, 'acp-sessions.json');
+const acpSessions = {};
 document.replay_utilities = [];
+document.replay_acp = [];
 mkdirSync(join(root, 'bin'), {recursive: true});
 mkdirSync(join(root, 'project'), {recursive: true});
 mkdirSync(claudeConfig, {recursive: true});
@@ -37,6 +42,13 @@ for (const tab of leaves(document)) {
       args: [shellPath, shellTrace, tab.tab_id], wsl_distro: null};
   } else if (kind === 'surface') {
     tab.surface = {plugin_id: 'upgrade-restore-fixture', surface_id: 'fixture', instance_id: tab.tab_id};
+  }
+  // Unavailable leaves keep their captured config: they must stay frozen, and without a profile they cannot launch.
+  if (!failed && tab.agent_type === 'acp' && !capturedUnavailable(document, tab)) {
+    const config = tab.agent_identity.agent_runtime_config ??= {};
+    document.replay_acp.push({tab_id: tab.tab_id, captured_launch_profile: config.launchProfile ?? null});
+    config.launchProfile = ACP_FIXTURE_PROFILE;
+    acpSessions[tab.agent_session_id] = acpSession(tab, document.histories.find(row => row.tab_id === tab.tab_id));
   }
   if (!failed && tab.agent_type === 'claude') {
     const sessionId = tab.claude_session_id ?? tab.agent_session_id;
@@ -62,6 +74,10 @@ writeFileSync(fixturePath, JSON.stringify(document, null, 2));
 writeFileSync(tracePath, '');
 writeFileSync(shellTrace, '');
 writeFileSync(claudeTrace, '');
+writeFileSync(acpSessionsPath, JSON.stringify(acpSessions));
+// Stage registers this exact command as the owner profile, so no PATH lookup can reach a real ACP agent.
+writeFileSync(join(root, 'acp-profile.json'), JSON.stringify({name: ACP_FIXTURE_PROFILE, binary: process.execPath,
+  args: [acpPath, acpSessionsPath, tracePath]}, null, 2));
 const peerPath = fileURLToPath(new URL('./fake-peer.mjs', import.meta.url));
 const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
 const command = [process.execPath, peerPath, fixturePath, tracePath].map(quote).join(' ');
