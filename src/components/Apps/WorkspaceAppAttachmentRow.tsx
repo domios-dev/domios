@@ -9,6 +9,7 @@ import {
   resolveAppScope,
   shouldBreatheDot,
   useWorkspaceAppsPending,
+  workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
@@ -20,7 +21,7 @@ import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { AppIcon } from "./appIcons";
 import { buildRunningAppMenuItems, stopSidebarMenuEvent } from "./sidebarAppMenu";
-import { useWorkspaceAppWindowMode, useWorkspaceAppWindowState } from "./workspaceAppWindowStore";
+import { workspaceAppWindowStore, useWorkspaceAppWindowMode, useWorkspaceAppWindowState } from "./workspaceAppWindowStore";
 import { appSurface, surfaceKey, type SurfaceWindowState } from "./surfaceWindowModel";
 import { splitKeys } from "./splitTreeModel";
 import "./appWindowMotion.css";
@@ -109,11 +110,17 @@ export function WorkspaceAppAttachmentRow({
       <button
         type="button"
         aria-current={isActive ? "page" : undefined}
+        aria-pressed={onScreen}
         aria-label={stopping ? `${app.title}, stopping` : app.title}
         aria-busy={stopping ? "true" : undefined}
         aria-description={isDetached ? "Open in its own window" : paneHint}
         title={isDetached ? undefined : paneHint ? `${app.title} (${paneHint})` : app.title}
-        onClick={() => { if (!stopping) onOpen(app.workspace_id || workspaceId, app.app_id); }}
+        onClick={() => {
+          if (stopping) return;
+          // A detached window is closed from its own chrome; the chip only refocuses it.
+          if (onScreen && windowMode !== "detached") dismissAppView(app.app_id, explicitPeerId);
+          else onOpen(app.workspace_id || workspaceId, app.app_id);
+        }}
         className={`sidebar-tab-activation flex flex-1 items-center min-w-0 relative z-[1] border-0 bg-transparent p-0 text-left text-inherit font-inherit cursor-pointer ${
           touchMode ? "gap-2.5" : "gap-2"
         }`}
@@ -237,6 +244,12 @@ export function WorkspaceAppAttachmentRow({
       {row}
     </SortableRow>
   );
+}
+
+/** Closes an app's panel the way the panel's own Close does, leaving the backend app running. */
+function dismissAppView(appId: string, peerId: string | null): void {
+  workspaceAppWindowStore.removeApp(appId);
+  workspaceAppsSelectionStore.closeApp(appId, peerId);
 }
 
 /** Whether an app shows outside the main view: in a split pane, a visible docked pane, a floating or own window. */
