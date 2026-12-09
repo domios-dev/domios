@@ -30,7 +30,9 @@ import {
   enrichTimelineViewportFirst,
   priorityViewportRange,
   scheduleIdleWork,
+  viewportNeedsProjection,
   type MountedEnrichRange,
+  type ProjectedViewport,
 } from "./chatViewportEnrichment";
 import { getPersistedChatScrollState } from "./chatViewport";
 import { initialChatScrollAnchor } from "./chatScrollMemory";
@@ -182,6 +184,8 @@ export function useChatWindowView({
   const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd, transcriptIds);
   const visibleMessages = useVisibleChatTools(allMessages, liveToolsScope);
   const reducedTimelineRef = useRef<TimelineItem[] | undefined>(undefined);
+  const projectedViewportRef = useRef<ProjectedViewport | null>(null);
+  const viewportProjectionRef = useRef(0);
   const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const anchorIdentityRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const startWindowKeyRef = useRef(windowKey);
@@ -190,6 +194,7 @@ export function useChatWindowView({
     committedStartRef.current = null;
     anchorIdentityRef.current = null;
     reducedTimelineRef.current = undefined;
+    projectedViewportRef.current = null;
   }
   const priorityMessageIds = useMemo(() => {
     const ids = new Set<string>();
@@ -208,7 +213,17 @@ export function useChatWindowView({
   const requestedStartKey = followTailNow ? null : (committedStartRef.current?.sourceId ?? null);
   const mountedStartKey = mountedRange?.startKey ?? persistedAnchor?.key ?? null;
   const mountedEndKey = mountedRange?.endKey ?? null;
-  const includeTail = followTailNow || Boolean(mountedRange?.atTail);
+  const mountedAtTail = Boolean(mountedRange?.atTail);
+  const includeTail = followTailNow || mountedAtTail;
+  // Viewport reads move the mounted range often; the projection reads its keys live and re-runs for a move only
+  // when that move reaches a row it left deferred.
+  if (viewportNeedsProjection(
+    projectedViewportRef.current,
+    { startKey: mountedStartKey, endKey: mountedEndKey, atTail: mountedAtTail },
+    (items) => priorityViewportRange(items, {
+      anchorKey: requestedEndKey, startAnchorKey: requestedStartKey, mountedStartKey, mountedEndKey, includeTail, windowSize,
+    }),
+  )) viewportProjectionRef.current += 1;
   const bounded = useMemo(() => {
     const result = projectBoundedChatWindow({
       messages: visibleMessages,
@@ -266,6 +281,11 @@ export function useChatWindowView({
       },
     });
     reducedTimelineRef.current = result.projection.reduced;
+    projectedViewportRef.current = {
+      keys: { startKey: mountedStartKey, endKey: mountedEndKey, atTail: mountedAtTail },
+      items: result.projection.reduced,
+      deferredIndices: result.projection.deferredIndices,
+    };
     return result;
   }, [
     visibleMessages,
@@ -274,9 +294,7 @@ export function useChatWindowView({
     anchorKey,
     requestedEndKey,
     requestedStartKey,
-    mountedStartKey,
-    mountedEndKey,
-    includeTail,
+    viewportProjectionRef.current,
     cwd,
     liveToolsScope,
     priorityMessageIds,

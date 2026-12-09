@@ -19,6 +19,35 @@ export interface MountedEnrichRange {
   atTail: boolean;
 }
 
+/** The mounted range as the projection reads it: where the mounted rows start and end, and whether they reach the tail. */
+export interface ViewportEnrichKeys {
+  startKey: string | null;
+  endKey: string | null;
+  atTail: boolean;
+}
+
+export interface ProjectedViewport {
+  keys: ViewportEnrichKeys;
+  items: readonly TimelineItem[];
+  deferredIndices: readonly number[];
+}
+
+function sameViewportEnrichKeys(left: ViewportEnrichKeys, right: ViewportEnrichKeys): boolean {
+  return left.startKey === right.startKey && left.endKey === right.endKey && left.atTail === right.atTail;
+}
+
+/** Whether the mounted range moved off the one the last projection was built for onto a row it left deferred.
+ *  Any other move shows only rows that projection already enriched, so it needs no new projection. */
+export function viewportNeedsProjection(
+  last: ProjectedViewport | null,
+  latest: ViewportEnrichKeys,
+  priority: (items: readonly TimelineItem[]) => ViewportEnrichRange,
+): boolean {
+  if (last == null || sameViewportEnrichKeys(last.keys, latest) || last.deferredIndices.length === 0) return false;
+  const range = priority(last.items);
+  return last.deferredIndices.some((index) => index >= range.start && index < range.end);
+}
+
 export interface ViewportEnrichmentResult {
   entries: EnrichedChatEntry[];
   deferredIndices: number[];

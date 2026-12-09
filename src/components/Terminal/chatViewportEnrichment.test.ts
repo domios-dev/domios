@@ -15,6 +15,7 @@ import {
   enrichNextHistoryBatch,
   enrichTimelineViewportFirst,
   priorityViewportRange,
+  viewportNeedsProjection,
 } from "./chatViewportEnrichment";
 
 function routedUserItem(index: number, kind: "tab" | "mesh" | "report" = "tab"): TimelineItem {
@@ -373,6 +374,25 @@ for (let i = 0; i < 200; i += 1) {
   }
   const headCheck = enrichTimelineViewportFirst(cloned.slice(0, 4), cache, { start: 0, end: 4 });
   assert.equal(headCheck.enrichedCount, 4, "bounded cache evicted the 4 oldest entries and re-enriched cleanly");
+}
+
+{
+  // A viewport read that moves the mounted range re-projects only when the move reaches a deferred row.
+  const items = Array.from({ length: 10 }, (_, index) => routedUserItem(index));
+  const keys = { startKey: "u-6", endKey: "u-9", atTail: true };
+  const last = { keys, items, deferredIndices: [0, 1, 2] };
+  const rangeOf = (start: number, end: number) => (seen: readonly TimelineItem[]) => {
+    assert.equal(seen, items, "the reach is judged against the rows the last projection built");
+    return { start, end };
+  };
+  assert.equal(viewportNeedsProjection(null, keys, rangeOf(0, 10)), false, "nothing projected yet: the first projection runs anyway");
+  assert.equal(viewportNeedsProjection(last, { ...keys }, rangeOf(0, 10)), false, "same mounted range");
+  assert.equal(viewportNeedsProjection(last, { startKey: "u-4", endKey: "u-8", atTail: false }, rangeOf(4, 8)), false,
+    "every newly mounted row is already enriched");
+  assert.equal(viewportNeedsProjection(last, { startKey: "u-2", endKey: "u-6", atTail: false }, rangeOf(2, 6)), true,
+    "a newly mounted row is still deferred");
+  assert.equal(viewportNeedsProjection({ ...last, deferredIndices: [] }, { startKey: "u-0", endKey: "u-3", atTail: false }, rangeOf(0, 3)), false,
+    "nothing deferred");
 }
 
 console.log("chatViewportEnrichment: all viewport-first and incremental history tests passed");
