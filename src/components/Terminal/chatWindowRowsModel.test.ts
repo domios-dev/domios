@@ -89,3 +89,15 @@ const queuedMessage = {
   timelineMarker: { kind: "queued" },
 } satisfies NormalizedChatMessage;
 assert.deepEqual(chatWindowRows([{ msg: queuedMessage }]).map(({ msg }) => msg.id), ["queued-message"]);
+
+const repeatedInputs: { msg: NormalizedChatMessage }[] = [
+  { msg: { id: "u1", type: "user", content: "first" } },
+  { msg: { id: "w1", type: "system", systemSubtype: "runtime_warning", content: "Model server unreachable (http://127.0.0.1:18084): connection refused; retrying 1/4 in 5 s", timestamp: "2026-12-09T10:00:01.000Z" } },
+  { msg: { id: "f1", type: "system", systemSubtype: "turn_stop_reason", content: "Model server unreachable (http://127.0.0.1:18084): connection refused", timestamp: "2026-12-09T10:00:10.000Z" } },
+  { msg: { id: "u2", type: "user", content: "second" } },
+  { msg: { id: "f2", type: "system", systemSubtype: "turn_stop_reason", content: "Model server unreachable (http://127.0.0.1:18084): connection refused", timestamp: "2026-12-09T10:01:00.000Z" } },
+];
+const repeatedFailures = chatWindowRows(repeatedInputs);
+assert.deepEqual(repeatedFailures.map(({ msg }) => msg.id), ["u1", "u2", "f2"]);
+assert.equal(repeatedFailures[2]?.msg.repeatCount, 3);
+assert.equal(repeatedFailures[2]?.msg.timestamp, "2026-12-09T10:01:00.000Z");

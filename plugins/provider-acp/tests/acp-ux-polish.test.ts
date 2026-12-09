@@ -209,6 +209,22 @@ const baseCtx: RuntimeContext = {
   const normalStream = reduceStream(normalCtx, null, [], { prompt: 1, replay: 0, loading: false });
   const normalSettled = settleStream(normalCtx, normalStream.state, "end_turn");
   assert.equal(normalSettled.events.some(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason"), false);
+
+  const errorWithReasonCtx = { ...baseCtx, threadId: "sess-error-reason" };
+  const errorStream = reduceStream(errorWithReasonCtx, null, [], { prompt: 1, replay: 0, loading: false });
+  const errorWithReason = settleStream(errorWithReasonCtx, errorStream.state, "error", undefined, undefined, "connect ECONNREFUSED 127.0.0.1:18084");
+  const errorRow = errorWithReason.events.find(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason");
+  assert.ok(errorRow && errorRow.kind === "chatItem");
+  assert.equal(errorRow.item.content, "connect ECONNREFUSED 127.0.0.1:18084");
+  assert.deepEqual(errorRow.item.toolInput, { stopReason: "error", reason: "connect ECONNREFUSED 127.0.0.1:18084" });
+
+  const errorNoReasonCtx = { ...baseCtx, threadId: "sess-error-empty" };
+  const emptyErrorStream = reduceStream(errorNoReasonCtx, null, [], { prompt: 1, replay: 0, loading: false });
+  const errorNoReason = settleStream(errorNoReasonCtx, emptyErrorStream.state, "error");
+  const emptyRow = errorNoReason.events.find(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason");
+  assert.ok(emptyRow && emptyRow.kind === "chatItem");
+  assert.equal(emptyRow.item.content, "");
+  assert.deepEqual(emptyRow.item.toolInput, { stopReason: "error" });
 }
 
 // 4. Under-the-hood HTTP MCP selection and automatic stdio fallback.
@@ -314,6 +330,45 @@ const baseCtx: RuntimeContext = {
     if (refusedAfterLoad.kind === "refused") {
       assert.equal(refusedAfterLoad.reason.code, "session_load_refused");
     }
+  }
+}
+
+// 6. session/prompt RPC errors preserve real details from error.data and stay empty when none was given.
+{
+  const errCtx = { ...baseCtx, tabId: "prompt-error-reason" };
+  const initOp: Operation = { kind: "initialize" };
+  const initPlan = runtimePlan(errCtx, initOp);
+  runtimeResponse(errCtx, initOp, initPlan.state, {
+    kind: "success",
+    value: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+  });
+  const openOp: Operation = { kind: "openThread", instructions: "", settings: {} };
+  const openPlan = runtimePlan(errCtx, openOp);
+  runtimeResponse(errCtx, openOp, openPlan.state, { kind: "success", value: { sessionId: "sess-err" } });
+  const bound = { ...errCtx, threadId: "sess-err" };
+
+  const submit1: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-1", input: { text: "hi", attachments: [] }, settings: {} };
+  const plan1 = runtimePlan(bound, submit1);
+  const res1 = runtimeResponse(bound, submit1, plan1.state, {
+    kind: "error",
+    error: { code: -32603, message: "Internal error", data: { details: "connect ECONNREFUSED 127.0.0.1:18084" } },
+  });
+  assert.equal(res1.kind, "refused");
+  if (res1.kind === "refused") {
+    assert.equal(res1.reason.code, "provider_refused");
+    assert.equal(res1.reason.message, "connect ECONNREFUSED 127.0.0.1:18084");
+  }
+
+  const submit2: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-2", input: { text: "again", attachments: [] }, settings: {} };
+  const plan2 = runtimePlan(bound, submit2);
+  const res2 = runtimeResponse(bound, submit2, plan2.state, {
+    kind: "error",
+    error: { code: -32603, message: "" },
+  });
+  assert.equal(res2.kind, "refused");
+  if (res2.kind === "refused") {
+    assert.equal(res2.reason.code, "provider_refused");
+    assert.equal(res2.reason.message, "");
   }
 }
 

@@ -185,14 +185,7 @@ pub fn apply_boot_stage(tab: &mut Tab, stage: BootStage, reason: Option<&str>) {
     } else if stage.carries_reason() {
         tab.agent_booting = false;
     }
-    tab.boot_stage = Some(stage);
-    tab.boot_failure_reason = stage
-        .carries_reason()
-        .then(|| reason.map(str::to_string))
-        .flatten();
-    if !stage.is_provisional() {
-        tab.provisional_launch = None;
-    }
+    tab.set_boot_stage(Some(stage), reason);
 }
 
 /// The launch a provisional stage describes, captured while the tab still owns

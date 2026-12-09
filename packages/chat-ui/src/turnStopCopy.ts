@@ -8,6 +8,9 @@ export interface TurnStopCopy {
   continuable: boolean;
 }
 
+export const NO_REASON_TURN_FAILED = "Turn failed — runtime gave no reason";
+export const NO_REASON_RESPONSE_INTERRUPTED = "Response interrupted — runtime gave no reason";
+
 const KNOWN: { test: RegExp; title: string; hint: string; continuable: boolean }[] = [
   { test: /token budget exhausted/i, title: "Token budget for this turn used up", hint: "Continue to give it a fresh budget, or start a new message. The per-turn budget is in the agent's profile under Settings › Plugins.", continuable: true },
   { test: /turn budget exhausted|max_turn_requests/i, title: "Step limit for this turn reached", hint: "Continue to let it keep going, or send a new message.", continuable: true },
@@ -15,17 +18,90 @@ const KNOWN: { test: RegExp; title: string; hint: string; continuable: boolean }
   { test: /context window|context length|context_length_exceeded/i, title: "Conversation is too long for the model", hint: "Run /compact to shorten it, or start a new session.", continuable: false },
   { test: /compaction/i, title: "Couldn't shorten the conversation", hint: "Try /compact again, or start a new session.", continuable: false },
   { test: /^max_tokens$/i, title: "Stopped at output limit", hint: "Continue to let it finish.", continuable: true },
-  { test: /response interrupted/i, title: "Response was interrupted", hint: "Continue to try again.", continuable: true },
+  { test: /^response (?:was )?interrupted\.?$/i, title: NO_REASON_RESPONSE_INTERRUPTED, hint: "Continue to try again.", continuable: true },
 ];
 
-export function describeTurnStop(raw: string | undefined, stopReason?: string): TurnStopCopy {
-  const text = (raw ?? "").replace(/^Error:\s*/i, "").trim();
-  if (stopReason === "refusal") return { title: "Agent refused this request", continuable: false };
-  for (const source of [stopReason ?? "", text]) {
-    const known = source && KNOWN.find((entry) => entry.test.test(source));
-    if (known) return { title: known.title, hint: known.hint, detail: text && text !== known.title ? text : undefined, continuable: known.continuable };
+const HOST_WRAPPER_PREFIX = /^(?:Turn completion (?:reply|stream) failed:\s*|Provider refused:\s*|Provider operation failed:\s*|Error:\s*)+/i;
+const GENERIC_REASONLESS_CODES = new Set([
+  "",
+  "error",
+  "failed",
+  "unknown",
+  "interrupted",
+  "provider_refused",
+  "turn_failed",
+  "runtime_error",
+  "api_error",
+  "hook_failed",
+]);
+const RETRY_SCHEDULE_SUFFIX = /(?:\s*;\s*|\s*\()retrying\s+\d+(?:\s*\/\s*\d+)?(?:\s+in\s+\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds?|m|min|mins|minutes?))?\)?\.?$/i;
+
+export function unwrapRuntimeFailureText(raw: string | undefined): string {
+  return (raw ?? "").trim().replace(HOST_WRAPPER_PREFIX, "").trim();
+}
+
+export function extractRuntimeFailureReason(
+  raw: string | undefined,
+  stopReason?: string,
+  structuredReason?: string,
+): string {
+  const structured = unwrapRuntimeFailureText(structuredReason);
+  if (structured && !GENERIC_REASONLESS_CODES.has(structured.toLowerCase())) return structured;
+  const text = unwrapRuntimeFailureText(raw);
+  if (text && !GENERIC_REASONLESS_CODES.has(text.toLowerCase())) return text;
+  const code = (stopReason ?? "").trim();
+  if (code && !GENERIC_REASONLESS_CODES.has(code.toLowerCase())) return code;
+  return "";
+}
+
+export function normalizeRuntimeFailureReason(
+  raw: string | undefined,
+  stopReason?: string,
+  structuredReason?: string,
+): string {
+  const extracted = extractRuntimeFailureReason(raw, stopReason, structuredReason);
+  const withoutRetry = extracted
+    .replace(RETRY_SCHEDULE_SUFFIX, "")
+    .replace(/\s+/g, " ")
+    .replace(/\.+$/, "")
+    .trim()
+    .toLowerCase();
+  if (!withoutRetry) {
+    const code = (stopReason ?? "").trim().toLowerCase();
+    return code === "interrupted" ? "__no_reason__:interrupted" : "__no_reason__";
   }
-  return { title: text || "Stopped early", continuable: false };
+  if (/^response (?:was )?interrupted$/i.test(withoutRetry)) return "__no_reason__:interrupted";
+  return withoutRetry;
+}
+
+export function describeTurnStop(
+  raw: string | undefined,
+  stopReason?: string,
+  structuredReason?: string,
+): TurnStopCopy {
+  const rawTrimmed = (raw ?? "").replace(/^Error:\s*/i, "").trim();
+  const text = extractRuntimeFailureReason(raw, stopReason, structuredReason);
+  if (stopReason === "refusal") {
+    const detail = text && text !== "refusal" && text !== "Agent refused this request" ? text : undefined;
+    return { title: "Agent refused this request", ...(detail ? { detail } : {}), continuable: false };
+  }
+  for (const source of [stopReason ?? "", text, rawTrimmed]) {
+    const known = source && KNOWN.find((entry) => entry.test.test(source));
+    if (known) {
+      const detail = rawTrimmed && rawTrimmed !== known.title && !/^response (?:was )?interrupted\.?$/i.test(rawTrimmed)
+        ? rawTrimmed
+        : undefined;
+      return { title: known.title, hint: known.hint, detail, continuable: known.continuable };
+    }
+  }
+  if (text) {
+    const detail = rawTrimmed && rawTrimmed !== text && unwrapRuntimeFailureText(rawTrimmed) !== text ? rawTrimmed : undefined;
+    return { title: text, ...(detail ? { detail } : {}), continuable: false };
+  }
+  if (stopReason === "interrupted") {
+    return { title: NO_REASON_RESPONSE_INTERRUPTED, hint: "Continue to try again.", continuable: true };
+  }
+  return { title: NO_REASON_TURN_FAILED, continuable: false };
 }
 
 const OWNER_STOP = /\b(?:cancell?ed|stopped|interrupted) by (?:the )?(?:owner|user)\b|^(?:user|owner)[_ ](?:cancell?ed|interrupt(?:ed)?|stop(?:ped)?)$/i;
@@ -38,19 +114,21 @@ export function isOwnerTurnStop(raw: string | undefined, stopReason?: string): b
 
 /** True when a stop reason only says the response broke off, which a Stop press also produces. */
 export function isInterruptedTurnStop(raw: string | undefined, stopReason?: string): boolean {
-  return describeTurnStop(raw, stopReason).title === "Response was interrupted";
+  const text = (raw ?? "").replace(/^Error:\s*/i, "").trim();
+  return /^response (?:was )?interrupted\.?$/i.test(text) || describeTurnStop(raw, stopReason).title === NO_REASON_RESPONSE_INTERRUPTED;
 }
 
 /** True when an assistant row is only a runtime stop reason (older plugins wrote "Error: …" as prose). */
 export function isBareTurnError(content: string): boolean {
   const text = content.trim();
-  return /^Error:\s/.test(text) && text.length < 240 && !text.includes("\n") && KNOWN.some((entry) => entry.test.test(text));
+  const body = text.replace(/^Error:\s*/i, "").trim();
+  return /^Error:\s/.test(text) && text.length < 240 && !text.includes("\n") && KNOWN.some((entry) => entry.test.test(body));
 }
 
 type StopRow = { id: string; type: string; content: string; systemSubtype?: string; toolInput?: unknown };
 
 function stopReasonOf(row: StopRow): { raw: string; reason?: string } | null {
-  if (row.type === "system" && row.systemSubtype === "turn_stop_reason") {
+  if ((row.type === "system" || row.type === "status") && row.systemSubtype === "turn_stop_reason") {
     const reason = row.toolInput && typeof row.toolInput === "object" && "stopReason" in row.toolInput
       ? (row.toolInput as { stopReason?: unknown }).stopReason : undefined;
     return { raw: row.content, reason: typeof reason === "string" ? reason : undefined };

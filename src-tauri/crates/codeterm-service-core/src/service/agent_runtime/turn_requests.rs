@@ -451,6 +451,7 @@ pub(super) async fn run(
                     &runtime,
                     &pending,
                     reply_failure_detail(reason),
+                    runtime_failure_metadata(reason),
                     format!("Turn completion reply failed: {reason}"),
                 )
                 .await;
@@ -467,6 +468,7 @@ pub(super) async fn run(
                     &runtime,
                     &pending,
                     reply_failure_detail(&reason),
+                    runtime_failure_metadata(&reason),
                     format!("Turn completion stream failed: {reason}"),
                 )
                 .await;
@@ -854,11 +856,38 @@ fn validate(
     Ok(())
 }
 
+fn non_empty_reason(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn runtime_failure_metadata(reason: &RuntimeFailure) -> (&'static str, Option<String>) {
+    match reason {
+        RuntimeFailure::Refused(msg) => ("provider_refused", non_empty_reason(msg)),
+        RuntimeFailure::ReplyRefused { status } => {
+            ("provider_refused", Some(format!("HTTP prompt reply ({status})")))
+        }
+        RuntimeFailure::ProtocolError { code, message } => (
+            "protocol_error",
+            non_empty_reason(message).or_else(|| Some(format!("Agent protocol error {code}"))),
+        ),
+        RuntimeFailure::ProcessExited { .. } => ("process_exited", Some(reason.to_string())),
+        RuntimeFailure::PipeEof => ("pipe_eof", Some(reason.to_string())),
+        RuntimeFailure::PipeFailure { .. } => ("pipe_failure", Some(reason.to_string())),
+        RuntimeFailure::Deadline => ("deadline", Some(reason.to_string())),
+        RuntimeFailure::HookFailed(msg) => ("hook_failed", non_empty_reason(msg)),
+        RuntimeFailure::SignInRequired => ("authentication_required", Some(reason.to_string())),
+        RuntimeFailure::ModelUnavailable { .. } => ("model_unavailable", Some(reason.to_string())),
+        _ => ("runtime_error", non_empty_reason(&reason.to_string())),
+    }
+}
+
 async fn settle_failure(
     svc: &ServiceContext,
     session: &Arc<Session>,
     pending: &PendingTurn,
     detail: RuntimeTurnDetail,
+    stop_meta: (&str, Option<String>),
     message: String,
 ) -> Result<(), RuntimeFailure> {
     if pending.witness.after_sequence().is_none() {
@@ -917,12 +946,25 @@ async fn settle_failure(
             });
         }
     }
+    let completed_at = now();
+    let (stop_category, stop_reason) = stop_meta;
+    let mut stop_input = serde_json::Map::new();
+    stop_input.insert(
+        "stopReason".into(),
+        serde_json::Value::String(stop_category.into()),
+    );
+    if let Some(reason_text) = stop_reason {
+        stop_input.insert("reason".into(), serde_json::Value::String(reason_text));
+    }
     events.extend([
         AgentRuntimeEvent::ChatItem {
             thread_id: thread_id.clone(),
             item: codeterm_types::agent::chat_types::ChatMsg {
                 id: format!("{thread_id}:turn-request-failure:{}", pending.send_id),
                 kind: "status".into(),
+                system_subtype: Some("turn_stop_reason".into()),
+                tool_input: Some(serde_json::Value::Object(stop_input)),
+                timestamp: host_prompt_timestamp(completed_at),
                 content: message,
                 ..Default::default()
             },
@@ -935,10 +977,10 @@ async fn settle_failure(
             detail: Some(detail),
             status_line: None,
             started_at: None,
-            completed_at: Some(now()),
+            completed_at: Some(completed_at),
         },
     ]);
-    subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await
+    subscriber::publish_events(svc, session, pending.context.epoch, events, completed_at).await
 }
 
 pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
@@ -1060,8 +1102,17 @@ pub(super) async fn cancel_timed_out(
         .cloned()
         .collect::<Vec<_>>();
     for turn in &pending {
-        settle_failure(svc, session, turn, RuntimeTurnDetail::Interrupted,
-            "The agent did not confirm cancellation before the cancel grace expired; the turn was interrupted.".into()).await?;
+        let cancel_reason =
+            "The agent did not confirm cancellation before the cancel grace expired; the turn was interrupted.";
+        settle_failure(
+            svc,
+            session,
+            turn,
+            RuntimeTurnDetail::Interrupted,
+            ("interrupted", Some(cancel_reason.into())),
+            cancel_reason.into(),
+        )
+        .await?;
         turn.cancelled.send_replace(true);
     }
     Ok(!pending.is_empty())
@@ -1093,6 +1144,7 @@ pub(super) async fn end_for_lifecycle(svc: &ServiceContext, session: &Arc<Sessio
             session,
             &turn,
             RuntimeTurnDetail::Interrupted,
+            ("interrupted", non_empty_reason(reason)),
             reason.into(),
         )
         .await;

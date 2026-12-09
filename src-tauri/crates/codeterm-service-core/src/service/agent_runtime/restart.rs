@@ -586,7 +586,7 @@ async fn restart_inner(
             return Err(RuntimeFailure::Superseded);
         }
         target.agent_booting = true;
-        target.boot_stage = None;
+        target.set_boot_stage(None, None);
         // Without a live session the tab's retained state is all the launch guard reads.
         if rebound || (session.is_none() && (fresh || trigger == Trigger::RetryRefused)) {
             let mut state = RuntimeState::unloaded(old_thread.clone());
@@ -762,7 +762,10 @@ fn publish_failure(
             .get_tab_mut(tab)
             .filter(|target| target.session_binding_nonce.as_deref() == Some(nonce))
         {
-            target.boot_stage = Some(codeterm_types::pty::BootStage::SpawnFailed);
+            target.set_boot_stage(
+                Some(codeterm_types::pty::BootStage::SpawnFailed),
+                Some(&reason.to_string()),
+            );
         }
     }
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);

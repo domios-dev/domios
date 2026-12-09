@@ -13,6 +13,7 @@
     "./FileDiffCards": "./src/toolcard/FileDiffCards.tsx",
     "./MessageBubble": "./src/MessageBubble.tsx",
     "./renderability": "./src/renderability.ts",
+    "./runtimeFailureCollapse": "./src/runtimeFailureCollapse.ts",
     "./dsTasksBlock": "./src/codeterm/dsTasksBlock.ts",
     "./DeferredLoader": "./src/DeferredLoader.tsx",
     "./useCanvasStage": "./src/useCanvasStage.ts",

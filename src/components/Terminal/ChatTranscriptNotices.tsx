@@ -1,7 +1,7 @@
 import { memo } from "react";
 import type { Tab } from "../../lib/types";
 import { effectiveRestoreState, type AgentRuntimeState } from "../../lib/agentRuntimeState";
-import type { TabFailure } from "../../lib/tabFailure";
+import { activeBootFailureReason, type TabFailure } from "../../lib/tabFailure";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import { TabFailureNotice } from "./TabFailureNotice";
 import { RemoteChatNotice } from "./TranscriptNotice";
@@ -33,6 +33,6 @@ export const ChatTranscriptNotices = memo(function ChatTranscriptNotices({ tab, 
   if (restore?.kind === "recovering") return null;
   if (restore) return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;
   if (tab && launchedFailure) return <TabFailureNotice tab={tab} failure={launchedFailure} workspaceId={workspaceId}
-    detail={tab.boot_failure_reason ?? runtime.state?.reason ?? null} />;
+    detail={activeBootFailureReason(tab) ?? runtime.state?.reason ?? null} />;
   return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;
 });

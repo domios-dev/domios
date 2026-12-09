@@ -1464,11 +1464,13 @@ function sanitizeSessionTitle(value) {
   const trimmed = out.trim();
   return trimmed.length ? trimmed : void 0;
 }
-function stopReasonNotice(reason) {
-  if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit" };
-  if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit" };
-  if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request" };
-  return void 0;
+function stopReasonNotice(reason, detail) {
+  const cleanDetail = typeof detail === "string" && detail.trim() ? boundedText(detail.trim(), 1024).value : void 0;
+  if (!reason || reason === "end_turn" || reason === "cancelled") return void 0;
+  if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit", ...cleanDetail ? { detail: cleanDetail } : {} };
+  if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit", ...cleanDetail ? { detail: cleanDetail } : {} };
+  if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request", ...cleanDetail ? { detail: cleanDetail } : {} };
+  return { reason, label: cleanDetail ?? "", ...cleanDetail ? { detail: cleanDetail } : {} };
 }
 var json = (value) => value;
 function boundedText(value, maxBytes) {
@@ -1817,10 +1819,10 @@ function settleResumedStream(ctx, raw) {
   boundState(next);
   return { state: json(next), events };
 }
-function settleStream(ctx, raw, reason, apiError, nowMs) {
+function settleStream(ctx, raw, reason, apiError, nowMs, stopDetail) {
   const source = object(raw);
   if (!ctx.threadId) return { state: raw, events: [] };
-  let detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" ? { detail: "failed" } : {};
+  let detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" || reason === "error" ? { detail: "failed" } : {};
   if (source.sessionId !== ctx.threadId)
     return { state: raw, events: [{ kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
   if (source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce) {
@@ -1855,7 +1857,7 @@ function settleStream(ctx, raw, reason, apiError, nowMs) {
       toolInput: apiError.toolInput
     });
   } else {
-    const stopNotice = stopReasonNotice(reason);
+    const stopNotice = stopReasonNotice(reason, stopDetail);
     if (stopNotice) {
       emit(next, events, {
         id: `${turnId}:stop_reason`,
@@ -1863,7 +1865,7 @@ function settleStream(ctx, raw, reason, apiError, nowMs) {
         type: "system",
         systemSubtype: "turn_stop_reason",
         toolFlowId: turnId,
-        toolInput: { stopReason: stopNotice.reason },
+        toolInput: { stopReason: stopNotice.reason, ...stopNotice.detail ? { reason: stopNotice.detail } : {} },
         content: stopNotice.label
       });
     }
@@ -2674,6 +2676,38 @@ function remember(ctx, state) {
 function request(method, params) {
   return { action: { kind: "request", call: { method, params } }, state: { method } };
 }
+var GENERIC_RPC_ERROR = /^(?:internal error|unknown error|server error|error)$/i;
+function extractDetailText(value, depth = 0) {
+  if (depth > 3 || value === null || value === void 0) return void 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? headUnits(trimmed, 1e3) : void 0;
+  }
+  if (!record(value)) return void 0;
+  for (const key of ["details", "detail", "message", "errorMessage", "reason", "description"]) {
+    const found = extractDetailText(value[key], depth + 1);
+    if (found) return found;
+  }
+  if (value.error !== void 0) return extractDetailText(value.error, depth + 1);
+  return void 0;
+}
+function rpcErrorReason(error) {
+  const message = typeof error.message === "string" ? error.message.trim() : "";
+  const detail = extractDetailText(error.data);
+  if (!message) return detail ?? "";
+  if (detail && !message.includes(detail)) {
+    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`, 1e3);
+  }
+  return headUnits(message, 1e3);
+}
+function promptStopDetail(value) {
+  for (const key of ["reason", "detail", "details", "message"]) {
+    const found = extractDetailText(value[key]);
+    if (found) return found;
+  }
+  if (value.error !== void 0) return extractDetailText(value.error);
+  return void 0;
+}
 function ownSession(ctx, state) {
   if (!ctx.threadId || state.sessionId !== ctx.threadId) fail2("binding_mismatch", "ACP session is not bound to this tab");
   return ctx.threadId;
@@ -3077,7 +3111,7 @@ function promoteQueued(ctx, state) {
     state.projection = { ...object4(next.state), started: true };
     events.push({ kind: "turnState", threadId: sessionId, turnId: `${sessionId}:turn:${queued.prompt}`, state: "working" });
     if (!queued.completed) break;
-    const settledQueued = settleStream(ctx, state.projection, queued.completed.stopReason);
+    const settledQueued = settleStream(ctx, state.projection, queued.completed.stopReason, void 0, void 0, queued.completed.detail);
     state.projection = settledQueued.state;
     state.inFlight = false;
     if (queued.completed.usage) events.push({ kind: "usage", threadId: sessionId, usage: accountedUsage(queued.completed.usage, queued.sendId) });
@@ -3119,6 +3153,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     if (state2 && op.kind === "submitTurn" && method === methods.prompt) {
       const turn = object4(raw).prompt;
       state2.queued = state2.queued?.filter((queued) => queued.prompt !== turn || queued.sendId !== op.sendId);
+      const errorReason = rpcErrorReason(reply.error);
       if (state2.cursor.prompt === turn && state2.promptSend?.sendId === op.sendId) {
         const quotaSignal = classifyPromptQuotaError(reply.error);
         state2.inFlight = false;
@@ -3128,7 +3163,7 @@ function runtimeResponse(ctx, op, raw, reply) {
           const turnId = `${sessionId}:turn:${turn}`;
           const projected2 = reduceStream(ctx, state2.projection ?? null, [], state2.cursor);
           const settled = settleStream(ctx, projected2.state, "failed", {
-            content: reply.error.message || "Rate limit reached",
+            content: errorReason || "Rate limit reached",
             toolInput: quotaSignal
           });
           state2.projection = settled.state;
@@ -3175,9 +3210,9 @@ function runtimeResponse(ctx, op, raw, reply) {
         state3.authenticated = false;
         state3.required = true;
       }
-      return refused("authentication_required", reply.error.message);
+      return refused("authentication_required", rpcErrorReason(reply.error));
     }
-    return refused("provider_refused", reply.error.message);
+    return refused("provider_refused", rpcErrorReason(reply.error));
   }
   const value = object4(reply.value);
   if (op.kind === "control" && op.action === "login" && method === "authenticate") {
@@ -3315,16 +3350,17 @@ function runtimeResponse(ctx, op, raw, reply) {
     const sessionId = ownSession(ctx, state);
     if (typeof value.stopReason !== "string") return refused("protocol_error", "ACP prompt response is missing stopReason");
     const turn = typeof object4(raw).prompt === "number" ? object4(raw).prompt : object4(state.projection).turn;
+    const stopDetail = promptStopDetail(value);
     if (turn !== state.cursor.prompt || !state.inFlight) {
       const queued = state.queued?.find((queued2) => queued2.prompt === turn);
-      if (queued && !queued.completed) queued.completed = { stopReason: value.stopReason, usage: usageFromReply(value) };
+      if (queued && !queued.completed) queued.completed = { stopReason: value.stopReason, ...stopDetail ? { detail: stopDetail } : {}, usage: usageFromReply(value) };
       return { kind: "complete", result: { kind: "turnAccepted", threadId: sessionId, sendId: op.sendId, turnId: `${sessionId}:turn:${turn}` }, events: queued ? sessionAuthentication(state) : [] };
     }
     state.inFlight = false;
     state.instructions = void 0;
     const projected = reduceStream(ctx, state.projection ?? null, [], state.cursor, { sendId: op.sendId, input: op.input }, true);
     const streamed = streamTurnUsage(projected.state);
-    const settled = settleStream(ctx, projected.state, value.stopReason);
+    const settled = settleStream(ctx, projected.state, value.stopReason, void 0, void 0, stopDetail);
     state.projection = settled.state;
     const mapped = usageFromReply(value) ?? streamed;
     const events = [...sessionAuthentication(state), ...mapped ? [{ kind: "usage", threadId: sessionId, usage: accountedUsage(mapped, op.sendId) }] : [], ...projected.events, ...settled.events];

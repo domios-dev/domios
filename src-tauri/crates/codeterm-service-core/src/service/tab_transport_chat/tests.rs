@@ -443,6 +443,10 @@ fn open_and_reopen_authenticate_the_exact_chatbackend_provider_session() {
         session_id: "session-1".into(),
     };
     tab.session_binding_nonce = Some("nonce-1".into());
+    tab.set_boot_stage(
+        Some(codeterm_types::pty::BootStage::SpawnFailed),
+        Some("prior launch failure"),
+    );
     super::authenticate_chatbackend_tab(tab, "local", "session-1", "nonce-1").unwrap();
     assert_eq!(tab.agent_session_id.as_deref(), Some("session-1"));
     assert_eq!(tab.session_binding_nonce.as_deref(), Some("nonce-1"));
@@ -450,6 +454,11 @@ fn open_and_reopen_authenticate_the_exact_chatbackend_provider_session() {
         tab.reported_session_binding_nonce.as_deref(),
         Some("nonce-1")
     );
+    assert_eq!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::AgentReady)
+    );
+    assert_eq!(tab.boot_failure_reason, None);
 
     tab.backing = TabBacking::ChatBackend {
         plugin_id: "local".into(),

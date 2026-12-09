@@ -208,6 +208,7 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   fileDiffs?: FileDiff[];
   toolRichResult?: ToolRichResult;
   collapsed?: boolean;
+  repeatCount?: number;
   duration?: string;
   payload?: unknown;
   fromLabel?: string;

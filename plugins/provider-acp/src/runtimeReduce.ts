@@ -44,11 +44,16 @@ export function sanitizeSessionTitle(value:unknown):string | undefined {
   const trimmed=out.trim();
   return trimmed.length ? trimmed : undefined;
 }
-function stopReasonNotice(reason:string):{reason:"max_tokens"|"max_turn_requests"|"refusal"; label:string} | undefined {
-  if (reason === "max_tokens") return {reason:"max_tokens",label:"Stopped at output limit"};
-  if (reason === "max_turn_requests") return {reason:"max_turn_requests",label:"Stopped at turn limit"};
-  if (reason === "refusal") return {reason:"refusal",label:"Agent refused this request"};
-  return undefined;
+function stopReasonNotice(
+  reason:string,
+  detail?:string,
+):{reason:string; label:string; detail?:string} | undefined {
+  const cleanDetail=typeof detail === "string" && detail.trim() ? boundedText(detail.trim(),1024).value : undefined;
+  if (!reason || reason === "end_turn" || reason === "cancelled") return undefined;
+  if (reason === "max_tokens") return {reason:"max_tokens",label:"Stopped at output limit",...(cleanDetail ? {detail:cleanDetail} : {})};
+  if (reason === "max_turn_requests") return {reason:"max_turn_requests",label:"Stopped at turn limit",...(cleanDetail ? {detail:cleanDetail} : {})};
+  if (reason === "refusal") return {reason:"refusal",label:"Agent refused this request",...(cleanDetail ? {detail:cleanDetail} : {})};
+  return {reason,label:cleanDetail ?? "",...(cleanDetail ? {detail:cleanDetail} : {})};
 }
 const json=(value:unknown):JsonValue=>value as JsonValue;
 function boundedText(value:string,maxBytes:number):{value:string;truncated:boolean} {
@@ -335,10 +340,11 @@ export function settleStream(
   reason:string,
   apiError?:{content:string; toolInput:JsonValue},
   nowMs?:number,
+  stopDetail?:string,
 ):RuntimeReduction {
   const source=object(raw);
   if (!ctx.threadId) return {state:raw,events:[]};
-  let detail=reason === "cancelled" ? {detail:"interrupted" as const} : reason === "failed" ? {detail:"failed" as const} : {};
+  let detail=reason === "cancelled" ? {detail:"interrupted" as const} : reason === "failed" || reason === "error" ? {detail:"failed" as const} : {};
   if (source.sessionId !== ctx.threadId)
     return {state:raw,events:[{kind:"turnState",threadId:ctx.threadId,state:"idle",...detail}]};
   if (source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce) {
@@ -374,7 +380,7 @@ export function settleStream(
       toolInput:apiError.toolInput,
     });
   } else {
-    const stopNotice=stopReasonNotice(reason);
+    const stopNotice=stopReasonNotice(reason,stopDetail);
     if (stopNotice) {
       emit(next,events,{
         id:`${turnId}:stop_reason`,
@@ -382,7 +388,7 @@ export function settleStream(
         type:"system",
         systemSubtype:"turn_stop_reason",
         toolFlowId:turnId,
-        toolInput:{stopReason:stopNotice.reason},
+        toolInput:{stopReason:stopNotice.reason,...(stopNotice.detail ? {reason:stopNotice.detail} : {})},
         content:stopNotice.label,
       });
     }
