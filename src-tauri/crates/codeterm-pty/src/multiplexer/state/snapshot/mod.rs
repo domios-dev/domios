@@ -216,7 +216,10 @@ impl MultiplexerState {
                     agent_state: p.agent_state.as_ref().map(|state| state.durable()),
                     turn_resume: p.turn_resume.clone(),
                     boot_stage: p.boot_stage,
-                    boot_failure_reason: p.boot_failure_reason.clone(),
+                    boot_failure_reason: p
+                        .boot_stage
+                        .filter(|stage| stage.carries_reason())
+                        .and_then(|_| p.boot_failure_reason.clone()),
                     reasoning_effort: p.reasoning_effort_identity.clone(),
                     restorable_launch: p.restorable_launch.clone(),
                     context_epochs: p.context_epoch_archives.clone(),

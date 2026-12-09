@@ -138,7 +138,11 @@ fn authenticate_chatbackend_tab(
     }
     tab.agent_session_id = Some(session_id.to_string());
     tab.reported_session_binding_nonce = Some(nonce.to_string());
-    tab.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+    crate::service::boot_stage::apply_boot_stage(
+        tab,
+        codeterm_types::pty::BootStage::AgentReady,
+        None,
+    );
     tab.chat_view = true;
     Ok(())
 }

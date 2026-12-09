@@ -104,6 +104,34 @@ it("renders calm dot+word stopReason notices with a ghost Continue action for li
     const released = host.querySelector('[data-testid="chat-turn-stop-reason"]')!;
     expect(released.textContent).toBe("Stopped by you, sent 2 queued messages");
     expect(released.getAttribute("data-sent-queued")).toBe("2");
+
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{
+        id: "turn:6:stop",
+        type: "status",
+        systemSubtype: "turn_stop_reason",
+        content: "Turn completion reply failed: Provider refused: connect ECONNREFUSED 127.0.0.1:18084",
+        toolInput: { stopReason: "provider_refused", reason: "connect ECONNREFUSED 127.0.0.1:18084" },
+        repeatCount: 3,
+      }}
+    />));
+    const collapsed = host.querySelector('[data-testid="chat-turn-stop-reason"]')!;
+    expect(collapsed.getAttribute("data-repeat-count")).toBe("3");
+    expect(collapsed.textContent).toContain("connect ECONNREFUSED 127.0.0.1:18084");
+    expect(collapsed.querySelector('[data-testid="chat-turn-stop-count"]')?.textContent).toBe("×3");
+
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{
+        id: "turn:7:stop",
+        type: "status",
+        systemSubtype: "turn_stop_reason",
+        content: "Turn completion reply failed: Provider refused: ",
+        toolInput: { stopReason: "provider_refused" },
+      }}
+    />));
+    expect(host.querySelector('[data-testid="chat-turn-stop-reason"]')?.textContent).toContain("runtime gave no reason");
   } finally {
     await act(async () => root.unmount());
   }

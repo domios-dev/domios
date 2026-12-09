@@ -34,7 +34,7 @@ interface Negotiation {
   inFlight:boolean;
   nativeCompaction?:boolean;
   promptOrdinal?:number;
-  queued?:{prompt:number;sendId:string;completed?:{stopReason:string;usage?:TokenUsage}}[];
+  queued?:{prompt:number;sendId:string;completed?:{stopReason:string;detail?:string;usage?:TokenUsage}}[];
   mcpUnavailable?:string;
   projection?:JsonValue;
   promptSend?:{sendId:string};
@@ -77,6 +77,48 @@ function remember(ctx:RuntimeContext, state:Negotiation):void {
 function request(method:string, params:JsonValue):RuntimePlan {
   return {action:{kind:"request", call:{method, params}}, state:{method}};
 }
+const GENERIC_RPC_ERROR=/^(?:internal error|unknown error|server error|error)$/i;
+const MAX_RPC_ERROR_REASON_CHARS=300;
+function firstLineBounded(value:string, maxChars=MAX_RPC_ERROR_REASON_CHARS):string {
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed=line.trim();
+    if (trimmed) return headUnits(trimmed,maxChars);
+  }
+  return "";
+}
+function extractDetailText(value:unknown, depth=0):string | undefined {
+  if (depth > 3 || value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    if (depth === 0) return undefined;
+    const line=firstLineBounded(value);
+    return line || undefined;
+  }
+  if (!record(value)) return undefined;
+  for (const key of ["details","detail","message","errorMessage","reason","description"] as const) {
+    const found=extractDetailText(value[key],depth+1);
+    if (found) return found;
+  }
+  if (value.error !== undefined) return extractDetailText(value.error,depth+1);
+  return undefined;
+}
+function rpcErrorReason(error:Extract<RpcReply,{kind:"error"}>["error"]):string {
+  const message=typeof error.message === "string" ? firstLineBounded(error.message) : "";
+  const detail=extractDetailText(error.data);
+  if (!message) return detail ?? "";
+  if (detail && !message.includes(detail)) {
+    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`,MAX_RPC_ERROR_REASON_CHARS);
+  }
+  return message;
+}
+function promptStopDetail(value:Record<string,JsonValue>):string | undefined {
+  for (const key of ["reason","detail","details","message"] as const) {
+    const found=extractDetailText(value[key],1);
+    if (found) return found;
+  }
+  if (value.error !== undefined) return extractDetailText(value.error,1);
+  return undefined;
+}
+
 function ownSession(ctx:RuntimeContext, state:Negotiation):string {
   if (!ctx.threadId || state.sessionId !== ctx.threadId) fail("binding_mismatch", "ACP session is not bound to this tab");
   return ctx.threadId;
@@ -506,7 +548,7 @@ function promoteQueued(ctx:RuntimeContext, state:Negotiation):import("@codeterm/
     state.projection={...object(next.state),started:true};
     events.push({kind:"turnState",threadId:sessionId,turnId:`${sessionId}:turn:${queued.prompt}`,state:"working"});
     if (!queued.completed) break;
-    const settledQueued=settleStream(ctx,state.projection,queued.completed.stopReason);
+    const settledQueued=settleStream(ctx,state.projection,queued.completed.stopReason,undefined,undefined,queued.completed.detail);
     state.projection=settledQueued.state;
     state.inFlight=false;
     if (queued.completed.usage) events.push({kind:"usage",threadId:sessionId,usage:accountedUsage(queued.completed.usage,queued.sendId)});
@@ -553,6 +595,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     if (state && op.kind === "submitTurn" && method === methods.prompt) {
       const turn=object(raw).prompt;
       state.queued=state.queued?.filter(queued=>queued.prompt !== turn || queued.sendId !== op.sendId);
+      const errorReason=rpcErrorReason(reply.error);
       if (state.cursor.prompt === turn && state.promptSend?.sendId === op.sendId) {
         const quotaSignal=classifyPromptQuotaError(reply.error);
         state.inFlight=false;
@@ -562,7 +605,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
           const turnId=`${sessionId}:turn:${turn}`;
           const projected=reduceStream(ctx,state.projection ?? null,[],state.cursor);
           const settled=settleStream(ctx,projected.state,"failed",{
-            content:reply.error.message || "Rate limit reached",
+            content:errorReason || "Rate limit reached",
             toolInput:quotaSignal as unknown as JsonValue,
           });
           state.projection=settled.state;
@@ -607,9 +650,9 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     if (reply.error.code === -32000) {
       const state=negotiated(ctx);
       if (state) {state.authenticated=false;state.required=true;}
-      return refused("authentication_required",reply.error.message);
+      return refused("authentication_required",firstLineBounded(typeof reply.error.message === "string" ? reply.error.message : ""));
     }
-    return refused("provider_refused", reply.error.message);
+    return refused("provider_refused", rpcErrorReason(reply.error));
   }
   const value = object(reply.value);
   if (op.kind === "control" && op.action === "login" && method === "authenticate") {
@@ -731,16 +774,17 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     const sessionId = ownSession(ctx, state);
     if (typeof value.stopReason !== "string") return refused("protocol_error", "ACP prompt response is missing stopReason");
     const turn=typeof object(raw).prompt === "number" ? object(raw).prompt : object(state.projection).turn;
+    const stopDetail=promptStopDetail(value);
     if (turn !== state.cursor.prompt || !state.inFlight) {
       const queued=state.queued?.find(queued=>queued.prompt === turn);
-      if (queued && !queued.completed) queued.completed={stopReason:value.stopReason,usage:usageFromReply(value)};
+      if (queued && !queued.completed) queued.completed={stopReason:value.stopReason,...(stopDetail ? {detail:stopDetail} : {}),usage:usageFromReply(value)};
       return {kind:"complete",result:{kind:"turnAccepted",threadId:sessionId,sendId:op.sendId,turnId:`${sessionId}:turn:${turn}`},events:queued ? sessionAuthentication(state) : []};
     }
     state.inFlight=false;
     state.instructions = undefined;
     const projected=reduceStream(ctx,state.projection ?? null,[],state.cursor,{sendId:op.sendId,input:op.input},true);
     const streamed=streamTurnUsage(projected.state);
-    const settled=settleStream(ctx,projected.state,value.stopReason);
+    const settled=settleStream(ctx,projected.state,value.stopReason,undefined,undefined,stopDetail);
     state.projection=settled.state;
     const mapped=usageFromReply(value) ?? streamed;
     const events:import("@codeterm/plugin-sdk").AgentEvent[]=[...sessionAuthentication(state),...(mapped ? [{kind:"usage" as const,threadId:sessionId,usage:accountedUsage(mapped,op.sendId)}] : []),...projected.events,...settled.events];

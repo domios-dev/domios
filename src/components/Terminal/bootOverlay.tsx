@@ -3,6 +3,7 @@ import { TabLaunchFailure } from "./TabLaunchFailure";
 import { tabStartingLabel } from "../Sidebar/tabAttention";
 import { tabActivity, type TabActivity } from "../../lib/tabActivity";
 import type { Tab, Workspace } from "../../lib/types";
+import { activeBootFailureReason } from "../../lib/tabFailure";
 import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation";
 import { Loader } from "../shared/Loader";
 
@@ -31,7 +32,7 @@ export function tabBootOverlayView(
       protectedTab: tab?.protected === true,
       failureCode: tab?.agent_runtime_state?.failureCode,
     },
-    tab?.boot_failure_reason,
+    activeBootFailureReason(tab),
     keepShell,
   );
   if (failure.view === "launch_failure") {

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ts_rs::TS;
 
 mod activity;
+mod boot_stage;
 mod runtime_state;
 mod shell;
 pub use shell::{CloseRestoreTabState, ShellActivity, ShellCommandState, ShellPurpose};

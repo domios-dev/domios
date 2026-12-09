@@ -88,4 +88,11 @@ const queuedMessage = {
   content: "queued payload",
   timelineMarker: { kind: "queued" },
 } satisfies NormalizedChatMessage;
-assert.deepEqual(chatWindowRows([{ msg: queuedMessage }]).map(({ msg }) => msg.id), ["queued-message"]);
+const singleQueued = [{ msg: queuedMessage }];
+assert.equal(chatWindowRows(singleQueued), singleQueued, "returns input unchanged when nothing filters or collapses");
+
+const repeatedFailures = chatWindowRows([
+  { msg: { id: "f1", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
+  { msg: { id: "f2", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
+] as { msg: NormalizedChatMessage }[]);
+assert.deepEqual(repeatedFailures.map(({ msg }) => [msg.id, msg.repeatCount]), [["f2", 2]]);
