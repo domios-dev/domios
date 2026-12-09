@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { syncChatTimeGutter } from "./chatTimeGutter";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
-import { chatFloatingBottomInset } from "./chatLayoutInsets";
+import { barMutationsAffectFloating, chatFloatingBottomInset } from "./chatLayoutInsets";
 import { CHAT_READABLE_WIDTH_REM } from "./chatLayoutTokens";
 
 /** Things that sit on the bubble but overlay the transcript; the transcript keeps that much extra room at its end. */
@@ -72,7 +72,8 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
     if (lane) resize?.observe(lane);
     resize?.observe(timeMeasure);
     bar.querySelectorAll(FLOATING_OVER_TRANSCRIPT).forEach((element) => resize?.observe(element));
-    const mutations = new window.MutationObserver(() => {
+    const mutations = new window.MutationObserver((records) => {
+      if (!barMutationsAffectFloating(records, FLOATING_OVER_TRANSCRIPT)) return;
       bar.querySelectorAll(FLOATING_OVER_TRANSCRIPT).forEach((element) => resize?.observe(element));
       measureAndSet();
     });
