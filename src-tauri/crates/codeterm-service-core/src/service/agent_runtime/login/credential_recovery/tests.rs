@@ -74,24 +74,75 @@ fn recovery_moves_the_file_to_a_private_dated_sibling_without_touching_other_fil
     let home = root.path().join("named-account");
     std::fs::create_dir(&home).unwrap();
     let path = home.join("auth.json");
-    codeterm_util::private_file::write_atomic(&path, b"opaque-credential").unwrap();
+    codeterm_util::private_file::write_atomic(&path, b"opaque-credential")
+        .unwrap_or_else(|error| panic!("write_atomic({}) failed: {error}", path.display()));
     std::fs::write(home.join("config.toml"), b"keep").unwrap();
-    let backup = move_aside(&home, "auth.json", 1234, || Ok(())).unwrap();
-    assert!(!path.exists());
-    assert_eq!(std::fs::read(&backup).unwrap(), b"opaque-credential");
-    assert_eq!(
-        backup.parent().unwrap(),
-        std::fs::canonicalize(&home).unwrap()
+    let backup = move_aside(&home, "auth.json", 1234, || Ok(())).unwrap_or_else(|error| {
+        panic!("move_aside({}, auth.json) failed: {error}", home.display())
+    });
+    assert!(
+        !path.exists(),
+        "original credential path still exists after move_aside: path={}, backup={}",
+        path.display(),
+        backup.display()
     );
-    assert!(backup
+    assert_eq!(
+        std::fs::read(&backup)
+            .unwrap_or_else(|error| panic!("read backup {} failed: {error}", backup.display())),
+        b"opaque-credential"
+    );
+    let backup_parent = backup
+        .parent()
+        .unwrap_or_else(|| panic!("backup path has no parent: {}", backup.display()));
+    let canonical_parent = std::fs::canonicalize(backup_parent).unwrap_or_else(|error| {
+        panic!(
+            "canonicalize backup parent {} failed: {error}",
+            backup_parent.display()
+        )
+    });
+    let canonical_home = std::fs::canonicalize(&home)
+        .unwrap_or_else(|error| panic!("canonicalize home {} failed: {error}", home.display()));
+    assert_eq!(
+        canonical_parent,
+        canonical_home,
+        "backup parent mismatch: raw_backup={}, raw_parent={}, canonical_parent={}, canonical_home={}",
+        backup.display(),
+        backup_parent.display(),
+        canonical_parent.display(),
+        canonical_home.display()
+    );
+    let backup_name = backup
         .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .starts_with("auth.json.backup-1234-"));
-    assert!(codeterm_util::private_file::owner_only(&backup).unwrap());
-    assert_eq!(std::fs::read(home.join("config.toml")).unwrap(), b"keep");
-    assert!(move_aside(&home, "auth.json", 1234, || Ok(())).is_err());
-    assert_eq!(std::fs::read(&backup).unwrap(), b"opaque-credential");
+        .unwrap_or_else(|| panic!("backup path has no file_name: {}", backup.display()))
+        .to_string_lossy();
+    assert!(
+        backup_name.starts_with("auth.json.backup-1234-"),
+        "unexpected backup filename: {backup_name} (full={})",
+        backup.display()
+    );
+    let is_owner_only = codeterm_util::private_file::owner_only(&backup)
+        .unwrap_or_else(|error| panic!("owner_only({}) failed: {error}", backup.display()));
+    assert!(
+        is_owner_only,
+        "backup file is not owner-only after move_aside: backup={}, home={}",
+        backup.display(),
+        home.display()
+    );
+    assert_eq!(
+        std::fs::read(home.join("config.toml")).unwrap(),
+        b"keep",
+        "unrelated sibling config.toml changed"
+    );
+    let second = move_aside(&home, "auth.json", 1234, || Ok(()));
+    assert!(
+        second.is_err(),
+        "second move_aside unexpectedly succeeded: {second:?}"
+    );
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        b"opaque-credential",
+        "backup contents changed after second move_aside"
+    );
 }
 
 #[cfg(windows)]

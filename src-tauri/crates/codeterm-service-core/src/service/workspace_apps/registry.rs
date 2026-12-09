@@ -59,8 +59,8 @@ pub struct WorkspaceAppsRegistry {
     pub(super) move_in_progress: std::sync::atomic::AtomicBool,
 }
 
-impl Drop for WorkspaceAppsRegistry {
-    fn drop(&mut self) {
+impl WorkspaceAppsRegistry {
+    fn stop_watchers_and_backends(&self) {
         self.watchers.lock().take();
         let backends: Vec<Arc<ManagedBackend>> = {
             let mut guard = self.inner.lock();
@@ -73,6 +73,17 @@ impl Drop for WorkspaceAppsRegistry {
         for backend in backends {
             backend.stop();
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn shutdown_for_test(&self) {
+        self.stop_watchers_and_backends();
+    }
+}
+
+impl Drop for WorkspaceAppsRegistry {
+    fn drop(&mut self) {
+        self.stop_watchers_and_backends();
     }
 }
 
