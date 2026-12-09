@@ -199,6 +199,12 @@ function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
     && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
 }
 
+/** Zero-allocation single-send predicate matching `sendsForRow([send], row).length > 0`. */
+export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
+  if (row.type !== "user" && row.type !== "local_command") return false;
+  return ownsBubble(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row) || echoesRow(send, row);
+}
+
 /** Every send a row settles: one merged record can carry several, while a local bubble belongs to its send alone. */
 export function sendsForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend[] {
   if (row.type !== "user" && row.type !== "local_command") return [];

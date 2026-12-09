@@ -724,6 +724,10 @@ async function main(): Promise<void> {
     assert(!ids.includes("old-0") && !ids.includes("old-199"), `stale pre-gap items dropped (${ids.join(",")})`);
     assert(ids.includes("tail-1800") && ids.includes("tail-1999"), `tail snapshot items kept (${ids.join(",")})`);
     assert(ids.includes("live-2000"), `racing live item buffered during attach survives disjoint items jump (${ids.join(",")})`);
+    assert(
+      ids.indexOf("tail-1999") < ids.indexOf("live-2000"),
+      `buffered live item flushes after the disjoint items snapshot (${ids.join(",")})`,
+    );
     const cursor = transcriptBackfillCursor(readTranscriptWindow(transcriptWindowKey(tabId, "sid-items")).transcript);
     assert(cursor === 1800, `items backfill cursor stays at 1800 (got ${cursor})`);
 

@@ -1,5 +1,5 @@
 import { normalizeChatText, pendingSendPosition, timestampMs, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
-import { ACTIVE_TURN_HOLD, deliveryState, sendForRow, sendsForRow, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { ACTIVE_TURN_HOLD, deliveryState, sendForRow, sendMatchesRow, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
 export interface DeliveryProjectionMemory {
@@ -66,8 +66,10 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
   return memory.queued;
 }
 
-function rowMatchesSendOrEcho(row: NormalizedChatMessage, send: DeliverySend): boolean {
-  if (row.id === send.id || row.sourceMessageId === send.id || sendsForRow([send], row).length > 0) return true;
+export function rowMatchesSendOrEcho(row: NormalizedChatMessage, send: DeliverySend): boolean {
+  if (row.id === send.id || row.sourceMessageId === send.id) return true;
+  if (row.type !== "user" && row.type !== "local_command") return false;
+  if (sendMatchesRow(send, row)) return true;
   if (send.matchedRow || !send.echo || row.type !== "user" || row.inheritedFromSessionId != null) return false;
   const source = send.echoBoundary?.sourceSessionId;
   return source != null && row.sourceSessionId === source
@@ -85,6 +87,7 @@ export function outsideSliceSendIds(
   echoes: ReadonlyMap<string, SendEcho>,
   memory: DeliveryProjectionMemory,
   baseOutside: ReadonlySet<string>,
+  matchRow: (row: NormalizedChatMessage, send: DeliverySend) => boolean = rowMatchesSendOrEcho,
 ): ReadonlySet<string> {
   if (memory.pending.size === 0 || (sliceStart <= 0 && sliceEnd >= messages.length)) {
     return baseOutside;
@@ -96,12 +99,22 @@ export function outsideSliceSendIds(
     }
   }
   if (pendingSends.length === 0) return baseOutside;
+  const boundedStart = Math.max(0, sliceStart);
+  const boundedEnd = Math.min(messages.length, sliceEnd);
+  // Check the bounded slice first so active/queued tail sends never scan an unprojected prefix.
+  for (let index = boundedStart; index < boundedEnd && pendingSends.length > 0; index += 1) {
+    const row = messages[index];
+    for (let s = pendingSends.length - 1; s >= 0; s -= 1) {
+      if (matchRow(row, pendingSends[s])) pendingSends.splice(s, 1);
+    }
+  }
+  if (pendingSends.length === 0) return baseOutside;
   let result: Set<string> | null = null;
   const checkRange = (from: number, to: number) => {
     for (let index = from; index < to && pendingSends.length > 0; index += 1) {
       const row = messages[index];
       for (let s = pendingSends.length - 1; s >= 0; s -= 1) {
-        if (rowMatchesSendOrEcho(row, pendingSends[s])) {
+        if (matchRow(row, pendingSends[s])) {
           result ??= new Set(baseOutside);
           result.add(pendingSends[s].id);
           pendingSends.splice(s, 1);
@@ -109,8 +122,8 @@ export function outsideSliceSendIds(
       }
     }
   };
-  if (sliceStart > 0) checkRange(0, sliceStart);
-  if (sliceEnd < messages.length) checkRange(sliceEnd, messages.length);
+  if (boundedStart > 0) checkRange(0, boundedStart);
+  if (boundedEnd < messages.length) checkRange(boundedEnd, messages.length);
   return result ?? baseOutside;
 }
 
@@ -164,7 +177,7 @@ export function stableDeliveryEntries(
     const send = byId.get(id);
     if (!send || send.dismissed || outside.has(id)) { memory.pending.delete(id); continue; }
     if (present.has(id)) continue;
-    if (echoes.has(id) && entries.some(entry => sendsForRow([send], entry.msg).length > 0)) {
+    if (echoes.has(id) && entries.some(entry => sendMatchesRow(send, entry.msg))) {
       memory.pending.delete(id);
       continue;
     }

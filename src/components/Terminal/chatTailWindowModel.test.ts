@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reduceToolEvents, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
-import { createDeliveryProjectionMemory, outsideSliceSendIds, stableDeliveryEntries } from "./chatDeliveryProjection";
+import { createDeliveryProjectionMemory, outsideSliceSendIds, rowMatchesSendOrEcho, stableDeliveryEntries } from "./chatDeliveryProjection";
 import type { DeliverySend } from "./chatDeliveryModel";
 import { createEnrichmentCache, enrichTimelineItems } from "./chatEnrichment";
 import {
@@ -374,6 +374,49 @@ describe("chatTailWindowModel", () => {
     expect(
       findRawAnchorIndex(messages, "missing-key", { sourceId: "other", correlationId: "shared-corr" }),
     ).toBe(1);
+  });
+
+  it("outsideSliceSendIds skips scanning a large unprojected prefix when the pending send is inside the slice", () => {
+    const sendId = "send-in-tail";
+    const send: DeliverySend = {
+      id: sendId,
+      content: "queued while streaming",
+      sentAtMs: 1_700_000_000_000,
+      correlationId: sendId,
+      requestUncertain: true,
+    };
+    const pendingRow: NormalizedChatMessage = {
+      id: sendId,
+      type: "user",
+      content: send.content,
+      timestamp: String(send.sentAtMs),
+      correlationId: sendId,
+    };
+    const messages = [...syntheticTranscript(5_000), pendingRow];
+    const sliceStart = 4_800;
+    const sliceEnd = messages.length;
+    const memory = createDeliveryProjectionMemory("tab|sid");
+    memory.pending.set(sendId, chatWindowRows(enrichTimelineItems(reduceToolEvents([pendingRow], "/repo", false), createEnrichmentCache()))[0]!);
+
+    let inspectedRows = 0;
+    let inspectedPrefixRows = 0;
+    const outside = outsideSliceSendIds(
+      messages,
+      sliceStart,
+      sliceEnd,
+      [send],
+      new Map(),
+      memory,
+      new Set(),
+      (row, candidate) => {
+        inspectedRows += 1;
+        if (row.id !== sendId && Number(row.id.slice(2)) < sliceStart) inspectedPrefixRows += 1;
+        return rowMatchesSendOrEcho(row, candidate);
+      },
+    );
+    expect(outside.has(sendId)).toBe(false);
+    expect(inspectedPrefixRows).toBe(0);
+    expect(inspectedRows).toBeLessThanOrEqual(sliceEnd - sliceStart);
   });
 
   it("paging labels stay honest without mixing raw-row counts into timeline-item counts", () => {

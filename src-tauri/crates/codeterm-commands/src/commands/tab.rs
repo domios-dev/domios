@@ -553,6 +553,8 @@ fn chat_start_inner(
         None,
     );
     let read_started = std::time::Instant::now();
+    // Detached readers keep their backfilled window unless no known window exists yet.
+    let cap_to_tail = follow_tail || known_window.is_none();
     let attached = incarnation.as_ref().and_then(|held| {
         let total = std::fs::metadata(&path).ok()?.len();
         svc.chat_registry.row_cache.attach(
@@ -569,7 +571,7 @@ fn chat_start_inner(
                     &path,
                     &resume_epoch,
                     known,
-                    follow_tail || known_window.is_none(),
+                    cap_to_tail,
                 )
             },
         )
