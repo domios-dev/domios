@@ -1093,7 +1093,7 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).toBeNull();
   });
 
-  it("keeps docked mode with aria-current on sidebar click, opens full apps full, and unsnaps docked header on drag past threshold", async () => {
+  it("keeps docked mode with aria-current when focused, opens full apps full, and unsnaps docked header on drag past threshold", async () => {
     const dockedApp = makeActiveApp({ app_id: "app-docked", title: "Docked App" });
     const fullApp = makeActiveApp({ app_id: "app-full", title: "Full App" });
     __seedAllAppsForTest({ active: [dockedApp, fullApp], saved: [] });
@@ -1111,7 +1111,8 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
       );
     };
     const host = await renderNode(<Harness />);
-    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Docked App"]')?.click(); });
+    // A docked panel's chip toggles it closed, so focus arrives through the selection store here.
+    await act(async () => { workspaceAppsSelectionStore.openApp("ws-1", dockedApp.app_id); });
     await renderNode(<Harness />);
     expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("docked");
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Docked App"]')?.getAttribute("aria-current")).toBe("page");
