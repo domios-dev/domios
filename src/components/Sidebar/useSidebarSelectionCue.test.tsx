@@ -50,3 +50,57 @@ it("keeps the cue up while the selected row re-registers with a fresh tab object
   expect(seen[seen.length - 1]).toBe("below:Iris:two");
   await act(async () => view.unmount());
 });
+
+it("switching between tabs under one workspace header reuses the header's observed height without reading layout", async () => {
+  const margins: (string | undefined)[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(_callback: IntersectionObserverCallback, options?: IntersectionObserverInit) { margins.push(options?.rootMargin); }
+    observe = vi.fn();
+    unobserve = vi.fn();
+    takeRecords = () => [];
+    disconnect = vi.fn();
+  });
+  const resizeCallbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+    observe = vi.fn();
+    disconnect = vi.fn();
+  });
+  const offsetHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(30);
+  const root = document.createElement("div");
+  const detail = document.createElement("div");
+  detail.className = "sidebar-workspace-detail";
+  const header = document.createElement("div");
+  header.className = "sidebar-workspace-detail-header";
+  const first = document.createElement("div");
+  const second = document.createElement("div");
+  detail.append(header, first, second);
+  root.append(detail);
+  document.body.append(root);
+  const rows: SidebarSelectedRow[] = [
+    { tabId: "iris", title: "Iris", element: first, tab: { id: "iris", title: "Iris" } as Tab },
+    { tabId: "juno", title: "Juno", element: second, tab: { id: "juno", title: "Juno" } as Tab },
+  ];
+  function Probe({ tabId }: { tabId: string }) {
+    useSidebarSelectionCue(root, tabId, rows);
+    return null;
+  }
+  const host = document.createElement("div");
+  const view = createRoot(host);
+  try {
+    await act(async () => view.render(<Probe tabId="iris" />));
+    expect(offsetHeight).not.toHaveBeenCalled();
+    await act(async () => resizeCallbacks[resizeCallbacks.length - 1]([], {} as ResizeObserver));
+    expect(margins[margins.length - 1]).toBe("-31px 0px -1px");
+    expect(first.style.getPropertyValue("--ct-sidebar-sticky-header")).toBe("30px");
+
+    offsetHeight.mockClear();
+    await act(async () => view.render(<Probe tabId="juno" />));
+    expect(offsetHeight).not.toHaveBeenCalled();
+    expect(margins[margins.length - 1]).toBe("-31px 0px -1px");
+    expect(second.style.getPropertyValue("--ct-sidebar-sticky-header")).toBe("30px");
+  } finally {
+    offsetHeight.mockRestore();
+    await act(async () => view.unmount());
+  }
+});

@@ -43,7 +43,8 @@ export function measureComposerAutosize(textarea: HTMLTextAreaElement, shell: HT
     textarea.style.height = `${COMPOSER_MIN_HEIGHT}px`;
     const { contentPx, editorPx, scrollTop } = resolveComposerAutosize({ ...selection, contentPx: textarea.scrollHeight, maxPx });
     textarea.style.height = `${editorPx}px`;
-    textarea.scrollTop = scrollTop;
+    // Writing scrollTop forces a layout even when the value is unchanged.
+    if (scrollTop !== selection.priorScrollTop) textarea.scrollTop = scrollTop;
     return { contentPx, editorPx };
   } finally {
     if (freeze) shell.style.minHeight = previousMinHeight;

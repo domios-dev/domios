@@ -482,6 +482,14 @@ it("clears the cue when the selected Team row is collapsed and reveals instantly
 
 it("replaces a keyboard cue with focus on the row once it is visible below the sticky header", async () => {
   const intersections = mockSelectionIntersections();
+  const resizes: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    private readonly targets = new Set<Element>();
+    constructor(callback: ResizeObserverCallback) { resizes.push({ callback, targets: this.targets }); }
+    observe(target: Element) { this.targets.add(target); }
+    unobserve(target: Element) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  });
   const tabs = [worker("Morse", "home")];
   const { host } = await mountSidebar([workspaceOf("home", tabs)], tabs, "home");
   const header = host.querySelector<HTMLElement>(
@@ -491,6 +499,10 @@ it("replaces a keyboard cue with focus on the row once it is visible below the s
   const morse = row(host, "Morse")!;
   const activation = morse.querySelector<HTMLButtonElement>('button[aria-label="Open tab Morse"]')!;
   await act(async () => activation.click());
+  // The engine delivers the header's first size after layout, before it computes intersections.
+  await act(async () => {
+    for (const { callback, targets } of resizes) if (targets.has(header)) callback([], {} as ResizeObserver);
+  });
   const observer = intersections.observerFor(morse);
   const scrollIntoView = vi.fn();
   morse.scrollIntoView = scrollIntoView;

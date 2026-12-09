@@ -39,7 +39,7 @@ export function ComposerMentionPicker({ active = true, listboxId = "composer-men
     return all;
   }, []);
   if (!groups.length) groups.push({ name: "Suggestions", rows: [] });
-  return <AnchoredPopover open={active} anchor={triggerRef} positionAnchor={anchorPoint} placement={MENTION_PICKER_LAYOUT.placement} width={MENTION_PICKER_LAYOUT.width} keepSide onClose={onClose} className="composer-mention-popover" style={{ overflow: "hidden", "--mention-anchor-width": `${triggerRef.current?.getBoundingClientRect().width ?? 480}px` } as CSSProperties}>
+  return <AnchoredPopover open={active} anchor={triggerRef} positionAnchor={anchorPoint} placement={MENTION_PICKER_LAYOUT.placement} width={MENTION_PICKER_LAYOUT.width} keepSide onClose={onClose} className="composer-mention-popover" style={{ overflow: "hidden", "--mention-anchor-width": `${active ? triggerRef.current?.getBoundingClientRect().width ?? 480 : 480}px` } as CSSProperties}>
     <div className="ct-menu composer-mention-menu">
       <div ref={list} id={listboxId} role="listbox" aria-label="Mention suggestions" aria-busy={loading} className="composer-mention-list" style={{ maxHeight: MENTION_PICKER_LAYOUT.rowHeight * MENTION_PICKER_LAYOUT.visibleRows }}>
         {groups.map((group, groupIndex) => <div key={`${group.name}-${groupIndex}`} role="group" aria-labelledby={`${listboxId}-group-${groupIndex}`}>
