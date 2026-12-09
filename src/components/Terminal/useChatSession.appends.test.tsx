@@ -18,10 +18,15 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-test("live appends extend the stored row in place and a missed base re-attaches for the full row", async () => {
+const authority = { source_session_id: "thread", session_binding_nonce: "binding" };
+const row = (content: string, seq: number): NormalizedChatMessage => ({ id: "answer", type: "assistant", content, seq, timestamp: "1700000000000" });
+const snapshot = (args: Record<string, unknown> | undefined, messages: NormalizedChatMessage[], pending = false) => ({
+  kind: "snapshot", messages, text: "", pending, ...authority, subscription_id: args?.subscriptionId,
+});
+
+/** Mounts one chat session; `respond` answers the n-th `chat_start` (0-based). */
+async function mountSession(tabId: string, respond: (start: number, args?: Record<string, unknown>) => unknown) {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  const tabId = "live-appends";
-  const authority = { source_session_id: "thread", session_binding_nonce: "binding" };
   const handlers = new Set<(event: { payload: unknown }) => void>();
   __setListenForTest(async <T,>(event: string, handler: (event: { payload: T }) => void) => {
     if (event !== `tab-chat-msg-${tabId}`) return () => {};
@@ -29,14 +34,11 @@ test("live appends extend the stored row in place and a missed base re-attaches 
     handlers.add(forward);
     return () => { handlers.delete(forward); };
   });
-  const row = (content: string, seq: number): NormalizedChatMessage => ({ id: "answer", type: "assistant", content, seq, timestamp: "1700000000000" });
-  const snapshots = [row("Hel", 1), row("Hello world", 9)];
   const starts: unknown[] = [];
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
     if (command === "chat_start") {
       starts.push(args);
-      return { kind: "snapshot", messages: [snapshots[starts.length - 1]], text: "", pending: false,
-        ...authority, subscription_id: args?.subscriptionId } as T;
+      return await respond(starts.length - 1, args) as T;
     }
     if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
     return {} as T;
@@ -49,13 +51,19 @@ test("live appends extend the stored row in place and a missed base re-attaches 
   document.body.append(host);
   mounted = createRoot(host);
   await act(async () => { mounted!.render(createElement(Harness)); });
-  await act(async () => {});
-  expect(host.textContent).toBe("Hel");
   const append = (base: string, text: string, seq: number) => act(async () => {
     for (const handler of handlers) handler({ payload: { tab_id: tabId, ...authority, messages: [], appends: [
       { id: "answer", seq, field: "content", base_len: base.length, base_hash: liveRowHashHex(liveRowHash(base)), append: text },
     ] } });
   });
+  return { host, starts, append };
+}
+
+test("live appends extend the stored row in place and a missed base re-attaches for the full row", async () => {
+  const snapshots = [row("Hel", 1), row("Hello world", 9)];
+  const { host, starts, append } = await mountSession("live-appends", (start, args) => snapshot(args, [snapshots[start]]));
+  await act(async () => {});
+  expect(host.textContent).toBe("Hel");
 
   await append("Hel", "lo", 2);
   expect(host.textContent).toBe("Hello");
@@ -67,4 +75,21 @@ test("live appends extend the stored row in place and a missed base re-attaches 
   expect(host.textContent).toBe("Hello world");
   await append("Hello world", "!", 10);
   expect(host.textContent).toBe("Hello world!");
+});
+
+test("an append queued while the store was pending re-attaches instead of leaving the row missing", async () => {
+  let answerFirst!: (value: unknown) => void;
+  const first = new Promise<unknown>(resolve => { answerFirst = resolve; });
+  let firstArgs: Record<string, unknown> | undefined;
+  const { host, starts, append } = await mountSession("pending-appends", (start, args) => {
+    if (start > 0) return snapshot(args, [row("Hello world", 9)]);
+    firstArgs = args;
+    return first;
+  });
+  expect(starts).toHaveLength(1);
+  await append("Hel", "lo", 2);
+  await act(async () => { answerFirst(snapshot(firstArgs, [], true)); });
+  await act(async () => {});
+  expect(starts, "the unmatched queued append requests a fresh snapshot").toHaveLength(2);
+  expect(host.textContent).toBe("Hello world");
 });

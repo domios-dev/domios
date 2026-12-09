@@ -21,7 +21,12 @@ impl Stream {
 
 static SEQUENCES: LazyLock<Mutex<HashMap<Stream, i64>>> = LazyLock::new(Default::default);
 
-pub fn seed_snapshot(tab: &str, session: Option<&str>, nonce: Option<&str>, rows: &[ChatMsg]) {
+pub(super) fn seed_snapshot(
+    tab: &str,
+    session: Option<&str>,
+    nonce: Option<&str>,
+    rows: &[ChatMsg],
+) {
     let floor = rows
         .iter()
         .map(|row| row.seq.saturating_add(1))

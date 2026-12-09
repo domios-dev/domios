@@ -163,6 +163,16 @@ fn forgotten_evicted_and_rebound_rows_restart_in_full() {
 }
 
 #[test]
+fn a_snapshot_makes_the_next_live_row_full() {
+    let tab = "append-snapshot";
+    assert_eq!(track(stream(tab), &mut assistant("a", 1)), None);
+    assert!(track(stream(tab), &mut assistant("ab", 2)).is_some());
+    super::super::seed_snapshot(tab, Some("thread"), Some("nonce"), &[assistant("a", 1)]);
+    assert_eq!(track(stream(tab), &mut assistant("abc", 3)), None);
+    assert!(track(stream(tab), &mut assistant("abcd", 4)).is_some());
+}
+
+#[test]
 fn live_runtime_events_carry_one_full_row_then_appends_only() {
     let tab = "append-emit";
     let ui = Events::default();

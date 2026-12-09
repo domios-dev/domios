@@ -171,6 +171,11 @@ pub(super) fn forget(stream: &Stream, rows: &[ChatMsg]) {
     }
 }
 
+/// A snapshot replaces every row a client holds for this stream.
+pub(super) fn reset(stream: &Stream) {
+    STREAMS.lock().remove(stream);
+}
+
 pub(super) fn clear_tab(tab: &str) {
     STREAMS.lock().retain(|stream, _| stream.tab != tab);
 }

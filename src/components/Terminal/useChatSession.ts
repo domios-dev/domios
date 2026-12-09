@@ -821,8 +821,12 @@ export function useChatSession({
           snapshotOnNextLiveEventRef.current = true;
           const pending = pendingLiveEventsRef.current.splice(0);
           if (pending.length > 0) {
-            for (const event of pending) commitLiveEvent(event);
+            let recoverPending = false;
+            for (const event of pending) {
+              if (needsRecovery(commitLiveEvent(event))) recoverPending = true;
+            }
             markAttached();
+            if (recoverPending) requestRecoveryAttach(true, "pending_recover_gap");
           }
           return;
         }

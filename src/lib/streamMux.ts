@@ -62,6 +62,8 @@ export class MuxDeadlineError extends RetryableMuxError {
 }
 
 // Body readers rethrow the typed carrier outcome; runtimes may wrap stream errors.
+// A JSON frame body keeps only its parsed value (the frame parse discards the raw slice), so
+// text()/arrayBuffer()/blob() see a re-serialization that may differ from the daemon's bytes.
 class MuxResponse extends Response {
   constructor(body: BodyInit | null, init: ResponseInit, private readonly outcome: () => unknown,
     private readonly parsed: () => Promise<{ value: unknown } | null>) { super(body, init); }

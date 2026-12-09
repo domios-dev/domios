@@ -14,7 +14,13 @@ use crate::session::lifecycle::TabLifecycleJournal;
 
 mod append;
 mod sequence;
-pub use sequence::seed_snapshot;
+
+/// Rows a client reads outside the live stream replace its copies, which may lag what the
+/// tracker last sent, so this stream's next live rows go out in full.
+pub fn seed_snapshot(tab: &str, session: Option<&str>, nonce: Option<&str>, rows: &[ChatMsg]) {
+    sequence::seed_snapshot(tab, session, nonce, rows);
+    append::reset(&sequence::Stream::new(tab, session, nonce));
+}
 
 pub(super) fn clear_tab(tab: &str) {
     sequence::clear_tab(tab);

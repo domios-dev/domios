@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { createChatFold } from "../../_lib/chat-fold.mjs";
 import { listenerIdentity } from "../../core-journeys/lib/listener.mjs";
 import { api, checkedConnection, closeConnections, currentConnection, dc, events, gatewayConnection, viewerRoutes } from "./transport.mjs";
 import { census, censusDelta, embeddingQueue, latency, processDelta, sampleProcess, sockets } from "./metrics.mjs";
@@ -89,6 +90,7 @@ function createObserver() {
   const waiters = new Map();
   const counts = new Map();
   const earlyReady = new Map();
+  const folds = new Map();
   let onChat;
   return {
     wait(marker) {
@@ -103,11 +105,11 @@ function createObserver() {
     },
     consume(event) {
       const tab = event.data?.tab_id;
-      const messages = event.data?.messages;
-      if (!tab || event.event_type !== `tab-chat-msg-${tab}` || !Array.isArray(messages)) return;
+      if (!tab || event.event_type !== `tab-chat-msg-${tab}`) return;
       counts.set(tab, (counts.get(tab) ?? 0) + 1);
       onChat?.(tab);
-      for (const row of messages) {
+      if (!folds.has(tab)) folds.set(tab, createChatFold());
+      for (const row of folds.get(tab).ingest(event.data)) {
         const waiter = waiters.get(row.content);
         if (waiter) {
           waiters.delete(row.content);
