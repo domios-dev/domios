@@ -512,3 +512,173 @@ fn destination_selector_prefers_exact_workspace_name_over_id_prefix() {
     let resolved = resolve_destination_workspace(&mux, &prefix).unwrap();
     assert_eq!(resolved, named_ws);
 }
+
+#[test]
+fn move_team_rebases_subfolder_plan_and_canonical_repo_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo_a = temp.path().join("repo_a");
+    let repo_a_sub = repo_a.join("sub");
+    let repo_b = temp.path().join("repo_b");
+    let repo_b_sub = repo_b.join("sub");
+    std::fs::create_dir_all(repo_a.join(".git")).unwrap();
+    std::fs::create_dir_all(&repo_a_sub).unwrap();
+    std::fs::create_dir_all(repo_b.join(".git")).unwrap();
+    std::fs::create_dir_all(&repo_b_sub).unwrap();
+    let repo_a_root = codeterm_paths::strip_verbatim_prefix(&repo_a.display().to_string());
+    let repo_a_sub_path = codeterm_paths::strip_verbatim_prefix(&repo_a_sub.display().to_string());
+    let repo_b_root = codeterm_paths::strip_verbatim_prefix(&repo_b.display().to_string());
+    let repo_b_sub_path = codeterm_paths::strip_verbatim_prefix(&repo_b_sub.display().to_string());
+
+    let (mut mux, orch) = MultiplexerState::new();
+    let ws_a = mux.find_workspace_for_tab(&orch).unwrap();
+    mux.rename_workspace(&ws_a, "RepoA").unwrap();
+    mux.get_workspace_mut(&ws_a).unwrap().cwd = Some(repo_a_sub_path.clone());
+    mux.set_orchestrator_role(&orch).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&orch).unwrap().team_id;
+    let ws_b = mux
+        .create_workspace("RepoB".into(), Some(repo_b_sub_path.clone()))
+        .id;
+
+    let instance = open_instance_with_mux(temp.path(), mux);
+    let svc = &instance.fixture.service;
+
+    let mut plan = Plan::new(
+        "Subfolder plan".into(),
+        repo_a_sub_path.clone(),
+        OrchestratorRef::from_tab(&orch),
+    );
+    plan.canonical_project_path = repo_a_root;
+    plan.team_id = Some(team_id.clone());
+    svc.plan_store.save(&mut plan, 10).unwrap();
+    let plan_id = plan.id.clone();
+
+    let result = svc
+        .move_team(&team_id, &ws_b, TeamMutationCaller::Human)
+        .unwrap();
+
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    assert_eq!(result.updated_plans, vec![plan_id.clone()]);
+    let moved_plan = svc.plan_store.get(&plan_id).unwrap();
+    assert_eq!(
+        codeterm_paths::normalize_cwd(&moved_plan.project_path),
+        codeterm_paths::normalize_cwd(&repo_b_sub_path)
+    );
+    assert_eq!(
+        codeterm_paths::normalize_cwd(&moved_plan.canonical_project_path),
+        codeterm_paths::normalize_cwd(&repo_b_root)
+    );
+}
+
+#[test]
+fn move_team_cron_failure_restores_exact_empty_project_and_untouched_destination_lane() {
+    let temp = tempfile::tempdir().unwrap();
+    let sauron_dir = temp.path().join("sauron");
+    let rekap_dir = temp.path().join("rekap");
+    std::fs::create_dir_all(&sauron_dir).unwrap();
+    std::fs::create_dir_all(&rekap_dir).unwrap();
+    let sauron_path = codeterm_paths::strip_verbatim_prefix(&sauron_dir.display().to_string());
+    let rekap_path = codeterm_paths::strip_verbatim_prefix(&rekap_dir.display().to_string());
+
+    let (mut mux, orch) = MultiplexerState::new();
+    let ws_a = mux.find_workspace_for_tab(&orch).unwrap();
+    mux.rename_workspace(&ws_a, "Sauron").unwrap();
+    mux.get_workspace_mut(&ws_a).unwrap().cwd = Some(sauron_path.clone());
+    mux.set_orchestrator_role(&orch).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&orch).unwrap().team_id;
+    let worker_a = mux.create_tab(&ws_a).unwrap();
+    mux.get_tab_mut(&worker_a).unwrap().team_id = Some(team_id.clone());
+    let ws_b = mux
+        .create_workspace("Rekap".into(), Some(rekap_path))
+        .id;
+    let worker_b = mux.create_tab(&ws_b).unwrap();
+    mux.get_tab_mut(&worker_b).unwrap().team_id = Some(team_id.clone());
+
+    let instance = open_instance_with_mux(temp.path(), mux);
+    install_team_close_ports(&instance, temp.path());
+    let svc = &instance.fixture.service;
+
+    // Plan starts with an empty project_path and two tasks: one on ws_a and one already on ws_b.
+    let mut plan = Plan::new(
+        "Exact restore test".into(),
+        String::new(),
+        OrchestratorRef::from_tab(&orch),
+    );
+    plan.canonical_project_path = String::new();
+    plan.team_id = Some(team_id.clone());
+    svc.plan_store.save(&mut plan, 10).unwrap();
+    let plan_id = plan.id.clone();
+    svc.plan_store
+        .add_task(
+            &plan_id,
+            codeterm_service_core::service::plan::NewTask {
+                name: "Task in source".into(),
+                ..Default::default()
+            },
+            11,
+        )
+        .unwrap();
+    svc.plan_store
+        .add_task(
+            &plan_id,
+            codeterm_service_core::service::plan::NewTask {
+                name: "Task already in destination".into(),
+                ..Default::default()
+            },
+            12,
+        )
+        .unwrap();
+    let mut plan = svc.plan_store.get(&plan_id).unwrap();
+    plan.tasks[0].lane.tab_id = Some(worker_a.clone());
+    plan.tasks[0].lane.workspace_id = Some(ws_a.clone());
+    plan.tasks[0].lane.workspace_name = Some("Sauron".into());
+    plan.tasks[1].lane.tab_id = Some(worker_b.clone());
+    plan.tasks[1].lane.workspace_id = Some(ws_b.clone());
+    plan.tasks[1].lane.workspace_name = Some("Rekap".into());
+    svc.plan_store.save(&mut plan, 13).unwrap();
+
+    let cron = svc.ext::<CronState>().clone();
+    let team_job = commit(&cron, |store| {
+        store.prepare_create(cron_params(
+            "team-check",
+            &ws_a,
+            Some(&team_id),
+            Some(&sauron_path),
+            None,
+            "check",
+        ))
+    })
+    .unwrap()
+    .value;
+
+    // Inject a deterministic SQLite failure on cron patch commit.
+    let state_db = temp.path().join("storage").join("state.db");
+    let conn = rusqlite::Connection::open(&state_db).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_cron_relocate BEFORE UPDATE ON cron_jobs \
+         BEGIN SELECT RAISE(ABORT, 'injected cron failure'); END;",
+    )
+    .unwrap();
+
+    let err = svc
+        .move_team(&team_id, &ws_b, TeamMutationCaller::Human)
+        .unwrap_err();
+    assert!(err.contains("injected cron failure"), "{err}");
+    assert!(err.contains("rolled back"), "{err}");
+
+    {
+        let mux = svc.mux.read();
+        assert_eq!(mux.get_team(&team_id).unwrap().workspace_id, ws_a);
+        assert_eq!(mux.find_workspace_for_tab(&orch).as_deref(), Some(ws_a.as_str()));
+        assert_eq!(mux.find_workspace_for_tab(&worker_a).as_deref(), Some(ws_a.as_str()));
+        assert_eq!(mux.find_workspace_for_tab(&worker_b).as_deref(), Some(ws_b.as_str()));
+    }
+    assert_eq!(cron.lock().get(&team_job.id).unwrap().workspace_id, ws_a);
+
+    let restored = svc.plan_store.get(&plan_id).unwrap();
+    assert_eq!(restored.project_path, "");
+    assert_eq!(restored.canonical_project_path, "");
+    assert_eq!(restored.tasks[0].lane.workspace_id.as_deref(), Some(ws_a.as_str()));
+    assert_eq!(restored.tasks[0].lane.workspace_name.as_deref(), Some("Sauron"));
+    assert_eq!(restored.tasks[1].lane.workspace_id.as_deref(), Some(ws_b.as_str()));
+    assert_eq!(restored.tasks[1].lane.workspace_name.as_deref(), Some("Rekap"));
+}

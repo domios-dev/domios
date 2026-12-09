@@ -39,6 +39,23 @@ pub(super) fn record_lifecycle_events(plan: &mut Plan, previous: Option<&Plan>, 
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RelocatedPlanSnapshot {
+    pub plan_id: String,
+    pub project_changed: bool,
+    pub previous_project_path: String,
+    pub previous_canonical_project_path: String,
+    pub previous_root: PathBuf,
+    pub previous_task_lanes: Vec<(String, Option<String>, Option<String>)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TeamPlanRelocation {
+    pub updated_plans: Vec<String>,
+    pub warnings: Vec<String>,
+    pub snapshots: Vec<RelocatedPlanSnapshot>,
+}
+
 impl PlanStore {
     /// The index keeps these six fields of every plan; the committed values replace the old row.
     pub(super) fn note_index(&self, plan: &Plan) {
@@ -158,9 +175,9 @@ impl PlanStore {
         to_workspace_name: &str,
         target_project: Option<(&str, &str)>,
         rebase: impl Fn(&str) -> Option<String>,
-    ) -> std::io::Result<(Vec<String>, Vec<String>)> {
+    ) -> std::io::Result<TeamPlanRelocation> {
         let turn = self.mutation_writer.enter();
-        let (rows, warnings) = self
+        let (rows, warnings, snapshots) = self
             .database
             .relocate_team_workspace_rows(
                 team_id,
@@ -173,9 +190,9 @@ impl PlanStore {
                 unix_time_millis(),
             )
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let mut updated = vec![];
+        let mut updated_plans = vec![];
         for (receipt, old_root, project_changed) in rows {
-            updated.push(receipt.plan_id.clone());
+            updated_plans.push(receipt.plan_id.clone());
             if project_changed {
                 if let Some(new_root) = &receipt.index_root {
                     super::search_index::enqueue_plan_move(
@@ -188,7 +205,42 @@ impl PlanStore {
             }
             self.publish_hot_receipt(&turn, receipt);
         }
-        Ok((updated, warnings))
+        Ok(TeamPlanRelocation {
+            updated_plans,
+            warnings,
+            snapshots,
+        })
+    }
+
+    pub fn restore_relocated_team_workspace(
+        &self,
+        team_id: &str,
+        snapshots: &[RelocatedPlanSnapshot],
+    ) -> std::io::Result<Vec<String>> {
+        if snapshots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let turn = self.mutation_writer.enter();
+        let rows = self
+            .database
+            .restore_relocated_team_workspace_rows(team_id, snapshots, unix_time_millis())
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let mut restored = vec![];
+        for (receipt, current_root, project_changed) in rows {
+            restored.push(receipt.plan_id.clone());
+            if project_changed {
+                if let Some(restored_root) = &receipt.index_root {
+                    super::search_index::enqueue_plan_move(
+                        &turn,
+                        &receipt.plan_id,
+                        current_root,
+                        restored_root.clone(),
+                    );
+                }
+            }
+            self.publish_hot_receipt(&turn, receipt);
+        }
+        Ok(restored)
     }
 
     pub fn import_plan(&self, plan: &mut Plan, now_ms: u64) -> std::io::Result<()> {

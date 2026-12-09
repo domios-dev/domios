@@ -117,6 +117,7 @@ pub use store_db::read_projections::team_readers::TeamExecutionRead;
 pub mod board_state;
 mod document_projection;
 mod store_index;
+pub use store_index::{RelocatedPlanSnapshot, TeamPlanRelocation};
 mod store_persist;
 mod store_queries;
 mod store_rows;

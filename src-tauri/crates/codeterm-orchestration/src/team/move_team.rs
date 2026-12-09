@@ -218,7 +218,6 @@ pub fn move_team(
     let (
         team,
         from_workspace_id,
-        from_ws_name,
         from_ws_cwd,
         to_workspace_id,
         to_ws_name,
@@ -256,10 +255,9 @@ pub fn move_team(
         }
         mux.ensure_workspace_membership_mutable(&resolved_to_ws_id)?;
 
-        let (from_ws_name, from_ws_cwd) = mux
+        let from_ws_cwd = mux
             .get_workspace(&from_workspace_id)
-            .map(|ws| (ws.name.clone(), ws.cwd.clone()))
-            .unwrap_or_default();
+            .and_then(|ws| ws.cwd.clone());
         if mux.get_workspace(&from_workspace_id).is_some() {
             mux.ensure_workspace_membership_mutable(&from_workspace_id)?;
         }
@@ -337,7 +335,6 @@ pub fn move_team(
         (
             team,
             from_workspace_id,
-            from_ws_name,
             from_ws_cwd,
             resolved_to_ws_id,
             to_ws.name,
@@ -349,9 +346,8 @@ pub fn move_team(
 
     let moved_tabs: Vec<String> = moved_records.iter().map(|(tab_id, _)| tab_id.clone()).collect();
     let target_project = to_ws_cwd.as_deref().map(canonical_project_pair);
-    let source_project = from_ws_cwd.as_deref().map(canonical_project_pair);
 
-    let (updated_plans, plan_warnings) = match svc.plan_store.relocate_team_workspace(
+    let plan_relocation = match svc.plan_store.relocate_team_workspace(
         team_id,
         &moved_tabs,
         &from_workspace_id,
@@ -391,6 +387,9 @@ pub fn move_team(
             ));
         }
     };
+    let updated_plans = plan_relocation.updated_plans;
+    let plan_warnings = plan_relocation.warnings;
+    let plan_snapshots = plan_relocation.snapshots;
 
     let mut bound_plan_ids: BTreeSet<String> = updated_plans.iter().cloned().collect();
     if let Some(active_plan) = svc.plan_store.plan_id_for_team(team_id) {
@@ -452,25 +451,12 @@ pub fn move_team(
                     &original_active_tabs,
                 );
                 let mut reverted_plans = Vec::new();
-                if !updated_plans.is_empty() {
-                    match svc.plan_store.relocate_team_workspace(
-                        team_id,
-                        &moved_tabs,
-                        &to_workspace_id,
-                        &from_workspace_id,
-                        &from_ws_name,
-                        source_project
-                            .as_ref()
-                            .map(|(project, canonical)| (project.as_str(), canonical.as_str())),
-                        |path| {
-                            to_ws_cwd.as_deref().and_then(|old| {
-                                source_project
-                                    .as_ref()
-                                    .and_then(|(new, _)| rebase_path(path, old, new))
-                            })
-                        },
-                    ) {
-                        Ok((plans, _)) => reverted_plans = plans,
+                if !plan_snapshots.is_empty() {
+                    match svc
+                        .plan_store
+                        .restore_relocated_team_workspace(team_id, &plan_snapshots)
+                    {
+                        Ok(plans) => reverted_plans = plans,
                         Err(plan_revert_error) => rollback_errors.push(format!(
                             "plan(s) [{}] remain on workspace {to_workspace_id} ({plan_revert_error})",
                             updated_plans.join(", ")

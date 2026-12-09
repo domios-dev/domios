@@ -95,7 +95,14 @@ impl PlanDatabase {
         target_project: Option<(&str, &str)>,
         rebase: impl Fn(&str) -> Option<String>,
         now: u64,
-    ) -> Result<(Vec<(CommittedRows, std::path::PathBuf, bool)>, Vec<String>), PlanError> {
+    ) -> Result<
+        (
+            Vec<(CommittedRows, std::path::PathBuf, bool)>,
+            Vec<String>,
+            Vec<crate::service_plan::RelocatedPlanSnapshot>,
+        ),
+        PlanError,
+    > {
         let output =
             self.commit_entity_rows(team_id, "relocate_team_plans", now, |tx, operation_id| {
                 let candidates = {
@@ -118,22 +125,29 @@ impl PlanDatabase {
                 };
                 let mut output = vec![];
                 let mut warnings = vec![];
+                let mut snapshots = vec![];
                 for (id, mut project, mut canonical) in candidates {
+                    let old_project = project.clone();
+                    let old_canonical = canonical.clone();
                     let old_root = if canonical.trim().is_empty() {
                         project.clone()
                     } else {
                         canonical.clone()
                     };
+                    let mut project_rebased = false;
+                    let mut project_filled = false;
                     let mut project_changed = false;
                     if let Some((target_project_path, target_canonical_path)) = target_project {
                         if project.trim().is_empty() {
                             if !target_project_path.is_empty() {
                                 project = target_project_path.to_string();
+                                project_filled = true;
                                 project_changed = true;
                             }
                         } else if let Some(next_project) = rebase(&project) {
                             if project != next_project {
                                 project = next_project;
+                                project_rebased = true;
                                 project_changed = true;
                             }
                         } else {
@@ -150,6 +164,38 @@ impl PlanDatabase {
                             if canonical != next_canonical {
                                 canonical = next_canonical;
                                 project_changed = true;
+                            }
+                        } else if project_rebased || project_filled {
+                            let old_project_root = codeterm_paths::strip_verbatim_prefix(
+                                &crate::service_plan::paths::project_root(std::path::Path::new(
+                                    &old_project,
+                                ))
+                                .display()
+                                .to_string(),
+                            );
+                            let canonical_matches_old_root = !old_project.trim().is_empty()
+                                && codeterm_paths::normalize_cwd(&canonical)
+                                    == codeterm_paths::normalize_cwd(&old_project_root);
+                            if canonical_matches_old_root {
+                                let next_canonical = if !project.trim().is_empty() {
+                                    codeterm_paths::strip_verbatim_prefix(
+                                        &crate::service_plan::paths::project_root(
+                                            std::path::Path::new(&project),
+                                        )
+                                        .display()
+                                        .to_string(),
+                                    )
+                                } else {
+                                    target_canonical_path.to_string()
+                                };
+                                if canonical != next_canonical {
+                                    canonical = next_canonical;
+                                    project_changed = true;
+                                }
+                            } else {
+                                warnings.push(format!(
+                                    "Plan {id} canonical project: {canonical} is outside the old workspace folder; unchanged"
+                                ));
                             }
                         } else {
                             warnings.push(format!(
@@ -171,6 +217,7 @@ impl PlanDatabase {
                         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?
                     };
                     let mut updated_tasks = Vec::new();
+                    let mut previous_task_lanes = Vec::new();
                     for (task_id, row_json) in task_rows {
                         let mut value: serde_json::Value =
                             serde_json::from_str(&row_json).map_err(json_error)?;
@@ -198,6 +245,11 @@ impl PlanDatabase {
                             && (current_ws.as_deref() != Some(to_workspace_id)
                                 || current_name.as_deref() != Some(to_workspace_name));
                         if needs_update {
+                            previous_task_lanes.push((
+                                task_id.clone(),
+                                current_ws,
+                                current_name,
+                            ));
                             lane.insert(
                                 "workspace_id".into(),
                                 serde_json::Value::String(to_workspace_id.to_string()),
@@ -216,6 +268,14 @@ impl PlanDatabase {
                     if project_changed && canonical.trim().is_empty() {
                         canonical = project.clone();
                     }
+                    snapshots.push(crate::service_plan::RelocatedPlanSnapshot {
+                        plan_id: id.clone(),
+                        project_changed,
+                        previous_project_path: old_project,
+                        previous_canonical_project_path: old_canonical,
+                        previous_root: old_root.clone().into(),
+                        previous_task_lanes,
+                    });
                     let mut receipt = row_receipt(tx, &id, now, operation_id)?;
                     if project_changed {
                         receipt.projected_text_bytes +=
@@ -261,9 +321,152 @@ impl PlanDatabase {
                     }
                     output.push((receipt, old_root.into(), project_changed));
                 }
-                Ok((output, warnings))
+                Ok((output, warnings, snapshots))
             })?;
         for (receipt, _, _) in &output.0 {
+            self.record_row_change(receipt);
+        }
+        Ok(output)
+    }
+
+    pub(in crate::service_plan) fn restore_relocated_team_workspace_rows(
+        &self,
+        team_id: &str,
+        snapshots: &[crate::service_plan::RelocatedPlanSnapshot],
+        now: u64,
+    ) -> Result<Vec<(CommittedRows, std::path::PathBuf, bool)>, PlanError> {
+        let output = self.commit_entity_rows(
+            team_id,
+            "restore_relocated_team_plans",
+            now,
+            |tx, operation_id| {
+                let mut output = vec![];
+                for snapshot in snapshots {
+                    let current: Option<(String, String)> = tx
+                        .query_row(
+                            "SELECT project_path,coalesce(json_extract(header_json,'$.canonical_project_path'),'') \
+                             FROM plans WHERE id=?1",
+                            [&snapshot.plan_id],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()
+                        .map_err(db_error)?;
+                    let Some((current_project, current_canonical)) = current else {
+                        continue;
+                    };
+                    let current_root = if current_canonical.trim().is_empty() {
+                        current_project.clone()
+                    } else {
+                        current_canonical.clone()
+                    };
+                    let mut receipt = row_receipt(tx, &snapshot.plan_id, now, operation_id)?;
+                    if snapshot.project_changed {
+                        receipt.projected_text_bytes += snapshot.plan_id.len()
+                            + snapshot.previous_project_path.len()
+                            + snapshot.previous_canonical_project_path.len()
+                            + current_root.len();
+                        receipt.header_rows += tx
+                            .execute(
+                                "UPDATE plans SET project_path=?2,header_json=json_set(header_json,'$.project_path',?2,'$.canonical_project_path',?3) WHERE id=?1",
+                                params![
+                                    snapshot.plan_id,
+                                    snapshot.previous_project_path,
+                                    snapshot.previous_canonical_project_path
+                                ],
+                            )
+                            .map_err(db_error)?;
+                    }
+                    for (task_id, prev_ws, prev_name) in &snapshot.previous_task_lanes {
+                        let row_json: Option<String> = tx
+                            .query_row(
+                                "SELECT row_json FROM plan_tasks WHERE plan_id=?1 AND task_id=?2",
+                                params![snapshot.plan_id, task_id],
+                                |row| row.get(0),
+                            )
+                            .optional()
+                            .map_err(db_error)?;
+                        let Some(row_json) = row_json else {
+                            continue;
+                        };
+                        let mut value: serde_json::Value =
+                            serde_json::from_str(&row_json).map_err(json_error)?;
+                        let Some(lane) = value
+                            .get_mut("lane")
+                            .and_then(serde_json::Value::as_object_mut)
+                        else {
+                            continue;
+                        };
+                        match prev_ws {
+                            Some(ws) => {
+                                lane.insert(
+                                    "workspace_id".into(),
+                                    serde_json::Value::String(ws.clone()),
+                                );
+                            }
+                            None => {
+                                lane.remove("workspace_id");
+                            }
+                        }
+                        match prev_name {
+                            Some(name) => {
+                                lane.insert(
+                                    "workspace_name".into(),
+                                    serde_json::Value::String(name.clone()),
+                                );
+                            }
+                            None => {
+                                lane.remove("workspace_name");
+                            }
+                        }
+                        value["updated_at"] = serde_json::json!(now);
+                        let document = encode(&value, &mut receipt)?;
+                        tx.execute(
+                            "UPDATE plan_tasks SET updated_at=?3, content_hash=?4, row_json=?5 WHERE plan_id=?1 AND task_id=?2",
+                            params![
+                                snapshot.plan_id,
+                                task_id,
+                                now,
+                                store_rows::row_hash(&document),
+                                document
+                            ],
+                        )
+                        .map_err(db_error)?;
+                        receipt.tasks.insert(task_id.clone());
+                        receipt.task_rows += 1;
+                    }
+                    touch_header(tx, &mut receipt)?;
+                    let (title, status, team, project_path): (
+                        String,
+                        String,
+                        Option<String>,
+                        String,
+                    ) = tx
+                        .query_row(
+                            "SELECT title,status,team_id,project_path FROM plans WHERE id=?1",
+                            [&snapshot.plan_id],
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                        )
+                        .map_err(db_error)?;
+                    receipt.projected_text_bytes +=
+                        title.len() + status.len() + team.as_ref().map_or(0, String::len);
+                    receipt.plan_metadata = Some(super::super::PlanIndexRow {
+                        id: snapshot.plan_id.clone(),
+                        title,
+                        status: serde_json::from_value(serde_json::Value::String(status))
+                            .map_err(json_error)?,
+                        team_id: team,
+                        project_path,
+                        updated_at: now,
+                    });
+                    if snapshot.project_changed {
+                        receipt.index_root = Some(snapshot.previous_root.clone());
+                    }
+                    output.push((receipt, current_root.into(), snapshot.project_changed));
+                }
+                Ok(output)
+            },
+        )?;
+        for (receipt, _, _) in &output {
             self.record_row_change(receipt);
         }
         Ok(output)
