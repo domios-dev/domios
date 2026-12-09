@@ -226,4 +226,40 @@ fn supporter_feed_omits_closed_team_entries() {
     assert!(entries
         .iter()
         .all(|entry| entry.get("team_id").and_then(Value::as_str) != Some("team_24eda595")));
+
+    // Newer closed-Team entries must not truncate older live entries under `limit`.
+    let trailing_closed = (1700000010..1700000015)
+        .map(|ts| {
+            json!({
+                "time": ts,
+                "team_id": "team_24eda595",
+                "kind": "tab_state",
+                "label": "other",
+                "action": "notify_only",
+                "reason": "other"
+            })
+            .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(
+        dir.path().join("journal.jsonl"),
+        format!("{live_entry}\n{global_entry}\n{trailing_closed}\n"),
+    )
+    .unwrap();
+    let bounded = feed_snapshot_for_live_teams(
+        &runtime,
+        SupporterFeedQuery {
+            limit: Some(2),
+            team_id: None,
+            memory_only: false,
+        },
+        Some(&live),
+    )
+    .unwrap();
+    let bounded_entries = bounded["entries"].as_array().unwrap();
+    assert_eq!(bounded_entries.len(), 2);
+    assert!(bounded_entries
+        .iter()
+        .all(|entry| entry.get("team_id").and_then(Value::as_str) != Some("team_24eda595")));
 }

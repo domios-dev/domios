@@ -2,11 +2,21 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiConfig, Team, Workspace } from "../../../lib/types";
+import { FIXTURE_PLAN } from "../cards/fixtures.testdata";
 import { resolveBoardTeam } from "./boardTeamResolution";
 import { MissionControlPlanSurface } from "./MissionControlPlanSurface";
 
-const API: ApiConfig = { host: "127.0.0.1", port: 7686, token: "fixture-token" };
-const REKAP_WS: Workspace = { id: "a8ccb3ef", name: "Rekap", tabs: ["verdi"], active_tab_id: "verdi", cwd: "/tmp/rekap" };
+const API: ApiConfig = {
+  enabled: true,
+  host: "127.0.0.1",
+  mesh_tailnet_host: null,
+  port: 7686,
+  cors: false,
+  cors_allow_origins: [],
+  preview_secret_paths: [],
+  token: "fixture-token",
+};
+const REKAP_WS: Workspace = { id: "a8ccb3ef", name: "Rekap", tabs: ["verdi", "orch-1"], active_tab_id: "verdi", cwd: "/tmp/rekap" };
 const OTHER_WS: Workspace = { id: "e3943f04", name: "Sauron", tabs: ["other"], active_tab_id: "other", cwd: "/tmp/sauron" };
 
 function mkTeam(id: string, workspace_id: string, name: string, lifecycle: Team["lifecycle"] = "active"): Team {
@@ -25,7 +35,7 @@ vi.mock("../../../lib/bridge", () => ({
 }));
 
 describe("resolveBoardTeam", () => {
-  it("switches a closed Team id to the workspace's current live Team", () => {
+  it("auto-resolves a closed Team when the workspace has exactly one live Team", () => {
     const newTeam = mkTeam("team_6d379ed3", REKAP_WS.id, "Rekap Live");
     const result = resolveBoardTeam({
       requestedTeamId: "team_24eda595",
@@ -35,7 +45,22 @@ describe("resolveBoardTeam", () => {
     expect(result).toEqual({
       teamId: "team_6d379ed3",
       closedTeamId: null,
-      fallbackLiveTeam: null,
+      liveTeamLinks: [],
+    });
+  });
+
+  it("shows closed state with links to every live Team when the workspace has two or more live Teams", () => {
+    const teamA = mkTeam("team_alpha", REKAP_WS.id, "Alpha");
+    const teamB = mkTeam("team_beta", REKAP_WS.id, "Beta");
+    const result = resolveBoardTeam({
+      requestedTeamId: "team_24eda595",
+      workspaceId: REKAP_WS.id,
+      teams: [teamA, teamB],
+    });
+    expect(result).toEqual({
+      teamId: null,
+      closedTeamId: "team_24eda595",
+      liveTeamLinks: [teamA, teamB],
     });
   });
 
@@ -49,25 +74,26 @@ describe("resolveBoardTeam", () => {
     expect(result).toEqual({
       teamId: null,
       closedTeamId: "team_24eda595",
-      fallbackLiveTeam: otherLive,
+      liveTeamLinks: [otherLive],
     });
   });
 
-  it("does not target a closed Team from a plan when no live Team exists", () => {
+  it("never pairs a closed Team's plan with another live Team in the workspace", () => {
+    const otherLive = mkTeam("team_live_other", REKAP_WS.id, "Other Live");
     const result = resolveBoardTeam({
       requestedTeamId: undefined,
       listedPlanTeamId: "team_24eda595",
       workspaceId: REKAP_WS.id,
-      teams: [],
+      teams: [otherLive],
     });
     expect(result).toEqual({
       teamId: null,
       closedTeamId: null,
-      fallbackLiveTeam: null,
+      liveTeamLinks: [],
     });
   });
 
-  it("resolves a workspace's live Team even before it has an active plan", () => {
+  it("resolves a workspace's sole live Team even before it has an active plan", () => {
     const forming = mkTeam("team_6d379ed3", REKAP_WS.id, "Rekap Forming", "forming");
     const result = resolveBoardTeam({
       requestedTeamId: undefined,
@@ -78,7 +104,7 @@ describe("resolveBoardTeam", () => {
     expect(result).toEqual({
       teamId: "team_6d379ed3",
       closedTeamId: null,
-      fallbackLiveTeam: null,
+      liveTeamLinks: [],
     });
   });
 });
@@ -102,7 +128,7 @@ describe("MissionControlPlanSurface closed-Team handling", () => {
     vi.restoreAllMocks();
   });
 
-  it("resolves Rekap's live Team instead of fetching a closed Team or its stale activity", async () => {
+  it("resolves Rekap's sole live Team instead of fetching a closed Team or its stale activity", async () => {
     const rekapLive = mkTeam("team_6d379ed3", REKAP_WS.id, "Rekap Live");
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
@@ -159,8 +185,9 @@ describe("MissionControlPlanSurface closed-Team handling", () => {
     expect(host.querySelector('[data-testid="mission-control-team-closed"]')).toBeNull();
   });
 
-  it("renders a closed-Team state with a link and hides closed-Team activity when no live Team exists in the workspace", async () => {
-    const otherLive = mkTeam("team_other", OTHER_WS.id, "Sauron Live");
+  it("shows closed state with links to both live Teams when a workspace has two live Teams", async () => {
+    const teamA = mkTeam("team_alpha", REKAP_WS.id, "Alpha");
+    const teamB = mkTeam("team_beta", REKAP_WS.id, "Beta");
     const onOpenLiveTeam = vi.fn();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       requestedPaths.push(String(input));
@@ -172,8 +199,8 @@ describe("MissionControlPlanSurface closed-Team handling", () => {
         <MissionControlPlanSurface
           mode="workspace"
           workspaceId={REKAP_WS.id}
-          workspaces={[REKAP_WS, OTHER_WS]}
-          teams={[otherLive]}
+          workspaces={[REKAP_WS]}
+          teams={[teamA, teamB]}
           teamId="team_24eda595"
           plans={[]}
           api={API}
@@ -187,13 +214,43 @@ describe("MissionControlPlanSurface closed-Team handling", () => {
     const closed = host.querySelector('[data-testid="mission-control-team-closed"]');
     expect(closed).not.toBeNull();
     expect(closed?.textContent).toContain("This Team was closed");
-    expect(host.textContent).not.toContain("404");
     expect(host.querySelector('[data-testid="mc-board-reflexes"]')).toBeNull();
 
-    const link = host.querySelector<HTMLButtonElement>('[data-testid="mission-control-open-live-team"]');
-    expect(link).not.toBeNull();
-    await act(async () => { link!.click(); });
-    expect(onOpenLiveTeam).toHaveBeenCalledWith(otherLive);
+    const btnA = host.querySelector<HTMLButtonElement>('[data-testid="mission-control-open-live-team-team_alpha"]');
+    const btnB = host.querySelector<HTMLButtonElement>('[data-testid="mission-control-open-live-team-team_beta"]');
+    expect(btnA).not.toBeNull();
+    expect(btnB).not.toBeNull();
+    await act(async () => { btnB!.click(); });
+    expect(onOpenLiveTeam).toHaveBeenCalledWith(teamB);
+  });
+
+  it("never pairs a closed Team's plan with another live Team's Underway row or spend", async () => {
+    const teamA = mkTeam("team_alpha", REKAP_WS.id, "Alpha");
+    const teamB = mkTeam("team_beta", REKAP_WS.id, "Beta");
+    const closedTeamPlan = { ...FIXTURE_PLAN, id: "pl_closed_team", team_id: "team_24eda595" };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = String(input);
+      requestedPaths.push(path);
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    await act(async () => {
+      root.render(
+        <MissionControlPlanSurface
+          mode="workspace"
+          workspaceId={REKAP_WS.id}
+          workspaces={[REKAP_WS]}
+          teams={[teamA, teamB]}
+          plans={[closedTeamPlan]}
+          api={API}
+        />,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(requestedPaths.some((path) => path.includes("/api/teams/"))).toBe(false);
+    expect(requestedPaths.some((path) => path.includes("/api/supporter/activity"))).toBe(false);
+    expect(host.querySelector('[data-testid="mc-board-reflexes"]')).toBeNull();
   });
 
   it("turns a 404 team mission-control response into the closed-Team state without a raw 404 alert", async () => {

@@ -282,24 +282,11 @@ fn feed_snapshot_for_live_teams(
 ) -> io::Result<Value> {
     let limit = query.limit.unwrap_or(50);
     let team = query.team_id.as_deref();
-    if let (Some(live), Some(requested)) = (live_team_ids, team) {
-        if !live.contains(requested) {
-            return Ok(json!({ "entries": [] }));
-        }
-    }
-    let mut entries = if query.memory_only {
-        runtime.memory_feed(limit, team)?
+    let entries = if query.memory_only {
+        runtime.memory_feed_for_live_teams(limit, team, live_team_ids)?
     } else {
-        runtime.feed(limit, team)?
+        runtime.feed_for_live_teams(limit, team, live_team_ids)?
     };
-    if let Some(live) = live_team_ids {
-        entries.retain(|entry| {
-            entry
-                .get("team_id")
-                .and_then(Value::as_str)
-                .is_none_or(|id| live.contains(id))
-        });
-    }
     Ok(json!({ "entries": entries }))
 }
 

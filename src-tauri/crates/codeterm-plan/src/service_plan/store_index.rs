@@ -158,9 +158,9 @@ impl PlanStore {
         to_workspace_name: &str,
         target_project: Option<(&str, &str)>,
         rebase: impl Fn(&str) -> Option<String>,
-    ) -> std::io::Result<Vec<String>> {
+    ) -> std::io::Result<(Vec<String>, Vec<String>)> {
         let turn = self.mutation_writer.enter();
-        let rows = self
+        let (rows, warnings) = self
             .database
             .relocate_team_workspace_rows(
                 team_id,
@@ -188,7 +188,7 @@ impl PlanStore {
             }
             self.publish_hot_receipt(&turn, receipt);
         }
-        Ok(updated)
+        Ok((updated, warnings))
     }
 
     pub fn import_plan(&self, plan: &mut Plan, now_ms: u64) -> std::io::Result<()> {

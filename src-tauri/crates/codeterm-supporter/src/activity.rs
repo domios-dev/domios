@@ -102,6 +102,28 @@ impl SupporterRuntime {
         self.journal.lock().feed(limit, team, false)
     }
 
+    pub fn memory_feed_for_live_teams(
+        &self,
+        limit: usize,
+        team: Option<&str>,
+        live_teams: Option<&std::collections::HashSet<String>>,
+    ) -> std::io::Result<Vec<Value>> {
+        self.journal
+            .lock()
+            .feed_filtered(limit, team, true, live_teams)
+    }
+
+    pub fn feed_for_live_teams(
+        &self,
+        limit: usize,
+        team: Option<&str>,
+        live_teams: Option<&std::collections::HashSet<String>>,
+    ) -> std::io::Result<Vec<Value>> {
+        self.journal
+            .lock()
+            .feed_filtered(limit, team, false, live_teams)
+    }
+
     fn alerts(&self, adapter: &str, alerts: Vec<SpendAlert>) {
         for alert in alerts {
             let _ = self.append(json!({ "time": chrono::Utc::now().timestamp(), "kind": "spend_alert",

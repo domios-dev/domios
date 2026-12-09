@@ -146,7 +146,9 @@ export function MissionControlPlanSurface({
   const boardTeamId = requestedTeamResolution.closedTeamId ? null : boardTeamResolution.teamId;
   const closedTeamId = requestedTeamResolution.closedTeamId ?? (teamNotFound ? boardTeamId : null);
   const isTeamClosed = closedTeamId !== null;
-  const fallbackLiveTeam = requestedTeamResolution.fallbackLiveTeam ?? boardTeamResolution.fallbackLiveTeam;
+  const liveTeamLinks = requestedTeamResolution.liveTeamLinks.length > 0
+    ? requestedTeamResolution.liveTeamLinks
+    : (teams ?? []).filter((candidate) => candidate.id !== closedTeamId && candidate.lifecycle !== "closing");
   const activeQueryTeamId = isTeamClosed ? null : boardTeamId;
   const plansRevision = useMemo(
     () => effectivePlans.map((plan) => `${plan.id}:${"revision" in plan ? plan.revision : plan.updated_at}`).sort().join(","),
@@ -171,6 +173,11 @@ export function MissionControlPlanSurface({
   const projection = usePlanProjection(api, selectedSummary?.id ?? null, "board");
   const selectedPlan = api ? projection.plan ?? (projection.loading ? selectedSummary : null) : selectedSummary;
 
+  // Never pair a plan with a different Team's spend, events, or Underway activity.
+  const matchedPlanTeamId = selectedPlan?.team_id
+    ? (selectedPlan.team_id === activeQueryTeamId ? activeQueryTeamId : null)
+    : activeQueryTeamId;
+
   const previousPlans = useMemo(() => {
     const teamOfPlan = selectedPlan?.team_id;
     if (!teamOfPlan) return [] as Plan[];
@@ -179,10 +186,10 @@ export function MissionControlPlanSurface({
       .sort((a, b) => b.updated_at - a.updated_at);
   }, [effectivePlans, selectedPlan]);
 
-  const boardState = useDeferredPlanBoardState(api, selectedPlan?.id ?? null, selectedPlan?.updated_at ?? 0, Boolean(api?.peerId) || !activeQueryTeamId || Boolean(teamError));
+  const boardState = useDeferredPlanBoardState(api, selectedPlan?.id ?? null, selectedPlan?.updated_at ?? 0, Boolean(api?.peerId) || !matchedPlanTeamId || Boolean(teamError));
   const recordedEvents = boardState.state?.mission_control?.event_log.recorded_events ?? 0;
   useEffect(() => setBoardEvents(boardState.state?.revision ?? String(recordedEvents)), [boardState.state?.revision, recordedEvents]);
-  const spendRead = useTeamSpendRead(api?.peerId ? undefined : api, activeQueryTeamId, teamRevision);
+  const spendRead = useTeamSpendRead(api?.peerId ? undefined : api, selectedPlan ? matchedPlanTeamId : activeQueryTeamId, teamRevision);
   const teamSpend = spendRead.spend;
   const boardPreviousPlans = team?.archivedPlans ?? previousPlans;
   const refPlans = useMemo(() => {
@@ -322,22 +329,25 @@ export function MissionControlPlanSurface({
               This Team was closed.
             </p>
             <p className="max-w-md text-xs text-[var(--ct-muted-fg)]">
-              {fallbackLiveTeam
-                ? `Team ${closedTeamId} is no longer active. Open ${fallbackLiveTeam.name || fallbackLiveTeam.id} to view current work.`
-                : `Team ${closedTeamId} is no longer active in this workspace.`}
+              {liveTeamLinks.length === 1
+                ? `Team ${closedTeamId} is no longer active. Open ${liveTeamLinks[0]!.name || liveTeamLinks[0]!.id} to view current work.`
+                : liveTeamLinks.length > 1
+                  ? `Team ${closedTeamId} is no longer active. Choose an active Team below to view current work.`
+                  : `Team ${closedTeamId} is no longer active in this workspace.`}
             </p>
-            {(fallbackLiveTeam && onOpenLiveTeam || onClose) && (
-              <div className="flex items-center gap-2">
-                {fallbackLiveTeam && onOpenLiveTeam && (
+            {((liveTeamLinks.length > 0 && onOpenLiveTeam) || onClose) && (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onOpenLiveTeam && liveTeamLinks.map((liveTeam) => (
                   <button
+                    key={liveTeam.id}
                     type="button"
-                    data-testid="mission-control-open-live-team"
+                    data-testid={`mission-control-open-live-team-${liveTeam.id}`}
                     className="ct-btn-secondary px-3 py-1.5 text-xs"
-                    onClick={() => onOpenLiveTeam(fallbackLiveTeam)}
+                    onClick={() => onOpenLiveTeam(liveTeam)}
                   >
-                    Open {fallbackLiveTeam.name || fallbackLiveTeam.id}
+                    Open {liveTeam.name || liveTeam.id}
                   </button>
-                )}
+                ))}
                 {onClose && (
                   <button
                     type="button"
@@ -381,7 +391,7 @@ export function MissionControlPlanSurface({
           <MissionControlBoard
             api={api?.peerId ? undefined : api}
             plan={selectedPlan}
-            liveTeamId={activeQueryTeamId}
+            liveTeamId={matchedPlanTeamId}
             state={boardState.state}
             loading={boardState.loading}
             error={boardState.error ?? projection.error}
@@ -391,10 +401,10 @@ export function MissionControlPlanSurface({
             onOpenTask={openTask}
             onOpenPlan={openPlanDetail}
             deepLinks={deepLinks}
-            eventPager={team?.events ?? boardState.events}
-            teamSpend={teamSpend}
-            spendLoading={spendRead.loading}
-            spendError={spendRead.error}
+            eventPager={matchedPlanTeamId ? (team?.events ?? boardState.events) : boardState.events}
+            teamSpend={matchedPlanTeamId ? teamSpend : null}
+            spendLoading={matchedPlanTeamId ? spendRead.loading : false}
+            spendError={matchedPlanTeamId ? spendRead.error : null}
           />
         )}
       </div>

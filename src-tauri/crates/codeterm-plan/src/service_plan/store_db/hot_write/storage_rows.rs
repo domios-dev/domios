@@ -95,14 +95,14 @@ impl PlanDatabase {
         target_project: Option<(&str, &str)>,
         rebase: impl Fn(&str) -> Option<String>,
         now: u64,
-    ) -> Result<Vec<(CommittedRows, std::path::PathBuf, bool)>, PlanError> {
+    ) -> Result<(Vec<(CommittedRows, std::path::PathBuf, bool)>, Vec<String>), PlanError> {
         let output =
             self.commit_entity_rows(team_id, "relocate_team_plans", now, |tx, operation_id| {
                 let candidates = {
                     let mut query = tx
                         .prepare(
                             "SELECT id,project_path,coalesce(json_extract(header_json,'$.canonical_project_path'),'') \
-                             FROM plans WHERE team_id=?1 ORDER BY id",
+                             FROM plans WHERE team_id=?1 AND status='active' ORDER BY id",
                         )
                         .map_err(db_error)?;
                     let rows = query
@@ -117,6 +117,7 @@ impl PlanDatabase {
                     rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?
                 };
                 let mut output = vec![];
+                let mut warnings = vec![];
                 for (id, mut project, mut canonical) in candidates {
                     let old_root = if canonical.trim().is_empty() {
                         project.clone()
@@ -125,20 +126,35 @@ impl PlanDatabase {
                     };
                     let mut project_changed = false;
                     if let Some((target_project_path, target_canonical_path)) = target_project {
-                        let next_project = if project.is_empty() {
-                            target_project_path.to_string()
+                        if project.trim().is_empty() {
+                            if !target_project_path.is_empty() {
+                                project = target_project_path.to_string();
+                                project_changed = true;
+                            }
+                        } else if let Some(next_project) = rebase(&project) {
+                            if project != next_project {
+                                project = next_project;
+                                project_changed = true;
+                            }
                         } else {
-                            rebase(&project).unwrap_or_else(|| target_project_path.to_string())
-                        };
-                        let next_canonical = if canonical.is_empty() {
-                            target_canonical_path.to_string()
+                            warnings.push(format!(
+                                "Plan {id} project: {project} is outside the old workspace folder; unchanged"
+                            ));
+                        }
+
+                        if canonical.trim().is_empty() {
+                            if !target_canonical_path.is_empty() && project_changed {
+                                canonical = target_canonical_path.to_string();
+                            }
+                        } else if let Some(next_canonical) = rebase(&canonical) {
+                            if canonical != next_canonical {
+                                canonical = next_canonical;
+                                project_changed = true;
+                            }
                         } else {
-                            rebase(&canonical).unwrap_or_else(|| target_canonical_path.to_string())
-                        };
-                        if project != next_project || canonical != next_canonical {
-                            project = next_project;
-                            canonical = next_canonical;
-                            project_changed = true;
+                            warnings.push(format!(
+                                "Plan {id} canonical project: {canonical} is outside the old workspace folder; unchanged"
+                            ));
                         }
                     }
                     let task_rows = {
@@ -197,6 +213,9 @@ impl PlanDatabase {
                     if !project_changed && updated_tasks.is_empty() {
                         continue;
                     }
+                    if project_changed && canonical.trim().is_empty() {
+                        canonical = project.clone();
+                    }
                     let mut receipt = row_receipt(tx, &id, now, operation_id)?;
                     if project_changed {
                         receipt.projected_text_bytes +=
@@ -242,9 +261,9 @@ impl PlanDatabase {
                     }
                     output.push((receipt, old_root.into(), project_changed));
                 }
-                Ok(output)
+                Ok((output, warnings))
             })?;
-        for (receipt, _, _) in &output {
+        for (receipt, _, _) in &output.0 {
             self.record_row_change(receipt);
         }
         Ok(output)

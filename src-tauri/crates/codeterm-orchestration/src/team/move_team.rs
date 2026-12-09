@@ -113,17 +113,6 @@ fn resolve_destination_workspace(mux: &MultiplexerState, selector: &str) -> Resu
         return Ok(trimmed.to_string());
     }
     let workspaces = mux.list_workspaces();
-    let prefix_matches: Vec<&str> = workspaces
-        .iter()
-        .filter(|ws| ws.id.starts_with(trimmed))
-        .map(|ws| ws.id.as_str())
-        .collect();
-    if prefix_matches.len() == 1 {
-        return Ok(prefix_matches[0].to_string());
-    }
-    if prefix_matches.len() > 1 {
-        return Err(format!("Ambiguous workspace id prefix: {trimmed}"));
-    }
     let name_matches: Vec<&str> = workspaces
         .iter()
         .filter(|ws| ws.name.eq_ignore_ascii_case(trimmed))
@@ -135,7 +124,89 @@ fn resolve_destination_workspace(mux: &MultiplexerState, selector: &str) -> Resu
     if name_matches.len() > 1 {
         return Err(format!("Ambiguous workspace name: {trimmed}"));
     }
+    let prefix_matches: Vec<&str> = workspaces
+        .iter()
+        .filter(|ws| ws.id.starts_with(trimmed))
+        .map(|ws| ws.id.as_str())
+        .collect();
+    if prefix_matches.len() == 1 {
+        return Ok(prefix_matches[0].to_string());
+    }
+    if prefix_matches.len() > 1 {
+        return Err(format!("Ambiguous workspace id prefix: {trimmed}"));
+    }
     Err(format!("Destination workspace not found: {trimmed}"))
+}
+
+fn canonical_project_pair(cwd: &str) -> (String, String) {
+    let project = codeterm_paths::strip_verbatim_prefix(cwd);
+    let canonical = codeterm_paths::strip_verbatim_prefix(
+        &codeterm_plan::service_plan::paths::project_root(Path::new(&project))
+            .display()
+            .to_string(),
+    );
+    (project, canonical)
+}
+
+fn rollback_mux_move(
+    svc: &ServiceContext,
+    team_id: &str,
+    from_workspace_id: &str,
+    to_workspace_id: &str,
+    moved_records: &[(String, String)],
+    original_active_tabs: &[(String, Option<String>)],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut mux = svc.mux.write();
+    for (tab_id, source_ws) in moved_records.iter().rev() {
+        if let Err(error) = mux.move_tab_allowing_empty_source(tab_id, to_workspace_id, source_ws) {
+            errors.push(format!(
+                "tab {tab_id} could not return to workspace {source_ws}: {error}"
+            ));
+        }
+    }
+    if let Err(error) = mux.set_team_workspace(team_id, from_workspace_id.to_string()) {
+        errors.push(format!(
+            "Team {team_id} could not reset to workspace {from_workspace_id}: {error}"
+        ));
+    }
+    for (ws_id, saved_active) in original_active_tabs {
+        if let Some(workspace) = mux.get_workspace_mut(ws_id) {
+            if saved_active
+                .as_deref()
+                .is_none_or(|tab_id| workspace.tabs.iter().any(|id| id == tab_id))
+            {
+                workspace.active_tab_id = saved_active.clone();
+            }
+        }
+    }
+    errors
+}
+
+fn publish_team_move_state(
+    svc: &ServiceContext,
+    updated_plans: &[String],
+    bound_plan_ids: &BTreeSet<String>,
+    crons_changed: bool,
+) {
+    if crons_changed {
+        if let Some(wake) = svc.try_ext::<CronWake>() {
+            wake.notify_all();
+        }
+        svc.emit_cron_changed();
+    }
+    codeterm_service_core::service::publish_mux_state_changed(&svc.events);
+    svc.emit_state_changed_after_bus_publish(MuxEmitCause::Team);
+    let _ = session_persist::persist_session_after_mutation(svc, SessionPersistUrgency::Prompt);
+    for plan_id in updated_plans {
+        svc.emit_plan_changed(plan_id);
+    }
+    for plan_id in bound_plan_ids {
+        svc.events.publish_internal(
+            "curator-reconcile",
+            serde_json::json!({ "plan_id": plan_id }),
+        );
+    }
 }
 
 pub fn move_team(
@@ -144,7 +215,17 @@ pub fn move_team(
     to_workspace_id: &str,
     caller: TeamMutationCaller,
 ) -> Result<MoveTeamResult, String> {
-    let (team, from_workspace_id, from_ws_cwd, to_workspace_id, to_ws_name, to_ws_cwd, moved_tabs) = {
+    let (
+        team,
+        from_workspace_id,
+        from_ws_name,
+        from_ws_cwd,
+        to_workspace_id,
+        to_ws_name,
+        to_ws_cwd,
+        moved_records,
+        original_active_tabs,
+    ) = {
         let mut mux = svc.mux.write();
         if let Some(refusal) = mux.item_write_lock(LimitKey::Teams, team_id) {
             return Err(refusal.to_string());
@@ -158,6 +239,12 @@ pub fn move_team(
             return Err(format!("Team {team_id} is closing and cannot be moved"));
         }
         let resolved_to_ws_id = resolve_destination_workspace(&mux, to_workspace_id)?;
+        let from_workspace_id = team_before.workspace_id.clone();
+        if resolved_to_ws_id == from_workspace_id {
+            return Err(format!(
+                "Team {team_id} is already in workspace {resolved_to_ws_id}"
+            ));
+        }
         let to_ws = mux
             .get_workspace(&resolved_to_ws_id)
             .ok_or_else(|| format!("Destination workspace not found: {resolved_to_ws_id}"))?
@@ -169,12 +256,11 @@ pub fn move_team(
         }
         mux.ensure_workspace_membership_mutable(&resolved_to_ws_id)?;
 
-        let from_workspace_id = team_before.workspace_id.clone();
-        let from_ws_cwd = mux
+        let (from_ws_name, from_ws_cwd) = mux
             .get_workspace(&from_workspace_id)
-            .and_then(|ws| ws.cwd.clone());
-        if from_workspace_id != resolved_to_ws_id && mux.get_workspace(&from_workspace_id).is_some()
-        {
+            .map(|ws| (ws.name.clone(), ws.cwd.clone()))
+            .unwrap_or_default();
+        if mux.get_workspace(&from_workspace_id).is_some() {
             mux.ensure_workspace_membership_mutable(&from_workspace_id)?;
         }
 
@@ -189,6 +275,8 @@ pub fn move_team(
             .collect();
         members.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
+        let mut affected_workspaces = BTreeSet::new();
+        affected_workspaces.insert(resolved_to_ws_id.clone());
         for (_, tab_id, current_ws) in &members {
             if mux.get_tab(tab_id).is_some_and(|tab| tab.protected) {
                 return Err(format!("Protected tab {tab_id} cannot be moved"));
@@ -197,11 +285,21 @@ pub fn move_team(
                 if source_ws != resolved_to_ws_id {
                     mux.ensure_workspace_membership_mutable(source_ws)?;
                     mux.ensure_tab_membership_mutable(tab_id)?;
+                    affected_workspaces.insert(source_ws.to_string());
                 }
             }
         }
+        let original_active_tabs: Vec<(String, Option<String>)> = affected_workspaces
+            .iter()
+            .filter_map(|ws_id| {
+                Some((
+                    ws_id.clone(),
+                    mux.get_workspace(ws_id)?.active_tab_id.clone(),
+                ))
+            })
+            .collect();
 
-        let mut moved_tabs = Vec::new();
+        let mut moved_records = Vec::new();
         let mut touched_sources = BTreeSet::new();
         for (_, tab_id, current_ws) in members {
             let Some(source_ws) = current_ws else {
@@ -211,7 +309,7 @@ pub fn move_team(
                 continue;
             }
             mux.move_tab_allowing_empty_source(&tab_id, &source_ws, &resolved_to_ws_id)?;
-            moved_tabs.push(tab_id);
+            moved_records.push((tab_id, source_ws.clone()));
             touched_sources.insert(source_ws);
         }
 
@@ -239,42 +337,60 @@ pub fn move_team(
         (
             team,
             from_workspace_id,
+            from_ws_name,
             from_ws_cwd,
             resolved_to_ws_id,
             to_ws.name,
             to_ws.cwd,
-            moved_tabs,
+            moved_records,
+            original_active_tabs,
         )
     };
 
-    let target_project = to_ws_cwd.as_deref().map(|cwd| {
-        let project = codeterm_paths::strip_verbatim_prefix(cwd);
-        let canonical = codeterm_paths::strip_verbatim_prefix(
-            &codeterm_plan::service_plan::paths::project_root(Path::new(&project))
-                .display()
-                .to_string(),
-        );
-        (project, canonical)
-    });
+    let moved_tabs: Vec<String> = moved_records.iter().map(|(tab_id, _)| tab_id.clone()).collect();
+    let target_project = to_ws_cwd.as_deref().map(canonical_project_pair);
+    let source_project = from_ws_cwd.as_deref().map(canonical_project_pair);
 
-    let updated_plans = svc
-        .plan_store
-        .relocate_team_workspace(
-            team_id,
-            &moved_tabs,
-            &from_workspace_id,
-            &to_workspace_id,
-            &to_ws_name,
-            target_project
-                .as_ref()
-                .map(|(project, canonical)| (project.as_str(), canonical.as_str())),
-            |path| {
-                from_ws_cwd
-                    .as_deref()
-                    .and_then(|old| target_project.as_ref().and_then(|(new, _)| rebase_path(path, old, new)))
-            },
-        )
-        .map_err(|error| format!("Failed to relocate Team plans: {error}"))?;
+    let (updated_plans, plan_warnings) = match svc.plan_store.relocate_team_workspace(
+        team_id,
+        &moved_tabs,
+        &from_workspace_id,
+        &to_workspace_id,
+        &to_ws_name,
+        target_project
+            .as_ref()
+            .map(|(project, canonical)| (project.as_str(), canonical.as_str())),
+        |path| {
+            from_ws_cwd.as_deref().and_then(|old| {
+                target_project
+                    .as_ref()
+                    .and_then(|(new, _)| rebase_path(path, old, new))
+            })
+        },
+    ) {
+        Ok(result) => result,
+        Err(error) => {
+            let rollback_errors = rollback_mux_move(
+                svc,
+                team_id,
+                &from_workspace_id,
+                &to_workspace_id,
+                &moved_records,
+                &original_active_tabs,
+            );
+            publish_team_move_state(svc, &[], &BTreeSet::new(), false);
+            if rollback_errors.is_empty() {
+                return Err(format!(
+                    "Failed to relocate Team plans ({error}); rolled back Team {team_id} and {} tab(s) to workspace {from_workspace_id}; plans and crons were not moved",
+                    moved_tabs.len()
+                ));
+            }
+            return Err(format!(
+                "Failed to relocate Team plans ({error}); rollback incomplete ({}); plans and crons were not moved",
+                rollback_errors.join("; ")
+            ));
+        }
+    };
 
     let mut bound_plan_ids: BTreeSet<String> = updated_plans.iter().cloned().collect();
     if let Some(active_plan) = svc.plan_store.plan_id_for_team(team_id) {
@@ -295,7 +411,7 @@ pub fn move_team(
         let to_ws_cwd_ref = to_ws_cwd.as_deref();
         let from_ws_cwd_ref = from_ws_cwd.as_deref();
         let to_ws_id_ref = to_workspace_id.as_str();
-        updated_crons = commit(cron, |store| {
+        match commit(cron, |store| {
             let mut changes = Vec::new();
             let mut ids = Vec::new();
             for existing in store.list() {
@@ -324,19 +440,65 @@ pub fn move_team(
                 changes,
                 value: ids,
             })
-        })
-        .map_err(|error| format!("Failed to relocate Team crons: {error}"))?
-        .value;
-
-        if !updated_crons.is_empty() {
-            if let Some(wake) = svc.try_ext::<CronWake>() {
-                wake.notify_all();
+        }) {
+            Ok(committed) => updated_crons = committed.value,
+            Err(error) => {
+                let mut rollback_errors = rollback_mux_move(
+                    svc,
+                    team_id,
+                    &from_workspace_id,
+                    &to_workspace_id,
+                    &moved_records,
+                    &original_active_tabs,
+                );
+                let mut reverted_plans = Vec::new();
+                if !updated_plans.is_empty() {
+                    match svc.plan_store.relocate_team_workspace(
+                        team_id,
+                        &moved_tabs,
+                        &to_workspace_id,
+                        &from_workspace_id,
+                        &from_ws_name,
+                        source_project
+                            .as_ref()
+                            .map(|(project, canonical)| (project.as_str(), canonical.as_str())),
+                        |path| {
+                            to_ws_cwd.as_deref().and_then(|old| {
+                                source_project
+                                    .as_ref()
+                                    .and_then(|(new, _)| rebase_path(path, old, new))
+                            })
+                        },
+                    ) {
+                        Ok((plans, _)) => reverted_plans = plans,
+                        Err(plan_revert_error) => rollback_errors.push(format!(
+                            "plan(s) [{}] remain on workspace {to_workspace_id} ({plan_revert_error})",
+                            updated_plans.join(", ")
+                        )),
+                    }
+                }
+                let emit_plans: Vec<String> = if reverted_plans.is_empty() {
+                    updated_plans.clone()
+                } else {
+                    reverted_plans
+                };
+                publish_team_move_state(svc, &emit_plans, &bound_plan_ids, false);
+                if rollback_errors.is_empty() {
+                    return Err(format!(
+                        "Failed to relocate Team crons ({error}); rolled back Team {team_id}, {} tab(s), and {} plan(s) to workspace {from_workspace_id}; crons were not moved",
+                        moved_tabs.len(),
+                        updated_plans.len()
+                    ));
+                }
+                return Err(format!(
+                    "Failed to relocate Team crons ({error}); partial rollback ({}); crons were not moved",
+                    rollback_errors.join("; ")
+                ));
             }
-            svc.emit_cron_changed();
         }
     }
 
-    let mut warnings = Vec::new();
+    let mut warnings = plan_warnings;
     if let Some(ports) = svc.try_ext::<codeterm_service_core::ports::sentinel::SentinelPorts>() {
         let remaining_blueprints = ports
             .store
@@ -354,16 +516,7 @@ pub fn move_team(
         }
     }
 
-    codeterm_service_core::service::publish_mux_state_changed(&svc.events);
-    svc.emit_state_changed_after_bus_publish(MuxEmitCause::Team);
-    let _ = session_persist::persist_session_after_mutation(svc, SessionPersistUrgency::Prompt);
-    for plan_id in &updated_plans {
-        svc.emit_plan_changed(plan_id);
-    }
-    for plan_id in &bound_plan_ids {
-        svc.events
-            .publish_internal("curator-reconcile", serde_json::json!({ "plan_id": plan_id }));
-    }
+    publish_team_move_state(svc, &updated_plans, &bound_plan_ids, !updated_crons.is_empty());
 
     Ok(MoveTeamResult {
         team,

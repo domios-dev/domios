@@ -533,20 +533,22 @@ impl CuratorSchedulingExt for ServiceContext {
             let job_running = existing
                 .as_ref()
                 .is_some_and(|job| cron.lock().is_job_running(&job.id));
-            let workspace = plan
+            let team_workspace = plan
                 .team_id
                 .as_deref()
-                .and_then(|team| self.mux.read().team_workspace(team))
-                .ok_or("Team workspace absent")?;
+                .and_then(|team| self.mux.read().team_workspace(team));
             if !job_running
                 && existing.as_ref().is_none_or(|job| {
                     job.next_run != Some(next)
                         || job.next_occurrence_at != Some(next)
                         || !job.enabled
-                        || job.workspace_id != workspace
+                        || team_workspace
+                            .as_deref()
+                            .is_some_and(|workspace| job.workspace_id != workspace)
                         || job.cwd.as_deref() != Some(plan.project_path.as_str())
                 })
             {
+                let workspace = team_workspace.ok_or("Team workspace absent")?;
                 let params = CronCreateParams {
                     name: format!("curator:{}", plan.id),
                     workspace_id: workspace.clone(),

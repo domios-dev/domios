@@ -338,3 +338,177 @@ fn non_member_team_authority_refusal_names_authorized_manager() {
     assert!(error.contains("Verdi"), "{error}");
     assert!(error.contains(&verdi), "{error}");
 }
+
+#[test]
+fn move_team_rolls_back_mux_on_plan_relocation_failure_and_allows_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let sauron_dir = temp.path().join("sauron");
+    let rekap_dir = temp.path().join("rekap");
+    std::fs::create_dir_all(&sauron_dir).unwrap();
+    std::fs::create_dir_all(&rekap_dir).unwrap();
+    let sauron_path = codeterm_paths::strip_verbatim_prefix(&sauron_dir.display().to_string());
+    let rekap_path = codeterm_paths::strip_verbatim_prefix(&rekap_dir.display().to_string());
+
+    let (mut mux, orch) = MultiplexerState::new();
+    let ws_a = mux.find_workspace_for_tab(&orch).unwrap();
+    mux.rename_workspace(&ws_a, "Sauron").unwrap();
+    mux.get_workspace_mut(&ws_a).unwrap().cwd = Some(sauron_path.clone());
+    mux.set_orchestrator_role(&orch).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&orch).unwrap().team_id;
+    let worker = mux.create_tab(&ws_a).unwrap();
+    mux.get_tab_mut(&worker).unwrap().team_id = Some(team_id.clone());
+    let ws_b = mux
+        .create_workspace("Rekap".into(), Some(rekap_path.clone()))
+        .id;
+
+    let instance = open_instance_with_mux(temp.path(), mux);
+    install_team_close_ports(&instance, temp.path());
+    let svc = &instance.fixture.service;
+
+    let mut plan = Plan::new(
+        "Rollback test".into(),
+        sauron_path.clone(),
+        OrchestratorRef::from_tab(&orch),
+    );
+    plan.team_id = Some(team_id.clone());
+    svc.plan_store.save(&mut plan, 10).unwrap();
+    let plan_id = plan.id.clone();
+
+    let cron = svc.ext::<CronState>().clone();
+    let team_job = commit(&cron, |store| {
+        store.prepare_create(cron_params(
+            "team-check",
+            &ws_a,
+            Some(&team_id),
+            Some(&sauron_path),
+            None,
+            "check",
+        ))
+    })
+    .unwrap()
+    .value;
+
+    // Inject a deterministic SQLite failure on plan relocation.
+    let db_path = temp.path().join(".domios").join("plans.db");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_plan_relocate BEFORE UPDATE ON plans \
+         BEGIN SELECT RAISE(ABORT, 'injected plan failure'); END;",
+    )
+    .unwrap();
+
+    let err = svc
+        .move_team(&team_id, &ws_b, TeamMutationCaller::Human)
+        .unwrap_err();
+    assert!(err.contains("injected plan failure"), "{err}");
+    assert!(err.contains("rolled back"), "{err}");
+
+    {
+        let mux = svc.mux.read();
+        assert_eq!(mux.get_team(&team_id).unwrap().workspace_id, ws_a);
+        assert_eq!(mux.find_workspace_for_tab(&orch).as_deref(), Some(ws_a.as_str()));
+        assert_eq!(mux.find_workspace_for_tab(&worker).as_deref(), Some(ws_a.as_str()));
+    }
+    assert_eq!(cron.lock().get(&team_job.id).unwrap().workspace_id, ws_a);
+
+    // Clearing the failure allows a clean retry to move everything.
+    conn.execute_batch("DROP TRIGGER fail_plan_relocate;").unwrap();
+    drop(conn);
+
+    let moved = svc
+        .move_team(&team_id, &ws_b, TeamMutationCaller::Human)
+        .unwrap();
+    assert_eq!(moved.team.workspace_id, ws_b);
+    assert_eq!(moved.updated_plans, vec![plan_id.clone()]);
+    assert_eq!(moved.updated_crons, vec![team_job.id.clone()]);
+    assert_eq!(
+        codeterm_paths::normalize_cwd(&svc.plan_store.get(&plan_id).unwrap().project_path),
+        codeterm_paths::normalize_cwd(&rekap_path)
+    );
+}
+
+#[test]
+fn move_team_leaves_outside_repo_and_archived_plans_unchanged_with_warning_and_refuses_same_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let sauron_dir = temp.path().join("sauron");
+    let rekap_dir = temp.path().join("rekap");
+    let other_repo_dir = temp.path().join("other-repo");
+    std::fs::create_dir_all(&sauron_dir).unwrap();
+    std::fs::create_dir_all(&rekap_dir).unwrap();
+    std::fs::create_dir_all(&other_repo_dir).unwrap();
+    let sauron_path = codeterm_paths::strip_verbatim_prefix(&sauron_dir.display().to_string());
+    let rekap_path = codeterm_paths::strip_verbatim_prefix(&rekap_dir.display().to_string());
+    let other_repo_path =
+        codeterm_paths::strip_verbatim_prefix(&other_repo_dir.display().to_string());
+
+    let (mut mux, orch) = MultiplexerState::new();
+    let ws_a = mux.find_workspace_for_tab(&orch).unwrap();
+    mux.rename_workspace(&ws_a, "Sauron").unwrap();
+    mux.get_workspace_mut(&ws_a).unwrap().cwd = Some(sauron_path.clone());
+    mux.set_orchestrator_role(&orch).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&orch).unwrap().team_id;
+    let ws_b = mux
+        .create_workspace("Rekap".into(), Some(rekap_path.clone()))
+        .id;
+
+    let instance = open_instance_with_mux(temp.path(), mux);
+    let svc = &instance.fixture.service;
+
+    // Refuses same-workspace move.
+    let same_err = svc
+        .move_team(&team_id, &ws_a, TeamMutationCaller::Human)
+        .unwrap_err();
+    assert!(same_err.contains("already in workspace"), "{same_err}");
+
+    let mut outside_plan = Plan::new(
+        "External repo plan".into(),
+        other_repo_path.clone(),
+        OrchestratorRef::from_tab(&orch),
+    );
+    outside_plan.team_id = Some(team_id.clone());
+    svc.plan_store.save(&mut outside_plan, 10).unwrap();
+    let outside_id = outside_plan.id.clone();
+
+    let mut archived_plan = Plan::new(
+        "Archived plan".into(),
+        sauron_path.clone(),
+        OrchestratorRef::from_tab(&orch),
+    );
+    archived_plan.team_id = Some(team_id.clone());
+    archived_plan.status = codeterm_service_core::plan::PlanStatus::Archived;
+    svc.plan_store.save(&mut archived_plan, 11).unwrap();
+    let archived_id = archived_plan.id.clone();
+
+    let result = svc
+        .move_team(&team_id, &ws_b, TeamMutationCaller::Human)
+        .unwrap();
+
+    assert_eq!(result.team.workspace_id, ws_b);
+    assert!(
+        result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&outside_id) && warning.contains("outside")),
+        "{:?}",
+        result.warnings
+    );
+    assert_eq!(
+        codeterm_paths::normalize_cwd(&svc.plan_store.get(&outside_id).unwrap().project_path),
+        codeterm_paths::normalize_cwd(&other_repo_path)
+    );
+    assert_eq!(
+        codeterm_paths::normalize_cwd(&svc.plan_store.get(&archived_id).unwrap().project_path),
+        codeterm_paths::normalize_cwd(&sauron_path)
+    );
+}
+
+#[test]
+fn destination_selector_prefers_exact_workspace_name_over_id_prefix() {
+    let (mut mux, first_tab) = MultiplexerState::new();
+    let first_ws = mux.find_workspace_for_tab(&first_tab).unwrap();
+    let prefix = first_ws.chars().take(4).collect::<String>();
+    let named_ws = mux.create_workspace(prefix.clone(), None).id;
+
+    let resolved = resolve_destination_workspace(&mux, &prefix).unwrap();
+    assert_eq!(resolved, named_ws);
+}
