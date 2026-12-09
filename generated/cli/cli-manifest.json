@@ -1849,6 +1849,16 @@
               "aliases": []
             },
             {
+              "name": "no-team",
+              "positional": false,
+              "required": false,
+              "value_name": "NO_TEAM",
+              "possible_values": [],
+              "default": null,
+              "help": "Keep this agent outside the calling tab's Team",
+              "aliases": []
+            },
+            {
               "name": "non-user-facing",
               "positional": false,
               "required": false,
@@ -2048,7 +2058,7 @@
               "value_name": "TEAM_ID",
               "possible_values": [],
               "default": null,
-              "help": "Attach this roleless agent to an existing Team, mirroring `tab new --team`. The calling tab (CODETERM_TAB_ID) must already belong to that Team. Rejected together with --plan-task, and with every --role but Orchestrator: a plan-bound agent takes its Team from that binding. `--team <id> --role orchestrator` is the recovery add for a Team whose Orchestrator is gone and carries no other spawn flag",
+              "help": "Explicit Team membership cross-check for a roleless agent; spawns from a Team member already inherit that Team by default. The calling tab (CODETERM_TAB_ID) must already belong to that Team. Rejected together with --plan-task, and with every --role but Orchestrator: a plan-bound agent takes its Team from that binding. `--team <id> --role orchestrator` is the recovery add for a Team whose Orchestrator is gone and carries no other spawn flag",
               "aliases": []
             },
             {
@@ -3049,6 +3059,16 @@
               "aliases": []
             },
             {
+              "name": "cli-entry",
+              "positional": false,
+              "required": false,
+              "value_name": "PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "Relative path inside the app directory to the runnable CLI script (e.g. cli/stroika.mjs; requires --cli)",
+              "aliases": []
+            },
+            {
               "name": "cli-help",
               "positional": false,
               "required": false,
@@ -3056,6 +3076,16 @@
               "possible_values": [],
               "default": null,
               "help": "Help command for the app CLI (e.g. \"vs --help\"; requires --cli)",
+              "aliases": []
+            },
+            {
+              "name": "cli-runtime",
+              "positional": false,
+              "required": false,
+              "value_name": "RUNTIME",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional runtime for --cli-entry (node, python, python3, bun, bash, sh, pwsh; inferred from extension if omitted)",
               "aliases": []
             },
             {
@@ -3445,6 +3475,44 @@
           ]
         },
         {
+          "name": "run",
+          "about": "Run a Workspace App's declared CLI entry script bound to its running instance",
+          "aliases": [],
+          "args": [
+            {
+              "name": "args",
+              "positional": true,
+              "required": false,
+              "value_name": "ARGS",
+              "possible_values": [],
+              "default": null,
+              "help": "Arguments forwarded unchanged to the app's CLI entry script",
+              "aliases": []
+            },
+            {
+              "name": "instance",
+              "positional": false,
+              "required": false,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Explicit running instance ID (e.g. app_1a2b3c4d) consumed right after <SLUG> when multiple instances match",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Saved or installed Workspace App slug (e.g. stroika)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "save",
           "about": "Save a running ephemeral Workspace App into the persistent global Apps catalog",
           "aliases": [],
@@ -3470,6 +3538,16 @@
               "aliases": []
             },
             {
+              "name": "cli-entry",
+              "positional": false,
+              "required": false,
+              "value_name": "PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "Relative path inside the app directory to the runnable CLI script (e.g. cli/stroika.mjs; requires --cli)",
+              "aliases": []
+            },
+            {
               "name": "cli-help",
               "positional": false,
               "required": false,
@@ -3477,6 +3555,16 @@
               "possible_values": [],
               "default": null,
               "help": "Help command for the app CLI (e.g. \"vs --help\"; requires --cli)",
+              "aliases": []
+            },
+            {
+              "name": "cli-runtime",
+              "positional": false,
+              "required": false,
+              "value_name": "RUNTIME",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional runtime for --cli-entry (node, python, python3, bun, bash, sh, pwsh; inferred from extension if omitted)",
               "aliases": []
             },
             {
