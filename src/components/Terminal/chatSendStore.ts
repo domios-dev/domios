@@ -475,7 +475,8 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
     .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status);
   updateHostStatus(status);
   const current = readChatSends(status.tab_id);
-  const next = current.map((send) => applyDeliveryStatus(send, status));
+  const observedAtMs = Date.now();
+  const next = current.map((send) => applyDeliveryStatus(send, status, observedAtMs));
   if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
   else notifyIfLoadedSnapshotChanged(status.tab_id);
 }
@@ -548,7 +549,7 @@ export function reconcileDeliveryStatuses(
     if (status.system_send && status.correlationId) observeDeliveryStatus(status);
   }
   const current = readChatSends(tabId);
-  const next = reconcileDeliveryStatusesModel(current, statuses, requested);
+  const next = reconcileDeliveryStatusesModel(current, statuses, requested, Date.now());
   // A pruned stale hold shortens the list, which an element-wise check alone would miss.
   if (next.length !== current.length || next.some((send, index) => send !== current[index])) publish(tabId, next);
   const reconciled = new Map(statuses.map(status => [status.send_id, status]));

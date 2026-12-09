@@ -9,6 +9,7 @@ import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
 import { queuedReleasedByStop } from "./ownerStopQueue";
 import { ChatLiveTail } from "./ChatLiveTail";
+import { useUnconfirmedGraceNow } from "./useUnconfirmedGraceNow";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 
 const NO_RAIL_INDICES: readonly number[] = [];
@@ -90,6 +91,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   canRevertTurns,
   rowContext,
 }: MountedChatRowsProps) {
+  const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
   const queue = useSettledQueue(waiting);
   // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
@@ -138,7 +140,7 @@ export const MountedChatRows = memo(function MountedChatRows({
             asks={followingAsks.length ? followingAsks.map((index) => asks[index]).filter(Boolean) : NO_ASKS}
             deliverySend={deliverySend}
             deliveryView={deliverySend ? deliveryPresentation(deliverySend,
-              Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id))) : undefined}
+              Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id)), deliveryNowMs) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
             queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}

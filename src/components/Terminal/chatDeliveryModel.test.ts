@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, needsAdmissionEvidence, queuedBehindTurn, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, needsAdmissionEvidence, nextUnconfirmedGraceEnd, queuedBehindTurn, reconcileDeliverySnapshot, UNCONFIRMED_GRACE_MS, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
 import { deliverySendForRow } from "./chatDeliveryModel";
 import { createTranscriptState, reduceTranscript, projectTranscript } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
@@ -564,4 +564,38 @@ test("an ordinary send goes from sending to delivered without passing through un
   assert.deepEqual(seen, ["sending", "written", "delivered"]);
   assert.equal(deliveryPresentation(applyDeliveryStatus(send(), status("submit_unconfirmed", 1))), "uncertain");
   assert.equal(deliveryPresentation(reconcileAdmissionEvidence(send(), "unknown")), "uncertain");
+});
+
+test("the live held, written, submit_unconfirmed, delivered sequence never presents uncertainty", () => {
+  // Captured on DEV perf: queued +49 ms, written +74 ms, ledger submit_unconfirmed +137 ms, delivered +352 ms.
+  const at = 1_800_000_000_000;
+  const steps: Array<[ChatSendStatus, number]> = [
+    [status("held", 1), at + 49], [status("written", 2), at + 74],
+    [status("submit_unconfirmed", 3), at + 137], [status("delivered", 4), at + 352],
+  ];
+  let tracked = send();
+  const seen = [deliveryPresentation(tracked, false, at)];
+  for (const [next, observedAt] of steps) {
+    tracked = applyDeliveryStatus(tracked, next, observedAt);
+    seen.push(deliveryPresentation(tracked, false, observedAt));
+  }
+  assert.deepEqual(seen, ["sending", "queued", "written", "written", "delivered"]);
+
+  const unconfirmed = applyDeliveryStatus(applyDeliveryStatus(send(), status("written", 2), at), status("submit_unconfirmed", 3), at + 137);
+  assert.equal(deliveryState(unconfirmed), "uncertain");
+  assert.equal(nextUnconfirmedGraceEnd([unconfirmed], at + 137), at + 137 + UNCONFIRMED_GRACE_MS);
+  assert.equal(deliveryPresentation(unconfirmed, false, at + 137 + UNCONFIRMED_GRACE_MS - 1), "written");
+  assert.equal(deliveryPresentation(unconfirmed, false, at + 137 + UNCONFIRMED_GRACE_MS), "uncertain");
+  assert.equal(nextUnconfirmedGraceEnd([unconfirmed], at + 137 + UNCONFIRMED_GRACE_MS), null);
+  assert.equal(deliveryPresentation(applyDeliveryStatus(unconfirmed, { ...status("submit_unconfirmed", 4) }, at + 9_000), false, at + 9_000), "written");
+
+  const restored = applyDeliveryStatus(send(), status("submit_unconfirmed", 3));
+  assert.equal(deliveryPresentation(restored, false, at), "uncertain");
+  const unseenWrite = applyDeliveryStatus(send(), status("submit_unconfirmed", 3), at + 137);
+  assert.equal(deliveryPresentation(unseenWrite, false, at + 137), "uncertain");
+  const refused = applyDeliveryStatus(applyDeliveryStatus(send(), status("written", 2), at),
+    { ...status("submit_unconfirmed", 3), error: "agent_refused_while_busy: opaque" }, at + 137);
+  assert.equal(deliveryPresentation(refused, false, at + 137), "uncertain");
+  const lostRecord = reconcileDeliverySnapshot(applyDeliveryStatus(send(), status("written", 2), at), []);
+  assert.equal(deliveryPresentation(lostRecord, false, at + 137), "uncertain");
 });

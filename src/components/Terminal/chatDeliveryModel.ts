@@ -26,7 +26,8 @@ export interface ChatSendTarget {
   expectedRecipient?: ExpectedChatRecipient;
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
-  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState } };
+  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
+  unconfirmedSinceMs?: number };
 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
@@ -101,9 +102,32 @@ export function awaitsTranscriptEcho(sends: readonly DeliverySend[]): boolean {
   });
 }
 
-export function deliveryPresentation(send: DeliverySend, claimed = false): DeliveryState {
+/** The ledger settles a user send `submit_unconfirmed` when its submit cycle ends, normally milliseconds before the
+    transcript evidence; within the submit-key recovery bound that reads as awaiting confirmation, not doubt. */
+export const UNCONFIRMED_GRACE_MS = 10_000;
+
+function unconfirmedGraceEndsAt(send: DeliverySend): number | null {
+  return send.status?.state === "submit_unconfirmed" && !send.status.error && send.unconfirmedSinceMs != null
+    ? send.unconfirmedSinceMs + UNCONFIRMED_GRACE_MS : null;
+}
+
+/** The earliest moment a live unconfirmed send turns uncertain, so the view can redraw exactly then. */
+export function nextUnconfirmedGraceEnd(sends: readonly DeliverySend[], nowMs: number): number | null {
+  let next: number | null = null;
+  for (const send of sends) {
+    const end = send.dismissed ? null : unconfirmedGraceEndsAt(send);
+    if (end !== null && end > nowMs && (next === null || end < next)) next = end;
+  }
+  return next;
+}
+
+export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?: number): DeliveryState {
   const state = deliveryState(send);
   if (state === "queued" && claimed) return "sending";
+  if (state === "uncertain" && nowMs !== undefined) {
+    const graceEnd = unconfirmedGraceEndsAt(send);
+    if (graceEnd !== null && nowMs < graceEnd) return "written";
+  }
   return state === "sending" && send.status?.state === "written" ? "written" : state;
 }
 
@@ -131,7 +155,9 @@ function matchesDeliveryStatus(send: DeliverySend, status: ChatSendStatus): bool
   return Boolean(send.status?.send_id && send.status.send_id === status.send_id);
 }
 
-export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus): DeliverySend {
+/** `observedAtMs` marks a status this window received live; only a live, reasonless `written` to
+    `submit_unconfirmed` move starts the presentation grace, never a restored or re-announced one. */
+export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, observedAtMs?: number): DeliverySend {
   if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
@@ -143,6 +169,9 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus):
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);
   const nextStatus = mergedSystemSend === status.system_send ? status : { ...status, system_send: mergedSystemSend };
   if (sameDeliveryStatus(send.status, nextStatus)) return send;
+  const unconfirmedSinceMs = nextStatus.state !== "submit_unconfirmed" ? undefined
+    : send.status?.state === "submit_unconfirmed" ? send.unconfirmedSinceMs
+      : send.status?.state === "written" && !nextStatus.error ? observedAtMs : undefined;
   return {
     ...send,
     ...(nextStatus.state === "failed" && nextStatus.error === "user_cancelled_queued_send" ? { dismissed: true } : {}),
@@ -155,6 +184,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus):
     requestUncertain: false,
     remoteFailure: undefined,
     echo: nextStatus.state === "failed" ? undefined : send.echo,
+    ...(unconfirmedSinceMs !== undefined || send.unconfirmedSinceMs !== undefined ? { unconfirmedSinceMs } : {}),
   };
 }
 
@@ -240,7 +270,7 @@ export function deliverySendForRow(sends: readonly DeliverySend[], row: Normaliz
 
 export function reconcileDeliveryStatusesModel(
   current: readonly DeliverySend[], statuses: readonly ChatSendStatus[],
-  requested: readonly DeliverySend[] = current,
+  requested: readonly DeliverySend[] = current, observedAtMs?: number,
 ): readonly DeliverySend[] {
   return current.flatMap((send) => {
     const prior = requested.find((item) => item.id === send.id);
@@ -249,7 +279,7 @@ export function reconcileDeliveryStatusesModel(
       : undefined;
     const candidates = statuses.filter(item => item.correlationId != null && item.correlationId === send.correlationId);
     const status = bySendId ?? candidates.find(item => item.send_id === send.status?.send_id) ?? candidates[candidates.length - 1];
-    if (status) return [applyDeliveryStatus(send, status)];
+    if (status) return [applyDeliveryStatus(send, status, observedAtMs)];
     if (!prior || prior.status !== send.status || prior.correlationId !== send.correlationId
       || prior.requestFailed !== send.requestFailed) return [send];
     if (isStaleSystemHold(send, statuses)) return [];
