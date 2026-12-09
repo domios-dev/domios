@@ -28,6 +28,7 @@ on a file two runners discover, on an empty test file, on an invalid field, on a
 | `plugin-bundles` | guard | js | pr | no | no | 60 | single | `pnpm check:plugin-bundles` | `.agents/skills/testing/SKILL.md` |
 | `plugin-check` | contract | js | pr | no | no | 60 | glob `plugins/channel.json` | `node scripts/check-plugin.mjs <plugin-id>` | `plugins/channel.json` |
 | `plugin-release-contracts` | contract | js | pr | no | no | 60 | single | `node scripts/release-plugin.mjs check` | `.agents/skills/github-release/SKILL.md` |
+| `plugin-release-metadata` | unit | js | pr | no | no | 30 | glob `scripts/plugin-release-metadata.test.mjs` | `node --test scripts/plugin-release-metadata.test.mjs` | `.agents/skills/github-release/SKILL.md` |
 | `ts-typecheck` | guard | ts | pr | no | no | 120 | single | `pnpm build` | `.agents/skills/testing/SKILL.md` |
 | `ts-unused-exports` | guard | ts | pr | no | no | 120 | single | `pnpm check:unused-exports` | `.agents/skills/testing/SKILL.md` |
 | `ts-knip-report` | guard | ts | pr | no | no | 120 | single | `pnpm knip:report` | `.agents/skills/testing/SKILL.md` |
