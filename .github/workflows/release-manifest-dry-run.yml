@@ -65,6 +65,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: node scripts/ci-runner-paths.mjs --paths-only
       - name: Fetch fallback run artifact evidence
+        if: github.event_name != 'push'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -77,11 +78,17 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_ref }}
           ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
           GH_TOKEN: ${{ github.token }}
+          MIRROR_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           work=$(mktemp -d "$RUNNER_TEMP/manifest-dry-run.XXXXXX")
           trap 'rm -rf "$work"' EXIT
-          node scripts/release-dry-run-manifest.mjs aggregate "$TAG" "$SOURCE_SHA" "$ARTIFACT_RUN_ID" "$work/input" "$work/output"
+          if [ "$EVENT_NAME" = push ] || gh release view "qualification-${TAG}-${ARTIFACT_RUN_ID}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            node scripts/release-dry-run-manifest.mjs aggregate-draft "$TAG" "$SOURCE_SHA" "$ARTIFACT_RUN_ID" "$work/output"
+          else
+            node scripts/release-dry-run-manifest.mjs aggregate "$TAG" "$SOURCE_SHA" "$ARTIFACT_RUN_ID" "$work/input" "$work/output"
+          fi
           echo 'All six local updater platforms and both Debian platforms: PASS' >> "$GITHUB_STEP_SUMMARY"
           if [ "$(jq -r .retained_via "$work/output/manifest-local-verification.json")" = ci-artifact ]; then
             echo '::warning::Some evidence was retained as run artifacts while the private store was unreachable; manifest-local-verification.json names each location'

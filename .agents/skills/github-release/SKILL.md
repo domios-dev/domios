@@ -330,13 +330,17 @@ seals the draft complete after every platform succeeds. Draft preparation refuse
 `vX.Y.Z` release is already published: bump package.json before pushing release/next again, since
 such a draft could never be promoted.
 
-Dry-run platform jobs retain original updater bytes, signed fragments and digest/source receipts
-in the existing private MinIO CI store under `<run-id>/release-dry-run/<platform>/`, with its
-existing retention. `release-manifest-dry-run.yml` assembles all six platforms plus both Debian
-entries and invokes the existing validator with `--local`. It refuses missing, changed or foreign
-evidence; no public release, tag, channel asset or issue-closure boundary is created. Its direct
-dispatch inputs pin the producing run ID, tag and source SHA for a follow-up within retention.
-An older run that did not retain those inputs cannot be retroactively called validated.
+Dry-run platform jobs verify every payload signature against local bytes in `capture()`, upload
+verified assets plus `updater-*.json` fragments and `qualification-*.json` receipts to the hidden
+qualification draft, and retain copies in the private MinIO CI store under
+`<run-id>/release-dry-run/<platform>/`. On `release/next` push (and dispatches targeting a run
+with a qualification draft), `release-manifest-dry-run.yml` runs `aggregate-draft`: it reads only
+the tiny draft metadata assets and GitHub server-computed SHA-256 API digests (never re-downloading
+multi-GB payloads from MinIO), verifies all six platform receipts, headless manifests/checksums,
+mirror digests, merged `domios-latest*.json` contracts, and minisign `version:` trusted-comment
+signatures, then seals the hidden drafts. Draftless manual `release.yml` dispatches fall back to
+`aggregate` over retained MinIO bytes. No public release, tag, channel asset or issue-closure
+boundary is created. An older run that did not retain those inputs cannot be retroactively called validated.
 
 Builds start after the frontend bundle, beside the Rust suites. There are no tier polling jobs.
 The Linux full suite defaults to hosted `ubuntu-24.04`; `CI_LINUX_RUST_FULL_RUNNER=hosted`

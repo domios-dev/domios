@@ -84,7 +84,7 @@ function servedFromRelease(url, version) {
   return asset !== null && (asset[1] === `v${version}` || asset[1] === version);
 }
 
-function validateReleaseScope(manifest, platforms, version) {
+export function validateReleaseScope(manifest, platforms, version) {
   if (manifest.version !== version) {
     throw new Error(`manifest declares version ${manifest.version}, expected ${version}`);
   }
@@ -96,7 +96,7 @@ function validateReleaseScope(manifest, platforms, version) {
   }
 }
 
-function validatePlatformContract(platforms, requiredPlatforms) {
+export function validatePlatformContract(platforms, requiredPlatforms) {
   for (const name of requiredPlatforms) {
     if (!Object.hasOwn(platforms, name)) {
       throw new Error(`manifest is missing required platform '${name}'`);
@@ -196,6 +196,17 @@ export async function loadPublicKey(args) {
       type: 'spki',
     }),
   };
+}
+
+export function verifyManifestMetadata({ manifest, requiredPlatforms = [], requireVersion = null, key }) {
+  const declaredPlatforms = manifest?.platforms ?? {};
+  validatePlatformContract(declaredPlatforms, requiredPlatforms);
+  if (requireVersion) validateReleaseScope(manifest, declaredPlatforms, requireVersion);
+  const signatures = new Map();
+  for (const [name, entry] of Object.entries(declaredPlatforms)) {
+    signatures.set(name, verifyVersionBinding(entry.signature ?? '', manifest.version, key.keyId, key.publicKey));
+  }
+  return signatures;
 }
 
 async function verifyInto(record, args) {

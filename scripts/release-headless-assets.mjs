@@ -15,14 +15,11 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export async function verifyHeadlessAssets({ tag, platform, directory, sourceSha }) {
+export function verifyHeadlessMetadata({ tag, platform, sourceSha, archiveSha256, checksum, manifestBytes }) {
   const metadata = HEADLESS_TARGETS[platform];
+  if (!metadata) fail('unknown headless platform: ' + platform);
   const names = headlessAssetNames(tag, platform);
-  const paths = [names.archive, names.checksum, names.manifest].map(name => path.join(directory, name));
-  const [archive, checksum, manifestBytes] = await Promise.all([
-    readFile(paths[0]), readFile(paths[1], 'utf8'), readFile(paths[2]),
-  ]);
-  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  const manifest = JSON.parse(Buffer.from(manifestBytes).toString('utf8'));
   const fields = ['schema_version', 'variant', 'platform', 'target', 'tag', 'version', 'source_sha', 'archive', 'checksum', 'archive_sha256'];
   if (JSON.stringify(Object.keys(manifest).sort()) !== JSON.stringify(fields.sort()) ||
       manifest.schema_version !== 1 || manifest.variant !== 'headless' ||
@@ -31,10 +28,21 @@ export async function verifyHeadlessAssets({ tag, platform, directory, sourceSha
       !/^[a-f0-9]{40}$/.test(manifest.source_sha ?? '') ||
       (sourceSha && manifest.source_sha !== sourceSha) ||
       manifest.archive !== names.archive || manifest.checksum !== names.checksum ||
-      manifest.archive_sha256 !== sha256(archive) ||
+      !/^[a-f0-9]{64}$/.test(archiveSha256 ?? '') ||
+      manifest.archive_sha256 !== archiveSha256 ||
       checksum !== `${manifest.archive_sha256}  ${names.archive}\n`) {
     fail('headless assets fail platform, source, checksum, or metadata readback');
   }
+  return { names, manifest };
+}
+
+export async function verifyHeadlessAssets({ tag, platform, directory, sourceSha }) {
+  const names = headlessAssetNames(tag, platform);
+  const paths = [names.archive, names.checksum, names.manifest].map(name => path.join(directory, name));
+  const [archive, checksum, manifestBytes] = await Promise.all([
+    readFile(paths[0]), readFile(paths[1], 'utf8'), readFile(paths[2]),
+  ]);
+  const { manifest } = verifyHeadlessMetadata({ tag, platform, sourceSha, archiveSha256: sha256(archive), checksum, manifestBytes });
   return { paths, names, manifest, bytes: [archive, Buffer.from(checksum), manifestBytes] };
 }
 
