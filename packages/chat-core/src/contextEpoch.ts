@@ -41,6 +41,15 @@ function syntheticBoundaryFor(message: NormalizedChatMessage, epoch: number): No
 export function projectContextEpochs<T extends NormalizedChatMessage>(
   messages: T[],
 ): NormalizedChatMessage[] {
+  let hasBoundary = false;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message.systemSubtype === "context_epoch_boundary" || isSessionResetMessage(message)) {
+      hasBoundary = true;
+      break;
+    }
+  }
+  if (!hasBoundary) return messages;
   let epoch = 0;
   const projected: NormalizedChatMessage[] = [];
   let awaitingPersistedBoundary = false;

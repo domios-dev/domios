@@ -86,7 +86,8 @@ function contents(state: TranscriptState): string[] {
   eq(transcriptBackfillCursor(second.state), 822788184, "paging cursor is the newest window start");
 }
 
-// ── 1b. A window that advances past older committed segments keeps them.
+// ── 1b. A window that advances contiguously past older committed segments keeps them;
+//        a disjoint jump across an unseen backlog drops stale pre-gap segments so backfill loads the gap.
 {
   const older = reduceTranscript(
     createTranscriptState(),
@@ -99,8 +100,38 @@ function contents(state: TranscriptState): string[] {
   eq(
     contents(advanced.state),
     ["a", "b", "c", "d"],
-    "rows entirely below the new window start are preserved, not replaced",
+    "rows contiguous with the new window start are preserved, not replaced",
   );
+  const jumped = reduceTranscript(
+    older.state,
+    batch("snapshot", 4_900_000, 5_000_000, windowRows(["tail-1", "tail-2"])),
+  );
+  eq(jumped.outcome, "adopted", "disjoint forward tail snapshot adopts");
+  eq(
+    contents(jumped.state),
+    ["tail-1", "tail-2"],
+    "disjoint older segment before an unseen backlog is dropped instead of stitched across a gap",
+  );
+  eq(
+    transcriptBackfillCursor(jumped.state),
+    4_900_000,
+    "backfill cursor points to the new tail window start so scroll-up loads the missed gap",
+  );
+
+  const oldItems = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot",
+    authority: SESSION,
+    range: { start: 0, end: 200, unit: "items" },
+    rows: windowRows(["old-item"]),
+  }).state;
+  const jumpedItems = reduceTranscript(oldItems, {
+    kind: "snapshot",
+    authority: SESSION,
+    range: { start: 1800, end: 2000, unit: "items" },
+    rows: windowRows(["new-tail-item"]),
+  });
+  eq(contents(jumpedItems.state), ["new-tail-item"], "disjoint items snapshot drops stale pre-gap items");
+  eq(transcriptBackfillCursor(jumpedItems.state), 1800, "disjoint items snapshot preserves tail paging cursor");
 }
 
 // ── 1c. A snapshot parsed before the newest bytes keeps the live tail that

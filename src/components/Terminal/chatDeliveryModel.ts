@@ -298,6 +298,7 @@ export function canEditChatSend(send: DeliverySend): boolean {
 export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
+  if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
   return rows.flatMap((row) => {
     const settled = sendsForRow(reconciled, row);

@@ -652,7 +652,7 @@ function TabSessionChatBody({
       messageTimeMs: ({ msg }) => messageTimeMs(msg.timestamp),
       reportTimes: outboundReports.map((report) => report.at),
       reportPositions: {
-        sourceMessageIds: allMessages.map(msg => msg.sourceMessageId ?? msg.id),
+        sourceMessageIds: outboundReports.length ? allMessages.map(msg => msg.sourceMessageId ?? msg.id) : [],
         messageId: ({ msg }) => msg.sourceMessageId ?? msg.id,
         reportMessageIds: outboundReports.map(report => report.position?.source_session_id === agentSessionId ? report.position.message_id : null),
       },

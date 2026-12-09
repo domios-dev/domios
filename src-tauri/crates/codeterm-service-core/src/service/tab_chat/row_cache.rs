@@ -67,6 +67,31 @@ impl CachedRows {
             record_starts.drain(..first);
             append.start_offset = record_starts.first().copied().unwrap_or(append.end_offset);
         }
+        if append.messages.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT {
+            let mut group_starts: Vec<usize> = Vec::new();
+            let mut group_counts: Vec<usize> = Vec::new();
+            for (index, start) in record_starts.iter().enumerate() {
+                if index == 0 || *start != record_starts[index - 1] {
+                    group_starts.push(index);
+                    group_counts.push(1);
+                } else if let Some(last) = group_counts.last_mut() {
+                    *last += 1;
+                }
+            }
+            let first_group = super::snapshot_rows::retained_group_start(
+                &group_counts,
+                super::snapshot_rows::SNAPSHOT_ROW_LIMIT,
+            );
+            let first = group_starts
+                .get(first_group)
+                .copied()
+                .unwrap_or(append.messages.len());
+            if first > 0 {
+                append.messages.drain(..first);
+                record_starts.drain(..first);
+                append.start_offset = record_starts.first().copied().unwrap_or(append.end_offset);
+            }
+        }
         append.row_record_starts = record_starts;
         if append.context_usage.is_none() {
             append.context_usage = self.snapshot.context_usage.clone();
@@ -156,9 +181,20 @@ impl RowCache {
         }
         let entry = self.get(tab_id, epoch, incarnation, total)?;
         let cache_refresh = entry.file_length() != total;
-        let snapshot = entry.resume(epoch, incarnation, total, |known| {
-            read(known).map(|(_, snapshot)| snapshot)
-        })?;
+        let mut direct_snapshot: Option<SessionSnapshot> = None;
+        let snapshot = entry
+            .resume(epoch, incarnation, total, |known| {
+                let (kind, mut snapshot) = read(known)?;
+                if kind == ChatStartKind::Snapshot {
+                    if snapshot.context_usage.is_none() {
+                        snapshot.context_usage = entry.snapshot.context_usage.clone();
+                    }
+                    direct_snapshot = Some(snapshot);
+                    return None;
+                }
+                Some(snapshot)
+            })
+            .or(direct_snapshot)?;
         Some(CacheAttach {
             kind: ChatStartKind::Snapshot,
             snapshot,

@@ -477,6 +477,51 @@ fn missing_backfill_source_is_an_error_instead_of_empty_history() {
     assert_eq!(fx.reads.load(Ordering::Relaxed), 0);
 }
 
+#[test]
+fn resume_window_caps_large_sub_megabyte_backlog_to_tail_snapshot() {
+    let fx = fixture("resume-window-row-cap", 10, 16);
+    let epoch = ChatEpoch {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce".into()),
+    };
+    let source = super::super::registry::JsonlSource::default();
+    let incarnation =
+        super::super::resume::capture_incarnation(&source, &epoch, &fx.path, fx.total, None)
+            .unwrap();
+    let known = known_window(&epoch, &incarnation.id, fx.total, fx.total);
+    let appended = super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT + 90;
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&fx.path)
+            .unwrap();
+        for i in 0..appended {
+            writeln!(file, "{{\"text\":\"backlog-{i:04}\"}}").unwrap();
+        }
+    }
+    let (kind, snap) = resume_window(
+        &fx.registry,
+        "window-test",
+        &source,
+        &fx.path,
+        &epoch,
+        &known,
+    )
+    .unwrap();
+    assert_eq!(kind, ChatStartKind::Snapshot);
+    assert_eq!(
+        snap.messages.len(),
+        super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT
+    );
+    assert!(snap.start_offset > fx.total);
+    assert_eq!(snap.messages[0].content, "backlog-0090");
+    assert_eq!(
+        snap.messages.last().unwrap().content,
+        format!("backlog-{:04}", appended - 1)
+    );
+    assert_eq!(snap.row_record_starts.len(), snap.messages.len());
+}
+
 struct StuckProvider;
 
 impl AgentProvider for StuckProvider {

@@ -70,6 +70,9 @@ export function stableDeliveryEntries(
   entries: readonly EnrichedChatEntry[], sends: readonly DeliverySend[], echoes: ReadonlyMap<string, SendEcho>, memory: DeliveryProjectionMemory,
   outside: ReadonlySet<string> = new Set(),
 ): EnrichedChatEntry[] {
+  if (sends.length === 0 && memory.pending.size === 0 && memory.stabilized.size === 0) {
+    return entries as EnrichedChatEntry[];
+  }
   const reconciled = sends.map(send => ({ ...send, echo: send.echo ?? echoes.get(send.id) }));
   const present = new Set<string>();
   const rows = entries.map(entry => {

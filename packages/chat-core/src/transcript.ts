@@ -131,16 +131,31 @@ function orderedSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
   });
 }
 
+const sourceRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
+const orderedRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
+
 /** Provider IDs survive every source window; the newest occurrence wins. */
 export function transcriptSourceRows(state: TranscriptState): NormalizedChatMessage[] {
-  const expanded = new Set(state.expandedGaps);
-  return mergeBatchesById(orderedSegments(state.segments).map(segment =>
-    segment.rows.filter(row => !expanded.has(row.id))));
+  const cached = sourceRowsCache.get(state);
+  if (cached) return cached;
+  const expanded = state.expandedGaps?.length ? new Set(state.expandedGaps) : null;
+  const segments = state.segments.length <= 1 ? state.segments : orderedSegments(state.segments);
+  const batches = expanded
+    ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
+    : segments.map((segment) => segment.rows);
+  const rows = mergeBatchesById(batches);
+  sourceRowsCache.set(state, rows);
+  return rows;
 }
 
 export function transcriptRows(state: TranscriptState, order: TranscriptOrder = "timestamp"): NormalizedChatMessage[] {
   const rows = transcriptSourceRows(state);
-  return order === "source" ? rows : orderTimelineItems(rows);
+  if (order === "source") return rows;
+  const cached = orderedRowsCache.get(state);
+  if (cached) return cached;
+  const ordered = orderTimelineItems(rows);
+  orderedRowsCache.set(state, ordered);
+  return ordered;
 }
 
 export function transcriptRowCount(state: TranscriptState): number {
@@ -213,15 +228,27 @@ function withUnrangedRows(
 function reduceItems(state: TranscriptState, batch: TranscriptBatch): TranscriptResult {
   const oldest = state.segments.filter((segment) => segment.placement === "oldest");
   const currentSegments = state.segments.filter((segment) => segment.placement !== "oldest");
-  const ranges = state.segments.flatMap((segment) => segment.range?.unit === "items" ? [segment.range] : []);
-  if (batch.range != null) ranges.push(batch.range);
+  const existingRanges = currentSegments.flatMap((segment) => segment.range?.unit === "items" ? [segment.range] : []);
+  const incoming = ownedRows(batch.authority, batch.rows);
+  if (
+    batch.kind === "snapshot"
+    && batch.range != null
+    && existingRanges.length > 0
+    && Math.max(...existingRanges.map((entry) => entry.end)) < batch.range.start
+  ) {
+    // Disjoint forward jump: drop stale pre-gap items so backfill pages the missed middle.
+    return {
+      state: { ...state, segments: [...oldest, { kind: "snapshot", range: batch.range, rows: incoming }] },
+      outcome: "adopted",
+    };
+  }
+  const ranges = batch.range != null ? [...existingRanges, batch.range] : existingRanges;
   const range: TranscriptRange = {
     unit: "items",
     start: Math.min(...ranges.map((entry) => entry.start)),
     end: Math.max(...ranges.map((entry) => entry.end)),
   };
   const previous = transcriptSourceRows({ ...state, segments: currentSegments });
-  const incoming = ownedRows(batch.authority, batch.rows);
   const rows = batch.kind === "backfill" ? mergeById(incoming, previous) : mergeById(previous, incoming);
   return {
     state: { ...state, segments: [...oldest, { kind: batch.kind, range, rows }] },
@@ -255,17 +282,26 @@ function reduceSnapshot(
       && range.end < segment.range.end,
   );
   if (straddlesEnd) return { state, outcome: "rejected_range" };
-  // Authoritative for its own window only: older segments, a newer live tail,
-  // and rows with no range at all survive it.
-  const preserved = state.segments.filter(
-    (segment) => segment.range == null
-      || segment.range.end <= range.start
-      || segment.range.start >= range.end,
+  // Keep unranged/archived segments, newer racing live tails, and only older ranged
+  // segments contiguous with `range.start` so a forward jump drops stale pre-gap windows.
+  const unrangedOrNewer = state.segments.filter(
+    (segment) => segment.range == null || segment.range.start >= range.end,
   );
+  const olderCandidates = state.segments
+    .filter((segment) => segment.range != null && segment.range.end <= range.start)
+    .sort((left, right) => right.range!.end - left.range!.end);
+  let contiguousStart = range.start;
+  const contiguousOlder: TranscriptSegment[] = [];
+  for (const segment of olderCandidates) {
+    if (segment.range!.end < contiguousStart) break;
+    contiguousOlder.push(segment);
+    contiguousStart = Math.min(contiguousStart, segment.range!.start);
+  }
   return committed(
     state,
     [
-      ...preserved,
+      ...unrangedOrNewer,
+      ...contiguousOlder,
       { kind: "snapshot", range, rows: retainRoutedRows(state, ownedRows(batch.authority, batch.rows)) },
     ],
     "adopted",
@@ -477,17 +513,23 @@ export function projectTranscript(
   const loadedRows = transcriptSourceRows(state);
   const providerIds = new Set<string>();
   const inputTimes = new Map<string, string | undefined>();
+  let needsRewrite = false;
   for (const row of loadedRows) {
     if (!ownInput(row)) continue;
     inputTimes.set(row.id, row.timestamp);
-    if (row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id) providerIds.add(row.runtimeSourceItemId);
+    if (row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id) {
+      providerIds.add(row.runtimeSourceItemId);
+      needsRewrite = true;
+    }
   }
-  const committedRows = loadedRows.flatMap(row => {
-    if (!ownInput(row)) return [row];
-    if (providerIds.has(row.id)) return [];
-    const timestamp = row.runtimeSourceItemId && inputTimes.get(row.runtimeSourceItemId);
-    return [timestamp && timestamp !== row.timestamp ? { ...row, timestamp } : row];
-  });
+  const committedRows = needsRewrite
+    ? loadedRows.flatMap(row => {
+      if (!ownInput(row)) return [row];
+      if (providerIds.has(row.id)) return [];
+      const timestamp = row.runtimeSourceItemId && inputTimes.get(row.runtimeSourceItemId);
+      return [timestamp && timestamp !== row.timestamp ? { ...row, timestamp } : row];
+    })
+    : loadedRows;
   const rowStarts = new Map<string, number>();
   if (sends.some(send => send.echoBoundary?.endOffset != null)) {
     for (const segment of orderedSegments(state.segments)) {
@@ -495,10 +537,12 @@ export function projectTranscript(
       for (const row of segment.rows) rowStarts.set(row.id, Math.min(rowStarts.get(row.id) ?? Infinity, segment.range.start));
     }
   }
-  const { echoes, pending, outside } = reconcileSends(
-    sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows),
-  );
-  const orderedCommittedRows = order === "source" ? committedRows : orderTimelineItems(committedRows);
+  const { echoes, pending, outside } = sends.length > 0
+    ? reconcileSends(sends, committedRows, state.authority, rowStarts, unloadedHistoryWindow(state, committedRows))
+    : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
+  const orderedCommittedRows = order === "source"
+    ? committedRows
+    : (committedRows === loadedRows ? transcriptRows(state, order) : orderTimelineItems(committedRows));
   const projectedCommittedRows = projectTranscriptParts(orderedCommittedRows, sends, sourceSession);
   if (order === "source") {
     return { rows: placePendingSends(projectedCommittedRows, pending), pending, echoes, outside };
