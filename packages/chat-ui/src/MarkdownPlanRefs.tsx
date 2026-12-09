@@ -1,9 +1,10 @@
 import React, { useContext } from "react";
 import { splitYoutubeMarkers, youtubeMarkers, type YoutubeMarker } from "@codeterm/chat-core";
-import { MentionChip, PlanReference, type OpenPlan, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
+import { EntityReference, MentionChip, PlanReference, type OpenPlan, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { canonicalMentions } from "./codeterm/canonicalMentions";
 import { referenceMarkers } from "./codeterm/referenceMarkers";
 import { linkifyPlanRefs } from "./codeterm/planRefs";
+import { splitEntityMarkers, type EntityRef } from "./codeterm/entityMarkers";
 import { splitAttachedPunctuation } from "./codeterm/attachedPunctuation";
 import { YoutubeEmbedCard } from "./YoutubeEmbedCard";
 
@@ -44,7 +45,8 @@ export function remarkReferenceMarkers() {
     const nodes: Node[] = [];
     let cursor = 0;
     for (const [start, end] of ranges) {
-      if (start > cursor) nodes.push({ type: "html", value: child.value.slice(cursor, start) });
+      // Line breaks between markers stay text, so a marker on its own line still reads as standalone.
+      if (start > cursor) nodes.push({ type: child.value.slice(cursor, start).trim() ? "html" : "text", value: child.value.slice(cursor, start) });
       nodes.push({ type: "text", value: child.value.slice(start, end) });
       cursor = end;
     }
@@ -85,7 +87,26 @@ export function rehypePlanRefs() {
     );
   }
   function isRef(node: HastNode | undefined): boolean {
-    return node?.type === "element" && (node.properties?.["data-mention"] !== undefined || node.properties?.["data-plan-id"] !== undefined);
+    return node?.type === "element" && ["data-mention", "data-plan-id", "data-entity"].some((name) => node.properties?.[name] !== undefined);
+  }
+  function referenceNodes(text: string): HastNode[] {
+    return linkifyPlanRefs(text).flatMap((segment): HastNode | HastNode[] => segment.kind === "text"
+      ? youtubeAndMentionNodes(segment.value)
+      : { type: "element", tagName: "span", properties: { "data-plan-id": segment.planId, "data-target-id": segment.targetId, "data-target-kind": segment.targetKind }, children: [{ type: "text", value: segment.value }] });
+  }
+  function entityAndReferenceNodes(text: string): HastNode[] {
+    return splitEntityMarkers(text).flatMap((segment): HastNode | HastNode[] => segment.kind === "text"
+      ? referenceNodes(segment.value)
+      : { type: "element", tagName: "span", properties: { "data-entity": entityPayload(segment.marker) }, children: [{ type: "text", value: segment.marker.text }] });
+  }
+  // A card needs its marker alone on a top-level line; one inside a sentence, list, quote or table stays a chip.
+  function markCards(children: HastNode[], cardContext: boolean): HastNode[] {
+    children.forEach((child, index) => {
+      if (child.type !== "element" || child.properties?.["data-entity"] === undefined) return;
+      const card = cardContext && lineBoundary(children, index, -1) && lineBoundary(children, index, 1);
+      child.properties["data-entity-display"] = card ? "card" : "chip";
+    });
+    return children;
   }
   function keepPunctuationAttached(nodes: HastNode[]): HastNode[] {
     const out: HastNode[] = [];
@@ -99,19 +120,34 @@ export function rehypePlanRefs() {
     }
     return out;
   }
-  function visit(node: HastNode): void {
+  function visit(node: HastNode, cardContext: boolean): void {
     if (!node.children || ["a", "code", "pre", "script", "style"].includes(node.tagName ?? "")) return;
-    node.children = node.children.flatMap((child) => {
+    node.children = markCards(node.children.flatMap((child) => {
       if (child.type !== "text" || !child.value) {
-        visit(child);
+        visit(child, node.type === "root" && child.tagName === "p");
         return [child];
       }
-      return keepPunctuationAttached(linkifyPlanRefs(child.value).flatMap((segment): HastNode | HastNode[] => segment.kind === "text"
-        ? youtubeAndMentionNodes(segment.value)
-        : { type: "element", tagName: "span", properties: { "data-plan-id": segment.planId, "data-target-id": segment.targetId, "data-target-kind": segment.targetKind }, children: [{ type: "text", value: segment.value }] }));
-    });
+      return keepPunctuationAttached(entityAndReferenceNodes(child.value));
+    }), cardContext);
   }
-  return visit;
+  return (tree: HastNode) => visit(tree, true);
+}
+
+function entityPayload(ref: EntityRef): string {
+  return JSON.stringify({ kind: ref.kind, id: ref.id, ...(ref.peer ? { peer: ref.peer } : {}) });
+}
+
+/** Whether only whitespace separates `index` from a line break or the container edge in `direction`. */
+function lineBoundary(children: readonly HastNode[], index: number, direction: -1 | 1): boolean {
+  for (let cursor = index + direction; cursor >= 0 && cursor < children.length; cursor += direction) {
+    const node = children[cursor];
+    if (node.type === "element") return node.tagName === "br";
+    if (node.type !== "text") continue;
+    const value = node.value ?? "";
+    if (direction < 0 ? /\n[ \t]*$/.test(value) : /^[ \t]*\n/.test(value)) return true;
+    if (value.trim()) return false;
+  }
+  return true;
 }
 
 export function MarkdownPlanRef({ node, children, ...props }: React.ComponentProps<"span"> & { node?: { properties?: Record<string, unknown> } }) {
@@ -120,6 +156,11 @@ export function MarkdownPlanRef({ node, children, ...props }: React.ComponentPro
   if (typeof youtube === "string") return <YoutubeEmbedCard marker={JSON.parse(youtube) as YoutubeMarker} />;
   const mention = node?.properties?.["data-mention"];
   if (typeof mention === "string") return <MentionChip mention={JSON.parse(mention)} />;
+  const entity = node?.properties?.["data-entity"];
+  if (typeof entity === "string") {
+    return <EntityReference entity={JSON.parse(entity) as EntityRef} source={React.Children.toArray(children).join("")}
+      card={node?.properties?.["data-entity-display"] === "card"} {...links} />;
+  }
   const planId = node?.properties?.["data-plan-id"];
   const targetId = node?.properties?.["data-target-id"];
   const kind = node?.properties?.["data-target-kind"];

@@ -65,6 +65,7 @@ import { WatcherVerdictCard } from "./WatcherVerdictCard";
 import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
+import { hasEntityMarkers } from "./codeterm/entityMarkers";
 import { parseCoordinationReport } from "./codeterm/coordinationReport";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
@@ -494,7 +495,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       if (effectiveOrigin?.kind === "neighbor") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "command") return <CommandBody commands={effectiveOrigin.commands} body={message.content} />;
-      const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text) || hasYoutubeMarkers(text)
+      const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text) || hasYoutubeMarkers(text) || hasEntityMarkers(text)
         ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : text;
       if (message.segments) return renderUserContent(content, false, renderText);
       const userAttachments = userMessageAttachments(content, attachments);

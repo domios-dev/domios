@@ -890,6 +890,20 @@ function readEntrySnapshot(
   return entries.get(entryKey(entryId, peerKey))?.snapshot ?? EMPTY_SNAPSHOT;
 }
 
+/** The all-apps snapshot outside React, for chat cards, of this machine or a paired one; the first subscriber loads it. */
+export function subscribeAllAppsSnapshot(listener: () => void, peerId?: string | null): () => void {
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const peerKey = explicitPeerId ?? currentPeerKey();
+  const stop = subscribeEntry(GLOBAL_ENTRY_ID, peerKey, explicitPeerId, true, listener);
+  const entry = entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey));
+  if (!entry || (!entry.snapshot.loaded && !entry.inFlight)) void refreshAllApps(explicitPeerId);
+  return stop;
+}
+
+export function readAllAppsSnapshot(peerId?: string | null): WorkspaceAppsSnapshot {
+  return readEntrySnapshot(GLOBAL_ENTRY_ID, normalizeAppPeerId(peerId) ?? currentPeerKey(), true);
+}
+
 export function useAllApps(enabled = true, peerId?: string | null) {
   const explicitPeerId = normalizeAppPeerId(peerId);
   const peerKey = explicitPeerId ?? currentPeerKey();

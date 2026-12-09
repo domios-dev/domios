@@ -54,6 +54,7 @@ import {
   buildShowcaseToolTimeline,
   type ShowcaseSectionMeta,
 } from "./showcaseFixtures";
+import { createShowcaseEntityHost } from "./showcaseEntityFixtures";
 import {
   createShowcaseMediaRegistry,
   type ShowcaseMediaRegistry,
@@ -484,6 +485,7 @@ export function ChatShowcase() {
       askAbout: (request) => {
         fireAction(`Action fired: askAbout -> "${request.title}"`);
       },
+      entities: createShowcaseEntityHost(fireAction),
       inspectMedia: openInspector,
     }),
     [mentionBinding, choiceStore, fireAction, openInspector],
