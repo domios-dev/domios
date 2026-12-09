@@ -157,6 +157,10 @@ impl SpawnAgentParams {
             spawned_by_tab_id: json_str(params, "spawned_by_tab_id"),
             team_id: json_str(params, "team_id"),
             creator_tab_id: json_str(params, "creator_tab_id"),
+            detach_from_team: params
+                .get("detach_from_team")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             ownership: params
                 .get("ownership")
                 .cloned()

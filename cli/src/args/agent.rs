@@ -453,14 +453,18 @@ pub enum AgentAction {
         /// Why this Worker needs an unplanned task.
         #[arg(long, allow_hyphen_values = true)]
         reason: Option<String>,
-        /// Attach this roleless agent to an existing Team, mirroring `tab new
-        /// --team`. The calling tab (CODETERM_TAB_ID) must already belong to
-        /// that Team. Rejected together with --plan-task, and with every --role
-        /// but Orchestrator: a plan-bound agent takes its Team from that
-        /// binding. `--team <id> --role orchestrator` is the recovery add for a
-        /// Team whose Orchestrator is gone and carries no other spawn flag.
+        /// Explicit Team membership cross-check for a roleless agent; spawns
+        /// from a Team member already inherit that Team by default. The calling
+        /// tab (CODETERM_TAB_ID) must already belong to that Team. Rejected
+        /// together with --plan-task, and with every --role but Orchestrator: a
+        /// plan-bound agent takes its Team from that binding. `--team <id> --role
+        /// orchestrator` is the recovery add for a Team whose Orchestrator is
+        /// gone and carries no other spawn flag.
         #[arg(long, value_name = "TEAM_ID", conflicts_with = "plan_task")]
         team: Option<String>,
+        /// Keep this agent outside the calling tab's Team.
+        #[arg(long, conflicts_with = "team")]
+        no_team: bool,
         /// Declared execution intent. Plain mutating Workers require a task binding;
         /// Worker kinds may mutate task-less and default to `mutating`.
         #[arg(long = "execution-intent", value_parser = ["read_only", "mutating"])]

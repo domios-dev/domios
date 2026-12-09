@@ -256,6 +256,7 @@ pub(super) fn handle(
         tags,
         reason,
         team,
+        no_team,
         execution_intent,
         sandbox,
         authorized_gates,
@@ -608,6 +609,9 @@ pub(super) fn handle(
             }
         }
     }
+    if no_team {
+        body["detach_from_team"] = serde_json::json!(true);
+    }
     if let Some(intent) = execution_intent {
         body["execution_intent"] = serde_json::json!(intent);
         body["provider_reserve_pct"] = serde_json::json!(provider_reserve_pct);
@@ -618,10 +622,13 @@ pub(super) fn handle(
     if non_user_facing {
         body["audience"] = serde_json::json!("automation");
     }
-    // Record the spawner's tab for report-routing fallback.
+    // Record the spawner's tab for report-routing fallback and local Team inheritance.
     if let Some(spawner) = crate::nonempty_env("CODETERM_TAB_ID") {
         if !spawner.is_empty() {
             body["spawned_by_tab_id"] = serde_json::json!(spawner);
+            if cloud.is_none() && body.get("creator_tab_id").is_none() {
+                body["creator_tab_id"] = serde_json::json!(spawner);
+            }
         }
     }
     if let Some(cloud_target) = cloud {

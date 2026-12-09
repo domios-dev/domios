@@ -52,6 +52,7 @@ pub(super) fn into_params(
         spawned_by_tab_id: body.spawned_by_tab_id,
         team_id: body.team_id,
         creator_tab_id: body.creator_tab_id,
+        detach_from_team: body.detach_from_team,
         ownership,
         remote_origin_peer_id: None,
         model: body.model,

@@ -90,14 +90,17 @@ fn spawn_agent_params_carry_the_team_attach_pair_from_the_wire() {
         "agent": "claude",
         "team_id": "team_alpha",
         "creator_tab_id": "tab_manager",
+        "detach_from_team": true,
     }))
     .unwrap();
     assert_eq!(params.team_id.as_deref(), Some("team_alpha"));
     assert_eq!(params.creator_tab_id.as_deref(), Some("tab_manager"));
+    assert!(params.detach_from_team);
 
     let bare = SpawnAgentParams::from_json(&serde_json::json!({ "agent": "claude" })).unwrap();
     assert!(bare.team_id.is_none());
     assert!(bare.creator_tab_id.is_none());
+    assert!(!bare.detach_from_team);
 }
 
 #[test]
