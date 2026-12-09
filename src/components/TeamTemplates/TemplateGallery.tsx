@@ -206,12 +206,11 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
     ? { kind: "refused", reason: choice.blocked!.refusal }
     : choice.catalogStatuses[templateCatalogKey(summary)];
   const isCurrent = (summary: TemplateSummary) => summary.name === current.name && (!choice.chosen || summary.version === current.version);
-  // The catalog's entry carries the "good for" lines and authors the built-in fallback summary lacks.
-  const shown = entries.find((summary) => same(summary, selected))
-    ?? catalog?.templates.find((summary) => summary.name === selected.name && (!selected.version || summary.version === selected.version))
-    ?? selected;
-  const shownStatus = status(shown);
-  const shownTitle = templateTitle(shown);
+  // The catalog's entry carries the "good for" lines and authors the built-in fallback summary lacks. A filter or search
+  // that hides the selected team shows the first visible one instead, so Use never acts on a team the list hides.
+  const matches = (summary: TemplateSummary) => summary.name === selected.name && (!selected.version || summary.version === selected.version);
+  const shown: TemplateSummary | null = entries.find(matches) ?? entries[0] ?? (catalog ? null : selected);
+  const shownStatus = shown ? status(shown) : undefined;
   const use = (summary: TemplateSummary) => {
     if (isCurrent(summary)) choice.backToForm();
     else choice.choose(summary);
@@ -236,7 +235,7 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
         {/* A fixed height, so the dialog keeps its size while the filter or the shown team changes. */}
         <ul className={`template-gallery-list flex flex-col gap-0.5 overflow-y-auto p-1.5 ${isDragOver ? "opacity-40" : ""}`} aria-label="Templates" aria-busy={!catalog}>
           {entries.map((summary) => (
-            <TemplateCard key={`${summary.name}@${summary.version}`} summary={summary} selected={same(summary, selected)} current={isCurrent(summary)} status={status(summary)} choice={choice} footerRef={footerRef}
+            <TemplateCard key={`${summary.name}@${summary.version}`} summary={summary} selected={shown !== null && same(summary, shown)} current={isCurrent(summary)} status={status(summary)} choice={choice} footerRef={footerRef}
               confirming={confirming !== null && same(summary, confirming)}
               onSelect={() => setSelected(summary)} onUse={() => use(summary)} onExport={onExport} onDelete={() => setConfirming(summary)} onCancelDelete={() => setConfirming(null)}
               onConfirmDelete={() => { choice.remove(summary); setConfirming(null); }} />
@@ -249,7 +248,7 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
         <div className="template-gallery-detail overflow-y-auto">
           {isDragOver
             ? <div className="grid h-full place-items-center text-[12px] text-[var(--ct-muted-fg)]">Release to preview</div>
-            : <TemplateDetail summary={shown} preview={shownStatus?.kind === "ready" ? shownStatus.preview : undefined} current={isCurrent(shown)} />}
+            : shown && <TemplateDetail summary={shown} preview={shownStatus?.kind === "ready" ? shownStatus.preview : undefined} current={isCurrent(shown)} />}
         </div>
       </div>
       {/* Pinned like the form's footer, so a refusal above never pushes Use out of the dialog. */}
@@ -259,9 +258,9 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
             ? <span role="alert">{choice.notice}</span>
             : <>Drop a <code>.team</code>, <code>.team.yaml</code> or folder on the list<OpenPackage choice={choice} /></>}
         </div>
-        <Button variant="primary" className="w-full text-xs sm:w-auto" data-testid="template-use" disabled={!usable} onClick={() => use(shown)}>
-          {isCurrent(shown) ? `Keep ${shownTitle}` : `Use ${shownTitle}`}
-        </Button>
+        {shown && <Button variant="primary" className="w-full text-xs sm:w-auto" data-testid="template-use" disabled={!usable} onClick={() => use(shown)}>
+          {isCurrent(shown) ? `Keep ${templateTitle(shown)}` : `Use ${templateTitle(shown)}`}
+        </Button>}
       </PinnedFooter>
     </div>
   );

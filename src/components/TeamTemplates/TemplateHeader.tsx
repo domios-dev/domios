@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { ChevronRight } from "lucide-react";
 import { templatePurpose, templateTitle, type TemplateSummary } from "../../lib/teamTemplates/startModel";
 import { Button } from "../shared/Button";
@@ -9,9 +10,10 @@ export function TemplateHeader({ summary, onChange }: {
   onChange: () => void;
 }) {
   const title = templateTitle(summary);
+  const labelId = useId();
   return (
-    <div data-testid="template-header">
-      <div className="mb-1.5 text-[12px] font-medium text-[var(--ct-muted-fg)]" aria-hidden="true">Team</div>
+    <div data-testid="template-header" role="group" aria-labelledby={labelId}>
+      <div id={labelId} className="mb-1.5 text-[12px] font-medium text-[var(--ct-muted-fg)]">Team</div>
       <div className="ct-card ct-card--static flex items-center gap-3 py-2.5 pl-3 pr-2.5">
         <TemplateIcon icon={summary.icon} size={34} />
         <div className="min-w-0 flex-1">

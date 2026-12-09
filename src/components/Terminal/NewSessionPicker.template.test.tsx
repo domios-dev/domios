@@ -499,6 +499,46 @@ describe("Team template start in the session dialog", () => {
     expect(review.querySelector('section[aria-label="Workers on demand"] [data-authority]')).toBeNull();
   });
 
+  it("names the Team field, keeps the current team without a new preview and returns focus to Change team", async () => {
+    await renderPicker();
+    const field = dialog().querySelector('[data-testid="template-header"]')!;
+    expect(field.getAttribute("role")).toBe("group");
+    expect(document.getElementById(field.getAttribute("aria-labelledby")!)?.textContent).toBe("Team");
+    await click(button("Change team"));
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Default team");
+    const previews = fixture.templates.preview.mock.calls.length;
+    await click(button("Keep Default team"));
+    expect(dialog().querySelector('[data-testid="template-gallery"]')).toBeNull();
+    expect(fixture.templates.preview.mock.calls).toHaveLength(previews);
+    expect(document.activeElement).toBe(dialog().querySelector('[data-testid="template-change"]'));
+  });
+
+  it("steps back from Choose a team to the form on Escape before Escape closes the dialog", async () => {
+    await renderPicker();
+    await click(button("Change team"));
+    const escape = () => act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })); });
+    await escape();
+    expect(dialog().querySelector('[data-testid="template-gallery"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(dialog().querySelector('[data-testid="template-change"]'));
+    await escape();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows the first visible team when a search hides the selected one, so Use never acts on a hidden team", async () => {
+    await renderPicker();
+    await click(button("Change team"));
+    await click(buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk")));
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Research desk");
+    await type(dialog().querySelector<HTMLInputElement>('input[type="search"]')!, "Video");
+    const pressed = Array.from(dialog().querySelectorAll('[aria-label="Templates"] button[aria-pressed="true"]'));
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0].textContent).toContain("Video studio");
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Video studio");
+    expect(button("Use Research desk")).toBeUndefined();
+    expect(button("Use Video studio")).toBeDefined();
+  });
+
   it("keeps card identity concise and its full description available on hover", async () => {
     await renderPicker();
     await click(button("Change team"));

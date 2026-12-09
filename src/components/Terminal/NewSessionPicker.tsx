@@ -300,11 +300,16 @@ export function NewSessionPicker({
     };
   }, [visibleProviders, remoteMachineId]);
 
+  // Escape steps back out of Choose a team before it closes the dialog.
+  const escapeToFormRef = useRef<(() => void) | null>(null);
+  escapeToFormRef.current = choice.mode === "pair" && templates.view.kind === "gallery" ? templates.backToForm : null;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || busy) return;
       event.preventDefault();
-      onClose();
+      const backToForm = escapeToFormRef.current;
+      if (backToForm) backToForm();
+      else onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
