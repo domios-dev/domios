@@ -1,5 +1,17 @@
 import type { ChatViewportGeometry, ChatViewportMode } from "./chatViewport";
 
+export interface ChatViewportNotice extends ChatViewportGeometry {
+  pinned: boolean;
+}
+
+/** A write that moved neither the scroll position, the scroller's sizes nor the follow mode leaves nothing new to read. */
+export function shouldNotifyChatViewportChange(previous: ChatViewportNotice | null, next: ChatViewportNotice): boolean {
+  return previous == null
+    || previous.scrollTop !== next.scrollTop
+    || chatViewportLayoutChanged(previous, next)
+    || previous.pinned !== next.pinned;
+}
+
 export function chatViewportLayoutChanged(before: ChatViewportGeometry, after: ChatViewportGeometry): boolean {
   return before.scrollHeight !== after.scrollHeight || before.clientHeight !== after.clientHeight;
 }
