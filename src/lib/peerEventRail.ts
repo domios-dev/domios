@@ -224,6 +224,7 @@ function openPeerLink(
           publish({
             type: "workspace-app-placement",
             data: {
+              ...(typeof data.request_id === "string" ? { request_id: data.request_id } : {}),
               action: data.action,
               app_id: data.app_id,
               workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",

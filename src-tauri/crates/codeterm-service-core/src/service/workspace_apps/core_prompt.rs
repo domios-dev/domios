@@ -107,15 +107,28 @@ pub fn format_core_app_prompt_line(entry: &CoreAppPromptEntry) -> Option<String>
     let launch_suffix =
         format!(" \u{2014} launch: `domios app launch {slug} --scope <tab|team|general>`");
 
-    let cli_cmd = entry
+    let has_cli_entry = entry
         .cli
         .as_ref()
-        .and_then(|spec| clean_single_line(&spec.command));
-    let cli_help = entry
-        .cli
-        .as_ref()
-        .and_then(|spec| spec.help.as_deref())
-        .and_then(clean_single_line);
+        .and_then(|spec| spec.entry.as_deref())
+        .is_some_and(|e| !e.trim().is_empty());
+    let cli_cmd = if has_cli_entry {
+        Some(format!("domios app run {slug}"))
+    } else {
+        entry
+            .cli
+            .as_ref()
+            .and_then(|spec| clean_single_line(&spec.command))
+    };
+    let cli_help = if has_cli_entry {
+        Some(format!("domios app run {slug} --help"))
+    } else {
+        entry
+            .cli
+            .as_ref()
+            .and_then(|spec| spec.help.as_deref())
+            .and_then(clean_single_line)
+    };
 
     let mut suffixes = Vec::with_capacity(3);
     if let Some(cmd) = cli_cmd.as_deref() {

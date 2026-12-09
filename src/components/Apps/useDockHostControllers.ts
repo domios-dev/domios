@@ -10,7 +10,9 @@ import { DEV_BUILD } from "../../lib/devBuild";
 import type { Notification } from "../../lib/notificationTypes";
 import {
   resolveAppScope,
+  submitWorkspaceAppPlacementResult,
   subscribeWorkspaceAppPlacement,
+  updateWorkspaceAppPlacementHost,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type WorkspaceAppPlacementEvent,
@@ -57,18 +59,55 @@ export function placementRefusalNotice(
   };
 }
 
+function createPlacementHostId(): string {
+  const random =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return `host_${random}`;
+}
+
 export function useWorkspaceAppPlacementSync(params: {
   subscribedPeersKey: string;
   activeWorkspaceIdRef: MutableRefObject<string | null>;
   getViewport: () => ViewportSize;
-  /** The server already answered the caller, so a refusal must surface to the owner here. */
+  hostReady?: boolean;
   onRefused: (notice: Omit<Notification, "timestamp" | "read">) => void;
 }): void {
-  const { subscribedPeersKey, activeWorkspaceIdRef, getViewport } = params;
+  const { subscribedPeersKey, activeWorkspaceIdRef, getViewport, hostReady = true } = params;
   const onRefusedRef = useRef(params.onRefused);
   onRefusedRef.current = params.onRefused;
+  const hostIdRef = useRef<string | null>(null);
+  if (!hostIdRef.current) {
+    hostIdRef.current = createPlacementHostId();
+  }
 
   useEffect(() => {
+    const hostId = hostIdRef.current!;
+    const peerIds = subscribedPeersKey ? subscribedPeersKey.split(",").filter(Boolean) : [];
+    const registerAll = () => {
+      void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "upsert" }).catch(() => {});
+      for (const peerId of peerIds) {
+        void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "upsert" }, peerId).catch(
+          () => {},
+        );
+      }
+    };
+    const unregisterAll = () => {
+      void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "remove" }).catch(() => {});
+      for (const peerId of peerIds) {
+        void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "remove" }, peerId).catch(
+          () => {},
+        );
+      }
+    };
+
+    registerAll();
+    const handleFocus = () => registerAll();
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleFocus);
+    }
+
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
       const appId = event.app_id;
       const workspaceId = event.workspace_id || activeWorkspaceIdRef.current || "";
@@ -92,6 +131,18 @@ export function useWorkspaceAppPlacementSync(params: {
       });
       if (!result.ok) {
         if (DEV_BUILD) console.warn("[workspace-apps] placement refused:", event, result.error);
+        if (event.request_id) {
+          void submitWorkspaceAppPlacementResult(
+            appId,
+            {
+              request_id: event.request_id,
+              ok: false,
+              error: result.error,
+              message: result.message,
+            },
+            event.peerId ?? null,
+          ).catch(() => {});
+        }
         onRefusedRef.current(placementRefusalNotice(event, result.message));
         return;
       }
@@ -117,18 +168,52 @@ export function useWorkspaceAppPlacementSync(params: {
           workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);
         }
       }
+      if (event.request_id) {
+        const entry = workspaceAppWindowStore.get().entries[appId];
+        const appliedZone =
+          event.action === "dock"
+            ? (result.event.zone ?? zone ?? null)
+            : event.action === "focus"
+              ? (result.event.zone ?? null)
+              : null;
+        const appliedTarget =
+          event.action === "undock" ? (result.event.target ?? target) : null;
+        const appliedMode =
+          entry?.mode ??
+          (event.action === "dock"
+            ? "docked"
+            : event.action === "undock"
+              ? target === "floating"
+                ? "floating"
+                : "full"
+              : "full");
+        void submitWorkspaceAppPlacementResult(
+          appId,
+          {
+            request_id: event.request_id,
+            ok: true,
+            zone: appliedZone,
+            target: appliedTarget,
+            mode: appliedMode,
+            reopened_collapsed: result.event.reopenedCollapsed,
+          },
+          event.peerId ?? null,
+        ).catch(() => {});
+      }
     };
 
     const unsubs: Array<() => void> = [subscribeWorkspaceAppPlacement(handlePlacement)];
-    if (subscribedPeersKey) {
-      for (const peerId of subscribedPeersKey.split(",")) {
-        if (peerId) unsubs.push(subscribeWorkspaceAppPlacement(handlePlacement, peerId));
-      }
+    for (const peerId of peerIds) {
+      unsubs.push(subscribeWorkspaceAppPlacement(handlePlacement, peerId));
     }
     return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleFocus);
+      }
+      unregisterAll();
       for (const fn of unsubs) fn();
     };
-  }, [activeWorkspaceIdRef, getViewport, subscribedPeersKey]);
+  }, [activeWorkspaceIdRef, getViewport, hostReady, subscribedPeersKey]);
 }
 
 export function useDockDividerControllers(params: {

@@ -10,6 +10,8 @@ import {
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type WorkspaceAppPlacementEvent,
+  type WorkspaceAppPlacementHostPayload,
+  type WorkspaceAppPlacementResultPayload,
 } from "../../lib/workspaceApps";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
@@ -224,5 +226,126 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
 
     expect(byTestId("dock-zone-slot-top")).not.toBeNull();
     expect(workspaceAppWindowStore.get().lastPlacementEvent?.reopenedCollapsed).toBe(true);
+  });
+
+  it("registers placement host and acknowledges applied placements and zone_full refusals", () => {
+    const hostEvents: WorkspaceAppPlacementHostPayload[] = [];
+    const results: Array<{ appId: string; payload: WorkspaceAppPlacementResultPayload }> = [];
+    __setWorkspaceAppsClientForTest({
+      list: async () => ({ active: [], saved: [] }),
+      localOrigin: async () => "http://127.0.0.1:41000",
+      releaseLocalOrigin: async () => undefined,
+      updatePlacementHost: async (payload) => {
+        hostEvents.push(payload);
+      },
+      submitPlacementResult: async (appId, payload) => {
+        results.push({ appId, payload });
+      },
+    });
+
+    const app1 = makeApp("app-1", "One");
+    const app2 = makeApp("app-2", "Two");
+    const app3 = makeApp("app-3", "Three");
+    renderHost([app1, app2, app3]);
+
+    expect(hostEvents.some((ev) => ev.action === "upsert" && ev.host_id.startsWith("host_"))).toBe(
+      true,
+    );
+
+    act(() => {
+      emitPlacement({
+        request_id: "plc_dock_1",
+        action: "dock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        zone: "top",
+        actor: "agent",
+        caller_tab_id: "tab-agent-1",
+        reopen_collapsed: true,
+      });
+    });
+    expect(results[results.length - 1]).toEqual({
+      appId: "app-1",
+      payload: {
+        request_id: "plc_dock_1",
+        ok: true,
+        zone: "top",
+        target: null,
+        mode: "docked",
+        reopened_collapsed: false,
+      },
+    });
+
+    act(() => {
+      emitPlacement({
+        request_id: "plc_focus_1",
+        action: "focus",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        actor: "agent",
+        caller_tab_id: "tab-agent-1",
+        reopen_collapsed: true,
+      });
+    });
+    expect(results[results.length - 1]).toEqual({
+      appId: "app-1",
+      payload: {
+        request_id: "plc_focus_1",
+        ok: true,
+        zone: "top",
+        target: null,
+        mode: "docked",
+        reopened_collapsed: false,
+      },
+    });
+
+    // Fill bottom-right (capacity 2) so a 3rd dock refuses with zone_full and reports ok: false.
+    act(() => {
+      workspaceAppWindowStore.dockApp("app-2", "ws-1", "bottom-right");
+      workspaceAppWindowStore.dockApp("app-3", "ws-1", "bottom-right");
+    });
+    act(() => {
+      emitPlacement({
+        request_id: "plc_full_1",
+        action: "dock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        zone: "bottom-right",
+        actor: "agent",
+        caller_tab_id: "tab-agent-1",
+        reopen_collapsed: true,
+      });
+    });
+    expect(results[results.length - 1]).toMatchObject({
+      appId: "app-1",
+      payload: {
+        request_id: "plc_full_1",
+        ok: false,
+        error: "zone_full",
+      },
+    });
+
+    act(() => {
+      emitPlacement({
+        request_id: "plc_undock_1",
+        action: "undock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        target: "floating",
+        actor: "agent",
+        caller_tab_id: "tab-agent-1",
+      });
+    });
+    expect(results[results.length - 1]).toEqual({
+      appId: "app-1",
+      payload: {
+        request_id: "plc_undock_1",
+        ok: true,
+        zone: null,
+        target: "floating",
+        mode: "floating",
+        reopened_collapsed: false,
+      },
+    });
   });
 });

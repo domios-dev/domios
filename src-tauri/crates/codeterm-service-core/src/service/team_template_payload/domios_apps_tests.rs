@@ -463,6 +463,8 @@ fn x_domios_apps_round_trip_when_cli_and_skill_and_reject_invalid_values() {
     app.when = vec!["make a video".into(), "edit video".into()];
     app.cli = Some(AppCliSpec {
         command: "vs".into(),
+        entry: Some("cli/vs.mjs".into()),
+        runtime: Some("node".into()),
         help: Some("vs --help".into()),
     });
     app.skill = Some("video-studio".into());

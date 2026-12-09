@@ -291,6 +291,17 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
       if (targetPeer) return;
       await localJson("POST", `/api/apps/${encodeURIComponent(appId)}/inspect-result`, payload);
     },
+    updatePlacementHost(payload) {
+      return requestVoid("POST", "/api/apps/placement-host", payload, targetPeer);
+    },
+    submitPlacementResult(appId, payload) {
+      return requestVoid(
+        "POST",
+        `/api/apps/${encodeURIComponent(appId)}/placement-result`,
+        payload,
+        targetPeer,
+      );
+    },
     async releaseLocalOrigin(peerId, appId, frameId) {
       const query = new URLSearchParams({ peer: peerId, app: appId, frame: frameId });
       await localJson("DELETE", `/api/apps/local-origin?${query}`);

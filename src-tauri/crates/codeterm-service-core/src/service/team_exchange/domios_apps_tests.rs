@@ -91,6 +91,8 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             ],
             cli: Some(crate::service::workspace_apps::AppCliSpec {
                 command: "office-cli".into(),
+                entry: None,
+                runtime: None,
                 help: Some("office-cli --help".into()),
             }),
             skill: Some("agent-office-3d".into()),
@@ -346,6 +348,8 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
         installed.cli,
         Some(crate::service::workspace_apps::AppCliSpec {
             command: "office-cli".into(),
+            entry: None,
+            runtime: None,
             help: Some("office-cli --help".into()),
         })
     );
@@ -574,6 +578,8 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
                 when: vec!["check team status board".into()],
                 cli: Some(crate::service::workspace_apps::AppCliSpec {
                     command: "sb".into(),
+                    entry: None,
+                    runtime: None,
                     help: Some("sb --help".into()),
                 }),
                 skill: Some("status-board".into()),
@@ -633,6 +639,8 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
         snap.saved[0].cli,
         Some(crate::service::workspace_apps::AppCliSpec {
             command: "sb".into(),
+            entry: None,
+            runtime: None,
             help: Some("sb --help".into()),
         })
     );

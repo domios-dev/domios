@@ -118,6 +118,8 @@ pub struct CapabilityAppEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     pub editable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,6 +301,8 @@ pub struct SavedWorkspaceApp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<AppForkProvenance>,
@@ -352,6 +356,8 @@ pub struct ActiveAppInstance {
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -416,6 +422,8 @@ pub struct OpenWorkspaceAppRequest {
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default)]
@@ -516,6 +524,8 @@ pub struct SaveWorkspaceAppRequest {
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default)]
@@ -676,9 +686,40 @@ pub struct UndockWorkspaceAppRequest {
     pub target: AppUndockTarget,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveAppCliRequest {
+    pub slug: String,
+    #[serde(default)]
+    pub instance: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmbiguousInstanceCandidate {
+    pub app_id: String,
+    pub scope: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedAppCliPlan {
+    pub app_id: String,
+    pub slug: String,
+    pub scope: AppScope,
+    pub program: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prefix_args: Vec<String>,
+    pub entry_path: String,
+    pub payload_dir: String,
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unset_env: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkspaceAppPlacementResponse {
     pub ok: bool,
+    #[serde(default = "default_true")]
+    pub applied: bool,
     pub action: String,
     pub app_id: String,
     pub workspace_id: String,
@@ -686,6 +727,8 @@ pub struct WorkspaceAppPlacementResponse {
     pub zone: Option<AppDockZone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<AppUndockTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub actor: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_tab_id: Option<String>,
@@ -725,6 +768,30 @@ pub enum WorkspaceAppError {
         reasons: Vec<String>,
         message: String,
     },
+    AppNotRunning {
+        slug: String,
+        message: String,
+    },
+    AmbiguousInstance {
+        slug: String,
+        candidates: Vec<AmbiguousInstanceCandidate>,
+        message: String,
+    },
+    CliEntryMissing {
+        slug: String,
+        message: String,
+    },
+    PlacementFailed {
+        code: String,
+        app_id: String,
+        action: String,
+        message: String,
+    },
+    PlacementTimeout {
+        app_id: String,
+        action: String,
+        message: String,
+    },
     InvalidPackage(String),
     PayloadTooLarge(String),
     OwnerOnly(String),
@@ -748,7 +815,12 @@ impl fmt::Display for WorkspaceAppError {
             | Self::AppBundledWithPlugin { message, .. }
             | Self::AppIsCore { message, .. }
             | Self::AppNotAvailable { message, .. }
-            | Self::ConsentRequired { message, .. } => f.write_str(message),
+            | Self::ConsentRequired { message, .. }
+            | Self::AppNotRunning { message, .. }
+            | Self::AmbiguousInstance { message, .. }
+            | Self::CliEntryMissing { message, .. }
+            | Self::PlacementFailed { message, .. }
+            | Self::PlacementTimeout { message, .. } => f.write_str(message),
             Self::InvalidPackage(msg)
             | Self::PayloadTooLarge(msg)
             | Self::OwnerOnly(msg)

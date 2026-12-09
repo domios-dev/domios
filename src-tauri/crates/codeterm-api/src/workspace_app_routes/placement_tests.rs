@@ -25,6 +25,127 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
     assert_eq!(status, StatusCode::OK, "open failed: {opened}");
     let app_id = opened["app_id"].as_str().expect("app_id").to_string();
 
+    // Without a connected placement host, dock fails immediately with a named error.
+    let (st, no_host) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/dock"),
+        Some(&h.tab_a_token),
+        Some(json!({ "zone": "top" })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "expected 503: {no_host}"
+    );
+    assert_eq!(no_host["ok"], false);
+    assert_eq!(no_host["error"], "placement_owner_unavailable");
+
+    // Agent tabs cannot register as a placement host; owner UI can.
+    let (st, _) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/placement-host",
+        Some(&h.tab_a_token),
+        Some(json!({ "host_id": "agent_fake", "action": "upsert" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/placement-host",
+        Some(OWNER_TOKEN),
+        Some(json!({ "host_id": "owner_desktop_1", "action": "upsert" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Deterministic placement owner acks events synchronously via the registry relay.
+    let reject_next_zone = std::sync::Arc::new(parking_lot::Mutex::new(Option::<String>::None));
+    let reject_zone_clone = reject_next_zone.clone();
+    let svc_for_ack = h.fixture.service.clone();
+    let _placement_sub = h
+        .fixture
+        .ui
+        .listen("workspace-app-placement", move |payload| {
+            let req_id = payload["request_id"]
+                .as_str()
+                .expect("request_id")
+                .to_string();
+            let target_app = payload["app_id"].as_str().expect("app_id").to_string();
+            let action = payload["action"].as_str().expect("action");
+            let zone = payload.get("zone").and_then(|v| v.as_str());
+            let target = payload.get("target").and_then(|v| v.as_str());
+            let refused_zone = reject_zone_clone.lock().clone();
+            let reply = if action == "dock" && refused_zone.as_deref() == zone && zone.is_some() {
+                codeterm_service_core::service::workspace_apps::SubmitPlacementResultRequest {
+                    request_id: req_id,
+                    ok: false,
+                    zone: None,
+                    target: None,
+                    mode: None,
+                    reopened_collapsed: false,
+                    error: Some("zone_full".into()),
+                    message: Some(format!("Dock zone '{}' is full", zone.unwrap())),
+                }
+            } else {
+                let parsed_zone = match zone {
+                    Some("top") => {
+                        Some(codeterm_service_core::service::workspace_apps::AppDockZone::Top)
+                    }
+                    Some("bottom") => {
+                        Some(codeterm_service_core::service::workspace_apps::AppDockZone::Bottom)
+                    }
+                    Some("bottom-right") => Some(
+                        codeterm_service_core::service::workspace_apps::AppDockZone::BottomRight,
+                    ),
+                    Some("right") => {
+                        Some(codeterm_service_core::service::workspace_apps::AppDockZone::Right)
+                    }
+                    _ => None,
+                };
+                let parsed_target = match target {
+                    Some("floating") => Some(
+                        codeterm_service_core::service::workspace_apps::AppUndockTarget::Floating,
+                    ),
+                    Some("tab") => {
+                        Some(codeterm_service_core::service::workspace_apps::AppUndockTarget::Tab)
+                    }
+                    _ => None,
+                };
+                let mode = match action {
+                    "dock" => Some("docked".to_string()),
+                    "undock" => Some(
+                        if target == Some("floating") {
+                            "floating"
+                        } else {
+                            "full"
+                        }
+                        .to_string(),
+                    ),
+                    _ => Some("docked".to_string()),
+                };
+                codeterm_service_core::service::workspace_apps::SubmitPlacementResultRequest {
+                    request_id: req_id,
+                    ok: true,
+                    zone: parsed_zone,
+                    target: parsed_target,
+                    mode,
+                    reopened_collapsed: action != "undock",
+                    error: None,
+                    message: None,
+                }
+            };
+            let delivered = svc_for_ack
+                .workspace_apps()
+                .submit_placement_result(&target_app, reply)
+                .expect("submit placement result");
+            assert!(delivered);
+        });
+
     // Controller tab A can dock into all four zones, focus, and undock to floating/tab.
     for zone in ["top", "bottom", "bottom-right", "right"] {
         let (st, resp) = send_json(
@@ -37,12 +158,45 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
         .await;
         assert_eq!(st, StatusCode::OK, "dock {zone} failed: {resp}");
         assert_eq!(resp["ok"], true);
+        assert_eq!(resp["applied"], true);
         assert_eq!(resp["action"], "dock");
         assert_eq!(resp["zone"], zone);
+        assert_eq!(resp["mode"], "docked");
         assert_eq!(resp["actor"], "agent");
         assert_eq!(resp["caller_tab_id"], h.tab_a);
         assert_eq!(resp["reopen_collapsed"], true);
     }
+
+    // Placement owner refusing a full zone returns 409 zone_full.
+    *reject_next_zone.lock() = Some("top".into());
+    let (st, full_resp) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/dock"),
+        Some(&h.tab_a_token),
+        Some(json!({ "zone": "top" })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::CONFLICT,
+        "expected 409 zone_full: {full_resp}"
+    );
+    assert_eq!(full_resp["ok"], false);
+    assert_eq!(full_resp["error"], "zone_full");
+    *reject_next_zone.lock() = None;
+
+    // Unknown app returns 404 not_found.
+    let (st, missing_resp) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/app_missing/dock",
+        Some(&h.tab_a_token),
+        Some(json!({ "zone": "top" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "expected 404: {missing_resp}");
+    assert_eq!(missing_resp["error"], "not_found");
 
     let (st, resp) = send_json(
         &h.state,
@@ -257,4 +411,75 @@ async fn open_launch_and_open_link_emit_focus_flag_from_caller_identity() {
     .await;
     assert_eq!(st, StatusCode::OK, "owner open-link failed: {owner_link}");
     assert_eq!(take_open_link_focus(&h.fixture), vec![Some(true)]);
+}
+
+#[tokio::test]
+async fn resolve_cli_route_enforces_scope_authority_and_returns_env_plan() {
+    let h = setup();
+    let app_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(app_dir.path().join("cli")).unwrap();
+    std::fs::write(app_dir.path().join("index.html"), "<h1>Stroika</h1>").unwrap();
+    std::fs::write(
+        app_dir.path().join("cli/stroika.mjs"),
+        "console.log('ok');\n",
+    )
+    .unwrap();
+
+    let (st, opened) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(&h.tab_a_token),
+        Some(json!({
+            "title": "Stroika",
+            "icon": "home",
+            "description": "Town game",
+            "dir": app_dir.path().to_string_lossy(),
+            "save": true,
+            "slug": "stroika",
+            "cli": {
+                "command": "stroika",
+                "entry": "cli/stroika.mjs",
+                "help": "stroika --help"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "open stroika failed: {opened}");
+    let app_id = opened["app_id"].as_str().expect("app_id").to_string();
+
+    let (st, plan) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/resolve-cli",
+        Some(&h.tab_a_token),
+        Some(json!({ "slug": "stroika" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "resolve-cli failed: {plan}");
+    assert_eq!(plan["app_id"], app_id);
+    assert_eq!(plan["slug"], "stroika");
+    assert_eq!(plan["env"]["DOMIOS_CALLER_TAB_ID"], h.tab_a);
+    assert_eq!(plan["env"]["DOMIOS_CALLER_AGENT"], "Builder");
+    assert!(plan["env"]["DOMIOS_APP_URL"]
+        .as_str()
+        .is_some_and(|u| !u.is_empty()));
+    assert!(plan["env"]["DOMIOS_APP_DATA_DIR"]
+        .as_str()
+        .is_some_and(|p| p.ends_with("stroika")));
+
+    // Foreign tab B cannot resolve tab A's tab-scoped app.
+    let (st, err) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/resolve-cli",
+        Some(&h.tab_b_token),
+        Some(json!({ "slug": "stroika" })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "foreign tab should be forbidden: {err}"
+    );
 }

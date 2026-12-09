@@ -58,6 +58,8 @@ const CLIENT_METHODS: Record<keyof WorkspaceAppsClient, true> = {
   dropFiles: true,
   updateInspectFrame: true,
   submitInspectResult: true,
+  updatePlacementHost: true,
+  submitPlacementResult: true,
   localOrigin: true,
   releaseLocalOrigin: true,
 };

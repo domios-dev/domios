@@ -31,7 +31,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Tabs, reading, send, todos | `tab list\|inspect\|get-text\|search\|chat\|respond\|todo`, `send`, `todo write` | `ROUTING`, `ORCHESTRATION-TASKS` |
 | Stale/wrong agent binding | `tab rebind`, `tab repair --from-evidence`, `tab adopt-agent` | `API-REPAIR` |
 | Utility shells, servers, WSL | `tab new --purpose dev\|qa\|build`, `tab restart\|timeout`, `--shell wsl:<distro>` | `TAB-LIFECYCLE` |
-| Workspace Apps & surfaces | `app search\|--help` (`--backend-cmd`), `surface list\|open\|close` (no `send`) | `APP-AUTHORING`, `WORKSPACE-APPS`, `SURFACES` |
+| Workspace Apps & surfaces | `app search\|run\|--help` (`--backend-cmd`), `surface list\|open\|close` (no `send`) | `APP-AUTHORING`, `WORKSPACE-APPS`, `SURFACES` |
 | Agents: spawn, switch, sleep, login, report | `agent spawn\|restart\|sleep\|switch-provider\|login\|report\|providers\|models\|acp` | `API-SPAWN`, `PROVIDER-SWITCH` |
 | Usage, credits, child history | `agent usage read\|reset`, `agent child-history`, `agent turns` | `API-CLI` |
 | Becoming an Orchestrator | `agent set-orchestrator`, `agent spawn --role orchestrator` | `AGENT-CONTROL` |

@@ -142,6 +142,8 @@ fn sample_manifest(slug: &str) -> DomappManifest {
         when: vec!["inspect sample".to_string()],
         cli: Some(AppCliSpec {
             command: "sample-cli".to_string(),
+            entry: None,
+            runtime: None,
             help: Some("sample-cli --help".to_string()),
         }),
         skill: Some("sample-skill".to_string()),
@@ -247,6 +249,8 @@ fn round_trip_export_and_import_preserves_files_byte_equal_with_provenance_and_s
             when: vec!["run demo tool".into()],
             cli: Some(AppCliSpec {
                 command: "demo".into(),
+                entry: None,
+                runtime: None,
                 help: Some("demo --help".into()),
             }),
             skill: Some("demo-tool".into()),

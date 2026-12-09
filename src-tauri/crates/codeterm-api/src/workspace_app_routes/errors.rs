@@ -83,6 +83,74 @@ pub(super) fn map_error(error: WorkspaceAppError) -> Refusal {
                 "message": message,
             })),
         ),
+        WorkspaceAppError::AppNotRunning { slug, message } => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": "app_not_running",
+                "slug": slug,
+                "message": message,
+            })),
+        ),
+        WorkspaceAppError::AmbiguousInstance {
+            slug,
+            candidates,
+            message,
+        } => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "ambiguous_instance",
+                "slug": slug,
+                "candidates": candidates,
+                "message": message,
+            })),
+        ),
+        WorkspaceAppError::CliEntryMissing { slug, message } => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "cli_entry_missing",
+                "slug": slug,
+                "message": message,
+            })),
+        ),
+        WorkspaceAppError::PlacementFailed {
+            code,
+            app_id,
+            action,
+            message,
+        } => {
+            let status = if code == "placement_owner_unavailable" {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::CONFLICT
+            };
+            (
+                status,
+                Json(json!({
+                    "ok": false,
+                    "error": code,
+                    "app_id": app_id,
+                    "action": action,
+                    "message": message,
+                })),
+            )
+        }
+        WorkspaceAppError::PlacementTimeout {
+            app_id,
+            action,
+            message,
+        } => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({
+                "ok": false,
+                "error": "placement_timeout",
+                "app_id": app_id,
+                "action": action,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::InvalidPackage(message) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": "invalid_package", "message": message })),

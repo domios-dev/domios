@@ -147,9 +147,18 @@ fn render_apps(value: &Value) -> String {
             .and_then(|c| c.get("command"))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
+        let cli_entry = app
+            .get("cli")
+            .and_then(|c| c.get("entry"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
         let cli_help = app
             .get("cli")
             .and_then(|c| c.get("help"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let cli_run = app
+            .get("run")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
         let skill = app
@@ -259,7 +268,14 @@ fn render_apps(value: &Value) -> String {
             running.join(", ")
         };
         line.push_str(&format!("  running: {running_text}"));
-        if let Some(cmd) = cli_cmd {
+        if cli_entry.is_some() || cli_run.is_some() {
+            let run_help = cli_run
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("domios app run {slug} --help"));
+            line.push_str(&format!(
+                "  cli: `domios app run {slug}` (help: `{run_help}`)"
+            ));
+        } else if let Some(cmd) = cli_cmd {
             match cli_help {
                 Some(help) => line.push_str(&format!("  cli: `{cmd}` (help: `{help}`)")),
                 None => line.push_str(&format!("  cli: `{cmd}`")),
@@ -487,5 +503,34 @@ mod tests {
             1
         );
         assert!(out.contains("apps channel (offline): Offline — showing cached official apps."));
+    }
+
+    #[test]
+    fn capabilities_render_runnable_domios_app_run_form_for_cli_entry_apps() {
+        let out = render(&json!({
+            "methods": ["system.identify"],
+            "plugins": [],
+            "apps": [
+                {
+                    "slug": "stroika",
+                    "title": "Stroika",
+                    "description": "Town builder",
+                    "when": ["play stroika"],
+                    "installed_scopes": ["team:team_1"],
+                    "running": ["app_3e323abf"],
+                    "cli": {"command": "stroika", "entry": "cli/stroika.mjs", "help": "stroika --help"},
+                    "run": "domios app run stroika --help",
+                    "editable": true,
+                    "launch": "domios app launch stroika --scope team|general|tab"
+                }
+            ]
+        }));
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("app stroika (Stroika)"))
+            .expect("stroika line");
+        assert!(
+            line.contains("cli: `domios app run stroika` (help: `domios app run stroika --help`)")
+        );
     }
 }

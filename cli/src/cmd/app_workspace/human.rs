@@ -113,9 +113,16 @@ pub(super) fn instance_summary_lines(value: &Value) -> Vec<String> {
     }
     if let Some(cli) = value.get("cli").filter(|v| v.is_object()) {
         if let Some(cmd) = str_field(cli, "command") {
-            match str_field(cli, "help") {
-                Some(help) => lines.push(format!("cli: {cmd} (help: {help})")),
-                None => lines.push(format!("cli: {cmd}")),
+            let slug = str_field(value, "slug");
+            if let (Some(_), Some(slug)) = (str_field(cli, "entry"), slug) {
+                lines.push(format!(
+                    "cli: domios app run {slug} (help: domios app run {slug} --help)"
+                ));
+            } else {
+                match str_field(cli, "help") {
+                    Some(help) => lines.push(format!("cli: {cmd} (help: {help})")),
+                    None => lines.push(format!("cli: {cmd}")),
+                }
             }
         }
     }
@@ -441,8 +448,16 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
         }
         AppAction::Focus { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);
-            vec![format!("Focused {id}")]
+            let line = if let Some(zone) = str_field(value, "zone") {
+                format!("Focused {id} (docked in {zone})")
+            } else if let Some(mode) = str_field(value, "mode") {
+                format!("Focused {id} ({mode})")
+            } else {
+                format!("Focused {id}")
+            };
+            vec![line]
         }
+        AppAction::Run { .. } => Vec::new(),
         AppAction::Logs { .. } => {
             let lines: Vec<String> = value
                 .get("lines")
@@ -462,7 +477,15 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             }
         }
         AppAction::Docs { .. } => match value.get("content").and_then(Value::as_str) {
-            Some(content) => vec![content.trim_end().to_string()],
+            Some(content) => {
+                let mut lines = Vec::new();
+                if let Some(run) = str_field(value, "run") {
+                    lines.push(format!("CLI: `{run}`"));
+                    lines.push(String::new());
+                }
+                lines.push(content.trim_end().to_string());
+                lines
+            }
             None => vec!["(no SKILL.md bundled)".to_string()],
         },
         AppAction::Embeds { slug } => {

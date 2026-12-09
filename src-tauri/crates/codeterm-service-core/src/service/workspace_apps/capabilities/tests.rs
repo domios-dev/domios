@@ -72,32 +72,80 @@ fn discovery_metadata_validation_normalizes_valid_inputs_and_rejects_bad_ones() 
     assert_eq!(
         validate_cli_spec(&AppCliSpec {
             command: " vs ".into(),
+            entry: None,
+            runtime: None,
             help: Some(" vs --help ".into()),
         })
         .unwrap(),
         AppCliSpec {
             command: "vs".into(),
+            entry: None,
+            runtime: None,
             help: Some("vs --help".into()),
         }
     );
     assert_eq!(
         validate_cli_spec(&AppCliSpec {
             command: "vs".into(),
+            entry: None,
+            runtime: None,
             help: Some("   ".into()),
         })
         .unwrap(),
         AppCliSpec {
             command: "vs".into(),
+            entry: None,
+            runtime: None,
             help: None,
         }
     );
+    assert_eq!(
+        validate_cli_spec(&AppCliSpec {
+            command: "stroika".into(),
+            entry: Some("cli/stroika.mjs".into()),
+            runtime: None,
+            help: Some("stroika --help".into()),
+        })
+        .unwrap(),
+        AppCliSpec {
+            command: "stroika".into(),
+            entry: Some("cli/stroika.mjs".into()),
+            runtime: None,
+            help: Some("stroika --help".into()),
+        }
+    );
+    assert!(validate_cli_spec(&AppCliSpec {
+        command: "stroika".into(),
+        entry: Some("../escape.mjs".into()),
+        runtime: None,
+        help: None,
+    })
+    .is_err());
+    assert!(validate_cli_spec(&AppCliSpec {
+        command: "stroika".into(),
+        entry: Some("/abs/stroika.mjs".into()),
+        runtime: None,
+        help: None,
+    })
+    .is_err());
+    assert!(validate_cli_spec(&AppCliSpec {
+        command: "stroika".into(),
+        entry: None,
+        runtime: Some("node".into()),
+        help: None,
+    })
+    .is_err());
     assert!(validate_cli_spec(&AppCliSpec {
         command: "   ".into(),
+        entry: None,
+        runtime: None,
         help: None,
     })
     .is_err());
     assert!(validate_cli_spec(&AppCliSpec {
         command: "vs\nrm".into(),
+        entry: None,
+        runtime: None,
         help: None,
     })
     .is_err());
@@ -131,6 +179,8 @@ fn projection_filters_apps_scopes_and_running_instances_by_caller_visibility() {
     general_app.when = vec!["make a short video".into()];
     general_app.cli = Some(AppCliSpec {
         command: "vs".into(),
+        entry: None,
+        runtime: None,
         help: Some("vs --help".into()),
     });
     general_app.skill = Some("media-studio".into());
@@ -210,6 +260,8 @@ fn projection_filters_apps_scopes_and_running_instances_by_caller_visibility() {
         media_a1.cli,
         Some(AppCliSpec {
             command: "vs".into(),
+            entry: None,
+            runtime: None,
             help: Some("vs --help".into()),
         })
     );
@@ -325,6 +377,8 @@ fn manifest_when_cli_skill_round_trip_through_save_hot_upgrade_launch_and_capabi
                 when: Some(vec!["make a short video".into(), "edit video".into()]),
                 cli: Some(AppCliSpec {
                     command: "vs".into(),
+                    entry: None,
+                    runtime: None,
                     help: Some("vs --help".into()),
                 }),
                 skill: Some("video-studio".into()),
@@ -338,6 +392,8 @@ fn manifest_when_cli_skill_round_trip_through_save_hot_upgrade_launch_and_capabi
         opened.cli,
         Some(AppCliSpec {
             command: "vs".into(),
+            entry: None,
+            runtime: None,
             help: Some("vs --help".into()),
         })
     );
@@ -369,6 +425,8 @@ fn manifest_when_cli_skill_round_trip_through_save_hot_upgrade_launch_and_capabi
         upgraded.cli,
         Some(AppCliSpec {
             command: "vs".into(),
+            entry: None,
+            runtime: None,
             help: Some("vs --help".into()),
         })
     );

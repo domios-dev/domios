@@ -231,6 +231,8 @@ pub fn build_surface_catalog(
             when: bounded_when_phrases(&input.plugin_keywords),
             cli: Some(AppCliSpec {
                 command: format!("domios plugin {}", input.plugin_id),
+                entry: None,
+                runtime: None,
                 help: Some(format!("domios plugin {} help", input.plugin_id)),
             }),
             skill: None,

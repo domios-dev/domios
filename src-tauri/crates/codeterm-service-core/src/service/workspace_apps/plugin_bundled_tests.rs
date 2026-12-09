@@ -47,6 +47,8 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
         when: vec!["open vault".into()],
         cli: Some(super::types::AppCliSpec {
             command: "vault".into(),
+            entry: None,
+            runtime: None,
             help: None,
         }),
         skill: Some("vault".into()),
