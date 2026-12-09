@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { guideQuestionLabel } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
 import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime } from "@codeterm/chat-ui";
@@ -155,12 +155,20 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
     ? deliverySend.remoteFailure : undefined;
   const error = deliverySend && !remoteFailure ? deliveryError(deliverySend) : null;
   const transcriptionFailed = deliveryView === "failed" && Boolean(deliverySend?.draft?.recordedVoiceAttachments.length) && isTranscriptionFailure(error);
-  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend) ? () => context.retrySend(deliverySend.id) : undefined;
-  const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? () => context.deleteSend(deliverySend.id) : undefined;
-  const onEdit = !remoteFailure && deliverySend && canEditChatSend(deliverySend) ? () => editChatDelivery(context.tabId, deliverySend) : undefined;
+  // Stable handlers keep the memoized message row and its menu consumers still when this row renders again.
+  const { retrySend, deleteSend, forkFrom, revertTo, tabId } = context;
+  const sendId = deliverySend?.id;
+  const retry = useCallback(() => { if (sendId) retrySend(sendId); }, [retrySend, sendId]);
+  const remove = useCallback(() => { if (sendId) deleteSend(sendId); }, [deleteSend, sendId]);
+  const edit = useCallback(() => { if (deliverySend) editChatDelivery(tabId, deliverySend); }, [deliverySend, tabId]);
+  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend) ? retry : undefined;
+  const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? remove : undefined;
+  const onEdit = !remoteFailure && deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
   const turnId = messageTurnId(msg);
+  const fork = useCallback(() => { if (turnId) forkFrom(turnId); }, [forkFrom, turnId]);
+  const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
@@ -182,8 +190,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           sourceOrdinal={sourceOrdinal}
           ariaLabel={guideQuestion ? `Question from the Guide. ${guideQuestion}` : ariaLabel}
           onDelete={onRemove}
-          onForkFromHere={turnId && forkable ? () => context.forkFrom(turnId) : undefined}
-          onRevertToHere={turnId && revertible ? () => context.revertTo(turnId) : undefined}
+          onForkFromHere={turnId && forkable ? fork : undefined}
+          onRevertToHere={turnId && revertible ? revert : undefined}
           selected={selected}
           joinNext={joinNext}
           selecting={selecting}

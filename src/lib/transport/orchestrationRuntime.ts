@@ -1,3 +1,4 @@
+import { withLinkedSignal } from "../abortLink";
 import type { TransportClient } from "../transportClient";
 import { createOrchestrationTransport } from "./orchestration";
 import { createTeamTemplatesTransport, type TeamTemplatesTransport } from "./teamTemplates";
@@ -27,9 +28,9 @@ export function configureOrchestrationTransport(injected: TransportClient): void
   const signal = generation.signal;
   client = injected;
   const scoped: Pick<TransportClient, "json"> = {
-    json: (method, path, body, opts) => injected.json(method, path, body, {
-      ...opts, signal: opts?.signal ? AbortSignal.any([signal, opts.signal]) : signal,
-    }),
+    json: (method, path, body, opts) => opts?.signal
+      ? withLinkedSignal([signal, opts.signal], linked => injected.json(method, path, body, { ...opts, signal: linked }))
+      : injected.json(method, path, body, { ...opts, signal }),
   };
   transport = createOrchestrationTransport(scoped);
   templates = createTeamTemplatesTransport(scoped);

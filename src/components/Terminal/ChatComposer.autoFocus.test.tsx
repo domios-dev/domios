@@ -43,7 +43,6 @@ function emptySecureInput(overrides: Partial<SecureInputContextValue> = {}): Sec
   return {
     requests: [],
     dismissedIds: new Set(),
-    dockedTabIds: new Set(),
     submit: async () => { throw new Error("not used"); },
     refuse: async () => {},
     dismiss: () => {},

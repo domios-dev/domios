@@ -1,11 +1,12 @@
 import { useMemo } from "react";
-import { useSecureInputContext } from "./SecureInputContext";
+import { useSecureInputContext, useSecureInputDockedTabIds } from "./SecureInputContext";
 import { SecureInputRequestCard } from "./SecureInputRequestCard";
 import { selectGlobalFloatingSecureInputRequests } from "./secureInputUiModel";
 
 export function SecureInputRequestHost() {
-  const { requests, dismissedIds, dockedTabIds, submit, refuse, dismiss } =
+  const { requests, dismissedIds, submit, refuse, dismiss } =
     useSecureInputContext();
+  const dockedTabIds = useSecureInputDockedTabIds();
 
   const visible = useMemo(
     () =>

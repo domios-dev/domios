@@ -1,8 +1,16 @@
-import { act, useCallback, useState } from "react";
+import { act, memo, useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../../lib/daemonRuntime", () => ({
+  selectedDaemonTransport: { localJson: vi.fn(async () => ({ requests: [] })) },
+}));
+vi.mock("../../lib/bridge", () => ({ listen: vi.fn(async () => () => {}) }));
+
 import {
   SecureInputContext,
+  SecureInputDockedTabsContext,
+  SecureInputProvider,
   useTabSecureInput,
   type SecureInputContextValue,
 } from "./SecureInputContext";
@@ -85,7 +93,6 @@ function ProviderHarness({
   const ctx: SecureInputContextValue = {
     requests,
     dismissedIds: new Set(),
-    dockedTabIds,
     submit: vi.fn(async () => sampleRequest({ status: "delivered" })),
     refuse: vi.fn(async () => {}),
     dismiss: vi.fn(),
@@ -93,11 +100,45 @@ function ProviderHarness({
   };
   return (
     <SecureInputContext.Provider value={ctx}>
-      {children}
-      <SecureInputRequestHost />
+      <SecureInputDockedTabsContext.Provider value={dockedTabIds}>
+        {children}
+        <SecureInputRequestHost />
+      </SecureInputDockedTabsContext.Provider>
     </SecureInputContext.Provider>
   );
 }
+
+const composerRenders = new Map<string, number>();
+const CountingComposer = memo(function CountingComposer({ tabId, isActive }: { tabId: string; isActive: boolean }) {
+  composerRenders.set(tabId, (composerRenders.get(tabId) ?? 0) + 1);
+  useTabSecureInput(tabId, isActive);
+  return null;
+});
+
+describe("SecureInputProvider render fan-out", () => {
+  it("a tab switch re-renders only the composers whose activity changed", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const tabs = ["tab-a", "tab-b", "tab-c"];
+    const render = (active: string) => root.render(
+      <SecureInputProvider>
+        {tabs.map((tabId) => <CountingComposer key={tabId} tabId={tabId} isActive={tabId === active} />)}
+      </SecureInputProvider>,
+    );
+    try {
+      await act(async () => render("tab-a"));
+      composerRenders.clear();
+      await act(async () => render("tab-b"));
+      expect(composerRenders.get("tab-c") ?? 0).toBe(0);
+      expect(composerRenders.get("tab-a")).toBeGreaterThan(0);
+      expect(composerRenders.get("tab-b")).toBeGreaterThan(0);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+});
 
 describe("TabSecureInputDock and composer wiring", () => {
   it("docks the card prominently above the composer, focuses the masked input, updates composer placeholder, and deduplicates the global host", async () => {

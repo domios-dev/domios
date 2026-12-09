@@ -1,4 +1,4 @@
-import { invoke } from "../../lib/bridge";
+import { invoke, isPtyDeadError } from "../../lib/bridge";
 import { relayRemoteTabAction } from "../../lib/remoteTabRoute";
 import { classifyTabTarget, parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { PtyInputWriteQueue } from "./ptyInputWriteQueue";
@@ -25,8 +25,11 @@ const queue = new PtyInputWriteQueue(
     });
   },
   (targetId, dataLength, error) => {
-    const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    console.error("[terminal-input] PTY write burst failed", { targetId, dataLength, reason });
+    // A closing tab's PTY is already gone when its last queued bytes (e.g. focus reports) land.
+    if (!isPtyDeadError(error)) {
+      const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      console.error("[terminal-input] PTY write burst failed", { targetId, dataLength, reason });
+    }
     window.dispatchEvent(
       new CustomEvent(TERMINAL_INPUT_WRITE_FAILED_EVENT, { detail: { targetId } }),
     );

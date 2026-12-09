@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLatestCallback } from "../../../hooks/useLatestCallback";
+import { withLinkedSignal } from "../../../lib/abortLink";
 import { DICTATION_PCM_BYTES } from "../../../lib/transport/dictation";
 import {
   createLiveTranscriptCaptureTransport,
@@ -294,8 +295,8 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
       recording.queueSize++;
       recording.tail = recording.tail.then(async () => {
         if (owned.current !== recording) return;
-        const signal = AbortSignal.any([recording.io.signal, AbortSignal.timeout(55_000)]);
-        const update = await recording.transport.frame(lease, ++recording.sequence, data, signal);
+        const sequence = ++recording.sequence;
+        const update = await withLinkedSignal([recording.io.signal], signal => recording.transport.frame(lease, sequence, data, signal), 55_000);
         if (owned.current === recording && !recording.pauseReason && mounted.current) {
           setProvisional(update.provisional);
           setRevision(value => value + 1);

@@ -26,7 +26,8 @@ import {
   type ChatContentAnchor,
 } from "./chatScrollAnchor";
 
-import { chatLayoutScrollTarget, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, shouldCaptureChatAnchor, shouldRevealNewerChatRows } from "./chatScrollDecisions";
+import { chatLayoutScrollTarget, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
+  shouldRevealNewerChatRows, type ChatViewportNotice } from "./chatScrollDecisions";
 import { chatOverflowAnchorFor } from "./chatAnchorAuthority";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatRevealIndex } from "./chatAnchorModel";
@@ -125,6 +126,7 @@ export function useChatScroll({
   const contentAnchorRef = useRef<ChatContentAnchor | null>(initial.anchor);
   const visibleSnapshotRef = useRef<{ key: string; state: ChatScrollState | null }>({ key: sessionKey, state: persisted });
   const hookScrollTopRef = useRef<number | null>(null);
+  const notifiedViewportRef = useRef<ChatViewportNotice | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedRef = useRef(new Set<Element>());
   const onModeChangeRef = useRef(onModeChange);
@@ -176,6 +178,11 @@ export function useChatScroll({
     setPersistedChatScrollState(sessionKeyRef.current, state);
   }, [active, loading]);
 
+  // A shown session reads its viewport on the first write again, whatever an earlier showing last reported.
+  useLayoutEffect(() => {
+    notifiedViewportRef.current = null;
+  }, [active, sessionKey]);
+
   useLayoutEffect(() => {
     if (!active) return;
     const snapshot = visibleSnapshotRef.current;
@@ -195,6 +202,9 @@ export function useChatScroll({
     if (el.scrollTop !== before) {
       hookScrollTopRef.current = el.scrollTop;
     }
+    const notice = { ...lastViewportRef.current, pinned: modeRef.current === "pinned" };
+    if (!shouldNotifyChatViewportChange(notifiedViewportRef.current, notice)) return;
+    notifiedViewportRef.current = notice;
     onViewportChange?.();
   }, [onViewportChange, userScrollingRef]);
 

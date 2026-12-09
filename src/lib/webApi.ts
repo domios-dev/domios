@@ -2,6 +2,7 @@ import { browserUploadBody } from "./browserUploadBody";
 import { baseDaemonTransport, daemonTransportForPeer, DAEMON_TOKEN_PREFIX } from "./daemonBootstrap";
 import { decodeTransportResponse, type TransportClient } from "./transportClient";
 import { withRestRequestSignal } from "./restTimeoutPolicy";
+import { linkAbortSignals } from "./abortLink";
 export { TransportError as WebApiError } from "./transportClient";
 
 import { RELAY_PROTOCOL_VERSION } from "./types";
@@ -165,21 +166,17 @@ export async function webFetch(
 ): Promise<Response> {
   const generation = requestContextGeneration;
   const target = relayTarget();
-  const controller = new AbortController();
-  requestControllers.add(controller);
-  const externalSignal = init.signal;
-  const abortFromExternal = () => controller.abort(externalSignal?.reason);
-  if (externalSignal?.aborted) abortFromExternal();
-  else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
-
+  const link = linkAbortSignals([init.signal ?? undefined]);
+  requestControllers.add(link.controller);
   try {
-    const requestInit = { ...init, signal: controller.signal };
+    const requestInit = { ...init, signal: link.signal };
+    // `request` drains the body before resolving, so a caller or peer-context abort also reaches the body read.
     const response = await daemonTransportForPeer(target?.id).request!(path, requestInit);
     assertWebRequestContext(generation);
     return response;
   } finally {
-    requestControllers.delete(controller);
-    externalSignal?.removeEventListener("abort", abortFromExternal);
+    requestControllers.delete(link.controller);
+    link.release();
   }
 }
 
