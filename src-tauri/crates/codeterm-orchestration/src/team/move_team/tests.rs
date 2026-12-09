@@ -49,7 +49,8 @@ fn move_team_relocates_record_members_sleeping_utility_plan_and_crons() {
     let sauron_path = codeterm_paths::strip_verbatim_prefix(&sauron_dir.display().to_string());
     let sauron_sub_path = codeterm_paths::strip_verbatim_prefix(&sauron_sub.display().to_string());
     let rekap_path = codeterm_paths::strip_verbatim_prefix(&rekap_dir.display().to_string());
-    let rekap_sub_path = format!("{}/sub", rekap_path.replace('\\', "/"));
+    let rekap_sub_path =
+        codeterm_paths::strip_verbatim_prefix(&rekap_dir.join("sub").display().to_string());
 
     let (mut mux, orch) = MultiplexerState::new();
     let ws_a = mux.find_workspace_for_tab(&orch).unwrap();
@@ -516,14 +517,27 @@ fn destination_selector_prefers_exact_workspace_name_over_id_prefix() {
 #[test]
 fn move_team_rebases_subfolder_plan_and_canonical_repo_root() {
     let temp = tempfile::tempdir().unwrap();
+    let instance_dir = temp.path().join("instance");
     let repo_a = temp.path().join("repo_a");
     let repo_a_sub = repo_a.join("sub");
     let repo_b = temp.path().join("repo_b");
     let repo_b_sub = repo_b.join("sub");
-    std::fs::create_dir_all(repo_a.join(".git")).unwrap();
+    std::fs::create_dir_all(&instance_dir).unwrap();
     std::fs::create_dir_all(&repo_a_sub).unwrap();
-    std::fs::create_dir_all(repo_b.join(".git")).unwrap();
     std::fs::create_dir_all(&repo_b_sub).unwrap();
+    for repo in [&repo_a, &repo_b] {
+        let out = codeterm_service_core::process_util::git_command()
+            .current_dir(repo)
+            .arg("init")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git init failed in {}: {}",
+            repo.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     let repo_a_root = codeterm_paths::strip_verbatim_prefix(&repo_a.display().to_string());
     let repo_a_sub_path = codeterm_paths::strip_verbatim_prefix(&repo_a_sub.display().to_string());
     let repo_b_root = codeterm_paths::strip_verbatim_prefix(&repo_b.display().to_string());
@@ -539,8 +553,27 @@ fn move_team_rebases_subfolder_plan_and_canonical_repo_root() {
         .create_workspace("RepoB".into(), Some(repo_b_sub_path.clone()))
         .id;
 
-    let instance = open_instance_with_mux(temp.path(), mux);
+    // Keep the fixture store out of repo ancestors so .codeterm-test-project-root does not
+    // short-circuit project_root() before Git repo-root resolution runs.
+    let instance = open_instance_with_mux(&instance_dir, mux);
     let svc = &instance.fixture.service;
+
+    assert_eq!(
+        codeterm_paths::normalize_cwd(
+            &codeterm_plan::service_plan::paths::project_root(&repo_a_sub)
+                .display()
+                .to_string(),
+        ),
+        codeterm_paths::normalize_cwd(&repo_a_root)
+    );
+    assert_eq!(
+        codeterm_paths::normalize_cwd(
+            &codeterm_plan::service_plan::paths::project_root(&repo_b_sub)
+                .display()
+                .to_string(),
+        ),
+        codeterm_paths::normalize_cwd(&repo_b_root)
+    );
 
     let mut plan = Plan::new(
         "Subfolder plan".into(),
