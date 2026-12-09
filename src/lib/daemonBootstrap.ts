@@ -4,6 +4,7 @@ import { installWebDiagnosticPort } from "./webDiagnosticPort";
 import { type TokenSource, type TransportClient } from "./transportClient";
 import type { MuxCarrier } from "./streamMuxModel";
 import { withStreamMux } from "./streamMux";
+import { bufferedResponse } from "./settledFetch";
 
 export interface DaemonBootstrap { origin: string; token: TokenSource; frontendOrigin?: string; muxCarrier?: MuxCarrier }
 export interface ReloadCredentials { apiOrigin: string; token: string }
@@ -37,6 +38,12 @@ export function readReloadCredentials(storage: Pick<Storage, "getItem">): Reload
   return { apiOrigin: parsed.apiOrigin, token: parsed.token };
 }
 
+// Every raw response app code receives is already drained into bytes, so a status-only caller cannot leave a body readable.
+function drainedRequests(client: TransportClient): TransportClient {
+  const request = client.request;
+  return request ? { ...client, request: (path, init, local) => request(path, init, local).then(bufferedResponse) } : client;
+}
+
 let bootstrap: DaemonBootstrap | undefined;
 let base: TransportClient | undefined;
 let eventSubscriptions: ReturnType<typeof createEventSubscriptionRegistry> | undefined;
@@ -66,7 +73,7 @@ export function configureDaemonTransport(input: DaemonBootstrap | ReloadCredenti
   const client = withStreamMux({ ...bootstrap, onGatewayState: gateway });
   if (eventSubscriptions) eventSubscriptions.replace(client.subscribe);
   else eventSubscriptions = createEventSubscriptionRegistry(client.subscribe);
-  base = shareEventSubscriptions(client, eventSubscriptions);
+  base = drainedRequests(shareEventSubscriptions(client, eventSubscriptions));
   peers.clear();
   for (const listener of listeners) listener(base);
   return base;
@@ -102,7 +109,7 @@ export function daemonTransportForPeer(peerId?: string): TransportClient {
   if (!peerId) return client;
   if (!peers.has(peerId)) {
     const peer = withStreamMux({ ...bootstrap!, relayPeerId: peerId, onGatewayState: gateway });
-    peers.set(peerId, { ...peer, subscribe(path, listener, options) {
+    peers.set(peerId, { ...drainedRequests(peer), subscribe(path, listener, options) {
       if (eventStreamKey(path)?.startsWith("/api/events/stream")) {
         const url = new URL(path, client.origin());
         const params = new URLSearchParams({ peer: peerId, path: url.pathname });

@@ -1,3 +1,5 @@
+import { linkAbortSignals } from "./abortLink";
+
 export const REST_READ_TIMEOUT_MS = 30_000;
 // Above the daemon's 120s mesh relay budget, so the server's delivery classification always answers first.
 export const REST_WRITE_TIMEOUT_MS = 130_000;
@@ -28,15 +30,12 @@ export async function withRestRequestSignal<T>(
   const caller = opts?.signal;
   if (timeoutMs === null) return run(caller);
   // AbortSignal.timeout/any stay rooted until the deadline fires, so long sessions accumulate them.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new DOMException("The operation timed out.", "TimeoutError")), timeoutMs);
-  const forward = () => controller.abort(caller?.reason);
-  if (caller?.aborted) forward();
-  else caller?.addEventListener("abort", forward, { once: true });
+  const link = linkAbortSignals([caller]);
+  const timer = setTimeout(() => link.controller.abort(new DOMException("The operation timed out.", "TimeoutError")), timeoutMs);
   try {
-    return await run(controller.signal);
+    return await run(link.signal);
   } finally {
     clearTimeout(timer);
-    caller?.removeEventListener("abort", forward);
+    link.release();
   }
 }
