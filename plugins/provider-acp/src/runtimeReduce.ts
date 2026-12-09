@@ -44,6 +44,18 @@ export function sanitizeSessionTitle(value:unknown):string | undefined {
   const trimmed=out.trim();
   return trimmed.length ? trimmed : undefined;
 }
+const EXPLICIT_ERROR_STOP_REASONS=new Set([
+  "error",
+  "failed",
+  "interrupted",
+  "provider_refused",
+  "rate_limit",
+  "rate_limited",
+  "context_length_exceeded",
+  "content_filter",
+  "timeout",
+  "deadline_exceeded",
+]);
 function stopReasonNotice(
   reason:string,
   detail?:string,
@@ -53,6 +65,7 @@ function stopReasonNotice(
   if (reason === "max_tokens") return {reason:"max_tokens",label:"Stopped at output limit",...(cleanDetail ? {detail:cleanDetail} : {})};
   if (reason === "max_turn_requests") return {reason:"max_turn_requests",label:"Stopped at turn limit",...(cleanDetail ? {detail:cleanDetail} : {})};
   if (reason === "refusal") return {reason:"refusal",label:"Agent refused this request",...(cleanDetail ? {detail:cleanDetail} : {})};
+  if (!EXPLICIT_ERROR_STOP_REASONS.has(reason)) return undefined;
   return {reason,label:cleanDetail ?? "",...(cleanDetail ? {detail:cleanDetail} : {})};
 }
 const json=(value:unknown):JsonValue=>value as JsonValue;

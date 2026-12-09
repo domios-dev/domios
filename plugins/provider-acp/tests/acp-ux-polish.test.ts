@@ -225,6 +225,11 @@ const baseCtx: RuntimeContext = {
   assert.ok(emptyRow && emptyRow.kind === "chatItem");
   assert.equal(emptyRow.item.content, "");
   assert.deepEqual(emptyRow.item.toolInput, { stopReason: "error" });
+
+  const unknownStopCtx = { ...baseCtx, threadId: "sess-unknown-stop" };
+  const unknownStopStream = reduceStream(unknownStopCtx, null, [], { prompt: 1, replay: 0, loading: false });
+  const unknownStop = settleStream(unknownStopCtx, unknownStopStream.state, "custom_vendor_noop");
+  assert.equal(unknownStop.events.some(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason"), false);
 }
 
 // 4. Under-the-hood HTTP MCP selection and automatic stdio fallback.
@@ -369,6 +374,43 @@ const baseCtx: RuntimeContext = {
   if (res2.kind === "refused") {
     assert.equal(res2.reason.code, "provider_refused");
     assert.equal(res2.reason.message, "");
+  }
+
+  const submit3: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-3", input: { text: "bare-data", attachments: [] }, settings: {} };
+  const plan3 = runtimePlan(bound, submit3);
+  const res3 = runtimeResponse(bound, submit3, plan3.state, {
+    kind: "error",
+    error: { code: -32603, message: "Internal error", data: "raw stack trace line 1\nraw stack trace line 2" },
+  });
+  assert.equal(res3.kind, "refused");
+  if (res3.kind === "refused") {
+    assert.equal(res3.reason.message, "Internal error");
+  }
+
+  const submit4: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-4", input: { text: "multiline-long", attachments: [] }, settings: {} };
+  const plan4 = runtimePlan(bound, submit4);
+  const longLine = `first line ${"x".repeat(400)}\nsecond line secret`;
+  const res4 = runtimeResponse(bound, submit4, plan4.state, {
+    kind: "error",
+    error: { code: -32603, message: "Internal error", data: { details: longLine } },
+  });
+  assert.equal(res4.kind, "refused");
+  if (res4.kind === "refused") {
+    assert.equal(res4.reason.message.includes("\n"), false);
+    assert.equal(res4.reason.message.includes("second line"), false);
+    assert.ok(res4.reason.message.length <= 300);
+  }
+
+  const submit5: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-5", input: { text: "auth", attachments: [] }, settings: {} };
+  const plan5 = runtimePlan(bound, submit5);
+  const res5 = runtimeResponse(bound, submit5, plan5.state, {
+    kind: "error",
+    error: { code: -32000, message: "Sign in required", data: { details: "https://login.example/device?code=SECRET-123" } },
+  });
+  assert.equal(res5.kind, "refused");
+  if (res5.kind === "refused") {
+    assert.equal(res5.reason.code, "authentication_required");
+    assert.equal(res5.reason.message, "Sign in required");
   }
 }
 

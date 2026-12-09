@@ -333,7 +333,10 @@ fn startup_deadline_on_a_trust_prompt_records_the_classified_reason() {
     {
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
-        assert_eq!(tab.boot_stage, None);
+        assert_eq!(
+            tab.boot_stage,
+            Some(crate::service::boot_stage::BootStage::LaunchDeadlineElapsed)
+        );
         assert_eq!(tab.lifecycle_epoch, Some(7));
         assert_eq!(
             tab.lifecycle_operation_id.as_deref(),

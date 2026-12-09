@@ -17,7 +17,7 @@ import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
 import { paneStateModel } from "../shared/paneStateModel";
 import { effectiveRestoreState, formatStoreMismatchDetails, runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
-import { tabFailure, tabLaunched } from "../../lib/tabFailure";
+import { activeBootFailureReason, tabFailure, tabLaunched } from "../../lib/tabFailure";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { chatLaunchFailureDescription } from "./chatSetupModel";
@@ -196,7 +196,7 @@ export const ChatSetupState = memo(function ChatSetupState({
       detail={tab.agent_runtime_state.reason} />;
   }
   const accessReason = [
-    tab?.boot_stage === "spawn_failed" ? tab.boot_failure_reason : null,
+    tab?.boot_stage === "spawn_failed" ? activeBootFailureReason(tab) : null,
     view.kind === "attach_failed" || view.kind === "launch_failed" ? view.reason : null,
   ].find(reason => reason?.startsWith("neighbor_restore_grant_required:"));
   const runtimeAccessRequired = tab?.agent_runtime_state?.state === "degraded"
@@ -252,7 +252,7 @@ export const ChatSetupState = memo(function ChatSetupState({
     <div className="h-full" data-testid="chat-setup-state" onKeyDown={handleKeyDown}>
       <RestoreStatePanel view={frozenRestore ?? (view.kind === "starting" ? transcriptLoadingStageView(tab ?? {}) : restoreStageView(tab ?? {}))} />
       {tab?.boot_stage === "launch_binding_unconfirmed" && !tab.agent_booting && <RecoveryNotice cause="runtime" severity="red" testId="chat-binding-unconfirmed"
-        {...restartRecovery("Restart", { title: "The agent hasn't connected yet", detail: "Restart it to continue.", details: tab.boot_failure_reason }, recovery, fresh)} />}
+        {...restartRecovery("Restart", { title: "The agent hasn't connected yet", detail: "Restart it to continue.", details: activeBootFailureReason(tab) }, recovery, fresh)} />}
     </div>
     </DeferredPresence>
   );

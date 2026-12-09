@@ -864,9 +864,10 @@ fn non_empty_reason(value: &str) -> Option<String> {
 fn runtime_failure_metadata(reason: &RuntimeFailure) -> (&'static str, Option<String>) {
     match reason {
         RuntimeFailure::Refused(msg) => ("provider_refused", non_empty_reason(msg)),
-        RuntimeFailure::ReplyRefused { status } => {
-            ("provider_refused", Some(format!("HTTP prompt reply ({status})")))
-        }
+        RuntimeFailure::ReplyRefused { status } => (
+            "provider_refused",
+            Some(format!("HTTP prompt reply ({status})")),
+        ),
         RuntimeFailure::ProtocolError { code, message } => (
             "protocol_error",
             non_empty_reason(message).or_else(|| Some(format!("Agent protocol error {code}"))),

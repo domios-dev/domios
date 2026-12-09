@@ -26,6 +26,11 @@ describe("describeTurnStop", () => {
       .toEqual({ title: "Turn failed — runtime gave no reason", continuable: false });
     expect(describeTurnStop("Response interrupted"))
       .toEqual({ title: "Response interrupted — runtime gave no reason", hint: "Continue to try again.", continuable: true });
+    expect(describeTurnStop("Error: Response interrupted (socket hang up)"))
+      .toEqual({ title: "Response was interrupted", hint: "Continue to try again.", detail: "socket hang up", continuable: true });
+    expect(describeTurnStop("Response interrupted: upstream closed"))
+      .toEqual({ title: "Response was interrupted", hint: "Continue to try again.", detail: "upstream closed", continuable: true });
+    expect(isBareTurnError("Error: Response interrupted (socket hang up)")).toBe(true);
   });
   it("recognises only bare runtime errors as stop notices, not ordinary prose", () => {
     expect(isBareTurnError("Error: token budget exhausted")).toBe(true);

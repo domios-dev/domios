@@ -23,7 +23,7 @@ export function composerSendPolicy(tab: Partial<Tab> | null | undefined) {
 export function chatSetupView(tab: Partial<Tab> | null | undefined, chatSessionAttached = false): ChatBodyView {
   if (hasExitedChatRecipient(tab) && !tab?.agent_booting) return { kind: "exited" };
   const launched = tabLaunched(tab);
-  if (tab?.boot_stage === "spawn_failed" && !launched) return { kind: "launch_failed", reason: tab.boot_failure_reason ?? null };
+  if (tab?.boot_stage === "spawn_failed" && !launched) return { kind: "launch_failed", reason: activeBootFailureReason(tab) };
   const currentLaunchBound = Boolean(tab?.agent_session_id?.trim() && tab.session_binding_nonce
     && tab.reported_session_binding_nonce === tab.session_binding_nonce);
   if (tab?.boot_stage !== "spawn_failed" && tab?.boot_stage !== "awaiting_owner_prompt"

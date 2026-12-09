@@ -33,7 +33,6 @@ import { ThreadRevertConfirmation } from "./ThreadRevertConfirmation";
 import { forkableTurnEnds } from "./messageForkModel";
 import { AskRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { MountedChatRows } from "./MountedChatRows";
-import { chatWindowRows } from "./chatWindowRowsModel";
 import { composerRunningTool, projectChatTranscriptActivity, supportsChatTranscriptActivity } from "./chatTranscriptActivity";
 import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation, submitUserText } from "./chatTurnTail";
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
@@ -394,8 +393,8 @@ function TabSessionChatBody({
   // A Stop the owner pressed shows once, as their note; the runtime's "Response was interrupted" echo of it hides.
   const ownerStopEchoes = useMemo(() => ownerStopEchoIds(enrichedMessages.map(({ msg }) => msg)), [enrichedMessages]);
   const renderedEnrichedMessages = useMemo(
-    () => transientChatRows(chatWindowRows(enrichedMessages.filter(({ msg }) => ownerStopEchoes.has(msg.id) ? false : setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
-      : !isSessionIntentOnlyMessage(msg) && (showRemoteState || snapshotReady || !firstTurnReady || isLocalSendRow(msg, localFirstTurnSends)))), transientChat),
+    () => transientChatRows(enrichedMessages.filter(({ msg }) => ownerStopEchoes.has(msg.id) ? false : setupView.kind !== "none" ? isLocalSendRow(msg, undelivered)
+      : !isSessionIntentOnlyMessage(msg) && (showRemoteState || snapshotReady || !firstTurnReady || isLocalSendRow(msg, localFirstTurnSends))), transientChat),
     [enrichedMessages, ownerStopEchoes, setupView.kind, snapshotReady, firstTurnReady, localFirstTurnSends, undelivered, showRemoteState, transientChat],
   );
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);

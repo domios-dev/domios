@@ -36,16 +36,13 @@ const REASON_CARRYING_BOOT_STAGES = new Set<BootStage>([
   "launch_binding_unconfirmed",
 ]);
 
-/** Only a failing or provisional boot stage (or an unstaged failure) carries a live boot failure reason. */
+/** Only a failing or provisional boot stage carries a live boot failure reason. */
 export function activeBootFailureReason(
   tab: Pick<Partial<Tab>, "boot_stage" | "boot_failure_reason"> | null | undefined,
 ): string | null {
   const reason = tab?.boot_failure_reason;
   if (!reason?.trim()) return null;
-  if (!tab?.boot_stage || REASON_CARRYING_BOOT_STAGES.has(tab.boot_stage)) {
-    return reason;
-  }
-  return null;
+  return tab?.boot_stage && REASON_CARRYING_BOOT_STAGES.has(tab.boot_stage) ? reason : null;
 }
 
 export function tabLaunched(tab: TabSessionFacts | null | undefined): boolean {

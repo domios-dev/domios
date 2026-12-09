@@ -14,5 +14,8 @@ export function hasChatWindowRow(message: NormalizedChatMessage): boolean {
 }
 
 export function chatWindowRows<T extends ChatWindowRowSource>(rows: readonly T[]): T[] {
-  return collapseRuntimeFailureRows(rows.filter(({ msg }) => hasChatWindowRow(msg)));
+  const renderable = rows.every(({ msg }) => hasChatWindowRow(msg))
+    ? rows
+    : rows.filter(({ msg }) => hasChatWindowRow(msg));
+  return collapseRuntimeFailureRows(renderable);
 }

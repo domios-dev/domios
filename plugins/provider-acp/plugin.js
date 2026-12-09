@@ -1464,12 +1464,25 @@ function sanitizeSessionTitle(value) {
   const trimmed = out.trim();
   return trimmed.length ? trimmed : void 0;
 }
+var EXPLICIT_ERROR_STOP_REASONS = /* @__PURE__ */ new Set([
+  "error",
+  "failed",
+  "interrupted",
+  "provider_refused",
+  "rate_limit",
+  "rate_limited",
+  "context_length_exceeded",
+  "content_filter",
+  "timeout",
+  "deadline_exceeded"
+]);
 function stopReasonNotice(reason, detail) {
   const cleanDetail = typeof detail === "string" && detail.trim() ? boundedText(detail.trim(), 1024).value : void 0;
   if (!reason || reason === "end_turn" || reason === "cancelled") return void 0;
   if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit", ...cleanDetail ? { detail: cleanDetail } : {} };
   if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit", ...cleanDetail ? { detail: cleanDetail } : {} };
   if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request", ...cleanDetail ? { detail: cleanDetail } : {} };
+  if (!EXPLICIT_ERROR_STOP_REASONS.has(reason)) return void 0;
   return { reason, label: cleanDetail ?? "", ...cleanDetail ? { detail: cleanDetail } : {} };
 }
 var json = (value) => value;
@@ -2677,11 +2690,20 @@ function request(method, params) {
   return { action: { kind: "request", call: { method, params } }, state: { method } };
 }
 var GENERIC_RPC_ERROR = /^(?:internal error|unknown error|server error|error)$/i;
+var MAX_RPC_ERROR_REASON_CHARS = 300;
+function firstLineBounded(value, maxChars = MAX_RPC_ERROR_REASON_CHARS) {
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) return headUnits(trimmed, maxChars);
+  }
+  return "";
+}
 function extractDetailText(value, depth = 0) {
   if (depth > 3 || value === null || value === void 0) return void 0;
   if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed ? headUnits(trimmed, 1e3) : void 0;
+    if (depth === 0) return void 0;
+    const line = firstLineBounded(value);
+    return line || void 0;
   }
   if (!record(value)) return void 0;
   for (const key of ["details", "detail", "message", "errorMessage", "reason", "description"]) {
@@ -2692,20 +2714,20 @@ function extractDetailText(value, depth = 0) {
   return void 0;
 }
 function rpcErrorReason(error) {
-  const message = typeof error.message === "string" ? error.message.trim() : "";
+  const message = typeof error.message === "string" ? firstLineBounded(error.message) : "";
   const detail = extractDetailText(error.data);
   if (!message) return detail ?? "";
   if (detail && !message.includes(detail)) {
-    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`, 1e3);
+    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`, MAX_RPC_ERROR_REASON_CHARS);
   }
-  return headUnits(message, 1e3);
+  return message;
 }
 function promptStopDetail(value) {
   for (const key of ["reason", "detail", "details", "message"]) {
-    const found = extractDetailText(value[key]);
+    const found = extractDetailText(value[key], 1);
     if (found) return found;
   }
-  if (value.error !== void 0) return extractDetailText(value.error);
+  if (value.error !== void 0) return extractDetailText(value.error, 1);
   return void 0;
 }
 function ownSession(ctx, state) {
@@ -3210,7 +3232,7 @@ function runtimeResponse(ctx, op, raw, reply) {
         state3.authenticated = false;
         state3.required = true;
       }
-      return refused("authentication_required", rpcErrorReason(reply.error));
+      return refused("authentication_required", firstLineBounded(typeof reply.error.message === "string" ? reply.error.message : ""));
     }
     return refused("provider_refused", rpcErrorReason(reply.error));
   }

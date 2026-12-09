@@ -53,16 +53,36 @@ fn clearing_boot_stage_clears_stale_boot_failure_reason() {
 }
 
 #[test]
-fn session_snapshot_drops_stale_boot_failure_reason_on_ready_tabs() {
-    let (mut mux, tab_id) = MultiplexerState::new();
-    let tab = mux.get_tab_mut(&tab_id).unwrap();
-    tab.boot_stage = Some(BootStage::AgentReady);
-    tab.boot_failure_reason = Some("stale pre-ready failure".into());
+fn session_snapshot_drops_stale_boot_failure_reason_on_non_reason_stages_and_keeps_reason_stages() {
+    for non_reason_stage in [
+        None,
+        Some(BootStage::AgentReady),
+        Some(BootStage::PtyReattached),
+        Some(BootStage::ShellReady),
+    ] {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.boot_stage = non_reason_stage;
+        tab.boot_failure_reason = Some("stale pre-ready failure".into());
 
-    let snapshot = mux.to_session_snapshot();
-    let encoded = serde_json::to_string(&snapshot).unwrap();
-    assert!(
-        !encoded.contains("stale pre-ready failure"),
-        "ready tab snapshot must not carry a stale boot_failure_reason"
-    );
+        let snapshot = mux.to_session_snapshot();
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        assert!(
+            !encoded.contains("stale pre-ready failure"),
+            "snapshot for {non_reason_stage:?} must not carry a stale boot_failure_reason"
+        );
+    }
+
+    for reason_stage in [BootStage::SpawnFailed, BootStage::LaunchDeadlineElapsed] {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.set_boot_stage(Some(reason_stage), Some("live boot failure"));
+
+        let snapshot = mux.to_session_snapshot();
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        assert!(
+            encoded.contains("live boot failure"),
+            "snapshot for {reason_stage:?} must keep its boot_failure_reason"
+        );
+    }
 }

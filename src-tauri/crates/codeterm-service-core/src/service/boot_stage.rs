@@ -370,7 +370,11 @@ impl ServiceContext {
             {
                 return false;
             }
-            tab.boot_failure_reason = Some(reason.to_string());
+            let stage = tab
+                .boot_stage
+                .filter(|stage| stage.carries_reason())
+                .unwrap_or(BootStage::LaunchDeadlineElapsed);
+            apply_boot_stage(tab, stage, Some(reason));
         }
         self.emit_state_changed(MuxEmitCause::BootStage);
         true

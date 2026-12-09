@@ -32,6 +32,7 @@ import { anchorsTeam, isGeneralAgent as isGeneralAgentTab } from "../../lib/role
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
+import { activeBootFailureReason } from "../../lib/tabFailure";
 import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation";
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { RoleBadge } from "./RoleBadge";
@@ -334,7 +335,7 @@ function TabItemInner({
       agentType: tab.agent_type,
       protectedTab: tab.protected === true,
     },
-    tab.boot_failure_reason,
+    activeBootFailureReason(tab),
     false,
   );
   // The first-run marker lives in the description field; it is an internal flag, not text to show.

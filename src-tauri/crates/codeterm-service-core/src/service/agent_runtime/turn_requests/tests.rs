@@ -1013,3 +1013,89 @@ fn switch_handoff_awaits_turn_scoped_own_session_evidence_before_failing_unconfi
         completed(&session).await;
     });
 }
+
+#[test]
+fn runtime_failure_metadata_classifies_category_and_preserves_or_omits_reason() {
+    assert_eq!(
+        runtime_failure_metadata(&RuntimeFailure::Refused(
+            "  connect ECONNREFUSED 127.0.0.1:18084  ".into()
+        )),
+        (
+            "provider_refused",
+            Some("connect ECONNREFUSED 127.0.0.1:18084".into())
+        )
+    );
+    assert_eq!(
+        runtime_failure_metadata(&RuntimeFailure::Refused("   ".into())),
+        ("provider_refused", None)
+    );
+    assert_eq!(
+        runtime_failure_metadata(&RuntimeFailure::PipeEof),
+        ("pipe_eof", Some("Runtime connection closed".into()))
+    );
+    assert_eq!(
+        runtime_failure_metadata(&RuntimeFailure::Deadline),
+        ("deadline", Some("Runtime did not respond in time".into()))
+    );
+}
+
+#[tokio::test]
+async fn settle_failure_emits_structured_turn_stop_reason_with_or_without_reason_text() {
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+
+    for (send_id, failure, expected_reason) in [
+        (
+            "send-named",
+            RuntimeFailure::Refused("connect ECONNREFUSED 127.0.0.1:18084".into()),
+            Some("connect ECONNREFUSED 127.0.0.1:18084"),
+        ),
+        ("send-empty", RuntimeFailure::Refused(String::new()), None),
+    ] {
+        let witness = Arc::new(rpc::WriteWitness::default());
+        witness.hand_off_for_test(1);
+        let pending = PendingTurn {
+            context: context.clone(),
+            send_id: send_id.into(),
+            settled: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
+            observed: AtomicBool::new(true),
+            had_predecessor: false,
+            input_only: false,
+            started_at: 1,
+            order: 1,
+            activity: tokio::sync::OnceCell::new(),
+            written_input: tokio::sync::OnceCell::new(),
+            turn: format!("turn-{send_id}"),
+            witness,
+            outcome: watch::channel(None).0,
+            cancelled: watch::channel(false).0,
+        };
+        settle_failure(
+            &fixture.service,
+            &session,
+            &pending,
+            reply_failure_detail(&failure),
+            runtime_failure_metadata(&failure),
+            format!("Turn completion reply failed: {failure}"),
+        )
+        .await
+        .unwrap();
+
+        let snapshot = session.cache.lock().snapshot();
+        let row = snapshot
+            .iter()
+            .find(|item| item.id == format!("own-thread:turn-request-failure:{send_id}"))
+            .expect("turn-request-failure row persisted");
+        assert_eq!(row.kind, "status");
+        assert_eq!(row.system_subtype.as_deref(), Some("turn_stop_reason"));
+        assert!(row.timestamp.is_some());
+        let input = row.tool_input.as_ref().expect("structured stop metadata");
+        assert_eq!(input["stopReason"], "provider_refused");
+        assert_eq!(
+            input.get("reason").and_then(|v| v.as_str()),
+            expected_reason
+        );
+    }
+}

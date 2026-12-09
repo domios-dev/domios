@@ -209,6 +209,7 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   toolRichResult?: ToolRichResult;
   collapsed?: boolean;
   repeatCount?: number;
+  collapsedSourceIds?: readonly string[];
   duration?: string;
   payload?: unknown;
   fromLabel?: string;

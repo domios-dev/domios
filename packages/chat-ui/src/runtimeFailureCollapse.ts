@@ -1,5 +1,5 @@
 import { parseProviderErrorRemediation, timestampMs, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
-import { isBareTurnError, isOwnerTurnStop, normalizeRuntimeFailureReason } from "./turnStopCopy";
+import { isBareTurnError, isOwnerTurnStop, normalizeRuntimeFailureReason, ownerStopEchoIds } from "./turnStopCopy";
 
 export interface RuntimeFailureRowSource {
   msg: NormalizedChatMessage;
@@ -13,6 +13,7 @@ export interface ClassifiedRuntimeFailure {
 
 const RETRY_WARNING_PATTERN = /(?:\s*;\s*|\s*\()retrying\s+\d+(?:\s*\/\s*\d+)?/i;
 const HOST_TURN_FAILURE_PATTERN = /^Turn completion (?:reply|stream) failed:/i;
+const collapsedCardCache = new WeakMap<object, { signature: string; entry: RuntimeFailureRowSource }>();
 
 function stringField(input: unknown, field: string): string | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
@@ -95,16 +96,67 @@ function pickLatestTimestamp(current: string | undefined, candidate: string | un
   return candidate;
 }
 
+function collectSourceIds(msg: NormalizedChatMessage, target: string[]): void {
+  const own = msg.sourceMessageId ?? msg.id;
+  if (!target.includes(own)) target.push(own);
+  if (msg.id !== own && !target.includes(msg.id)) target.push(msg.id);
+  if (msg.collapsedSourceIds) {
+    for (const id of msg.collapsedSourceIds) {
+      if (!target.includes(id)) target.push(id);
+    }
+  }
+}
+
+function buildCollapsedEntry<T extends RuntimeFailureRowSource>(
+  representative: T,
+  repeatCount: number | undefined,
+  timestamp: string | undefined,
+  collapsedSourceIds: readonly string[],
+): T {
+  const signature = `${repeatCount ?? ""}|${timestamp ?? ""}|${collapsedSourceIds.join("\u0000")}`;
+  const cached = collapsedCardCache.get(representative);
+  if (cached && cached.signature === signature) {
+    return cached.entry as T;
+  }
+  const nextMsg: NormalizedChatMessage = {
+    ...representative.msg,
+    repeatCount,
+    collapsedSourceIds,
+    ...(timestamp !== undefined ? { timestamp } : {}),
+  };
+  const nextItem = representative.item?.kind === "message"
+    ? { ...representative.item, message: nextMsg }
+    : representative.item;
+  const nextEntry = {
+    ...representative,
+    msg: nextMsg,
+    ...(representative.item !== undefined ? { item: nextItem } : {}),
+  };
+  collapsedCardCache.set(representative, { signature, entry: nextEntry });
+  return nextEntry;
+}
+
 export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(rows: readonly T[]): T[] {
   interface Streak {
     key: string;
     indices: number[];
-    count: number;
+    failureCount: number;
+    warningCount: number;
+    latestFailureIndex: number | null;
     latestTimestamp: string | undefined;
+    sourceIds: string[];
   }
 
+  interface CollapsedPlacement {
+    representativeIndex: number;
+    repeatCount: number | undefined;
+    timestamp: string | undefined;
+    sourceIds: string[];
+  }
+
+  const ownerEchoes = ownerStopEchoIds(rows.map(({ msg }) => msg));
   const dropped = new Set<number>();
-  const collapsedByIndex = new Map<number, { count: number; timestamp: string | undefined }>();
+  const collapsedByIndex = new Map<number, CollapsedPlacement>();
   let active: Streak | null = null;
 
   const commit = () => {
@@ -116,26 +168,47 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
     for (let i = 0; i < active.indices.length - 1; i += 1) {
       dropped.add(active.indices[i]!);
     }
-    collapsedByIndex.set(tailIndex, { count: active.count, timestamp: active.latestTimestamp });
+    const hasFailure = active.failureCount > 0;
+    const representativeIndex = hasFailure ? active.latestFailureIndex! : tailIndex;
+    const count = hasFailure ? active.failureCount : active.warningCount;
+    collapsedByIndex.set(tailIndex, {
+      representativeIndex,
+      repeatCount: count > 1 ? count : undefined,
+      timestamp: active.latestTimestamp,
+      sourceIds: active.sourceIds,
+    });
     active = null;
   };
 
   for (let index = 0; index < rows.length; index += 1) {
     const msg = rows[index]!.msg;
+    if (ownerEchoes.has(msg.id)) continue;
     const classified = classifyRuntimeFailureRow(msg);
     if (classified) {
       const increment = typeof msg.repeatCount === "number" && msg.repeatCount > 1 ? msg.repeatCount : 1;
+      const isFailure = classified.severity === "failure";
       if (active && active.key === classified.key) {
         active.indices.push(index);
-        active.count += increment;
+        if (isFailure) {
+          active.failureCount += increment;
+          active.latestFailureIndex = index;
+        } else {
+          active.warningCount += increment;
+        }
         active.latestTimestamp = pickLatestTimestamp(active.latestTimestamp, msg.timestamp);
+        collectSourceIds(msg, active.sourceIds);
       } else {
         commit();
+        const sourceIds: string[] = [];
+        collectSourceIds(msg, sourceIds);
         active = {
           key: classified.key,
           indices: [index],
-          count: increment,
+          failureCount: isFailure ? increment : 0,
+          warningCount: isFailure ? 0 : increment,
+          latestFailureIndex: isFailure ? index : null,
           latestTimestamp: msg.timestamp,
+          sourceIds,
         };
       }
       continue;
@@ -146,26 +219,22 @@ export function collapseRuntimeFailureRows<T extends RuntimeFailureRowSource>(ro
   }
   commit();
 
-  if (dropped.size === 0 && collapsedByIndex.size === 0) return [...rows];
+  if (dropped.size === 0 && collapsedByIndex.size === 0) return rows as T[];
 
   const result: T[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     if (dropped.has(index)) continue;
-    const entry = rows[index]!;
-    const collapsed = collapsedByIndex.get(index);
-    if (!collapsed) {
-      result.push(entry);
+    const placement = collapsedByIndex.get(index);
+    if (!placement) {
+      result.push(rows[index]!);
       continue;
     }
-    const nextMsg: NormalizedChatMessage = {
-      ...entry.msg,
-      repeatCount: collapsed.count,
-      ...(collapsed.timestamp !== undefined ? { timestamp: collapsed.timestamp } : {}),
-    };
-    const nextItem = entry.item?.kind === "message"
-      ? { ...entry.item, message: nextMsg }
-      : entry.item;
-    result.push({ ...entry, msg: nextMsg, ...(entry.item !== undefined ? { item: nextItem } : {}) });
+    result.push(buildCollapsedEntry(
+      rows[placement.representativeIndex]!,
+      placement.repeatCount,
+      placement.timestamp,
+      placement.sourceIds,
+    ));
   }
   return result;
 }

@@ -78,11 +78,20 @@ function request(method:string, params:JsonValue):RuntimePlan {
   return {action:{kind:"request", call:{method, params}}, state:{method}};
 }
 const GENERIC_RPC_ERROR=/^(?:internal error|unknown error|server error|error)$/i;
+const MAX_RPC_ERROR_REASON_CHARS=300;
+function firstLineBounded(value:string, maxChars=MAX_RPC_ERROR_REASON_CHARS):string {
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed=line.trim();
+    if (trimmed) return headUnits(trimmed,maxChars);
+  }
+  return "";
+}
 function extractDetailText(value:unknown, depth=0):string | undefined {
   if (depth > 3 || value === null || value === undefined) return undefined;
   if (typeof value === "string") {
-    const trimmed=value.trim();
-    return trimmed ? headUnits(trimmed,1000) : undefined;
+    if (depth === 0) return undefined;
+    const line=firstLineBounded(value);
+    return line || undefined;
   }
   if (!record(value)) return undefined;
   for (const key of ["details","detail","message","errorMessage","reason","description"] as const) {
@@ -93,20 +102,20 @@ function extractDetailText(value:unknown, depth=0):string | undefined {
   return undefined;
 }
 function rpcErrorReason(error:Extract<RpcReply,{kind:"error"}>["error"]):string {
-  const message=typeof error.message === "string" ? error.message.trim() : "";
+  const message=typeof error.message === "string" ? firstLineBounded(error.message) : "";
   const detail=extractDetailText(error.data);
   if (!message) return detail ?? "";
   if (detail && !message.includes(detail)) {
-    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`,1000);
+    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`,MAX_RPC_ERROR_REASON_CHARS);
   }
-  return headUnits(message,1000);
+  return message;
 }
 function promptStopDetail(value:Record<string,JsonValue>):string | undefined {
   for (const key of ["reason","detail","details","message"] as const) {
-    const found=extractDetailText(value[key]);
+    const found=extractDetailText(value[key],1);
     if (found) return found;
   }
-  if (value.error !== undefined) return extractDetailText(value.error);
+  if (value.error !== undefined) return extractDetailText(value.error,1);
   return undefined;
 }
 
@@ -641,7 +650,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     if (reply.error.code === -32000) {
       const state=negotiated(ctx);
       if (state) {state.authenticated=false;state.required=true;}
-      return refused("authentication_required",rpcErrorReason(reply.error));
+      return refused("authentication_required",firstLineBounded(typeof reply.error.message === "string" ? reply.error.message : ""));
     }
     return refused("provider_refused", rpcErrorReason(reply.error));
   }
