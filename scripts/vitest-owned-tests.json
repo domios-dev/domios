@@ -172,6 +172,7 @@
   "src/components/Terminal/terminalActivationResize.test.tsx",
   "src/components/Terminal/ChatComposer.composition.test.tsx",
   "src/components/Terminal/chatSendStatus.test.ts",
+  "src/components/Terminal/chatSendReconcileTrigger.test.ts",
   "src/components/Terminal/transcriptStore.correlation.test.ts",
   "src/components/Terminal/transcriptStore.pasteEcho.test.ts",
   "src/components/Terminal/chatModelCopyEcho.test.ts",

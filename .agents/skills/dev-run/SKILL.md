@@ -187,6 +187,7 @@ and production public key are pinned in source. Release never selects DEV trust.
 |---|---|
 | `node scripts/dev-perf/typing.mjs --prompt "Write a long poem"` | Keystroke-to-frame latency at rest and while the active agent answers, React commits, which components rendered and why (context or hook) |
 | `node scripts/dev-perf/connections.mjs --seconds 30` | Daemon requests held open by the page; about six per origin starve everything else |
+| `node scripts/dev-perf/muxReads.mjs --seconds 30 [--route chat-send]` | Daemon reads the page sends over the stream mux, by route and per tab, with carrier bytes; passive, no reload |
 | `node scripts/dev-perf/profile.mjs --seconds 10` | CPU self time and app-frame totals |
 | `node scripts/dev-perf/open.mjs http://127.0.0.1:<vite>/ --port <cdp>` | Opens a lane frontend as a DEV web client in a Domios Browser (`domios plugin browser endpoint`) with the hook installed |
 | `node scripts/dev-perf/surface.mjs <scenario> --port <cdp> --url-match 127.0.0.1:<vite>` | One surface driven by real wheel, pointer, touch (`--width 390`) or key input: renders per component, long tasks, the hook or context behind each render and the props that re-rendered a memoized component |
@@ -746,7 +747,7 @@ Claude Code should auto-load this skill whenever the user mentions:
 
 Don't preemptively run `./build.sh dev` on every edit — only when the user asks or when you have a Rust/prompt change that definitely needs a live binary to verify.
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->
 
 ### REST listener bind recovery
 
