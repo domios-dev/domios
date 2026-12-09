@@ -137,15 +137,35 @@ function workspaceState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardSta
   });
 }
 
-/** An app id or slug; a running instance wins over its saved definition. */
-export function findApp(id: string, apps: EntitySnapshot["apps"]): { active?: ActiveAppInstance; saved?: SavedWorkspaceApp } | null {
-  const active = apps.active.find((app) => app.app_id === id) ?? apps.active.find((app) => app.slug === id);
-  const saved = apps.saved.find((app) => app.id === id || app.slug === id) ?? (active?.slug ? apps.saved.find((app) => app.slug === active.slug) : undefined);
-  return active || saved ? { active, saved } : null;
+type FoundApp = { active?: ActiveAppInstance; saved?: SavedWorkspaceApp };
+
+/** Where an app runs; a running instance and its saved definition share one. */
+function appPlace(app: { workspace_id?: string | null; scope?: unknown }): string {
+  return JSON.stringify([app.workspace_id ?? null, app.scope ?? null]);
+}
+
+/** An exact app id, else a slug only when one workspace and scope has it; a running instance wins over its saved definition. */
+export function findApp(id: string, apps: EntitySnapshot["apps"]): FoundApp | "ambiguous" | null {
+  const exactActive = apps.active.find((app) => app.app_id === id);
+  const exactSaved = apps.saved.find((app) => app.id === id);
+  if (exactActive || exactSaved) {
+    const slug = exactActive?.slug ?? exactSaved?.slug;
+    const place = appPlace(exactActive ?? exactSaved!);
+    return {
+      active: exactActive ?? apps.active.find((app) => app.slug === slug && appPlace(app) === place),
+      saved: exactSaved ?? apps.saved.find((app) => app.slug === slug && appPlace(app) === place),
+    };
+  }
+  const active = apps.active.filter((app) => app.slug === id);
+  const saved = apps.saved.filter((app) => app.slug === id);
+  const places = new Set([...active, ...saved].map(appPlace));
+  if (places.size > 1) return "ambiguous";
+  return active.length || saved.length ? { active: active[0], saved: saved[0] } : null;
 }
 
 function appState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
   const found = findApp(ref.id, snapshot.apps);
+  if (found === "ambiguous") return { kind: "unavailable", reason: `More than one app is called ${ref.id}. Post its app id instead.` };
   if (!found) return snapshot.apps.loaded ? missing : loading;
   const app = found.active ?? found.saved!;
   const scope = app.scope;
@@ -246,7 +266,8 @@ export function peerEntityCardState(
     const away = peer.availability === "online" ? "not connected yet" : AWAY[peer.availability];
     return { kind: "unavailable", reason: `${name} is ${away}. This ${label} shows here when it is back.` };
   }
-  if (!inventory.peerWorkspaces?.some((row) => row.peerId === peer.peerId)) return loading;
+  // `teamNames` exists once the machine's own snapshot was read, so no workspaces then means it has none.
+  if (!peer.teamNames && !inventory.peerWorkspaces?.some((row) => row.peerId === peer.peerId)) return loading;
   const peerData = data(peer.peerId);
   if (ref.kind === "plan" && peerData.plans.error) return { kind: "unavailable", reason: `Plans on ${name} could not be read: ${peerData.plans.error}` };
   const state = entityCardState({ ...ref, peer: undefined }, peerEntitySnapshot(peer.peerId, inventory, peerData, providerName));

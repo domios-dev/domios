@@ -33,7 +33,7 @@ import { createJobBlockHost } from "./jobBlockHost";
 import { createJobsBlockStore } from "./jobsBlockStore";
 import { createMentionHost } from "./mentionHost";
 import { createTasksBlockHost, type PlansSnapshot } from "./tasksBlockHost";
-import { fetchPlans, fetchPlanTaskReference } from "../../components/Canvas/plansApi";
+import { fetchPlanProjection, fetchPlans, fetchPlanTaskReference } from "../../components/Canvas/plansApi";
 import type { PlanRead } from "../../components/Canvas/planProjection";
 import { planRevision } from "../../components/Canvas/planProjection";
 import { webRequestContext } from "../webApi";
@@ -189,9 +189,11 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
         peers: {
           inventory: peerTabs,
           readPlans: (peerId, signal) => fetchPlans(remotePlanApi(live.current.api, peerId), signal),
+          readPlan: (peerId, planId, signal) => fetchPlanProjection(remotePlanApi(live.current.api, peerId), planId, "summary", signal),
           observePlans: (peerId, changed) => peerEventRail.observe(peerId, (event) => {
-            if (event.type === "invalidate") changed("invalidated");
-            else if (teamPlanLookupChanged(event)) changed("changed");
+            if (event.type === "invalidate") changed({ kind: "invalidated" });
+            else if (event.type === "plan-changed" && !event.data.reset) changed({ kind: "plan", planId: event.data.plan_id, deleted: event.data.deleted });
+            else if (teamPlanLookupChanged(event)) changed({ kind: "reload" });
           }),
           apps: { read: readAllAppsSnapshot, subscribe: (peerId, listener) => subscribeAllAppsSnapshot(listener, peerId) },
         },

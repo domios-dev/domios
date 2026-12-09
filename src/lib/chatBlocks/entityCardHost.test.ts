@@ -26,6 +26,7 @@ const plan = { id: "pl_p", title: "plan-p", status: "active", team_id: "team_p",
 function setup(initial: MentionPeerInventory = online) {
   const inventory = createValueFeed<MentionPeerInventory>(initial);
   const reads: Array<{ peerId: string; signal: AbortSignal; resolve(plans: readonly Plan[]): void }> = [];
+  const planReads: Array<{ peerId: string; planId: string; signal: AbortSignal; resolve(plan: Plan): void }> = [];
   const observers = new Map<string, (change: PeerPlansChange) => void>();
   const stopped: string[] = [];
   const calls: unknown[][] = [];
@@ -42,6 +43,7 @@ function setup(initial: MentionPeerInventory = online) {
     peers: {
       inventory,
       readPlans: (peerId, signal) => new Promise((resolve) => reads.push({ peerId, signal, resolve })),
+      readPlan: (peerId, planId, signal) => new Promise((resolve) => planReads.push({ peerId, planId, signal, resolve })),
       observePlans: (peerId, changed) => {
         observers.set(peerId, changed);
         return () => stopped.push(peerId);
@@ -52,7 +54,7 @@ function setup(initial: MentionPeerInventory = online) {
     navigate,
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  return { host, inventory, reads, observers, stopped, calls, settle };
+  return { host, inventory, reads, planReads, observers, stopped, calls, settle };
 }
 
 const EMPTY_APPS = { active: [], saved: [], loaded: true, loading: false, error: null };
@@ -71,9 +73,9 @@ test("cards for one paired machine share a single plan read, refresh on its chan
   assert.ok(state.kind === "ready" && state.info.progress?.total === 1 && state.info.machine === "machine-x");
   assert.equal(host.binding.read(key), state, "an unchanged read keeps its reference");
 
-  observers.get("peer-1")!("changed");
+  observers.get("peer-1")!({ kind: "reload" });
   assert.equal(reads.length, 2);
-  observers.get("peer-1")!("invalidated");
+  observers.get("peer-1")!({ kind: "invalidated" });
   assert.ok(reads[1].signal.aborted, "a replaced connection drops the read in flight");
   const reset = host.binding.read(key);
   assert.ok(reset.kind === "ready" && reset.info.progress === null);
@@ -114,4 +116,23 @@ test("Open on a paired machine uses its remote Team, desk and tab routes", async
 test("a remote tab's chat scopes bare markers to its machine", () => {
   const { host } = setup();
   assert.deepEqual(host.scope!({ kind: "team", id: "team_p" }, "mesh:peer-1/tab9"), teamRef);
+});
+
+test("a single plan change patches only that plan, and only when a mounted card can show it", async () => {
+  const { host, reads, planReads, observers, settle } = setup();
+  const release = host.binding.retain!(entityKey({ kind: "plan", id: "pl_p", peer: "peer-1" }));
+  reads[0].resolve([plan]);
+  await settle();
+  observers.get("peer-1")!({ kind: "plan", planId: "pl_unrelated", deleted: false });
+  assert.equal(planReads.length, 0, "a plan no card shows is not read");
+  observers.get("peer-1")!({ kind: "plan", planId: "pl_p", deleted: false });
+  assert.deepEqual(planReads.map((read) => read.planId), ["pl_p"]);
+  assert.equal(reads.length, 1, "no full list read for one plan's change");
+  planReads[0].resolve({ ...plan, tasks: [...plan.tasks, { id: "t2", name: "n", status: "pending" }] } as Plan);
+  await settle();
+  const patched = host.binding.read(entityKey({ kind: "plan", id: "pl_p", peer: "peer-1" }));
+  assert.ok(patched.kind === "ready" && patched.info.progress?.total === 2);
+  observers.get("peer-1")!({ kind: "plan", planId: "pl_p", deleted: true });
+  assert.equal(host.binding.read(entityKey({ kind: "plan", id: "pl_p", peer: "peer-1" })).kind, "missing");
+  release();
 });

@@ -7,13 +7,13 @@ const decode = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g,
 const encode = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const ALLOWED_ATTRS: Record<ReferenceKind, ReadonlySet<string>> = {
-  plan: new Set(["type", "id"]),
+  plan: new Set(["type", "id", "peer"]),
   task: new Set(["type", "id", "plan"]),
   section: new Set(["type", "id", "plan"]),
   tab: new Set(["type", "id", "peer"]),
   team: new Set(["type", "id", "peer"]),
-  workspace: new Set(["type", "id"]),
-  app: new Set(["type", "id"]),
+  workspace: new Set(["type", "id", "peer"]),
+  app: new Set(["type", "id", "peer"]),
 };
 
 export function referenceMarkerText(kind: ReferenceKind, id: string, plan?: string, peer?: string): string {

@@ -31,13 +31,13 @@ function entityMarker(marker: ReferenceMarker, text: string): EntityMarker | nul
   };
 }
 
-/** Plan chips keep the plan-reference path; every other entity marker and every plan card is split out. */
+/** Local plan chips keep the plan-reference path; every other entity marker, every plan card and every peer plan is split out. */
 export function splitEntityMarkers(text: string): EntitySegment[] {
   const segments: EntitySegment[] = [];
   let cursor = 0;
   for (const found of referenceMarkers(text)) {
     const marker = entityMarker(found, text);
-    if (!marker || (marker.kind === "plan" && marker.display === "chip")) continue;
+    if (!marker || (marker.kind === "plan" && marker.display === "chip" && !marker.peer)) continue;
     if (marker.start > cursor) segments.push({ kind: "text", value: text.slice(cursor, marker.start) });
     segments.push({ kind: "entity", marker });
     cursor = marker.end;

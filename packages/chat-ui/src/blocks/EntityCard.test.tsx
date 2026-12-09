@@ -137,3 +137,23 @@ test("a card resolves through the host's scope for the chat it appears in, and o
     assert.deepEqual(calls, ["open:team:team_p:entity"]);
   } finally { await view.close(); }
 });
+
+test("in a remote tab's chat a plan chip opens on that machine; in a local chat it keeps the plan reference", async () => {
+  const { host, calls } = entityHost({ "plan:pl_p": { kind: "ready", info: info() } });
+  const scoped: EntityCardHost = { ...host, scope: (entity, chatTabId) => (chatTabId === "mesh:peer-1/t" && !entity.peer ? { ...entity, peer: "peer-1" } : entity) };
+  const opened: string[] = [];
+  const content = `See ${marker("plan", "pl_p")} now.`;
+  for (const mentionTabId of ["mesh:peer-1/t", "local-tab"]) {
+    const view = await mount();
+    await view.render(<ChatBlockHostProvider value={{ entities: scoped, mentionTabId }}>
+      <MessageBubble message={{ id: "m", type: "assistant", content }} onOpenPlan={(planId) => opened.push(planId)} />
+    </ChatBlockHostProvider>);
+    try {
+      const chips = view.host.querySelectorAll<HTMLButtonElement>('[data-testid="chat-plan-link"]');
+      assert.equal(chips.length, 1, mentionTabId);
+      await act(async () => chips[0].click());
+    } finally { await view.close(); }
+  }
+  assert.deepEqual(calls, ["open:plan:pl_p:entity"]);
+  assert.deepEqual(opened, ["pl_p"]);
+});

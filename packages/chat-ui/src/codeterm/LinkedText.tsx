@@ -93,7 +93,7 @@ export function EntityReference({ entity, source, card, onOpenPlan, resolvePlanR
   const host = useChatBlockHost();
   const ref: EntityRef = { kind: entity.kind, id: entity.id, ...(entity.peer ? { peer: entity.peer } : {}) };
   if (card && host.entities) return <EntityCard entity={ref} source={source} />;
-  if (ref.kind === "plan") return <PlanReference segment={{ kind: "plan_ref", value: source, planId: ref.id, targetKind: "plan" }} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} />;
+  if (ref.kind === "plan" && !ref.peer) return <PlanReference segment={{ kind: "plan_ref", value: source, planId: ref.id, targetKind: "plan" }} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} />;
   return <EntityChip entity={ref} />;
 }
 
@@ -161,6 +161,10 @@ function PlainLinkedText({ text, onOpenPlan, className, resolvePlanRef }: Props)
 }
 
 export function PlanReference({ segment: seg, onOpenPlan, resolvePlanRef }: Pick<Props, "onOpenPlan" | "resolvePlanRef"> & { segment: PlanRefLinkSegment }) {
+  const { entities, mentionTabId } = useChatBlockHost();
+  // In a remote tab's chat a plan lives on that tab's machine; local plan resolution would name the wrong one.
+  const remote = seg.targetKind === "plan" ? entities?.scope?.({ kind: "plan", id: seg.planId }, mentionTabId) : undefined;
+  if (remote?.peer) return <EntityChip entity={remote} />;
   if (!onOpenPlan) return <>{seg.value}</>;
   const resolved = resolvePlanRef?.(seg.planId, seg.targetId, seg.targetKind) ?? null;
   const label = compactLabel(seg, resolved);
@@ -185,7 +189,8 @@ export function PlanRefCards({
   const planCards = new Set(host.entities ? splitEntityMarkers(text).flatMap((segment) =>
     segment.kind === "entity" && segment.marker.kind === "plan" && segment.marker.display === "card" ? [segment.marker.id] : []) : []);
   // A plan the message already shows as a card needs no second chip below it.
-  const refs = extractPlanRefs(text).filter((ref) => ref.targetKind !== "plan" || !planCards.has(ref.planId));
+  const remote = (planId: string) => !!host.entities?.scope?.({ kind: "plan", id: planId }, host.mentionTabId).peer;
+  const refs = extractPlanRefs(text).filter((ref) => ref.targetKind !== "plan" || (!planCards.has(ref.planId) && !remote(ref.planId)));
   if (refs.length === 0) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-1.5" data-testid="chat-plan-ref-cards">

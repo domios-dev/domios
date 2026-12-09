@@ -8,10 +8,12 @@ import { extractPlanRefs } from "./planRefs";
 const team = '<domios type="team" id="team_a" />';
 const entities = (text: string) => splitEntityMarkers(text).flatMap((segment) => segment.kind === "entity" ? [segment.marker] : []);
 
-test("team, workspace and app markers parse with only their own attributes", () => {
-  assert.deepEqual(referenceMarkers('<domios type="team" id="team_a" peer="Mac" />').map((m) => [m.kind, m.id, m.peer]), [["team", "team_a", "Mac"]]);
+test("team, plan, workspace and app markers parse with only their own attributes, each taking a peer", () => {
+  for (const kind of ["team", "plan", "workspace", "app"]) {
+    assert.deepEqual(referenceMarkers(`<domios type="${kind}" id="x_a" peer="Mac" />`).map((m) => [m.kind, m.id, m.peer]), [[kind, "x_a", "Mac"]]);
+  }
   assert.deepEqual(referenceMarkers('<domios type="workspace" id="ws_a" /> <domios type="app" id="dash" />').map((m) => m.kind), ["workspace", "app"]);
-  for (const invalid of ['<domios type="workspace" id="ws_a" peer="Mac" />', '<domios type="app" id="a" plan="pl_a" />',
+  for (const invalid of ['<domios type="app" id="a" plan="pl_a" />', '<domios type="workspace" id="ws_a" peer="" />',
     '<domios type="team" />', '<domios type="team" id="team_a" extra="x" />', '<domios type="crew" id="c" />']) {
     assert.deepEqual(referenceMarkers(invalid), [], invalid);
   }
@@ -33,6 +35,13 @@ test("plan chips stay on the plan-reference path; plan cards split out", () => {
   assert.equal(hasEntityMarkers(`Open ${plan} now`), false);
   assert.deepEqual(entities(`Plan:\n${plan}`).map((m) => [m.kind, m.id, m.display]), [["plan", "pl_a", "card"]]);
   assert.equal(extractPlanRefs(`Open ${plan} now`).length, 1);
+});
+
+test("a plan chip on another machine takes the entity path, never local plan resolution", () => {
+  const remote = '<domios type="plan" id="pl_a" peer="Mac" />';
+  assert.deepEqual(entities(`Open ${remote} now`).map((m) => [m.kind, m.id, m.peer, m.display]), [["plan", "pl_a", "Mac", "chip"]]);
+  assert.deepEqual(extractPlanRefs(`Open ${remote} now`), []);
+  assert.deepEqual(entities(`<domios type="app" id="dash" peer="Mac" />`).map((m) => [m.kind, m.peer, m.display]), [["app", "Mac", "card"]]);
 });
 
 test("entity markers stay out of mentions and plan references, and code stays code", () => {

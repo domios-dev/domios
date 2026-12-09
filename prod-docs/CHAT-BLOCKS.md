@@ -30,7 +30,9 @@ Here is the Team I created for you:
 ```
 
 Use `<domios type="plan" id="pl_xxx" />`, `<domios type="workspace" id="WORKSPACE_ID" />`
-or `<domios type="app" id="APP_ID_OR_SLUG" />` the same way. When you run on a
+or `<domios type="app" id="APP_ID" />` the same way. Post the app id that
+`domios app` printed, not its slug: a slug shared by apps in several workspaces
+or Teams shows as ambiguous. When you run on a
 mesh peer, a bare id resolves on your machine, so the owner sees the same live
 card from theirs. To show something on another paired machine, add
 `peer="PEER"` (its id or machine name). If that machine is offline or
@@ -462,4 +464,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 28 -->
+<!-- revision: 29 -->

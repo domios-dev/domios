@@ -144,3 +144,20 @@ test("a paired machine's plan waits for its plans, and a failed read is unavaila
   assert.equal(readPeer(ref, inventory(), peerData({ plans: [], error: "error-x" })).kind, "unavailable");
   assert.equal(readPeer({ ...ref, id: "pl_gone" }).kind, "missing");
 });
+
+test("an app slug resolves only when one workspace and scope has it; an exact id always wins", () => {
+  const here = { app_id: "app_1", slug: "dash", workspace_id: "ws1", title: "here", saved: true } as ActiveAppInstance;
+  const there = { id: "saved_2", slug: "dash", title: "there", workspace_id: "ws2" } as SavedWorkspaceApp;
+  const apps = { active: [here], saved: [there], loaded: true };
+  assert.equal(read({ kind: "app", id: "dash" }, { apps }).kind, "unavailable");
+  const exact = read({ kind: "app", id: "saved_2" }, { apps });
+  assert.ok(exact.kind === "ready" && exact.info.title === "there" && exact.info.state === "saved");
+  const running = read({ kind: "app", id: "app_1" }, { apps });
+  assert.ok(running.kind === "ready" && running.info.state === "running");
+});
+
+test("a synced paired machine with no workspaces shows the entity missing instead of waiting", () => {
+  const synced = inventory({ teamNames: new Map() }, []);
+  assert.equal(readPeer({ kind: "team", id: "team_p", peer: "peer-1" }, synced).kind, "missing");
+  assert.equal(readPeer({ kind: "workspace", id: "pws", peer: "peer-1" }, synced).kind, "missing");
+});

@@ -29,13 +29,14 @@ export interface EntityCardNavigation {
   openPeerWorkspace(peerId: string, machine: string): void;
 }
 
-/** A paired machine's plans changed, or its connection was replaced and what was read no longer holds. */
-export type PeerPlansChange = "changed" | "invalidated";
+/** One plan on a paired machine changed, its whole list may have, or its connection was replaced and what was read no longer holds. */
+export type PeerPlansChange = { kind: "plan"; planId: string; deleted: boolean } | { kind: "reload" } | { kind: "invalidated" };
 
 /** Paired machines, read through the routes remote tabs and Teams already use. */
 export interface EntityPeerSources {
   inventory: ValueFeed<MentionPeerInventory>;
   readPlans(peerId: string, signal: AbortSignal): Promise<readonly Plan[]>;
+  readPlan(peerId: string, planId: string, signal: AbortSignal): Promise<Plan>;
   observePlans(peerId: string, changed: (change: PeerPlansChange) => void): () => void;
   apps: { read(peerId: string): WorkspaceAppsSnapshot; subscribe(peerId: string, listener: () => void): () => void };
 }
@@ -50,7 +51,14 @@ export interface EntityCardSources {
   navigate: EntityCardNavigation;
 }
 
-interface PeerPlans { value: PeerEntityData["plans"]; holders: number; controller: AbortController | null; queued: boolean; stop(): void }
+interface PeerPlans {
+  value: PeerEntityData["plans"];
+  holders: number;
+  controller: AbortController | null;
+  queued: boolean;
+  patches: Map<string, AbortController>;
+  stop(): void;
+}
 interface PeerHold { ref: EntityRef; peerId: string | null; release(): void }
 
 const NO_PLANS: PeerEntityData["plans"] = { plans: [], loaded: false, error: null };
@@ -95,12 +103,18 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
     apps: peers?.apps.read(peerId) ?? { active: [], saved: [], loaded: false },
   });
 
+  const cancelPatches = (entry: PeerPlans) => {
+    for (const patch of entry.patches.values()) patch.abort();
+    entry.patches.clear();
+  };
   const loadPlans = (peerId: string, entry: PeerPlans) => {
     if (!peers) return;
     if (entry.controller) {
       entry.queued = true;
       return;
     }
+    // The list read supersedes any single-plan patch in flight.
+    cancelPatches(entry);
     const controller = new AbortController();
     entry.controller = controller;
     const settle = (value: PeerEntityData["plans"]) => {
@@ -118,16 +132,40 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
       (cause: unknown) => settle({ plans: [], loaded: true, error: cause instanceof Error ? cause.message : String(cause) }),
     );
   };
+  // A Team card may gain any new plan; a plan card only cares about its own.
+  const shownOn = (peerId: string, entry: PeerPlans, planId: string) => entry.value.plans.some((plan) => plan.id === planId)
+    || [...holds].some((hold) => hold.peerId === peerId && (hold.ref.kind === "team" || (hold.ref.kind === "plan" && hold.ref.id === planId)));
+  const patchPlan = (peerId: string, entry: PeerPlans, planId: string, deleted: boolean) => {
+    if (!peers || !shownOn(peerId, entry, planId)) return;
+    if (entry.controller || !entry.value.loaded) return loadPlans(peerId, entry);
+    entry.patches.get(planId)?.abort();
+    entry.patches.delete(planId);
+    const replace = (plan?: Plan) => {
+      const rest = entry.value.plans.filter((candidate) => candidate.id !== planId);
+      entry.value = { ...entry.value, plans: plan ? [...rest, plan] : rest };
+      peerChanged();
+    };
+    if (deleted) return replace();
+    const controller = new AbortController();
+    entry.patches.set(planId, controller);
+    const settled = () => entry.patches.get(planId) === controller && entry.patches.delete(planId);
+    peers.readPlan(peerId, planId, controller.signal).then(
+      (plan) => { if (settled()) replace(plan); },
+      () => { if (settled()) loadPlans(peerId, entry); },
+    );
+  };
   const holdPlans = (peerId: string): (() => void) => {
     if (!peers) return () => {};
     let entry = peerPlans.get(peerId);
     if (!entry) {
-      const created: PeerPlans = { value: NO_PLANS, holders: 0, controller: null, queued: false, stop: () => {} };
+      const created: PeerPlans = { value: NO_PLANS, holders: 0, controller: null, queued: false, patches: new Map(), stop: () => {} };
       created.stop = peers.observePlans(peerId, (change) => {
-        if (change === "changed") return loadPlans(peerId, created);
+        if (change.kind === "plan") return patchPlan(peerId, created, change.planId, change.deleted);
+        if (change.kind === "reload") return loadPlans(peerId, created);
         created.controller?.abort();
         created.controller = null;
         created.queued = false;
+        cancelPatches(created);
         created.value = NO_PLANS;
         peerChanged();
       });
@@ -142,6 +180,7 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
       if (held.holders > 0) return;
       held.stop();
       held.controller?.abort();
+      cancelPatches(held);
       peerPlans.delete(peerId);
     };
   };
@@ -200,7 +239,7 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
       case "workspace": return navigate.openPeerWorkspace(peerId, found.name);
       case "app": {
         const app = findApp(ref.id, snapshot.apps);
-        return app ? navigate.openApp(app, peerId) : undefined;
+        return app && app !== "ambiguous" ? navigate.openApp(app, peerId) : undefined;
       }
     }
   };
@@ -260,7 +299,7 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
         case "workspace": return navigate.openWorkspace(ref.id);
         case "app": {
           const found = findApp(ref.id, current.apps);
-          return found ? navigate.openApp(found) : undefined;
+          return found && found !== "ambiguous" ? navigate.openApp(found) : undefined;
         }
       }
     },
