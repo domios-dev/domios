@@ -3,7 +3,7 @@
 
 # Usage: with_temp_leak_guard command [args...]
 with_temp_leak_guard() {
-  local base="${TMPDIR:-/tmp}" root native status=0 leaked=0 entry
+  local base="${TMPDIR:-/tmp}" root native status=0 leaked=0 entry name leaked_names="" suffix=""
   # The name stays short: Unix socket paths are created below it.
   root="$(mktemp -d "${base%/}/ct.XXXXXX")" || return $?
   native="$root"
@@ -12,11 +12,17 @@ with_temp_leak_guard() {
   for entry in "$root"/*/ "$root"/.[!.]*/; do
     [ -d "$entry" ] || continue
     leaked=$((leaked + 1))
-    if [ "$leaked" -le 20 ]; then echo "temp-leak: $(basename "$entry")" >&2; find "$entry" -maxdepth 5 | sed -n '1,40s/^/temp-leak:   /p' >&2; fi
+    name="$(basename "$entry")"
+    if [ "$leaked" -le 20 ]; then
+      leaked_names="${leaked_names:+$leaked_names, }$name"
+      echo "temp-leak: $name" >&2
+      find "$entry" -maxdepth 5 | sed -n '1,40s/^/temp-leak:   /p' >&2
+    fi
   done
   rm -rf "$root" 2>/dev/null || echo "temp-leak: could not remove $root" >&2
   if [ "$leaked" -gt 0 ]; then
-    echo "temp-leak: the test run left $leaked directories behind" >&2
+    if [ "$leaked" -gt 20 ]; then suffix=", ..."; fi
+    echo "temp-leak: the test run left $leaked directories behind ($leaked_names$suffix)" >&2
     if [ "$status" -eq 0 ]; then status=1; fi
   fi
   return "$status"

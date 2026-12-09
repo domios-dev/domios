@@ -533,6 +533,9 @@ impl ServiceFixture {
         #[cfg(test)]
         extensions.insert_late::<crate::service::agent_runtime::engine::TestProcessFactory>();
         extensions.insert_late::<crate::service::messenger::switch_handoff::HandoffShutdown>();
+        // Test-scoped late slots so fixtures drop watchers/stores instead of leaking via lazy_slot.
+        extensions.insert_late::<crate::service::workspace_apps::WorkspaceAppsRegistry>();
+        extensions.insert_late::<crate::service::live_transcript::TranscriptOwners>();
         extensions.insert(config);
         let (private_key, public_key) = crate::mesh::crown::generate_peer_keypair();
         extensions.insert::<crate::MeshStateHandle>(Arc::new(Mutex::new(
@@ -850,6 +853,12 @@ impl ServiceFixture {
 
 impl Drop for ServiceFixture {
     fn drop(&mut self) {
+        if let Some(apps) = self
+            .service
+            .try_ext::<crate::service::workspace_apps::WorkspaceAppsRegistry>()
+        {
+            apps.shutdown_for_test();
+        }
         let emitter_stopped = self
             .service
             .ext::<super::mux_emitter::MuxEmitter>()
@@ -910,6 +919,10 @@ impl Drop for ServiceFixture {
             }
         }
         // Windows refuses to delete open SQLite files, and surviving clones share these stores.
+        self.service
+            .mux
+            .write()
+            .attach_closed_store(crate::multiplexer::state::ClosedTabsStore::in_memory());
         let released = self
             .service
             .plan_store

@@ -276,9 +276,9 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
         return;
     };
 
+    let temp = tempfile::tempdir().unwrap();
     let (fixture, ws_id, tab_id) = fixture_with_tab();
     let apps = fixture.service.workspace_apps();
-    let temp = tempfile::tempdir().unwrap();
     let app_dir = temp.path().join("pc-mon");
     fs::create_dir_all(&app_dir).unwrap();
     fs::write(
@@ -547,8 +547,8 @@ async fn failing_backend_returns_stderr_and_leaves_no_ghost_app() {
     let Some((runtime_cmd, script_name)) = detect_script_runtime() else {
         return;
     };
-    let (fixture, ws_id, _) = fixture_with_tab();
     let temp = tempfile::tempdir().unwrap();
+    let (fixture, ws_id, _) = fixture_with_tab();
     let crash_args = if script_name.ends_with(".mjs") {
         vec![
             "-e".into(),
@@ -728,8 +728,8 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
         return;
     };
 
-    let (fixture, ws_general, ws_project, team_id) = fixture_with_general_and_team();
     let temp = tempfile::tempdir().unwrap();
+    let (fixture, ws_general, ws_project, team_id) = fixture_with_general_and_team();
     let v1_dir = temp.path().join("pc-monitor-v1");
     let v2_dir = temp.path().join("pc-monitor-v2");
     fs::create_dir_all(&v1_dir).unwrap();
@@ -974,8 +974,8 @@ async fn save_over_existing_slug_fans_out_reload_and_restarts_sibling_backend() 
         return;
     };
 
-    let (fixture, ws_general, ws_project, team_id) = fixture_with_general_and_team();
     let temp = tempfile::tempdir().unwrap();
+    let (fixture, ws_general, ws_project, team_id) = fixture_with_general_and_team();
     let v1_dir = temp.path().join("office-v1");
     let v2_dir = temp.path().join("office-v2");
     fs::create_dir_all(&v1_dir).unwrap();

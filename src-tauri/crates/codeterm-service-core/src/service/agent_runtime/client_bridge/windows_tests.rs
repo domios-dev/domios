@@ -61,14 +61,15 @@ fn windows_short_names_never_bypass_sensitive_file_approval_or_machine_denial() 
         .file_name()
         .unwrap()
         .to_owned();
-    assert_ne!(
-        env_alias, ".env",
-        "Windows peer must generate 8.3 aliases for this denial proof"
-    );
-    assert_ne!(
-        ssh_alias, ".ssh",
-        "Windows peer must generate 8.3 aliases for this denial proof"
-    );
+    if env_alias == ".env" || ssh_alias == ".ssh" {
+        skip_without_8dot3(
+            "windows_short_names_never_bypass_sensitive_file_approval_or_machine_denial",
+            &format!(
+                "GetShortPathNameW returned unchanged names .env={env_alias:?}, .ssh={ssh_alias:?}"
+            ),
+        );
+        return;
+    }
     let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();
     {
@@ -572,6 +573,15 @@ fn short_path(path: &Path) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_wide(&output[..length as usize]))
 }
 
+fn skip_without_8dot3(test: &str, detail: &str) {
+    let reason =
+        format!("{test}: NTFS 8.3 short-name creation is disabled on the test volume ({detail})");
+    if std::env::var_os("CI").is_some() || std::env::var_os("DOMIOS_REQUIRE_8DOT3").is_some() {
+        panic!("{reason}");
+    }
+    eprintln!("SKIP: {reason}");
+}
+
 #[test]
 fn windows_host_short_paths_do_not_relax_agent_name_denials() {
     let (_temp, root) = tests::root();
@@ -584,11 +594,19 @@ fn windows_host_short_paths_do_not_relax_agent_name_denials() {
     assert!(fs::relative(&workspace, workspace.join("backup~2").to_str().unwrap()).is_err());
     let short_workspace = short_path(&workspace);
     let short_tools = short_path(&tools);
-    assert_ne!(
-        short_workspace.file_name(),
-        workspace.file_name(),
-        "Windows peer must generate short aliases"
-    );
+    if short_workspace.file_name() == workspace.file_name()
+        || short_tools.file_name() == tools.file_name()
+    {
+        skip_without_8dot3(
+            "windows_host_short_paths_do_not_relax_agent_name_denials",
+            &format!(
+                "GetShortPathNameW returned unchanged names workspace={:?}, tools={:?}",
+                short_workspace.file_name(),
+                short_tools.file_name()
+            ),
+        );
+        return;
+    }
     let context = tests::context(&short_workspace);
     install(&context, Some(tests::capabilities())).unwrap();
     let installed = bridge(&context).unwrap();
@@ -658,22 +676,29 @@ fn windows_agent_path_cannot_use_host_aliases_or_reparse_entries() {
     std::fs::create_dir(&tools).unwrap();
     native_executable(&tools.join("utility.exe"));
     let short_tools = short_path(&tools);
-    assert_ne!(
-        short_tools.file_name(),
-        tools.file_name(),
-        "Windows peer must generate short aliases"
-    );
-    let inherited = BTreeMap::from([("PATH".into(), short_tools.to_string_lossy().into_owned())]);
-    assert!(terminal::windows::program("utility", &inherited, true).is_err());
-    assert!(terminal::environment(
-        HashMap::new(),
-        &[terminal::Env {
-            name: "pAtH".into(),
-            value: short_tools.to_string_lossy().into_owned()
-        }],
-        &[]
-    )
-    .is_err());
+    if short_tools.file_name() != tools.file_name() {
+        let inherited =
+            BTreeMap::from([("PATH".into(), short_tools.to_string_lossy().into_owned())]);
+        assert!(terminal::windows::program("utility", &inherited, true).is_err());
+        assert!(terminal::environment(
+            HashMap::new(),
+            &[terminal::Env {
+                name: "pAtH".into(),
+                value: short_tools.to_string_lossy().into_owned()
+            }],
+            &[]
+        )
+        .is_err());
+        assert!(terminal::windows::program("utility", &inherited, false).is_ok());
+    } else {
+        skip_without_8dot3(
+            "windows_agent_path_cannot_use_host_aliases_or_reparse_entries 8.3 sub-check",
+            &format!(
+                "GetShortPathNameW returned unchanged name {:?}",
+                short_tools.file_name()
+            ),
+        );
+    }
     let linked = root.join("linked tools");
     junction(&linked, &tools);
     let changes = [terminal::Env {
@@ -700,7 +725,6 @@ fn windows_agent_path_cannot_use_host_aliases_or_reparse_entries() {
         tools.join("utility.exe").canonicalize().unwrap()
     );
     assert!(!missing.exists());
-    assert!(terminal::windows::program("utility", &inherited, false).is_ok());
     let changes = [terminal::Env {
         name: "pAtH".into(),
         value: tools.to_string_lossy().into_owned(),

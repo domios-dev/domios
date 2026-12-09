@@ -12,9 +12,8 @@ extern "C" {
 
 extern "C" fn remove_doomed() {
     let mut doomed = DOOMED.lock().unwrap_or_else(|poison| poison.into_inner());
-    for path in doomed.drain(..) {
-        let _ = std::fs::remove_dir_all(path);
-    }
+    // Keep paths locked by background threads during atexit so process detach retries them.
+    doomed.retain(|path| std::fs::remove_dir_all(path).is_err() && path.exists());
 }
 
 /// A failing libtest process ends through `ExitProcess`, which skips the CRT `atexit` table;

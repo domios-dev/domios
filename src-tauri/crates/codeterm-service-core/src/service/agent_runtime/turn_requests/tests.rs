@@ -473,9 +473,9 @@ fn written_send_echo(image: bool) {
         delivery_error::DeliveryError,
         messenger::{AgentInput, HumanInput},
     };
+    let image_dir = tempfile::tempdir().unwrap();
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
     let session = engine::for_tab(&tab).unwrap();
-    let image_dir = tempfile::tempdir().unwrap();
     let path = image_dir.path().join("image.png");
     std::fs::write(&path, [137, 80, 78, 71]).unwrap();
     let text = if image {
