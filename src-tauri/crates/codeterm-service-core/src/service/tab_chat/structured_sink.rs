@@ -85,7 +85,7 @@ pub fn emit_chat_msgs(
     );
     append::forget(
         &sequence::Stream::new(tab_id, source_session_id, session_binding_nonce),
-        &messages,
+        |id| messages.iter().any(|row| row.id == id),
     );
     publish_chat_msgs(
         ui,
@@ -94,6 +94,58 @@ pub fn emit_chat_msgs(
             traced: &messages,
             messages: &messages,
             appends: None,
+        },
+        cursor,
+        source_session_id,
+        session_binding_nonce,
+        None,
+    );
+}
+
+/// For sources that re-send every revised row (chat backends, structured pollers): a row
+/// that only grew since this stream last sent it goes out as an append, like a live row.
+fn emit_tracked_chat_msgs(
+    ui: &dyn UiEvents,
+    tab_id: &str,
+    mut rows: Vec<ChatMsg>,
+    cursor: Option<&str>,
+    source_session_id: Option<&str>,
+    session_binding_nonce: Option<&str>,
+) {
+    sequence::assign(tab_id, source_session_id, session_binding_nonce, &mut rows);
+    let stream = sequence::Stream::new(tab_id, source_session_id, session_binding_nonce);
+    // An append resolves against rows committed before its event, so a row repeated within
+    // one batch, or older than the tracker keeps, goes out in full.
+    let first_tracked = rows.len().saturating_sub(append::ROWS_PER_STREAM);
+    let repeated: std::collections::HashSet<String> = {
+        let mut seen = std::collections::HashSet::new();
+        rows.iter()
+            .filter(|row| !seen.insert(row.id.as_str()))
+            .map(|row| row.id.clone())
+            .collect()
+    };
+    append::forget(&stream, |id| {
+        repeated.contains(id) || rows[..first_tracked].iter().any(|row| row.id == id)
+    });
+    let mut full = Vec::new();
+    let mut appends = Vec::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let tracked = index >= first_tracked && !repeated.contains(&row.id);
+        match tracked
+            .then(|| append::track(stream.clone(), &mut *row))
+            .flatten()
+        {
+            Some(append) => appends.push(append),
+            None => full.push(row.clone()),
+        }
+    }
+    publish_chat_msgs(
+        ui,
+        tab_id,
+        ChatEmission {
+            traced: &rows,
+            messages: &full,
+            appends: (!appends.is_empty()).then_some(appends.as_slice()),
         },
         cursor,
         source_session_id,
@@ -251,10 +303,10 @@ impl StructuredSink for TauriStructuredSink {
         if let Some(pty_id) = pty_id {
             crate::service::pty_io::submit_transaction::wake_submit_cycle(&pty_id);
         }
-        emit_chat_msgs(
+        emit_tracked_chat_msgs(
             self.ui.as_ref(),
             tab_id,
-            &messages,
+            messages,
             cursor.as_deref(),
             self.source_session_id.as_deref(),
             self.session_binding_nonce.as_deref(),

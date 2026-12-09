@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 
-const ROWS_PER_STREAM: usize = 8;
+pub(super) const ROWS_PER_STREAM: usize = 8;
 
 /// The shared live-row hash: two 32-bit lanes over UTF-16 code units, so a client can
 /// verify and extend it incrementally without re-encoding the text.
@@ -165,9 +165,9 @@ fn append_to(
 }
 
 /// A full row sent outside `track` leaves the client's copy unknown to the tracker.
-pub(super) fn forget(stream: &Stream, rows: &[ChatMsg]) {
+pub(super) fn forget(stream: &Stream, mut sent_untracked: impl FnMut(&str) -> bool) {
     if let Some(sent) = STREAMS.lock().get_mut(stream) {
-        sent.retain(|sent| !rows.iter().any(|row| row.id == sent.shape.id));
+        sent.retain(|sent| !sent_untracked(&sent.shape.id));
     }
 }
 
