@@ -64,7 +64,7 @@ export { capsuleSelectionText, writeClipboardFlavours } from "./capsuleClipboard
 export { formatMessageTime } from "./MessageTime";
 export { ReplyQuote } from "./ReplyQuote";
 export { localArtifactOpeningAvailable } from "./localArtifactLoader";
-export { ChatBlockFrame } from "./blocks/ChatBlockFrame";
+export { BlockButton, ChatBlockFrame } from "./blocks/ChatBlockFrame";
 export type { ChatBlockAction, ChatBlockFrameProps, ChatBlockStatus, ChatBlockTone } from "./blocks/ChatBlockFrame";
 export { ChatBlockHostProvider, useChatBlockHost } from "./blocks/ChatBlockHost";
 export type { ChatCardMenuItem, ChatCardMenuSpec, MessageMenuKind } from "./blocks/ChatBlockHost";

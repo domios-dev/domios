@@ -15,7 +15,6 @@ export interface UseComposerAutoFocusOptions {
   tabId: string;
   isActive: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
-  hasPendingSecureInputRef: RefObject<boolean>;
   isPhoneDevice: boolean;
   muxStore: MuxStateStore;
 }
@@ -24,7 +23,6 @@ export function useComposerAutoFocus({
   tabId,
   isActive,
   textareaRef,
-  hasPendingSecureInputRef,
   isPhoneDevice,
   muxStore,
 }: UseComposerAutoFocusOptions): void {
@@ -61,7 +59,6 @@ export function useComposerAutoFocus({
         userInitiated,
         windowFocused: isWindowFocused(doc),
         coarsePointer: isPhoneDeviceRef.current || isCoarseOrNoHoverPointer(win),
-        hasPendingSecureInput: hasPendingSecureInputRef.current,
         composerFocusable: isComposerTextareaFocusable(textarea),
         activeElementKind: classifyActiveElement(doc.activeElement, textarea),
         modalDialogOpen: hasOpenExternalModalDialog(doc, textarea),
@@ -76,5 +73,5 @@ export function useComposerAutoFocus({
     // WebKit can defer visibility/inert style commits until the next frame before accepting focus.
     const frame = requestAnimationFrame(() => { tryFocus(); });
     return () => cancelAnimationFrame(frame);
-  }, [isActive, tabId, muxStore, textareaRef, hasPendingSecureInputRef]);
+  }, [isActive, tabId, muxStore, textareaRef]);
 }

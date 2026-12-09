@@ -257,9 +257,9 @@ function ChatComposerImpl({
   const liveLocked = transcriptOwner && transcript?.locked === true;
   const sendPolicy = useStartupSend(tabId);
   const compact = useContext(TransientTabChatContext) !== null;
-  const secureInput = useTabSecureInput(tabId, isActive);
-  const hasPendingSecureInputRef = useRef(false);
-  hasPendingSecureInputRef.current = Boolean(secureInput.composerPlaceholder);
+  // refocusComposer is declared below; this stable forwarder only calls it after a secure card settles.
+  const returnFocusFromSecureInput = useLatestCallback(() => refocusComposer(), []);
+  const secureInput = useTabSecureInput(tabId, isActive, returnFocusFromSecureInput);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
 
@@ -521,7 +521,7 @@ function ChatComposerImpl({
   }, [firstLine, suggestions.length]);
 
   useComposerAutoFocus({
-    tabId, isActive, textareaRef, hasPendingSecureInputRef, isPhoneDevice: composerDevice === "phone", muxStore,
+    tabId, isActive, textareaRef, isPhoneDevice: composerDevice === "phone", muxStore,
   });
 
   const delayedFeedRef = useRef<ReturnType<typeof createDelayedMessageFeed> | null>(null);
