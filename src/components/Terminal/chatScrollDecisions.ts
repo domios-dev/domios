@@ -4,9 +4,11 @@ export interface ChatViewportNotice extends ChatViewportGeometry {
   pinned: boolean;
 }
 
-/** A write that moved neither the scroll position, the scroller's sizes nor the follow mode leaves nothing new to read. */
-export function shouldNotifyChatViewportChange(previous: ChatViewportNotice | null, next: ChatViewportNotice): boolean {
-  return previous == null
+/** Only a write that moved nothing leaves nothing new to read: a moved scroll position is always reported, since the
+ *  window may have read other geometry since the last notice; an unmoved one is reported once sizes or follow mode change. */
+export function shouldNotifyChatViewportChange(previous: ChatViewportNotice | null, next: ChatViewportNotice, moved: boolean): boolean {
+  return moved
+    || previous == null
     || previous.scrollTop !== next.scrollTop
     || chatViewportLayoutChanged(previous, next)
     || previous.pinned !== next.pinned;
