@@ -5,7 +5,7 @@
 //! the changed-file SET — the interval — and asserts the repository facts in the
 //! same breath, so a failure reads as *wrong interval* and never as *wrong repo*.
 
-use super::ReportBase;
+use super::{ReportBase, ReportBaseCandidate};
 use crate::args::agent::ReportStatusArg;
 use crate::cmd::report_guard::{enrich_ready_report, enrich_ready_report_with_base};
 use crate::cmd::report_lane::TaskReadinessScope;
@@ -157,18 +157,44 @@ fn changed_files_cover_the_live_attempt_base_after_a_redispatch() {
 
 #[test]
 fn base_precedence_uses_explicit_then_live_then_environment() {
+    let explicit = |value: &str| Some(ReportBaseCandidate::Explicit(value.to_string()));
+    let inherited = |values: &[&str]| {
+        Some(ReportBaseCandidate::Inherited(
+            values.iter().map(|value| (*value).to_string()).collect(),
+        ))
+    };
     for (supplied, environment, live, expected) in [
-        (Some("typed"), Some("env"), Some("live"), Some("typed")),
-        (Some("typed"), None, Some("stale-task-base"), Some("typed")),
-        (Some("env"), Some("env"), Some("live"), Some("live")),
-        (Some("env"), Some("env"), None, Some("env")),
-        (None, Some("env"), Some("live"), Some("live")),
-        (None, Some("env"), None, Some("env")),
-        (None, None, Some("live"), Some("live")),
+        (Some("typed"), Some("env"), Some("live"), explicit("typed")),
+        (
+            Some("typed"),
+            None,
+            Some("stale-task-base"),
+            explicit("typed"),
+        ),
+        (
+            Some("env"),
+            Some("env"),
+            Some("live"),
+            inherited(&["live", "env"]),
+        ),
+        (Some("env"), Some("env"), None, inherited(&["env"])),
+        (None, Some("env"), Some("live"), inherited(&["live", "env"])),
+        (None, Some("env"), None, inherited(&["env"])),
+        (None, None, Some("live"), inherited(&["live"])),
         (None, None, None, None),
-        (Some(" typed "), Some(" env "), Some("live"), Some("typed")),
-        (Some(" env "), Some("env"), Some(" live "), Some("live")),
-        (Some(" "), Some("env"), Some(" "), Some("env")),
+        (
+            Some(" typed "),
+            Some(" env "),
+            Some("live"),
+            explicit("typed"),
+        ),
+        (
+            Some(" env "),
+            Some("env"),
+            Some(" live "),
+            inherited(&["live", "env"]),
+        ),
+        (Some(" "), Some("env"), Some(" "), inherited(&["env"])),
         (None, Some(" "), Some(" "), None),
     ] {
         let base = ReportBase::classify(
@@ -176,7 +202,7 @@ fn base_precedence_uses_explicit_then_live_then_environment() {
             environment.map(str::to_string),
         );
         assert_eq!(
-            base.resolve(live.map(str::to_string)).as_deref(),
+            base.candidate(live.map(str::to_string), None),
             expected,
             "supplied={supplied:?}, environment={environment:?}, live={live:?}"
         );
@@ -203,6 +229,7 @@ fn other_repo_worker_attributes_over_own_default_branch_when_lane_base_is_foreig
 
     let scope = TaskReadinessScope {
         worktree_path: Some(other.path().to_path_buf()),
+        canonical_continuation_path: Some(primary.path().to_path_buf()),
         base: Some(foreign_base.clone()),
         requires_repository: true,
         ..TaskReadinessScope::default()
@@ -341,5 +368,96 @@ fn explicit_foreign_base_still_refuses_naming_missing_base_and_flag_remedy() {
     .expect_err("explicitly typed foreign --base must refuse");
     let message = error.message();
     assert!(message.contains("b3798ae"), "{message}");
+    assert!(message.contains("--base <sha>"), "{message}");
+}
+
+#[test]
+fn other_repo_worker_partial_push_attributes_both_pushed_and_local_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join("origin.git");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--bare", "--initial-branch", "main"]);
+
+    let seed = dir.path().join("seed");
+    fs::create_dir_all(&seed).unwrap();
+    init_repo(&seed);
+    let origin_main = commit(&seed, "README.md", "seed\n");
+    let origin_str = origin.to_string_lossy().into_owned();
+    git(&seed, &["remote", "add", "origin", &origin_str]);
+    git(&seed, &["push", "-u", "origin", "main"]);
+
+    let clone = dir.path().join("clone");
+    let clone_str = clone.to_string_lossy().into_owned();
+    git(dir.path(), &["clone", &origin_str, &clone_str]);
+    git(&clone, &["config", "user.email", "test@example.invalid"]);
+    git(&clone, &["config", "user.name", "Test User"]);
+
+    git(&clone, &["checkout", "-b", "feat/partial"]);
+    let _pushed = commit(&clone, "part_a.rs", "pushed commit A\n");
+    git(&clone, &["push", "-u", "origin", "feat/partial"]);
+    let local_head = commit(&clone, "part_b.rs", "local commit B\n");
+
+    let foreign_base = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef".to_string();
+    let scope = TaskReadinessScope {
+        worktree_path: Some(clone),
+        base: Some(foreign_base.clone()),
+        requires_repository: true,
+        ..TaskReadinessScope::default()
+    };
+    let (_branch, _sha, changed, resolved_base) = enrich_ready_report_with_base(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(local_head),
+        ReportBase::classify(Some(foreign_base.clone()), Some(foreign_base)),
+        None,
+        false,
+    )
+    .expect("partial-push feature branch must attribute both pushed and local commits");
+
+    assert_eq!(
+        changed,
+        Some(vec!["part_a.rs".to_string(), "part_b.rs".to_string()])
+    );
+    assert_eq!(resolved_base.as_deref(), Some(origin_main.as_str()));
+}
+
+#[test]
+fn canonical_repo_missing_base_still_refuses_with_flag_remedy() {
+    let dir = tempfile::tempdir().unwrap();
+    let canonical = dir.path().join("canonical");
+    fs::create_dir_all(&canonical).unwrap();
+    init_repo(&canonical);
+    let main_base = commit(&canonical, "README.md", "canonical\n");
+
+    let lane = dir.path().join("lane");
+    let lane_str = lane.to_string_lossy().into_owned();
+    git(
+        &canonical,
+        &["worktree", "add", "-b", "lane/task", &lane_str, &main_base],
+    );
+    let lane_head = commit(&lane, "work.rs", "lane change\n");
+    let missing_base = "b3798ae000000000000000000000000000000000".to_string();
+
+    let scope = TaskReadinessScope {
+        worktree_path: Some(lane),
+        canonical_continuation_path: Some(canonical),
+        base: Some(missing_base.clone()),
+        requires_repository: true,
+        ..TaskReadinessScope::default()
+    };
+    let error = enrich_ready_report(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(lane_head),
+        ReportBase::classify(Some(missing_base.clone()), Some(missing_base.clone())),
+        None,
+        false,
+    )
+    .expect_err("canonical-repo lane with missing base must refuse without fallback");
+
+    let message = error.message();
+    assert!(message.contains(&missing_base), "{message}");
     assert!(message.contains("--base <sha>"), "{message}");
 }

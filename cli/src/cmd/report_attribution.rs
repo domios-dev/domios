@@ -57,17 +57,8 @@ impl ReportBase {
         Self::classify(Some(base.to_string()), None)
     }
 
-    /// Explicit intent, then the live attempt, then the dispatch snapshot. The
-    /// environment stays as a last resort so a report with no resolvable plan
-    /// task still attributes over the interval its launch knew about.
-    #[cfg(test)]
-    pub fn resolve(&self, live_attempt_base: Option<String>) -> Option<String> {
-        self.explicit
-            .clone()
-            .or_else(|| nonempty(live_attempt_base))
-            .or_else(|| self.environment.clone())
-    }
-
+    /// Explicit intent, then live attempt, then dispatch snapshot, then recorded
+    /// checkout start SHA.
     pub fn candidate(
         &self,
         live_attempt_base: Option<String>,

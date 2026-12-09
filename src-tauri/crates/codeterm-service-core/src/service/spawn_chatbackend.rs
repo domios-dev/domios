@@ -240,8 +240,10 @@ impl ServiceContext {
                 None,
             )
         };
-        let team_attachment =
+        let team_resolution =
             self.resolve_chatbackend_team_attachment(&spec, &ws_id, role.as_deref())?;
+        let team_attachment = team_resolution.attachment;
+        let warning = super::spawn::merge_spawn_warnings(warning, team_resolution.warning);
 
         let allocation =
             if let Some(super::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id }) = spec
@@ -397,6 +399,7 @@ impl ServiceContext {
         self.apply_chatbackend_team_attachment(
             team_attachment.as_ref(),
             &tab_id,
+            spec.parent_tab_id.as_deref(),
             provisional.is_none(),
             emit_state_change,
         )?;

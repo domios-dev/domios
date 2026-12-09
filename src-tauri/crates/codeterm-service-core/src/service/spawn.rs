@@ -333,7 +333,7 @@ impl ServiceContext {
 
         // Authorized before the tab exists: a non-member caller must never leave
         // an orphan agent behind.
-        let team_attachment = super::team_membership::resolve_agent_team_attachment(
+        let team_resolution = super::team_membership::resolve_agent_team_attachment(
             &self.mux.read(),
             spec.team_id.as_deref(),
             spec.creator_tab_id.as_deref(),
@@ -341,11 +341,15 @@ impl ServiceContext {
             spec.detach_from_team,
             agent.role.is_some(),
         )?;
+        let team_attachment = team_resolution.attachment;
 
         let (resolved_cwd, cwd_warning) = Self::resolve_agent_cwd(&spec.cwd, &ws_cwd);
         let warning = merge_spawn_warnings(
-            merge_spawn_warnings(cwd_warning, cli_warning),
-            model_resolution.warning.clone(),
+            merge_spawn_warnings(
+                merge_spawn_warnings(cwd_warning, cli_warning),
+                model_resolution.warning.clone(),
+            ),
+            team_resolution.warning,
         );
 
         let default_chat_view = should_default_agent_tab_to_chat(
@@ -500,7 +504,7 @@ impl ServiceContext {
             if let Some(ref parent) = spawner {
                 let mut mux = self.mux.write();
                 if let Some(tab) = mux.get_tab_mut(&tab_id) {
-                    if tab.parent_tab_id.is_none() {
+                    if tab.parent_tab_id.is_none() && tab.report_target_tab_id.is_none() {
                         tab.parent_tab_id = Some(parent.clone());
                     }
                 }
@@ -528,7 +532,12 @@ impl ServiceContext {
         if let Some(attachment) = &team_attachment {
             let applied = {
                 let mut mux = self.mux.write();
-                super::team_membership::apply_team_attachment(&mut mux, attachment, &tab_id)
+                super::team_membership::apply_agent_team_attachment(
+                    &mut mux,
+                    attachment,
+                    &tab_id,
+                    spec.parent_tab_id.as_deref(),
+                )
             };
             if let Err(error) = applied {
                 if tab_created_by_spawn {

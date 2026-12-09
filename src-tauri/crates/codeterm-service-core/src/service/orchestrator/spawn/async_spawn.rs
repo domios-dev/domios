@@ -249,7 +249,7 @@ impl ServiceContext {
                 self.resolve_guarded_agent_workspace_for_params(&params, general_admission)?;
             let (ws_id, ws_cwd, ws_provisioned_cwd) =
                 (resolved_ws.id, resolved_ws.cwd, resolved_ws.provisioned_cwd);
-            let team_attachment = crate::service::team_membership::resolve_agent_team_attachment(
+            let team_resolution = crate::service::team_membership::resolve_agent_team_attachment(
                 &self.mux.read(),
                 params.team_id.as_deref(),
                 params.creator_tab_id.as_deref(),
@@ -257,11 +257,15 @@ impl ServiceContext {
                 params.detach_from_team,
                 params.role.is_some(),
             )?;
+            let team_attachment = team_resolution.attachment;
 
             let (resolved_cwd, cwd_warning) = Self::resolve_agent_cwd(&params.cwd, &ws_cwd);
             let warning = crate::service::spawn::merge_spawn_warnings(
-                crate::service::spawn::merge_spawn_warnings(cwd_warning, cli_warning),
-                model_resolution.warning.clone(),
+                crate::service::spawn::merge_spawn_warnings(
+                    crate::service::spawn::merge_spawn_warnings(cwd_warning, cli_warning),
+                    model_resolution.warning.clone(),
+                ),
+                team_resolution.warning,
             );
             params.cwd = resolved_cwd;
             {
@@ -385,8 +389,11 @@ impl ServiceContext {
             if let Some(attachment) = &team_attachment {
                 let applied = {
                     let mut mux = self.mux.write();
-                    crate::service::team_membership::apply_team_attachment(
-                        &mut mux, attachment, &tab_id,
+                    crate::service::team_membership::apply_agent_team_attachment(
+                        &mut mux,
+                        attachment,
+                        &tab_id,
+                        params.parent_tab_id.as_deref(),
                     )
                 };
                 if let Err(error) = applied {

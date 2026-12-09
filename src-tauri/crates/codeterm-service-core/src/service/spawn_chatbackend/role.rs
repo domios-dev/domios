@@ -83,7 +83,7 @@ impl ServiceContext {
         spec: &SpawnTabSpec,
         ws_id: &str,
         role: Option<&str>,
-    ) -> Result<Option<crate::service::team_membership::TeamAttachment>, String> {
+    ) -> Result<crate::service::team_membership::AgentTeamAttachmentResolution, String> {
         if spec.detach_from_team && spec.team_id.is_some() {
             return Err("team_id cannot be combined with detach_from_team".into());
         }
@@ -107,6 +107,12 @@ impl ServiceContext {
                 spec.creator_tab_id.as_deref(),
                 ws_id,
             )
+            .map(|attachment| {
+                crate::service::team_membership::AgentTeamAttachmentResolution {
+                    attachment,
+                    warning: None,
+                }
+            })
         }
     }
 
@@ -114,6 +120,7 @@ impl ServiceContext {
         &self,
         attachment: Option<&crate::service::team_membership::TeamAttachment>,
         tab_id: &str,
+        explicit_parent_tab_id: Option<&str>,
         rollback_on_error: bool,
         emit_state_change: bool,
     ) -> Result<(), String> {
@@ -122,7 +129,12 @@ impl ServiceContext {
         };
         let applied = {
             let mut mux = self.mux.write();
-            crate::service::team_membership::apply_team_attachment(&mut mux, attachment, tab_id)
+            crate::service::team_membership::apply_agent_team_attachment(
+                &mut mux,
+                attachment,
+                tab_id,
+                explicit_parent_tab_id,
+            )
         };
         if let Err(error) = applied {
             if rollback_on_error {
@@ -134,5 +146,80 @@ impl ServiceContext {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::spawn::{TabCommand, TabVisibility};
+    use crate::service::test_fixture::ServiceFixture;
+    use crate::service::SpawnAgentParams;
+
+    #[test]
+    fn chatbackend_team_inheritance_gate_covers_agent_spawn_tab_new_and_hidden_runs() {
+        let (mut mux, orchestrator) = MultiplexerState::new();
+        mux.set_orchestrator_role(&orchestrator).unwrap();
+        let team_id = mux
+            .resolve_or_mint_team_for_parent(&orchestrator)
+            .unwrap()
+            .team_id;
+        let ws_id = mux.find_workspace_for_tab(&orchestrator).unwrap();
+        let fixture = ServiceFixture::new(mux);
+
+        let agent_spec = SpawnTabSpec::from_agent_params(SpawnAgentParams {
+            agent: Some("opaque-backend".into()),
+            creator_tab_id: Some(orchestrator.clone()),
+            workspace_id: Some(ws_id.clone()),
+            ..Default::default()
+        });
+        let inherited = fixture
+            .service
+            .resolve_chatbackend_team_attachment(&agent_spec, &ws_id, None)
+            .unwrap();
+        let attachment = inherited
+            .attachment
+            .expect("visible roleless agent spawn inherits Team");
+        assert_eq!(attachment.team_id, team_id);
+        assert!(attachment.inherited);
+        assert!(inherited.warning.is_none());
+
+        let roled = fixture
+            .service
+            .resolve_chatbackend_team_attachment(&agent_spec, &ws_id, Some("Worker"))
+            .unwrap();
+        assert!(roled.attachment.is_none());
+        assert!(roled.warning.is_none());
+
+        let mut hidden_spec = agent_spec.clone();
+        hidden_spec.visibility = TabVisibility::Hidden;
+        let hidden = fixture
+            .service
+            .resolve_chatbackend_team_attachment(&hidden_spec, &ws_id, None)
+            .unwrap();
+        assert!(hidden.attachment.is_none());
+        assert!(hidden.warning.is_none());
+
+        let tab_new_spec = SpawnTabSpec {
+            workspace_id: Some(ws_id.clone()),
+            creator_tab_id: Some(orchestrator),
+            visibility: TabVisibility::Visible,
+            command: TabCommand::ChatBackend {
+                plugin_id: "opaque-backend".into(),
+                config: serde_json::Value::Null,
+                role: None,
+                role_profile: None,
+                can_spawn: None,
+                watcher: None,
+            },
+            chatbackend_launch: None,
+            ..Default::default()
+        };
+        let tab_new = fixture
+            .service
+            .resolve_chatbackend_team_attachment(&tab_new_spec, &ws_id, None)
+            .unwrap();
+        assert!(tab_new.attachment.is_none());
+        assert!(tab_new.warning.is_none());
     }
 }

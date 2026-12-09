@@ -955,8 +955,9 @@ fn recorded_checkout_never_scopes_or_acknowledges_dirt() {
         base: Some("stale-lane-base".into()),
         ..Default::default()
     };
+    let explicit = ReportBase::typed("explicit-base");
     assert_eq!(
-        readiness_validation_options(Some(&checkout), ReportBase::typed("explicit-base"), true),
+        readiness_validation_candidate(Some(&checkout), &explicit, true),
         (None, false)
     );
     let lane = crate::cmd::report_lane::TaskReadinessScope {
@@ -964,8 +965,15 @@ fn recorded_checkout_never_scopes_or_acknowledges_dirt() {
         ..checkout
     };
     assert_eq!(
-        readiness_validation_options(Some(&lane), ReportBase::typed("explicit-base"), true),
-        (Some("explicit-base".into()), true)
+        readiness_validation_candidate(Some(&lane), &explicit, true),
+        (
+            Some(
+                crate::cmd::report_attribution::ReportBaseCandidate::Explicit(
+                    "explicit-base".into()
+                )
+            ),
+            true,
+        )
     );
 }
 
