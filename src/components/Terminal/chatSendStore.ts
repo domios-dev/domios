@@ -475,7 +475,8 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
     .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status);
   updateHostStatus(status);
   const current = readChatSends(status.tab_id);
-  const next = current.map((send) => applyDeliveryStatus(send, status));
+  const observedAtMs = Date.now();
+  const next = current.map((send) => applyDeliveryStatus(send, status, observedAtMs));
   if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
   else notifyIfLoadedSnapshotChanged(status.tab_id);
 }
