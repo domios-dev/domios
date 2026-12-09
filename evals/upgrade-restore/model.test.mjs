@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {worstCases} from './fixtures.mjs';
 import {leaves, validateCapture, requireBackings, verdict, failureReason, measurements, requireRestart, historyMatches,
-  synthesizeHistory} from './model.mjs';
+  synthesizeHistory, fakeBinaryVerdict} from './model.mjs';
 import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
 import {claudeExpectedHistory, claudeRecord} from './claude.mjs';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -534,4 +534,39 @@ test('readiness requires an actual daemon restart and the exact staged fixture',
   assert.throws(() => requireRestart({}, 'after', 'fixture'), /has not restarted/);
   assert.throws(() => requireRestart(stage, 'after', 'different'), /differs from the staged/);
   assert.doesNotThrow(() => requireRestart(stage, 'after', 'fixture'));
+});
+
+test('fake provider binaries resolve through the runtime command or the PTY CLI identity of the real daemon shapes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'upgrade-restore-bin-'));
+  try {
+    const bin = join(directory, 'bin');
+    const real = join(directory, 'real');
+    mkdirSync(bin);
+    mkdirSync(real);
+    for (const name of ['claude.cmd', 'codex.cmd']) {
+      writeFileSync(join(bin, name), '');
+      writeFileSync(join(real, name), '');
+    }
+    // Identity fields of the 51648720d3 daemon's /api/agents/providers rows.
+    const claude = resolved => ({id: 'claude', cli_binary: 'claude', cli_status: {binary: 'claude', resolved_path: resolved}});
+    const codex = resolved => ({id: 'codex', agent_runtime: {runtime: 'stdio-jsonrpc', command: {binary: 'codex', args: ['app-server']}},
+      cli_binary: 'codex', cli_status: {binary: 'codex', resolved_path: resolved}});
+    assert.equal(fakeBinaryVerdict(claude(join(bin, 'claude.cmd')), 'claude', join(bin, 'claude.cmd'), realpathSync), null);
+    assert.equal(fakeBinaryVerdict(codex(join(bin, 'codex.cmd')), 'codex', join(bin, 'codex.cmd'), realpathSync), null);
+    const refusals = [
+      [claude(join(real, 'claude.cmd')), 'claude', /resolved CLI binary/],
+      [claude(null), 'claude', /resolved CLI binary/],
+      [{...claude(join(bin, 'claude.cmd')), cli_binary: 'claude-real'}, 'claude', /resolved CLI binary/],
+      [{...claude(join(bin, 'claude.cmd')), cli_status: {binary: 'other', resolved_path: join(bin, 'claude.cmd')}}, 'claude', /resolved CLI binary/],
+      [codex(join(real, 'codex.cmd')), 'codex', /resolved runtime binary/],
+      [{...codex(join(bin, 'codex.cmd')), agent_runtime: {command: {binary: 'node', args: []}}}, 'codex', /resolved runtime binary/],
+      [{...codex(join(bin, 'codex.cmd')), agent_runtime: {}}, 'codex', /resolved runtime binary/],
+      [undefined, 'claude', /resolved CLI binary/],
+    ];
+    for (const [provider, id, message] of refusals) {
+      assert.match(fakeBinaryVerdict(provider, id, join(bin, `${id}.cmd`), realpathSync) ?? '', message);
+    }
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
 });

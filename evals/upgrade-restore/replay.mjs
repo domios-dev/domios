@@ -3,7 +3,7 @@ import {existsSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch} from './model.mjs';
+import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch, fakeBinaryVerdict} from './model.mjs';
 import {unavailableVerdict, failedLaunchVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
 import {claudeExpectedHistory} from './claude.mjs';
@@ -53,13 +53,10 @@ if (acpProfile && (acpProfile.name !== ACP_FIXTURE_PROFILE || !acpProfile.args?.
 for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(document, tab) && tab.agent_type
   && tab.agent_type !== 'acp').map(tab => tab.agent_type))) {
   const provider = providers.find(row => row.id === providerId);
-  const resolvedBinary = provider?.cli_status?.resolved_path;
   const executable = process.platform === 'win32' ? `${providerId}.cmd` : providerId;
   const mockBinary = join(resolve(root), 'bin', executable);
-  if (provider?.agent_runtime?.command?.binary !== providerId || !resolvedBinary
-    || realpathSync(resolvedBinary) !== realpathSync(mockBinary)) {
-    throw new Error(`Fake ${providerId} backing is not the DEV daemon’s resolved runtime binary`);
-  }
+  const refusal = fakeBinaryVerdict(provider, providerId, mockBinary, realpathSync);
+  if (refusal) throw new Error(refusal);
 }
 if (mode === 'stage') {
   await dc('config', 'set', 'general_agent.enabled', 'false', '--json');

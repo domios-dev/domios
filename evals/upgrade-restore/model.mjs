@@ -334,3 +334,14 @@ function shapePayloadBytes(shape) {
   return shape.reduce((sum, row) => sum + row.bytes + (row.result_bytes ?? 0) + (row.input_bytes ?? 0)
     + (row.image_bytes ?? []).reduce((total, bytes) => total + bytes, 0) + (row.image_data_bytes ?? 0), 0);
 }
+
+// A runtime provider names its launched binary in agent_runtime; a PTY provider names it as its CLI binary.
+// Either way the daemon must resolve that binary to the prepared fake.
+export function fakeBinaryVerdict(provider, providerId, mockBinary, realpath) {
+  const named = provider?.agent_runtime
+    ? provider.agent_runtime.command?.binary === providerId
+    : provider?.cli_binary === providerId && provider?.cli_status?.binary === providerId;
+  const resolved = provider?.cli_status?.resolved_path;
+  if (named && resolved && realpath(resolved) === realpath(mockBinary)) return null;
+  return `Fake ${providerId} backing is not the DEV daemon’s resolved ${provider?.agent_runtime ? 'runtime' : 'CLI'} binary`;
+}

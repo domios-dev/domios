@@ -87,8 +87,12 @@ Start the target build with the prepared `bin/` directory first in its PATH,
 for example `/tmp/upgrade-real/bin`, set `CLAUDE_CONFIG_DIR` to the prepared
 `claude-config` directory, and use `CODETERM_INSTANCE=upgrade-restore-real`.
 Use the same named instance and port for its subsequent restart. The daemon's
-provider descriptor must resolve `codex` to the prepared fake executable;
-verification refuses a real executable before touching any provider session.
+provider descriptor must resolve `codex` and `claude` to the prepared fake
+executables. A runtime provider such as Codex is identified by its
+`agent_runtime.command.binary`, and a PTY provider such as Claude by its
+`cli_binary` and `cli_status.binary`. In both cases `cli_status.resolved_path`
+must be the prepared `bin/` executable. Verification refuses a real executable
+before touching any provider session.
 The supported resolver searches the daemon's inherited PATH first, then persisted
 machine/user PATH and finally known installation directories. On Windows it uses
 PATHEXT to find `codex.cmd` and `claude.cmd`; keep `.CMD` in PATHEXT. Set PATH
