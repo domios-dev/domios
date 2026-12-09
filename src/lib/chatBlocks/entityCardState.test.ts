@@ -7,7 +7,7 @@ import type { ActiveAppInstance, SavedWorkspaceApp } from "../workspaceAppsTypes
 import type { Tab, Team, Workspace } from "../types";
 import type { BrowsedWorkspace, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import type { MentionPeerInventory } from "../mentionSources/peerTabs";
-import { entityCardState, peerEntityCardState, scopeEntityRef, type EntitySnapshot, type PeerEntityData } from "./entityCardState";
+import { closedTeamName, entityCardState, peerEntityCardState, scopeEntityRef, type EntitySnapshot, type PeerEntityData } from "./entityCardState";
 
 const tab = (id: string, extra: Partial<Tab>): Tab =>
   ({ id, title: `name-${id}`, pty_id: `pty-${id}`, tab_type: "Terminal", cwd: null, agent_type: "claude", ...extra }) as Tab;
@@ -160,4 +160,15 @@ test("a synced paired machine with no workspaces shows the entity missing instea
   const synced = inventory({ teamNames: new Map() }, []);
   assert.equal(readPeer({ kind: "team", id: "team_p", peer: "peer-1" }, synced).kind, "missing");
   assert.equal(readPeer({ kind: "workspace", id: "pws", peer: "peer-1" }, synced).kind, "missing");
+});
+
+test("a Team that is gone but still named by its plans was closed here; an unknown id stays the generic note", () => {
+  const closed = { plans: [plan("pl_old", { team_id: "team_c", status: "archived", updated_at: 1 })],
+    planIndex: [entry("pl_new", { team_id: "team_c", status: "archived", updated_at: 5 })] };
+  assert.equal(closedTeamName("team_c", snapshot(closed)), "index-pl_new");
+  const state = read({ kind: "team", id: "team_c" }, closed);
+  assert.ok(state.kind === "missing" && state.reason?.includes("index-pl_new"));
+  const unknown = read({ kind: "team", id: "team_never" }, closed);
+  assert.ok(unknown.kind === "missing" && unknown.reason === undefined);
+  assert.equal(closedTeamName("team_live", snapshot({ teams: [team("team_live")], plans: [plan("pl_l", { team_id: "team_live" })] })), null);
 });

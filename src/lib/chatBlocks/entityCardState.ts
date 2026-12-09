@@ -88,9 +88,24 @@ function ready(info: EntityCardInfo): EntityCardState {
   return { kind: "ready", info };
 }
 
+/** A Team no longer live whose plans still name it was closed here; its newest plan carries its name. */
+export function closedTeamName(teamId: string, snapshot: EntitySnapshot): string | null {
+  if (snapshot.teams.some((team) => team.id === teamId)) return null;
+  const ids = new Set([
+    ...snapshot.plans.filter((plan) => plan.team_id === teamId).map((plan) => plan.id),
+    ...snapshot.planIndex.filter((entry) => entry.team_id === teamId).map((entry) => entry.plan_id),
+  ]);
+  const newest = [...ids].map((id) => planFacts(id, snapshot)).filter((plan): plan is PlanFacts => plan !== null)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  return newest ? newest.title : null;
+}
+
 function teamState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
   const team = snapshot.teams.find((candidate) => candidate.id === ref.id);
-  if (!team) return missing;
+  if (!team) {
+    const closed = closedTeamName(ref.id, snapshot);
+    return closed ? { kind: "missing", reason: `${closed} was closed.` } : missing;
+  }
   const plan = teamPlan(team.id, snapshot);
   return ready({
     title: teamTitle(team, plan),
@@ -271,6 +286,6 @@ export function peerEntityCardState(
   const peerData = data(peer.peerId);
   if (ref.kind === "plan" && peerData.plans.error) return { kind: "unavailable", reason: `Plans on ${name} could not be read: ${peerData.plans.error}` };
   const state = entityCardState({ ...ref, peer: undefined }, peerEntitySnapshot(peer.peerId, inventory, peerData, providerName));
-  if (state.kind === "missing") return { kind: "missing", reason: `${name} has no ${label} ${ref.id}. It may have closed.` };
+  if (state.kind === "missing") return { kind: "missing", reason: state.reason ?? `${name} has no ${label} ${ref.id}. It may have closed.` };
   return state.kind === "ready" ? { kind: "ready", info: { ...state.info, machine: name } } : state;
 }
