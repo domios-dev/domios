@@ -7,6 +7,41 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.2]
+
+### Highlights
+
+- **macOS Memory Leak Fixed**: Domios on macOS no longer grows memory over long sessions. Every request to the daemon now releases its response, body stream and abort signals as soon as it settles, so the WebKit renderer stops accumulating hundreds of thousands of pinned fetch objects.
+- **Responsive Typing Under Load**: Typing stays fluid while agents stream. The composer sizes itself without collapsing the editor on every keystroke, keystrokes no longer re-measure chat insets or force layout outside the chat, and streaming activity indicators stop waking the main thread every frame.
+- **Faster Tab Switching**: Switching tabs re-renders only the chat you open instead of every mounted chat, composer and sidebar row; Blueprint cards, the usage capsule and empty composer lists stay still when nothing changed, and chat rows are measured once per layout.
+- **Streaming Tool Calls as Append Deltas**: Chat-backend and live-runtime rows that grow are sent as verified appends instead of full rewrites, and edit tool calls show a live edit line from their arguments while they stream.
+- **Rich Entity Cards**: When an agent creates a Team, plan, workspace or app, chat shows a live card for it, including entities on paired machines; cards use flat member rows, a shorter roster and plain wording when something is missing, and a closed Team is shown by name in a closed state.
+- **Calmer Secure Input Card**: Secret requests appear as an in-theme card in the same style as other chat cards.
+
+### Changed
+
+- Agents spawned from a Team tab join that Team automatically; `--no-team` keeps a spawn outside it. Workers in a second repository can file reports against their own repository's base.
+- Teams can be moved together with their bound workspaces, plans and tabs; the Team picker shows a Team field with **Change team** and a **Choose a team** view.
+- `domios app run <app> <verb>` calls a running Workspace App's command-line entry directly, and `domios app dock` reports the placement the app actually received.
+- Repeated runtime failures collapse into one named card with a count, failure cards carry the provider's real reason (or say that none was given), and a tab that booted successfully no longer shows an old boot failure.
+- Linux streams use a WebSocket carrier on WebKitGTK for steadier live output.
+- The composer is focused when you switch tabs on desktop, never on touch devices.
+
+### Fixed
+
+- A message you just sent shows "Awaiting confirmation" while delivery is confirmed instead of briefly flashing as unconfirmed.
+- Send status recovers after a stream resync, a retried message keeps one bubble while its retry is prepared, and chat tails open quickly regardless of how much unseen history they have.
+- Scroll gestures and backfill no longer re-render the chat body; tab header overflow is measured on first resize.
+- Stalled interactive prompts are named on the launch-failed card and classified from structured fields only.
+- App surfaces reconnect after undocking, inspect cleanup and reload capture are ordered correctly, and hidden app surfaces pause their animation loops.
+- Windows scheduled and background consoles run headless instead of opening Terminal windows, and Windows credential recovery is more robust.
+- Closing a tab no longer logs an error when its last input reaches an already closed terminal.
+- The apps panel attachment chip toggles its panel and announces its state to assistive technology.
+
+### Known issues
+
+- None known.
+
 ## [1.24.1]
 
 ### Highlights
