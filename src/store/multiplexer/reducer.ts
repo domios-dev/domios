@@ -551,7 +551,8 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
 
     case "SET_FOCUSED_TAB":
       // Ignore focus updates for unknown tabs while state merge is in flight.
-      if (action.tabId && !state.tabs[action.tabId]) return state;
+      // The daemon echoes our own selection back; an unchanged focus keeps the state for every subscriber.
+      if ((action.tabId && !state.tabs[action.tabId]) || state.focused_tab_id === action.tabId) return state;
       return { ...state, focused_tab_id: action.tabId };
 
     case "UPDATE_SHELL_STATE": {

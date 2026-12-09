@@ -40,10 +40,10 @@ import { createDocumentInventory } from "./chatDocuments";
 import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
-import { memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "../../lib/bridge";
 import { chatDaySeparators, chatLocalDay, isUndatedTranscriptRow, messageRowTime, isSessionIntentOnlyMessage } from "@codeterm/chat-ui";
-import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider, extractPlanRefs } from "@codeterm/chat-ui";
+import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider } from "@codeterm/chat-ui";
 import type { InteractiveAnswerHandler } from "@codeterm/chat-ui";
 import { AgentIcon } from "../AgentIcon";
 import { useMultiplexer, useMuxSelector } from "../../store/multiplexer/hooks";
@@ -97,6 +97,7 @@ import { WatcherReadOnlyBar } from "./WatcherReadOnlyBar";
 import { ScrollToLatestButton } from "./ScrollToLatestButton";
 import { ChatSetupState, chatSetupView } from "./ChatSetupState";
 import { usePlanRefResolver } from "./usePlanRefResolver";
+import { createVisiblePlanRefs } from "./visiblePlanRefs";
 import { chatPlanRefView } from "./chatPlanRef";
 import { useChatLayoutInsets } from "./useChatLayoutInsets";
 import { ChatHighlightBudgetProvider, ownerStopEchoIds } from "@codeterm/chat-ui";
@@ -663,7 +664,6 @@ function TabSessionChatBody({
     [agentSessionId, allMessages, asks, canBackfillOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
-  const deferredPlanRefMessages = useDeferredValue(enrichedMessages);
   // Record the visible tail after paint so diagnostics do not overstate progress
   // when React commits faster than the browser paints.
   useEffect(() => {
@@ -705,29 +705,9 @@ function TabSessionChatBody({
   const latestFailedToolCallId = useMemo(() => findLatestFailedToolCallId(renderedEnrichedMessages), [renderedEnrichedMessages]);
   const latestStopNoticeId = useMemo(() => latestTurnStopNoticeId(renderedEnrichedMessages), [renderedEnrichedMessages]);
 
-  // Keep the ref array stable when streaming changes no plan reference.
-  const visiblePlanRefsRef = useRef<{
-    key: string;
-    value: Array<{ planId: string; targetId?: string; targetKind: "plan" | "task" | "section" }>;
-  }>({ key: "", value: [] });
-  const visiblePlanRefs = useMemo(() => {
-    const refs: Array<{ planId: string; targetId?: string; targetKind: "plan" | "task" | "section" }> = [];
-    for (const { msg } of deferredPlanRefMessages) {
-      if (msg.type === "tool_result" || msg.type === "system" || msg.type === "local_command") continue;
-      for (const ref of extractPlanRefs(msg.content ?? "")) {
-        refs.push({
-          planId: ref.planId,
-          targetId: ref.targetId,
-          targetKind: ref.targetKind,
-        });
-      }
-    }
-    const key = refs.map((r) => `${r.targetKind}:${r.planId}:${r.targetId ?? ""}`).join("|");
-    const prev = visiblePlanRefsRef.current;
-    if (key === prev.key) return prev.value;
-    visiblePlanRefsRef.current = { key, value: refs };
-    return refs;
-  }, [deferredPlanRefMessages]);
+  // Read with the rows: a deferred copy rendered this whole body a second time after every transcript change.
+  const [readVisiblePlanRefs] = useState(createVisiblePlanRefs);
+  const visiblePlanRefs = useMemo(() => readVisiblePlanRefs(enrichedMessages), [readVisiblePlanRefs, enrichedMessages]);
   const resolvedPlanRefs = usePlanRefResolver(
     api ?? DISABLED_PLAN_API,
     visiblePlanRefs,

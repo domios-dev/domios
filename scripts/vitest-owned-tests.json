@@ -616,5 +616,8 @@
   "src/components/Apps/appMountMembership.test.ts",
   "src/components/Apps/appEventReplayModel.test.ts",
   "src/lib/workspaceApps.inflight.test.ts",
-  "src/components/Apps/leaveSettlement.test.ts"
+  "src/components/Apps/leaveSettlement.test.ts",
+  "packages/chat-ui/src/messageMenu.test.tsx",
+  "src/components/Terminal/visiblePlanRefs.test.ts",
+  "src/components/Terminal/composerQueueModel.test.ts"
 ]
