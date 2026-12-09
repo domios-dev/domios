@@ -134,7 +134,7 @@ fn a_running_tool_result_appends_but_two_growing_fields_do_not() {
 fn forgotten_evicted_and_rebound_rows_restart_in_full() {
     let tab = "append-reset";
     assert_eq!(track(stream(tab), &mut assistant("a", 1)), None);
-    forget(&stream(tab), &[assistant("ignored", 0)]);
+    forget(&stream(tab), |id| id == "item");
     assert_eq!(track(stream(tab), &mut assistant("ab", 2)), None);
 
     for ordinal in 0..ROWS_PER_STREAM {
