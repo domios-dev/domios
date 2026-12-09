@@ -28,7 +28,6 @@ const CHANGED_EVENT = "secure-input-requests-changed";
 export interface SecureInputContextValue {
   requests: readonly SecureInputRequestView[];
   dismissedIds: ReadonlySet<string>;
-  dockedTabIds: ReadonlySet<string>;
   submit: (
     requestId: string,
     value: string,
@@ -44,7 +43,6 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 const DEFAULT_CONTEXT: SecureInputContextValue = {
   requests: [],
   dismissedIds: EMPTY_SET,
-  dockedTabIds: EMPTY_SET,
   submit: async () => {
     throw new Error("SecureInputProvider is not mounted");
   },
@@ -56,8 +54,15 @@ const DEFAULT_CONTEXT: SecureInputContextValue = {
 export const SecureInputContext =
   createContext<SecureInputContextValue>(DEFAULT_CONTEXT);
 
+/** Docking changes on every tab switch; only the floating host reads it, so composers never re-render for it. */
+export const SecureInputDockedTabsContext = createContext<ReadonlySet<string>>(EMPTY_SET);
+
 export function useSecureInputContext(): SecureInputContextValue {
   return useContext(SecureInputContext);
+}
+
+export function useSecureInputDockedTabIds(): ReadonlySet<string> {
+  return useContext(SecureInputDockedTabsContext);
 }
 
 export function SecureInputProvider({ children }: { children: ReactNode }) {
@@ -151,18 +156,19 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     () => ({
       requests,
       dismissedIds,
-      dockedTabIds,
       submit,
       refuse,
       dismiss,
       setTabDocked,
     }),
-    [requests, dismissedIds, dockedTabIds, submit, refuse, dismiss, setTabDocked],
+    [requests, dismissedIds, submit, refuse, dismiss, setTabDocked],
   );
 
   return (
     <SecureInputContext.Provider value={value}>
-      {children}
+      <SecureInputDockedTabsContext.Provider value={dockedTabIds}>
+        {children}
+      </SecureInputDockedTabsContext.Provider>
     </SecureInputContext.Provider>
   );
 }
