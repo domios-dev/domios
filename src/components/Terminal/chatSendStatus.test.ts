@@ -632,3 +632,34 @@ test("remote composite tab normalizes raw-tab receipts and reconciles delivered 
     __setInvokeForTest(null);
   }
 });
+
+test("an overflow resync on a still-open stream reads the send ledger exactly once", async () => {
+  const { fireResync } = await import("../../lib/resync");
+  const tabId = "resync-tab";
+  await ensureChatSendTabHydrated(tabId);
+  let reads = 0;
+  __setInvokeForTest(async <T,>(command: string) => {
+    if (command === "chat_send_status") reads++;
+    return (command === "chat_send_queue" ? { items: [], claimed: [], edits: [] } : []) as T;
+  });
+  const refreshes: Promise<ChatSendStatus[]>[] = [];
+  function Chat() {
+    useChatSendStatusSubscription(tabId, observeDeliveryStatus, () => { refreshes.push(reconcileTrackedChatMessages(tabId)); });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await act(async () => root.render(createElement(Chat)));
+    await act(async () => { await Promise.all(refreshes); });
+    const settled = reads;
+    await act(async () => {
+      fireResync("overflow");
+      await Promise.all(refreshes);
+    });
+    assert.equal(reads, settled + 1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

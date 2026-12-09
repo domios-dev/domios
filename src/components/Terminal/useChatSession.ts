@@ -57,6 +57,7 @@ import {
   markTranscriptSnapshotReady,
   reconcileTranscriptWindow,
   resetTranscriptWindow,
+  forgetPendingEchoStamps,
   stampConfirmedTranscriptRow,
   transcriptWindowKey,
   useTranscriptWindow,
@@ -206,6 +207,7 @@ export function useChatSession({
   const snapshotOnNextLiveEventRef = useRef(false);
   const sendStatusInFlightRef = useRef(false);
   const sendStatusQueuedRef = useRef(false);
+  const sendStatusRememberRef = useRef(false);
 
   onErrorRef.current = onError;
   diagnosticSinkRef.current = diagnosticSink;
@@ -216,6 +218,7 @@ export function useChatSession({
   attachmentStateRef.current = attachmentState;
   windowKeyRef.current = windowKey;
   if (agentSessionId != null) hadBoundSessionRef.current = true;
+  useEffect(() => () => forgetPendingEchoStamps(windowKey), [windowKey]);
 
   const emitDiagnostic = useCallback((event: ChatSessionDiagnosticEvent) => {
     diagnosticSinkRef.current?.(event);
@@ -248,9 +251,11 @@ export function useChatSession({
     rows: ChatMessage[],
   ) => commitTranscriptBatch(windowKeyRef.current, { kind, authority, range, rows }), []);
 
-  const reconcileSendStatuses = useCallback(async () => {
+  // Only the attach read may leave echo stamps pending: its snapshot is still on the way. Other reads stamp what is loaded.
+  const runSendReconcile = useCallback(async (rememberAbsent: boolean) => {
     const presence = remoteChatPeer(parseCompositeTabId(tabId)?.peerId)?.presence;
     if (presence && presence !== "online") return;
+    sendStatusRememberRef.current ||= rememberAbsent;
     if (sendStatusInFlightRef.current) {
       sendStatusQueuedRef.current = true;
       return;
@@ -259,11 +264,13 @@ export function useChatSession({
     try {
       do {
         sendStatusQueuedRef.current = false;
+        const remember = sendStatusRememberRef.current;
+        sendStatusRememberRef.current = false;
         const authority = bindingKey(agentSessionIdRef.current, sessionBindingNonceRef.current);
         const key = windowKeyRef.current;
         const statuses = await reconcileTrackedChatMessages(tabId);
         if (key === windowKeyRef.current && authority === bindingKey(agentSessionIdRef.current, sessionBindingNonceRef.current)) {
-          for (const status of statuses) stampConfirmedTranscriptRow(key, status);
+          for (const status of statuses) stampConfirmedTranscriptRow(key, status, remember);
         }
       } while (sendStatusQueuedRef.current);
     } catch {
@@ -272,6 +279,7 @@ export function useChatSession({
       sendStatusInFlightRef.current = false;
     }
   }, [tabId]);
+  const reconcileSendStatuses = useCallback(() => runSendReconcile(false), [runSendReconcile]);
 
   const requestAttach = useCallback((cause = "attachment") => {
     if (!canRetryChatStart(attachmentStateRef.current, cause)) return;
@@ -304,8 +312,8 @@ export function useChatSession({
     resumeCursorRef.current = null;
     resumeFlightRef.current?.cancelPending();
     beginAttach();
-    void reconcileSendStatuses();
-  }, [beginAttach, reconcileSendStatuses, tabId]);
+    void runSendReconcile(true);
+  }, [beginAttach, runSendReconcile, tabId]);
 
   const markAttached = useCallback(() => {
     interruptedStartRecoveryRef.current = false;
@@ -425,7 +433,7 @@ export function useChatSession({
     const normalized = normalizeChatSendStatusTab(tabId, status);
     if (!normalized) return;
     observeDeliveryStatus(normalized);
-    stampConfirmedTranscriptRow(windowKeyRef.current, normalized);
+    stampConfirmedTranscriptRow(windowKeyRef.current, normalized, true);
     void reconcileSendStatuses();
   }, [reconcileSendStatuses, tabId]);
 

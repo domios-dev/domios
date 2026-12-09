@@ -1,5 +1,5 @@
 // addOptimistic reaches memoized rows: identity survives streaming, the send key is captured once.
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { transcriptRows, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -31,6 +31,7 @@ test("optimistic chat session preserves committed send identity across stream up
   const bridge = await import("../../lib/bridge");
   const sendStore = await import("./chatSendStore");
   const { useChatSession } = await import("./useChatSession");
+  const transcriptStore = await import("./transcriptStore");
   sendStore.__setChatSendRepositoryForTest(new MemoryChatSendRepository());
   await sendStore.ensureChatSendTabHydrated("tab");
 
@@ -163,6 +164,9 @@ test("optimistic chat session preserves committed send identity across stream up
   const chipRows = v().allMessages.filter((row) => row.type === "user");
   assert(chipRows.length === 1, "chip-divergent optimistic and committed turns render one bubble");
   assert(chipRows[0]?.id === "chip-echo", "the committed item wins by its matched row identity");
+  const committedEcho = transcriptRows(transcriptStore.readTranscriptWindow(transcriptStore.transcriptWindowKey("tab", "sid-1")).transcript)
+    .find((row) => row.id === "chip-echo");
+  assert(committedEcho?.correlationId === chipToken, "the echo chunk's commit stamps the status announced before it");
 
   let firstId = "";
   await act(async () => {

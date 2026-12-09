@@ -6,7 +6,9 @@ import type { ChatSendStatus } from "./chatSendStatus";
 import {
   clearTranscriptWindows,
   commitTranscriptBatch,
+  pendingEchoStampCount,
   readTranscriptWindow,
+  resetTranscriptWindow,
   stampConfirmedTranscriptRow,
 } from "./transcriptStore";
 
@@ -113,11 +115,37 @@ test("a delivered status announced before its echo row stamps that row when the 
   const key = "tab-1:session-1";
   commitUsers(key, [{ id: "assistant-0", type: "assistant", content: "earlier" }]);
 
-  assert.equal(stampConfirmedTranscriptRow(key, status("send-late", "token-late", "echo-late")), false);
+  assert.equal(stampConfirmedTranscriptRow(key, status("send-late", "token-late", "echo-late"), true), false);
   commitUsers(key, [{ id: "assistant-1", type: "assistant", content: "streamed" }]);
   assert.equal(transcriptRows(readTranscriptWindow(key).transcript).some((row) => row.correlationId), false);
 
   commitUsers(key, [{ id: "echo-late", type: "user", content: "provider echo" }]);
   const echo = transcriptRows(readTranscriptWindow(key).transcript).find((row) => row.id === "echo-late");
   assert.equal(echo?.correlationId, "token-late");
+});
+
+test("a ledger read of many out-of-window delivered sends leaves only a small bounded set of pending stamps", () => {
+  clearTranscriptWindows();
+  const key = "tab-1:session-1";
+  commitUsers(key, [{ id: "tail", type: "assistant", content: "tail" }]);
+  const ledger = Array.from({ length: 90 }, (_, index) => status(`send-${index}`, `token-${index}`, `history-${index}`));
+
+  for (const item of ledger) stampConfirmedTranscriptRow(key, item);
+  assert.equal(pendingEchoStampCount(key), 0, "an ordinary ledger read stamps what is loaded and remembers nothing");
+
+  for (const item of ledger) stampConfirmedTranscriptRow(key, item, true);
+  assert.equal(pendingEchoStampCount(key), 16, "the attach read keeps only the newest few");
+  commitUsers(key, [{ id: "history-89", type: "user", content: "newest echo" }]);
+  assert.equal(transcriptRows(readTranscriptWindow(key).transcript).find((row) => row.id === "history-89")?.correlationId, "token-89");
+  assert.equal(pendingEchoStampCount(key), 15);
+
+  const foreign = { ...status("send-foreign", "token-foreign", "elsewhere"), matched_row: {
+    source: { source_session_id: "session-0", record: { kind: "structured" as const, thread_id: "session-0", item_id: "elsewhere" } },
+    ordinal: 1,
+  } };
+  stampConfirmedTranscriptRow(key, foreign, true);
+  assert.equal(pendingEchoStampCount(key), 15, "a prior session's send can never land in this window");
+
+  resetTranscriptWindow(key);
+  assert.equal(pendingEchoStampCount(key), 0, "a reset window drops its pending stamps");
 });

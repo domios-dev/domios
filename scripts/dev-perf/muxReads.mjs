@@ -20,9 +20,14 @@ page.on("Network.requestWillBeSent", ({ requestId, request }) => {
   if (request.method === "OPTIONS") { preflights++; return; }
   const path = request.headers["x-domios-mux-path"]?.replace(/\?.*/, "");
   if (!path) return;
-  bump(byRoute, `${request.headers["x-domios-mux-method"] ?? "?"} ${path.replace(/\/api\/tabs\/[^/]+/, "/api/tabs/:id")}`);
+  const method = request.headers["x-domios-mux-method"] ?? "?";
+  bump(byRoute, `${method} ${path.replace(/\/api\/tabs\/[^/]+/, "/api/tabs/:id")}`);
   const tab = path.match(/\/api\/tabs\/([^/]+)\/(.+)$/);
-  if (tab && tab[2] === route) bump(byTab, tab[1]);
+  if (tab && tab[2] === route) {
+    const tabs = byTab.get(method) ?? new Map();
+    byTab.set(method, tabs);
+    bump(tabs, tab[1]);
+  }
 });
 // The carrier stream opened before sampling, so its request id is the one this session never saw.
 page.on("Network.dataReceived", ({ requestId, dataLength }) => {
@@ -36,7 +41,9 @@ page.close();
 const sorted = (map) => [...map].sort((a, b) => b[1] - a[1]);
 console.log(`window ${seconds}s`);
 for (const [key, count] of sorted(byRoute).slice(0, 15)) console.log(`${String(count).padStart(6)} ${key}`);
-const total = [...byTab.values()].reduce((sum, count) => sum + count, 0);
-console.log(`GET ${route}: ${total} (${sorted(byTab).map(([tab, count]) => `${tab}=${count}`).join(" ")})`);
+for (const [method, tabs] of byTab) {
+  const total = [...tabs.values()].reduce((sum, count) => sum + count, 0);
+  console.log(`${method} ${route}: ${total} (${sorted(tabs).map(([tab, count]) => `${tab}=${count}`).join(" ")})`);
+}
 console.log(`CORS preflights: ${preflights}`);
 console.log(`carrier bytes: ${carrierBytes.carrier}; other response bytes: ${carrierBytes.other}`);

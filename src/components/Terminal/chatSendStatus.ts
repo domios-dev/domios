@@ -15,6 +15,7 @@ import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, 
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
 import type { AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { onResync } from "../../lib/resync";
 import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
 import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type QueuedSendOutcome } from "./composerQueueModel";
 
@@ -61,11 +62,13 @@ export function useChatSendStatusSubscription(
         if (cancelled) release();
         else releaseLocal = release;
       }).catch(() => {});
+      const stopResync = onResync(refresh);
       refresh();
       return () => {
         cancelled = true;
         releaseLocal?.();
         stopRail();
+        stopResync();
       };
     }
     let cancelled = false;
@@ -81,6 +84,8 @@ export function useChatSendStatusSubscription(
       if (!cancelled && payload.tab_id === tabId) refresh();
     }).then(collect);
     window.addEventListener(EVENT_STREAM_READY, refresh);
+    // A lagged stream stays open and announces the lost events as a resync instead of a reconnect.
+    const stopResync = onResync(refresh);
     void Promise.allSettled([statusListener, queueListener]).then(results => {
       if (!cancelled) refresh();
       const failure = results.find(result => result.status === "rejected");
@@ -92,6 +97,7 @@ export function useChatSendStatusSubscription(
       cancelled = true;
       for (const release of releases) release();
       window.removeEventListener(EVENT_STREAM_READY, refresh);
+      stopResync();
     };
   }, [tabId, observeStatus, reconcile]);
 }
