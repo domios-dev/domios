@@ -152,6 +152,7 @@ pub(super) fn dispatch(
                 "team.list",
                 "team.show",
                 "team.rename",
+                "team.move",
                 "team.close",
                 "team.adopt_plan",
                 "team.adopt_agent",

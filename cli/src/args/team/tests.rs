@@ -40,6 +40,18 @@ fn team_verbs_parse() {
             action: TeamAction::AdoptPlan { team_id, plan_id }
         } if team_id == "team_alpha" && plan_id == "pl_one"
     ));
+
+    let moved =
+        Cli::try_parse_from(["domios", "team", "move", "team_alpha", "ws_rekap"]).unwrap();
+    assert!(matches!(
+        moved.command,
+        Commands::Team {
+            action: TeamAction::Move {
+                team_id,
+                workspace_id,
+            }
+        } if team_id == "team_alpha" && workspace_id == "ws_rekap"
+    ));
 }
 
 #[test]

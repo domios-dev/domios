@@ -84,6 +84,18 @@ Sync changes only instructions, atomically saves them and then refreshes the cac
 - **Sleeping idle Workers**: while a finished idle Worker waits for a later merge or QA wave, the Orchestrator puts it to sleep with `domios agent sleep --tab <id>` to free its live process and fold it into the Team Workers' collapsed `Sleeping` area while preserving its session history, lane, and bindings. Opening the tab or sending to it with `domios send` wakes it automatically into the same session if QA bounces a defect; once merged and verified, close the Worker permanently.
 - **Authority** follows the built-in manager names only: `orchestrator`, `planner`, `cartographer` and `curator` of kind manager keep their Domios duties. A custom manager has none: it cannot spawn, approve or edit plans, accept or release tasks, or staff the Team. It advises, does what the Orchestrator asks, and asks the Orchestrator for anything else. Package text never grants authority.
 
+## Move a Team
+
+To relocate an existing Team into another workspace without splitting its tabs, card, plan binding, or crons:
+
+```
+domios team move <team-id> <workspace-id>
+```
+
+- Moves every member tab of the Team (including sleeping Workers and utility tabs), updates the Team record and sidebar card, updates bound plan project paths and task lane workspace references, and retargets the Team's cron and Curator jobs (`workspace_id` and `cwd`) to the destination workspace.
+- Callable by the local owner, the General Agent, or the Team's own Orchestrator/Planner Manager; destination must be a non-protected project workspace (not General).
+- `domios workspace move-tab` refuses to move the last remaining member tab of a Team out of its workspace and directs the caller to `domios team move <team-id> <workspace-id>` so a Team is never left split.
+
 ## Peer Mains
 
 A paired peer with Full access can host a Team or a role type when its own `identify` advertises `template_hosting`; a peer without it is refused up front.
@@ -174,4 +186,4 @@ A Team role (such as `orchestrator` or a specialist Worker) can bind a declarati
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->

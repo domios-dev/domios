@@ -205,15 +205,67 @@ fn pair_startup_lease(
 fn release_minted_pair_team(
     mux: &mut codeterm_service_core::multiplexer::state::MultiplexerState,
     reserved: &ReservedPairTabs,
-) {
+) -> Option<codeterm_service_core::service::startup_lease::TeamReapOutcome> {
     if !reserved.team_minted {
+        return None;
+    }
+    Some(
+        codeterm_service_core::service::startup_lease::release_owned_reservation(
+            mux,
+            &reserved.team.id,
+            &reserved_member_tab_ids(reserved),
+        ),
+    )
+}
+
+fn minted_pair_team_stores_empty(service: &ServiceContext, team_id: &str) -> bool {
+    if service.plan_store.plan_id_for_team(team_id).is_some() {
+        return false;
+    }
+    let plans_empty = service
+        .plan_store
+        .team_execution_projection(&[team_id.to_string()])
+        .is_ok_and(|plans| plans.is_empty());
+    if !plans_empty {
+        return false;
+    }
+    let crons_empty = service
+        .try_ext::<codeterm_service_core::CronState>()
+        .is_none_or(|cron| cron.lock().list_for_team(team_id).is_empty());
+    if !crons_empty {
+        return false;
+    }
+    let sentinels_empty = service
+        .try_ext::<codeterm_service_core::ports::sentinel::SentinelPorts>()
+        .is_none_or(|ports| {
+            !ports
+                .store
+                .records()
+                .iter()
+                .any(|record| record.team_id.as_deref() == Some(team_id))
+        });
+    sentinels_empty
+}
+
+fn reap_verified_minted_pair_team(service: &ServiceContext, reserved: &ReservedPairTabs) {
+    let outcome = {
+        let mut mux = service.mux.write();
+        release_minted_pair_team(&mut mux, reserved)
+    };
+    if outcome != Some(codeterm_service_core::service::startup_lease::TeamReapOutcome::StoresUnverified) {
         return;
     }
-    codeterm_service_core::service::startup_lease::release_owned_reservation(
-        mux,
-        &reserved.team.id,
-        &reserved_member_tab_ids(reserved),
-    );
+    if !minted_pair_team_stores_empty(service, &reserved.team.id) {
+        return;
+    }
+    let mut mux = service.mux.write();
+    let still_empty_forming = mux
+        .get_team(&reserved.team.id)
+        .is_some_and(|team| team.lifecycle == codeterm_types::team::TeamLifecycle::Forming)
+        && mux.team_member_tab_ids(&reserved.team.id).is_empty();
+    if still_empty_forming {
+        mux.remove_team(&reserved.team.id);
+    }
 }
 
 fn apply_reserved_team_title(
@@ -312,6 +364,7 @@ fn reserve_pair_tabs(
         existing_orchestrator_tab_id.and_then(|tab_id| mux.get_tab(tab_id).cloned());
     let orchestrator_tab_created = existing_orchestrator_tab_id.is_none();
     let mut created_tab_ids = Vec::new();
+    let mut minted_team_id: Option<String> = None;
     let result = (|| {
         let orchestrator_tab_id = match existing_orchestrator_tab_id {
             Some(tab_id) => mux.claim_existing_tab(workspace_id, tab_id)?,
@@ -359,6 +412,9 @@ fn reserve_pair_tabs(
         }
         mux.set_orchestrator_role(&orchestrator_tab_id)?;
         let reservation = mux.resolve_or_mint_team_for_parent(&orchestrator_tab_id)?;
+        if reservation.minted {
+            minted_team_id = Some(reservation.team_id.clone());
+        }
         if let Some(tab) = planner
             .as_ref()
             .and_then(|planner| mux.get_tab_mut(&planner.tab_id))
@@ -391,6 +447,9 @@ fn reserve_pair_tabs(
             if let Some(tab) = mux.get_tab_mut(tab_id) {
                 *tab = previous;
             }
+        }
+        if let Some(team_id) = minted_team_id {
+            mux.remove_team(&team_id);
         }
     }
     result
@@ -473,10 +532,7 @@ fn rollback_pair_tabs(service: &ServiceContext, reserved: &ReservedPairTabs) -> 
             cleanup_errors.push(cleanup);
         }
     }
-    {
-        let mut mux = service.mux.write();
-        release_minted_pair_team(&mut mux, reserved);
-    }
+    reap_verified_minted_pair_team(service, reserved);
     if reserved.team_minted {
         crate::team::template_start::forget_minted(&reserved.team.id);
     }
@@ -665,7 +721,22 @@ impl OrchestrationPairExt for ServiceContext {
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
             {
-                apply_reserved_team_title(&mut mux, &mut reserved, title)?;
+                if let Err(error) = apply_reserved_team_title(&mut mux, &mut reserved, title) {
+                    for tab_id in created_member_tab_ids(&reserved) {
+                        mux.rollback_spawn_tab(&workspace_id, &tab_id);
+                    }
+                    if !reserved.orchestrator_tab_created {
+                        if let Some(previous) = reserved.claimed_orchestrator_before.as_ref() {
+                            if let Some(tab) = mux.get_tab_mut(&reserved.orchestrator_tab_id) {
+                                *tab = previous.clone();
+                            }
+                        }
+                    }
+                    if reserved.team_minted {
+                        mux.remove_team(&reserved.team.id);
+                    }
+                    return Err(error);
+                }
             }
             reserved
         };

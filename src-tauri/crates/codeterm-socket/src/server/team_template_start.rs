@@ -51,12 +51,30 @@ fn invalid_params(message: String) -> JsonRpcError {
 
 /// A typed template outcome that is not a started Team: the message keeps the JSON.
 pub(super) fn template_result_error(message: String) -> JsonRpcError {
-    let data = TemplateStartResult::from_error_message(&message)
-        .and_then(|result| serde_json::to_value(result).ok());
+    if let Some(data) = TemplateStartResult::from_error_message(&message)
+        .and_then(|result| serde_json::to_value(result).ok())
+    {
+        return JsonRpcError {
+            code: -32000,
+            message,
+            data: Some(data),
+        };
+    }
+    if message.contains("--acknowledge-leaf") {
+        return JsonRpcError {
+            code: -32000,
+            message,
+            data: Some(serde_json::json!({
+                "code": "refused",
+                "reason": "leaf_acknowledgement_required",
+                "hint": "pass --acknowledge-leaf to create the Team attributed to this tab",
+            })),
+        };
+    }
     JsonRpcError {
-        code: if data.is_some() { -32000 } else { -32603 },
+        code: -32603,
         message,
-        data,
+        data: None,
     }
 }
 

@@ -49,7 +49,7 @@ export function resolvePlanTargetOwner(target: PlanTarget, ctx: PlanTargetContex
     return { workspaceId: team.workspace_id, teamId: team.id };
   }
   const owner = findPlanOwnerWorkspace(target.planId, ctx.index, ctx.workspaces, target.canonicalProjectPath);
-  return owner ? { workspaceId: owner.workspace.id, teamId } : null;
+  return owner ? { workspaceId: owner.workspace.id, teamId: undefined } : null;
 }
 
 /** The one opening path for plans and tasks: the side panel by default, the owner's team view on "full". */

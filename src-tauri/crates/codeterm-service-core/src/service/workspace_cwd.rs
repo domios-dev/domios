@@ -13,7 +13,7 @@ pub struct WorkspaceRelocation {
     pub warnings: Vec<String>,
 }
 
-pub(crate) fn rebase_path(path: &str, old_root: &str, new_root: &str) -> Option<String> {
+pub fn rebase_path(path: &str, old_root: &str, new_root: &str) -> Option<String> {
     let windows = |value: &str| {
         let bytes = value.as_bytes();
         bytes.len() >= 3

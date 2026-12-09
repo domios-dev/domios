@@ -101,8 +101,7 @@ fn start_params(args: TemplateStartArgs) -> Result<Value, String> {
 }
 
 fn fail(message: impl std::fmt::Display) -> ! {
-    eprintln!("Error: {message}");
-    std::process::exit(crate::cmd::print::CLI_ERROR_EXIT_CODE);
+    crate::cmd::print::fail(crate::cmd::print::CLI_ERROR_EXIT_CODE, message.to_string())
 }
 
 /// A peer start carries the template, this machine's pair choices and the peer workspace
@@ -149,6 +148,16 @@ fn post_local(json_output: bool, path: &str, body: &Value) {
         if let Ok(TemplateStartResult::Refused { refusal }) =
             serde_json::from_value::<TemplateStartResult>(value.clone())
         {
+            if json_output {
+                crate::cmd::print::exit_with_cli_error(
+                    true,
+                    &crate::cmd::print::CliError {
+                        message: "the peer refused the template start".to_string(),
+                        code: None,
+                        data: Some(json!({ "code": "refused", "refused": refusal })),
+                    },
+                );
+            }
             eprintln!("Error: the peer refused the template start");
             crate::cmd::print::print_json(&json!({ "refused": refusal }));
             std::process::exit(crate::cmd::print::CLI_ERROR_EXIT_CODE);

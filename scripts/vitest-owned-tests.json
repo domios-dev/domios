@@ -148,6 +148,7 @@
   "src/components/Canvas/missionControl/missionControlLiveRefresh.test.tsx",
   "src/components/Canvas/missionControl/missionControlBoardLinks.test.tsx",
   "src/components/Canvas/missionControl/missionControlDraftPlan.test.tsx",
+  "src/components/Canvas/missionControl/boardTeamResolution.test.tsx",
   "src/components/shared/working_indicator.test.tsx",
   "src/components/Notifications/notificationDeepLink.test.tsx",
   "src/components/Notifications/notification_status_row_truncation.test.tsx",

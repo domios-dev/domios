@@ -77,6 +77,20 @@ impl From<String> for SpawnRejection {
                 body,
             };
         }
+        if message.contains("--acknowledge-leaf") {
+            return Self {
+                status: StatusCode::FORBIDDEN,
+                body: serde_json::json!({
+                    "ok": false,
+                    "error": {
+                        "code": "refused",
+                        "reason": "leaf_acknowledgement_required",
+                        "message": message,
+                        "hint": "pass --acknowledge-leaf to create the Team attributed to this tab",
+                    },
+                }),
+            };
+        }
         if let Some((code, _)) = message.split_once(':') {
             if matches!(
                 code,

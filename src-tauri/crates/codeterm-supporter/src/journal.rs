@@ -76,9 +76,24 @@ impl Journal {
         team: Option<&str>,
         memory_only: bool,
     ) -> io::Result<Vec<Value>> {
+        self.feed_filtered(limit, team, memory_only, None)
+    }
+
+    pub fn feed_filtered(
+        &self,
+        limit: usize,
+        team: Option<&str>,
+        memory_only: bool,
+        live_teams: Option<&std::collections::HashSet<String>>,
+    ) -> io::Result<Vec<Value>> {
         let limit = limit.min(super::feed::MAX_ENTRIES);
         if limit == 0 {
             return Ok(Vec::new());
+        }
+        if let (Some(live), Some(requested)) = (live_teams, team) {
+            if !live.contains(requested) {
+                return Ok(Vec::new());
+            }
         }
         let mut entries = VecDeque::with_capacity(limit);
         for path in [
@@ -98,6 +113,14 @@ impl Journal {
                 };
                 if team.is_some_and(|id| value["team_id"].as_str() != Some(id)) {
                     continue;
+                }
+                if let Some(live) = live_teams {
+                    if value["team_id"]
+                        .as_str()
+                        .is_some_and(|id| !live.contains(id))
+                    {
+                        continue;
+                    }
                 }
                 if memory_only && value["kind"] != "rerank" {
                     continue;

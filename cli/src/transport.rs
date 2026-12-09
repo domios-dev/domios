@@ -279,6 +279,7 @@ fn team_transport(action: &TeamAction) -> Transport {
         TeamAction::List
         | TeamAction::Show { .. }
         | TeamAction::Rename { .. }
+        | TeamAction::Move { .. }
         | TeamAction::Close { .. }
         | TeamAction::AdoptPlan { .. }
         | TeamAction::AdoptAgent { .. }

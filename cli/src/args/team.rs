@@ -26,6 +26,13 @@ pub enum TeamAction {
         /// New Team name
         name: String,
     },
+    /// Move a Team and everything bound to it (member tabs, Team record, plan binding, crons) to another workspace
+    Move {
+        /// Team ID
+        team_id: String,
+        /// Destination workspace ID or name
+        workspace_id: String,
+    },
     /// Close every member tab and remove the Team registry entry. Refused while
     /// a Team task is in progress or a Worker is working, unless --force.
     Close {
