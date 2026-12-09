@@ -262,7 +262,11 @@ fn move_team_allows_general_agent_and_refuses_workers_and_protected_destination(
     let svc = &fixture.service;
 
     assert!(svc
-        .move_team(&team_id, &ws_b, TeamMutationCaller::AgentTab(worker.clone()))
+        .move_team(
+            &team_id,
+            &ws_b,
+            TeamMutationCaller::AgentTab(worker.clone())
+        )
         .is_err());
     assert!(svc
         .move_team(&team_id, &ws_b, TeamMutationCaller::Unattributed)
@@ -277,11 +281,7 @@ fn move_team_allows_general_agent_and_refuses_workers_and_protected_destination(
     assert!(general_refusal.contains("General"), "{general_refusal}");
 
     let moved = svc
-        .move_team(
-            &team_id,
-            &ws_b,
-            TeamMutationCaller::AgentTab(general_tab),
-        )
+        .move_team(&team_id, &ws_b, TeamMutationCaller::AgentTab(general_tab))
         .unwrap();
     assert_eq!(moved.team.workspace_id, ws_b);
     assert_eq!(
@@ -315,8 +315,14 @@ fn move_team_reconciles_already_split_team_when_tabs_were_moved_first() {
     assert_eq!(moved.moved_tabs, vec![orch.clone()]);
     assert_eq!(moved.team.workspace_id, ws_b);
     let mux = fixture.service.mux.read();
-    assert_eq!(mux.find_workspace_for_tab(&orch).as_deref(), Some(ws_b.as_str()));
-    assert_eq!(mux.find_workspace_for_tab(&worker).as_deref(), Some(ws_b.as_str()));
+    assert_eq!(
+        mux.find_workspace_for_tab(&orch).as_deref(),
+        Some(ws_b.as_str())
+    );
+    assert_eq!(
+        mux.find_workspace_for_tab(&worker).as_deref(),
+        Some(ws_b.as_str())
+    );
     assert_eq!(mux.teams_for_workspace(&ws_a).count(), 0);
 }
 
@@ -329,12 +335,9 @@ fn non_member_team_authority_refusal_names_authorized_manager() {
     mux.set_orchestrator_role(&verdi).unwrap();
     let team_id = mux.resolve_or_mint_team_for_parent(&verdi).unwrap().team_id;
 
-    let error = crate::team::authorize_team_manager(
-        &mux,
-        &team_id,
-        &TeamMutationCaller::AgentTab(guide),
-    )
-    .unwrap_err();
+    let error =
+        crate::team::authorize_team_manager(&mux, &team_id, &TeamMutationCaller::AgentTab(guide))
+            .unwrap_err();
     assert!(error.contains("is not a member of Team"), "{error}");
     assert!(error.contains("Verdi"), "{error}");
     assert!(error.contains(&verdi), "{error}");
@@ -407,13 +410,20 @@ fn move_team_rolls_back_mux_on_plan_relocation_failure_and_allows_retry() {
     {
         let mux = svc.mux.read();
         assert_eq!(mux.get_team(&team_id).unwrap().workspace_id, ws_a);
-        assert_eq!(mux.find_workspace_for_tab(&orch).as_deref(), Some(ws_a.as_str()));
-        assert_eq!(mux.find_workspace_for_tab(&worker).as_deref(), Some(ws_a.as_str()));
+        assert_eq!(
+            mux.find_workspace_for_tab(&orch).as_deref(),
+            Some(ws_a.as_str())
+        );
+        assert_eq!(
+            mux.find_workspace_for_tab(&worker).as_deref(),
+            Some(ws_a.as_str())
+        );
     }
     assert_eq!(cron.lock().get(&team_job.id).unwrap().workspace_id, ws_a);
 
     // Clearing the failure allows a clean retry to move everything.
-    conn.execute_batch("DROP TRIGGER fail_plan_relocate;").unwrap();
+    conn.execute_batch("DROP TRIGGER fail_plan_relocate;")
+        .unwrap();
     drop(conn);
 
     let moved = svc
@@ -429,7 +439,8 @@ fn move_team_rolls_back_mux_on_plan_relocation_failure_and_allows_retry() {
 }
 
 #[test]
-fn move_team_leaves_outside_repo_and_archived_plans_unchanged_with_warning_and_refuses_same_workspace() {
+fn move_team_leaves_outside_repo_and_archived_plans_unchanged_with_warning_and_refuses_same_workspace(
+) {
     let temp = tempfile::tempdir().unwrap();
     let sauron_dir = temp.path().join("sauron");
     let rekap_dir = temp.path().join("rekap");
@@ -620,9 +631,7 @@ fn move_team_cron_failure_restores_exact_empty_project_and_untouched_destination
     let team_id = mux.resolve_or_mint_team_for_parent(&orch).unwrap().team_id;
     let worker_a = mux.create_tab(&ws_a).unwrap();
     mux.get_tab_mut(&worker_a).unwrap().team_id = Some(team_id.clone());
-    let ws_b = mux
-        .create_workspace("Rekap".into(), Some(rekap_path))
-        .id;
+    let ws_b = mux.create_workspace("Rekap".into(), Some(rekap_path)).id;
     let worker_b = mux.create_tab(&ws_b).unwrap();
     mux.get_tab_mut(&worker_b).unwrap().team_id = Some(team_id.clone());
 
@@ -701,17 +710,38 @@ fn move_team_cron_failure_restores_exact_empty_project_and_untouched_destination
     {
         let mux = svc.mux.read();
         assert_eq!(mux.get_team(&team_id).unwrap().workspace_id, ws_a);
-        assert_eq!(mux.find_workspace_for_tab(&orch).as_deref(), Some(ws_a.as_str()));
-        assert_eq!(mux.find_workspace_for_tab(&worker_a).as_deref(), Some(ws_a.as_str()));
-        assert_eq!(mux.find_workspace_for_tab(&worker_b).as_deref(), Some(ws_b.as_str()));
+        assert_eq!(
+            mux.find_workspace_for_tab(&orch).as_deref(),
+            Some(ws_a.as_str())
+        );
+        assert_eq!(
+            mux.find_workspace_for_tab(&worker_a).as_deref(),
+            Some(ws_a.as_str())
+        );
+        assert_eq!(
+            mux.find_workspace_for_tab(&worker_b).as_deref(),
+            Some(ws_b.as_str())
+        );
     }
     assert_eq!(cron.lock().get(&team_job.id).unwrap().workspace_id, ws_a);
 
     let restored = svc.plan_store.get(&plan_id).unwrap();
     assert_eq!(restored.project_path, "");
     assert_eq!(restored.canonical_project_path, "");
-    assert_eq!(restored.tasks[0].lane.workspace_id.as_deref(), Some(ws_a.as_str()));
-    assert_eq!(restored.tasks[0].lane.workspace_name.as_deref(), Some("Sauron"));
-    assert_eq!(restored.tasks[1].lane.workspace_id.as_deref(), Some(ws_b.as_str()));
-    assert_eq!(restored.tasks[1].lane.workspace_name.as_deref(), Some("Rekap"));
+    assert_eq!(
+        restored.tasks[0].lane.workspace_id.as_deref(),
+        Some(ws_a.as_str())
+    );
+    assert_eq!(
+        restored.tasks[0].lane.workspace_name.as_deref(),
+        Some("Sauron")
+    );
+    assert_eq!(
+        restored.tasks[1].lane.workspace_id.as_deref(),
+        Some(ws_b.as_str())
+    );
+    assert_eq!(
+        restored.tasks[1].lane.workspace_name.as_deref(),
+        Some("Rekap")
+    );
 }

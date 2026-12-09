@@ -197,7 +197,8 @@ fn supporter_feed_omits_closed_team_entries() {
     )
     .unwrap();
     let runtime = SupporterRuntime::new(dir.path().into());
-    let live: std::collections::HashSet<String> = ["team_6d379ed3".to_string()].into_iter().collect();
+    let live: std::collections::HashSet<String> =
+        ["team_6d379ed3".to_string()].into_iter().collect();
 
     let closed_query = feed_snapshot_for_live_teams(
         &runtime,

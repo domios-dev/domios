@@ -352,10 +352,7 @@ fn write_pair_human(value: &Value, out: &mut impl Write, err: &mut impl Write) {
             let _ = writeln!(out, "Planner: Tab {planner_tab}");
         }
         None => {
-            let _ = writeln!(
-                out,
-                "Planner: none (the Orchestrator drafts the plan)"
-            );
+            let _ = writeln!(out, "Planner: none (the Orchestrator drafts the plan)");
         }
     }
     if let Some(warning) = value.get("warning").and_then(Value::as_str) {

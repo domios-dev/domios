@@ -638,15 +638,8 @@ fn resume_window_anchorless_trailing_rows_keep_snapshot_kind_and_monotonic_offse
     let registry = AgentRegistry::new();
     registry.register_provider(Box::new(AnchorlessTailProvider));
     let registry = Arc::new(registry);
-    let (kind, snap) = resume_window(
-        &registry,
-        "anchorless-tail",
-        &source,
-        &path,
-        &epoch,
-        &known,
-    )
-    .unwrap();
+    let (kind, snap) =
+        resume_window(&registry, "anchorless-tail", &source, &path, &epoch, &known).unwrap();
     assert_eq!(kind, ChatStartKind::Snapshot);
     assert!(snap.start_offset > initial_len);
     assert_eq!(

@@ -31,9 +31,7 @@ pub fn retain_tail(rows: &[RichMessage], read_start: u64) -> (u64, Vec<ChatMsg>)
         };
         match groups.last_mut() {
             Some(last) if last.0 == anchor => {}
-            Some(last)
-                if last.0.is_none() && anchor.is_some_and(|offset| offset <= read_start) =>
-            {
+            Some(last) if last.0.is_none() && anchor.is_some_and(|offset| offset <= read_start) => {
                 last.0 = anchor;
             }
             _ => groups.push((anchor, vec![])),

@@ -55,7 +55,10 @@ fn move_tab_refuses_last_member_of_team_and_names_team_move() {
     let from_ws = mux.find_workspace_for_tab(&anchor).unwrap();
     let _unrelated = mux.create_tab(&from_ws).unwrap();
     mux.set_orchestrator_role(&anchor).unwrap();
-    let team_id = mux.resolve_or_mint_team_for_parent(&anchor).unwrap().team_id;
+    let team_id = mux
+        .resolve_or_mint_team_for_parent(&anchor)
+        .unwrap()
+        .team_id;
     let to_ws = mux.create_workspace("Target".into(), None).id;
     let fixture = ServiceFixture::new(mux);
 
@@ -69,11 +72,22 @@ fn move_tab_refuses_last_member_of_team_and_names_team_move() {
         "{error}"
     );
     assert_eq!(
-        fixture.service.mux.read().find_workspace_for_tab(&anchor).as_deref(),
+        fixture
+            .service
+            .mux
+            .read()
+            .find_workspace_for_tab(&anchor)
+            .as_deref(),
         Some(from_ws.as_str())
     );
     assert_eq!(
-        fixture.service.mux.read().get_team(&team_id).unwrap().workspace_id,
+        fixture
+            .service
+            .mux
+            .read()
+            .get_team(&team_id)
+            .unwrap()
+            .workspace_id,
         from_ws
     );
 }
@@ -85,7 +99,10 @@ fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
     let _unrelated = mux.create_tab(&from_ws).unwrap();
     let worker = mux.create_tab(&from_ws).unwrap();
     mux.set_orchestrator_role(&anchor).unwrap();
-    let team_id = mux.resolve_or_mint_team_for_parent(&anchor).unwrap().team_id;
+    let team_id = mux
+        .resolve_or_mint_team_for_parent(&anchor)
+        .unwrap()
+        .team_id;
     mux.get_tab_mut(&worker).unwrap().team_id = Some(team_id.clone());
     let to_ws = mux.create_workspace("Target".into(), None).id;
     let fixture = ServiceFixture::new(mux);
@@ -101,7 +118,12 @@ fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
         "{error}"
     );
     assert_eq!(
-        fixture.service.mux.read().find_workspace_for_tab(&anchor).as_deref(),
+        fixture
+            .service
+            .mux
+            .read()
+            .find_workspace_for_tab(&anchor)
+            .as_deref(),
         Some(from_ws.as_str())
     );
 }
@@ -113,7 +135,10 @@ fn move_tab_allows_returning_stray_member_to_team_home_or_between_non_home_works
     let _home_keep = mux.create_tab(&home_ws).unwrap();
     let stray = mux.create_tab(&home_ws).unwrap();
     mux.set_orchestrator_role(&anchor).unwrap();
-    let team_id = mux.resolve_or_mint_team_for_parent(&anchor).unwrap().team_id;
+    let team_id = mux
+        .resolve_or_mint_team_for_parent(&anchor)
+        .unwrap()
+        .team_id;
     mux.get_tab_mut(&stray).unwrap().team_id = Some(team_id);
 
     let away_a = mux.create_workspace("AwayA".into(), None).id;
@@ -127,13 +152,23 @@ fn move_tab_allows_returning_stray_member_to_team_home_or_between_non_home_works
     // Moving the stray between two non-home workspaces must be allowed.
     fixture.service.move_tab(&stray, &away_a, &away_b).unwrap();
     assert_eq!(
-        fixture.service.mux.read().find_workspace_for_tab(&stray).as_deref(),
+        fixture
+            .service
+            .mux
+            .read()
+            .find_workspace_for_tab(&stray)
+            .as_deref(),
         Some(away_b.as_str())
     );
     // Returning the stray back to its Team's home workspace must be allowed.
     fixture.service.move_tab(&stray, &away_b, &home_ws).unwrap();
     assert_eq!(
-        fixture.service.mux.read().find_workspace_for_tab(&stray).as_deref(),
+        fixture
+            .service
+            .mux
+            .read()
+            .find_workspace_for_tab(&stray)
+            .as_deref(),
         Some(home_ws.as_str())
     );
 }

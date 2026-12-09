@@ -252,7 +252,9 @@ fn reap_verified_minted_pair_team(service: &ServiceContext, reserved: &ReservedP
         let mut mux = service.mux.write();
         release_minted_pair_team(&mut mux, reserved)
     };
-    if outcome != Some(codeterm_service_core::service::startup_lease::TeamReapOutcome::StoresUnverified) {
+    if outcome
+        != Some(codeterm_service_core::service::startup_lease::TeamReapOutcome::StoresUnverified)
+    {
         return;
     }
     if !minted_pair_team_stores_empty(service, &reserved.team.id) {

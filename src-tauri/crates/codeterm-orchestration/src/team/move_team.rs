@@ -344,7 +344,10 @@ pub fn move_team(
         )
     };
 
-    let moved_tabs: Vec<String> = moved_records.iter().map(|(tab_id, _)| tab_id.clone()).collect();
+    let moved_tabs: Vec<String> = moved_records
+        .iter()
+        .map(|(tab_id, _)| tab_id.clone())
+        .collect();
     let target_project = to_ws_cwd.as_deref().map(canonical_project_pair);
 
     let plan_relocation = match svc.plan_store.relocate_team_workspace(
@@ -491,8 +494,7 @@ pub fn move_team(
             .records()
             .into_iter()
             .filter(|record| {
-                record.team_id.as_deref() == Some(team_id)
-                    && record.workspace_id != to_workspace_id
+                record.team_id.as_deref() == Some(team_id) && record.workspace_id != to_workspace_id
             })
             .count();
         if remaining_blueprints > 0 {
@@ -502,7 +504,12 @@ pub fn move_team(
         }
     }
 
-    publish_team_move_state(svc, &updated_plans, &bound_plan_ids, !updated_crons.is_empty());
+    publish_team_move_state(
+        svc,
+        &updated_plans,
+        &bound_plan_ids,
+        !updated_crons.is_empty(),
+    );
 
     Ok(MoveTeamResult {
         team,
