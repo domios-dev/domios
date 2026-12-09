@@ -27,7 +27,7 @@ export interface ChatSendTarget {
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
-  unconfirmedSinceMs?: number };
+  writtenAtMs?: number };
 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
@@ -103,12 +103,12 @@ export function awaitsTranscriptEcho(sends: readonly DeliverySend[]): boolean {
 }
 
 /** The ledger settles a user send `submit_unconfirmed` when its submit cycle ends, normally milliseconds before the
-    transcript evidence; within the submit-key recovery bound that reads as awaiting confirmation, not doubt. */
+    transcript evidence; within the submit-key recovery bound after the live write it reads as awaiting confirmation. */
 export const UNCONFIRMED_GRACE_MS = 10_000;
 
 function unconfirmedGraceEndsAt(send: DeliverySend): number | null {
-  return send.status?.state === "submit_unconfirmed" && !send.status.error && send.unconfirmedSinceMs != null
-    ? send.unconfirmedSinceMs + UNCONFIRMED_GRACE_MS : null;
+  return send.status?.state === "submit_unconfirmed" && !send.status.error && send.writtenAtMs != null
+    ? send.writtenAtMs + UNCONFIRMED_GRACE_MS : null;
 }
 
 /** The earliest moment a live unconfirmed send turns uncertain, so the view can redraw exactly then. */
@@ -155,8 +155,8 @@ function matchesDeliveryStatus(send: DeliverySend, status: ChatSendStatus): bool
   return Boolean(send.status?.send_id && send.status.send_id === status.send_id);
 }
 
-/** `observedAtMs` marks a status this window received live; only a live, reasonless `written` to
-    `submit_unconfirmed` move starts the presentation grace, never a restored or re-announced one. */
+/** `observedAtMs` marks a status this window received live; only a live `written` stamps the write time that
+    bounds the unconfirmed grace, never a restored, snapshot-read or re-announced one. */
 export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, observedAtMs?: number): DeliverySend {
   if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
@@ -169,9 +169,10 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);
   const nextStatus = mergedSystemSend === status.system_send ? status : { ...status, system_send: mergedSystemSend };
   if (sameDeliveryStatus(send.status, nextStatus)) return send;
-  const unconfirmedSinceMs = nextStatus.state !== "submit_unconfirmed" ? undefined
-    : send.status?.state === "submit_unconfirmed" ? send.unconfirmedSinceMs
-      : send.status?.state === "written" && !nextStatus.error ? observedAtMs : undefined;
+  const awaitingEvidence = (state?: ChatSendStatus["state"]) => state === "written" || state === "submit_unconfirmed";
+  const writtenAtMs = !awaitingEvidence(nextStatus.state) ? undefined
+    : awaitingEvidence(send.status?.state) ? send.writtenAtMs
+      : nextStatus.state === "written" ? observedAtMs : undefined;
   return {
     ...send,
     ...(nextStatus.state === "failed" && nextStatus.error === "user_cancelled_queued_send" ? { dismissed: true } : {}),
@@ -184,7 +185,7 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
     requestUncertain: false,
     remoteFailure: undefined,
     echo: nextStatus.state === "failed" ? undefined : send.echo,
-    ...(unconfirmedSinceMs !== undefined || send.unconfirmedSinceMs !== undefined ? { unconfirmedSinceMs } : {}),
+    ...(writtenAtMs !== undefined || send.writtenAtMs !== undefined ? { writtenAtMs } : {}),
   };
 }
 
@@ -210,7 +211,10 @@ export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly
   if (!send.status || deliveryState(send) === "delivered"
     || statuses.some((status) => status.send_id === send.status?.send_id)) return send;
   if (send.status.state === "written") {
-    return { ...send, status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
+    // A ledger that no longer lists the write leaves no evidence to wait for, so no grace survives it.
+    const { writtenAtMs, ...unstamped } = send;
+    return { ...(writtenAtMs === undefined ? send : unstamped),
+      status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
   }
   return send.status.state === "failed" ? { ...send, status: undefined } : send;
 }
@@ -270,7 +274,7 @@ export function deliverySendForRow(sends: readonly DeliverySend[], row: Normaliz
 
 export function reconcileDeliveryStatusesModel(
   current: readonly DeliverySend[], statuses: readonly ChatSendStatus[],
-  requested: readonly DeliverySend[] = current, observedAtMs?: number,
+  requested: readonly DeliverySend[] = current,
 ): readonly DeliverySend[] {
   return current.flatMap((send) => {
     const prior = requested.find((item) => item.id === send.id);
@@ -279,7 +283,7 @@ export function reconcileDeliveryStatusesModel(
       : undefined;
     const candidates = statuses.filter(item => item.correlationId != null && item.correlationId === send.correlationId);
     const status = bySendId ?? candidates.find(item => item.send_id === send.status?.send_id) ?? candidates[candidates.length - 1];
-    if (status) return [applyDeliveryStatus(send, status, observedAtMs)];
+    if (status) return [applyDeliveryStatus(send, status)];
     if (!prior || prior.status !== send.status || prior.correlationId !== send.correlationId
       || prior.requestFailed !== send.requestFailed) return [send];
     if (isStaleSystemHold(send, statuses)) return [];

@@ -549,7 +549,7 @@ export function reconcileDeliveryStatuses(
     if (status.system_send && status.correlationId) observeDeliveryStatus(status);
   }
   const current = readChatSends(tabId);
-  const next = reconcileDeliveryStatusesModel(current, statuses, requested, Date.now());
+  const next = reconcileDeliveryStatusesModel(current, statuses, requested);
   // A pruned stale hold shortens the list, which an element-wise check alone would miss.
   if (next.length !== current.length || next.some((send, index) => send !== current[index])) publish(tabId, next);
   const reconciled = new Map(statuses.map(status => [status.send_id, status]));

@@ -581,21 +581,33 @@ test("the live held, written, submit_unconfirmed, delivered sequence never prese
   }
   assert.deepEqual(seen, ["sending", "queued", "written", "written", "delivered"]);
 
-  const unconfirmed = applyDeliveryStatus(applyDeliveryStatus(send(), status("written", 2), at), status("submit_unconfirmed", 3), at + 137);
+  // The grace runs from the live write, so a settle after recovery is uncertain at once.
+  const written = applyDeliveryStatus(send(), status("written", 2), at);
+  const unconfirmed = applyDeliveryStatus(written, status("submit_unconfirmed", 3), at + 137);
   assert.equal(deliveryState(unconfirmed), "uncertain");
-  assert.equal(nextUnconfirmedGraceEnd([unconfirmed], at + 137), at + 137 + UNCONFIRMED_GRACE_MS);
-  assert.equal(deliveryPresentation(unconfirmed, false, at + 137 + UNCONFIRMED_GRACE_MS - 1), "written");
-  assert.equal(deliveryPresentation(unconfirmed, false, at + 137 + UNCONFIRMED_GRACE_MS), "uncertain");
-  assert.equal(nextUnconfirmedGraceEnd([unconfirmed], at + 137 + UNCONFIRMED_GRACE_MS), null);
-  assert.equal(deliveryPresentation(applyDeliveryStatus(unconfirmed, { ...status("submit_unconfirmed", 4) }, at + 9_000), false, at + 9_000), "written");
+  assert.equal(nextUnconfirmedGraceEnd([unconfirmed], at + 137), at + UNCONFIRMED_GRACE_MS);
+  assert.equal(nextUnconfirmedGraceEnd([{ ...unconfirmed, dismissed: true }], at + 137), null);
+  assert.equal(deliveryPresentation(unconfirmed, false, at + UNCONFIRMED_GRACE_MS - 1), "written");
+  assert.equal(deliveryPresentation(unconfirmed, false, at + UNCONFIRMED_GRACE_MS), "uncertain");
+  assert.equal(nextUnconfirmedGraceEnd([unconfirmed], at + UNCONFIRMED_GRACE_MS), null);
+  assert.equal(deliveryPresentation(applyDeliveryStatus(unconfirmed, status("submit_unconfirmed", 4), at + 9_000), false, at + 9_000), "written");
+  const lateSettle = applyDeliveryStatus(written, status("submit_unconfirmed", 3), at + 12_000);
+  assert.equal(deliveryPresentation(lateSettle, false, at + 12_000), "uncertain");
+
+  // A ledger read never stamps a write, and a ledger that dropped the write leaves no grace.
+  const snapshotWritten = reconcileDeliveryStatusesModel([send()], [status("written", 2)])[0];
+  const snapshotSettled = reconcileDeliveryStatusesModel([snapshotWritten], [status("submit_unconfirmed", 3)])[0];
+  assert.equal(deliveryPresentation(snapshotSettled, false, at + 137), "uncertain");
+  const liveThenRead = reconcileDeliveryStatusesModel([written], [status("submit_unconfirmed", 3)])[0];
+  assert.equal(deliveryPresentation(liveThenRead, false, at + 137), "written");
+  assert.equal(deliveryPresentation(liveThenRead, false, at + 12_000), "uncertain");
+  const lostRecord = reconcileDeliverySnapshot(written, []);
+  assert.equal(deliveryPresentation(lostRecord, false, at + 137), "uncertain");
 
   const restored = applyDeliveryStatus(send(), status("submit_unconfirmed", 3));
   assert.equal(deliveryPresentation(restored, false, at), "uncertain");
   const unseenWrite = applyDeliveryStatus(send(), status("submit_unconfirmed", 3), at + 137);
   assert.equal(deliveryPresentation(unseenWrite, false, at + 137), "uncertain");
-  const refused = applyDeliveryStatus(applyDeliveryStatus(send(), status("written", 2), at),
-    { ...status("submit_unconfirmed", 3), error: "agent_refused_while_busy: opaque" }, at + 137);
+  const refused = applyDeliveryStatus(written, { ...status("submit_unconfirmed", 3), error: "agent_refused_while_busy: opaque" }, at + 137);
   assert.equal(deliveryPresentation(refused, false, at + 137), "uncertain");
-  const lostRecord = reconcileDeliverySnapshot(applyDeliveryStatus(send(), status("written", 2), at), []);
-  assert.equal(deliveryPresentation(lostRecord, false, at + 137), "uncertain");
 });
