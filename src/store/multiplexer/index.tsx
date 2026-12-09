@@ -772,13 +772,13 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     }
   }, [guardedInvoke, applyBackendState]);
 
-  const setActiveWorkspace = useCallback((id: string) => {
+  const setActiveWorkspace = useCallback((id: string, opts?: { background?: boolean }) => {
     if (reconciledRef.current) {
       void guardedInvoke("mux_set_active_workspace", { workspaceId: id }).catch(() => {});
     } else {
       hydrationSelectionRef.current = { workspaceId: id, tabId: null };
     }
-    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: "user", id });
+    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: opts?.background ? "restore" : "user", id });
   }, [guardedInvoke]);
 
   const closeWorkspace = useCallback(
@@ -995,7 +995,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     [refreshFromBackend, restoreFromBackend, refreshPeerInventory, requestRemoteRefresh, guardedInvoke, publishNotice],
   );
 
-  const setActiveTab = useCallback((workspaceId: string, tabId: string) => {
+  const setActiveTab = useCallback((workspaceId: string, tabId: string, opts?: { background?: boolean }) => {
     const remote = stateRef.current.tabs[tabId];
     const route = parseCompositeTabId(tabId);
     if (route) {
@@ -1021,8 +1021,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     const recordSelection = () => { if (event) void recordProductEvent(event); };
     if (remote?.remote_peer_id) {
       if (!reconciledRef.current) hydrationSelectionRef.current = null;
-      dispatch({ type: "SET_ACTIVE_WORKSPACE", source: "user", id: workspaceId });
-      dispatch({ type: "SET_ACTIVE_TAB", source: "user", workspaceId, tabId });
+      dispatch({ type: "SET_ACTIVE_WORKSPACE", source: opts?.background ? "restore" : "user", id: workspaceId });
+      dispatch({ type: "SET_ACTIVE_TAB", source: opts?.background ? "restore" : "user", workspaceId, tabId });
       dispatch({ type: "SET_FOCUSED_TAB", tabId });
       const presence = pairedInventoryRef.current.generals.find(peer => peer.peerId === remote.remote_peer_id)?.availability;
       if (presence === "online" || presence === "reconnecting") void guardedInvoke("mux_set_focused_tab", { tabId }).then(recordSelection).catch(() => undefined);
@@ -1038,8 +1038,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     } else {
       hydrationSelectionRef.current = { workspaceId, tabId, onRecorded: recordSelection };
     }
-    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: "user", id: workspaceId });
-    dispatch({ type: "SET_ACTIVE_TAB", source: "user", workspaceId, tabId });
+    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: opts?.background ? "restore" : "user", id: workspaceId });
+    dispatch({ type: "SET_ACTIVE_TAB", source: opts?.background ? "restore" : "user", workspaceId, tabId });
     dispatch({ type: "SET_FOCUSED_TAB", tabId });
   }, [attachRemoteTab, guardedInvoke, restoreFromBackend]);
 
