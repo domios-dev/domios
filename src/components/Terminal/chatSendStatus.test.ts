@@ -698,3 +698,25 @@ test("a bubble still being prepared stays sending through a reconcile until its 
     assert.equal(state("lost-bubble"), "uncertain");
   } finally { release(); releaseLost(); }
 });
+
+test("a retried bubble stays sending through a reconcile while its retry is prepared", async () => {
+  const tabId = "preparing-retry";
+  addChatSend(tabId, { id: "retry-bubble", correlationId: "failed-token", content: "opaque", sentAtMs: 1,
+    requestFailed: true, requestError: "opaque refusal" });
+  const retried = beginChatSendRetry(tabId, "retry-bubble")!;
+  const release = holdChatSendAdmission(tabId, retried.correlationId!);
+  const queried: unknown[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_admissions") { queried.push(args?.clientTokens); return [] as T; }
+    if (command === "chat_send_text") return { tab_id: tabId, send_id: "retry-tx", correlationId: retried.correlationId,
+      state: "written", sequence: 1, ledger_id: "ledger", retained_from: 1, error: null } as T;
+    return [] as T;
+  });
+  try {
+    await reconcileTrackedChatMessages(tabId);
+    assert.deepEqual(queried, []);
+    assert.equal(deliveryPresentation(readChatSends(tabId)[0]), "sending");
+    await sendTrackedChatMessage(tabId, retried.correlationId!, "opaque");
+    assert.equal(deliveryPresentation(readChatSends(tabId)[0]), "written");
+  } finally { release(); }
+});
