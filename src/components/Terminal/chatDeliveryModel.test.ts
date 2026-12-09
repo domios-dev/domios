@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, queuedBehindTurn, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, needsAdmissionEvidence, queuedBehindTurn, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
 import { deliverySendForRow } from "./chatDeliveryModel";
 import { createTranscriptState, reduceTranscript, projectTranscript } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
@@ -550,4 +550,18 @@ test("persisted remote 422 source_attachment_path refusal surfaces as a retryabl
   assert.equal(canRetryChatSend(legacy), true);
   assert.equal(canDeleteChatSend(legacy), true);
   assert.equal(reconcileAdmissionEvidence(legacy, "unknown"), legacy);
+});
+
+test("an ordinary send goes from sending to delivered without passing through uncertainty", () => {
+  const seen: string[] = [];
+  const observe = (item: DeliverySend) => { seen.push(deliveryPresentation(item)); return item; };
+  let tracked = observe(send());
+  assert.equal(needsAdmissionEvidence(tracked, true), false);
+  assert.equal(needsAdmissionEvidence(tracked, false), true);
+  tracked = observe(applyDeliveryStatus(tracked, status("written", 1)));
+  assert.equal(needsAdmissionEvidence(tracked, false), false);
+  tracked = observe(applyDeliveryStatus(tracked, status("delivered", 2)));
+  assert.deepEqual(seen, ["sending", "written", "delivered"]);
+  assert.equal(deliveryPresentation(applyDeliveryStatus(send(), status("submit_unconfirmed", 1))), "uncertain");
+  assert.equal(deliveryPresentation(reconcileAdmissionEvidence(send(), "unknown")), "uncertain");
 });

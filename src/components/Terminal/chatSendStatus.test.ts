@@ -3,13 +3,13 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, test, vi } from "vitest";
 
-import { applyDeliveryStatus, canDeleteChatSend, deliveryError, deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canDeleteChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { encodeChatSend } from "./chatSendDurableModel";
 import { __setInvokeForTest } from "../../lib/bridge";
 import { readRemoteChatStatus, resetRemoteChatStatus, updateRemoteChatPeers } from "../../lib/remoteChatStatus";
 import { createPeerEventRail, peerEventRail } from "../../lib/peerEventRail";
 import type { TransportClient } from "../../lib/transportClient";
-import { deleteTrackedChatMessage, isProvenAdmissionRefusal, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
+import { deleteTrackedChatMessage, holdChatSendAdmission, isProvenAdmissionRefusal, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
 import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
@@ -662,4 +662,39 @@ test("an overflow resync on a still-open stream reads the send ledger exactly on
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+test("a bubble still being prepared stays sending through a reconcile until its own request settles it", async () => {
+  const tabId = "preparing-admission";
+  addChatSend(tabId, { id: "prep-bubble", correlationId: "prep-token", content: "opaque", sentAtMs: 1 });
+  addChatSend(tabId, { id: "lost-bubble", correlationId: "lost-token", content: "opaque", sentAtMs: 2 });
+  const release = holdChatSendAdmission(tabId, "prep-token");
+  const releaseLost = holdChatSendAdmission(tabId, "lost-token");
+  const written: ChatSendStatus = { tab_id: tabId, send_id: "prep-tx", correlationId: "prep-token", state: "written",
+    sequence: 1, ledger_id: "ledger", retained_from: 1, error: null };
+  let statuses: ChatSendStatus[] = [];
+  const queried: unknown[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_admissions") {
+      queried.push(args?.clientTokens);
+      return (args?.clientTokens as string[]).map(correlationId => ({ correlationId, evidence: "absent" })) as T;
+    }
+    if (command === "chat_send_text") return written as T;
+    if (command === "chat_send_status") return statuses as T;
+    return [] as T;
+  });
+  const state = (id: string) => deliveryPresentation(readChatSends(tabId).find(send => send.id === id)!);
+  try {
+    await reconcileTrackedChatMessages(tabId);
+    assert.deepEqual(queried, []);
+    assert.equal(state("prep-bubble"), "sending");
+    await sendTrackedChatMessage(tabId, "prep-token", "opaque");
+    assert.equal(state("prep-bubble"), "written");
+    releaseLost();
+    statuses = [{ ...written, state: "delivered", sequence: 2 }];
+    await reconcileTrackedChatMessages(tabId);
+    assert.equal(state("prep-bubble"), "delivered");
+    assert.deepEqual(queried, [["lost-token"]]);
+    assert.equal(state("lost-bubble"), "uncertain");
+  } finally { release(); releaseLost(); }
 });

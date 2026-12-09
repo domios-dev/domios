@@ -13,15 +13,28 @@ import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, 
   failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
-import type { AdmissionEvidence } from "./chatDeliveryModel";
+import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
 import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
 import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type QueuedSendOutcome } from "./composerQueueModel";
 
 const activeAdmissions = new Set<string>();
+const preparingAdmissions = new Set<string>();
 const ADMISSION_DEADLINE_MS = 60_000;
 const admissionKey = (tabId: string, token: string) => JSON.stringify([tabId, token]);
+const ownsAdmission = (tabId: string, token: string) => {
+  const key = admissionKey(tabId, token);
+  return activeAdmissions.has(key) || preparingAdmissions.has(key);
+};
+
+/** Owns a bubble from its creation until its send request starts: preparation has written nothing, so no
+    reconcile may judge its admission meanwhile. Returns the release; the request start also releases it. */
+export function holdChatSendAdmission(tabId: string, token: string): () => void {
+  const key = admissionKey(tabId, token);
+  preparingAdmissions.add(key);
+  return () => { preparingAdmissions.delete(key); };
+}
 type ReconciliationRun = { phase: "hydrating" | "reading"; dirty: boolean; promise: Promise<ChatSendStatus[]> };
 const reconciliationRuns = new Map<string, ReconciliationRun>();
 
@@ -148,8 +161,8 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
   if (Array.isArray(dismissals)) for (const receipt of dismissals) if (receipt.send?.id) observeChatSendDismissal(tabId, receipt);
   reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost);
   observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE);
-  const unresolved = readChatSends(tabId).filter((send) => !send.dismissed && !send.status && !send.admissionSettled && send.correlationId
-    && !activeAdmissions.has(admissionKey(tabId, send.correlationId)));
+  const unresolved = readChatSends(tabId).filter((send) =>
+    needsAdmissionEvidence(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!)));
   if (unresolved.length > 0) {
     for (const send of unresolved) reconcileChatSendAdmission(tabId, send.correlationId!, "unknown");
     try {
@@ -158,7 +171,7 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
       );
       if (Array.isArray(evidence)) for (const item of evidence) {
         if (unresolved.some((send) => send.correlationId === item.correlationId)
-          && !activeAdmissions.has(admissionKey(tabId, item.correlationId))) {
+          && !ownsAdmission(tabId, item.correlationId)) {
           reconcileChatSendAdmission(tabId, item.correlationId, item.evidence);
         }
       }
@@ -196,6 +209,7 @@ export async function sendTrackedChatMessage(
   }
   const key = admissionKey(tabId, messageId);
   activeAdmissions.add(key);
+  preparingAdmissions.delete(key);
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     const request = invoke<import("../../../gen/ChatSendResult").ChatSendResult>("chat_send_text", {
