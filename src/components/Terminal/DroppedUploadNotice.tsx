@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { formatAttachmentMarker, attachmentKindForUpload } from "@codeterm/chat-core";
 import { canRetryUpload, classifyUploadFailure, type AttachmentUpload } from "./attachmentUploadModel";
 import { addChatSend, setChatSendDraft, setDroppedUploads, failChatSendRequest, updateChatSendContent } from "./chatSendStore";
-import { sendTrackedChatMessage } from "./chatSendStatus";
+import { holdChatSendAdmission, sendTrackedChatMessage } from "./chatSendStatus";
 import { validatedStore } from "./composerUploadModel";
 import { storeBlob } from "./voice/audio";
 import { uid } from "../../lib/uid";
@@ -43,6 +43,7 @@ export function DroppedUploadNotice({ tabId, id, names }: { tabId: string; id: s
         ? upload.name
         : formatAttachmentMarker(path, attachmentKindForUpload({ name: upload.name, mime: upload.blob.type }));
       addChatSend(tabId, { id: sendId, correlationId: sendId, content, sentAtMs: Date.now() });
+      const releaseAdmission = holdChatSendAdmission(tabId, sendId);
       if (isRemoteTarget) {
         setChatSendDraft(tabId, sendId, {
           text: "", attachments: [path], recordedVoiceAttachments: [], capsules: EMPTY_CAPSULES, reply: null,
@@ -54,6 +55,7 @@ export function DroppedUploadNotice({ tabId, id, names }: { tabId: string; id: s
         setChatSendDraft(tabId, sendId, undefined);
         await sendTrackedChatMessage(tabId, sendId, prepared.composed).catch(() => {});
       } catch (error) { failChatSendRequest(tabId, sendId, error); }
+      finally { releaseAdmission(); }
     }
     if (remaining.some(canRetryUpload)) captures.set(key(tabId, id), remaining.filter(canRetryUpload));
     else captures.delete(key(tabId, id));

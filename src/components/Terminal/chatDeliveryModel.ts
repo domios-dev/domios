@@ -160,6 +160,12 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus):
 
 export type AdmissionEvidence = "present" | "absent" | "unknown" | "not_applicable";
 
+/** Only a send whose request this window no longer owns needs admission evidence; one still being prepared or
+    requested has sent nothing yet, so its absence from the ledger proves no uncertainty. */
+export function needsAdmissionEvidence(send: DeliverySend, ownedHere: boolean): boolean {
+  return !ownedHere && !send.dismissed && !send.status && !send.admissionSettled && Boolean(send.correlationId);
+}
+
 export function reconcileAdmissionEvidence(send: DeliverySend, evidence: AdmissionEvidence): DeliverySend {
   if (send.status || deliveryState(send) === "delivered" || deliveryState(send) === "failed") return send;
   if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true };

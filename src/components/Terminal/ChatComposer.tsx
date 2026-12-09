@@ -56,7 +56,7 @@ import {
   endComposition,
   isImeKeyEvent,
 } from "./composerComposition";
-import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import { failChatSendRequest, readChatSends, setChatSendDraft } from "./chatSendStore";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
 import { attachmentHostTarget, composeAttachmentDraft, remoteOptimisticContent } from "./meshAttachmentHandoff";
@@ -674,6 +674,7 @@ function ChatComposerImpl({
         ? remoteOptimisticContent(text, registry, allAttachments, quoted, keepReplyInline)
         : portable || allAttachments.join(" ") || replyPreview;
     const optimisticId = addOptimistic(initialOptimistic);
+    const releaseAdmission = holdChatSendAdmission(tabId, optimisticId);
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
       capsules: registry, reply: quoted, ...(keepReplyInline ? { inlineReply: true } : {}) };
@@ -696,12 +697,14 @@ function ChatComposerImpl({
       setChatSendDraft(tabId, optimisticId, readyDraft);
       composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
       if (!composed.trim()) {
+        releaseAdmission();
         failChatSendRequest(tabId, optimisticId, "No message was sent because the prepared message is empty.");
         pendingDraftsRef.current.delete(dupKey);
         return;
       }
       updateOptimistic(optimisticId, composed);
     } catch (error) {
+      releaseAdmission();
       if (recordedVoiceAttachments.length) setChatSendDraft(tabId, optimisticId, { ...deliveryDraft, voiceTranscribing: false });
       failChatSendRequest(tabId, optimisticId, error);
       pendingDraftsRef.current.delete(dupKey);
@@ -716,6 +719,7 @@ function ChatComposerImpl({
         tabId, messageId: optimisticId, error: e instanceof Error ? e.message : String(e),
       });
     } finally {
+      releaseAdmission();
       pendingDraftsRef.current.delete(dupKey);
       refocusComposer();
     }

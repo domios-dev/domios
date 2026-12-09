@@ -126,7 +126,7 @@ import { beginChatSendRetry, failChatSendRequest, setChatSendDraft, updateChatSe
 import { composerSendFeedback } from "./composerQueueModel";
 import { ComposerQueueTray } from "./ComposerQueueTray";
 import { ChatAttachmentDropOverlay } from "./ChatAttachmentDropOverlay";
-import { deleteTrackedChatMessage, sendTrackedChatMessage } from "./chatSendStatus";
+import { deleteTrackedChatMessage, holdChatSendAdmission, sendTrackedChatMessage } from "./chatSendStatus";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
 import { useDsTasksExpander } from "./dsTasks/useDsTasksExpander";
 import { MessageSelectionBar } from "./MessageSelectionBar";
@@ -323,6 +323,8 @@ function TabSessionChatBody({
   const retryChatDelivery = useLatestCallback(async (id: string) => {
     const send = beginChatSendRetry(tabId, id);
     if (!send) return;
+    const token = send.correlationId ?? send.id;
+    const releaseAdmission = holdChatSendAdmission(tabId, token);
     const voiceRetry = Boolean(send.draft?.recordedVoiceAttachments.length);
     if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: true });
     let content = send.content;
@@ -331,15 +333,18 @@ function TabSessionChatBody({
       if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
       updateChatSendContent(tabId, id, content);
     } catch (error) {
+      releaseAdmission();
       if (voiceRetry && send.draft) setChatSendDraft(tabId, id, { ...send.draft, voiceTranscribing: false });
       failChatSendRequest(tabId, id, error);
       return;
     }
     try {
-      observeChatSendStatus(await sendTrackedChatMessage(tabId, send.correlationId ?? send.id, content, send.target));
+      observeChatSendStatus(await sendTrackedChatMessage(tabId, token, content, send.target));
     } catch {
       void invoke<import("./chatSendStatus").ChatSendStatus[]>("chat_send_status", { tabId })
         .then((statuses) => statuses.forEach(observeChatSendStatus)).catch(() => {});
+    } finally {
+      releaseAdmission();
     }
   }, [tabId]);
   const documentInventory = useMemo(() => createDocumentInventory(), [tabId, agentSessionId, tab?.session_binding_nonce]);
