@@ -14,7 +14,7 @@ fn ticket_store_is_single_use_session_bound_and_expires() {
     let mut store = TicketStore::default();
     let t0 = Instant::now();
     let owner = HeaderValue::from_static("client-a");
-    let ticket = store.issue("session-a".into(), owner.clone(), t0);
+    let ticket = store.issue("session-a".into(), owner.clone(), t0).unwrap();
 
     assert!(store
         .consume(&ticket, "session-b", t0 + Duration::from_secs(1))
@@ -23,7 +23,7 @@ fn ticket_store_is_single_use_session_bound_and_expires() {
         .consume(&ticket, "session-a", t0 + TICKET_TTL)
         .is_none());
 
-    let fresh = store.issue("session-a".into(), owner.clone(), t0);
+    let fresh = store.issue("session-a".into(), owner.clone(), t0).unwrap();
     assert_eq!(
         store.consume(&fresh, "session-a", t0 + Duration::from_secs(1)),
         Some(owner)
@@ -34,25 +34,31 @@ fn ticket_store_is_single_use_session_bound_and_expires() {
 }
 
 #[test]
-fn ticket_store_bounds_capacity_by_evicting_oldest() {
+fn ticket_store_refuses_when_full_without_evicting_existing_tickets() {
     let mut store = TicketStore::default();
     let t0 = Instant::now();
     let owner = HeaderValue::from_static("client-a");
     let mut issued = Vec::new();
-    for index in 0..(MAX_TICKETS + 5) {
+    for index in 0..MAX_TICKETS {
         let now = t0 + Duration::from_millis(index as u64);
         let session = format!("s-{index}");
-        let ticket = store.issue(session.clone(), owner.clone(), now);
+        let ticket = store.issue(session.clone(), owner.clone(), now).unwrap();
         issued.push((session, ticket));
     }
     assert_eq!(store.tickets.len(), MAX_TICKETS);
-    let check_at = t0 + Duration::from_secs(1);
-    for (session, ticket) in &issued[..5] {
-        assert!(store.consume(ticket, session, check_at).is_none());
-    }
-    for (session, ticket) in &issued[MAX_TICKETS..] {
+    // Once full, additional mints are refused rather than evicting another caller's ticket.
+    assert!(store
+        .issue(
+            "overflow".into(),
+            HeaderValue::from_static("attacker"),
+            t0 + Duration::from_secs(1)
+        )
+        .is_none());
+    let check_at = t0 + Duration::from_secs(2);
+    for (session, ticket) in &issued {
         assert!(store.consume(ticket, session, check_at).is_some());
     }
+    assert!(store.issue("after-drain".into(), owner, check_at).is_some());
 }
 
 #[test]
@@ -71,7 +77,10 @@ fn upgrade_path_and_rfc6455_headers_are_strictly_validated() {
             HeaderValue::from_static("keep-alive, Upgrade"),
         ),
         (header::UPGRADE, HeaderValue::from_static("WebSocket")),
-        (header::SEC_WEBSOCKET_VERSION, HeaderValue::from_static("13")),
+        (
+            header::SEC_WEBSOCKET_VERSION,
+            HeaderValue::from_static("13"),
+        ),
         (
             header::SEC_WEBSOCKET_KEY,
             HeaderValue::from_static("dGhlIHNhbXBsZSBub25jZQ=="),
@@ -284,10 +293,9 @@ async fn ws_carrier_preserves_bulk_credit_backpressure_and_releases_on_credit() 
     assert_eq!(resp.status().as_u16(), 101);
 
     let mut bulk_req = request(&session, "bulk", "GET", "/api/bulk-fixture", Body::empty());
-    bulk_req.headers_mut().insert(
-        "x-domios-mux-class",
-        HeaderValue::from_static("bulk"),
-    );
+    bulk_req
+        .headers_mut()
+        .insert("x-domios-mux-class", HeaderValue::from_static("bulk"));
     assert_eq!(
         app_router.clone().oneshot(bulk_req).await.unwrap().status(),
         StatusCode::ACCEPTED
@@ -355,4 +363,142 @@ async fn ws_carrier_preserves_bulk_credit_backpressure_and_releases_on_credit() 
 #[test]
 fn router_registers_ws_and_ticket_routes() {
     let _router: Router = router();
+}
+
+#[tokio::test]
+async fn ws_ticket_refuses_mesh_peers() {
+    let (_fixture, state) = fixture();
+    state.config.lock().mesh.enabled = true;
+    let (private_key, public_key) = codeterm_service_core::mesh::crown::generate_peer_keypair();
+    state.mesh.lock().insert_account_peer_for_test(
+        codeterm_service_core::mesh::types::PairedPeer {
+            instance_id: "paired".into(),
+            instance_name: "paired".into(),
+            addresses: vec![],
+            api_port: 7685,
+            public_key,
+            paired_at: "now".into(),
+            last_seen: None,
+            online: true,
+            is_primary: false,
+            access_level: codeterm_service_core::mesh::types::AccessLevel::Full,
+            domios_version: None,
+            domios_build: None,
+            web_ui: None,
+            relay_protocol_version: codeterm_service_core::mesh::types::RELAY_PROTOCOL_VERSION,
+            consecutive_misses: 0,
+            last_active_ms: None,
+        },
+    );
+    let peer_token =
+        codeterm_service_core::mesh::crown::sign_request(&private_key, "paired").unwrap();
+    let app_router = app(Router::new(), state);
+    let mut peer_headers = headers();
+    peer_headers.insert(
+        header::AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {peer_token}")).unwrap(),
+    );
+    let response = app_router
+        .oneshot(ticket_request("s-peer", peer_headers))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ws_carrier_closes_and_removes_session_when_rest_generation_closes() {
+    let (_fixture, state) = fixture();
+    let (gen_tx, gen_rx) = tokio::sync::watch::channel(false);
+    let app_router = app(Router::new(), state).layer(Extension(GenerationClosed::new(gen_rx)));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serve_router = app_router.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, serve_router).await;
+    });
+
+    let session = format!("ws-gen-{}", uuid::Uuid::new_v4().simple());
+    let ticket = mint_ticket(&app_router, &session).await;
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let (mut ws, resp) = tokio_tungstenite::client_async(
+        format!("ws://{addr}{WS_PATH}?session={session}&ticket={ticket}"),
+        tcp,
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp.status().as_u16(), 101);
+    let removed = SESSIONS.lock().get(&session).unwrap().removed.clone();
+
+    gen_tx.send_replace(true);
+    let close = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("close deadline")
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(close, Message::Close(_)),
+        "expected Close frame on generation close, got {close:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(2), removed.notified())
+        .await
+        .unwrap();
+    assert!(!SESSIONS.lock().contains_key(&session));
+    server.abort();
+}
+
+#[tokio::test]
+async fn ws_carrier_closes_and_removes_session_when_remote_fence_flips() {
+    let (_fixture, state) = fixture();
+    state.config.lock().mesh.enabled = true;
+    {
+        let mut mesh = state.mesh.lock();
+        let mut account = mesh.account_state().clone();
+        account.presence =
+            codeterm_service_core::mesh::account_mesh::AccountPresence::NeverSignedIn;
+        mesh.apply_account_state(account);
+    }
+    let remote_addr: std::net::SocketAddr = "192.168.1.2:9000".parse().unwrap();
+    let app_router =
+        app(Router::new(), state.clone()).layer(Extension(axum::extract::ConnectInfo(remote_addr)));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serve_router = app_router.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, serve_router).await;
+    });
+
+    let session = format!("ws-fence-{}", uuid::Uuid::new_v4().simple());
+    let ticket = mint_ticket(&app_router, &session).await;
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let (mut ws, resp) = tokio_tungstenite::client_async(
+        format!("ws://{addr}{WS_PATH}?session={session}&ticket={ticket}"),
+        tcp,
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp.status().as_u16(), 101);
+    let removed = SESSIONS.lock().get(&session).unwrap().removed.clone();
+
+    {
+        let mut mesh = state.mesh.lock();
+        let mut account = mesh.account_state().clone();
+        account.presence = codeterm_service_core::mesh::account_mesh::AccountPresence::SignedOut;
+        mesh.apply_account_state(account);
+    }
+    let close = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("close deadline")
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(close, Message::Close(_)),
+        "expected Close frame when remote fence flips, got {close:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(2), removed.notified())
+        .await
+        .unwrap();
+    assert!(!SESSIONS.lock().contains_key(&session));
+    server.abort();
 }

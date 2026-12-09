@@ -69,6 +69,7 @@ async fn held_stream_mux_sessions_do_not_block_rest_worker_for_ws_ticket() {
     .await;
     let session = format!("held-ws-{}", uuid::Uuid::new_v4().simple());
     let mut issuing = Box::pin(ws::stream_mux_ws_ticket(
+        None,
         headers(),
         Json(ws::WsTicketRequest {
             session: session.clone(),

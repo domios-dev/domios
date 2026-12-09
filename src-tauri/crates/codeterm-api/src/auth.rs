@@ -89,7 +89,6 @@ fn listener_bearer_exempt(method: &Method, path: &str, tailnet_listener: bool) -
         !path.starts_with("/api/")
             || tailnet_exempt(method, path)
             || is_inbound_webhook_path(method, path)
-            || crate::stream_mux::is_ws_upgrade_path(method, path)
     } else {
         bearer_exempt(method, path)
     }

@@ -521,7 +521,9 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       active.onmessage = (event) => {
         if (stopped || current !== owner) return;
         if (typeof event.data !== "string") { finishWs("error", new Error("Invalid mux WebSocket frame")); return; }
-        const bytes = new TextEncoder().encode(event.data).byteLength;
+        const bytes = event.data.length * 3 <= MAX_SSE_FRAME_BYTES
+          ? event.data.length
+          : new TextEncoder().encode(event.data).byteLength;
         if (bytes > MAX_SSE_FRAME_BYTES) { finishWs("capacity", new SseCapacityError(bytes)); return; }
         let value: unknown;
         try { value = JSON.parse(event.data); }

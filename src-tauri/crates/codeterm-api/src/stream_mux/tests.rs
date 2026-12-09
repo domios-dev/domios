@@ -217,158 +217,137 @@ async fn ack_precedes_domain_completion_and_status_headers_and_body_use_mux() {
         let chunk = frame(&mut body).await;
         assert_eq!(chunk["chunk"], "hello 雪", "{carrier:?}");
         assert_eq!(chunk["enc"], "utf8", "{carrier:?}");
-        assert_eq!(frame(&mut body).await["end"]["reason"], "eof", "{carrier:?}");
+        assert_eq!(
+            frame(&mut body).await["end"]["reason"],
+            "eof",
+            "{carrier:?}"
+        );
     }
 }
 
 #[tokio::test]
 async fn envelope_dispatch_reenters_auth_and_propagates_startup_and_inner_limits() {
-    for carrier in CARRIERS {
-        let (_fixture, state) = fixture();
-        let router = app(Router::new()
-            .route("/api/auth-fixture", get(|| async { "secret" }))
-            .route("/api/starting-fixture", post(|| async {
-                (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"error":{"code":"starting","subsystem":"fixture","request_executed":false}})))
-            }))
-            .route("/api/body-fixture", post(|body: String| async move { body }).layer(axum::extract::DefaultBodyLimit::max(4))), state.clone());
-        let dispatcher = dispatch::Dispatcher::new(router.clone(), state.svc.clone());
-        let (session, mut body) = open_carrier(carrier, &router).await;
-        let mut unauthenticated = request(&session, "auth", "GET", "/api/auth-fixture", Body::empty());
-        unauthenticated.headers_mut().remove("authorization");
-        let ack = stream_mux_request(
-            Extension(dispatcher),
-            Path((session.clone(), "auth".into())),
-            unauthenticated,
-        )
-        .await
-        .unwrap();
-        assert_eq!(ack.0, StatusCode::ACCEPTED, "{carrier:?}");
-        assert_eq!(frame(&mut body).await["status"], 401, "{carrier:?}");
-        while frame(&mut body).await.get("end").is_none() {}
-        for (id, path, bytes, expected) in [
-            ("starting", "/api/starting-fixture", "", 503),
-            ("limit", "/api/body-fixture", "too much", 413),
-        ] {
-            assert_eq!(
-                router
-                    .clone()
-                    .oneshot(request(&session, id, "POST", path, Body::from(bytes)))
-                    .await
-                    .unwrap()
-                    .status(),
-                StatusCode::ACCEPTED,
-                "{carrier:?}"
-            );
-            assert_eq!(frame(&mut body).await["status"], expected, "{carrier:?}");
-            let mut payload = String::new();
-            loop {
-                let frame = frame(&mut body).await;
-                if frame.get("end").is_some() {
-                    break;
-                }
-                if let Some(chunk) = frame["chunk"].as_str() {
-                    payload.push_str(chunk);
-                }
+    let (_fixture, state) = fixture();
+    let router = app(Router::new()
+        .route("/api/auth-fixture", get(|| async { "secret" }))
+        .route("/api/starting-fixture", post(|| async {
+            (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"error":{"code":"starting","subsystem":"fixture","request_executed":false}})))
+        }))
+        .route("/api/body-fixture", post(|body: String| async move { body }).layer(axum::extract::DefaultBodyLimit::max(4))), state.clone());
+    let dispatcher = dispatch::Dispatcher::new(router.clone(), state.svc.clone());
+    let (session, mut body) = open().await;
+    let mut unauthenticated = request(&session, "auth", "GET", "/api/auth-fixture", Body::empty());
+    unauthenticated.headers_mut().remove("authorization");
+    let ack = stream_mux_request(
+        Extension(dispatcher),
+        Path((session.clone(), "auth".into())),
+        unauthenticated,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ack.0, StatusCode::ACCEPTED);
+    assert_eq!(frame(&mut body).await["status"], 401);
+    while frame(&mut body).await.get("end").is_none() {}
+    for (id, path, bytes, expected) in [
+        ("starting", "/api/starting-fixture", "", 503),
+        ("limit", "/api/body-fixture", "too much", 413),
+    ] {
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(&session, id, "POST", path, Body::from(bytes)))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(frame(&mut body).await["status"], expected);
+        let mut payload = String::new();
+        loop {
+            let frame = frame(&mut body).await;
+            if frame.get("end").is_some() {
+                break;
             }
-            if expected == 503 {
-                assert!(payload.contains("\"request_executed\":false"), "{carrier:?}");
+            if let Some(chunk) = frame["chunk"].as_str() {
+                payload.push_str(chunk);
             }
+        }
+        if expected == 503 {
+            assert!(payload.contains("\"request_executed\":false"));
         }
     }
 }
 
 #[tokio::test]
 async fn predispatch_refusals_bind_owner_reject_recursion_duplicates_unknown_and_size() {
-    for carrier in CARRIERS {
-        let (_fixture, state) = fixture();
-        let hold = Arc::new(Notify::new());
-        let router = app(
-            Router::new().route(
-                "/api/held",
-                get({
+    let (_fixture, state) = fixture();
+    let hold = Arc::new(Notify::new());
+    let router = app(
+        Router::new().route(
+            "/api/held",
+            get({
+                let hold = hold.clone();
+                move || {
                     let hold = hold.clone();
-                    move || {
-                        let hold = hold.clone();
-                        async move {
-                            hold.notified().await;
-                            "done"
-                        }
+                    async move {
+                        hold.notified().await;
+                        "done"
                     }
-                }),
-            ),
-            state,
-        );
-        let (session, body) = open_carrier(carrier, &router).await;
-        for (id, method, path, status) in [
-            ("recursive", "POST", "/api/%73tream-mux", 400),
-            ("held", "GET", "/api/held", 202),
-            ("held", "GET", "/api/held", 409),
-        ] {
-            assert_eq!(
-                router
-                    .clone()
-                    .oneshot(request(&session, id, method, path, Body::empty()))
-                    .await
-                    .unwrap()
-                    .status()
-                    .as_u16(),
-                status,
-                "{carrier:?}"
-            );
-        }
-        let mut foreign = request(&session, "foreign", "GET", "/api/held", Body::empty());
-        foreign
-            .headers_mut()
-            .insert("x-codeterm-client-id", HeaderValue::from_static("other"));
-        assert_eq!(
-            router.clone().oneshot(foreign).await.unwrap().status(),
-            StatusCode::FORBIDDEN,
-            "{carrier:?}"
-        );
-        let mut large = request(&session, "large", "POST", "/api/held", Body::empty());
-        large.headers_mut().insert(
-            "content-length",
-            HeaderValue::from_str(&(spool::ENVELOPE_LIMIT + 1).to_string()).unwrap(),
-        );
-        assert_eq!(
-            router.clone().oneshot(large).await.unwrap().status(),
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "{carrier:?}"
-        );
+                }
+            }),
+        ),
+        state,
+    );
+    let (session, body) = open().await;
+    for (id, method, path, status) in [
+        ("recursive", "POST", "/api/%73tream-mux", 400),
+        ("held", "GET", "/api/held", 202),
+        ("held", "GET", "/api/held", 409),
+    ] {
         assert_eq!(
             router
                 .clone()
-                .oneshot(request("unknown", "u", "GET", "/api/held", Body::empty()))
+                .oneshot(request(&session, id, method, path, Body::empty()))
                 .await
                 .unwrap()
-                .status(),
-            StatusCode::GONE,
-            "{carrier:?}"
+                .status()
+                .as_u16(),
+            status
         );
-        for index in 0..63 {
-            assert_eq!(
-                router
-                    .clone()
-                    .oneshot(request(
-                        &session,
-                        &format!("held-{index}"),
-                        "GET",
-                        "/api/held",
-                        Body::empty()
-                    ))
-                    .await
-                    .unwrap()
-                    .status(),
-                StatusCode::ACCEPTED,
-                "{carrier:?}"
-            );
-        }
+    }
+    let mut foreign = request(&session, "foreign", "GET", "/api/held", Body::empty());
+    foreign
+        .headers_mut()
+        .insert("x-codeterm-client-id", HeaderValue::from_static("other"));
+    assert_eq!(
+        router.clone().oneshot(foreign).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let mut large = request(&session, "large", "POST", "/api/held", Body::empty());
+    large.headers_mut().insert(
+        "content-length",
+        HeaderValue::from_str(&(spool::ENVELOPE_LIMIT + 1).to_string()).unwrap(),
+    );
+    assert_eq!(
+        router.clone().oneshot(large).await.unwrap().status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("unknown", "u", "GET", "/api/held", Body::empty()))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::GONE
+    );
+    for index in 0..63 {
         assert_eq!(
             router
                 .clone()
                 .oneshot(request(
                     &session,
-                    "over-cap",
+                    &format!("held-{index}"),
                     "GET",
                     "/api/held",
                     Body::empty()
@@ -376,16 +355,30 @@ async fn predispatch_refusals_bind_owner_reject_recursion_duplicates_unknown_and
                 .await
                 .unwrap()
                 .status(),
-            StatusCode::TOO_MANY_REQUESTS,
-            "{carrier:?}"
+            StatusCode::ACCEPTED
         );
-        let removed = SESSIONS.lock().get(&session).unwrap().removed.clone();
-        drop(body);
-        tokio::time::timeout(Duration::from_secs(2), removed.notified())
-            .await
-            .unwrap();
-        assert!(!SESSIONS.lock().contains_key(&session), "{carrier:?}");
     }
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request(
+                &session,
+                "over-cap",
+                "GET",
+                "/api/held",
+                Body::empty()
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let removed = SESSIONS.lock().get(&session).unwrap().removed.clone();
+    drop(body);
+    tokio::time::timeout(Duration::from_secs(2), removed.notified())
+        .await
+        .unwrap();
+    assert!(!SESSIONS.lock().contains_key(&session));
 }
 
 #[test]

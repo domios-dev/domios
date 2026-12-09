@@ -9,8 +9,9 @@ use axum::{
     extract::{Query, Request},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::Response,
-    Json,
+    Extension, Json,
 };
+use codeterm_service_core::startup::rest_api::GenerationClosed;
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::rt::TokioIo;
 use parking_lot::Mutex;
@@ -23,8 +24,10 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use super::{frames, locks, open_session, owner, scheduler::Receiver, trace_app_frame, Failure, SESSIONS};
-use crate::auth::remote::RemoteFence;
+use super::{
+    frames, locks, open_session, owner, scheduler::Receiver, trace_app_frame, Failure, SESSIONS,
+};
+use crate::auth::{remote::RemoteFence, CallerIdentity};
 
 pub(crate) const WS_PATH: &str = "/api/stream-mux/ws";
 pub(crate) const WS_TICKET_PATH: &str = "/api/stream-mux/ws-ticket";
@@ -40,7 +43,6 @@ pub(crate) fn is_ws_upgrade_path(method: &Method, path: &str) -> bool {
 struct TicketEntry {
     session: String,
     owner: HeaderValue,
-    created_at: Instant,
     expires_at: Instant,
 }
 
@@ -54,18 +56,10 @@ impl TicketStore {
         self.tickets.retain(|_, entry| entry.expires_at > now);
     }
 
-    fn issue(&mut self, session: String, owner: HeaderValue, now: Instant) -> String {
+    fn issue(&mut self, session: String, owner: HeaderValue, now: Instant) -> Option<String> {
         self.cleanup(now);
-        while self.tickets.len() >= MAX_TICKETS {
-            let Some(oldest) = self
-                .tickets
-                .iter()
-                .min_by_key(|(_, entry)| entry.created_at)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            self.tickets.remove(&oldest);
+        if self.tickets.len() >= MAX_TICKETS {
+            return None;
         }
         let ticket = format!(
             "{}{}",
@@ -77,11 +71,10 @@ impl TicketStore {
             TicketEntry {
                 session,
                 owner,
-                created_at: now,
                 expires_at: now + TICKET_TTL,
             },
         );
-        ticket
+        Some(ticket)
     }
 
     fn consume(&mut self, ticket: &str, session: &str, now: Instant) -> Option<HeaderValue> {
@@ -112,9 +105,16 @@ pub(crate) struct WsOpenQuery {
 }
 
 pub(crate) async fn stream_mux_ws_ticket(
+    caller: Option<Extension<CallerIdentity>>,
     headers: HeaderMap,
     Json(body): Json<WsTicketRequest>,
 ) -> Result<Json<serde_json::Value>, Failure> {
+    if matches!(caller, Some(Extension(CallerIdentity::Peer { .. }))) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Mux WebSocket tickets are not issued to mesh peers".into(),
+        ));
+    }
     if !frames::valid_mux_id(&body.session) {
         return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
     }
@@ -128,7 +128,14 @@ pub(crate) async fn stream_mux_ws_ticket(
             }
         }
         let mut store = locks::lock(&WS_TICKETS, "ws_tickets");
-        Ok(store.issue(session_id, client, Instant::now()))
+        store
+            .issue(session_id, client, Instant::now())
+            .ok_or_else(|| {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Mux WebSocket ticket capacity reached".into(),
+                )
+            })
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
@@ -146,7 +153,10 @@ fn header_contains_token(headers: &HeaderMap, name: header::HeaderName, expected
 
 fn validate_upgrade_headers(headers: &HeaderMap) -> Result<HeaderValue, Failure> {
     if !header_contains_token(headers, header::CONNECTION, "upgrade") {
-        return Err((StatusCode::BAD_REQUEST, "Connection upgrade required".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Connection upgrade required".into(),
+        ));
     }
     if !header_contains_token(headers, header::UPGRADE, "websocket") {
         return Err((StatusCode::BAD_REQUEST, "WebSocket upgrade required".into()));
@@ -206,6 +216,16 @@ pub(crate) async fn stream_mux_ws_open(
     })?;
     let accept = validate_upgrade_headers(request.headers())?;
     let fence = request.extensions().get::<RemoteFence>().cloned();
+    let generation_closed = request.extensions().get::<GenerationClosed>().cloned();
+    if generation_closed
+        .as_ref()
+        .is_some_and(GenerationClosed::is_closed)
+    {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "REST listener generation closed".into(),
+        ));
+    }
     let on_upgrade = hyper::upgrade::on(&mut request);
     let (guard, receiver) = open_session(query.session, client).await?;
     tokio::spawn(async move {
@@ -213,10 +233,13 @@ pub(crate) async fn stream_mux_ws_open(
         let Ok(upgraded) = on_upgrade.await else {
             return;
         };
-        let socket =
-            WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(ws_config()))
-                .await;
-        pump_ws(socket, receiver, fence).await;
+        let socket = WebSocketStream::from_raw_socket(
+            TokioIo::new(upgraded),
+            Role::Server,
+            Some(ws_config()),
+        )
+        .await;
+        pump_ws(socket, receiver, fence, generation_closed).await;
     });
     Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
@@ -231,6 +254,7 @@ async fn pump_ws<S>(
     socket: WebSocketStream<S>,
     mut receiver: Receiver,
     fence: Option<RemoteFence>,
+    generation_closed: Option<GenerationClosed>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -241,10 +265,20 @@ async fn pump_ws<S>(
             None => std::future::pending::<()>().await,
         }
     };
-    tokio::pin!(fenced);
+    let generation = async {
+        match generation_closed {
+            Some(closed) => closed.closed().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(fenced, generation);
     loop {
         tokio::select! {
             biased;
+            _ = &mut generation => {
+                let _ = sink.send(Message::Close(None)).await;
+                break;
+            }
             _ = &mut fenced => {
                 let _ = sink.send(Message::Close(None)).await;
                 break;
@@ -269,7 +303,8 @@ async fn pump_ws<S>(
                 trace_app_frame(&bytes);
                 let payload = frames::unwrap_sse_json(bytes.clone()).unwrap_or(bytes);
                 let Ok(text) = Utf8Bytes::try_from(payload) else {
-                    continue;
+                    let _ = sink.send(Message::Close(None)).await;
+                    break;
                 };
                 if sink.send(Message::Text(text)).await.is_err() {
                     break;
