@@ -13,6 +13,7 @@ use super::node_runtime;
 use super::paths::AppsPaths;
 use super::registry::{clean_display_path, WorkspaceAppsRegistry};
 use super::scope;
+use super::store;
 use super::types::{
     ActiveAppInstance, AmbiguousInstanceCandidate, AppScope, ResolveAppCliRequest,
     ResolvedAppCliPlan, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
@@ -441,10 +442,24 @@ impl WorkspaceAppsRegistry {
         let (caller, visibility) = resolve_caller_context(svc, caller_tab_id)?;
 
         let all_saved = core_apps::collect_all_saved_apps(svc);
-        let saved = all_saved
-            .iter()
-            .find(|app| app.slug == slug)
-            .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{slug}' not found.")))?;
+        let saved_from_disk;
+        let saved = if let Some(app) = all_saved.iter().find(|app| app.slug == slug) {
+            app
+        } else {
+            let apps_paths = AppsPaths::from_service(svc);
+            match store::load_saved_app_by_slug(apps_paths.root(), &slug, None) {
+                Ok(app) => {
+                    saved_from_disk = app;
+                    &saved_from_disk
+                }
+                Err(WorkspaceAppError::NotFound(_)) => {
+                    return Err(WorkspaceAppError::NotFound(format!(
+                        "App '{slug}' not found."
+                    )));
+                }
+                Err(err) => return Err(err),
+            }
+        };
         if effective_visible_scopes(saved, &visibility).is_empty() {
             return Err(WorkspaceAppError::Forbidden(format!(
                 "App '{slug}' is not visible in your scope."

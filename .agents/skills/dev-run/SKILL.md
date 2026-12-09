@@ -582,6 +582,29 @@ A failed preflight preserves the running app. There is no separate `restart` ver
 Use `dev` when HEAD or build inputs changed; stale provenance is a refusal to reuse
 the artifact. Do not reset HEAD or edit the provenance record to bypass it.
 
+### Recovering a closed DEV window
+
+Closing the DEV window keeps `domios-server` (and the single-instance `domios-dev-app`
+client in the tray) alive. Running `./build.sh dev-prebuilt` while that server is
+still up hits two traps:
+
+- Against a still-running instance, the stale client stays alive instead of
+  recreating a fresh window.
+- Once `HEAD` (or any non-frontend build input) moves, `dev-prebuilt` fails
+  provenance validation before stopping anything (`refusing before stopping dev`).
+
+Recovery sequence (from the canonical checkout; set `CODETERM_DEV_INSTANCE` and
+`CODETERM_DEV_API_PORT` for named instances, and use `./build.ps1` with `;` in
+PowerShell):
+
+1. Stop the selected DEV instance first so both server and stale client exit:
+   `./build.sh kill`
+2. Relaunch:
+   - Unchanged `HEAD` and build inputs: `./build.sh dev-prebuilt --wait`
+   - Moved `HEAD` or changed build inputs: `./build.sh dev --wait` (or
+     `./build.sh dev-back` when paired with a running `dev-front` tab)
+3. Verify `/api/health` and the fresh attached window before continuing QA.
+
 ## Process hygiene — NEVER kill prod
 
 Before killing anything, check the port. Prod listens on 7685, dev on 7686.

@@ -468,14 +468,14 @@ async fn open_launch_and_open_link_emit_focus_flag_from_caller_identity() {
 #[tokio::test]
 async fn resolve_cli_route_enforces_scope_authority_and_returns_env_plan() {
     let h = setup();
-    let app_dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(app_dir.path().join("cli")).unwrap();
-    std::fs::write(app_dir.path().join("index.html"), "<h1>Stroika</h1>").unwrap();
-    std::fs::write(
-        app_dir.path().join("cli/stroika.mjs"),
-        "console.log('ok');\n",
-    )
-    .unwrap();
+    let workspace_dir = tempfile::tempdir().unwrap();
+    if let Some(ws) = h.fixture.service.mux.write().get_workspace_mut(&h.ws_id) {
+        ws.cwd = Some(workspace_dir.path().to_string_lossy().into_owned());
+    }
+    let app_dir = workspace_dir.path().join("stroika");
+    std::fs::create_dir_all(app_dir.join("cli")).unwrap();
+    std::fs::write(app_dir.join("index.html"), "<h1>Stroika</h1>").unwrap();
+    std::fs::write(app_dir.join("cli/stroika.mjs"), "console.log('ok');\n").unwrap();
 
     let (st, opened) = send_json(
         &h.state,
@@ -486,7 +486,7 @@ async fn resolve_cli_route_enforces_scope_authority_and_returns_env_plan() {
             "title": "Stroika",
             "icon": "home",
             "description": "Town game",
-            "dir": app_dir.path().to_string_lossy(),
+            "dir": app_dir.to_string_lossy(),
             "save": true,
             "slug": "stroika",
             "cli": {
@@ -534,4 +534,125 @@ async fn resolve_cli_route_enforces_scope_authority_and_returns_env_plan() {
         StatusCode::FORBIDDEN,
         "foreign tab should be forbidden: {err}"
     );
+}
+
+#[tokio::test]
+async fn invalid_saved_manifest_returns_structured_422_on_resolve_cli_and_save() {
+    let h = setup();
+    let apps_paths =
+        codeterm_service_core::service::workspace_apps::AppsPaths::from_service(&h.fixture.service);
+    let stroika_dir = apps_paths.saved_app_dir("stroika").unwrap();
+    std::fs::create_dir_all(&stroika_dir).unwrap();
+    std::fs::write(stroika_dir.join("index.html"), "<h1>Stroika</h1>").unwrap();
+    let manifest_path =
+        stroika_dir.join(codeterm_service_core::service::workspace_apps::store::MANIFEST_FILE);
+    // Deliberately omit required `id` field.
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&json!({
+            "slug": "stroika",
+            "title": "Stroika",
+            "description": "Town game",
+            "icon": "home",
+            "scope": { "kind": "general" },
+            "source": {
+                "kind": "dir",
+                "path": stroika_dir.to_string_lossy(),
+                "entry": "index.html"
+            },
+            "protocol_version": 1,
+            "created_at": 1,
+            "updated_at": 1
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // `domios app run stroika` (/api/apps/resolve-cli) must report 422 invalid_manifest, not 404.
+    let (st, run_err) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/resolve-cli",
+        Some(&h.tab_a_token),
+        Some(json!({ "slug": "stroika" })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "expected 422 on resolve-cli: {run_err}"
+    );
+    assert_eq!(run_err["ok"], false);
+    assert_eq!(run_err["error"], "invalid_manifest");
+    assert_eq!(run_err["field"], "id");
+    assert!(run_err["path"]
+        .as_str()
+        .is_some_and(|p| p.ends_with("domios-app.json")));
+    assert!(run_err["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("domios-app.json") && m.contains("'id'")));
+
+    // Open an ephemeral app, then try `app save` under slug "stroika" — must report 422, never 500.
+    let (st, opened) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(&h.tab_a_token),
+        Some(json!({
+            "title": "Stroika",
+            "icon": "home",
+            "description": "Town game",
+            "html": "<h1>Stroika</h1>"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "open failed: {opened}");
+    let app_id = opened["app_id"].as_str().expect("app_id").to_string();
+
+    let (st, save_err) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/save"),
+        Some(&h.tab_a_token),
+        Some(json!({ "slug": "stroika" })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "expected 422 on save: {save_err}"
+    );
+    assert_eq!(save_err["ok"], false);
+    assert_eq!(save_err["error"], "invalid_manifest");
+    assert_eq!(save_err["field"], "id");
+    assert!(save_err["path"]
+        .as_str()
+        .is_some_and(|p| p.ends_with("domios-app.json")));
+    assert!(save_err["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("domios-app.json") && m.contains("'id'")));
+
+    // `POST /api/apps/open` with `save: true` against the invalid saved manifest also returns 422.
+    let (st, open_save_err) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(&h.tab_a_token),
+        Some(json!({
+            "title": "Stroika",
+            "icon": "home",
+            "description": "Town game",
+            "html": "<h1>Stroika</h1>",
+            "save": true,
+            "slug": "stroika"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "expected 422 on open --save: {open_save_err}"
+    );
+    assert_eq!(open_save_err["error"], "invalid_manifest");
+    assert_eq!(open_save_err["field"], "id");
 }
