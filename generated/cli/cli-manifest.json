@@ -23316,6 +23316,34 @@
           "subcommands": []
         },
         {
+          "name": "move",
+          "about": "Move a Team and everything bound to it (member tabs, Team record, plan binding, crons) to another workspace",
+          "aliases": [],
+          "args": [
+            {
+              "name": "team_id",
+              "positional": true,
+              "required": true,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID",
+              "aliases": []
+            },
+            {
+              "name": "workspace_id",
+              "positional": true,
+              "required": true,
+              "value_name": "WORKSPACE_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Destination workspace ID or name",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "pair",
           "about": "Create an Orchestrator + Planner Team in one action. The Plan stays unbound until the first goal",
           "aliases": [],
