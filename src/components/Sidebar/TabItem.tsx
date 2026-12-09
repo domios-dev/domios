@@ -55,10 +55,8 @@ import { ptyPromptStatusBadge } from "../../lib/ptyStartupPromptState";
 import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 import { sameRowTab } from "./tabRowEquality";
 import { useLiveRowTab } from "./useLiveRowTab";
-import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
 import { MultiplexerActionsContext, MuxStateStoreContext } from "../../store/multiplexer/context";
-import type { ExtendedState } from "../../store/multiplexer/tree";
-import { useTabItemWindowSummary } from "../Apps/workspaceAppWindowStore";
+import { useTabItemWindowSummary, type FocusedTabSource } from "../Apps/workspaceAppWindowStore";
 import {
   dockWorkspaceTabRight,
   floatWorkspaceTab,
@@ -252,18 +250,13 @@ function TabDescriptionSubtitle({ description }: { description: string | null })
   );
 }
 
-const detachedMuxSubscribe = () => () => {};
-const detachedMuxState = () => null;
-const selectFocusedTab = (state: ExtendedState | null) => state?.focused_tab_id ?? null;
+const DETACHED_FOCUS: FocusedTabSource = { subscribe: () => () => {}, read: () => null };
 
-function useOptionalFocusedTabId(): string | null {
+function useFocusedTabSource(): FocusedTabSource {
   const store = useContext(MuxStateStoreContext);
-  return useSyncExternalStoreWithSelector(
-    store?.subscribe ?? detachedMuxSubscribe,
-    store?.getState ?? detachedMuxState,
-    store?.getState ?? detachedMuxState,
-    selectFocusedTab,
-  );
+  return useMemo(() => store
+    ? { subscribe: store.subscribe, read: () => store.getState()?.focused_tab_id ?? null }
+    : DETACHED_FOCUS, [store]);
 }
 
 function TabItemInner({
@@ -300,12 +293,12 @@ function TabItemInner({
   accounts,
 }: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
   const tab = useLiveRowTab(rowTab);
-  const focusedTabId = useOptionalFocusedTabId();
+  const focusSource = useFocusedTabSource();
   const muxActions = useContext(MultiplexerActionsContext);
-  const tabWindowSummary = useTabItemWindowSummary(tab.id, focusedTabId);
+  const tabWindowSummary = useTabItemWindowSummary(tab.id, focusSource);
   const tabWindowMode = tabWindowSummary.mode;
   const isActive = tabWindowSummary.focusedWindowed
-    ? focusedTabId === tab.id
+    ? tabWindowSummary.focused
     : tabWindowMode === "floating" || tabWindowMode === "docked"
       ? false
       : propIsActive;

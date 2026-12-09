@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   applyPlacementRequest,
   appSurface,
@@ -632,32 +632,43 @@ export function useWorkspaceAppWindowMode(appId: string): WorkspaceAppWindowMode
 
 export interface TabItemWindowSummary {
   mode: SurfaceWindowMode;
+  focused: boolean;
   focusedWindowed: boolean;
   dockedZone: DockZone | null;
   dockedIndex: number;
   dockedCount: number;
 }
 
-export function useTabItemWindowSummary(
-  tabId: string,
-  focusedTabId: string | null | undefined,
-): TabItemWindowSummary {
+/** The focused tab id with its change notifications; `subscribe` must keep its identity across renders. */
+export interface FocusedTabSource {
+  subscribe(listener: () => void): () => void;
+  read(): string | null;
+}
+
+/** A row reads focus as "is it me" and "is the focused tab windowed", so moving focus between two other rows skips it. */
+export function useTabItemWindowSummary(tabId: string, focus: FocusedTabSource): TabItemWindowSummary {
   const key = `tab:${tabId}`;
-  const focusedKey = focusedTabId ? `tab:${focusedTabId}` : "";
+  const subscribe = useCallback((listener: () => void) => {
+    const releaseWindows = workspaceAppWindowStore.subscribe(listener);
+    const releaseFocus = focus.subscribe(listener);
+    return () => { releaseWindows(); releaseFocus(); };
+  }, [focus]);
   const readEncoded = (): string => {
+    const focusedTabId = focus.read();
     const mode = state.entries[key]?.mode ?? "full";
-    const focusedMode = focusedKey ? state.entries[focusedKey]?.mode : undefined;
+    const focusedMode = focusedTabId ? state.entries[`tab:${focusedTabId}`]?.mode : undefined;
     const focusedWindowed = focusedMode === "floating" || focusedMode === "docked" ? 1 : 0;
     const zone = mode === "docked" ? findSurfaceZone(state.zones, key) : null;
     const dockedIndex = zone ? state.zones[zone].order.indexOf(key) : -1;
     const dockedCount = zone ? state.zones[zone].order.length : 0;
-    return `${mode}|${focusedWindowed}|${zone ?? ""}|${dockedIndex}|${dockedCount}`;
+    return `${mode}|${focusedWindowed}|${focusedTabId === tabId ? 1 : 0}|${zone ?? ""}|${dockedIndex}|${dockedCount}`;
   };
-  const encoded = useSyncExternalStore(workspaceAppWindowStore.subscribe, readEncoded, readEncoded);
-  const [mode, focusedFlag, zoneStr, dockedIndexStr, dockedCountStr] = encoded.split("|");
+  const encoded = useSyncExternalStore(subscribe, readEncoded, readEncoded);
+  const [mode, focusedWindowedFlag, focusedFlag, zoneStr, dockedIndexStr, dockedCountStr] = encoded.split("|");
   return {
     mode: mode as SurfaceWindowMode,
-    focusedWindowed: focusedFlag === "1",
+    focused: focusedFlag === "1",
+    focusedWindowed: focusedWindowedFlag === "1",
     dockedZone: zoneStr ? (zoneStr as DockZone) : null,
     dockedIndex: Number(dockedIndexStr),
     dockedCount: Number(dockedCountStr),
