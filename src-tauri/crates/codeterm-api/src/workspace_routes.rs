@@ -975,6 +975,8 @@ pub async fn move_tab(
             .map_err(|message| {
                 let status = if message.starts_with("Workspace not found:") {
                     StatusCode::NOT_FOUND
+                } else if message.contains("domios team move ") {
+                    StatusCode::CONFLICT
                 } else {
                     StatusCode::BAD_REQUEST
                 };

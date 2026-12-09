@@ -50,6 +50,63 @@ fn move_tab_missing_workspace_names_target() {
 }
 
 #[test]
+fn move_tab_refuses_last_member_of_team_and_names_team_move() {
+    let (mut mux, anchor) = MultiplexerState::new();
+    let from_ws = mux.find_workspace_for_tab(&anchor).unwrap();
+    let _unrelated = mux.create_tab(&from_ws).unwrap();
+    mux.set_orchestrator_role(&anchor).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&anchor).unwrap().team_id;
+    let to_ws = mux.create_workspace("Target".into(), None).id;
+    let fixture = ServiceFixture::new(mux);
+
+    let error = fixture
+        .service
+        .move_tab(&anchor, &from_ws, &to_ws)
+        .unwrap_err();
+
+    assert!(
+        error.contains(&format!("domios team move {team_id} {to_ws}")),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.service.mux.read().find_workspace_for_tab(&anchor).as_deref(),
+        Some(from_ws.as_str())
+    );
+    assert_eq!(
+        fixture.service.mux.read().get_team(&team_id).unwrap().workspace_id,
+        from_ws
+    );
+}
+
+#[test]
+fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
+    let (mut mux, anchor) = MultiplexerState::new();
+    let from_ws = mux.find_workspace_for_tab(&anchor).unwrap();
+    let _unrelated = mux.create_tab(&from_ws).unwrap();
+    let worker = mux.create_tab(&from_ws).unwrap();
+    mux.set_orchestrator_role(&anchor).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&anchor).unwrap().team_id;
+    mux.get_tab_mut(&worker).unwrap().team_id = Some(team_id.clone());
+    let to_ws = mux.create_workspace("Target".into(), None).id;
+    let fixture = ServiceFixture::new(mux);
+
+    fixture.service.move_tab(&worker, &from_ws, &to_ws).unwrap();
+    let error = fixture
+        .service
+        .move_tab(&anchor, &from_ws, &to_ws)
+        .unwrap_err();
+
+    assert!(
+        error.contains(&format!("domios team move {team_id} {to_ws}")),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.service.mux.read().find_workspace_for_tab(&anchor).as_deref(),
+        Some(from_ws.as_str())
+    );
+}
+
+#[test]
 fn close_tab_keeps_focus_in_workspace() {
     let (mut mux, _) = MultiplexerState::new();
     let workspace_id = mux.list_workspaces()[0].id.clone();

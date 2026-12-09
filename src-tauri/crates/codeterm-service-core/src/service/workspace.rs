@@ -611,6 +611,31 @@ impl ServiceContext {
         {
             let mut mux = self.mux.write();
             mux.require_focusable_tab(tab_id)?;
+            if from_workspace_id != to_workspace_id {
+                if let Some(team_id) = mux
+                    .get_tab(tab_id)
+                    .and_then(|tab| tab.team_id.clone())
+                    .filter(|team_id| mux.get_team(team_id).is_some())
+                {
+                    let in_source =
+                        mux.find_workspace_for_tab(tab_id).as_deref() == Some(from_workspace_id);
+                    let other_members_in_source = mux
+                        .team_member_tab_ids(&team_id)
+                        .into_iter()
+                        .any(|member_id| {
+                            member_id != tab_id
+                                && mux.find_workspace_for_tab(&member_id).as_deref()
+                                    == Some(from_workspace_id)
+                        });
+                    if in_source && !other_members_in_source {
+                        return Err(format!(
+                            "Tab {tab_id} is the last member of Team {team_id} in workspace {from_workspace_id}; \
+                             moving it alone would split the Team from its record, plan binding, and crons. \
+                             Run `domios team move {team_id} {to_workspace_id}` instead."
+                        ));
+                    }
+                }
+            }
             mux.move_tab(tab_id, from_workspace_id, to_workspace_id)?;
             let fallback = mux.get_workspace(from_workspace_id).and_then(|workspace| {
                 let active = workspace.active_tab_id.as_deref()?;

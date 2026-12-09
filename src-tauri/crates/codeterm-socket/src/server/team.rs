@@ -103,6 +103,36 @@ pub(super) fn dispatch(
                 })?;
             Ok(serde_json::json!({ "team": team }))
         }
+        "team.move" => {
+            let team_id = get_string_param(params, "team_id")?;
+            let workspace_id = opt_string_param(params, "workspace_id")
+                .or_else(|| opt_string_param(params, "to_workspace_id"))
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| JsonRpcError {
+                    code: -32602,
+                    message: "workspace_id is required".into(),
+                    data: None,
+                })?;
+            let caller_tab_id = opt_string_param(params, "caller_tab_id");
+            let result = svc
+                .move_team(
+                    &team_id,
+                    &workspace_id,
+                    codeterm_service_core::service::TeamMutationCaller::from_tab(
+                        caller_tab_id.as_deref(),
+                    ),
+                )
+                .map_err(|message| JsonRpcError {
+                    code: -32602,
+                    message,
+                    data: None,
+                })?;
+            serde_json::to_value(result).map_err(|error| JsonRpcError {
+                code: -32603,
+                message: error.to_string(),
+                data: None,
+            })
+        }
         "team.close" => {
             let team_id = get_string_param(params, "team_id")?;
             let caller_tab_id = opt_string_param(params, "caller_tab_id");

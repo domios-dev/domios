@@ -259,3 +259,49 @@ fn active_team_plans_never_loads_unmatched_plans() {
     assert_never_loaded(store, &[&other]);
     assert!(store.plan_loads_for_test().is_empty());
 }
+
+#[test]
+fn team_move_socket_dispatch_moves_team_and_members_by_workspace_name() {
+    let (mut mux, orchestrator) =
+        codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let from_ws = mux.find_workspace_for_tab(&orchestrator).unwrap();
+    mux.set_orchestrator_role(&orchestrator).unwrap();
+    let team_id = mux
+        .resolve_or_mint_team_for_parent(&orchestrator)
+        .unwrap()
+        .team_id;
+    let to_ws = mux.create_workspace("Rekap".into(), None).id;
+    let fixture = codeterm_neighbors_service::test_support::fixture(mux);
+    let service = std::sync::Arc::new(fixture.service.clone());
+
+    let result = dispatch(
+        "team.move",
+        &Some(json!({
+            "team_id": team_id,
+            "workspace_id": "Rekap",
+        })),
+        &service.mux,
+        &service,
+    )
+    .unwrap();
+
+    assert_eq!(result["team"]["workspace_id"], to_ws);
+    assert_eq!(result["from_workspace_id"], from_ws);
+    assert_eq!(result["to_workspace_id"], to_ws);
+    assert_eq!(result["moved_tabs"], json!([orchestrator]));
+}
+
+#[test]
+fn leaf_pair_refusal_maps_to_structured_refused_rpc_error() {
+    let error = crate::server::team_template_start::template_result_error(
+        "Manager and Worker Tabs need an explicit declaration: pass --acknowledge-leaf.".into(),
+    );
+    assert_eq!(error.code, -32000);
+    let data = error.data.expect("structured refusal data");
+    assert_eq!(data["code"], "refused");
+    assert_eq!(data["reason"], "leaf_acknowledgement_required");
+    assert!(data["hint"]
+        .as_str()
+        .unwrap_or("")
+        .contains("--acknowledge-leaf"));
+}

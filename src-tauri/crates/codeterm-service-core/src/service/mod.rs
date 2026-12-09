@@ -331,7 +331,7 @@ pub mod durable_delivery;
 mod worker_persona;
 mod workspace;
 pub mod workspace_apps;
-pub(crate) mod workspace_cwd;
+pub mod workspace_cwd;
 mod workspace_provision;
 
 pub const AGENT_TAB_CLOSE_REFUSAL_PREFIX: &str = "workspace close refused";

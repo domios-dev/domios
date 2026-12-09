@@ -148,6 +148,49 @@ impl PlanStore {
         Ok((updated, warnings))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn relocate_team_workspace(
+        &self,
+        team_id: &str,
+        moved_tabs: &[String],
+        from_workspace_id: &str,
+        to_workspace_id: &str,
+        to_workspace_name: &str,
+        target_project: Option<(&str, &str)>,
+        rebase: impl Fn(&str) -> Option<String>,
+    ) -> std::io::Result<Vec<String>> {
+        let turn = self.mutation_writer.enter();
+        let rows = self
+            .database
+            .relocate_team_workspace_rows(
+                team_id,
+                moved_tabs,
+                from_workspace_id,
+                to_workspace_id,
+                to_workspace_name,
+                target_project,
+                rebase,
+                unix_time_millis(),
+            )
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let mut updated = vec![];
+        for (receipt, old_root, project_changed) in rows {
+            updated.push(receipt.plan_id.clone());
+            if project_changed {
+                if let Some(new_root) = &receipt.index_root {
+                    super::search_index::enqueue_plan_move(
+                        &turn,
+                        &receipt.plan_id,
+                        old_root,
+                        new_root.clone(),
+                    );
+                }
+            }
+            self.publish_hot_receipt(&turn, receipt);
+        }
+        Ok(updated)
+    }
+
     pub fn import_plan(&self, plan: &mut Plan, now_ms: u64) -> std::io::Result<()> {
         let writer_turn = self.mutation_writer.enter();
         self.import_payload_in_writer(&writer_turn, plan, now_ms)

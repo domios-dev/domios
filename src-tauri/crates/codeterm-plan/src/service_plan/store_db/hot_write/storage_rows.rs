@@ -84,6 +84,172 @@ impl PlanDatabase {
         Ok(output)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::service_plan) fn relocate_team_workspace_rows(
+        &self,
+        team_id: &str,
+        moved_tabs: &[String],
+        from_workspace_id: &str,
+        to_workspace_id: &str,
+        to_workspace_name: &str,
+        target_project: Option<(&str, &str)>,
+        rebase: impl Fn(&str) -> Option<String>,
+        now: u64,
+    ) -> Result<Vec<(CommittedRows, std::path::PathBuf, bool)>, PlanError> {
+        let output =
+            self.commit_entity_rows(team_id, "relocate_team_plans", now, |tx, operation_id| {
+                let candidates = {
+                    let mut query = tx
+                        .prepare(
+                            "SELECT id,project_path,coalesce(json_extract(header_json,'$.canonical_project_path'),'') \
+                             FROM plans WHERE team_id=?1 ORDER BY id",
+                        )
+                        .map_err(db_error)?;
+                    let rows = query
+                        .query_map([team_id], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                            ))
+                        })
+                        .map_err(db_error)?;
+                    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?
+                };
+                let mut output = vec![];
+                for (id, mut project, mut canonical) in candidates {
+                    let old_root = if canonical.trim().is_empty() {
+                        project.clone()
+                    } else {
+                        canonical.clone()
+                    };
+                    let mut project_changed = false;
+                    if let Some((target_project_path, target_canonical_path)) = target_project {
+                        let next_project = if project.is_empty() {
+                            target_project_path.to_string()
+                        } else {
+                            rebase(&project).unwrap_or_else(|| target_project_path.to_string())
+                        };
+                        let next_canonical = if canonical.is_empty() {
+                            target_canonical_path.to_string()
+                        } else {
+                            rebase(&canonical).unwrap_or_else(|| target_canonical_path.to_string())
+                        };
+                        if project != next_project || canonical != next_canonical {
+                            project = next_project;
+                            canonical = next_canonical;
+                            project_changed = true;
+                        }
+                    }
+                    let task_rows = {
+                        let mut query = tx
+                            .prepare(
+                                "SELECT task_id,row_json FROM plan_tasks WHERE plan_id=?1 ORDER BY task_id",
+                            )
+                            .map_err(db_error)?;
+                        let rows = query
+                            .query_map([&id], |row| {
+                                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                            })
+                            .map_err(db_error)?;
+                        rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?
+                    };
+                    let mut updated_tasks = Vec::new();
+                    for (task_id, row_json) in task_rows {
+                        let mut value: serde_json::Value =
+                            serde_json::from_str(&row_json).map_err(json_error)?;
+                        let Some(lane) = value.get_mut("lane").and_then(serde_json::Value::as_object_mut) else {
+                            continue;
+                        };
+                        let current_ws = lane
+                            .get("workspace_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string);
+                        let current_name = lane
+                            .get("workspace_name")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string);
+                        let lane_tab = lane
+                            .get("tab_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string);
+                        let belongs_to_move = current_ws.as_deref() == Some(from_workspace_id)
+                            || (current_ws.is_some()
+                                && lane_tab.as_deref().is_some_and(|tab| {
+                                    moved_tabs.iter().any(|candidate| candidate == tab)
+                                }));
+                        let needs_update = belongs_to_move
+                            && (current_ws.as_deref() != Some(to_workspace_id)
+                                || current_name.as_deref() != Some(to_workspace_name));
+                        if needs_update {
+                            lane.insert(
+                                "workspace_id".into(),
+                                serde_json::Value::String(to_workspace_id.to_string()),
+                            );
+                            lane.insert(
+                                "workspace_name".into(),
+                                serde_json::Value::String(to_workspace_name.to_string()),
+                            );
+                            value["updated_at"] = serde_json::json!(now);
+                            updated_tasks.push((task_id, value));
+                        }
+                    }
+                    if !project_changed && updated_tasks.is_empty() {
+                        continue;
+                    }
+                    let mut receipt = row_receipt(tx, &id, now, operation_id)?;
+                    if project_changed {
+                        receipt.projected_text_bytes +=
+                            id.len() + project.len() + canonical.len() + old_root.len();
+                        receipt.header_rows += tx
+                            .execute(
+                                "UPDATE plans SET project_path=?2,header_json=json_set(header_json,'$.project_path',?2,'$.canonical_project_path',?3) WHERE id=?1",
+                                params![id, project, canonical],
+                            )
+                            .map_err(db_error)?;
+                    }
+                    for (task_id, value) in updated_tasks {
+                        let document = encode(&value, &mut receipt)?;
+                        tx.execute(
+                            "UPDATE plan_tasks SET updated_at=?3, content_hash=?4, row_json=?5 WHERE plan_id=?1 AND task_id=?2",
+                            params![id, task_id, now, store_rows::row_hash(&document), document],
+                        )
+                        .map_err(db_error)?;
+                        receipt.tasks.insert(task_id);
+                        receipt.task_rows += 1;
+                    }
+                    touch_header(tx, &mut receipt)?;
+                    let (title, status, team): (String, String, Option<String>) = tx
+                        .query_row(
+                            "SELECT title,status,team_id FROM plans WHERE id=?1",
+                            [&id],
+                            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        )
+                        .map_err(db_error)?;
+                    receipt.projected_text_bytes +=
+                        title.len() + status.len() + team.as_ref().map_or(0, String::len);
+                    receipt.plan_metadata = Some(super::super::PlanIndexRow {
+                        id,
+                        title,
+                        status: serde_json::from_value(serde_json::Value::String(status))
+                            .map_err(json_error)?,
+                        team_id: team,
+                        project_path: project,
+                        updated_at: now,
+                    });
+                    if project_changed {
+                        receipt.index_root = Some(canonical.into());
+                    }
+                    output.push((receipt, old_root.into(), project_changed));
+                }
+                Ok(output)
+            })?;
+        for (receipt, _, _) in &output {
+            self.record_row_change(receipt);
+        }
+        Ok(output)
+    }
+
     pub(in crate::service_plan) fn set_project_path_rows(
         &self,
         id: &str,

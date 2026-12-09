@@ -36,7 +36,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Usage, credits, child history | `agent usage read\|reset`, `agent child-history`, `agent turns` | `API-CLI` |
 | Becoming an Orchestrator | `agent set-orchestrator`, `agent spawn --role orchestrator` | `AGENT-CONTROL` |
 | Plans, specs, tasks, Curator | `plan --help`, `spec --help`, `task --help`, `plan control-loop show\|run` | `PLAN-EDITING`, `ORCHESTRATION-TASKS` |
-| Teams, channels, role sync | `team --help`, `team channel`, `role list\|show\|sync` | `TEAMS` |
+| Teams, channels, role sync | `team --help`, `team move`, `team channel`, `role list\|show\|sync` | `TEAMS` |
 | Delayed/repeated messages, cron | `send --delay\|--at\|--every`, `delayed --help`, `cron create\|edit\|complete` | `API-CHAT`, `API-INTEGRATIONS` |
 | Blueprints (CI/files/tabs/webhooks) | `blueprint new --intent`, `check`, `apply`, `keep`, `input`, `webhook` | `BLUEPRINTS`, `domios docs BLUEPRINT-AUTHORING` |
 | Telegram and bridges | `bridge send --to ID --service telegram` | `TELEGRAM-SETUP` |
@@ -51,7 +51,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Encrypted Neighbors | `account neighbors list\|grant\|receive-here\|flag` | `NEIGHBORS` |
 | Updates and cold quit | `update check\|install\|status`, `app quit --exact` | `API-STATE`, `API-LIFECYCLE` |
 | Voice notes and live mic | `live-transcript status\|read\|ack` | `TRANSCRIBE` |
-| Relocation, essence map, keepawake | `workspace set-cwd`, `plan set-project`, `essence-map`, `integration sweep-profiles`, `keepawake` | `API-TABS`, `ESSENCE-MAP` |
+| Relocation, essence map, keepawake | `team move`, `workspace set-cwd`, `plan set-project`, `essence-map`, `integration sweep-profiles`, `keepawake` | `API-TABS`, `ESSENCE-MAP` |
 
 Checklist conflicts apply no changes: use `domios todo list` for current ids/titles and `domios todo write --help` for whole-list JSON examples, ID-only updates and locked-item preservation. `domios plan task show --help` shows its plan/task positional syntax.
 

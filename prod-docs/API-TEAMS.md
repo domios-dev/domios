@@ -75,6 +75,10 @@ Success includes `team_id`, `tab_id` and, for remote Workers, `peer`, `operation
 
 `team show` and member inventory include remote members with peer, remote tab, session and provider identity; report expiry never removes their membership. They also appear as ordinary remote Team tabs. Offline and unpaired members remain visible as unavailable. A replacement session cannot inherit the old member's control surface. Pending transfer intent blocks lifecycle changes of its source caller and destination; Team close refuses unresolved transfers.
 
+## Move Team (POST /api/teams/{team_id}/move)
+
+Accepts `{workspace_id}` (or `{to_workspace_id}`), matched by workspace ID or name; socket RPC is `team.move`. Moves all local member tabs of the Team (including sleeping Workers and utility tabs) through the shared workspace tab-move path, updates the Team's `workspace_id`, relocates bound plans (`project_path`, `canonical_project_path`) and task lane workspace fields (`workspace_id`, `workspace_name`), and updates Team and Curator cron jobs (`workspace_id`, `cwd`) to the destination workspace. Protected workspaces such as General are refused. Local owner, General Agent, and same-Team Orchestrator/Planner Manager callers are authorized; Workers and foreign tabs return `403`. Moving the last member tab of a Team via `POST /api/workspaces/move-tab` (`workspace.move_tab`) is refused with `409` and instructs the caller to use `domios team move <team_id> <to_workspace_id>`.
+
 ## Close Team (POST /api/teams/{team_id}/close)
 
 Closes every Team member through the Team cascade path, removes the Team registry entry, archives and detaches every bound plan, retires each plan owner into owner history, clears its owner/planner routing authority, finalizes open attempts and lanes, deletes Team crons, and emits one committed `mux-state-changed`. This is the only user operation that removes a Team. Ordinary tab closes keep the Team record; the one automatic exception is a pair-minted startup lease, whose forming, empty, fully owned Team is reaped once its two reserved launch attempts are gone. A present `X-CodeTerm-Tab-Id` header must identify the Team's Orchestrator or planner-profile Manager. With no caller tab header, a confirmed human sends `{force: true, confirm: "<team_id>"}` after the close dialog; the service logs this as `human-attributed (headerless, confirmed)`. Missing or mismatched confirmation is refused as Unattributed and logged. Unauthorized callers return `403`, and an unknown or already closed Team returns structured `404`. A busy Team (task `in_progress` or Worker working) returns `409` unless `force_busy: true`; plans with unfinished tasks stay active and flagged, never archived: see ORCHESTRATION-OPERATIONS.
@@ -139,6 +143,7 @@ Team staffing and closing use the authority and confirmation rules above.
 | POST | `/api/tabs/{id}/make-planner` | Promote the selected tab to Planner. |
 | POST | `/api/teams/{team_id}/close` | Close a Team and its owned resources. |
 | POST | `/api/teams/{team_id}/members` | Add a Team member. |
+| POST | `/api/teams/{team_id}/move` | Move a Team and its bound resources to another workspace. |
 | POST | `/api/teams/{team_id}/rename` | Rename a Team. |
 
 ## Team templates
@@ -166,4 +171,4 @@ Team staffing and closing use the authority and confirmation rules above.
 
 Exchange errors are HTTP 400 (bad request), 404 (unknown template) or 422 (refused package) with `{code, message, diagnostics?}`.
 
-<!-- revision: 20 -->
+<!-- revision: 21 -->
