@@ -8,8 +8,9 @@ import { DropdownMenu } from "../shared/DropdownMenu";
 import { KebabGlyph } from "../shared/RowMenuButton";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { useTauriFileDrop } from "../../hooks/terminal/useTauriFileDrop";
-import { galleryEntries, templateSource, templateTitle, type GalleryFilter, type TemplateSummary } from "../../lib/teamTemplates/startModel";
+import { galleryEntries, templatePurpose, templateSource, templateTitle, type GalleryFilter, type TemplateSummary } from "../../lib/teamTemplates/startModel";
 import { folderEntryPath, storedZip } from "../../lib/teamTemplates/storedZip";
+import { TemplateDetail } from "./TemplateDetail";
 import { TemplateIcon } from "./TemplateIcon";
 import { TemplateTrust } from "./TemplateTrust";
 import { PinnedFooter } from "./PinnedFooter";
@@ -39,14 +40,18 @@ const same = (a: TemplateSummary, b: TemplateSummary) => a.name === b.name && a.
 const isBlocked = (summary: TemplateSummary, blocked: BlockedTemplate | null) =>
   blocked !== null && blocked.name === summary.name && (blocked.version === null || blocked.version === summary.version);
 
-function TemplateCard({ summary, selected, status, confirming, choice, footerRef, onSelect, onExport, onDelete, onCancelDelete, onConfirmDelete }: {
+function TemplateCard({ summary, selected, current, status, confirming, choice, footerRef, onSelect, onUse, onExport, onDelete, onCancelDelete, onConfirmDelete }: {
   summary: TemplateSummary;
   selected: boolean;
+  /** The team the form has now. */
+  current: boolean;
   status: TemplateCatalogStatus | undefined;
   confirming: boolean;
   choice: TeamTemplateChoice;
   footerRef: RefObject<HTMLElement | null>;
   onSelect: () => void;
+  /** Takes the team into the form: a double click, or Enter on the row already shown. */
+  onUse: () => void;
   onExport: (summary: TemplateSummary, share?: boolean) => void;
   onDelete: () => void;
   onCancelDelete: () => void;
@@ -74,7 +79,7 @@ function TemplateCard({ summary, selected, status, confirming, choice, footerRef
   };
   if (confirming) {
     return (
-      <li role="group" aria-label={`Delete ${title}`} className="ct-card ct-card--static flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]" data-testid="template-delete-confirm">
+      <li role="group" aria-label={`Delete ${title}`} className="template-gallery-card flex flex-wrap items-center gap-2 px-3 py-2.5 text-[12px]" data-testid="template-delete-confirm">
         <span className="min-w-0 flex-1">
           <span className="block font-medium">Delete {title}?</span>
           <span className="block text-[11px] text-[var(--ct-muted-fg)]">Teams already started keep running.</span>
@@ -85,29 +90,35 @@ function TemplateCard({ summary, selected, status, confirming, choice, footerRef
     );
   }
   return (
-    <li ref={cardRef} data-blocked={blocked || undefined} data-selected={selected} className="ct-card ct-card--choice template-gallery-card group flex min-w-0 flex-col">
+    <li ref={cardRef} data-blocked={blocked || undefined} data-selected={selected} className="template-gallery-card group flex min-w-0 flex-col">
       <div className="flex min-w-0 items-start gap-1">
-        <button type="button" aria-pressed={selected} aria-label={reason ? `${title}: ${reason}` : undefined} aria-describedby={reason ? reasonId : undefined} title={reason ?? summary.description} aria-disabled={!ready || choice.pending} onClick={() => { onSelect(); if (ready && !choice.pending) choice.choose(summary); }}
+        {/* A click shows the team in the detail pane; Use, a double click or Enter on the shown row takes it. */}
+        <button type="button" aria-pressed={selected} aria-label={reason ? `${title}: ${reason}` : undefined} aria-describedby={reason ? reasonId : undefined} title={reason ?? summary.description} aria-disabled={!ready || choice.pending}
+          onClick={onSelect}
+          onDoubleClick={() => { if (ready && !choice.pending) onUse(); }}
           onKeyDown={(event) => {
             if (event.code === "Enter" || event.code === "Space") {
               event.preventDefault();
-              if (!event.repeat) event.currentTarget.click();
+              if (event.repeat) return;
+              if (event.code === "Enter" && selected && ready && !choice.pending) onUse();
+              else event.currentTarget.click();
             }
           }}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-[inherit] py-2.5 pl-3 text-left outline-none focus-visible:ring-1 focus-visible:ring-[var(--ct-accent)]">
-          <TemplateIcon icon={summary.icon} />
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[inherit] py-2 pl-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-[var(--ct-accent)]">
+          <TemplateIcon icon={summary.icon} size={30} />
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-baseline gap-2">
-              {/* Narrow cards give the title two lines rather than cutting it after a word or two. */}
+            <span className="flex min-w-0 items-center gap-1.5">
+              {/* Narrow rows give the title two lines rather than cutting it after a word or two. */}
               <span className="truncate text-[13px] font-medium max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:break-words">{title}</span>
+              {current && <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--ct-accent)_14%,transparent)] px-1.5 text-[10.5px] font-medium leading-[16px] text-[var(--ct-accent)]" data-testid="template-card-current">Current</span>}
               {showSource && <span className="flex min-w-0 max-w-[55%] shrink-0 text-[11px] text-[var(--ct-muted-fg)]" data-testid="template-card-source">
                 <TemplateTrust summary={summary} inline />
               </span>}
             </span>
-            <span className="block truncate text-[12px] text-[var(--ct-muted-fg)]" title={summary.description}>{summary.description}</span>
+            <span className="line-clamp-2 text-[12px] leading-snug text-[var(--ct-muted-fg)]" title={summary.description}>{templatePurpose(summary.description)}</span>
           </span>
         </button>
-        <div className="flex shrink-0 items-center gap-1 self-start py-2.5 pr-2">
+        <div className="flex shrink-0 items-center gap-1 self-start py-2 pr-1.5">
           {/* The transient check is a fixed-size spinner, so row text keeps its width; the sr-only reason names it. */}
           {!ready && !status && <span aria-hidden="true" title={reason} className="inline-flex h-[18px] items-center text-[var(--ct-muted-fg)]">
             <BusySpinner icon={Loader2} size={12} />
@@ -184,6 +195,7 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
   const [selected, setSelected] = useState<TemplateSummary>(current);
   const [confirming, setConfirming] = useState<TemplateSummary | null>(null);
   const zoneRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const { isDragOver } = useTauriFileDrop({ containerRef: zoneRef, onPaths: (paths) => paths[0] && choice.importPath(paths[0]), onError: choice.setNotice });
   const catalog = choice.catalog;
   const filters = catalog?.templates.some((summary) => summary.provenance === "channel") ? [...FILTERS, CHANNELS_FILTER] : FILTERS;
@@ -193,39 +205,63 @@ export function TemplateGallery({ choice, onExport }: { choice: TeamTemplateChoi
   const status = (summary: TemplateSummary): TemplateCatalogStatus | undefined => isBlocked(summary, choice.blocked)
     ? { kind: "refused", reason: choice.blocked!.refusal }
     : choice.catalogStatuses[templateCatalogKey(summary)];
+  const isCurrent = (summary: TemplateSummary) => summary.name === current.name && (!choice.chosen || summary.version === current.version);
+  // The catalog's entry carries the "good for" lines and authors the built-in fallback summary lacks.
+  const shown = entries.find((summary) => same(summary, selected))
+    ?? catalog?.templates.find((summary) => summary.name === selected.name && (!selected.version || summary.version === selected.version))
+    ?? selected;
+  const shownStatus = status(shown);
+  const shownTitle = templateTitle(shown);
+  const use = (summary: TemplateSummary) => {
+    if (isCurrent(summary)) choice.backToForm();
+    else choice.choose(summary);
+  };
+  const usable = shownStatus?.kind === "ready" && !choice.pending;
   return (
-    <div className="flex flex-col gap-2.5" data-testid="template-gallery">
-      <div className="flex items-center gap-2">
+    <div className="flex flex-col gap-3" data-testid="template-gallery">
+      <div className="flex items-center gap-2.5">
         <BackPill label="the Team form" onBack={choice.backToForm} />
-        <input type="search" aria-label="Search templates" placeholder="Search templates" value={query} onChange={(event) => setQuery(event.target.value)}
-          className="min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 text-[12px] outline-none" />
+        <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--ct-fg)] outline-none">Choose a team</h3>
         <button type="button" onClick={() => choice.openSettings("team-channels")} data-testid="template-more-teams"
           className="shrink-0 rounded px-1 text-[12px] text-[var(--ct-accent)] outline-none hover:underline focus-visible:ring-1 focus-visible:ring-[var(--ct-accent)]">
           More teams…
         </button>
       </div>
-      <Segmented aria-label="Template source" value={filter} options={filters} onChange={setFilter} />
-      {/* A fixed height, so the dialog keeps its size while the filter changes. */}
-      <ul className={`flex h-[340px] flex-col gap-1.5 overflow-y-auto ${isDragOver ? "opacity-40" : ""}`} aria-label="Templates" aria-busy={!catalog}>
-        {entries.map((summary) => (
-          <TemplateCard key={`${summary.name}@${summary.version}`} summary={summary} selected={same(summary, selected)} status={status(summary)} choice={choice} footerRef={zoneRef}
-            confirming={confirming !== null && same(summary, confirming)}
-            onSelect={() => setSelected(summary)} onExport={onExport} onDelete={() => setConfirming(summary)} onCancelDelete={() => setConfirming(null)}
-            onConfirmDelete={() => { choice.remove(summary); setConfirming(null); }} />
-        ))}
-        {catalog && entries.length === 0 && <li className="grid flex-1 place-items-center px-6 text-center text-[12px] text-[var(--ct-muted-fg)]" data-testid="template-gallery-empty">
-          {query.trim() ? "No templates match." : EMPTY[filter]}
-        </li>}
-        {catalog?.error && <li className="text-[12px] text-[var(--ct-muted-fg)]">{catalog.error}</li>}
-      </ul>
-      {/* Pinned like the form's footer, so a refusal above the list never pushes it out of the dialog. */}
-      <PinnedFooter sentinelClassName="-mt-[11px]" className="bg-[var(--ct-surface)]">
-        <div ref={zoneRef} data-testid="template-drop-zone" data-drag-over={isDragOver || undefined} data-invalid={choice.notice ? true : undefined}
-          className={`rounded-lg border border-dashed px-3 py-2.5 text-center text-[12px] text-[var(--ct-muted-fg)] ${choice.notice ? "border-[var(--ct-red)]" : isDragOver ? "border-[var(--ct-accent)]" : "border-[var(--ct-border)]"}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="search" aria-label="Search templates" placeholder="Search teams" value={query} onChange={(event) => setQuery(event.target.value)}
+          className="min-w-[12rem] flex-1 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 py-1.5 text-[12px] outline-none focus-visible:border-[var(--ct-accent)]" />
+        <Segmented aria-label="Template source" value={filter} options={filters} onChange={setFilter} className="w-full sm:w-[23rem] sm:shrink-0" />
+      </div>
+      <div ref={zoneRef} className={`template-gallery-split ${isDragOver ? "is-drag-over" : ""}`} data-testid="template-drop-zone" data-drag-over={isDragOver || undefined}>
+        {/* A fixed height, so the dialog keeps its size while the filter or the shown team changes. */}
+        <ul className={`template-gallery-list flex flex-col gap-0.5 overflow-y-auto p-1.5 ${isDragOver ? "opacity-40" : ""}`} aria-label="Templates" aria-busy={!catalog}>
+          {entries.map((summary) => (
+            <TemplateCard key={`${summary.name}@${summary.version}`} summary={summary} selected={same(summary, selected)} current={isCurrent(summary)} status={status(summary)} choice={choice} footerRef={footerRef}
+              confirming={confirming !== null && same(summary, confirming)}
+              onSelect={() => setSelected(summary)} onUse={() => use(summary)} onExport={onExport} onDelete={() => setConfirming(summary)} onCancelDelete={() => setConfirming(null)}
+              onConfirmDelete={() => { choice.remove(summary); setConfirming(null); }} />
+          ))}
+          {catalog && entries.length === 0 && <li className="grid flex-1 place-items-center px-6 text-center text-[12px] text-[var(--ct-muted-fg)]" data-testid="template-gallery-empty">
+            {query.trim() ? "No templates match." : EMPTY[filter]}
+          </li>}
+          {catalog?.error && <li className="text-[12px] text-[var(--ct-muted-fg)]">{catalog.error}</li>}
+        </ul>
+        <div className="template-gallery-detail overflow-y-auto">
+          {isDragOver
+            ? <div className="grid h-full place-items-center text-[12px] text-[var(--ct-muted-fg)]">Release to preview</div>
+            : <TemplateDetail summary={shown} preview={shownStatus?.kind === "ready" ? shownStatus.preview : undefined} current={isCurrent(shown)} />}
+        </div>
+      </div>
+      {/* Pinned like the form's footer, so a refusal above never pushes Use out of the dialog. */}
+      <PinnedFooter sentinelClassName="-mt-[13px]" className="flex flex-col gap-2 border-t border-[var(--ct-border)] bg-[var(--ct-surface)] sm:flex-row sm:items-center sm:gap-3">
+        <div ref={footerRef} data-invalid={choice.notice ? true : undefined} className={`min-w-0 flex-1 text-[12px] ${choice.notice ? "text-[var(--ct-red)]" : "text-[var(--ct-muted-fg)]"}`}>
           {choice.notice
             ? <span role="alert">{choice.notice}</span>
-            : isDragOver ? "Release to preview" : <>Drop a <code>.team</code>, <code>.team.yaml</code> or folder here<OpenPackage choice={choice} /></>}
+            : <>Drop a <code>.team</code>, <code>.team.yaml</code> or folder on the list<OpenPackage choice={choice} /></>}
         </div>
+        <Button variant="primary" className="w-full text-xs sm:w-auto" data-testid="template-use" disabled={!usable} onClick={() => use(shown)}>
+          {isCurrent(shown) ? `Keep ${shownTitle}` : `Use ${shownTitle}`}
+        </Button>
       </PinnedFooter>
     </div>
   );

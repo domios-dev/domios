@@ -618,7 +618,7 @@ export function NewSessionPicker({
         aria-labelledby="new-session-picker-title"
         tabIndex={-1}
         style={teamForm ? { display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}
-        className={`new-session-picker-card picker-stagger relative my-auto w-full max-w-lg overflow-hidden rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-5 shadow-2xl outline-none`}
+        className={`new-session-picker-card picker-stagger relative my-auto w-full ${choice.mode === "pair" && templates.view.kind === "gallery" ? "max-w-3xl" : "max-w-lg"} overflow-hidden transition-[max-width] duration-200 motion-reduce:transition-none rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-5 shadow-2xl outline-none`}
       >
         <span
           aria-hidden

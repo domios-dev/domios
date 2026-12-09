@@ -1,30 +1,26 @@
-import { templateTitle, type TemplateSummary } from "../../lib/teamTemplates/startModel";
+import { ChevronRight } from "lucide-react";
+import { templatePurpose, templateTitle, type TemplateSummary } from "../../lib/teamTemplates/startModel";
+import { Button } from "../shared/Button";
 import { TemplateIcon } from "./TemplateIcon";
-import { authorLine } from "../../lib/teamTemplates/exchangeModel";
 
-const LINK = "text-[12px] text-[var(--ct-accent)] hover:underline";
-
+/** The Team field: the chosen team, what it is for, and the way to change it. */
 export function TemplateHeader({ summary, onChange }: {
   summary: TemplateSummary;
   onChange: () => void;
 }) {
-  const author = authorLine(summary);
+  const title = templateTitle(summary);
   return (
-    <div className="ct-card ct-card--static flex items-start gap-3 p-3" data-testid="template-header">
-      <TemplateIcon icon={summary.icon} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <h3 tabIndex={-1} className="truncate text-[13px] font-medium text-[var(--ct-fg)] outline-none">{templateTitle(summary)}</h3>
-          {summary.version && <span className="font-mono text-[11px] text-[var(--ct-muted-fg)]">{summary.version}</span>}
+    <div data-testid="template-header">
+      <div className="mb-1.5 text-[12px] font-medium text-[var(--ct-muted-fg)]" aria-hidden="true">Team</div>
+      <div className="ct-card ct-card--static flex items-center gap-3 py-2.5 pl-3 pr-2.5">
+        <TemplateIcon icon={summary.icon} size={34} />
+        <div className="min-w-0 flex-1">
+          <h3 tabIndex={-1} className="truncate text-[13px] font-medium text-[var(--ct-fg)] outline-none">{title}</h3>
+          <p className="truncate text-[12px] leading-snug text-[var(--ct-muted-fg)]" title={summary.description}>{templatePurpose(summary.description)}</p>
         </div>
-        <p className="mt-0.5 truncate text-[12px] leading-snug text-[var(--ct-muted-fg)]" title={summary.description}>{summary.description}</p>
-        <div className="flex flex-wrap items-center gap-x-1 text-[12px] text-[var(--ct-muted-fg)]">
-          {author && <span>{author}</span>}
-          {author && <span aria-hidden="true">·</span>}
-          <span className="inline-flex items-center gap-x-1 whitespace-nowrap" data-testid="template-header-links">
-            <button type="button" className={LINK} onClick={onChange}>Change template</button>
-          </span>
-        </div>
+        <Button variant="outline" className="shrink-0 text-xs" onClick={onChange} data-testid="template-change">
+          Change team<ChevronRight size={14} aria-hidden="true" />
+        </Button>
       </div>
     </div>
   );
