@@ -17,7 +17,8 @@ export function linkifyPlanRefs(text: string): PlanRefSegment[] {
   const segments: PlanRefSegment[] = [];
   let cursor = 0;
   for (const marker of referenceMarkers(text)) {
-    if (marker.kind === "tab" || (marker.kind !== "plan" && !marker.plan)) continue;
+    if (marker.kind !== "plan" && marker.kind !== "task" && marker.kind !== "section") continue;
+    if (marker.kind !== "plan" && !marker.plan) continue;
     if (marker.start > cursor) segments.push({ kind: "text", value: text.slice(cursor, marker.start) });
     segments.push({ kind: "plan_ref", value: marker.text, planId: marker.kind === "plan" ? marker.id : marker.plan!,
       targetId: marker.kind === "plan" ? undefined : marker.id, targetKind: marker.kind });

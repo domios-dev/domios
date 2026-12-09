@@ -6,6 +6,7 @@ import {
 } from "@codeterm/chat-core";
 import type { DeliveryState } from "../Terminal/chatDeliveryModel";
 import { SHOWCASE_PATHS } from "./showcaseMediaFixtures";
+import { ENTITY_CARD_MESSAGES } from "./showcaseEntityFixtures";
 
 export interface ShowcaseSectionMeta {
   id: string;
@@ -772,4 +773,5 @@ export const RICH_BLOCK_MESSAGES: readonly NormalizedChatMessage[] = [
 
 <ds-guide section="chat-blocks" />`,
   },
+  ...ENTITY_CARD_MESSAGES,
 ];

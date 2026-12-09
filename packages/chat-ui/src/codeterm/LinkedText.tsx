@@ -9,6 +9,8 @@ import { useChatBlockHost } from "../blocks/ChatBlockHost";
 import { useLiveBinding } from "../blocks/liveBinding";
 import { ReferenceChip } from "./ReferenceChip";
 import { splitAttachedPunctuation } from "./attachedPunctuation";
+import { hasEntityMarkers, splitEntityMarkers, type EntityRef } from "./entityMarkers";
+import { EntityCard, EntityChip } from "../blocks/EntityCard";
 
 export type PlanRefKind = PlanRefLinkSegment["targetKind"];
 export type OpenPlan = (planId: string, focusId?: string, focusKind?: PlanRefKind) => void;
@@ -73,6 +75,29 @@ export function LinkedText(props: Props) {
 }
 
 function MentionLinkedText(props: Props) {
+  if (hasEntityMarkers(props.text)) {
+    return (
+      <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        {splitEntityMarkers(props.text).map((segment, index) => segment.kind === "entity"
+          ? <EntityReference key={`entity:${segment.marker.start}`} entity={segment.marker} source={segment.marker.text}
+            card={segment.marker.display === "card"} onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} />
+          : <YoutubeLinkedText key={`text:${index}`} {...props} text={segment.value} />)}
+      </span>
+    );
+  }
+  return <YoutubeLinkedText {...props} />;
+}
+
+/** A Team, plan, workspace or app marker: a card on its own line, a chip in a sentence; plan chips stay plan references. */
+export function EntityReference({ entity, source, card, onOpenPlan, resolvePlanRef }: Pick<Props, "onOpenPlan" | "resolvePlanRef"> & { entity: EntityRef; source: string; card: boolean }) {
+  const host = useChatBlockHost();
+  const ref: EntityRef = { kind: entity.kind, id: entity.id, ...(entity.peer ? { peer: entity.peer } : {}) };
+  if (card && host.entities) return <EntityCard entity={ref} source={source} />;
+  if (ref.kind === "plan") return <PlanReference segment={{ kind: "plan_ref", value: source, planId: ref.id, targetKind: "plan" }} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} />;
+  return <EntityChip entity={ref} />;
+}
+
+function YoutubeLinkedText(props: Props) {
   if (hasYoutubeMarkers(props.text)) {
     return (
       <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
@@ -156,7 +181,11 @@ export function PlanRefCards({
   onOpenPlan?: OpenPlan;
   resolvePlanRef?: (planId: string, targetId?: string, targetKind?: PlanRefKind) => ResolvedChatPlanRef | null;
 }) {
-  const refs = extractPlanRefs(text);
+  const host = useChatBlockHost();
+  const planCards = new Set(host.entities ? splitEntityMarkers(text).flatMap((segment) =>
+    segment.kind === "entity" && segment.marker.kind === "plan" && segment.marker.display === "card" ? [segment.marker.id] : []) : []);
+  // A plan the message already shows as a card needs no second chip below it.
+  const refs = extractPlanRefs(text).filter((ref) => ref.targetKind !== "plan" || !planCards.has(ref.planId));
   if (refs.length === 0) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-1.5" data-testid="chat-plan-ref-cards">
