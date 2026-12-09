@@ -64,6 +64,27 @@ describe("live work on running tool calls", () => {
     expect(line?.closest('[data-testid="file-diff-header"]')).not.toBeNull();
   });
 
+  it("reads the line being written from the raw argument text while a write streams without input or diff", async () => {
+    const streaming = (args: string): NormalizedChatMessage => ({
+      id: "write-1", type: "tool_call", content: args, toolId: "tu-write", toolName: "write_file", toolKind: "edit", toolStatus: "running",
+    });
+    let view = await render([streaming('{"path":"src/a.ts","content":"const a = 1;\\nconst b')]);
+    expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]')?.dataset.live).toBe("true");
+    let line = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe("+ const b");
+    expect(line?.closest(".ct-card__header")).not.toBeNull();
+    view = await render([streaming('{"path":"src/a.ts","content":"const a = 1;\\nconst b = \\"привет 😀\\";\\n')]);
+    line = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe('+ const b = "привет 😀";');
+    expect(line?.dataset.mark).toBe("+");
+  });
+
+  it("prefers the settled input over the raw argument text", async () => {
+    const view = await render([{ id: "write-2", type: "tool_call", content: '{"content":"streamed"}', toolId: "tu-write-2", toolName: "write_file", toolKind: "edit",
+      toolStatus: "running", toolInput: { content: "settled" } }]);
+    expect(view.querySelector('[data-testid="chat-live-preview"]')).toBeNull();
+  });
+
   it("is not live once the call finished, nor while it only waits (not running)", async () => {
     let view = await render([edit("completed"), done("tu-edit")]);
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]')?.dataset.live).toBeUndefined();
