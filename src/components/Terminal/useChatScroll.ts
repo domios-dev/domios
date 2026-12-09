@@ -573,7 +573,8 @@ export function useChatScroll({
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && el.clientHeight > 0 && messageCount > 0
+    // A hidden chat cannot follow; checking `active` first keeps its commits from forcing a layout.
+    if (el && active && el.clientHeight > 0 && messageCount > 0
       && chatViewportLayoutChanged(lastViewportRef.current, el)) handleContentLayout();
   });
 

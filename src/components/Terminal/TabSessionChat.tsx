@@ -52,13 +52,13 @@ import {
   tabAgentTypesEqual,
   tabFieldsEqual,
   tabTitleMapEqual,
-  planNavContextEqual,
+  workspacesEqualExceptActiveTab,
   selectTab,
   selectTabAgentTypes,
   selectTabAsks,
   selectTabTitleMap,
   selectTabCommunicationNameMap,
-  selectPlanNavContext,
+  selectWorkspaces,
   tabAsksEqual,
 } from "../../store/multiplexer/selectors";
 import { useTabProvider, useShellSessionModel } from "../../lib/useTabProvider";
@@ -218,7 +218,7 @@ function TabSessionChatBody({
   const { workspaceId, cwd } = useChatWorkspace(tabId);
   const tabTitleMap = useMuxSelector(selectTabTitleMap, tabTitleMapEqual);
   const tabCommunicationNames = useMuxSelector(selectTabCommunicationNameMap, tabTitleMapEqual);
-  const planNav = useMuxSelector(selectPlanNavContext, planNavContextEqual);
+  const chatWorkspaces = useMuxSelector(selectWorkspaces, workspacesEqualExceptActiveTab);
   const tabAgentTypes = useMuxSelector(selectTabAgentTypes, tabAgentTypesEqual);
   const askSelector = useLatestCallback((s: Parameters<typeof selectTabAsks>[0]) => selectTabAsks(s, tabId), [tabId]);
   const asks = useMuxSelector(askSelector, tabAsksEqual);
@@ -741,7 +741,7 @@ function TabSessionChatBody({
         return chatPlanRefView(
           found,
           planIndex,
-          planNav.workspaces,
+          chatWorkspaces,
           resolvedPlanRefs.unreachable,
         );
       }
@@ -770,18 +770,18 @@ function TabSessionChatBody({
   );
 
   const resolveFocusTab = useLatestCallback((ref: string) => {
-    const target = resolveTabNavigationTarget(ref, Object.keys(tabAgentTypes), planNav.workspaces);
+    const target = resolveTabNavigationTarget(ref, Object.keys(tabAgentTypes), chatWorkspaces);
     if (target) void selectTabByTab(target.workspaceId, target.tabId);
   }, [tabId]);
 
   // Preserve origin prop identities so streamed chunks do not re-render old bubbles.
   type OriginProps = { key: string; origin?: ChatOrigin; onOriginClick?: () => void; originAvatar?: ReactNode };
   const originPropsCacheRef = useRef<Map<string, OriginProps>>(new Map());
-  const originNavigationRef = useRef<{ selectTabByTab: typeof selectTabByTab; workspaces: typeof planNav.workspaces } | null>(null);
+  const originNavigationRef = useRef<{ selectTabByTab: typeof selectTabByTab; workspaces: typeof chatWorkspaces } | null>(null);
   const originPropsById = useMemo(() => {
     const navigation = originNavigationRef.current;
-    if (!navigation || navigation.selectTabByTab !== selectTabByTab || navigation.workspaces !== planNav.workspaces) {
-      originNavigationRef.current = { selectTabByTab, workspaces: planNav.workspaces };
+    if (!navigation || navigation.selectTabByTab !== selectTabByTab || navigation.workspaces !== chatWorkspaces) {
+      originNavigationRef.current = { selectTabByTab, workspaces: chatWorkspaces };
       originPropsCacheRef.current = new Map();
     }
     const cache = originPropsCacheRef.current;
@@ -821,7 +821,7 @@ function TabSessionChatBody({
             key,
             origin: resolvedOrigin,
             onOriginClick: () => {
-              const workspaceId = planNav.workspaces.find((workspace) => workspace.tabs.includes(fullId))?.id;
+              const workspaceId = chatWorkspaces.find((workspace) => workspace.tabs.includes(fullId))?.id;
               if (workspaceId) void selectTabByTab(workspaceId, fullId);
             },
             originAvatar: providerId ? <OriginProviderAvatar providerId={providerId} /> : undefined,
@@ -830,7 +830,7 @@ function TabSessionChatBody({
     }
     originPropsCacheRef.current = next;
     return next;
-  }, [pluginMetaVersion, renderedEnrichedMessages, resolvePluginName, tabAgentTypes, planNav.workspaces, selectTabByTab]);
+  }, [pluginMetaVersion, renderedEnrichedMessages, resolvePluginName, tabAgentTypes, chatWorkspaces, selectTabByTab]);
 
   const watcherModelBubble = useMemo(() => {
     if (!effectiveChatBackend || !chatBacking) return undefined;
@@ -909,8 +909,8 @@ function TabSessionChatBody({
   );
 
   const setupWorkspace = useMemo(
-    () => planNav.workspaces.find(workspace => workspace.id === workspaceId),
-    [planNav.workspaces, workspaceId],
+    () => chatWorkspaces.find(workspace => workspace.id === workspaceId),
+    [chatWorkspaces, workspaceId],
   );
   const setupState = (<ChatSetupState
           visible={isActive}
