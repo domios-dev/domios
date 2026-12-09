@@ -91,13 +91,15 @@ interface UnpackedError {
   reported?: string;
   tabState?: string;
   promptQuestion?: string;
-  failureReason?: string;
+  promptKind?: string;
   recoveryCapability?: string;
 }
 
 const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
+const TERMINAL_AUTH_TITLE = "Sign-in needed in the terminal";
 const ALIVE_AWAITING_INSPECTION_CAUSE = "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.";
 const GENERIC_TERMINAL_PROMPT_CAUSE = "The agent is waiting for an answer in its terminal. Open the terminal to answer it.";
+const TERMINAL_AUTH_CAUSE = "The agent is waiting for sign-in in its terminal. Open the terminal to continue.";
 const STARTUP_WAIT_KINDS = new Set(["agent_startup_failed", "worker_ack_startup_failed", "agent_startup_overdue"]);
 const STRUCTURED_PROMPT_WAIT_KINDS = new Set(["startup_awaiting_prompt", "interactive_prompt_waiting"]);
 
@@ -107,57 +109,26 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-function promptCauseFromStructuredReason(text: string): string | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const ownerDeadline = trimmed.match(/(?:^|:\s)owner prompt was not answered before the \d+ minute deadline:\s*(.+)$/i);
-  if (ownerDeadline) return ownerDeadline[1].trim() || GENERIC_TERMINAL_PROMPT_CAUSE;
-  const directoryTrust = trimmed.match(/(?:^|:\s)active directory-trust prompt(?::\s*(.+))?$/i);
-  if (directoryTrust) return directoryTrust[1]?.trim() || "The agent is waiting for folder trust confirmation. Open the terminal to answer it.";
-  if (/(?:^|:\s)active provider prompt$/i.test(trimmed)) return GENERIC_TERMINAL_PROMPT_CAUSE;
-  const providerDialog = trimmed.match(/(?:^|:\s)provider classified (WaitingOnAuth|UpdatePrompt|RateLimited|ClarifyingQuestion) dialog$/i);
-  if (providerDialog) {
-    switch (providerDialog[1].toLowerCase()) {
-      case "waitingonauth": return "The agent is waiting for sign-in confirmation. Open the terminal to answer it.";
-      case "updateprompt": return "The agent is waiting on an update prompt. Open the terminal to answer it.";
-      case "ratelimited": return "The agent hit a rate-limit prompt. Open the terminal to review or answer it.";
-      default: return GENERIC_TERMINAL_PROMPT_CAUSE;
-    }
-  }
-  const blockedPrompt = trimmed.match(/^blocked on provider (directory-trust|authentication|update|rate-limit|question|permission) prompt;/i);
-  if (blockedPrompt) {
-    switch (blockedPrompt[1].toLowerCase()) {
-      case "directory-trust": return "The agent is waiting for folder trust confirmation. Open the terminal to answer it.";
-      case "authentication": return "The agent is waiting for sign-in confirmation. Open the terminal to answer it.";
-      case "update": return "The agent is waiting on an update prompt. Open the terminal to answer it.";
-      case "rate-limit": return "The agent hit a rate-limit prompt. Open the terminal to review or answer it.";
-      default: return GENERIC_TERMINAL_PROMPT_CAUSE;
-    }
-  }
-  return null;
-}
-
 function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; cause: string } | null {
   const kind = unpacked.code.toLowerCase();
+  const promptKind = unpacked.promptKind?.toLowerCase();
+  if (promptKind === "rate_limit" || promptKind === "ratelimited") return null;
+  const authPrompt = kind === "startup_awaiting_auth" || promptKind === "auth" || promptKind === "waiting_on_auth";
+  const title = authPrompt ? TERMINAL_AUTH_TITLE : TERMINAL_PROMPT_TITLE;
+  const defaultPromptCause = authPrompt ? TERMINAL_AUTH_CAUSE : GENERIC_TERMINAL_PROMPT_CAUSE;
   const aliveAwaitingInspection = unpacked.tabState?.toLowerCase() === "alive_awaiting_inspection";
-  const structuredCause = (unpacked.failureReason ? promptCauseFromStructuredReason(unpacked.failureReason) : null)
-    ?? promptCauseFromStructuredReason(unpacked.raw);
-  if (STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
-    return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion ?? structuredCause ?? GENERIC_TERMINAL_PROMPT_CAUSE };
+  if (authPrompt || STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
+    return { title, cause: unpacked.promptQuestion ?? defaultPromptCause };
   }
   if (STARTUP_WAIT_KINDS.has(kind)) {
-    if (unpacked.promptQuestion) return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion };
-    if (structuredCause) return { title: TERMINAL_PROMPT_TITLE, cause: structuredCause };
+    if (unpacked.promptQuestion) return { title, cause: unpacked.promptQuestion };
     if (aliveAwaitingInspection || unpacked.recoveryCapability === "interactive_child_pty") {
-      return { title: TERMINAL_PROMPT_TITLE, cause: ALIVE_AWAITING_INSPECTION_CAUSE };
+      return { title, cause: ALIVE_AWAITING_INSPECTION_CAUSE };
     }
     return null;
   }
   if (aliveAwaitingInspection) {
-    return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion ?? structuredCause ?? ALIVE_AWAITING_INSPECTION_CAUSE };
-  }
-  if (!kind && structuredCause) {
-    return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion ?? structuredCause };
+    return { title, cause: unpacked.promptQuestion ?? ALIVE_AWAITING_INSPECTION_CAUSE };
   }
   return null;
 }
@@ -182,7 +153,7 @@ function unpack(input: unknown): UnpackedError {
     tabState: nonEmptyString(object?.tab_state) ?? nonEmptyString(detail?.tab_state),
     promptQuestion: nonEmptyString(object?.prompt_question) ?? nonEmptyString(detail?.prompt_question)
       ?? nonEmptyString(object?.question) ?? nonEmptyString(detail?.question),
-    failureReason: nonEmptyString(object?.failure_reason) ?? nonEmptyString(detail?.failure_reason),
+    promptKind: nonEmptyString(object?.prompt_kind) ?? nonEmptyString(detail?.prompt_kind),
     recoveryCapability: nonEmptyString(recovery?.capability) };
 }
 

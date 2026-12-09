@@ -169,7 +169,7 @@ it("names a stalled interactive trust-folder prompt and promotes Open terminal a
     ...starting,
     boot_stage: "spawn_failed",
     agent_booting: false,
-    boot_failure_reason: "blocked on provider directory-trust prompt; no provenance to auto-answer; no session binding",
+    boot_failure_reason: "opaque-stalled-launch-reason",
     pending_prompt_kind: "directory_trust",
     pending_prompt: { question, options: [] },
   };
@@ -188,6 +188,33 @@ it("names a stalled interactive trust-folder prompt and promotes Open terminal a
     // RecoveryNotice renders secondary first and primary (accent) last.
     expect(buttons[buttons.length - 1]).toBe("Open terminal");
     expect(invoke).not.toHaveBeenCalled();
+
+    const authStalled: Tab = {
+      ...starting,
+      boot_stage: "spawn_failed",
+      agent_booting: false,
+      boot_failure_reason: "opaque-auth-launch-reason",
+      agent_state: { state: "question", subtype: "auth" },
+    };
+    await act(async () => {
+      root.render(<ChatSetupState tab={authStalled} view={chatSetupView(authStalled)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const authCard = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(authCard.getAttribute("aria-label")).toBe("Sign-in needed in the terminal");
+    expect(authCard.textContent).toContain("Sign-in needed in the terminal");
+
+    const rateLimited: Tab = {
+      ...starting,
+      boot_stage: "spawn_failed",
+      agent_booting: false,
+      boot_failure_reason: "opaque-rate-limit-reason",
+      agent_state: { state: "question", subtype: "rate_limit" },
+    };
+    await act(async () => {
+      root.render(<ChatSetupState tab={rateLimited} view={chatSetupView(rateLimited)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const rateCard = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(rateCard.getAttribute("aria-label")).toBe("Launch failed");
 
     const aliveOnly: Tab = {
       ...starting,

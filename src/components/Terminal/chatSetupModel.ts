@@ -49,18 +49,25 @@ export function chatLaunchFailureDescription(tab: Partial<Tab> | null | undefine
   const description = describeError(reason);
   const terminalPrompt = isTerminalStartupPromptKind(tab.pending_prompt_kind) && Boolean(tab.pending_prompt);
   const prompt = terminalPrompt ? tab.pending_prompt?.question?.trim() || null : null;
-  const awaitingTerminalAnswer = terminalPrompt
-    || (Boolean(tab.pty_id) && tab.agent_state?.state === "question")
-    || description.actions.includes("open-terminal");
+  const liveQuestion = Boolean(tab.pty_id) && tab.agent_state?.state === "question" && tab.agent_state.subtype !== "rate_limit";
+  const authQuestion = liveQuestion && tab.agent_state?.subtype === "auth";
+  const awaitingTerminalAnswer = terminalPrompt || liveQuestion || description.actions.includes("open-terminal");
   if (awaitingTerminalAnswer) {
     const actions = description.actions.includes("open-terminal")
       ? description.actions
       : (["open-terminal", ...description.actions] as ErrorDescription["actions"]);
+    const title = authQuestion
+      ? "Sign-in needed in the terminal"
+      : description.actions.includes("open-terminal")
+        ? description.title
+        : "Waiting for an answer in the terminal";
     const cause = prompt
       || (description.actions.includes("open-terminal")
         ? description.cause
-        : "The agent is waiting for an answer in its terminal. Open the terminal to answer it.");
-    return { ...description, pending: false, title: "Waiting for an answer in the terminal", cause, actions };
+        : authQuestion
+          ? "The agent is waiting for sign-in in its terminal. Open the terminal to continue."
+          : "The agent is waiting for an answer in its terminal. Open the terminal to answer it.");
+    return { ...description, pending: false, title, cause, actions };
   }
   return { ...description, pending: false, title: "Launch failed",
     cause: description.pending ? "The agent could not finish starting. Open its terminal to check for a prompt or more details." : description.cause };

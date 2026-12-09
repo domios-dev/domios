@@ -362,7 +362,8 @@ fn startup_prompt_classification_requires_missing_session_binding() {
     assert_eq!(
         fixture
             .service
-            .startup_prompt_failure_reason(&tab_id, "launch-a")
+            .startup_prompt_failure(&tab_id, "launch-a")
+            .map(|(reason, _)| reason)
             .as_deref(),
         Some("blocked on provider permission prompt; no session binding")
     );
@@ -374,7 +375,8 @@ fn startup_prompt_classification_requires_missing_session_binding() {
     assert_eq!(
         fixture
             .service
-            .startup_prompt_failure_reason(&tab_id, "launch-a")
+            .startup_prompt_failure(&tab_id, "launch-a")
+            .map(|(reason, _)| reason)
             .as_deref(),
         Some("blocked on provider permission prompt; no session binding")
     );
@@ -388,7 +390,8 @@ fn startup_prompt_classification_requires_missing_session_binding() {
     assert_eq!(
         fixture
             .service
-            .startup_prompt_failure_reason(&tab_id, "launch-a"),
+            .startup_prompt_failure(&tab_id, "launch-a")
+            .map(|(reason, _)| reason),
         None
     );
 }

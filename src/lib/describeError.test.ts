@@ -174,12 +174,12 @@ test("authored causes keep optional backend raw details and chat-backend refusal
   assert.equal(removed.title, "This chat's plugin was removed");
 });
 
-test("classifies stalled interactive-prompt startups by structured kind, state, and backend refusal", () => {
-  const question = "Opaque provider trust question?";
+test("classifies stalled interactive-prompt startups by structured kind, state, and recovery capability", () => {
+  const question = "opaque-provider-question-42";
   const withQuestion = describeError({
     kind: "agent_startup_failed",
     tab_state: "alive_awaiting_inspection",
-    failure_reason: "blocked on provider directory-trust prompt; no provenance to auto-answer; no session binding",
+    failure_reason: "opaque-failure-reason-1",
     prompt_question: question,
   });
   assert.equal(withQuestion.title, "Waiting for an answer in the terminal");
@@ -196,6 +196,14 @@ test("classifies stalled interactive-prompt startups by structured kind, state, 
   assert.equal(aliveNoPrompt.cause, "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
   assert.deepEqual(aliveNoPrompt.actions, ["open-terminal", "retry"]);
 
+  const capabilityOnly = describeError({
+    kind: "worker_ack_startup_failed",
+    recovery: { capability: "interactive_child_pty" },
+  });
+  assert.equal(capabilityOnly.title, "Waiting for an answer in the terminal");
+  assert.equal(capabilityOnly.cause, "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+  assert.deepEqual(capabilityOnly.actions, ["open-terminal", "retry"]);
+
   const bareAlive = describeError({ tab_state: "alive_awaiting_inspection" });
   assert.equal(bareAlive.title, "Waiting for an answer in the terminal");
   assert.equal(bareAlive.cause, "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
@@ -206,31 +214,34 @@ test("classifies stalled interactive-prompt startups by structured kind, state, 
   assert.equal(structuredKind.cause, question);
   assert.deepEqual(structuredKind.actions, ["open-terminal", "retry"]);
 
-  const trustRefusal = describeError(`ProviderInputNotReady: active directory-trust prompt: ${question}`);
-  assert.equal(trustRefusal.title, "Waiting for an answer in the terminal");
-  assert.equal(trustRefusal.cause, question);
-  assert.deepEqual(trustRefusal.actions, ["open-terminal", "retry"]);
+  const authKind = describeError({ code: "startup_awaiting_auth", raw: "opaque-auth-deadline" });
+  assert.equal(authKind.title, "Sign-in needed in the terminal");
+  assert.equal(authKind.cause, "The agent is waiting for sign-in in its terminal. Open the terminal to continue.");
+  assert.deepEqual(authKind.actions, ["open-terminal", "retry"]);
+  assert.equal(isPendingRuntimeDeadline({ code: "startup_awaiting_auth", raw: "deadline" }), false);
 
-  const authDialog = describeError("ProviderInputNotReady: provider classified WaitingOnAuth dialog");
-  assert.equal(authDialog.title, "Waiting for an answer in the terminal");
-  assert.match(authDialog.cause, /sign-in confirmation/i);
-  assert.deepEqual(authDialog.actions, ["open-terminal", "retry"]);
+  const authPromptKind = describeError({
+    kind: "agent_startup_failed",
+    tab_state: "alive_awaiting_inspection",
+    prompt_kind: "auth",
+    prompt_question: question,
+  });
+  assert.equal(authPromptKind.title, "Sign-in needed in the terminal");
+  assert.equal(authPromptKind.cause, question);
+  assert.deepEqual(authPromptKind.actions, ["open-terminal", "retry"]);
 
-  const blockedTrust = describeError("blocked on provider directory-trust prompt; no provenance to auto-answer; no session binding");
-  assert.equal(blockedTrust.title, "Waiting for an answer in the terminal");
-  assert.match(blockedTrust.cause, /folder trust/i);
-  assert.deepEqual(blockedTrust.actions, ["open-terminal", "retry"]);
+  const rateLimited = describeError(
+    { kind: "agent_startup_failed", tab_state: "alive_awaiting_inspection", prompt_kind: "rate_limit", raw: "opaque-rate-limit" },
+    { operation: "starting this tab" },
+  );
+  assert.notEqual(rateLimited.title, "Waiting for an answer in the terminal");
+  assert.equal(rateLimited.actions.includes("open-terminal"), false);
 
-  const ownerDeadline = `ProviderInputNotReady: owner prompt was not answered before the 15 minute deadline: ${question}`;
-  assert.equal(isPendingRuntimeDeadline(ownerDeadline), false);
-  const describedDeadline = describeError(ownerDeadline);
-  assert.equal(describedDeadline.title, "Waiting for an answer in the terminal");
-  assert.equal(describedDeadline.cause, question);
-  assert.deepEqual(describedDeadline.actions, ["open-terminal", "retry"]);
-  assert.equal(describedDeadline.pending, undefined);
-
-  // Genuine exited startup failure with no prompt keeps generic/specific failure handling.
-  const exitedFailure = describeError({ kind: "agent_startup_failed", tab_state: "exited", raw: "opaque-exit" }, { operation: "starting this tab" });
-  assert.notEqual(exitedFailure.title, "Waiting for an answer in the terminal");
-  assert.equal(exitedFailure.actions.includes("open-terminal"), false);
+  // Genuine launch failures keep their specific causes and never classify as awaiting terminal input.
+  for (const genuine of ["PtyEof", "spawn shell: ENOENT", "ProcessExited: runtime exited"]) {
+    const view = describeError(genuine, { operation: "starting this tab" });
+    assert.notEqual(view.title, "Waiting for an answer in the terminal");
+    assert.notEqual(view.title, "Sign-in needed in the terminal");
+    assert.equal(view.actions.includes("open-terminal"), false);
+  }
 });

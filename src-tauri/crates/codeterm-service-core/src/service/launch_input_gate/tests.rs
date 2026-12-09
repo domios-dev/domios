@@ -958,15 +958,11 @@ fn directory_trust_and_pending_prompt_surface_structured_refusal_at_deadline() {
     trust.composer_ready = false;
     assert_eq!(
         decide_launch_input_at_deadline(trust, LaunchInputMode::Standard, true, true, true),
-        Err(LaunchInputRefusal::DirectoryTrustPrompt(None))
+        Err(LaunchInputRefusal::DirectoryTrustPrompt)
     );
     assert_eq!(
-        LaunchInputRefusal::DirectoryTrustPrompt(None).reason(),
+        LaunchInputRefusal::DirectoryTrustPrompt.reason(),
         "active directory-trust prompt"
-    );
-    assert_eq!(
-        LaunchInputRefusal::DirectoryTrustPrompt(Some("Trust folder?".into())).reason(),
-        "active directory-trust prompt: Trust folder?"
     );
 
     let mut pending = input_observation();

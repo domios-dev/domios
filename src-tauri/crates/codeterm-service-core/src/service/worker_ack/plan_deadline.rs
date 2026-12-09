@@ -20,7 +20,7 @@ impl ServiceContext {
             .filter(|output| !output.trim().is_empty())
     }
 
-    fn startup_prompt_failure(
+    pub(super) fn startup_prompt_failure(
         &self,
         tab_id: &str,
         attempt_id: &str,
@@ -97,16 +97,6 @@ impl ServiceContext {
                 })
             })
             .flatten()
-    }
-
-    #[cfg(test)]
-    pub(super) fn startup_prompt_failure_reason(
-        &self,
-        tab_id: &str,
-        attempt_id: &str,
-    ) -> Option<String> {
-        self.startup_prompt_failure(tab_id, attempt_id)
-            .map(|(reason, _)| reason)
     }
 
     pub(super) fn agent_startup_failure_payload(
