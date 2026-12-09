@@ -241,13 +241,7 @@ async fn reserve(
 #[derive(serde::Deserialize)]
 pub(crate) struct MuxSessionQuery {
     pub session: String,
-    /// The client's HTTP stack may hold the newest chunk until more bytes arrive (WebKitGTK).
-    #[serde(default)]
-    pub flush: bool,
 }
-
-/// A comment chunk after the last ready frame: whatever a client holds back is this, not a frame.
-const FLUSH_PAD: &[u8] = b":\n\n";
 
 /// DEV: when an app event frame leaves for the socket, to split daemon from transport delay.
 fn trace_app_frame(bytes: &[u8]) {
@@ -279,7 +273,6 @@ pub(crate) async fn stream_mux_open(
         return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
     }
     let owner = owner(&headers)?;
-    let flush = query.flush;
     let (scheduler, mut receiver) = Scheduler::new();
     let session_id = query.session.clone();
     let registered = scheduler.clone();
@@ -310,9 +303,6 @@ pub(crate) async fn stream_mux_open(
         while let Some(bytes) = receiver.recv().await {
             trace_app_frame(&bytes);
             yield Ok(bytes);
-            if flush && receiver.idle() {
-                yield Ok(axum::body::Bytes::from_static(FLUSH_PAD));
-            }
         }
     };
     let mut response = Response::new(Body::from_stream(stream));

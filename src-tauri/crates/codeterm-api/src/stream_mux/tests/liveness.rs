@@ -42,7 +42,6 @@ async fn held_stream_mux_sessions_do_not_block_rest_worker() {
         headers(),
         Query(MuxSessionQuery {
             session: session.clone(),
-            flush: false,
         }),
     ));
     assert!(opening.as_mut().now_or_never().is_none());
