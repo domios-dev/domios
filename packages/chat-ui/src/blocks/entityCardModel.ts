@@ -29,7 +29,8 @@ export interface EntityCardInfo {
 
 export type EntityCardState =
   | { kind: "loading" }
-  | { kind: "missing"; reason?: string }
+  /** `closed` names what this machine knows was closed; without it the id is unknown here. */
+  | { kind: "missing"; reason?: string; closed?: string }
   | { kind: "unavailable"; reason: string }
   | { kind: "ready"; info: EntityCardInfo };
 
