@@ -16,7 +16,7 @@
   margin: 0;
   padding: 0;
   gap: 6px;
-  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
   list-style: none;
 }
 
@@ -26,21 +26,17 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--ct-fg) 7%, transparent);
+  padding: 4px 6px;
+  border: 0;
   border-radius: calc(10px * var(--ct-roundness, 1));
-  background: color-mix(in srgb, var(--ct-fg) 3%, var(--ct-bg));
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle),
-    background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
 }
-.ct-entity__member:hover {
-  border-color: color-mix(in srgb, var(--ct-card-tone) 28%, transparent);
-  background: color-mix(in srgb, var(--ct-card-tone) 6%, var(--ct-bg));
-}
+.ct-entity__member:hover { background: color-mix(in srgb, var(--ct-card-tone) 6%, var(--ct-bg)); }
 .ct-entity__member:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 1px; }
 .ct-entity__member[data-member-state="offline"] .ct-entity__avatar { opacity: .55; }
 
@@ -71,7 +67,7 @@
 .ct-entity__name-row { display: flex; min-width: 0; align-items: center; gap: 6px; }
 .ct-entity__name { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ct-entity__line { overflow: hidden; color: var(--ct-muted-fg); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
-.ct-entity__more { display: flex; align-items: center; padding: 6px 8px; color: var(--ct-muted-fg); font-size: 11px; }
+.ct-entity__more { display: flex; align-items: center; padding: 4px 6px; color: var(--ct-muted-fg); font-size: 11px; }
 
 .ct-entity__progress { display: flex; flex-direction: column; gap: 5px; }
 .ct-entity__progress-row { display: flex; min-width: 0; align-items: baseline; gap: 8px; font-size: 11px; }

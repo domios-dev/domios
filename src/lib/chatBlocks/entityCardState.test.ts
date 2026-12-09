@@ -51,6 +51,7 @@ test("a Team lists managers before Workers and plain agents, with its active pla
 test("a Team without a plan has no board, and a closing Team keeps its lifecycle", () => {
   const state = read({ kind: "team", id: "team_a" }, { teams: [team("team_a", { lifecycle: "closing" })] });
   assert.ok(state.kind === "ready" && !state.info.board && state.info.progress === null && state.info.state === "closing");
+  assert.ok(state.kind === "ready" && !state.info.facts.some((fact) => fact.label === "Plan"), "no placeholder Plan fact");
 });
 
 test("a closed or unknown Team is missing, and a peer Team degrades to unavailable", () => {
@@ -133,7 +134,8 @@ test("an away, unknown or not yet synced machine never guesses: offline is named
   assert.equal(readPeer({ ...ref, peer: "unknown-machine" }).kind, "unavailable");
   assert.equal(readPeer(ref, inventory({ availability: "reconnecting" })).kind, "loading");
   assert.equal(readPeer(ref, inventory({}, [])).kind, "loading");
-  assert.equal(readPeer({ ...ref, id: "team_gone" }).kind, "missing");
+  const gone = readPeer({ ...ref, id: "team_gone" });
+  assert.ok(gone.kind === "missing" && gone.reason?.includes("team") && !gone.reason.includes("team_gone"));
 });
 
 test("a paired machine's plan waits for its plans, and a failed read is unavailable rather than missing", () => {

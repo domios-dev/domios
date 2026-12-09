@@ -12,8 +12,10 @@ import {
   entityMissingText,
   entityMuted,
   entityStatus,
-  membersSummary,
+  entitySummary,
+  progressLabel,
   progressRatio,
+  visibleFacts,
   visibleMembers,
   type EntityCardInfo,
   type EntityCardState,
@@ -41,7 +43,7 @@ export function EntityCard({ entity: marker, source }: { entity: EntityRef; sour
     case "loading":
       return <BlockNotice name={name} source={source} label={label} text={`Looking for ${ENTITY_LABEL[entity.kind].toLowerCase()} ${entity.id}…`} icon={icon} />;
     case "missing":
-      return <BlockNotice name={name} source={source} label={label} text={state.reason ?? entityMissingText(entity.kind, entity.id)} icon={icon} missing />;
+      return <BlockNotice name={name} source={source} label={label} text={state.reason ?? entityMissingText(entity.kind)} icon={icon} missing />;
     case "unavailable":
       return <BlockNotice name={name} source={source} label={label} text={state.reason} icon={icon} />;
     case "ready":
@@ -59,7 +61,7 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
     run: () => host.open(key, action.id),
   }));
   const machine = info.machine ?? entity.peer;
-  const summary = [ENTITY_LABEL[entity.kind], membersSummary(info.members), machine && `on ${machine}`].filter(Boolean).join(" · ");
+  const summary = entitySummary(info.members, machine);
   return (
     <ChatBlockFrame
       name={`entity-${entity.kind}`}
@@ -85,6 +87,7 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
 
 function EntityBody({ info, host }: { info: EntityCardInfo; host: EntityCardHost }) {
   const { shown, hidden } = visibleMembers(info.members);
+  const facts = visibleFacts(info.facts);
   return (
     <div className="ct-entity">
       {info.goal && <p className="ct-entity__goal" title={info.goal}>{info.goal}</p>}
@@ -94,10 +97,10 @@ function EntityBody({ info, host }: { info: EntityCardInfo; host: EntityCardHost
           {hidden > 0 && <li className="ct-entity__more">+{hidden} more</li>}
         </ul>
       )}
-      {info.progress && <Progress progress={info.progress} />}
-      {info.facts.length > 0 && (
+      {info.progress && <Progress progress={info.progress} label={progressLabel(info.progress, info.title)} />}
+      {facts.length > 0 && (
         <dl className="ct-entity__facts">
-          {info.facts.map((fact) => (
+          {facts.map((fact) => (
             <div key={fact.label} className="ct-entity__fact">
               <dt>{fact.label}</dt>
               <dd title={fact.value}>{fact.value}</dd>
@@ -133,15 +136,15 @@ function MemberTile({ member, host }: { member: EntityMember; host: EntityCardHo
   );
 }
 
-function Progress({ progress }: { progress: NonNullable<EntityCardInfo["progress"]> }) {
+function Progress({ progress, label }: { progress: NonNullable<EntityCardInfo["progress"]>; label: string }) {
   const ratio = progressRatio(progress);
   return (
     <div className="ct-entity__progress">
       <div className="ct-entity__progress-row">
-        <span className="ct-entity__progress-label" title={progress.label}>{progress.label}</span>
+        <span className="ct-entity__progress-label" title={label}>{label}</span>
         <span className="ct-entity__progress-count">{progress.total ? `${progress.done} of ${progress.total} done` : "No tasks yet"}</span>
       </div>
-      <div className="ct-entity__track" role="progressbar" aria-label={`${progress.label} progress`}
+      <div className="ct-entity__track" role="progressbar" aria-label={`${label} progress`}
         aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
         <span className="ct-entity__fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
       </div>
