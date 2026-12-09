@@ -40,7 +40,7 @@ import {
 } from "./chatSessionAuthority";
 import { useChatAttachment } from "./chatAttachment";
 import { createChatAttachFlight } from "./chatAttachFlight";
-import { isByteResumeCursor, resumeChatCursor, type ChatResumeResult } from "./chatResume";
+import { isByteResumeCursor, RESUME_TAIL_ROW_LIMIT, resumeChatCursor, type ChatResumeResult } from "./chatResume";
 import { listenForTestChatReplies } from "./chatTestBridge";
 import {
   tailSignatureOf,
@@ -234,6 +234,7 @@ export function useChatSession({
   const attachment = useChatAttachment(tabId, observeSubscription);
   const interruptedStartRecoveryRef = useRef(false);
   const abortedListenerRecoveryRef = useRef(false);
+  const listenerStartingRef = useRef(false);
   const failedStartRef = useRef<string | null>(null);
   const { begin: beginAttach, generation } = attachment;
   const attachmentRef = useRef(attachment);
@@ -405,9 +406,11 @@ export function useChatSession({
             return !needsRecovery(commitLiveEvent({ ...delta, tab_id: tabId, offset_kind: "bytes" }));
           },
           isCurrent,
+          { maxRows: followTailRef.current ? RESUME_TAIL_ROW_LIMIT : undefined },
         );
         if (outcome === "attach" && isCurrent()) {
           resumeCursorRef.current = null;
+          if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
           requestAttach("resume_fallback");
         }
       }).catch((error: unknown) => {
@@ -560,6 +563,7 @@ export function useChatSession({
       }
     }) : undefined;
     const listenerStartedAt = performance.now();
+    listenerStartingRef.current = true;
     setLoading(true);
     (async () => {
       try {
@@ -624,6 +628,7 @@ export function useChatSession({
           unlisten();
           return;
         }
+        listenerStartingRef.current = false;
         abortedListenerRecoveryRef.current = false;
         const elapsedMs = Math.round(performance.now() - listenerStartedAt);
         if (elapsedMs >= 2_000) recordClientHealth({ event: "chat-connect-slow", tabId, elapsedMs, listenerMs: elapsedMs });
@@ -633,6 +638,7 @@ export function useChatSession({
         setListenerReady(true);
       } catch (e) {
         if (cancelled) return;
+        listenerStartingRef.current = false;
         if (e instanceof DOMException && e.name === "AbortError") {
           attachmentStateRef.current = "idle";
           setAttachmentState("idle");
@@ -655,6 +661,7 @@ export function useChatSession({
     })();
     return () => {
       cancelled = true;
+      listenerStartingRef.current = false;
       stopRemoteSignals?.();
       stopRemoteTransport?.();
       stopPeerRail?.();
@@ -720,6 +727,7 @@ export function useChatSession({
             tabId, agentSessionId: requestedSessionId, subscriptionId: requestedSubscriptionId,
             knownWindow: knownWindowForAuthority(retainedTranscriptMemo(windowKeyRef.current),
               requestedSessionId, requestedSessionBindingNonce),
+            ...(followTailRef.current ? {} : { followTail: false }),
           }).then(result => {
             if (signal.aborted) owner.discardForeign(result.subscription_id);
             return result;
@@ -871,6 +879,7 @@ export function useChatSession({
     })();
     return () => {
       cancelled = true;
+      listenerStartingRef.current = false;
       controller.abort();
     };
   }, [
@@ -895,7 +904,7 @@ export function useChatSession({
 
   const reconcileActivation = useCallback((cause: string) => {
     if (["failed", "idle"].includes(attachmentStateRef.current) && !listenerReady) {
-      setListenerGeneration(previous => previous + 1);
+      if (!listenerStartingRef.current) setListenerGeneration(previous => previous + 1);
     } else if (["attached", "failed", "idle"].includes(attachmentStateRef.current)) requestRecoveryAttach(false, cause);
   }, [listenerReady, requestRecoveryAttach]);
   useChatActivationReconcile(active, reconcileActivation);
@@ -951,9 +960,12 @@ export function useChatSession({
     documentAttachmentNames: view.documentAttachmentNames,
     enrichedMessages: view.enrichedMessages,
     hiddenMessageCount: view.hiddenMessageCount,
+    hasHiddenOlder: view.hasHiddenOlder,
     olderMessageLabel: view.olderMessageLabel,
     historyGapLabel: view.historyGapLabel,
     newerMessageCount: view.newerMessageCount,
+    hasNewerMessages: view.hasNewerMessages,
+    newerMessageLabel: view.newerMessageLabel,
     canBackfillOlder: view.canBackfillOlder || historyLoading,
     backfillLoading: view.backfillLoading || historyLoading,
     backfillNotice: view.backfillNotice,

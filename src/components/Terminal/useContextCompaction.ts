@@ -9,7 +9,13 @@ export function useContextCompaction(tabId: string, sessionId: string | null, me
   useEffect(() => {
     if (sessionId) void contextCompactionStore.hydrate(key);
   }, [key, sessionId]);
-  const tailId = [...messages].reverse().find((message) => message.timelineMarker?.kind !== "context_compaction")?.id ?? null;
+  let tailId: string | null = null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].timelineMarker?.kind !== "context_compaction") {
+      tailId = messages[index].id;
+      break;
+    }
+  }
   useEffect(() => {
     if (sessionId) void contextCompactionStore.anchor(key, tailId);
   }, [key, sessionId, tailId, history.compacting]);

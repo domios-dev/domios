@@ -35,7 +35,7 @@ import {
 import { getPersistedChatScrollState } from "./chatViewport";
 import { initialChatScrollAnchor } from "./chatScrollMemory";
 import { chatWindowRows } from "./chatWindowRowsModel";
-import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
+import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, newerMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
 import {
   addChatSend,
   readChatSendDismissalMarkers,
@@ -58,8 +58,9 @@ import {
   timelineItemKey,
   type ChatWindowAnchorIdentity,
 } from "./chatWindow";
+import { findRawAnchorIndex, projectBoundedChatWindow } from "./chatTailWindowModel";
 import { deliveryProjectionSends, sendForRow, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
-import { createDeliveryProjectionMemory, queuedDeliveryIds, stableDeliveryEntries, type DeliveryProjectionMemory } from "./chatDeliveryProjection";
+import { createDeliveryProjectionMemory, outsideSliceSendIds, queuedDeliveryIds, stableDeliveryEntries, type DeliveryProjectionMemory } from "./chatDeliveryProjection";
 import { useChatSendDismissals } from "./useChatSendDismissals";
 import { cancelChatStartPaintTiming, paintChatStartTiming } from "./chatStartTiming";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
@@ -190,14 +191,6 @@ export function useChatWindowView({
     anchorIdentityRef.current = null;
     reducedTimelineRef.current = undefined;
   }
-  const reducedTimeline = useMemo(() => {
-    const stabilized = stabilizeTimelineItems(
-      reducedTimelineRef.current,
-      reduceToolEvents(visibleMessages, cwd, liveToolsScope !== null),
-    );
-    reducedTimelineRef.current = stabilized;
-    return stabilized;
-  }, [visibleMessages, cwd, liveToolsScope]);
   const priorityMessageIds = useMemo(() => {
     const ids = new Set<string>();
     for (const send of liveSends) {
@@ -210,33 +203,97 @@ export function useChatWindowView({
   const persistedAnchor = mountedRange == null && !followTailRef.current
     ? initialChatScrollAnchor(getPersistedChatScrollState(windowKey)).anchor
     : null;
-  const priorityRange = priorityViewportRange(reducedTimeline, {
-    anchorKey: followTailRef.current ? null : (anchorKey ?? anchorIdentityRef.current?.sourceId ?? null),
-    startAnchorKey: followTailRef.current ? null : (committedStartRef.current?.sourceId ?? null),
-    mountedStartKey: mountedRange?.startKey ?? persistedAnchor?.key ?? null,
-    mountedEndKey: mountedRange?.endKey ?? null,
-    includeTail: followTailRef.current || Boolean(mountedRange?.atTail),
+  const followTailNow = followTailRef.current;
+  const requestedEndKey = followTailNow ? null : (anchorKey ?? anchorIdentityRef.current?.sourceId ?? null);
+  const requestedStartKey = followTailNow ? null : (committedStartRef.current?.sourceId ?? null);
+  const mountedStartKey = mountedRange?.startKey ?? persistedAnchor?.key ?? null;
+  const mountedEndKey = mountedRange?.endKey ?? null;
+  const includeTail = followTailNow || Boolean(mountedRange?.atTail);
+  const bounded = useMemo(() => {
+    const result = projectBoundedChatWindow({
+      messages: visibleMessages,
+      windowSize,
+      followTail: followTailNow,
+      anchorKey,
+      startIdentity: committedStartRef.current,
+      endIdentity: anchorIdentityRef.current,
+      projectSlice: (rawSlice, includesLeadingGap, sliceStart, sliceEnd) => {
+        const reduced = stabilizeTimelineItems(
+          reducedTimelineRef.current,
+          reduceToolEvents(rawSlice, cwd, liveToolsScope !== null),
+        );
+        const priority = priorityViewportRange(reduced, {
+          anchorKey: requestedEndKey,
+          startAnchorKey: requestedStartKey,
+          mountedStartKey,
+          mountedEndKey,
+          includeTail,
+          windowSize,
+        });
+        const enrichment = enrichTimelineViewportFirst(
+          reduced,
+          enrichmentCacheRef.current,
+          { start: priority.start, end: priority.end },
+          priorityMessageIds,
+        );
+        const sliceOutside = outsideSliceSendIds(
+          visibleMessages,
+          sliceStart,
+          sliceEnd,
+          liveSends,
+          projection.echoes,
+          deliveryMemory.current,
+          projection.outside,
+        );
+        const base = stableDeliveryEntries(
+          chatWindowRows(enrichment.entries),
+          liveSends,
+          projection.echoes,
+          deliveryMemory.current,
+          sliceOutside,
+        );
+        const withGaps = gaps.project(base);
+        const gap = includesLeadingGap && withGaps[0]?.msg.timelineMarker?.kind === "history_gap"
+          ? withGaps[0].msg
+          : null;
+        return {
+          entries: gap ? withGaps.slice(1) : withGaps,
+          leadingGap: gap,
+          reduced,
+          deferredIndices: enrichment.deferredIndices,
+          baseEntries: base,
+        };
+      },
+    });
+    reducedTimelineRef.current = result.projection.reduced;
+    return result;
+  }, [
+    visibleMessages,
     windowSize,
-  });
-  const viewportEnrichment = useMemo(
-    () => enrichTimelineViewportFirst(
-      reducedTimeline,
-      enrichmentCacheRef.current,
-      { start: priorityRange.start, end: priorityRange.end },
-      priorityMessageIds,
-    ),
-    [reducedTimeline, priorityRange.start, priorityRange.end, priorityMessageIds, historyEnrichRevision],
-  );
-  const baseEntries = useMemo(() => stableDeliveryEntries(
-    chatWindowRows(viewportEnrichment.entries), liveSends, projection.echoes, deliveryMemory.current,
+    followTailNow,
+    anchorKey,
+    requestedEndKey,
+    requestedStartKey,
+    mountedStartKey,
+    mountedEndKey,
+    includeTail,
+    cwd,
+    liveToolsScope,
+    priorityMessageIds,
+    historyEnrichRevision,
+    liveSends,
+    projection.echoes,
     projection.outside,
-  ), [viewportEnrichment.entries, liveSends, projection.echoes, projection.outside, windowKey]);
+    gaps.project,
+    windowKey,
+  ]);
+  const reducedTimeline = bounded.projection.reduced;
+  const baseEntries = bounded.projection.baseEntries;
   const documentAttachmentNames = useMemo(() => new Map(
     baseEntries.flatMap(({ msg }) => msg.attachmentNames ? [[msg.sourceMessageId ?? msg.id, msg.attachmentNames] as const] : []),
   ), [baseEntries]);
-  const gapEntries = useMemo(() => gaps.project(baseEntries), [baseEntries, gaps.project]);
-  const leadingGap = gapEntries[0]?.msg.timelineMarker?.kind === "history_gap" ? gapEntries[0].msg : null;
-  const allEntries = useMemo(() => leadingGap ? gapEntries.slice(1) : gapEntries, [gapEntries, leadingGap]);
+  const leadingGap = bounded.leadingGap;
+  const allEntries = bounded.projection.entries;
   const timelineRef = useRef<TimelineItem[] | undefined>(undefined);
   const allTimelineItems = useMemo(() => {
     const stabilized = stabilizeTimelineItems(timelineRef.current, allEntries.map(entry => entry.item));
@@ -265,7 +322,7 @@ export function useChatWindowView({
   );
 
   useEffect(() => {
-    const deferred = viewportEnrichment.deferredIndices;
+    const deferred = bounded.projection.deferredIndices;
     if (deferred.length === 0) return;
     let remaining = deferred.slice();
     let cancel: (() => void) | null = null;
@@ -291,7 +348,7 @@ export function useChatWindowView({
     return () => {
       cancel?.();
     };
-  }, [reducedTimeline, viewportEnrichment.deferredIndices, windowRange.start]);
+  }, [reducedTimeline, bounded.projection.deferredIndices, windowRange.start]);
 
   useLayoutEffect(() => {
     const first = allTimelineItems[windowRange.start];
@@ -326,14 +383,26 @@ export function useChatWindowView({
 
   useLayoutEffect(() => () => cancelChatStartPaintTiming(tabId), [tabId]);
 
+  const hasUnprojectedOlder = bounded.unprojectedOlderCount > 0;
+  const hasUnprojectedNewer = bounded.unprojectedNewerCount > 0;
   const hiddenMessageCount = windowRange.start;
+  const newerMessageCount = windowProjection.newerCount;
+  const hasHiddenOlder = hiddenMessageCount > 0 || hasUnprojectedOlder;
+  const hasNewerMessages = newerMessageCount > 0 || hasUnprojectedNewer;
   const backfillCursor = transcriptBackfillCursor(transcript);
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
-  const olderMessageLabel = earlierMessageLabel(hiddenMessageCount, canBackfillOlder);
+  const olderMessageLabel = earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
+  const newerLabel = newerMessageLabel(newerMessageCount, hasUnprojectedNewer);
 
   const revealOlder = useLatestCallback(() => {
-    const next = revealEarlierMessages(allTimelineItems, loadedAnchorKey, windowSize, startAnchorKey);
+    const next = revealEarlierMessages(
+      allTimelineItems,
+      loadedAnchorKey,
+      windowSize,
+      startAnchorKey,
+      bounded.unprojectedNewerCount,
+    );
     const nextStart = Math.max(0, windowRange.start - next.count);
     const first = allTimelineItems[nextStart];
     committedStartRef.current = next.anchor == null && first
@@ -341,11 +410,11 @@ export function useChatWindowView({
       : null;
     setWindowSize(next.size);
     updateWindowAnchor(next.anchor);
-  }, [allTimelineItems, loadedAnchorKey, startAnchorKey, windowRange.start, windowSize, updateWindowAnchor]);
+  }, [allTimelineItems, bounded.unprojectedNewerCount, loadedAnchorKey, startAnchorKey, windowRange.start, windowSize, updateWindowAnchor]);
 
   const loadOlder = useLatestCallback(async (initial = false) => {
     if (backfillInFlightRef.current) return;
-    const needsRead = hiddenMessageCount < CHAT_PAGE_SIZE && canBackfillOlder;
+    const needsRead = hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder;
     const signal = pagingLifetimeRef.current?.signal;
     if (needsRead && !signal) return;
     if (!initial) followTailRef.current = false;
@@ -398,7 +467,7 @@ export function useChatWindowView({
         setBackfillLoading(false);
       }
     }
-  }, [allTimelineItems, backfillCursor, canBackfillOlder, followTailRef, hiddenMessageCount,
+  }, [allTimelineItems, backfillCursor, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount,
     canReadServer, cwd, gaps.load, leadingGap, loadOlderPage, revealOlder, updateWindowAnchor, windowRange]);
 
   useLayoutEffect(() => {
@@ -409,18 +478,18 @@ export function useChatWindowView({
 
   useEffect(() => {
     if (!historyReady || initialFillRef.current || transcript.authority == null || backfillInFlightRef.current) return;
-    if (allTimelineItems.length >= CHAT_PAGE_SIZE || !canBackfillOlder) return;
+    if (allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_PAGE_SIZE || !canBackfillOlder) return;
     // A backend-log page is a plugin call: only the top sentinel asks, once if the view is short.
     if (!canReadServer && leadingGap && isBackendLogGap(leadingGap)) return;
     initialFillRef.current = true;
     void loadOlder(true);
-  }, [allTimelineItems.length, attachmentGeneration, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
+  }, [allTimelineItems.length, attachmentGeneration, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
     transcript.authority, windowKey]);
 
   // A detached reader resting on the frozen bottom edge of a deep-history page gets the newer rows below it.
   const revealNewer = useLatestCallback(() => {
     if (followTailRef.current) return false;
-    const next = revealNewerMessages(allTimelineItems, loadedAnchorKey, windowSize);
+    const next = revealNewerMessages(allTimelineItems, loadedAnchorKey, windowSize, bounded.unprojectedNewerCount);
     if (!next) return false;
     const nextRange = chatWindowRange(allTimelineItems, next.anchor, next.size);
     const first = allTimelineItems[nextRange.start];
@@ -430,7 +499,7 @@ export function useChatWindowView({
     setWindowSize(next.size);
     updateWindowAnchor(next.anchor);
     return true;
-  }, [allTimelineItems, followTailRef, loadedAnchorKey, updateWindowAnchor, windowSize]);
+  }, [allTimelineItems, bounded.unprojectedNewerCount, followTailRef, loadedAnchorKey, updateWindowAnchor, windowSize]);
 
   const showLatest = useLatestCallback(() => {
     followTailRef.current = true;
@@ -441,20 +510,32 @@ export function useChatWindowView({
 
   const prepareMessage = useLatestCallback((messageId: string) => {
     const anchor = chatMessageAnchor(allTimelineItems, messageId);
-    if (!anchor || loadedAnchorKey === anchor) return false;
-    const index = allTimelineItems.findIndex((item) => timelineItemKey(item) === anchor);
-    if (index < 0 || (index >= windowRange.start && index < windowRange.end)) return false;
-    followTailRef.current = false;
-    if (allTimelineItems.length - index <= CHAT_READING_SIZE) {
-      committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, anchor);
-      setWindowSize(Math.max(windowSize, allTimelineItems.length - index));
-      updateWindowAnchor(null);
+    if (anchor) {
+      if (loadedAnchorKey === anchor) return false;
+      const index = allTimelineItems.findIndex((item) => timelineItemKey(item) === anchor);
+      if (index < 0 || (index >= windowRange.start && index < windowRange.end)) return false;
+      followTailRef.current = false;
+      if (bounded.unprojectedNewerCount === 0 && allTimelineItems.length - index <= CHAT_READING_SIZE) {
+        committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, anchor);
+        setWindowSize(Math.max(windowSize, allTimelineItems.length - index));
+        updateWindowAnchor(null);
+        return true;
+      }
+      committedStartRef.current = null;
+      updateWindowAnchor(anchor);
       return true;
     }
+    const rawIndex = findRawAnchorIndex(visibleMessages, messageId, null);
+    if (rawIndex < 0) return false;
+    const rawTarget = visibleMessages[rawIndex];
+    const rawAnchor = rawTarget.sourceMessageId ?? rawTarget.id;
+    if (loadedAnchorKey === rawAnchor) return false;
+    followTailRef.current = false;
     committedStartRef.current = null;
-    updateWindowAnchor(anchor);
+    anchorIdentityRef.current = { sourceId: rawAnchor, correlationId: rawTarget.correlationId };
+    updateWindowAnchor(rawAnchor);
     return true;
-  }, [allTimelineItems, loadedAnchorKey, followTailRef, updateWindowAnchor, windowRange.end, windowRange.start, windowSize]);
+  }, [allTimelineItems, bounded.unprojectedNewerCount, loadedAnchorKey, followTailRef, updateWindowAnchor, visibleMessages, windowRange.end, windowRange.start, windowSize]);
 
   useLayoutEffect(() => {
     if (anchorKey == null || loadedAnchorKey === anchorKey) return;
@@ -506,10 +587,13 @@ export function useChatWindowView({
     committedRows,
     enrichedMessages,
     hiddenMessageCount,
+    hasHiddenOlder,
     olderMessageLabel,
     historyGapLabel: gaps.label,
     loadHistoryGap,
-    newerMessageCount: windowProjection.newerCount,
+    newerMessageCount,
+    hasNewerMessages,
+    newerMessageLabel: newerLabel,
     loadOlder,
     setHistoryReading,
     showLatest,

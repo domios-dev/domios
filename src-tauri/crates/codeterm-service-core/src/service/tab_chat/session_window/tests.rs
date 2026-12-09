@@ -477,6 +477,186 @@ fn missing_backfill_source_is_an_error_instead_of_empty_history() {
     assert_eq!(fx.reads.load(Ordering::Relaxed), 0);
 }
 
+#[test]
+fn resume_window_caps_large_sub_megabyte_backlog_to_tail_snapshot() {
+    let fx = fixture("resume-window-row-cap", 10, 16);
+    let epoch = ChatEpoch {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce".into()),
+    };
+    let source = super::super::registry::JsonlSource::default();
+    let incarnation =
+        super::super::resume::capture_incarnation(&source, &epoch, &fx.path, fx.total, None)
+            .unwrap();
+    let known = known_window(&epoch, &incarnation.id, fx.total, fx.total);
+    let appended = super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT + 90;
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&fx.path)
+            .unwrap();
+        for i in 0..appended {
+            writeln!(file, "{{\"text\":\"backlog-{i:04}\"}}").unwrap();
+        }
+    }
+    let (kind, snap) = resume_window(
+        &fx.registry,
+        "window-test",
+        &source,
+        &fx.path,
+        &epoch,
+        &known,
+    )
+    .unwrap();
+    assert_eq!(kind, ChatStartKind::Snapshot);
+    assert_eq!(
+        snap.messages.len(),
+        super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT
+    );
+    assert!(snap.start_offset > fx.total);
+    assert_eq!(snap.messages[0].content, "backlog-0090");
+    assert_eq!(
+        snap.messages.last().unwrap().content,
+        format!("backlog-{:04}", appended - 1)
+    );
+    assert_eq!(snap.row_record_starts.len(), snap.messages.len());
+
+    // Detached readers (cap_to_tail = false) keep the full Delta so backfilled pages stay anchored.
+    let (detached_kind, detached_snap) = resume_window_with_cap(
+        &fx.registry,
+        "window-test",
+        &source,
+        &fx.path,
+        &epoch,
+        &known,
+        false,
+    )
+    .unwrap();
+    assert_eq!(detached_kind, ChatStartKind::Delta);
+    assert_eq!(detached_snap.start_offset, fx.total);
+    assert_eq!(detached_snap.messages.len(), appended);
+}
+
+#[test]
+fn resume_window_anchorless_trailing_rows_keep_snapshot_kind_and_monotonic_offsets() {
+    struct AnchorlessTailProvider;
+    impl AgentProvider for AnchorlessTailProvider {
+        fn id(&self) -> &str {
+            "anchorless-tail"
+        }
+        fn display_name(&self) -> &str {
+            "Anchorless Tail"
+        }
+        fn build_launch_command(&self, _: &crate::agent::provider::AgentLaunchParams) -> String {
+            String::new()
+        }
+        fn readiness_strategy(&self) -> crate::agent::provider::ReadinessStrategy {
+            crate::agent::provider::ReadinessStrategy::FixedDelay {
+                duration: Duration::ZERO,
+            }
+        }
+        fn task_delivery(&self) -> crate::agent::provider::TaskDelivery {
+            crate::agent::provider::TaskDelivery::PtyInput
+        }
+        fn detect_from_title(&self, _: &str) -> bool {
+            false
+        }
+        fn detect_from_output(&self, _: &str) -> bool {
+            false
+        }
+        fn session_file_path(&self, _: &str, _: &str) -> Option<PathBuf> {
+            None
+        }
+        fn detect_session_id(&self, _: &str, _: &[String], _: Option<Duration>) -> Option<String> {
+            None
+        }
+        fn build_resume_command(&self, _: &str, _: bool) -> Option<String> {
+            None
+        }
+        fn parse_session_delta(&self, path: &std::path::Path, from_offset: u64) -> SessionDelta {
+            self.parse_session_delta_bounded(path, from_offset, DELTA_CHUNK_BYTES)
+                .unwrap()
+        }
+        fn parse_session_delta_bounded(
+            &self,
+            path: &std::path::Path,
+            from_offset: u64,
+            budget: u64,
+        ) -> Option<SessionDelta> {
+            let chunk = read_records_from(path, from_offset, budget.min(DELTA_CHUNK_BYTES)).ok()?;
+            let mut cursor = from_offset;
+            let mut messages = Vec::new();
+            let lines: Vec<&str> = std::str::from_utf8(&chunk.bytes).ok()?.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
+                let record_start = if idx + 1 == lines.len() {
+                    None
+                } else {
+                    Some(cursor)
+                };
+                cursor += line.len() as u64 + 1;
+                messages.push(RichMessage {
+                    role: "assistant".into(),
+                    record_start,
+                    blocks: vec![MessageBlock {
+                        kind: "text".into(),
+                        data: serde_json::json!({"text": line}),
+                    }],
+                    ..Default::default()
+                });
+            }
+            Some(SessionDelta {
+                new_offset: chunk.new_offset,
+                messages,
+            })
+        }
+    }
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("anchorless.jsonl");
+    let seed = "{\"text\":\"seed\"}\n";
+    std::fs::write(&path, seed).unwrap();
+    let initial_len = seed.len() as u64;
+    let epoch = ChatEpoch {
+        source_session_id: "own".into(),
+        session_binding_nonce: Some("nonce".into()),
+    };
+    let source = super::super::registry::JsonlSource::default();
+    let incarnation =
+        super::super::resume::capture_incarnation(&source, &epoch, &path, initial_len, None)
+            .unwrap();
+    let known = known_window(&epoch, &incarnation.id, initial_len, initial_len);
+    let appended = super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT + 20;
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        for i in 0..appended {
+            writeln!(file, "{{\"text\":\"row-{i:04}\"}}").unwrap();
+        }
+    }
+    let registry = AgentRegistry::new();
+    registry.register_provider(Box::new(AnchorlessTailProvider));
+    let registry = Arc::new(registry);
+    let (kind, snap) = resume_window(
+        &registry,
+        "anchorless-tail",
+        &source,
+        &path,
+        &epoch,
+        &known,
+    )
+    .unwrap();
+    assert_eq!(kind, ChatStartKind::Snapshot);
+    assert!(snap.start_offset > initial_len);
+    assert_eq!(
+        snap.messages.len(),
+        super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT
+    );
+    assert!(snap.row_record_starts.windows(2).all(|w| w[0] <= w[1]));
+    assert!(snap.row_record_starts.first().copied().unwrap() >= snap.start_offset);
+}
+
 struct StuckProvider;
 
 impl AgentProvider for StuckProvider {

@@ -167,6 +167,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         chat_start: (a: Args) => clientFor(a).json<ChatStartResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/start`, {
             subscriptionId: s(a, "subscriptionId"),
             ...(a.knownWindow != null ? { knownWindow: a.knownWindow } : {}),
+            ...(a.followTail === false ? { followTail: false } : {}),
         }, { signal: a.signal as AbortSignal | undefined }),
         chat_stop: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/stop`, {
             subscriptionId: s(a, "subscriptionId"),

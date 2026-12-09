@@ -199,6 +199,12 @@ function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
     && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
 }
 
+/** Zero-allocation single-send predicate matching `sendsForRow([send], row).length > 0`. */
+export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
+  if (row.type !== "user" && row.type !== "local_command") return false;
+  return ownsBubble(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row) || echoesRow(send, row);
+}
+
 /** Every send a row settles: one merged record can carry several, while a local bubble belongs to its send alone. */
 export function sendsForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend[] {
   if (row.type !== "user" && row.type !== "local_command") return [];
@@ -298,6 +304,7 @@ export function canEditChatSend(send: DeliverySend): boolean {
 export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
+  if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
   return rows.flatMap((row) => {
     const settled = sendsForRow(reconciled, row);

@@ -19,6 +19,10 @@ export function mergeById<T extends NormalizedChatMessage>(prev: T[], incoming: 
 
 /** Source segments already carry order; cached segments can contain restarted local ordinals. */
 export function mergeBatchesById<T extends NormalizedChatMessage>(batches: Iterable<readonly T[]>): T[] {
+  if (Array.isArray(batches)) {
+    if (batches.length === 0) return [];
+    if (batches.length === 1) return uniqueRows(batches[0]);
+  }
   interface Entry { value: T; previous: Entry | null; next: Entry | null }
   const known = new Map<string, Entry>();
   let first: Entry | null = null;
