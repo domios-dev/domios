@@ -46,6 +46,7 @@ impl PlanStore {
         current.planner = saved.planner.clone();
         current.status = saved.status.clone();
         current.orphaned = None;
+        current.closed_team_id = None;
         self.commit_team_row_patches(&turn, selector, before, after, now_ms)?;
         Ok(())
     }
@@ -318,6 +319,7 @@ pub(super) fn detach_closed_team_plan(plan: &mut LifecyclePlanRows, team_id: &st
     plan.owner = retired_owner;
     plan.planner = None;
     plan.team_id = None;
+    plan.closed_team_id = Some(team_id.to_string());
     let unfinished_task_ids = plan.unfinished_task_ids.clone();
     if unfinished_task_ids.is_empty() {
         plan.status = PlanStatus::Archived;

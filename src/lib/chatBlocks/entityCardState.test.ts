@@ -162,13 +162,24 @@ test("a synced paired machine with no workspaces shows the entity missing instea
   assert.equal(readPeer({ kind: "workspace", id: "pws", peer: "peer-1" }, synced).kind, "missing");
 });
 
-test("a Team that is gone but still named by its plans was closed here; an unknown id stays the generic note", () => {
-  const closed = { plans: [plan("pl_old", { team_id: "team_c", status: "archived", updated_at: 1 })],
-    planIndex: [entry("pl_new", { team_id: "team_c", status: "archived", updated_at: 5 })] };
-  assert.equal(closedTeamName("team_c", snapshot(closed)), "index-pl_new");
-  const state = read({ kind: "team", id: "team_c" }, closed);
-  assert.ok(state.kind === "missing" && state.reason?.includes("index-pl_new"));
+test("a Team closed here is named by its archived plan's closed_team_id, in the shape team close leaves it", () => {
+  // What `domios team close` leaves: unbound, ownerless, archived, the Team kept only as `closed_team_id`.
+  const closedPlan = plan("pl_e9", {
+    title: "plan-title", status: "archived", team_id: null as never, planner: null as never, updated_at: 7,
+    owner: { tab_id: null, session_id: null, title: null }, tasks: tasks("done"),
+    ...({ closed_team_id: "team_d1" } as Partial<Plan>),
+  });
+  const closed = { plans: [closedPlan], planIndex: [entry("pl_e9", { title: "plan-title", status: "archived", team_id: null, updated_at: 7 })] };
+  assert.equal(closedTeamName("team_d1", snapshot(closed)), "plan-title");
+  const state = read({ kind: "team", id: "team_d1" }, closed);
+  assert.ok(state.kind === "missing" && state.reason?.includes("plan-title"));
   const unknown = read({ kind: "team", id: "team_never" }, closed);
   assert.ok(unknown.kind === "missing" && unknown.reason === undefined);
   assert.equal(closedTeamName("team_live", snapshot({ teams: [team("team_live")], plans: [plan("pl_l", { team_id: "team_live" })] })), null);
+});
+
+test("a dangling Team whose plans still carry its team_id is closed too, named by the newest plan", () => {
+  const dangling = { plans: [plan("pl_old", { team_id: "team_c", status: "archived", updated_at: 1 })],
+    planIndex: [entry("pl_new", { team_id: "team_c", status: "archived", updated_at: 5 })] };
+  assert.equal(closedTeamName("team_c", snapshot(dangling)), "index-pl_new");
 });

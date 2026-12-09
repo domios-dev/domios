@@ -717,6 +717,10 @@ pub struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub orphaned: Option<super::PlanOrphan>,
+    /// The Team this plan was bound to when that Team closed: a record of what closed, never a binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub closed_team_id: Option<String>,
 }
 
 impl Plan {
@@ -765,6 +769,7 @@ impl Plan {
             regression_gate_overrides: vec![],
             owner_amendment_at: None,
             orphaned: None,
+            closed_team_id: None,
         }
     }
 
