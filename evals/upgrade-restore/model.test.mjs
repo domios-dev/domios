@@ -7,6 +7,7 @@ import {leaves, validateCapture, requireBackings, verdict, failureReason, measur
 import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
+import {claudeExpectedHistory, claudeRecord} from './claude.mjs';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -242,6 +243,88 @@ test('prepared ACP leaves reattach their captured session through the fake agent
       agent_runtime_state: structuredClone(parked.agent_identity.agent_runtime_state), frozen: true, pty_id: null};
     assert.equal(unavailableVerdict(prepared, parked, parkedActual, []).preserved, true);
     assert.match(unavailableVerdict(prepared, parked, parkedActual, trace).reason, /reached provider runtime/);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+const CLAUDE_SESSION = '01900000-0000-7000-8000-0000000000c1';
+function claudeFixture() {
+  const document = fixture();
+  const tab = leaves(document)[2];
+  Object.assign(tab, {agent_type: 'claude', agent_session_id: CLAUDE_SESSION});
+  document.histories[2].shape = [{kind: 'custom', group: 0, bytes: 0}, {kind: 'user', group: 0, bytes: 5},
+    {kind: 'thinking', group: 0, bytes: 3}, {kind: 'tool_call', group: 0, bytes: 163, input_bytes: 2},
+    {kind: 'tool_result', group: 0, bytes: 0, result_bytes: 4}, {kind: 'assistant', group: 0, bytes: 7},
+    {kind: 'status', group: 0, bytes: 14}, {kind: 'system', group: 0, bytes: 9}];
+  document.measurements = measurements(document.snapshot, document.histories);
+  return document;
+}
+
+// Host chat rows for these records per tab_chat/mod.rs: `${uuid}-${block}` ids, `result-${tool_use_id}`
+// for tool results, the Read path as tool summary, and `Task <status>` for task notifications.
+function claudeProductRows(records) {
+  return records.flatMap(record => {
+    const id = `${record.uuid}-0`;
+    if (record.type === 'ai-title') return [{id, type: 'custom', content: ''}];
+    if (record.type === 'system') return [{id, type: 'system', content: record.content.trim()}];
+    const content = record.message.content;
+    if (record.type === 'user' && Array.isArray(content)) {
+      return content.map(block => ({id: `result-${block.tool_use_id}`, type: 'tool_result', content: ''}));
+    }
+    if (record.type === 'user') {
+      const status = content.match(/<status>(.*)<\/status>/)?.[1];
+      return [status ? {id, type: 'status', content: `Task ${status}`} : {id, type: 'user', content: content.trim()}];
+    }
+    return content.map((block, index) => ({id: `${record.uuid}-${index}`,
+      ...(block.type === 'text' ? {type: 'assistant', content: block.text.trim()}
+        : block.type === 'thinking' ? {type: 'thinking', content: block.thinking}
+          : {type: 'tool_call', content: block.input.file_path})}));
+  });
+}
+
+test('Claude replay writes records the product restores as each captured row kind', () => {
+  const document = claudeFixture();
+  assert.equal(requireBackings(document).length, 6);
+  const shape = document.histories[2].shape;
+  const records = shape.map((row, index) => claudeRecord(row, index, CLAUDE_SESSION, '/project'));
+  assert.deepEqual(records.map(record => record.type), ['ai-title', 'user', 'assistant', 'assistant', 'user', 'assistant', 'user', 'system']);
+  const restored = claudeProductRows(records);
+  const expected = claudeExpectedHistory(shape);
+  assert.equal(restored.length, shape.length);
+  assert.deepEqual(expected.map(row => [row.id, row.type, Buffer.byteLength(row.content)]),
+    shape.map((row, index) => [row.kind === 'tool_result' ? `result-toolu-message-${index}` : `message-${index}-0`, row.kind, row.bytes]));
+  for (const row of expected) assert.equal(historyMatches(row, restored.find(actual => actual.id === row.id)), true, row.id);
+  // The previous oracle expected `message-<index>` ids and captured types from plain assistant strings; it failed every row.
+  const previous = synthesizeHistory(shape);
+  assert.equal(previous.filter(row => historyMatches(row, restored.find(actual => actual.id === row.id))).length, 0);
+  const previousWriter = shape.map((row, index) => ({id: `message-${index}-0`, type: row.kind === 'user' ? 'user' : 'assistant',
+    content: 'x'.repeat(row.bytes) || 'x'}));
+  assert.equal(expected.filter(row => historyMatches(row, previousWriter.find(actual => actual.id === row.id))).length, 2);
+  for (const drift of [row => ({...row, type: 'assistant'}), row => ({...row, content: `${row.content}x`}), row => ({...row, id: 'foreign'})]) {
+    assert.equal(historyMatches(expected[3], restored.map(drift).find(actual => actual.id === expected[3].id)), false);
+  }
+});
+
+test('Claude replay refuses captured rows no fake record restores', () => {
+  for (const [index, row] of [[2, {kind: 'thinking', group: 0, bytes: 0}], [6, {kind: 'status', group: 0, bytes: 5}],
+    [0, {kind: 'custom', group: 0, bytes: 4}], [4, {kind: 'tool_result', group: 0, bytes: 2, result_bytes: 1}],
+    [1, {kind: 'user', group: 0, bytes: 4, image_bytes: [0]}], [5, {kind: 'tool_flow', group: 0, bytes: 3}]]) {
+    const document = claudeFixture();
+    document.histories[2].shape[index] = row;
+    document.measurements = measurements(document.snapshot, document.histories);
+    assert.throws(() => requireBackings(document), new RegExp(`Claude history row ${index} \\(${row.kind}, ${row.bytes} bytes\\) has no fake Claude backing`));
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'upgrade-restore-claude-'));
+  try {
+    const capture = join(directory, 'capture.json');
+    writeFileSync(capture, JSON.stringify(claudeFixture()));
+    execFileSync(process.execPath, [fileURLToPath(new URL('./prepare.mjs', import.meta.url)), capture, directory]);
+    const prepared = JSON.parse(readFileSync(join(directory, 'desk.json'), 'utf8'));
+    const tab = leaves(prepared)[2];
+    const file = join(directory, 'claude-config', 'projects', tab.cwd.replace(/[^A-Za-z0-9]/g, '-'), `${CLAUDE_SESSION}.jsonl`);
+    const written = readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(written, prepared.histories[2].shape.map((row, index) => claudeRecord(row, index, CLAUDE_SESSION, tab.cwd)));
   } finally {
     rmSync(directory, {recursive: true, force: true});
   }

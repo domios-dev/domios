@@ -1,7 +1,8 @@
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {requireBackings, leaves, measurements, synthesizeHistory, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
+import {requireBackings, leaves, measurements, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
+import {claudeRecord} from './claude.mjs';
 import {peer} from './fake-peer.mjs';
 import {utilityKind} from './utility.mjs';
 import {ACP_FIXTURE_PROFILE, acpSession} from './acp.mjs';
@@ -55,15 +56,7 @@ for (const tab of leaves(document)) {
     const project = join(claudeConfig, 'projects', tab.cwd.replace(/[^A-Za-z0-9]/g, '-'));
     mkdirSync(project, {recursive: true});
     const history = document.histories.find(row => row.tab_id === tab.tab_id);
-    const rows = synthesizeHistory(history.shape).map((message, index) => ({
-      type: message.type === 'user' ? 'user' : 'assistant',
-      uuid: message.id,
-      cwd: tab.cwd,
-      sessionId,
-      timestamp: new Date(index).toISOString(),
-      isMeta: message.type === 'thinking',
-      message: {role: message.type === 'user' ? 'user' : 'assistant', content: message.content || 'x'},
-    }));
+    const rows = history.shape.map((row, index) => claudeRecord(row, index, sessionId, tab.cwd));
     writeFileSync(join(project, `${sessionId}.jsonl`), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
   }
 }

@@ -22,6 +22,10 @@ const TERMINAL_TASK_STATUSES = ['done', 'cancelled'];
 // ACP session/load replays only agent-carried rows; system/status rows exist only in the host transcript.
 export const ACP_REPLAYED_KINDS = new Set(['user', 'assistant', 'thinking', 'tool_call']);
 export const ACP_HOST_KINDS = new Set(['system', 'status']);
+// Byte lengths a fake Claude record can restore per row kind; empty text rows are dropped by the product.
+const CLAUDE_ROW_BYTES = {user: bytes => bytes > 0, assistant: bytes => bytes > 0, thinking: bytes => bytes > 0,
+  system: bytes => bytes > 0, tool_call: bytes => bytes > 0, tool_result: bytes => bytes === 0,
+  custom: bytes => bytes === 0, status: bytes => bytes > 5};
 const PAGE_SIZE = 100;
 const SHAPE_KEYS = new Set(['kind', 'group', 'bytes', 'result_bytes', 'input_bytes', 'image_bytes', 'image_data_bytes']);
 const HISTORY_KEYS = new Set(['tab_id', 'page_size', 'shape', 'transcript']);
@@ -149,6 +153,7 @@ export function requireBackings(document) {
     if (tab.agent_type && !FAKE_PROVIDERS.includes(tab.agent_type)) {
       throw new Error(`tab=${tab.tab_id}: fake provider backing missing for ${tab.agent_type}`);
     }
+    if (tab.agent_type === 'claude' && transcript?.status !== 'unavailable') requireClaudeHistory(tab, history.shape);
     const binding = tab.agent_identity?.task_binding;
     if (!binding?.plan_id || !binding?.task_id) continue;
     const plan = document.plans.find(plan => plan.id === binding.plan_id);
@@ -181,6 +186,14 @@ function requireChatBacking(tab, history) {
     throw new Error(`tab=${tab.tab_id}: chat backend session identity differs`);
   }
   if (provider === 'acp') requireAcpHistory(tab, history.shape);
+}
+
+function requireClaudeHistory(tab, shape) {
+  for (const [index, row] of shape.entries()) {
+    if (!CLAUDE_ROW_BYTES[row.kind]?.(row.bytes) || row.image_bytes || 'image_data_bytes' in row) {
+      throw new Error(`tab=${tab.tab_id}: Claude history row ${index} (${row.kind}, ${row.bytes} bytes) has no fake Claude backing`);
+    }
+  }
 }
 
 function requireAcpHistory(tab, shape) {

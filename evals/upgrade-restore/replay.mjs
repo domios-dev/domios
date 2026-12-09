@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch} from './model.mjs';
 import {unavailableVerdict, failedLaunchVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
+import {claudeExpectedHistory} from './claude.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {cliResult} from './cli-result.mjs';
 import {CONNECT_SCRIPT, devApi, isolatedConnection} from './transport.mjs';
@@ -105,7 +106,8 @@ const results = await Promise.all(active.map(async tab => {
         const missing = acpHistoryVerdict(tab, history, messages);
         if (missing) return missing;
       } else {
-        for (const row of synthesizeHistory(history.shape)) {
+        const rows = tab.agent_type === 'claude' ? claudeExpectedHistory(history.shape) : synthesizeHistory(history.shape);
+        for (const row of rows) {
           const observed = messages.find(message => message.id === row.id);
           if (!historyMatches(row, observed)) {
             return {tab_id: tab.tab_id, ready: false, reason: `restored history missing or truncated at item ${row.id}`};

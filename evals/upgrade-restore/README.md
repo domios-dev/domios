@@ -124,6 +124,22 @@ leaf's retained agent session ID. Verification checks both session fields and th
 chat backend provider, requires a loaded app-server without a PTY, and compares
 the replayed history with the captured shape.
 
+Claude PTY leaves resume `fake-claude.mjs` against a session file that `prepare`
+writes into the isolated `claude-config`. Each captured row becomes the Claude Code
+record that the product's parser and host chat rows restore as that same row kind:
+- `user`: a string message.
+- `assistant` and `thinking`: text and thinking blocks.
+- `tool_call`: a `Read` call whose path is the summary.
+- `tool_result`: a user `tool_result` block.
+- `custom`: an `ai-title` record.
+- `status`: a task notification restored as `Task <status>`.
+- `system`: a system record.
+
+Verification expects the host ids (`<uuid>-0`, or `result-<tool_use_id>`), the row
+type and the exact content. Rows no record can restore are refused: empty text rows,
+`custom` or `tool_result` rows with content bytes, status rows of five bytes or fewer,
+images and other kinds.
+
 ACP chat backend leaves (`agent_type = chatbackend_plugin_id = acp`) replay through
 `fake-acp.mjs`, an ACP v1 stdio agent that only restores. It answers `initialize`
 with `loadSession` and no resume capability. `session/load` replays the captured
