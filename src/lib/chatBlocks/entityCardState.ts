@@ -104,7 +104,7 @@ function teamState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
   const team = snapshot.teams.find((candidate) => candidate.id === ref.id);
   if (!team) {
     const closed = closedTeamName(ref.id, snapshot);
-    return closed ? { kind: "missing", reason: `${closed} was closed.` } : missing;
+    return closed ? { kind: "missing", reason: `${closed} was closed.`, closed } : missing;
   }
   const plan = teamPlan(team.id, snapshot);
   return ready({
@@ -286,6 +286,6 @@ export function peerEntityCardState(
   const peerData = data(peer.peerId);
   if (ref.kind === "plan" && peerData.plans.error) return { kind: "unavailable", reason: `Plans on ${name} could not be read: ${peerData.plans.error}` };
   const state = entityCardState({ ...ref, peer: undefined }, peerEntitySnapshot(peer.peerId, inventory, peerData, providerName));
-  if (state.kind === "missing") return { kind: "missing", reason: state.reason ?? `${name} has no ${label} ${ref.id}. It may have closed.` };
+  if (state.kind === "missing") return { ...state, reason: state.reason ?? `${name} has no ${label} ${ref.id}. It may have closed.` };
   return state.kind === "ready" ? { kind: "ready", info: { ...state.info, machine: name } } : state;
 }

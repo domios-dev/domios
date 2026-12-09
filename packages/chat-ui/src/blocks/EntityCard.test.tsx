@@ -157,3 +157,16 @@ test("in a remote tab's chat a plan chip opens on that machine; in a local chat 
   assert.deepEqual(calls, ["open:plan:pl_p:entity"]);
   assert.deepEqual(opened, ["pl_p"]);
 });
+
+test("a chip for a closed entity keeps its name in a closed state; only an unknown id is missing", async () => {
+  const CLOSED: EntityCardState = { kind: "missing", reason: "reason", closed: "plan-title" };
+  const { host } = entityHost({ "team:team_c": CLOSED });
+  const view = await render(`Closed ${marker("team", "team_c")} and unknown ${marker("team", "team_x")}.`, host);
+  try {
+    const [closed, unknown] = [...view.host.querySelectorAll<HTMLButtonElement>('[data-testid="chat-team-link"]')];
+    assert.equal(closed.dataset.refState, "closed");
+    assert.ok(closed.disabled);
+    assert.ok(closed.getAttribute("aria-label")?.includes("plan-title"));
+    assert.equal(unknown.dataset.refState, "missing");
+  } finally { await view.close(); }
+});

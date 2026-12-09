@@ -172,9 +172,9 @@ test("a Team closed here is named by its archived plan's closed_team_id, in the 
   const closed = { plans: [closedPlan], planIndex: [entry("pl_e9", { title: "plan-title", status: "archived", team_id: null, updated_at: 7 })] };
   assert.equal(closedTeamName("team_d1", snapshot(closed)), "plan-title");
   const state = read({ kind: "team", id: "team_d1" }, closed);
-  assert.ok(state.kind === "missing" && state.reason?.includes("plan-title"));
+  assert.ok(state.kind === "missing" && state.reason?.includes("plan-title") && state.closed === "plan-title");
   const unknown = read({ kind: "team", id: "team_never" }, closed);
-  assert.ok(unknown.kind === "missing" && unknown.reason === undefined);
+  assert.ok(unknown.kind === "missing" && unknown.reason === undefined && unknown.closed === undefined);
   assert.equal(closedTeamName("team_live", snapshot({ teams: [team("team_live")], plans: [plan("pl_l", { team_id: "team_live" })] })), null);
 });
 

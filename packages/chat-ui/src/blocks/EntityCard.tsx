@@ -155,9 +155,11 @@ export function EntityChip({ entity: marker }: { entity: EntityRef }) {
   const ready = state.kind === "ready";
   const machine = (ready ? state.info.machine : undefined) ?? entity.peer;
   const fullRef = machine ? `${entity.kind} ${entity.id} on ${machine}` : `${entity.kind} ${entity.id}`;
-  const status = state.kind === "missing" ? "Missing" : state.kind === "unavailable" ? "Unavailable" : state.kind === "loading" && host ? "Loading" : undefined;
-  return <ReferenceChip kind={entity.kind} label={ready ? state.info.title : entity.id} fullRef={fullRef}
-    status={status} disabled={!ready} state={ready ? "resolved" : state.kind}
+  // A closed entity keeps its name, like the card's closed note; only an unknown id is Missing.
+  const closed = state.kind === "missing" ? state.closed : undefined;
+  const status = closed ? "Closed" : state.kind === "missing" ? "Missing" : state.kind === "unavailable" ? "Unavailable" : state.kind === "loading" && host ? "Loading" : undefined;
+  return <ReferenceChip kind={entity.kind} label={ready ? state.info.title : closed ?? entity.id} fullRef={fullRef}
+    status={status} disabled={!ready} state={ready ? "resolved" : closed ? "closed" : state.kind}
     // A chip has no result line; its card form reports a failed open.
     onOpen={() => void Promise.resolve(host?.open(key, "entity")).catch(() => undefined)} />;
 }
