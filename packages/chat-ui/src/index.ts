@@ -154,6 +154,7 @@ export { SettingBlock } from "./blocks/SettingBlock";
 export { isSensitiveKey, parseSettingKey } from "./blocks/settingBlockModel";
 export type { SettingBlockState, SettingControl, SettingInfo, SettingOption, SettingValue } from "./blocks/settingBlockModel";
 export type { AgentBlockInfo, AgentBlockState, AgentRunState } from "./blocks/agentBlockModel";
+export { entityMissingText } from "./blocks/entityCardModel";
 export type { EntityCardInfo, EntityCardState, EntityFact, EntityLifeState, EntityMember, EntityOpenTarget } from "./blocks/entityCardModel";
 export { decodeEntityKey, entityKey } from "./codeterm/entityMarkers";
 export type { EntityKind, EntityRef } from "./codeterm/entityMarkers";

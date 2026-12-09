@@ -81,7 +81,7 @@ export function membersSummary(members: readonly AgentBlockInfo[]): string | nul
 }
 
 /** Shown members stay a short roster; the rest collapse into a count. */
-export const ENTITY_MEMBER_LIMIT = 6;
+export const ENTITY_MEMBER_LIMIT = 4;
 
 export function visibleMembers<T>(members: readonly T[], limit = ENTITY_MEMBER_LIMIT): { shown: readonly T[]; hidden: number } {
   return members.length <= limit ? { shown: members, hidden: 0 } : { shown: members.slice(0, limit - 1), hidden: members.length - limit + 1 };
@@ -92,11 +92,23 @@ export function progressRatio(progress: EntityCardInfo["progress"]): number {
   return Math.min(1, Math.max(0, progress.done / progress.total));
 }
 
-export function entityMissingText(kind: EntityKind, id: string): string {
-  switch (kind) {
-    case "team": return `Team ${id} is not on this machine. It may have closed, or it runs on another machine.`;
-    case "plan": return `Plan ${id} is not on this machine. It may have been deleted, or it belongs to another machine.`;
-    case "workspace": return `Workspace ${id} is not open on this machine. It may have closed.`;
-    case "app": return `App ${id} is not installed or running here. It may have been removed.`;
-  }
+/** The raw id stays out of the copy; the note's tooltip carries it. */
+export function entityMissingText(kind: EntityKind, machine?: string): string {
+  if (kind === "app") return machine ? `This app isn't installed on ${machine}.` : "This app isn't installed here.";
+  return `This ${kind} isn't on ${machine ?? "this machine"}.`;
+}
+
+/** The progress label, unless it only repeats the card title. */
+export function progressLabel(progress: NonNullable<EntityCardInfo["progress"]>, title: string): string {
+  return progress.label === title ? "Tasks" : progress.label;
+}
+
+/** Facts worth a row: a blank value or a "None yet" placeholder says nothing. */
+export function visibleFacts(facts: readonly EntityFact[]): EntityFact[] {
+  return facts.filter((fact) => fact.value.trim() !== "" && fact.value !== "None yet");
+}
+
+/** Meta row: the Team roster count and the paired machine. The kind word is never repeated; empty means no row. */
+export function entitySummary(members: readonly AgentBlockInfo[], machine: string | undefined): string {
+  return [membersSummary(members), machine && `on ${machine}`].filter(Boolean).join(" · ");
 }

@@ -170,3 +170,44 @@ test("a chip for a closed entity keeps its name in a closed state; only an unkno
     assert.equal(unknown.dataset.refState, "missing");
   } finally { await view.close(); }
 });
+
+test("the roster shows three members and a count, and a Team's progress never repeats its title", async () => {
+  const members = ["t1", "t2", "t3", "t4", "t5"].map((id) => member(id, "idle"));
+  const { host } = entityHost({ "team:team_a": { kind: "ready", info: info({ members, progress: { label: "title", done: 1, total: 4 } }) } });
+  const view = await render(marker("team", "team_a"), host);
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-chat-block="entity-team"]')!;
+    assert.equal(card.querySelectorAll("ul > li > button").length, 3);
+    assert.equal(card.querySelector(".ct-entity__more")?.textContent, "+2 more");
+    assert.equal(card.querySelector(".ct-entity__progress-label")?.textContent, "Tasks");
+  } finally { await view.close(); }
+});
+
+test("facts with an empty or placeholder value are omitted, and the summary drops the kind word", async () => {
+  const { host } = entityHost({
+    "plan:pl_a": { kind: "ready", info: info({ members: [], facts: [{ label: "Plan", value: "None yet" }, { label: "Dir", value: " " }, { label: "Workspace", value: "ws" }] }) },
+    "app:dash": { kind: "ready", info: info({ state: "running", members: [], progress: null, board: false }) },
+    "team:team_a": { kind: "ready", info: info({ machine: "box" }) },
+  });
+  const view = await render([marker("plan", "pl_a"), marker("app", "dash"), marker("team", "team_a")].join("\n"), host);
+  try {
+    const [plan, app, team] = ["plan", "app", "team"].map((kind) => view.host.querySelector<HTMLElement>(`[data-chat-block="entity-${kind}"]`)!);
+    assert.deepEqual([...plan.querySelectorAll(".ct-entity__fact dt")].map((dt) => dt.textContent), ["Workspace"]);
+    assert.equal(plan.querySelector("div.ct-card__meta")?.textContent ?? null, null);
+    assert.equal(app.querySelector("div.ct-card__meta")?.textContent ?? null, null);
+    assert.equal(team.querySelector("div.ct-card__meta")?.textContent, "2 agents · 1 working · on box");
+  } finally { await view.close(); }
+});
+
+test("a missing entity says where it isn't without the raw id, which stays in the tooltip", async () => {
+  const { host } = entityHost({});
+  const kinds: EntityKind[] = ["team", "plan", "workspace", "app"];
+  const view = await render(kinds.map((kind) => marker(kind, `${kind}_x`)).join("\n\n"), host);
+  try {
+    const notes = [...view.host.querySelectorAll<HTMLElement>('[data-testid="chat-block"][role="note"]')];
+    assert.deepEqual(notes.map((note) => note.textContent), [
+      "This team isn't on this machine.", "This plan isn't on this machine.", "This workspace isn't on this machine.", "This app isn't installed here.",
+    ]);
+    assert.ok(notes.every((note) => note.title.length > 0));
+  } finally { await view.close(); }
+});

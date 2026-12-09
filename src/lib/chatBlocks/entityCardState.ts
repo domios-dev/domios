@@ -1,4 +1,4 @@
-import type { EntityCardInfo, EntityCardState, EntityFact, EntityMember, EntityRef } from "@codeterm/chat-ui";
+import { entityMissingText, type EntityCardInfo, type EntityCardState, type EntityFact, type EntityMember, type EntityRef } from "@codeterm/chat-ui";
 import type { PlanView as Plan } from "../../components/Canvas/planProjection";
 import type { PlanIndexEntry } from "../../components/Canvas/plansApi";
 import { effectiveTeamId, partitionTeamMembers } from "../../components/Sidebar/workspaceTeamModel";
@@ -113,7 +113,7 @@ function teamState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
     state: team.lifecycle,
     members: teamMembers(team.id, snapshot),
     progress: plan ? { label: plan.title, done: plan.done, total: plan.total } : null,
-    facts: facts(["Workspace", workspaceName(team.workspace_id, snapshot)], ["Plan", plan || !snapshot.plansLoaded ? null : "None yet"]),
+    facts: facts(["Workspace", workspaceName(team.workspace_id, snapshot)]),
     board: plan !== null,
   });
 }
@@ -286,6 +286,6 @@ export function peerEntityCardState(
   const peerData = data(peer.peerId);
   if (ref.kind === "plan" && peerData.plans.error) return { kind: "unavailable", reason: `Plans on ${name} could not be read: ${peerData.plans.error}` };
   const state = entityCardState({ ...ref, peer: undefined }, peerEntitySnapshot(peer.peerId, inventory, peerData, providerName));
-  if (state.kind === "missing") return { ...state, reason: state.reason ?? `${name} has no ${label} ${ref.id}. It may have closed.` };
+  if (state.kind === "missing") return { ...state, reason: state.reason ?? entityMissingText(ref.kind, name) };
   return state.kind === "ready" ? { kind: "ready", info: { ...state.info, machine: name } } : state;
 }
