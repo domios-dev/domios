@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Lock } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { selectedDaemonTransport } from "../../lib/daemonRuntime";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
@@ -173,7 +174,11 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useTabSecureInput(tabId: string, isActive: boolean) {
+export function useTabSecureInput(
+  tabId: string,
+  isActive: boolean,
+  returnFocusToComposer?: () => void,
+) {
   const ctx = useSecureInputContext();
   const [plainChatHintRequestId, setPlainChatHintRequestId] = useState<string | null>(
     null,
@@ -225,20 +230,21 @@ export function useTabSecureInput(tabId: string, isActive: boolean) {
           <p
             role="note"
             data-testid="secure-input-plain-chat-hint"
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200"
+            className="ct-card ct-card--quiet flex w-fit max-w-full items-center gap-2 px-3 py-1.5 text-xs"
+            style={{ color: "var(--ct-muted-fg)" }}
           >
-            {PLAIN_CHAT_CODE_HINT}
+            <Lock size={13} aria-hidden="true" className="shrink-0" />
+            <span>{PLAIN_CHAT_CODE_HINT}</span>
           </p>
         )}
         {tabRequests.map((req) => (
           <SecureInputRequestCard
             key={req.requestId}
             request={req}
-            prominent
-            autoFocus={isActive && req.requestId === primaryPending?.requestId}
             onSubmit={ctx.submit}
             onRefuse={ctx.refuse}
             onDismiss={ctx.dismiss}
+            onReturnFocus={returnFocusToComposer}
           />
         ))}
       </div>

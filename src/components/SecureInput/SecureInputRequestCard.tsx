@@ -1,5 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import { Lock, Send, X } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, Loader2, Lock, X } from "lucide-react";
+import { BlockButton } from "@codeterm/chat-ui";
+import {
+  SECURE_INPUT_EXPIRED,
+  SECURE_INPUT_REFUSED,
+  SECURE_INPUT_UNCERTAIN,
+  secureInputActionLabel,
+  secureInputAssurance,
+  secureInputDeliveredLabel,
+  secureInputMeta,
+  secureInputPlaceholder,
+  secureInputProgressLabel,
+  secureInputTitle,
+} from "./secureInputCopy";
 
 export type SecureInputKind = "code" | "token" | "password" | "key";
 export type SecureInputStatus =
@@ -69,8 +82,6 @@ export interface SecureInputRequestView {
 
 interface Props {
   request: SecureInputRequestView;
-  autoFocus?: boolean;
-  prominent?: boolean;
   onSubmit: (
     requestId: string,
     value: string,
@@ -78,6 +89,8 @@ interface Props {
   ) => Promise<SecureInputRequestView>;
   onRefuse: (requestId: string) => Promise<void>;
   onDismiss?: (requestId: string) => void;
+  /** Called when the card settles while focus was inside it, so the composer takes focus back. */
+  onReturnFocus?: () => void;
 }
 
 const TERMINAL_OR_LOCKED_STATUSES: ReadonlySet<SecureInputStatus> = new Set([
@@ -87,72 +100,9 @@ const TERMINAL_OR_LOCKED_STATUSES: ReadonlySet<SecureInputStatus> = new Set([
   "expired",
 ]);
 
-function consumerSummary(request: SecureInputRequestView): string {
-  switch (request.consumer.type) {
-    case "vault_slot":
-      return request.consumer.overwrite
-        ? `Secret store slot "${request.consumer.name}" (overwrites existing)`
-        : `Secret store slot "${request.consumer.name}"`;
-    case "provider_login": {
-      const parts = [`Provider sign-in on tab ${request.consumer.tab_id}`];
-      if (request.consumer.method_id) parts.push(`method: ${request.consumer.method_id}`);
-      return parts.join(" · ");
-    }
-    case "provider_key": {
-      const parts = [`Provider API key for ${request.consumer.provider_id}`];
-      if (request.consumer.tab_id) parts.push(`tab: ${request.consumer.tab_id}`);
-      if (request.consumer.method_id) parts.push(`method: ${request.consumer.method_id}`);
-      return parts.join(" · ");
-    }
-    case "plugin_input": {
-      const title = request.pluginInput?.displayName || request.consumer.plugin_id;
-      return `${title} · slot "${request.consumer.slot}"`;
-    }
-  }
-}
-
-function pluginPrivacyCopy(request: SecureInputRequestView): {
-  assurance: string;
-  storage: string;
-} | null {
-  if (request.consumer.type !== "plugin_input") return null;
-  const title = request.pluginInput?.displayName || request.consumer.plugin_id;
-  const assurance = request.isRemote && !request.pluginInput
-    ? `Domios passes this directly to ${title} on ${request.targetMachineName}. The agent can't see it.`
-    : `Domios passes this directly to ${title}. The agent can't see it.`;
-  if (request.pluginInput?.mode === "one_shot") {
-    return { assurance, storage: "One-time: not saved" };
-  }
-  if (request.pluginInput?.mode === "persistent" && request.pluginInput.vaultName) {
-    return {
-      assurance,
-      storage: `Saved to Secrets as ${request.pluginInput.vaultName}`,
-    };
-  }
-  return {
-    assurance,
-    storage: `Storage follows the plugin's declared slot on ${request.targetMachineName}.`,
-  };
-}
-
-function kindLabel(kind: SecureInputKind): string {
-  switch (kind) {
-    case "code":
-      return "Verification code";
-    case "token":
-      return "Access token";
-    case "password":
-      return "Password";
-    case "key":
-      return "API key";
-  }
-}
-
-// Plugins declare any opaque value as "token" (a phone number too), so their slot's own wording names it.
-function pluginSlotLabel(request: SecureInputRequestView): string | null {
-  if (request.consumer.type !== "plugin_input" || request.kind !== "token") return null;
-  return request.pluginInput?.reason.trim() || "Enter the requested value";
-}
+const CARD_STYLE = { "--ct-card-tone": "var(--ct-accent)" } as CSSProperties;
+const MUTED: CSSProperties = { color: "var(--ct-muted-fg)" };
+const ERROR_LINE: CSSProperties = { color: "var(--ct-err)" };
 
 function containsSecretVariant(text: string, raw: string): boolean {
   if (raw.length > 0 && text.includes(raw)) return true;
@@ -160,20 +110,41 @@ function containsSecretVariant(text: string, raw: string): boolean {
   return trimmed.length > 0 && text.includes(trimmed);
 }
 
+function settledLine(request: SecureInputRequestView): { text: ReactNode; color: string } {
+  switch (request.status) {
+    case "delivered":
+      return {
+        text: (
+          <>
+            <Check size={13} aria-hidden="true" className="shrink-0" style={{ color: "var(--ct-ok)" }} />
+            <span>{secureInputDeliveredLabel(request)}</span>
+          </>
+        ),
+        color: "var(--ct-muted-fg)",
+      };
+    case "uncertain":
+      return { text: <span>{SECURE_INPUT_UNCERTAIN}</span>, color: "var(--ct-warn)" };
+    case "refused":
+      return { text: <span>{SECURE_INPUT_REFUSED}</span>, color: "var(--ct-muted-fg)" };
+    default:
+      return { text: <span>{SECURE_INPUT_EXPIRED}</span>, color: "var(--ct-muted-fg)" };
+  }
+}
+
 export function SecureInputRequestCard({
   request,
-  autoFocus = false,
-  prominent = false,
   onSubmit,
   onRefuse,
   onDismiss,
+  onReturnFocus,
 }: Props) {
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
-  const focusedRequestIdRef = useRef<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusWithinRef = useRef(false);
 
   useEffect(() => {
     // Never downgrade a locally observed terminal/uncertain status back to pending or submitting (P1-5).
@@ -190,24 +161,30 @@ export function SecureInputRequestCard({
   }, [request]);
 
   const status = settled.status;
+  const isSettled = TERMINAL_OR_LOCKED_STATUSES.has(status);
   const locked = submitting || status !== "pending";
-  const pluginCopy = pluginPrivacyCopy(settled);
-  const slotLabel = pluginSlotLabel(settled);
+  const title = secureInputTitle(settled);
 
   useEffect(() => {
-    if (!autoFocus || status !== "pending") return;
-    if (focusedRequestIdRef.current === settled.requestId) return;
-    focusedRequestIdRef.current = settled.requestId;
-    inputRef.current?.focus();
-  }, [autoFocus, status, settled.requestId]);
+    if (!isSettled || !focusWithinRef.current) return;
+    focusWithinRef.current = false;
+    // The focused field is gone once the card settles; only reclaim focus nobody else has taken since.
+    const active = document.activeElement;
+    if (active && active !== document.body && !sectionRef.current?.contains(active)) return;
+    onReturnFocus?.();
+  }, [isSettled, onReturnFocus]);
+
+  const clearValue = () => {
+    if (inputRef.current) inputRef.current.value = "";
+    setValue("");
+  };
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (locked) return;
     const raw = value;
     if (!raw.trim()) return;
-    if (inputRef.current) inputRef.current.value = "";
-    setValue("");
+    clearValue();
     setSubmitting(true);
     setLocalError(null);
     setSettled((prev) => ({ ...prev, status: "submitting" }));
@@ -220,16 +197,8 @@ export function SecureInputRequestCard({
       setSettled(updated);
     } catch (err) {
       const text = err instanceof Error ? err.message : String(err);
-      const safe = containsSecretVariant(text, raw)
-        ? "Submission failed. Check status before retrying."
-        : text;
-      setLocalError(safe);
-      setSettled((prev) => ({
-        ...prev,
-        status: "uncertain",
-        reasonDetail:
-          "Submission outcome was uncertain; create a new request instead of replaying.",
-      }));
+      setLocalError(containsSecretVariant(text, raw) ? "Submission failed." : text);
+      setSettled((prev) => ({ ...prev, status: "uncertain" }));
     } finally {
       setSubmitting(false);
     }
@@ -237,8 +206,7 @@ export function SecureInputRequestCard({
 
   const handleRefuse = async () => {
     if (submitting || status !== "pending") return;
-    if (inputRef.current) inputRef.current.value = "";
-    setValue("");
+    clearValue();
     setSubmitting(true);
     setLocalError(null);
     try {
@@ -250,135 +218,116 @@ export function SecureInputRequestCard({
     }
   };
 
+  const handleFieldKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearValue();
+  };
+
+  const sectionProps = {
+    ref: sectionRef,
+    "aria-label": `Secret request: ${title}`,
+    "data-request-id": settled.requestId,
+    "data-status": status,
+    onFocus: () => {
+      focusWithinRef.current = true;
+    },
+    onBlur: (event: React.FocusEvent<HTMLElement>) => {
+      const next = event.relatedTarget as Node | null;
+      if (next && !event.currentTarget.contains(next)) focusWithinRef.current = false;
+    },
+  };
+
+  const errorLine = localError && (
+    <p role="alert" className="mt-1 text-[11px]" style={ERROR_LINE}>
+      {localError}
+    </p>
+  );
+
+  if (isSettled) {
+    const line = settledLine(settled);
+    return (
+      <section {...sectionProps} className="ct-card ct-card--quiet px-3 py-1.5 text-xs" style={MUTED}>
+        <div className="flex min-h-6 items-center gap-2">
+          <p role="status" className="flex min-w-0 flex-1 items-center gap-2" style={{ color: line.color }}>
+            {line.text}
+          </p>
+          {onDismiss && (
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => onDismiss(settled.requestId)}
+              className="ct-tool-action shrink-0"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {errorLine}
+      </section>
+    );
+  }
+
+  const meta = secureInputMeta(settled);
   return (
-    <section
-      aria-label={`Secure input request for ${settled.targetMachineName}`}
-      data-request-id={settled.requestId}
-      data-status={status}
-      data-prominent={prominent ? "true" : undefined}
-      className={
-        prominent
-          ? "rounded-xl border-2 border-amber-400/75 bg-zinc-950 p-4 text-zinc-100 shadow-2xl ring-2 ring-amber-400/25"
-          : "rounded-xl border border-amber-500/35 bg-zinc-950/95 p-3.5 text-zinc-100 shadow-xl backdrop-blur-sm"
-      }
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-300">
-          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Secure Input Request</span>
-          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
-            {settled.isRemote
-              ? `Remote: ${settled.targetMachineName}`
-              : `Local: ${settled.targetMachineName}`}
+    <section {...sectionProps} className="ct-card" style={CARD_STYLE}>
+      <div className="ct-card__head">
+        <span className="ct-card__icon" aria-hidden="true">
+          <Lock size={14} />
+        </span>
+        <div className="flex min-w-0 flex-col">
+          <span className="ct-card__title">{title}</span>
+          <span
+            className="ct-card__meta truncate"
+            style={meta.warn ? { color: "var(--ct-warn)" } : undefined}
+          >
+            {meta.text}
           </span>
         </div>
-        {TERMINAL_OR_LOCKED_STATUSES.has(status) && onDismiss && (
-          <button
-            type="button"
-            aria-label="Dismiss secure input request"
-            onClick={() => onDismiss(settled.requestId)}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
       </div>
-
-      <p className="mt-2 text-sm text-zinc-100">{settled.reason}</p>
-      {settled.pluginInput?.reason && settled.pluginInput.reason !== settled.reason && (
-        <p className="mt-1 text-xs text-zinc-400">{settled.pluginInput.reason}</p>
-      )}
-
-      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-zinc-400">
-        <dt className="font-medium text-zinc-300">Destination:</dt>
-        <dd className="truncate">{consumerSummary(settled)}</dd>
-        {!slotLabel && (
-          <>
-            <dt className="font-medium text-zinc-300">Kind:</dt>
-            <dd>{kindLabel(settled.kind)}</dd>
-          </>
+      <div className="ct-card__body">
+        <p className="text-xs" style={{ color: "var(--ct-fg)" }}>
+          {settled.reason}
+        </p>
+        {status === "pending" ? (
+          <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
+            <input
+              ref={inputRef}
+              type="password"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={handleFieldKeyDown}
+              placeholder={secureInputPlaceholder(settled)}
+              aria-label={title}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={locked}
+              className="ct-field min-w-0 flex-1"
+            />
+            <BlockButton onClick={handleRefuse} disabled={locked} className="shrink-0">
+              Refuse
+            </BlockButton>
+            <BlockButton
+              primary
+              type="submit"
+              disabled={locked || !value.trim()}
+              className="shrink-0"
+            >
+              {secureInputActionLabel(settled)}
+            </BlockButton>
+          </form>
+        ) : (
+          <p role="status" className="mt-2 flex h-7 items-center gap-1.5 text-xs" style={MUTED}>
+            <Loader2 size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+            {secureInputProgressLabel(settled)}
+          </p>
         )}
-        {pluginCopy && (
-          <>
-            <dt className="font-medium text-zinc-300">Storage:</dt>
-            <dd>{pluginCopy.storage}</dd>
-          </>
-        )}
-      </dl>
-
-      {status === "pending" && (
-        <form onSubmit={handleSubmit} className="mt-3 flex flex-col gap-2">
-          <input
-            ref={inputRef}
-            type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={slotLabel ? `${slotLabel}…` : `Enter ${kindLabel(settled.kind).toLowerCase()}…`}
-            aria-label="Secret value"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={locked}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 flex-1 basis-40 text-[11px] text-zinc-400">
-              {pluginCopy
-                ? `${pluginCopy.assurance} ${pluginCopy.storage}.`
-                : "Sent directly to the target consumer; never shown to agents or logged."}
-            </span>
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <button
-                type="button"
-                onClick={handleRefuse}
-                disabled={locked}
-                className="rounded-md border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
-              >
-                Refuse
-              </button>
-              <button
-                type="submit"
-                disabled={locked || !value.trim()}
-                className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
-              >
-                <Send className="h-3 w-3" aria-hidden="true" />
-                Send securely
-              </button>
-            </div>
-          </div>
-        </form>
-      )}
-
-      {status === "submitting" && (
-        <p role="status" className="mt-2.5 text-xs font-medium text-amber-200">
-          Sending securely to {settled.targetLabel}…
+        {errorLine}
+        <p className="mt-1.5 text-[11px]" style={MUTED}>
+          {secureInputAssurance(settled)}
         </p>
-      )}
-      {status === "delivered" && (
-        <p role="status" className="mt-2.5 text-xs font-medium text-emerald-400">
-          Delivered directly to {settled.targetLabel}.
-        </p>
-      )}
-      {status === "uncertain" && (
-        <p role="status" className="mt-2.5 text-xs font-medium text-amber-300">
-          {settled.reasonDetail ||
-            "Delivery outcome was uncertain. Do not replay; create a new request if needed."}
-        </p>
-      )}
-      {status === "refused" && (
-        <p role="status" className="mt-2.5 text-xs font-medium text-zinc-400">
-          {settled.reasonDetail || "Request refused."}
-        </p>
-      )}
-      {status === "expired" && (
-        <p role="status" className="mt-2.5 text-xs font-medium text-zinc-400">
-          Request expired before submission.
-        </p>
-      )}
-      {localError && (
-        <p role="alert" className="mt-1.5 text-xs text-rose-400">
-          {localError}
-        </p>
-      )}
+      </div>
     </section>
   );
 }

@@ -14,7 +14,6 @@ export interface ComposerAutoFocusInput {
   userInitiated: boolean;
   windowFocused: boolean;
   coarsePointer: boolean;
-  hasPendingSecureInput: boolean;
   composerFocusable: boolean;
   activeElementKind: ActiveElementFocusKind;
   modalDialogOpen: boolean;
@@ -27,7 +26,6 @@ export type ComposerAutoFocusReason =
   | "not_user_initiated"
   | "window_unfocused"
   | "coarse_pointer"
-  | "pending_secure_input"
   | "composer_not_focusable"
   | "already_focused"
   | "active_editable"
@@ -45,7 +43,6 @@ export function decideComposerAutoFocus(input: ComposerAutoFocusInput): Composer
   if (!input.userInitiated) return { shouldFocus: false, reason: "not_user_initiated" };
   if (!input.windowFocused) return { shouldFocus: false, reason: "window_unfocused" };
   if (input.coarsePointer) return { shouldFocus: false, reason: "coarse_pointer" };
-  if (input.hasPendingSecureInput) return { shouldFocus: false, reason: "pending_secure_input" };
   if (!input.composerFocusable) return { shouldFocus: false, reason: "composer_not_focusable" };
   if (input.activeElementKind === "self") return { shouldFocus: false, reason: "already_focused" };
   if (input.activeElementKind === "editable") return { shouldFocus: false, reason: "active_editable" };
