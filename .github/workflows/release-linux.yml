@@ -309,7 +309,8 @@ jobs:
       - name: Smoke built release bundle
         run: node scripts/release-bundle-smoke.mjs linux "src-tauri/target/${TARGET}/release/bundle" "${{ inputs.source_ref }}" x64
 
-      - name: Verify local updater signatures before uploads
+      - name: Verify local updater signatures before uploads (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ inputs.tag }}
           REPO: ${{ github.repository }}

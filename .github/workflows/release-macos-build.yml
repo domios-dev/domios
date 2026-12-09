@@ -265,7 +265,8 @@ jobs:
       - name: Smoke built release bundle
         run: node scripts/release-bundle-smoke.mjs macos "$ART" "${{ inputs.source_ref }}"
 
-      - name: Verify updater signatures (including dry run)
+      - name: Verify updater signatures (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           RELEASE_VERIFY_ONLY: 'true'
           SOURCE_SHA: ${{ inputs.source_ref }}

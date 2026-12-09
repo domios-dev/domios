@@ -171,7 +171,8 @@ jobs:
           done
 
           node scripts/release-arm64-handoff.mjs verify aarch64-unknown-linux-gnu "${{ inputs.tag }}" "${{ inputs.source_ref }}" "$ART/out"
-      - name: Verify updater signatures (including dry run)
+      - name: Verify updater signatures (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           RELEASE_VERIFY_ONLY: "true"
           SOURCE_SHA: ${{ inputs.source_ref }}

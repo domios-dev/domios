@@ -117,14 +117,21 @@ jobs:
             const evidence = await requireQualificationWithGithub(github, context, sha, {runId: process.env.PROMOTE_RUN_ID || undefined});
             require('node:fs').writeFileSync(process.env.RUNNER_TEMP + '/release-admission.json', JSON.stringify(evidence, null, 2));
 
-      - name: Fetch qualified manifest and digest metadata
+      - name: Assemble manifests from draft metadata and retarget qualification drafts
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
-          CI_STORE_LAN_ENDPOINT: ${{ secrets.CI_STORE_LAN_ENDPOINT }}
-          CI_STORE_PUBLIC_ENDPOINT: ${{ secrets.CI_STORE_PUBLIC_ENDPOINT }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SOURCE_SHA: ${{ steps.release.outputs.source_sha }}
           PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
-        run: bash scripts/ci-artifact.sh get "$PROMOTE_RUN_ID/manifest-dry-run/manifest-local-verification.json" "$RUNNER_TEMP/qualified-release.json"
+          PUBLISH_MIRROR: ${{ inputs.mirror }}
+          # 1.19 transition mirror: rollacode/codeterm-releases write; delete after 1.19 ships.
+          MIRROR_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/manifests"
+          node scripts/release-dry-run-manifest.mjs aggregate-draft "$TAG" "$SOURCE_SHA" "$PROMOTE_RUN_ID" "$RUNNER_TEMP/manifests"
+          cp "$RUNNER_TEMP/manifests/manifest-local-verification.json" "$RUNNER_TEMP/qualified-release.json"
+          node scripts/release-promote.mjs retarget "$TAG" "$SOURCE_SHA" "$PROMOTE_RUN_ID"
 
       - name: Stamp the source release tag after all gates succeed
         env:
@@ -161,19 +168,21 @@ jobs:
       - name: Upload qualified channel manifests
         env:
           TAG: ${{ steps.release.outputs.tag }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
           PUBLISH_MIRROR: ${{ inputs.mirror }}
           MIRROR_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/release-served-metadata.mjs prepare "$RUNNER_TEMP/qualified-release.json" "$TAG" "$SOURCE_SHA" "$PROMOTE_RUN_ID" "$SOURCE_REPO" .
-          gh release upload "$TAG" "$RUNNER_TEMP/release-admission.json" --repo "$SOURCE_REPO" --clobber
-          node scripts/legacy-updater-refusal.mjs .
-          gh release upload "$TAG" domios-latest.json domios-latest-deb.json latest.json latest-deb.json latest-rpm.json --repo "$SOURCE_REPO" --clobber
+          m="$RUNNER_TEMP/manifests"
+          gh release upload "$TAG" "$RUNNER_TEMP/release-admission.json" \
+            "$m/domios-latest.json" "$m/domios-latest-deb.json" \
+            "$m/latest.json" "$m/latest-deb.json" "$m/latest-rpm.json" \
+            --repo "$SOURCE_REPO" --clobber
           if [ "$PUBLISH_MIRROR" = true ]; then
-            GH_TOKEN="$MIRROR_TOKEN" gh release upload "$TAG" domios-latest.json domios-latest-deb.json latest.json latest-deb.json latest-rpm.json --repo "$MIRROR_REPO" --clobber
+            GH_TOKEN="$MIRROR_TOKEN" gh release upload "$TAG" \
+              "$m/domios-latest.json" "$m/domios-latest-deb.json" \
+              "$m/latest.json" "$m/latest-deb.json" "$m/latest-rpm.json" \
+              --repo "$MIRROR_REPO" --clobber
           fi
           node scripts/release-promote.mjs checksums "$TAG" "$RUNNER_TEMP"
 

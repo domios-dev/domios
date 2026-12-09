@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { admitDraft, draftNotes, qualificationTag, requireQualificationPush, prepareDraft, pruneSupersededDrafts,
   resetPlatform, sealDraft, supersededDrafts, uploadDraft } from './release-qualification-draft.mjs';
-import { checksumManifest, promoteQualifiedDrafts } from './release-promote.mjs';
+import { checksumManifest, promoteQualifiedDrafts, retargetQualifiedDrafts } from './release-promote.mjs';
 import { aggregateFromDraft, fetchPlatformEvidence, PLATFORMS, storeAsync } from './release-dry-run-manifest.mjs';
 import { HEADLESS_TARGETS, headlessAssetNames } from './headless-release-package.mjs';
 import { qualifiedMetadata } from './release-served-metadata.mjs';
@@ -410,4 +410,18 @@ test('aggregateFromDraft refuses tampered payload digest, bad signature version,
     const mirrorExe = f.mirrorAssets.find(a => a.name.endsWith('-setup.exe'));
     mirrorExe.digest = 'sha256:' + 'e'.repeat(64);
   }), /differs from its retained receipt/);
+});
+
+test('retargetQualifiedDrafts patches unsealed qualification drafts without MinIO downloads', async () => {
+  const unsealed = { ...draft, body: draftNotes(sourceSha, runId) };
+  const calls = [];
+  await retargetQualifiedDrafts({
+    tag, sourceSha, runId,
+    repositories: [[repository, 'tok']],
+    drafts: { readDraft: async () => unsealed, admitDraft, qualificationTag },
+    run: async args => { calls.push(args); return ''; },
+  });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes(`repos/${repository}/releases/7`));
+  assert.ok(calls[0].includes(`tag_name=${tag}`));
 });

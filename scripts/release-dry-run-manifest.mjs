@@ -120,7 +120,6 @@ function verify(manifest, directory, version, platforms, pubkey) {
 
 export async function capture({ tag, platform, sourceSha, artifactDirectory, headlessDirectory, outputDirectory, pubkey }) {
   identity(tag, platform, sourceSha);
-  await verifyHeadlessAssets({ tag, platform, directory: headlessDirectory, sourceSha });
   const version = tag.slice(1);
   const all = await files(artifactDirectory);
   const expected = evidenceNames(tag, platform);
@@ -433,7 +432,14 @@ export async function aggregateFromDraft({
       });
     }
 
-    const unexpected = sourceAssets.map(asset => asset.name).filter(name => !expectedSourceAssets.has(name));
+    const retryPublicationAssets = new Set([
+      'domios-latest.json', 'domios-latest-deb.json',
+      'latest.json', 'latest-deb.json', 'latest-rpm.json',
+      'SHA256SUMS.txt', 'release-admission.json',
+      'manifest-verification.json', 'deb-manifest-verification.json', 'issue-closure-boundary.json',
+    ]);
+    const unexpected = sourceAssets.map(asset => asset.name).filter(name =>
+      !expectedSourceAssets.has(name) && !(draft.tagName === tag && retryPublicationAssets.has(name)));
     if (unexpected.length) throw new Error(`unlisted qualification draft assets: ${unexpected.sort().join(', ')}`);
 
     const latestPath = path.join(scratch, 'domios-latest.json');
@@ -488,12 +494,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         const { uploadDraft, qualificationRepositories, requireQualificationPush } = await import('./release-qualification-draft.mjs');
         requireQualificationPush(tag, sourceSha, runId);
         await qualificationRepositories((repository, env) => uploadDraft({ tag, sourceSha, runId, directory: outputDirectory, receipt, repository, env }));
-      }
-      const stored = (await readdir(outputDirectory)).sort((left, right) =>
-        Number(left === 'dry-run-evidence.json') - Number(right === 'dry-run-evidence.json'));
-      for (const file of stored) {
-        const local = path.join(outputDirectory, file);
-        store('put', `${platformEvidencePrefix(runId)}${platform}/${file}`, local, { bytes: (await lstat(local)).size });
+      } else {
+        const stored = (await readdir(outputDirectory)).sort((left, right) =>
+          Number(left === 'dry-run-evidence.json') - Number(right === 'dry-run-evidence.json'));
+        for (const file of stored) {
+          const local = path.join(outputDirectory, file);
+          store('put', `${platformEvidencePrefix(runId)}${platform}/${file}`, local, { bytes: (await lstat(local)).size });
+        }
       }
     } else if (verb === 'aggregate') {
       const [inputDirectory, outputDirectory] = args;

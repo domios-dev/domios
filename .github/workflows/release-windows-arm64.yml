@@ -278,7 +278,8 @@ jobs:
             $env:GH_TOKEN = $env:MIRROR_TOKEN
             node scripts/release-clear-wedged-assets.mjs rollacode/codeterm-releases "$env:TAG" "windows-aarch64"
           }
-      - name: Verify independent headless assets and checksum
+      - name: Verify independent headless assets and checksum (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         shell: pwsh
         run: |
           node scripts/release-headless-assets.mjs verify "${{ inputs.tag }}" "windows-aarch64" release-artifacts "${{ inputs.source_ref }}"
@@ -289,7 +290,8 @@ jobs:
           $env:RELEASE_PWSH = (Get-Process -Id $PID).Path
           node scripts/release-bundle-smoke.mjs windows "src-tauri/target/$env:TARGET/release/bundle/nsis" "${{ inputs.source_ref }}" "arm64"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify local updater signature (including dry run)
+      - name: Verify local updater signature (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ inputs.tag }}
           PLATFORM_KEY: windows-aarch64

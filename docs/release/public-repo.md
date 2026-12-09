@@ -186,10 +186,10 @@ It finds its merged PR and selects the green push run by exact SHA, branch, repo
 actors. `promote_run_id` pins receipt lookup and retained packaging to that run. Qualification,
 attempt provenance, expiry, warnings, all platform and Debian receipts, manifest validation, the
 protected `release-publish` environment (single owner gate on `release-manifest-validate.yml`) and the publication switch remain required.
-The admitted run's draft source SHA/run ID are checked once; publication retargets that draft to
-`vX.Y.Z` and publishes it with the qualified manifests, without downloading or re-hashing assets.
-A missing/incomplete own-run draft uses the verified fetch path with parallel platform downloads
-and upload concurrency six; foreign metadata refuses. After publication, only manifests are read:
+The admitted run's hidden draft metadata and GitHub API digests are assembled directly into
+`domios-latest*.json` (`aggregate-draft`) behind the single `release-publish` gate; publication
+retargets that draft to `vX.Y.Z` and publishes it without downloading or re-hashing payloads;
+foreign or incomplete metadata refuses. After publication, only manifests are read:
 signatures, URLs and sha256 fields must match qualification, signed version comments must verify,
 and HEAD requests must return HTTP 200 and the qualified asset sizes in source, Debian and mirror.
 This check plus the qualification evidence authorizes issue closure.

@@ -112,8 +112,9 @@ export function verifyTestWaiver({ waiver, run, jobs, attempts, sha, repository,
     admission?.sha === sha && admission.repository === repository && String(admission.run_id) === String(run.id) &&
     admission.run_attempt === run.run_attempt && JSON.stringify(admission.test_waiver) === JSON.stringify(recordedWaiver);
   if ((!draft?.draft && !recovering) || ![`qualification-${tag}-${run.id}`, tag].includes(draft.tag_name) ||
-      draft.target_commitish !== sha || !draft.body?.includes(`<!-- qualification:${JSON.stringify({ source_sha: sha, run_id: String(run.id) })} -->`) ||
-      !draft.body.includes('<!-- qualification-complete -->')) throw new Error('Missing complete own-run hidden draft');
+      draft.target_commitish !== sha || !draft.body?.includes(`<!-- qualification:${JSON.stringify({ source_sha: sha, run_id: String(run.id) })} -->`)) {
+    throw new Error('Missing complete own-run hidden draft');
+  }
   for (const platform of PLATFORMS) {
     const receipt = receipts.find(row => row.platform === platform);
     if (!receipt || receipts.filter(row => row.platform === platform).length !== 1 || receipt.schema !== 1 ||

@@ -88,10 +88,10 @@ completion receipts. A failed run leaves its hidden partial draft; a rerun clear
 platform's old assets. A new run supersedes older hidden drafts of its version. Dispatch dry runs
 retain private evidence only and create no drafts or public artifacts.
 
-Promotion reads the admitted run's draft metadata, then publishes that draft and the recorded
-qualified manifests without downloading or re-hashing payloads. Missing or incomplete own-run
-drafts use parallel per-platform retained downloads and upload concurrency six; foreign drafts
-refuse. Public verification reads manifests, authenticates their signed version comments and
+Promotion runs behind the single `release-publish` gate in `release-manifest-validate.yml`: it
+assembles `domios-latest*.json` directly from the admitted hidden draft's metadata and GitHub API
+digests (`aggregate-draft`), retargets the draft to `vX.Y.Z`, and publishes without downloading or
+re-hashing payloads; foreign or incomplete drafts refuse. Public verification reads manifests, authenticates their signed version comments and
 compares signatures, URLs and sha256 metadata with qualification, then HEAD-checks every asset's
 status and size, including Debian and the mirror. Issue closure requires that evidence and the
 same qualification identity. Payload signature verification remains in qualification.

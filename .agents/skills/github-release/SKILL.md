@@ -55,8 +55,8 @@ Release workflows split into two protected environments, provisioned and read ba
 
 - **`release-build`** (no required reviewers, `can_admins_bypass=false`, custom branch policy
   `release/next` and `master`): holds signing credentials and is used by all build, signing,
-  credential preflight, dry-run packaging, hidden qualification draft preparation/promotion, local
-  manifest verification, warning reporting, rehearsal (`release-publish.yml`), and strictly post-gate
+  credential preflight, dry-run packaging, hidden qualification draft preparation,
+  warning reporting, rehearsal (`release-publish.yml`), and strictly post-gate
   follow-up jobs (`release-cloud-image.yml`, `plugin-release.yml:publish_core_channel`). A `release/next`
   push runs start to end with zero `pending_deployments` approvals.
 - **`release-publish`** (required reviewer `rollacode`, `can_admins_bypass=false`, custom branch
@@ -258,9 +258,9 @@ fail only in its known dependency-check step; the warning log must prove no miss
 collections and incomplete collections only from the explicitly waived Rust tests. Any
 unrelated or unverifiable aggregate failure refuses. The owner never lists these reports.
 
-All six platform build/sign job groups and consolidated manifest verification must succeed.
+All six platform build/sign job groups must succeed.
 The own-run draft must already be hidden and complete, bind the exact SHA/run, and contain
-every platform's completion receipt and assets matching its SHA256/size inventory. The
+every platform's `qualification-<platform>.json` receipt and assets matching its SHA256/size inventory. The
 waiver path has no missing-draft upload fallback. Evidence expires after three days.
 A master publication retry may continue after the draft became public only when its retained
 release-admission.json proves the identical source, run/attempt and waiver; PR admission still
@@ -325,22 +325,21 @@ API-digest checked against the signed-byte receipts and leave `qualification-PLA
 A failed run keeps its partial hidden drafts and completion receipts. Failed-job reruns reuse
 the same run draft. A newer run starts its own draft; platform startup deletes older hidden
 drafts of that version, never published releases. Uploads target the admitted numeric draft ID,
-so a cancelled older job cannot upload into the replacement. Consolidated local verification
-seals the draft complete after every platform succeeds. Draft preparation refuses a version whose
+so a cancelled older job cannot upload into the replacement. Draft preparation refuses a version whose
 `vX.Y.Z` release is already published: bump package.json before pushing release/next again, since
 such a draft could never be promoted.
 
-Dry-run platform jobs verify every payload signature against local bytes in `capture()`, upload
-verified assets plus `updater-*.json` fragments and `qualification-*.json` receipts to the hidden
-qualification draft, and retain copies in the private MinIO CI store under
-`<run-id>/release-dry-run/<platform>/`. On `release/next` push (and dispatches targeting a run
-with a qualification draft), `release-manifest-dry-run.yml` runs `aggregate-draft`: it reads only
-the tiny draft metadata assets and GitHub server-computed SHA-256 API digests (never re-downloading
-multi-GB payloads from MinIO), verifies all six platform receipts, headless manifests/checksums,
-mirror digests, merged `domios-latest*.json` contracts, and minisign `version:` trusted-comment
-signatures, then seals the hidden drafts. Draftless manual `release.yml` dispatches fall back to
-`aggregate` over retained MinIO bytes. No public release, tag, channel asset or issue-closure
-boundary is created. An older run that did not retain those inputs cannot be retroactively called validated.
+Dry-run platform jobs verify every payload signature against local bytes in `capture()` and upload
+API-digest-verified assets plus `updater-*.json` fragments and `qualification-*.json` receipts to
+the hidden qualification draft (only draftless manual `release.yml` dispatches retain bytes in the
+private MinIO CI store under `<run-id>/release-dry-run/<platform>/`). There is no separate dry-run
+manifest verification job on `release/next`. Instead, during `master` publication behind the single
+`release-publish` gate, `release-manifest-validate.yml` runs `aggregate-draft`: it reads only the
+tiny draft metadata assets (~16 KB) and GitHub server-computed SHA-256 API digests (zero MinIO
+payload downloads), verifies all six platform receipts, headless manifests/checksums, mirror
+digests, merged `domios-latest*.json` contracts, and minisign `version:` trusted-comment signatures,
+then retargets and publishes the draft. No public release, tag, channel asset or issue-closure
+boundary is created before owner approval.
 
 Builds start after the frontend bundle, beside the Rust suites. There are no tier polling jobs.
 The Linux full suite defaults to hosted `ubuntu-24.04`; `CI_LINUX_RUST_FULL_RUNNER=hosted`
@@ -348,11 +347,11 @@ explicitly selects it too. Native Windows, macOS and embeddings have hosted defa
 Embeddings start independently of the platform matrix because they consume no platform artifacts.
 Targets remain per workspace.
 
-The only application publication path is the admin merge of the release PR; its master push
-admits only that run's completed draft by its recorded source SHA and run ID, retargets it to
-`vX.Y.Z`, and publishes it with the qualified manifests. It does not download or hash payloads.
-A missing or incomplete own-run draft restores verified retained bytes; platforms download in
-parallel and uploads use concurrency six. A foreign draft refuses publication. There is no dispatch fallback: a failed publication is
+The only application publication path is the admin merge of the release PR; behind the single
+`release-publish` gate, `release-manifest-validate.yml` assembles `domios-latest*.json` directly
+from the admitted run's hidden draft metadata and API digests (`aggregate-draft`), retargets the
+draft to `vX.Y.Z` (`retarget`), uploads manifests and `SHA256SUMS.txt`, and publishes it without
+downloading or re-hashing payloads. A foreign or incomplete draft refuses publication. There is no dispatch fallback: a failed publication is
 repaired by rerunning the failed jobs of that same master push run, and a further change takes a new
 version. `release-publish.yml` remains as a rehearsal only and refuses `rehearsal=false`:
 
@@ -699,10 +698,11 @@ Manifest URLs must be anonymously reachable public assets. macOS updater uses ar
 .app.tar.gz, Linux AppImage, Windows NSIS .exe; a DMG is not a macOS updater archive.
 Keep signatures/fragments paired to the exact bytes from their producing run.
 
-Qualification assembles and cryptographically verifies all updater payloads with
-`scripts/verify-updater-manifest.mjs`, retaining exact manifests, sha256 and sizes in
-`manifest-local-verification.json`. Publication reads only that small qualified-run record,
-uploads those manifests and publishes the draft. `scripts/release-served-metadata.mjs` then
+Each platform job cryptographically verifies its updater payload signatures against local bytes in
+`capture()` and uploads API-digest-checked assets, `updater-*.json` fragments, and
+`qualification-*.json` receipts to the hidden draft. Publication runs `aggregate-draft` directly
+on those tiny draft metadata assets and GitHub API digests to assemble `domios-latest*.json` and
+`manifest-local-verification.json`, retargets and publishes the draft, and `scripts/release-served-metadata.mjs` then
 compares cache-busted public manifests (source, Debian and mirror) to that record, authenticates
 the signatures' trusted version comments, and checks every signed asset with HEAD: HTTP 200 and
 the qualified size are required. It downloads no payloads and does not re-hash them. Payload
@@ -890,4 +890,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 36 -->
+<!-- revision: 37 -->
