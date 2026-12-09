@@ -45,14 +45,13 @@ fn task_target_round_trips_powershell_quoting_and_xml_entities() {
 }
 
 #[test]
-fn task_direct_supervisor_action_is_recognized() {
-    let task = "<Task><Actions><Exec><Command>C:\\Apps\\Domios\\cli\\domios.exe</Command><Arguments>system supervise --binary app.exe</Arguments></Exec></Actions></Task>";
-    assert_eq!(
-        windows_target(task),
-        Some(r"C:\Apps\Domios\cli\domios.exe".into())
-    );
+fn task_non_supervisor_action_is_ignored() {
     assert_eq!(
         windows_target("<Task><Exec><Command>domios-app.exe</Command></Exec></Task>"),
+        None
+    );
+    assert_eq!(
+        windows_target("<Task><Actions><Exec><Command>C:\\Apps\\Domios\\cli\\domios.exe</Command><Arguments>system supervise --binary app.exe</Arguments></Exec></Actions></Task>"),
         None
     );
 }
@@ -96,9 +95,17 @@ fn every_registration_with_a_missing_target_reports_broken() {
         AutostartState, BrokenReason, InstalledSupervisor, REPAIR_COMMAND,
     };
     let targets = [
-        macos_target(&build_macos_plist(MACOS_AGENT, "/gone/domios", "/Applications/Domios.app/Contents/MacOS/domios-app")),
+        macos_target(&build_macos_plist(
+            MACOS_AGENT,
+            "/gone/domios",
+            "/Applications/Domios.app/Contents/MacOS/domios-app",
+        )),
         linux_target(&build_linux_unit("/gone/domios", "/usr/bin/domios-app")),
-        windows_target("<Exec><Command>C:\\gone\\domios.exe</Command><Arguments>system supervise --binary app.exe</Arguments></Exec>"),
+        windows_target(&windows_task_xml(
+            "DOMAIN\\user",
+            r"C:\gone\domios.exe",
+            r"C:\Apps\domios-app.exe",
+        )),
     ];
     for target in targets {
         assert!(target.is_some());

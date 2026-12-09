@@ -133,7 +133,7 @@ fn macos_bundle_identifier_reads_the_running_bundle_info_plist() {
 }
 
 #[test]
-fn shared_windows_task_tracks_supervisor_exit_and_retries_three_times() {
+fn shared_windows_task_runs_headless_conhost_with_launch_retry_policy() {
     let supervisor = format!("C:\\Users\\{}\\domios & co.exe", "a".repeat(200));
     let xml = windows_task_xml("DOMAIN\\user", &supervisor, "C:\\Apps\\domios-app.exe");
     assert!(xml.contains(

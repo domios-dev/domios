@@ -21,6 +21,7 @@ pub fn build_windows_task_command(supervisor_path: &str, app_binary: &str) -> St
     )
 }
 
+// conhost --headless suppresses Windows Terminal but exits 0; RestartOnFailure covers launch failures.
 pub fn windows_task_xml(user: &str, supervisor: &str, app: &str) -> String {
     let command = xml_escape(WINDOWS_CONHOST);
     let arguments = xml_escape(&windows_arguments(supervisor, app));

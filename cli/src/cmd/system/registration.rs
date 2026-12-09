@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", test))]
 fn xml_element<'a>(raw: &'a str, tag: &str) -> Option<&'a str> {
     let pattern = format!(r"(?s)<{tag}>(.*?)</{tag}>");
     let regex = regex::Regex::new(&pattern).ok()?;
     Some(regex.captures(raw)?.get(1)?.as_str())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", test))]
 fn xml_text(raw: &str, tag: &str) -> Option<String> {
     let value = xml_element(raw, tag)?;
     Some(
@@ -38,12 +38,6 @@ pub(super) fn macos_target(plist: &str) -> Option<PathBuf> {
 
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn windows_target(task: &str) -> Option<PathBuf> {
-    let action = xml_element(task, "Exec")?;
-    let command = xml_text(action, "Command")?;
-    let arguments = xml_text(action, "Arguments")?;
-    if arguments.starts_with("system supervise ") {
-        return Some(command.into());
-    }
     codeterm_util::autostart::parse_windows_task_targets(task)
         .map(|(supervisor, _)| supervisor.into())
 }
