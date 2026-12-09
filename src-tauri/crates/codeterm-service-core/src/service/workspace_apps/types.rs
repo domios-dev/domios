@@ -789,6 +789,11 @@ pub enum WorkspaceAppError {
         action: String,
         message: String,
     },
+    InvalidManifest {
+        path: String,
+        field: Option<String>,
+        message: String,
+    },
     InvalidPackage(String),
     PayloadTooLarge(String),
     OwnerOnly(String),
@@ -818,7 +823,8 @@ impl fmt::Display for WorkspaceAppError {
             | Self::AmbiguousInstance { message, .. }
             | Self::CliEntryMissing { message, .. }
             | Self::PlacementFailed { message, .. }
-            | Self::PlacementTimeout { message, .. } => f.write_str(message),
+            | Self::PlacementTimeout { message, .. }
+            | Self::InvalidManifest { message, .. } => f.write_str(message),
             Self::InvalidPackage(msg)
             | Self::PayloadTooLarge(msg)
             | Self::OwnerOnly(msg)

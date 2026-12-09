@@ -201,6 +201,22 @@ fn app_run_formats_structured_daemon_refusals_cleanly() {
     );
     assert!(no_entry.message.contains("cli.entry"));
 
+    let bad_manifest = prefix_infra_error(format_http_error(
+        &action,
+        422,
+        r#"{"ok":false,"error":"invalid_manifest","path":"/apps/stroika/domios-app.json","field":"id","message":"Invalid app manifest '/apps/stroika/domios-app.json': missing required field 'id'"}"#,
+    ));
+    assert!(bad_manifest.message.contains("domios-app.json"));
+    assert!(bad_manifest.message.contains("'id'"));
+    assert_eq!(
+        bad_manifest
+            .data
+            .as_ref()
+            .and_then(|d| d.get("field"))
+            .and_then(Value::as_str),
+        Some("id")
+    );
+
     let backend_down = prefix_infra_error(format_http_error(
         &action,
         503,

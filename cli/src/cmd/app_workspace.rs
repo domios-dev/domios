@@ -282,6 +282,7 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                     | "backend_not_running"
                     | "ambiguous_instance"
                     | "cli_entry_missing"
+                    | "invalid_manifest"
                     | "zone_full"
                     | "zone_unavailable"
                     | "placement_owner_unavailable"

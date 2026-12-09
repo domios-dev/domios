@@ -7,6 +7,8 @@ use super::paths::AppsPaths;
 use super::types::{AppEmbedSpec, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
 use super::validation::{validate_embeds, validate_slug};
 
+mod manifest;
+
 pub const MANIFEST_FILE: &str = "domios-app.json";
 pub const MAX_SAVE_FILES: usize = 500;
 pub const MAX_SAVE_BYTES: u64 = 50 * 1024 * 1024;
@@ -151,8 +153,7 @@ fn read_manifest(path: &Path) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
             WorkspaceAppError::Internal(format!("read app manifest: {e}"))
         }
     })?;
-    serde_json::from_str(&raw)
-        .map_err(|e| WorkspaceAppError::Internal(format!("parse app manifest: {e}")))
+    manifest::parse_manifest(path, &raw)
 }
 
 #[derive(serde::Deserialize)]
@@ -223,8 +224,13 @@ fn read_saved_candidate(
     }
     let manifest = read_manifest(&path)?;
     if manifest.slug != slug {
-        return Err(WorkspaceAppError::Internal(
-            "Saved app manifest identity does not match storage path".into(),
+        return Err(manifest::invalid_manifest_field(
+            &path,
+            "slug",
+            &format!(
+                "field 'slug' ('{}') does not match storage directory '{slug}'",
+                manifest.slug
+            ),
         ));
     }
     Ok(Some(manifest))

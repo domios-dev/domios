@@ -165,6 +165,20 @@ pub(super) fn map_error(error: WorkspaceAppError) -> Refusal {
                 "message": message,
             })),
         ),
+        WorkspaceAppError::InvalidManifest {
+            path,
+            field,
+            message,
+        } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "ok": false,
+                "error": "invalid_manifest",
+                "path": path,
+                "field": field,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::InvalidPackage(message) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "error": "invalid_package", "message": message })),
