@@ -398,9 +398,9 @@ pub fn move_team(
 
     let mut plan_projects = std::collections::HashMap::new();
     for plan_id in &bound_plan_ids {
-        if let Some(plan) = svc.plan_store.get(plan_id) {
-            if !plan.project_path.trim().is_empty() {
-                plan_projects.insert(plan_id.clone(), plan.project_path);
+        if let Some(project_path) = svc.plan_store.plan_project_path(plan_id) {
+            if !project_path.trim().is_empty() {
+                plan_projects.insert(plan_id.clone(), project_path);
             }
         }
     }
