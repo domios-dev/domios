@@ -21,7 +21,7 @@ fn cron_params(
         schedule: "0 0 * * *".into(),
         task: task.into(),
         description: None,
-        agent: Some("claude".into()),
+        agent: Some("fixture-agent".into()),
         model: None,
         reasoning_effort: None,
         cwd: cwd.map(str::to_string),
