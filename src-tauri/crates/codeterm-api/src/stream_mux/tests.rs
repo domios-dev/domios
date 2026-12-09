@@ -61,21 +61,11 @@ async fn open() -> (
     String,
     impl futures_core::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 ) {
-    open_with(false).await
-}
-
-async fn open_with(
-    flush: bool,
-) -> (
-    String,
-    impl futures_core::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
-) {
     let id = format!("test-{}", uuid::Uuid::new_v4().simple());
     let response = stream_mux_open(
         headers(),
         Query(MuxSessionQuery {
             session: id.clone(),
-            flush,
         }),
     )
     .await
@@ -377,49 +367,4 @@ fn response_head_advertises_exact_serialized_body_bytes_for_client_buffering() {
         .unwrap()
         .iter()
         .any(|pair| pair == &serde_json::json!(["content-length", "820186"])));
-}
-
-#[tokio::test]
-async fn a_flushing_session_ends_each_burst_with_a_comment_chunk() {
-    let (_fixture, state) = fixture();
-    let router = app(
-        Router::new().route("/api/fixture", post(|| async { "done" })),
-        state,
-    );
-    let (session, mut body) = open_with(true).await;
-    let ack = router
-        .oneshot(request(
-            &session,
-            "r",
-            "POST",
-            "/api/fixture",
-            Body::empty(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(ack.status(), StatusCode::ACCEPTED);
-    let mut previous_was_pad = true;
-    loop {
-        let bytes = tokio::time::timeout(Duration::from_secs(2), body.next())
-            .await
-            .expect("frame deadline")
-            .unwrap()
-            .unwrap();
-        if bytes.as_ref() == FLUSH_PAD {
-            assert!(!previous_was_pad, "a pad only follows a frame");
-            previous_was_pad = true;
-            continue;
-        }
-        previous_was_pad = false;
-        let frame: Value = serde_json::from_slice(&bytes[6..bytes.len() - 2]).unwrap();
-        if frame.get("end").is_some() {
-            break;
-        }
-    }
-    let after_end = tokio::time::timeout(Duration::from_secs(2), body.next())
-        .await
-        .expect("pad deadline")
-        .unwrap()
-        .unwrap();
-    assert_eq!(after_end.as_ref(), FLUSH_PAD);
 }

@@ -259,23 +259,3 @@ fn an_interactive_end_frame_is_never_held_by_a_full_window() {
     assert_eq!(model.pop().unwrap(), "end");
     assert!(model.pop().is_none());
 }
-
-#[test]
-fn ready_matches_what_pop_would_write() {
-    let mut model = Model::default();
-    assert!(!model.has_ready());
-    model.register("rpc".into(), Traffic::Bulk, false);
-    model.register("events".into(), Traffic::Bulk, true);
-    credited(&mut model, "rpc", "sent", BULK_WINDOW);
-    assert!(model.has_ready());
-    assert_eq!(model.pop().unwrap(), "sent");
-    credited(&mut model, "rpc", "held", 1);
-    assert!(
-        !model.has_ready(),
-        "a closed bulk window holds credited RPC data"
-    );
-    put(&mut model, "events", "event", Kind::Data);
-    assert!(model.has_ready());
-    assert_eq!(model.pop().unwrap(), "event");
-    assert!(!model.has_ready());
-}

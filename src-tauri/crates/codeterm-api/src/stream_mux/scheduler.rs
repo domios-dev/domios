@@ -178,14 +178,6 @@ impl Scheduler {
 }
 
 impl Receiver {
-    /// Nothing is ready to write; a busy model means a producer is mid-push, so not idle.
-    pub fn idle(&self) -> bool {
-        self.0
-            .model
-            .try_lock()
-            .is_some_and(|model| !model.has_ready() && !model.closed())
-    }
-
     pub async fn recv(&mut self) -> Option<Bytes> {
         loop {
             let ready = self.0.ready.notified();
