@@ -107,7 +107,7 @@
   background: currentColor;
   display: block;
   transform-origin: 50% 100%;
-  animation: ct-dots-squash-jump var(--activity-dot-duration, 1.05s) var(--ct-ease-squash-jump) infinite;
+  animation: ct-dots-squash-jump calc(var(--activity-dot-duration, 1.05s) * 10) var(--ct-ease-squash-jump) infinite;
   transition: opacity 0.45s ease, transform 0.45s ease;
 }
 [data-agent-state="working"] .ct-phase-dots i:nth-child(2) {
@@ -120,7 +120,7 @@
   color: var(--ct-magenta);
 }
 [data-agent-phase="thinking"] .ct-phase-dots i {
-  animation-duration: 1.35s;
+  animation-duration: calc(1.35s * 10);
 }
 [data-agent-phase="thinking"] .ct-phase-dots i:nth-child(2) {
   animation-delay: 0.16s;
@@ -133,7 +133,7 @@
    other phases a phase change only shifts speed/stagger/hue (all eased), never
    snapping the dots. */
 [data-agent-phase="streaming"] .ct-phase-dots i {
-  animation-duration: 0.88s;
+  animation-duration: calc(0.88s * 10);
 }
 [data-agent-phase="streaming"] .ct-phase-dots i:nth-child(2) {
   animation-delay: 0.1s;
@@ -141,19 +141,21 @@
 [data-agent-phase="streaming"] .ct-phase-dots i:nth-child(3) {
   animation-delay: 0.2s;
 }
+/* One iteration holds ten identical hops (durations are ×10): the engine wakes the main
+   thread at every iteration boundary, and dozens of out-of-phase dots woke it every frame. */
 @keyframes ct-dots-squash-jump {
-  0%, 70%, 100% { opacity: 0.64; transform: translateY(0) scaleX(1) scaleY(1); }
-  10% { opacity: 0.9; transform: translateY(15%) scaleX(1.28) scaleY(0.64); }
-  24% { opacity: 1; transform: translateY(-65%) scaleX(0.92) scaleY(1.1); }
-  42% { opacity: 0.95; transform: translateY(8%) scaleX(1.2) scaleY(0.7); }
-  54% { opacity: 0.78; transform: translateY(0) scaleX(1) scaleY(1); }
+  0%, 7%, 10%, 17%, 20%, 27%, 30%, 37%, 40%, 47%, 50%, 57%, 60%, 67%, 70%, 77%, 80%, 87%, 90%, 97%, 100% { opacity: 0.64; transform: translateY(0) scaleX(1) scaleY(1); }
+  1%, 11%, 21%, 31%, 41%, 51%, 61%, 71%, 81%, 91% { opacity: 0.9; transform: translateY(15%) scaleX(1.28) scaleY(0.64); }
+  2.4%, 12.4%, 22.4%, 32.4%, 42.4%, 52.4%, 62.4%, 72.4%, 82.4%, 92.4% { opacity: 1; transform: translateY(-65%) scaleX(0.92) scaleY(1.1); }
+  4.2%, 14.2%, 24.2%, 34.2%, 44.2%, 54.2%, 64.2%, 74.2%, 84.2%, 94.2% { opacity: 0.95; transform: translateY(8%) scaleX(1.2) scaleY(0.7); }
+  5.4%, 15.4%, 25.4%, 35.4%, 45.4%, 55.4%, 65.4%, 75.4%, 85.4%, 95.4% { opacity: 0.78; transform: translateY(0) scaleX(1) scaleY(1); }
 }
 @keyframes ct-dots-squash-jump-compact {
-  0%, 70%, 100% { opacity: 0.64; transform: translateY(0) scaleX(1) scaleY(1); }
-  10% { opacity: 0.9; transform: translateY(15%) scaleX(1.28) scaleY(0.64); }
-  24% { opacity: 1; transform: translateY(-45%) scaleX(0.92) scaleY(1.1); }
-  42% { opacity: 0.95; transform: translateY(8%) scaleX(1.2) scaleY(0.7); }
-  54% { opacity: 0.78; transform: translateY(0) scaleX(1) scaleY(1); }
+  0%, 7%, 10%, 17%, 20%, 27%, 30%, 37%, 40%, 47%, 50%, 57%, 60%, 67%, 70%, 77%, 80%, 87%, 90%, 97%, 100% { opacity: 0.64; transform: translateY(0) scaleX(1) scaleY(1); }
+  1%, 11%, 21%, 31%, 41%, 51%, 61%, 71%, 81%, 91% { opacity: 0.9; transform: translateY(15%) scaleX(1.28) scaleY(0.64); }
+  2.4%, 12.4%, 22.4%, 32.4%, 42.4%, 52.4%, 62.4%, 72.4%, 82.4%, 92.4% { opacity: 1; transform: translateY(-45%) scaleX(0.92) scaleY(1.1); }
+  4.2%, 14.2%, 24.2%, 34.2%, 44.2%, 54.2%, 64.2%, 74.2%, 84.2%, 94.2% { opacity: 0.95; transform: translateY(8%) scaleX(1.2) scaleY(0.7); }
+  5.4%, 15.4%, 25.4%, 35.4%, 45.4%, 55.4%, 65.4%, 75.4%, 85.4%, 95.4% { opacity: 0.78; transform: translateY(0) scaleX(1) scaleY(1); }
 }
 @keyframes ct-dots-cooldown {
   0%, 5%, 12%, 22%, 37%, 58% { opacity: 0.64; transform: translateY(0) scaleX(1) scaleY(1); }
@@ -210,7 +212,7 @@
 }
 .activity-dots--active i,
 .activity-dots--reactivated i {
-  animation: ct-dots-squash-jump var(--activity-dot-duration) var(--ct-ease-squash-jump) infinite;
+  animation: ct-dots-squash-jump calc(var(--activity-dot-duration) * 10) var(--ct-ease-squash-jump) infinite;
 }
 :is(.activity-dots--micro, .activity-dots--workspace-badge):is(.activity-dots--active, .activity-dots--reactivated) i {
   animation-name: ct-dots-squash-jump-compact;
