@@ -318,3 +318,23 @@ fn move_team_reconciles_already_split_team_when_tabs_were_moved_first() {
     assert_eq!(mux.find_workspace_for_tab(&worker).as_deref(), Some(ws_b.as_str()));
     assert_eq!(mux.teams_for_workspace(&ws_a).count(), 0);
 }
+
+#[test]
+fn non_member_team_authority_refusal_names_authorized_manager() {
+    let (mut mux, guide) = MultiplexerState::new();
+    let ws = mux.find_workspace_for_tab(&guide).unwrap();
+    let verdi = mux.create_tab(&ws).unwrap();
+    mux.get_tab_mut(&verdi).unwrap().title = "Verdi".into();
+    mux.set_orchestrator_role(&verdi).unwrap();
+    let team_id = mux.resolve_or_mint_team_for_parent(&verdi).unwrap().team_id;
+
+    let error = crate::team::authorize_team_manager(
+        &mux,
+        &team_id,
+        &TeamMutationCaller::AgentTab(guide),
+    )
+    .unwrap_err();
+    assert!(error.contains("is not a member of Team"), "{error}");
+    assert!(error.contains("Verdi"), "{error}");
+    assert!(error.contains(&verdi), "{error}");
+}

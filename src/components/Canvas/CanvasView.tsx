@@ -894,13 +894,22 @@ export function CanvasView(props: CanvasViewProps) {
 
 function LocalCanvasView({ mode, workspaceId, planId, orchestratorTabId, focusTabId, api, onClose }: CanvasViewProps) {
   useProductViewEvent("canvas_opened");
-  const { setFocusedTab, setActiveTab, selectTabByTab, deleteNotification } = useMultiplexer();
+  const { setFocusedTab, setActiveTab, setActiveWorkspace, selectTabByTab, deleteNotification } = useMultiplexer();
   const clearNotifications = useCallback(
     (ids: string[]) => ids.forEach((id) => deleteNotification(id)),
     [deleteNotification],
   );
   const state = useMuxState();
   const openPlanTarget = usePlanTargetNavigation();
+  const openLiveTeam = useCallback(
+    (team: import("../../lib/types").Team) => {
+      if (team.workspace_id && team.workspace_id !== state.active_workspace_id) {
+        void setActiveWorkspace(team.workspace_id);
+      }
+      canvasFocusStore.openWorkspace({ teamId: team.id });
+    },
+    [state.active_workspace_id, setActiveWorkspace],
+  );
   const onOpenTab = useCallback(
     (tabId: string) => {
       revealAssignedAgentTab(
@@ -997,6 +1006,7 @@ function LocalCanvasView({ mode, workspaceId, planId, orchestratorTabId, focusTa
       onSelectTab={selectTabByTab}
       onClearNotifications={clearNotifications}
       onOpenPlanTarget={openPlanTarget}
+      onOpenLiveTeam={openLiveTeam}
       api={api}
     />
   );

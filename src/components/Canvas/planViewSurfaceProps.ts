@@ -39,5 +39,7 @@ export interface PlanViewSurfaceProps {
   onOpenView?: (mode: "spec" | "plan" | "tasks") => void;
   /** The single plan and task jump; it lands in the owning team view. */
   onOpenPlanTarget?: (target: PlanTarget) => void;
+  /** Switches the Team board to another live Team (for example, from a closed-Team notice). */
+  onOpenLiveTeam?: (team: Team) => void;
   renderTaskActions?: (detail: PlanTaskDetail) => ReactNode;
 }

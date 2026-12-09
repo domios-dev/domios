@@ -34,6 +34,34 @@ pub(crate) fn authorize_team_rename(
     authorize_team_manager(mux, team_id, caller)
 }
 
+fn authorized_manager_hint(mux: &MultiplexerState, team_id: &str) -> String {
+    let mut managers: Vec<String> = mux
+        .team_member_tab_ids(team_id)
+        .into_iter()
+        .filter_map(|tab_id| {
+            let tab = mux.get_tab(&tab_id)?;
+            if !tab.has_team_authority() {
+                return None;
+            }
+            let title = tab.title.trim();
+            if title.is_empty() {
+                Some(format!("Tab {tab_id}"))
+            } else {
+                Some(format!("{title} (Tab {tab_id})"))
+            }
+        })
+        .collect();
+    managers.sort();
+    if managers.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ". Authorized Team manager(s) who can run this: {}",
+            managers.join(", ")
+        )
+    }
+}
+
 pub(crate) fn authorize_team_manager(
     mux: &MultiplexerState,
     team_id: &str,
@@ -60,13 +88,15 @@ pub(crate) fn authorize_team_manager(
         .get_tab(caller_tab_id)
         .ok_or_else(|| format!("Caller tab {caller_tab_id} not found"))?;
     if caller_tab.team_id.as_deref() != Some(team_id) {
+        let hint = authorized_manager_hint(mux, team_id);
         return Err(format!(
-            "Caller tab {caller_tab_id} is not a member of Team {team_id}"
+            "Caller tab {caller_tab_id} is not a member of Team {team_id}{hint}"
         ));
     }
     if !caller_tab.has_team_authority() {
+        let hint = authorized_manager_hint(mux, team_id);
         return Err(format!(
-            "Caller tab {caller_tab_id} is not authorized to manage Team {team_id}"
+            "Caller tab {caller_tab_id} is not authorized to manage Team {team_id}{hint}"
         ));
     }
     Ok(())
