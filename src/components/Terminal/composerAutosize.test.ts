@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COMPOSER_MAX_HEIGHT, resolveComposerAutosize } from "./composerAutosize";
+import { COMPOSER_MAX_HEIGHT, isPureInsertion, planComposerMeasure, resolveComposerAutosize } from "./composerAutosize";
 import { COMPOSER_PANEL_HEIGHT_SHARE, resolveComposerLayout } from "./composerLayoutModel";
 
 const draft = {
@@ -61,4 +61,39 @@ test("scroll activation agrees with autosize at the shared editor cap", () => {
     assert.equal(layout.editorPx, measured.editorPx);
     assert.equal(layout.scrolls, measured.scrollTop > 0);
   }
+});
+
+const measured = { value: "hello world", widthPx: 400, maxPx: 200, heightStyle: "40px", contentPx: 40 };
+const fitting = { memo: measured, value: "hello world", widthPx: 400, maxPx: 200, heightStyle: "40px", scrollPx: 40, clientPx: 40 };
+
+test("overflowing content takes its extent from the live editor without collapsing it", () => {
+  assert.deepEqual(planComposerMeasure({ ...fitting, value: "hello", scrollPx: 800, clientPx: 200, memo: undefined }),
+    { kind: "overflow", contentPx: 800 });
+});
+
+test("an insertion into fitting content keeps the applied height", () => {
+  for (const value of ["hello world!", "hello, world", "Xhello world", "hello world"]) {
+    assert.deepEqual(planComposerMeasure({ ...fitting, value }), { kind: "unchanged", contentPx: 40 });
+  }
+});
+
+test("anything that can shrink fitting content collapses to measure", () => {
+  const cases = [
+    { ...fitting, value: "hello worl" },
+    { ...fitting, value: "hello_world" },
+    { ...fitting, widthPx: 500 },
+    { ...fitting, maxPx: 120 },
+    { ...fitting, heightStyle: "60px" },
+    { ...fitting, memo: undefined },
+  ];
+  for (const input of cases) assert.deepEqual(planComposerMeasure(input), { kind: "collapse" });
+});
+
+test("pure insertion means one inserted run and nothing removed", () => {
+  assert.equal(isPureInsertion("", "abc"), true);
+  assert.equal(isPureInsertion("abc", "abc"), true);
+  assert.equal(isPureInsertion("ac", "abbbc"), true);
+  assert.equal(isPureInsertion("abc", "abd"), false);
+  assert.equal(isPureInsertion("abc", "xbcx"), false);
+  assert.equal(isPureInsertion("abc", "ab"), false);
 });
