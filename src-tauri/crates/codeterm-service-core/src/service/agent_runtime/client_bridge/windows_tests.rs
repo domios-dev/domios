@@ -62,10 +62,11 @@ fn windows_short_names_never_bypass_sensitive_file_approval_or_machine_denial() 
         .unwrap()
         .to_owned();
     if env_alias == ".env" || ssh_alias == ".ssh" {
-        eprintln!(
-            "SKIP: windows_short_names_never_bypass_sensitive_file_approval_or_machine_denial \
-             (NTFS 8.3 short-name creation is disabled on the test volume; \
-             GetShortPathNameW returned unchanged names .env={env_alias:?}, .ssh={ssh_alias:?})"
+        skip_without_8dot3(
+            "windows_short_names_never_bypass_sensitive_file_approval_or_machine_denial",
+            &format!(
+                "GetShortPathNameW returned unchanged names .env={env_alias:?}, .ssh={ssh_alias:?}"
+            ),
         );
         return;
     }
@@ -572,6 +573,15 @@ fn short_path(path: &Path) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_wide(&output[..length as usize]))
 }
 
+fn skip_without_8dot3(test: &str, detail: &str) {
+    let reason =
+        format!("{test}: NTFS 8.3 short-name creation is disabled on the test volume ({detail})");
+    if std::env::var_os("CI").is_some() || std::env::var_os("DOMIOS_REQUIRE_8DOT3").is_some() {
+        panic!("{reason}");
+    }
+    eprintln!("SKIP: {reason}");
+}
+
 #[test]
 fn windows_host_short_paths_do_not_relax_agent_name_denials() {
     let (_temp, root) = tests::root();
@@ -587,12 +597,13 @@ fn windows_host_short_paths_do_not_relax_agent_name_denials() {
     if short_workspace.file_name() == workspace.file_name()
         || short_tools.file_name() == tools.file_name()
     {
-        eprintln!(
-            "SKIP: windows_host_short_paths_do_not_relax_agent_name_denials \
-             (NTFS 8.3 short-name creation is disabled on the test volume; \
-             GetShortPathNameW returned unchanged names workspace={:?}, tools={:?})",
-            short_workspace.file_name(),
-            short_tools.file_name()
+        skip_without_8dot3(
+            "windows_host_short_paths_do_not_relax_agent_name_denials",
+            &format!(
+                "GetShortPathNameW returned unchanged names workspace={:?}, tools={:?}",
+                short_workspace.file_name(),
+                short_tools.file_name()
+            ),
         );
         return;
     }
@@ -680,11 +691,12 @@ fn windows_agent_path_cannot_use_host_aliases_or_reparse_entries() {
         .is_err());
         assert!(terminal::windows::program("utility", &inherited, false).is_ok());
     } else {
-        eprintln!(
-            "SKIP: windows_agent_path_cannot_use_host_aliases_or_reparse_entries 8.3 sub-check \
-             (NTFS 8.3 short-name creation is disabled on the test volume; \
-             GetShortPathNameW returned unchanged name {:?})",
-            short_tools.file_name()
+        skip_without_8dot3(
+            "windows_agent_path_cannot_use_host_aliases_or_reparse_entries 8.3 sub-check",
+            &format!(
+                "GetShortPathNameW returned unchanged name {:?}",
+                short_tools.file_name()
+            ),
         );
     }
     let linked = root.join("linked tools");
