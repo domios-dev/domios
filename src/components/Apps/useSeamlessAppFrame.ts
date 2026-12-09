@@ -1,5 +1,6 @@
-import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reducedMotion } from "../../lib/appearanceMotion";
+import { settleLeave } from "./leaveSettlement";
 
 export const DEFAULT_HAIRLINE_DELAY_MS = 400;
 export const DEFAULT_SWAP_TIMEOUT_MS = 8_000;
@@ -297,6 +298,21 @@ export function useSeamlessAppFrame({
     setState((prev) => (prev.hairline === "leaving" ? { ...prev, hairline: "hidden" } : prev));
   }, []);
 
+  // A leave whose fade never ran (hidden surface, skipped style change) gets no transitionend.
+  const hairlineElRef = useRef<HTMLElement | null>(null);
+  const exitingElRef = useRef<HTMLIFrameElement | null>(null);
+  const bindHairlineRef = useCallback((el: HTMLElement | null) => { hairlineElRef.current = el; }, []);
+  useLayoutEffect(() => {
+    if (state.hairline !== "leaving") return;
+    return settleLeave(hairlineElRef.current, "opacity", () => handleHairlineTransitionEnd("opacity"));
+  }, [state.hairline, handleHairlineTransitionEnd]);
+  const exitingKey = state.exiting?.key ?? null;
+  useLayoutEffect(() => {
+    if (!exitingKey) return;
+    const dispose = settleLeave(exitingElRef.current, "opacity", () => handleExitingTransitionEnd(exitingKey, "opacity"));
+    return () => { dispose(); exitingElRef.current = null; };
+  }, [exitingKey, handleExitingTransitionEnd]);
+
   const bindFrameRef = useCallback(
     (role: SeamlessFrameRole, frameKey: string) => (el: HTMLIFrameElement | null) => {
       if (role === "active") {
@@ -311,6 +327,8 @@ export function useSeamlessAppFrame({
         } else if (stateRef.current.pending?.key === frameKey) {
           pendingIframeRef.current = null;
         }
+      } else if (el) {
+        exitingElRef.current = el;
       }
     },
     [activeIframeRef, pendingIframeRef],
@@ -342,5 +360,6 @@ export function useSeamlessAppFrame({
     handleActiveReady,
     handleExitingTransitionEnd,
     handleHairlineTransitionEnd,
+    bindHairlineRef,
   };
 }
