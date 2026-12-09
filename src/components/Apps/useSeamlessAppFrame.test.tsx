@@ -48,6 +48,19 @@ function dispatchOpacityTransitionEnd(el: Element) {
   el.dispatchEvent(event);
 }
 
+// happy-dom runs no CSS transitions: a leaving element gets a live opacity fade that its transitionend ends.
+let fadesRun = true;
+const originalGetAnimations = HTMLElement.prototype.getAnimations;
+function fakeLeaveFades(this: HTMLElement): Animation[] {
+  if (!fadesRun || !(this.classList.contains("is-exiting") || this.classList.contains("is-leaving"))) return [];
+  let finish = () => {};
+  const fade = { transitionProperty: "opacity", playState: "running" as AnimationPlayState, finished: new Promise<void>((resolve) => { finish = resolve; }) };
+  this.addEventListener("transitionend", (event) => {
+    if ((event as TransitionEvent).propertyName === "opacity") finish();
+  });
+  return [fade as unknown as Animation];
+}
+
 let mounted: { host: HTMLElement; root: Root } | null = null;
 const eventListeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
 let originalMatchMedia: typeof window.matchMedia | undefined;
@@ -93,6 +106,8 @@ async function unmountNode() {
 }
 
 beforeEach(() => {
+  fadesRun = true;
+  HTMLElement.prototype.getAnimations = fakeLeaveFades;
   originalMatchMedia = window.matchMedia;
   setReducedMotion(false);
   __resetWorkspaceAppsStoreForTest();
@@ -118,6 +133,7 @@ afterEach(async () => {
   __resetWorkspaceAppsStoreForTest();
   __setInvokeForTest(null);
   __setListenForTest(null);
+  HTMLElement.prototype.getAnimations = originalGetAnimations;
   if (originalMatchMedia) {
     window.matchMedia = originalMatchMedia;
   }
@@ -366,6 +382,32 @@ describe("Seamless workspace app frame swap", () => {
       frame4.dispatchEvent(new Event("load"));
     });
     expect(host.querySelector('[data-testid="workspace-app-stale-status"]')).toBeNull();
+  });
+
+  it("finishes the hairline and exiting frame at once when their fade never runs", async () => {
+    vi.useFakeTimers();
+    fadesRun = false;
+    const host = await renderNode(<WorkspaceAppView app={makeApp({ revision: 1 })} agentTabs={[]} />);
+    const frame1 = host.querySelector<HTMLIFrameElement>("iframe")!;
+    await act(async () => {
+      frame1.dispatchEvent(new Event("load"));
+    });
+
+    await renderNode(<WorkspaceAppView app={makeApp({ revision: 2 })} agentTabs={[]} />);
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(host.querySelector('[data-testid="workspace-app-reload-hairline"]')?.getAttribute("data-state")).toBe("visible");
+    const frame2 = host.querySelector<HTMLIFrameElement>('iframe[data-frame-role="pending"]')!;
+    await act(async () => {
+      frame2.dispatchEvent(new Event("load"));
+    });
+
+    expect(host.querySelector('[data-testid="workspace-app-reload-hairline"]')).toBeNull();
+    expect(host.querySelector(".app-frame-hairline-bar")).toBeNull();
+    const frames = Array.from(host.querySelectorAll<HTMLIFrameElement>("iframe"));
+    expect(frames).toEqual([frame2]);
+    expect(frame2.getAttribute("data-frame-role")).toBe("active");
   });
 
   it("routes manual Reload on a url source through the seamless hidden-iframe swap", async () => {

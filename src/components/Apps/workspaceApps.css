@@ -1,5 +1,13 @@
 @import "../shared/areaAsk/areaAsk.css";
 
+/* Hidden mounted app surfaces stay visibility:hidden, so their chrome loops (hairline, live dots,
+   spinners) would keep waking the main thread; the host's own exit/restore animations stay live. */
+.workspace-app-surface[data-content-motion="paused"] *,
+.workspace-app-surface[data-content-motion="paused"] *::before,
+.workspace-app-surface[data-content-motion="paused"] *::after {
+  animation-play-state: paused !important;
+}
+
 .workspace-apps-sidebar-list {
   display: flex;
   flex-direction: column;

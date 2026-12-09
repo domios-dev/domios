@@ -340,6 +340,7 @@ export function WorkspaceAppView({
     handleActiveReady,
     handleExitingTransitionEnd,
     handleHairlineTransitionEnd,
+    bindHairlineRef,
   } = useSeamlessAppFrame({
     target: native.backend === "iframe" ? frameTarget : null,
     activeIframeRef: iframeRef,
@@ -911,6 +912,7 @@ export function WorkspaceAppView({
 
         {hairline !== "hidden" && (
           <div
+            ref={bindHairlineRef}
             data-testid="workspace-app-reload-hairline"
             data-state={hairline}
             className={`app-frame-hairline${hairline === "leaving" ? " is-leaving" : ""}${reducedMotionActive ? " is-reduced-motion" : ""}`}

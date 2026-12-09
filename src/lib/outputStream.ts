@@ -170,6 +170,8 @@ function readBoot(): string | null {
 }
 
 function saveBoot(b: string): void {
+  // Every output frame carries the boot; only a change reaches synchronous storage.
+  if (boot === b) return;
   boot = b;
   try {
     sessionStorage.setItem(BOOT_KEY, b);
