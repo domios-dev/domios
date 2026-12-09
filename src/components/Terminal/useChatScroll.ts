@@ -3,7 +3,6 @@ import {
   useCallback,
   useLayoutEffect,
   useRef,
-  useState,
   type MutableRefObject,
   type RefObject,
 } from "react";
@@ -33,6 +32,7 @@ import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatRevealIndex } from "./chatAnchorModel";
 import { useChatScrollGesture } from "./useChatScrollGesture";
 import { chatScrollBookmark, chatScrollRestoreTarget, initialChatScrollAnchor, type ChatScrollState } from "./chatScrollMemory";
+import { useHeldState } from "../../hooks/useHeldState";
 import { isChatScrollReady } from "./chatScrollReadiness";
 import { journalChatNewerRevealed, journalChatViewportMode, type ChatViewportCause } from "./chatViewportJournal";
 
@@ -135,7 +135,8 @@ export function useChatScroll({
   newerRef.current = { count: newerCount, reveal: onNewerEdge, tabId: journalTabId };
   const suppressNewerRevealRef = useRef(false);
   const detachCauseRef = useRef<ChatViewportCause>("restore");
-  const [showScrollDown, setShowScrollDown] = useState(false);
+  // Pins, resizes and scrolls repeat the held value many times a switch.
+  const [showScrollDown, setShowScrollDown] = useHeldState(false);
   const gestureEndRef = useRef<() => void>(() => {});
   const gestureStartRef = useRef<() => void>(() => {});
   const gestureReachedBottomRef = useRef(false);

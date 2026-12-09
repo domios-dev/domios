@@ -5,7 +5,7 @@ import { composerAttachmentError } from "./composerAttachmentAdmission";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useConfig } from "../../hooks/useConfig";
 import { formatAttachmentMarker, type ChatSessionIntent } from "@codeterm/chat-core";
-import { canSendDelayedMessage, sendCurrentDelayedMessage } from "./delayedMessageModel";
+import { canSendDelayedMessage, keepHeldEmpty, sendCurrentDelayedMessage } from "./delayedMessageModel";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { onResync } from "../../lib/resync";
 import { createDelayedMessageFeed } from "./delayedMessageFeed";
@@ -540,7 +540,7 @@ function ChatComposerImpl({
     const feed = createDelayedMessageFeed(tabId, {
       load: listDelayedMessages,
       publish: (messages) => {
-        setDelayedMessages(messages);
+        setDelayedMessages(keepHeldEmpty(messages));
         setDelayedModal((target) => target?.kind === "edit"
           ? (messages.some((message) => message.id === target.message.id && canSendDelayedMessage(message)) ? target : null)
           : target);
@@ -551,7 +551,7 @@ function ChatComposerImpl({
     });
     const heartbeatFeed = createDelayedMessageFeed(tabId, {
       load: listSystemHeartbeats,
-      publish: setSystemHeartbeats,
+      publish: (messages) => setSystemHeartbeats(keepHeldEmpty(messages)),
       subscribe: changed => listen<{ tabId?: string }>("delayed-send-changed", event => changed(event.payload?.tabId)),
     });
     const refresh = () => { void feed.wake(); void heartbeatFeed.wake(); };

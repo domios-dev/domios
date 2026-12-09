@@ -4,6 +4,7 @@ import { useContextCompaction } from "./useContextCompaction";
 import { projectCompactionRows } from "./contextCompactionModel";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useHeldState } from "../../hooks/useHeldState";
 import {
   lastSessionResetIndex,
   captureSendEchoBoundary,
@@ -115,15 +116,16 @@ export function useChatWindowView({
 }) {
   const { sends, hydration, dismissalRevision } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
-  const [backfillLoading, setBackfillLoading] = useState(false);
+  const [backfillLoading, setBackfillLoading] = useHeldState(false);
   const pagingLifetimeRef = useRef<AbortController | null>(null);
   const backfillInFlightRef = useRef<AbortSignal | null>(null);
-  const [pendingReveal, setPendingReveal] = useState<AbortSignal | null>(null);
+  const [pendingReveal, setPendingReveal] = useHeldState<AbortSignal | null>(null);
   const [readingSize, setReadingSize] = useState({ key: windowKey, size: CHAT_PAGE_SIZE });
   const windowSize = readingSize.key === windowKey ? readingSize.size : CHAT_PAGE_SIZE;
   const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
   const initialFillRef = useRef(false);
-  const [backfillNotice, setBackfillNotice] = useState<"exhausted" | "stalled_cursor" | null>(null);
+  // Attach steps rerun the reset below; a repeated reset must not render the chat again.
+  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "stalled_cursor" | null>(null);
 
   useLayoutEffect(() => {
     setBackfillLoading(false);

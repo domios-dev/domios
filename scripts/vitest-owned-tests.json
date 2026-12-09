@@ -620,5 +620,6 @@
   "src/components/Apps/leaveSettlement.test.ts",
   "packages/chat-ui/src/messageMenu.test.tsx",
   "src/components/Terminal/visiblePlanRefs.test.ts",
+  "src/hooks/useHeldState.test.tsx",
   "src/components/Terminal/composerQueueModel.test.ts"
 ]

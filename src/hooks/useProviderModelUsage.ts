@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../lib/bridge";
 import type { ModelGroupUsage } from "../lib/types";
 import { scopedUsageArgs, subscribeUsageUpdates, useUsageMachine } from "./usageMachine";
+import { createUsageReadings, sameJson, type UsageReading } from "./usageReadings";
 
 const EMPTY_USAGE: ModelGroupUsage[] = [];
+const readings = createUsageReadings<ModelGroupUsage[]>(sameJson);
 
 export function modelGroupUsageFromResponse(result: unknown): ModelGroupUsage[] {
   return Array.isArray(result) ? (result as ModelGroupUsage[]) : EMPTY_USAGE;
@@ -22,7 +24,7 @@ export function useProviderModelUsageState(
 ): ProviderModelUsageState {
   const peerId = useUsageMachine();
   const scope = JSON.stringify([peerId, providerId, accountId]);
-  const [reading, setReading] = useState<{ scope: string; usage: ModelGroupUsage[] } | null>(null);
+  const [reading, setReading] = useState<UsageReading<ModelGroupUsage[]> | null>(() => readings.initial(scope));
   const [refreshToken, setRefreshToken] = useState(0);
   const readSequence = useRef(0);
   const refresh = useCallback(() => setRefreshToken((v) => v + 1), []);
@@ -35,6 +37,7 @@ export function useProviderModelUsageState(
       if (active) refresh();
     }, () => {
       ++readSequence.current;
+      readings.forget(scope);
       setReading(null);
     }).then(unlisten => { if (active) stop = unlisten; else unlisten(); });
     return () => { active = false; stop?.(); };
@@ -44,7 +47,7 @@ export function useProviderModelUsageState(
     if (!providerId || !enabled) return;
     const read = ++readSequence.current;
     const publish = (usage: ModelGroupUsage[]) => {
-      if (read === readSequence.current) setReading({ scope, usage });
+      if (read === readSequence.current) setReading(readings.remember(scope, usage));
     };
     void invoke<unknown>("provider_model_usage", { providerId, accountId: accountId ?? undefined, ...scopedUsageArgs(peerId) })
       .then(result => publish(modelGroupUsageFromResponse(result)), () => publish(EMPTY_USAGE));
@@ -53,7 +56,7 @@ export function useProviderModelUsageState(
     };
   }, [providerId, enabled, accountId, peerId, scope, refreshToken]);
 
-  const usage = enabled && reading?.scope === scope ? reading.usage : EMPTY_USAGE;
+  const usage = enabled && reading?.scope === scope ? reading.value : EMPTY_USAGE;
   return { usage, refresh };
 }
 
