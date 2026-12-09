@@ -1,6 +1,8 @@
 import { useEffect, useState, type MutableRefObject } from "react";
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
 import { workspaceAppsSelectionStore } from "../../lib/workspaceAppsSelection";
+import { disarmEarlyAppEventCapture } from "./appEarlyEventCapture";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
 import { ALL_APPS_FEED, feedPrunePlan, type FeedListings } from "./appMountMembership";
 import type { ExtraWorkspaceSnapshot } from "./workspaceAppHostFeeds";
 import { closeWorkspaceAppWindow, markRememberedDetachedState } from "./workspaceAppNativeWindows";
@@ -43,6 +45,9 @@ function planFor(
     isRemote: (appId) => Boolean(workspaceAppsSelectionStore.getAppPeer(appId)),
   });
   if (plan.closed.size > 0) {
+    for (const appId of plan.closed) {
+      disarmEarlyAppEventCapture(nativeSurfaceKey(appId, null));
+    }
     traceDockEvent({
       cause: "feed-prune",
       feed: source.feed,

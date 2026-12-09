@@ -118,3 +118,43 @@ export function feedPrunePlan(input: FeedPruneInput): FeedPrunePlan {
   }
   return { closed, keep: [...keep], knownBy };
 }
+
+export interface MountedSurfaceEntry {
+  surfaceKind: string;
+  surfaceId: string;
+  mode: WorkspaceAppWindowMode;
+}
+
+export interface MountedSurfaceAppIdsInput {
+  entries: Readonly<Record<string, MountedSurfaceEntry>>;
+  activeAppIds: { has(appId: string): boolean };
+  /** Currently selected full-tab app, if active; null when no app tab is selected. */
+  selectedAppId: string | null;
+}
+
+/**
+ * Sorted app IDs whose surfaces stay mounted (and subscribed to host events).
+ * Docked, floating, and selected full-tab apps stay mounted regardless of navigation readiness or
+ * active main view; visibility stays governed separately by `appSurfaceVisible` so nothing paints
+ * over the first-run gate, loading screen, or non-workspace views.
+ */
+export function mountedSurfaceAppIds(input: MountedSurfaceAppIdsInput): string[] {
+  const ids = new Set<string>();
+  for (const entry of Object.values(input.entries)) {
+    if (
+      entry.surfaceKind === "app" &&
+      (entry.mode === "docked" || entry.mode === "floating") &&
+      input.activeAppIds.has(entry.surfaceId)
+    ) {
+      ids.add(entry.surfaceId);
+    }
+  }
+  if (
+    input.selectedAppId !== null &&
+    input.activeAppIds.has(input.selectedAppId) &&
+    input.entries[input.selectedAppId]?.mode !== "detached"
+  ) {
+    ids.add(input.selectedAppId);
+  }
+  return Array.from(ids).sort();
+}

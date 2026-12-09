@@ -19,6 +19,7 @@ import {
   unmountNativeSurface,
   type MountNativeSurfaceParams,
 } from "./nativeSurfaceIpc";
+import { closeSurfaceDaemonRelay } from "./nativeSurfaceDaemonHost";
 import {
   changedSyncEntries,
   decideSurfacePresentation,
@@ -160,14 +161,17 @@ export class NativeSurfaceCoordinator {
   /** Destroys and recreates one surface's webview, e.g. after its web process stopped. */
   recreate(mount: MountNativeSurfaceParams): void {
     const key = mount.key;
+    const willRemount = this.registrations.has(key);
     this.forget(key);
-    this.unmount(key);
-    if (this.registrations.has(key)) this.mount(mount);
+    this.unmount(key, willRemount);
+    if (willRemount) this.mount(mount);
   }
 
-  private unmount(key: string): void {
+  private unmount(key: string, preserveCapture = false): void {
     const previous = this.unmounting.get(key) ?? Promise.resolve();
-    const done = previous.then(() => unmountNativeSurface(key)).catch(() => undefined);
+    const done = previous
+      .then(() => (preserveCapture ? unmountNativeSurface(key, { preserveCapture: true }) : unmountNativeSurface(key)))
+      .catch(() => undefined);
     this.unmounting.set(key, done);
     void done.then(() => {
       if (this.unmounting.get(key) === done) this.unmounting.delete(key);
@@ -216,6 +220,7 @@ export class NativeSurfaceCoordinator {
         if (!current()) return;
         this.mountTokens.delete(key);
         this.mounted.delete(key);
+        closeSurfaceDaemonRelay(key);
         const message = error instanceof Error ? error.message : String(error);
         this.registrations.get(key)?.onMountError(message);
       });

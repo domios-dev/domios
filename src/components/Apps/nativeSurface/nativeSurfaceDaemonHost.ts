@@ -1,6 +1,12 @@
 import { invoke, listen } from "../../../lib/bridge";
 import { peerEventRail } from "../../../lib/peerEventRail";
 import { resolveWorkspaceAppsClient } from "../../../lib/workspaceAppsClient";
+import {
+  armEarlyAppEventCapture,
+  claimEarlyAppEvents,
+  disarmEarlyAppEventCapture,
+  releaseEarlyAppEventSubscription,
+} from "../appEarlyEventCapture";
 import { traceDockEvent } from "../dockZoneTrace";
 import type { ChildToHostMessage, DaemonCall, DaemonReply, HostToChildMessage } from "./nativeSurfaceProtocol";
 
@@ -22,6 +28,8 @@ interface SurfaceRelay {
   page: string | null;
   generation: number;
   subscriptions: Map<number, () => void>;
+  /** Inspect frame ids registered by the current page, removed on unmount or page reload. */
+  inspectFrames: Map<string, { peerId: string | null; frameId: string }>;
   /** The page's client calls reach the daemon in the order it sent them (state, frame updates). */
   clientCalls: Promise<unknown>;
 }
@@ -39,10 +47,49 @@ function releaseAll(relay: SurfaceRelay): void {
   relay.subscriptions.clear();
 }
 
+function releaseInspectFrames(relay: SurfaceRelay): void {
+  if (relay.inspectFrames.size === 0) return;
+  const frames = Array.from(relay.inspectFrames.values());
+  relay.inspectFrames.clear();
+  const appId = relay.appId;
+  for (const { peerId, frameId } of frames) {
+    relay.clientCalls = relay.clientCalls
+      .then(() => {
+        const client = resolveWorkspaceAppsClient(peerId);
+        if (typeof client?.updateInspectFrame === "function") {
+          return client.updateInspectFrame(appId, { frame_id: frameId, action: "remove" });
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
+  }
+}
+
+function trackInspectFrameCall(relay: SurfaceRelay, call: DaemonCall): void {
+  if (call.op !== "client" || call.method !== "updateInspectFrame") return;
+  const payload = call.args[1];
+  if (typeof payload !== "object" || payload === null) return;
+  const { frame_id, action } = payload as { frame_id?: unknown; action?: unknown };
+  if (typeof frame_id !== "string" || frame_id.length === 0) return;
+  const entryKey = `${call.peerId ?? "self"}:${frame_id}`;
+  if (action === "upsert") {
+    relay.inspectFrames.set(entryKey, { peerId: call.peerId, frameId: frame_id });
+  } else if (action === "remove") {
+    relay.inspectFrames.delete(entryKey);
+  }
+}
+
 export function openSurfaceDaemonRelay(key: string, appId: string): void {
   const existing = relays.get(key);
-  if (existing?.appId === appId) return;
-  if (existing) releaseAll(existing);
+  if (existing?.appId === appId) {
+    armEarlyAppEventCapture(key, appId);
+    return;
+  }
+  if (existing) {
+    disarmEarlyAppEventCapture(key);
+    releaseAll(existing);
+    releaseInspectFrames(existing);
+  }
   generations += 1;
   relays.set(key, {
     appId,
@@ -50,16 +97,27 @@ export function openSurfaceDaemonRelay(key: string, appId: string): void {
     page: null,
     generation: generations,
     subscriptions: new Map(),
+    inspectFrames: new Map(),
     clientCalls: Promise.resolve(),
   });
+  armEarlyAppEventCapture(key, appId);
 }
 
 /** The surface's webview is gone: its subscriptions end and late replies are dropped. */
-export function closeSurfaceDaemonRelay(key: string): void {
+export function closeSurfaceDaemonRelay(key: string, options?: { preserveCapture?: boolean }): void {
   const relay = relays.get(key);
-  if (!relay) return;
+  if (!relay) {
+    if (!options?.preserveCapture) disarmEarlyAppEventCapture(key);
+    return;
+  }
   relays.delete(key);
   releaseAll(relay);
+  releaseInspectFrames(relay);
+  if (options?.preserveCapture) {
+    armEarlyAppEventCapture(key, relay.appId);
+  } else {
+    disarmEarlyAppEventCapture(key);
+  }
 }
 
 /**
@@ -72,10 +130,14 @@ function adoptPage(key: string, relay: SurfaceRelay, page: string): void {
   const previous = relay.page;
   const released = relay.subscriptions.size;
   releaseAll(relay);
+  releaseInspectFrames(relay);
   generations += 1;
   relay.generation = generations;
   relay.page = page;
-  if (previous !== null) traceDockEvent({ cause: "relay-page", key, released });
+  if (previous !== null) {
+    armEarlyAppEventCapture(key, relay.appId);
+    traceDockEvent({ cause: "relay-page", key, released });
+  }
 }
 
 export function bindSurfaceDaemonRelay(key: string, binding: SurfaceBinding): void {
@@ -121,6 +183,7 @@ function errorText(error: unknown): string {
 }
 
 function subscribe(
+  key: string,
   relay: SurfaceRelay,
   message: ListenMessage,
   forward: (payload: unknown) => void,
@@ -137,11 +200,25 @@ function subscribe(
   }
   let release: (() => void) | null = null;
   let released = false;
+  let claimed = false;
   relay.subscriptions.set(subId, () => {
     released = true;
+    if (claimed) {
+      claimed = false;
+      releaseEarlyAppEventSubscription(key, event);
+    }
     release?.();
   });
-  listen<unknown>(event, (received) => forward(received.payload)).then(
+  const listening = listen<unknown>(event, (received) => {
+    forward(received.payload);
+  });
+  // `webListen` registers synchronously: claim before the microtask settles so an event
+  // arriving in that window is never recorded by capture and forwarded a second time.
+  claimed = true;
+  for (const buffered of claimEarlyAppEvents(key, event)) {
+    forward(buffered);
+  }
+  listening.then(
     (unlisten) => {
       if (released) {
         unlisten();
@@ -152,6 +229,10 @@ function subscribe(
     },
     (error: unknown) => {
       if (released) return;
+      if (claimed) {
+        claimed = false;
+        releaseEarlyAppEventSubscription(key, event);
+      }
       relay.subscriptions.delete(subId);
       settled(errorText(error));
     },
@@ -189,6 +270,7 @@ export function handleSurfaceDaemonMessage(key: string, message: ChildToHostMess
       return true;
     }
     const { call } = message;
+    trackInspectFrameCall(relay, call);
     const result =
       call.op === "client" ? relay.clientCalls.then(() => runDaemonCall(call)) : runDaemonCall(call);
     if (call.op === "client") relay.clientCalls = result.catch(() => undefined);
@@ -209,7 +291,7 @@ export function handleSurfaceDaemonMessage(key: string, message: ChildToHostMess
     const { event } = message;
     // Each forwarded message or inspect request is logged in DEV; drop progress is too chatty.
     const traced = event !== "workspace-app-drop-progress";
-    subscribe(relay, message, (payload) => {
+    subscribe(key, relay, message, (payload) => {
       if (!eventConcernsApp(payload, relay.appId)) return;
       if (traced) traceDockEvent({ cause: "relay-event", key, event, subId });
       reply({ kind: "daemon-event", subId, payload });

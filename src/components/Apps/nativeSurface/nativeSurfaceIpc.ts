@@ -70,8 +70,8 @@ export function mountNativeSurface(params: MountNativeSurfaceParams): Promise<vo
   return invoke("app_surface_mount", { request: params });
 }
 
-export function unmountNativeSurface(key: string): Promise<void> {
-  closeSurfaceDaemonRelay(key);
+export function unmountNativeSurface(key: string, options?: { preserveCapture?: boolean }): Promise<void> {
+  closeSurfaceDaemonRelay(key, options);
   return invoke("app_surface_unmount", { key });
 }
 

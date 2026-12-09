@@ -22,7 +22,15 @@ import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
 import { traceDockEvent, useMountMembershipTrace } from "./dockZoneTrace";
-import { ALL_APPS_FEED, FeedListings, unlistedAppEvidence, unlistedAppFate } from "./appMountMembership";
+import {
+  ALL_APPS_FEED,
+  FeedListings,
+  mountedSurfaceAppIds,
+  unlistedAppEvidence,
+  unlistedAppFate,
+} from "./appMountMembership";
+import { disarmEarlyAppEventCapture } from "./appEarlyEventCapture";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
 import { useWorkspaceAppPrunes } from "./useWorkspaceAppPrunes";
 import { appSurfaceVisible } from "./appSurfaceVisibility";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
@@ -298,6 +306,24 @@ export function WorkspaceAppHostLayer({
     pruneGateOpenRef,
     flushDetachedBounds,
   });
+
+  const prevLocalActiveIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!allAppsFeed.loaded || allAppsFeed.loading) return;
+    const next = new Set(allAppsFeed.active.map((app) => app.app_id));
+    for (const appId of prevLocalActiveIdsRef.current) {
+      if (!next.has(appId)) disarmEarlyAppEventCapture(nativeSurfaceKey(appId, null));
+    }
+    prevLocalActiveIdsRef.current = next;
+  }, [allAppsFeed.active, allAppsFeed.loaded, allAppsFeed.loading]);
+
+  useEffect(() => {
+    for (const entry of Object.values(windowState.entries)) {
+      if (entry.surfaceKind === "app" && entry.mode === "detached") {
+        disarmEarlyAppEventCapture(nativeSurfaceKey(entry.surfaceId, null));
+      }
+    }
+  }, [windowState.entries]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -696,24 +722,11 @@ export function WorkspaceAppHostLayer({
 
   // Flat sorted order keeps React from reparenting iframes across zone, mode, hide, and order transitions.
   const mountedSurfaces = useMemo(() => {
-    const ids = new Set<string>();
-    for (const entry of Object.values(windowState.entries)) {
-      if (
-        entry.surfaceKind === "app" &&
-        (entry.mode === "docked" || entry.mode === "floating") &&
-        activeAppsById.has(entry.surfaceId)
-      ) {
-        ids.add(entry.surfaceId);
-      }
-    }
-    if (
-      navigationReady &&
-      mainView === "workspace" &&
-      fullSelectedApp &&
-      windowState.entries[fullSelectedApp.app_id]?.mode !== "detached"
-    ) {
-      ids.add(fullSelectedApp.app_id);
-    }
+    const ids = mountedSurfaceAppIds({
+      entries: windowState.entries,
+      activeAppIds: activeAppsById,
+      selectedAppId: fullSelectedApp?.app_id ?? null,
+    });
 
     const items: Array<{
       app: ActiveAppInstance;
@@ -724,7 +737,7 @@ export function WorkspaceAppHostLayer({
       visible: boolean;
     }> = [];
 
-    for (const appId of Array.from(ids).sort()) {
+    for (const appId of ids) {
       const app = activeAppsById.get(appId);
       if (!app) continue;
       const entry = windowState.entries[appId];
