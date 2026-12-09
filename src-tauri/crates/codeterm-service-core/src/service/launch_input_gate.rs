@@ -16,6 +16,7 @@ pub(crate) enum LaunchInputEvidence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LaunchInputRefusal {
     PendingPrompt,
+    DirectoryTrustPrompt,
     ProviderDialog(TabState),
     Deadline,
     ComposerNotRecognised,
@@ -27,6 +28,7 @@ impl LaunchInputRefusal {
     pub(crate) fn reason(self) -> String {
         match self {
             Self::PendingPrompt => "active provider prompt".into(),
+            Self::DirectoryTrustPrompt => "active directory-trust prompt".into(),
             Self::ProviderDialog(state) => format!("provider classified {state:?} dialog"),
             Self::Deadline => "provider composer readiness deadline elapsed".into(),
             Self::ComposerNotRecognised => "provider composer layout was not recognised".into(),
@@ -237,6 +239,7 @@ impl LaunchInputDiagnostic {
             Ok(LaunchInputEvidence::SessionBinding) => "session_binding",
             Ok(LaunchInputEvidence::ProviderComposer) => "provider_composer",
             Err(LaunchInputRefusal::PendingPrompt) => "pending_prompt",
+            Err(LaunchInputRefusal::DirectoryTrustPrompt) => "directory_trust_prompt",
             Err(LaunchInputRefusal::ProviderDialog(_)) => "provider_dialog",
             Err(LaunchInputRefusal::Deadline) => "deadline",
             Err(LaunchInputRefusal::ComposerNotRecognised) => "composer_not_recognised",
@@ -304,8 +307,12 @@ fn decide_launch_input_at_deadline(
     structural_composer: bool,
     observed_tui_without_composer: bool,
 ) -> Result<Option<LaunchInputEvidence>, LaunchInputRefusal> {
+    let directory_trust_prompt = observation.directory_trust_prompt;
+    let pending_prompt = observation.pending_prompt;
     match decide_launch_input(observation, mode)? {
         Some(evidence) => Ok(Some(evidence)),
+        None if expired && directory_trust_prompt => Err(LaunchInputRefusal::DirectoryTrustPrompt),
+        None if expired && pending_prompt => Err(LaunchInputRefusal::PendingPrompt),
         None if expired => Err(launch_readiness_deadline_refusal(
             structural_composer,
             observed_tui_without_composer,
