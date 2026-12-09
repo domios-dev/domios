@@ -120,6 +120,8 @@ pub enum AppAction {
                 "open_handles",
                 "when",
                 "cli",
+                "cli_entry",
+                "cli_runtime",
                 "cli_help",
                 "skill",
                 "backend_cmd",
@@ -188,6 +190,12 @@ pub enum AppAction {
         /// CLI command agents use to drive this app (e.g. vs)
         #[arg(long = "cli", value_name = "CMD")]
         cli: Option<String>,
+        /// Relative path inside the app directory to the runnable CLI script (e.g. cli/stroika.mjs; requires --cli)
+        #[arg(long = "cli-entry", value_name = "PATH", requires = "cli")]
+        cli_entry: Option<String>,
+        /// Optional runtime for --cli-entry (node, python, python3, bun, bash, sh, pwsh; inferred from extension if omitted)
+        #[arg(long = "cli-runtime", value_name = "RUNTIME", requires = "cli_entry")]
+        cli_runtime: Option<String>,
         /// Help command for the app CLI (e.g. "vs --help"; requires --cli)
         #[arg(long = "cli-help", value_name = "CMD", requires = "cli")]
         cli_help: Option<String>,
@@ -376,6 +384,12 @@ pub enum AppAction {
         /// CLI command agents use to drive this app (e.g. vs; omitted keeps existing)
         #[arg(long = "cli", value_name = "CMD")]
         cli: Option<String>,
+        /// Relative path inside the app directory to the runnable CLI script (e.g. cli/stroika.mjs; requires --cli)
+        #[arg(long = "cli-entry", value_name = "PATH", requires = "cli")]
+        cli_entry: Option<String>,
+        /// Optional runtime for --cli-entry (node, python, python3, bun, bash, sh, pwsh; inferred from extension if omitted)
+        #[arg(long = "cli-runtime", value_name = "RUNTIME", requires = "cli_entry")]
+        cli_runtime: Option<String>,
         /// Help command for the app CLI (e.g. "vs --help"; requires --cli)
         #[arg(long = "cli-help", value_name = "CMD", requires = "cli")]
         cli_help: Option<String>,
@@ -453,6 +467,25 @@ pub enum AppAction {
     Focus {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
+    },
+    /// Run a Workspace App's declared CLI entry script bound to its running instance
+    #[command(
+        after_help = "Note: `--instance <APP_ID>` is consumed by Domios right after `<SLUG>`; place `--` before app arguments if the app CLI itself accepts `--instance`.\n\nExamples:\n  domios app run stroika status\n  domios app run stroika march loc_1_5\n  domios app run stroika --instance app_1a2b3c4d -- status --json"
+    )]
+    Run {
+        /// Saved or installed Workspace App slug (e.g. stroika)
+        #[arg(value_name = "SLUG")]
+        slug: String,
+        /// Explicit running instance ID (e.g. app_1a2b3c4d) consumed right after <SLUG> when multiple instances match
+        #[arg(long, value_name = "APP_ID")]
+        instance: Option<String>,
+        /// Arguments forwarded unchanged to the app's CLI entry script
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "ARGS"
+        )]
+        args: Vec<String>,
     },
     /// Show recent stdout/stderr logs captured from a running Workspace App's managed backend
     Logs {

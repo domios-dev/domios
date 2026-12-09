@@ -336,6 +336,7 @@ export function WorkspaceAppHostLayer({
     subscribedPeersKey,
     activeWorkspaceIdRef,
     getViewport: currentViewport,
+    hostReady: allAppsFeed.loaded,
     onRefused: handlePlacementRefused,
   });
 

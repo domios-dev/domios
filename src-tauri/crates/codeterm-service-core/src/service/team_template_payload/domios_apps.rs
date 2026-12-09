@@ -260,17 +260,27 @@ fn parse_cli(value: &ExtensionValue, path: &str) -> Result<AppCliSpec, String> {
         return Err(format!("`{path}` must be a mapping"));
     };
     let mut command = None;
+    let mut entry = None;
+    let mut runtime = None;
     let mut help = None;
     for (key, val) in entries.iter() {
         let field = format!("{path}.{key}");
         match key {
             "command" => command = Some(expect_string(val, &field)?),
+            "entry" => entry = Some(expect_string(val, &field)?),
+            "runtime" => runtime = Some(expect_string(val, &field)?),
             "help" => help = Some(expect_string(val, &field)?),
             other => return Err(format!("unknown field `{path}.{other}`")),
         }
     }
     let command = command.ok_or_else(|| format!("`{path}.command` is required"))?;
-    validate_cli_spec(&AppCliSpec { command, help }).map_err(|error| format!("{path}: {error}"))
+    validate_cli_spec(&AppCliSpec {
+        command,
+        entry,
+        runtime,
+        help,
+    })
+    .map_err(|error| format!("{path}: {error}"))
 }
 
 fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAppSpec, String> {
@@ -466,6 +476,12 @@ fn encode_setup(setup: &AppSetupSpec) -> ExtensionValue {
 fn encode_cli(cli: &AppCliSpec) -> ExtensionValue {
     let mut map = OrderedMap::new();
     map.insert("command".into(), text_scalar(&cli.command));
+    if let Some(entry) = &cli.entry {
+        map.insert("entry".into(), text_scalar(entry));
+    }
+    if let Some(runtime) = &cli.runtime {
+        map.insert("runtime".into(), text_scalar(runtime));
+    }
     if let Some(help) = &cli.help {
         map.insert("help".into(), text_scalar(help));
     }

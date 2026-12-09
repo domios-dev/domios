@@ -3,10 +3,20 @@ import { DEV_BUILD } from "./devBuild";
 export const EVENT_STREAM_READY = "codeterm-event-stream-ready";
 export const EVENT_STREAM_LOST = "codeterm-event-stream-lost";
 let version = 0;
+let currentStreamId: string | null = null;
 let firstConnectedAt: number | undefined;
 let firstCatalogueAt: number | undefined;
 
 export function eventStreamVersion(): number { return version; }
+
+export function currentEventStreamId(): string | null { return currentStreamId; }
+
+export function setEventStreamId(streamId: string | null): void {
+  currentStreamId = streamId;
+  if (streamId) {
+    signalEventStreamReady();
+  }
+}
 
 export function signalEventStreamReady(): void {
   firstConnectedAt ??= performance.now();
@@ -15,6 +25,7 @@ export function signalEventStreamReady(): void {
 }
 
 export function signalEventStreamLost(): void {
+  currentStreamId = null;
   window.dispatchEvent(new Event(EVENT_STREAM_LOST));
 }
 

@@ -112,6 +112,11 @@ pub fn project_capability_apps(
         } else {
             format!("domios app launch {} --scope team|general|tab", app.slug)
         };
+        let run = app
+            .cli
+            .as_ref()
+            .and_then(|cli| cli.entry.as_deref())
+            .map(|_| format!("domios app run {} --help", app.slug));
         entries.push(CapabilityAppEntry {
             slug: app.slug.clone(),
             title: app.title.clone(),
@@ -129,6 +134,7 @@ pub fn project_capability_apps(
             installed_scopes,
             running,
             cli: app.cli.clone(),
+            run,
             skill: app.skill.clone(),
             editable,
             fork_hint,
@@ -167,6 +173,7 @@ pub fn project_available_capability_apps(
                 installed_scopes: Vec::new(),
                 running: Vec::new(),
                 cli: None,
+                run: None,
                 skill: None,
                 editable: false,
                 fork_hint: None,
@@ -319,11 +326,18 @@ impl WorkspaceAppsRegistry {
                 "App '{slug}' does not bundle a SKILL.md document."
             ))
         })?;
-        Ok(json!({
+        let mut response = json!({
             "slug": app.slug,
             "title": app.title,
             "content": content,
-        }))
+        });
+        if let Some(cli) = &app.cli {
+            if cli.entry.is_some() {
+                response["cli"] = json!(cli);
+                response["run"] = json!(format!("domios app run {} --help", app.slug));
+            }
+        }
+        Ok(response)
     }
 
     pub fn read_app_embeds(

@@ -13,12 +13,13 @@ use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
         app_server, deep_link::emit_app_open, AskWorkspaceAppRequest, BindWorkspaceAppRequest,
-        DockWorkspaceAppRequest, DropError, ForkWorkspaceAppRequest, InspectAppQuery,
-        LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
-        PostWorkspaceAppBody, RevealPathError, SetWorkspaceAppOpenHandlesRequest,
-        SubmitInspectResultRequest, UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest,
-        UpdateInspectFrameRequest, UpdateWorkspaceAppStateBody, WorkspaceAppError,
-        WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
+        DropError, ForkWorkspaceAppRequest, InspectAppQuery, LaunchWorkspaceAppRequest,
+        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
+        ResolveAppCliRequest, RevealPathError, SetWorkspaceAppOpenHandlesRequest,
+        SubmitInspectResultRequest, UnforkWorkspaceAppRequest, UpdateInspectFrameRequest,
+        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
+        DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
+        MAX_PLACEMENT_RESULT_BODY_BYTES,
     },
 };
 
@@ -27,6 +28,7 @@ mod domapp;
 mod errors;
 mod focus;
 pub(crate) mod origin_port;
+pub(crate) mod placement;
 pub(crate) mod root;
 mod source;
 use errors::{map_error, Refusal, RouteResult};
@@ -81,6 +83,15 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/apps/{app_id}/ask", post(ask_app))
         .route("/api/apps/{app_id}/bind", post(bind_app))
+        .route(
+            "/api/apps/placement-host",
+            post(placement::update_placement_host),
+        )
+        .route(
+            "/api/apps/{app_id}/placement-result",
+            post(placement::submit_placement_result)
+                .layer(DefaultBodyLimit::max(MAX_PLACEMENT_RESULT_BODY_BYTES)),
+        )
         .route("/api/apps/unfork", post(unfork_app))
         .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
         .route(
@@ -111,6 +122,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/saved/{slug}/embeds", get(get_saved_app_embeds))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
+        .route("/api/apps/resolve-cli", post(resolve_app_cli))
         .route("/api/apps/open-link", post(open_app_link))
         .route("/api/apps/fork", post(fork_app))
         .route("/api/apps/source", post(source::app_source))
@@ -143,9 +155,9 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/{app_id}/runtime/recheck",
             post(recheck_app_runtime),
         )
-        .route("/api/apps/{app_id}/dock", post(dock_app))
-        .route("/api/apps/{app_id}/undock", post(undock_app))
-        .route("/api/apps/{app_id}/focus", post(focus_app))
+        .route("/api/apps/{app_id}/dock", post(placement::dock_app))
+        .route("/api/apps/{app_id}/undock", post(placement::undock_app))
+        .route("/api/apps/{app_id}/focus", post(placement::focus_app))
         .route("/api/apps/{app_id}", delete(close_app))
         .route_layer(middleware::from_fn(local_or_owner_mesh_only))
 }
@@ -665,54 +677,19 @@ fn parse_optional_json_body<T: serde::de::DeserializeOwned + Default>(
     })
 }
 
-async fn dock_app(
+async fn resolve_app_cli(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
     headers: HeaderMap,
-    Path(app_id): Path<String>,
-    body: Bytes,
+    Json(req): Json<ResolveAppCliRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
-    let req: DockWorkspaceAppRequest = parse_optional_json_body(body)?;
     let svc = state.svc.clone();
     run_blocking(move || {
         svc.workspace_apps()
-            .dock(&svc, tab_id.as_deref(), &app_id, req)
+            .resolve_cli_run(&svc, tab_id.as_deref(), req)
     })
     .await
-}
-
-async fn undock_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Path(app_id): Path<String>,
-    body: Bytes,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let req: UndockWorkspaceAppRequest = parse_optional_json_body(body)?;
-    let svc = state.svc.clone();
-    run_blocking(move || {
-        svc.workspace_apps()
-            .undock(&svc, tab_id.as_deref(), &app_id, req)
-    })
-    .await
-}
-
-async fn focus_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Path(app_id): Path<String>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    if !focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::Focus) {
-        return Err(map_error(WorkspaceAppError::Forbidden(
-            "Caller is not permitted to focus workspace apps".into(),
-        )));
-    }
-    let svc = state.svc.clone();
-    run_blocking(move || svc.workspace_apps().focus(&svc, tab_id.as_deref(), &app_id)).await
 }
 
 async fn close_app(

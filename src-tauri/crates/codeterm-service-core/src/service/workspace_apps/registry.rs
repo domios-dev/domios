@@ -54,6 +54,7 @@ pub struct WorkspaceAppsRegistry {
     mesh: MeshStateSlot,
     watchers: Mutex<Option<watch::AppWatchManager>>,
     pub(super) inspect: Arc<super::inspect::InspectRelayHub>,
+    pub(super) placement: Arc<super::placement::PlacementRelayHub>,
     pub(super) restored: std::sync::atomic::AtomicBool,
     pub(super) move_in_progress: std::sync::atomic::AtomicBool,
 }

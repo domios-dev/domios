@@ -66,21 +66,22 @@ const events = new EventSource(apiUrl("events"));
 
 ## 3. The CLI for agents
 
-The app's CLI is the primary agent interface. Ship a small zero-URL command and declare it in the manifest's `cli` field.
+The app's CLI is the primary agent interface. Ship a small zero-URL script inside the app payload directory and declare `cli.entry` in `domios-app.json` (e.g. `{ "command": "myapp", "entry": "cli/myapp.mjs", "help": "myapp --help" }`) so agents invoke it in one short command via `domios app run <slug> <args...>`.
 
-- **Auto-discover the running app:** Honour an explicit `DOMIOS_APP_URL` override and, inside the managed backend, `DOMIOS_APP_PORT`; otherwise use `domios app list --json` filtered by slug (`serve_url`, the process-facing URL, or `backend_runtime.port`) and probe `./api/health`. Never use `frame_url` from a CLI: it is the browser-only site and the OS resolver may not resolve it. Agents never paste URLs or ports.
+- **Zero-config instance & caller binding:** When called through `domios app run <slug> ...`, Domios resolves the caller's nearest running instance (`tab > team > general`, or explicit `--instance` right after `<slug>`) and injects `DOMIOS_APP_URL` (the app's process-facing base URL `.../apps/<app_id>/` from `serve_url`, matching the value given to managed backends; unset for external `--url` apps), `DOMIOS_APP_BACKEND_URL` (direct loopback base URL `http://127.0.0.1:<port>` of the running managed backend; unset when the app has no managed backend), `DOMIOS_APP_PORT` (running managed backend port), `DOMIOS_APP_ID`, `DOMIOS_APP_SLUG`, `DOMIOS_APP_DIR`, `DOMIOS_APP_DATA_DIR`, `DOMIOS_CALLER_TAB_ID`, and `DOMIOS_CALLER_AGENT` (the calling tab's agent name). Honour `DOMIOS_APP_BACKEND_URL` / `DOMIOS_APP_URL` / `DOMIOS_APP_PORT` first (and `DOMIOS_CALLER_AGENT` / `DOMIOS_CALLER_TAB_ID` for default actor attribution so agents do not need a per-app `--agent` flag); fall back to `domios app list --json` filtered by slug (`serve_url` or `backend_runtime.port`) only when run standalone. Never use `frame_url` from a CLI: it is the browser-only site and the OS resolver may not resolve it. Agents never paste URLs, paths, or ports.
+- **Authority & data-dir boundaries:** The app CLI inherits the caller's environment and runs with the caller's OS and Domios authority. Treat `DOMIOS_CALLER_TAB_ID` and `DOMIOS_CALLER_AGENT` as attribution labels only, **not** security credentials or authority proofs. `DOMIOS_APP_DATA_DIR` is per-slug (`<apps_root>/apps-data/<slug>`) and shared across running instances of that slug; namespace per-instance files by `DOMIOS_APP_ID` if an app runs multiple concurrent instances.
 - **Consistent `<noun> <verb>` grammar:** Group subcommands cleanly (`item list|show|add|rm`, `ops apply <file|->`, `comment ls|reply|resolve`, `config get|set`, `undo`, `log`).
-- **Predictable output and errors:** Support `--json` on every command, concise human-readable defaults, and `--help` with runnable examples. Print one plain sentence to stderr with a non-zero exit code on failure — for `409`: `project changed (rev 12), re-read with myapp status`. Accept optional `--expect-rev <N>`; without it, retry at most once only for provably non-conflicting ops.
-- **Ship `doctor`:** Provide `myapp doctor` to verify backend health, required local tools, config validity, and active project state in one command.
+- **Predictable output and errors:** Support `--json` on every command, concise human-readable defaults, and `--help` with runnable examples. Print one plain sentence to stderr with a non-zero exit code on failure — for `409`: `project changed (rev 12), re-read with domios app run myapp status`. Accept optional `--expect-rev <N>`; without it, retry at most once only for provably non-conflicting ops.
+- **Ship `doctor`:** Provide `domios app run myapp doctor` to verify backend health, required local tools, config validity, and active project state in one command.
 
 ```bash
-myapp status
-myapp item add --title "Hero block" --json
-myapp ops apply - <<'JSON'
+domios app run myapp status
+domios app run myapp item add --title "Hero block" --json
+domios app run myapp ops apply - <<'JSON'
 {"expectedRevision":7,"ops":[{"op":"move_item","id":"item_1","x":120,"y":80}]}
 JSON
-myapp comment ls --status open
-myapp doctor --json
+domios app run myapp comment ls --status open
+domios app run myapp doctor --json
 ```
 
 ## 4. Discovery
@@ -88,14 +89,14 @@ myapp doctor --json
 Declare discovery metadata in `domios-app.json` (or via `domios app open` / `domios app save`):
 
 - `when`: up to 16 short trigger phrases describing when an agent should pick this app.
-- `cli`: `{ "command": "myapp", "help": "myapp --help" }`.
+- `cli`: `{ "command": "myapp", "entry": "cli/myapp.mjs", "help": "myapp --help" }` (optional `"runtime"` overrides extension inference; bundled core apps with installed binaries omit `entry`).
 - `skill`: a skill slug paired with a `SKILL.md` that teaches the end-to-end workflow (inspect, apply ops, lint/verify, handle comments, export).
 - `open_handles`: named handles other tabs in the same workspace may post to.
 - `opens`: up to 16 object kinds this app can open via deep links (`window.domios.openApp` / `domios app open-link`, e.g. `["board"]`, `["audio-project"]`), surfaced in `domios capabilities`.
 - `embeds`: up to 16 named interactive or live-status chat embed views (`{ id, title, route, params?, height?, live?, throttle_ms?, open_object? }`) discoverable via `domios app embeds <slug>` and rendered in chat with `<ds-app>` (see the WORKSPACE-APPS guide).
 - `audience` (core and official channel apps): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also visible to Workers).
 
-Agents discover visible saved, bundled, core, and uninstalled official channel apps through `domios capabilities` (one compact line per app showing installed status, `when`, `opens`, scopes, running instances, `cli`, `skill`, and launch or install command; Worker capabilities omit `"managers"`-only channel apps) and `domios app search <words>`.
+Agents discover visible saved, bundled, core, and uninstalled official channel apps through `domios capabilities` (one compact line per app showing installed status, `when`, `opens`, scopes, running instances, `cli` — rendered as `domios app run <slug>` when `cli.entry` is declared — `skill`, and launch or install command; Worker capabilities omit `"managers"`-only channel apps) and `domios app search <words>`.
 
 ```json
 {
@@ -108,7 +109,7 @@ Agents discover visible saved, bundled, core, and uninstalled official channel a
   "open_handles": ["review_note"],
   "opens": ["review-board"],
   "when": ["organize visual review", "collect owner feedback on assets"],
-  "cli": { "command": "rboard", "help": "rboard --help" },
+  "cli": { "command": "rboard", "entry": "cli/rboard.mjs", "help": "rboard --help" },
   "skill": "review-board",
   "audience": "managers"
 }
@@ -237,4 +238,4 @@ Agents inspect running apps through `domios app inspect <app>` (the WORKSPACE-AP
 </ul>
 ```
 
-<!-- revision: 17 -->
+<!-- revision: 20 -->

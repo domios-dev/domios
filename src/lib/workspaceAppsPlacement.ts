@@ -4,6 +4,9 @@ import { normalizeAppPeerId, resolveWorkspaceAppsClient } from "./workspaceAppsC
 import type {
   WorkspaceAppDockZone,
   WorkspaceAppPlacementEvent,
+  WorkspaceAppPlacementHostPayload,
+  WorkspaceAppPlacementResultPayload,
+  WorkspaceAppPlacementResultResponse,
   WorkspaceAppUndockTarget,
 } from "./workspaceAppsTypes";
 
@@ -34,6 +37,25 @@ export function focusWorkspaceApp(
   const client = resolveWorkspaceAppsClient(peerId);
   if (!client.focus) return Promise.reject(new Error("Focus API unavailable"));
   return client.focus(appId);
+}
+
+export function updateWorkspaceAppPlacementHost(
+  payload: WorkspaceAppPlacementHostPayload,
+  peerId?: string | null,
+): Promise<void> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  return client.updatePlacementHost ? client.updatePlacementHost(payload) : Promise.resolve();
+}
+
+export function submitWorkspaceAppPlacementResult(
+  appId: string,
+  payload: WorkspaceAppPlacementResultPayload,
+  peerId?: string | null,
+): Promise<WorkspaceAppPlacementResultResponse | void> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  return client.submitPlacementResult
+    ? client.submitPlacementResult(appId, payload)
+    : Promise.resolve();
 }
 
 export function subscribeWorkspaceAppPlacement(

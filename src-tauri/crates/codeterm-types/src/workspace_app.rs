@@ -40,6 +40,10 @@ pub struct AppEmbedSpec {
 pub struct AppCliSpec {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
 }
 
@@ -61,8 +65,11 @@ const MAX_EMBED_OPEN_OBJECT_LEN: usize = 64;
 const MAX_WHEN_ENTRIES: usize = 16;
 const MAX_WHEN_LEN: usize = 120;
 const MAX_CLI_CMD_LEN: usize = 128;
+const MAX_CLI_ENTRY_LEN: usize = 256;
 const MAX_CLI_HELP_LEN: usize = 240;
 const MAX_SKILL_LEN: usize = 64;
+pub const ALLOWED_CLI_RUNTIMES: &[&str] =
+    &["node", "python", "python3", "bun", "bash", "sh", "pwsh"];
 
 fn bad_request(value: String) -> String {
     value
@@ -294,6 +301,62 @@ pub fn validate_when(phrases: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+pub fn validate_cli_entry(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_CLI_ENTRY_LEN
+        || trimmed.starts_with('/')
+        || trimmed.ends_with('/')
+        || trimmed.contains(['\\', ':', '\0'])
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(bad_request(
+            "App cli.entry must be a relative file path inside the app directory without traversal"
+                .into(),
+        ));
+    }
+    for segment in trimmed.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || is_windows_reserved_name(segment)
+        {
+            return Err(bad_request(
+                "App cli.entry contains a forbidden path segment".into(),
+            ));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_cli_runtime(raw: &str) -> Result<String, String> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if ALLOWED_CLI_RUNTIMES.contains(&normalized.as_str()) {
+        Ok(normalized)
+    } else {
+        Err(bad_request(format!(
+            "Unsupported app cli.runtime '{raw}'; expected one of: {}",
+            ALLOWED_CLI_RUNTIMES.join(", ")
+        )))
+    }
+}
+
+pub fn infer_cli_runtime(entry: &str) -> Result<&'static str, String> {
+    let file_name = entry.rsplit('/').next().unwrap_or(entry);
+    let ext = file_name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("mjs" | "js" | "cjs") => Ok("node"),
+        Some("py") => Ok("python"),
+        Some("sh") => Ok("sh"),
+        Some("ps1") => Ok("pwsh"),
+        _ => Err(bad_request(format!(
+            "Cannot infer runtime for app cli.entry '{entry}'; use .mjs/.js/.cjs/.py/.sh/.ps1 or declare cli.runtime"
+        ))),
+    }
+}
+
 pub fn validate_cli_spec(spec: &AppCliSpec) -> Result<AppCliSpec, String> {
     let command = spec.command.trim();
     if command.is_empty()
@@ -303,6 +366,18 @@ pub fn validate_cli_spec(spec: &AppCliSpec) -> Result<AppCliSpec, String> {
         return Err(bad_request(format!(
             "App cli.command must be 1..={MAX_CLI_CMD_LEN} non-control characters"
         )));
+    }
+    let entry = spec.entry.as_deref().map(validate_cli_entry).transpose()?;
+    let runtime = spec
+        .runtime
+        .as_deref()
+        .map(validate_cli_runtime)
+        .transpose()?;
+    if runtime.is_some() && entry.is_none() {
+        return Err(bad_request("App cli.runtime requires cli.entry".into()));
+    }
+    if let (Some(entry_path), None) = (entry.as_deref(), runtime.as_deref()) {
+        infer_cli_runtime(entry_path)?;
     }
     let help = match spec.help.as_deref() {
         Some(raw) => {
@@ -323,6 +398,8 @@ pub fn validate_cli_spec(spec: &AppCliSpec) -> Result<AppCliSpec, String> {
     };
     Ok(AppCliSpec {
         command: command.to_string(),
+        entry,
+        runtime,
         help,
     })
 }

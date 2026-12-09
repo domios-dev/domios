@@ -14,6 +14,8 @@ fn entry(
         audience,
         cli: cli.map(|(command, help)| AppCliSpec {
             command: command.to_string(),
+            entry: None,
+            runtime: None,
             help: help.map(str::to_string),
         }),
     }

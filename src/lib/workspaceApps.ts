@@ -30,8 +30,10 @@ export { askWorkspaceApp, createWorkspaceAppsClient, normalizeAppPeerId } from "
 export {
   dockWorkspaceApp,
   focusWorkspaceApp,
+  submitWorkspaceAppPlacementResult,
   subscribeWorkspaceAppPlacement,
   undockWorkspaceApp,
+  updateWorkspaceAppPlacementHost,
 } from "./workspaceAppsPlacement";
 export {
   applyWorkspaceAppOrder,

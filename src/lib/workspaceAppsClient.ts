@@ -16,6 +16,7 @@ import type {
   OpenAppLinkSuccess,
   RevealWorkspaceAppPathResult,
   SavedWorkspaceApp,
+  WorkspaceAppPlacementResultResponse,
   WorkspaceAppStateResponse,
   WorkspaceAppsClient,
   WorkspaceAppsClientOverride,
@@ -290,6 +291,17 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     async submitInspectResult(appId, payload) {
       if (targetPeer) return;
       await localJson("POST", `/api/apps/${encodeURIComponent(appId)}/inspect-result`, payload);
+    },
+    updatePlacementHost(payload) {
+      return requestVoid("POST", "/api/apps/placement-host", payload, targetPeer);
+    },
+    submitPlacementResult(appId, payload) {
+      return requestJson<WorkspaceAppPlacementResultResponse>(
+        "POST",
+        `/api/apps/${encodeURIComponent(appId)}/placement-result`,
+        payload,
+        targetPeer,
+      );
     },
     async releaseLocalOrigin(peerId, appId, frameId) {
       const query = new URLSearchParams({ peer: peerId, app: appId, frame: frameId });

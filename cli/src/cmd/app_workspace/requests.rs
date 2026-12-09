@@ -59,14 +59,26 @@ pub(super) fn build_scope_json(
     }
 }
 
-fn attach_discovery_fields(
-    body: &mut Value,
-    opens: &[String],
-    when: &[String],
-    cli: Option<&str>,
-    cli_help: Option<&str>,
-    skill: Option<&str>,
-) -> Result<(), CliError> {
+struct DiscoveryFields<'a> {
+    opens: &'a [String],
+    when: &'a [String],
+    cli: Option<&'a str>,
+    cli_entry: Option<&'a str>,
+    cli_runtime: Option<&'a str>,
+    cli_help: Option<&'a str>,
+    skill: Option<&'a str>,
+}
+
+fn attach_discovery_fields(body: &mut Value, fields: DiscoveryFields<'_>) -> Result<(), CliError> {
+    let DiscoveryFields {
+        opens,
+        when,
+        cli,
+        cli_entry,
+        cli_runtime,
+        cli_help,
+        skill,
+    } = fields;
     if !opens.is_empty() {
         let mut cleaned = Vec::with_capacity(opens.len());
         for kind in opens {
@@ -104,6 +116,26 @@ fn attach_discovery_fields(
             ));
         }
         let mut cli_obj = json!({ "command": cmd });
+        if let Some(entry_raw) = cli_entry {
+            let entry = entry_raw.trim();
+            if entry.is_empty() {
+                return Err(CliError::typed(
+                    ErrorCode::InvalidArgument,
+                    "--cli-entry must not be blank",
+                ));
+            }
+            cli_obj["entry"] = json!(entry);
+        }
+        if let Some(runtime_raw) = cli_runtime {
+            let runtime = runtime_raw.trim();
+            if runtime.is_empty() {
+                return Err(CliError::typed(
+                    ErrorCode::InvalidArgument,
+                    "--cli-runtime must not be blank",
+                ));
+            }
+            cli_obj["runtime"] = json!(runtime);
+        }
         if let Some(help_raw) = cli_help {
             let help = help_raw.trim();
             if help.is_empty() {
@@ -257,6 +289,8 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             opens,
             when,
             cli,
+            cli_entry,
+            cli_runtime,
             cli_help,
             skill,
             backend_cmd,
@@ -363,11 +397,15 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             }
             attach_discovery_fields(
                 &mut body,
-                opens,
-                when,
-                cli.as_deref(),
-                cli_help.as_deref(),
-                skill.as_deref(),
+                DiscoveryFields {
+                    opens,
+                    when,
+                    cli: cli.as_deref(),
+                    cli_entry: cli_entry.as_deref(),
+                    cli_runtime: cli_runtime.as_deref(),
+                    cli_help: cli_help.as_deref(),
+                    skill: skill.as_deref(),
+                },
             )?;
             Ok(AppRequest {
                 method: "POST",
@@ -522,6 +560,8 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             opens,
             when,
             cli,
+            cli_entry,
+            cli_runtime,
             cli_help,
             skill,
         } => {
@@ -538,11 +578,15 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             }
             attach_discovery_fields(
                 &mut body,
-                opens,
-                when,
-                cli.as_deref(),
-                cli_help.as_deref(),
-                skill.as_deref(),
+                DiscoveryFields {
+                    opens,
+                    when,
+                    cli: cli.as_deref(),
+                    cli_entry: cli_entry.as_deref(),
+                    cli_runtime: cli_runtime.as_deref(),
+                    cli_help: cli_help.as_deref(),
+                    skill: skill.as_deref(),
+                },
             )?;
             Ok(AppRequest {
                 method: "POST",
@@ -660,6 +704,9 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             path: format!("/api/apps/{}/focus", urlencoding::encode(app_id)),
             body: None,
         }),
+        AppAction::Run { slug, instance, .. } => {
+            super::run::build_resolve_request(slug, instance.as_deref())
+        }
         AppAction::Logs { app_id, tail } => Ok(AppRequest {
             method: "GET",
             path: format!(

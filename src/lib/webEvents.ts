@@ -22,7 +22,7 @@ import { RECONNECT_FIRST_MS, shouldResetReconnectBackoff, transitionWebReconnect
 import { eventReconnectDelay, isLocalEventStream, LOCAL_EVENT_RETRY_MS, nextEventReconnectBackoff } from "./webEventRecovery";
 import { DEV_BUILD } from "./devBuild";
 import { TERMINAL_VIEWER_DISCONNECTED_EVENT, TERMINAL_VIEWER_RECONNECTED_EVENT } from "./terminalViewerEvents";
-import { signalEventStreamLost, signalEventStreamReady } from "./eventStreamReady";
+import { setEventStreamId, signalEventStreamLost, signalEventStreamReady } from "./eventStreamReady";
 import { WEB_BOOT_CHANGED_EVENT, WEB_EVENTS_READY_EVENT, type BootChangedDetail } from "./buildDriftReload";
 
 let eventClient: TransportClient | undefined;
@@ -256,6 +256,13 @@ function runFullResync(info: OverflowData): void {
 }
 
 function handleFrame(msg: EventFrame): void {
+  if (msg.event_type === "placement-stream-ready") {
+    const streamId = (msg.data as { stream_id?: unknown } | null)?.stream_id;
+    if (typeof streamId === "string" && streamId) {
+      setEventStreamId(streamId);
+    }
+    return;
+  }
   if (msg.event_type === "overflow") {
     runFullResync(msg.data as OverflowData);
     return;

@@ -15,7 +15,7 @@ import type {
 } from "./workspaceAppsTypes";
 
 export type PeerEvent =
-  | { type: "reconcile" }
+  | { type: "reconcile"; streamId?: string }
   | { type: "invalidate" }
   | { type: "tab-status-changed"; data: { tab_id: string; status: TabStatus } }
   | { type: "chat-send-status"; data: { tab_id: string } }
@@ -119,7 +119,13 @@ function openPeerLink(
     deadline.arm();
     transport().subscribe(`/api/mesh/relay-stream?${params}`, (_name, raw) => {
       if (active.signal.aborted || !recovery.isCurrent(generation) || !raw || typeof raw !== "object") return;
-      const frame = raw as { event_type?: string; boot?: string; seq?: number; data?: unknown };
+      const frame = raw as {
+        event_type?: string;
+        boot?: string;
+        seq?: number;
+        stream_id?: string;
+        data?: unknown;
+      };
       if (frame.event_type === "peer-replay-complete") {
         if (!replaying) return;
         if (typeof frame.boot === "string" && typeof frame.seq === "number") {
@@ -127,7 +133,9 @@ function openPeerLink(
         }
         backoff.reset();
         replaying = false;
-        publish({ type: "reconcile" });
+        const streamId =
+          typeof frame.stream_id === "string" && frame.stream_id ? frame.stream_id : undefined;
+        publish(streamId ? { type: "reconcile", streamId } : { type: "reconcile" });
         return;
       }
       if (frame.event_type === "overflow") {
@@ -224,6 +232,10 @@ function openPeerLink(
           publish({
             type: "workspace-app-placement",
             data: {
+              ...(typeof data.request_id === "string" ? { request_id: data.request_id } : {}),
+              ...(typeof data.target_host_id === "string"
+                ? { target_host_id: data.target_host_id }
+                : {}),
               action: data.action,
               app_id: data.app_id,
               workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",
@@ -342,6 +354,7 @@ function openPeerLink(
 
 export function createPeerEventRail(transport = baseDaemonTransport, options: PeerEventRailOptions = {}) {
   const observers = new Map<string, Set<Listener>>();
+  const streamIds = new Map<string, string>();
   const links = new Map<string, {
     link: string;
     listeners: Set<Listener>;
@@ -352,8 +365,14 @@ export function createPeerEventRail(transport = baseDaemonTransport, options: Pe
       let current = links.get(peerId);
       if (current?.link !== link) {
         current?.stream.close();
+        streamIds.delete(peerId);
         const listeners = new Set([listener]);
         const stream = openPeerLink(peerId, link, event => {
+          if (event.type === "reconcile" && event.streamId) {
+            streamIds.set(peerId, event.streamId);
+          } else if (event.type === "invalidate") {
+            streamIds.delete(peerId);
+          }
           for (const receive of listeners) receive(event);
           for (const receive of observers.get(peerId) ?? []) receive(event);
         }, transport, options);
@@ -366,6 +385,7 @@ export function createPeerEventRail(transport = baseDaemonTransport, options: Pe
         record.listeners.delete(listener);
         if (!record.listeners.size && links.get(peerId) === record) {
           links.delete(peerId);
+          streamIds.delete(peerId);
           record.stream.close();
         }
       };
@@ -378,6 +398,9 @@ export function createPeerEventRail(transport = baseDaemonTransport, options: Pe
         listeners.delete(listener);
         if (!listeners.size) observers.delete(peerId);
       };
+    },
+    currentStreamId(peerId: string): string | null {
+      return streamIds.get(peerId) ?? null;
     },
     resume(peerId: string) { links.get(peerId)?.stream.resume(); },
   };
