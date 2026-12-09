@@ -133,6 +133,9 @@ jobs:
       - name: Run file-size discipline check
         run: bash scripts/check-file-sizes.sh --fail
         if: ${{ !cancelled() && steps.change.outcome == 'success' }}
+      - name: Check provider boundary
+        run: node scripts/check-provider-boundary.mjs
+        if: ${{ !cancelled() && steps.change.outcome == 'success' }}
       - name: Check crate layering and the thin native client
         run: bash scripts/check-crate-layering.sh
         if: ${{ !cancelled() && steps.change.outcome == 'success' }}

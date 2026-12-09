@@ -7,6 +7,29 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.1]
+
+### Highlights
+
+- **Workspace App Isolation & Native WebViews**: Workspace Apps run in isolated per-app origins with host-bound bridges, CSP `frame-ancestors`, navigation guards, and native per-app WebViews on macOS and Linux. Dock zones drop arbitrary max caps, prune closed apps accurately, and surface refused placements clearly.
+- **Official-Channel Agent Installs & Store Plugin Updates**: Agents can install verified official-channel plugins and apps without owner consent prompts while preserving consent checks for unverified packages, and Store Plugins adds **Check for updates** and **Update all**.
+- **Audio Studio & Video Studio Project Management**: Audio Studio adds inline-confirmed project delete in the switcher and a live Settings **Projects folder** selector matching Video Studio; Video Studio's project row menu floats cleanly above the switcher.
+- **Renderer Responsiveness & Memory Stability**: Incremental streaming markdown, compositor-only animations, hidden-layer blur suppression, reduced per-chunk tab re-renders, and mount-cycle leak fixes keep typing, scrolling, and long sessions smooth.
+- **Empty Split Pane & Chat-Backend Enhancements**: Empty split panes let you open a new tab or pick a recent tab directly, and chat-backend sessions add image attachments, manual compaction, history paging, and clearer send error details.
+
+### Fixed
+
+- ACP interrupted tool calls settle on thread resume and turn resume, and unscoped running tool rows settle on lifecycle end and restore.
+- Provider tool-summary truncation and text cutting handle UTF-8 code points and lone surrogates safely across provider plugins, including `provider-claude` 1.14.54.
+- Sidebar General Agent cards reflect the viewed local or remote peer's provider icon, paired machines show their own Jobs and Services, app chips wrap cleanly, selection cues stop blinking, and offline Team member release names both member and machine.
+- Typing while an agent works swaps Stop for Send, still-running tool calls echo at the chat tail once output appears below them, and pad-inbox staged images clear their pending chat bubble.
+- Agent-opened apps no longer steal user focus, plugin host fetches are scoped cleanly to their owning VM and session, and plugin channel refresh scratch paths stay within Windows `MAX_PATH`.
+- Browser CDP coordinate mapping accounts for CSS scaling, tab header overflow handles wrapping and focus loss cleanly, and Neighbors concierge row layout renders reliably.
+
+### Known issues
+
+- Cloud VPS creation surfaces remain hidden behind a default-off feature flag in 1.24.1.
+
 ## [1.24.0]
 
 ### Highlights
