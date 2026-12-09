@@ -4,7 +4,6 @@ import { syncChatTimeGutter } from "./chatTimeGutter";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { barMutationsAffectFloating, chatFloatingBottomInset } from "./chatLayoutInsets";
 import { CHAT_READABLE_WIDTH_REM } from "./chatLayoutTokens";
-import { observeLayout } from "../../lib/layoutPhases";
 
 /** Things that sit on the bubble but overlay the transcript; the transcript keeps that much extra room at its end. */
 const FLOATING_OVER_TRANSCRIPT = ".ct-ctx-pill, .ct-agent-stop, .ct-composer-status .ct-agent-row";
@@ -33,21 +32,16 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
       syncChatTimeGutter(surface, bounds.width, Math.max(0, (lane ?? bar).getBoundingClientRect().left - bounds.left), timeMeasure.getBoundingClientRect().width, columnWidth);
     };
     let delivered = false;
-    const read = () => {
+    const measure = () => {
       // Read all layout geometry before mutating styles/attributes to prevent forced reflows.
       const surfaceBounds = surface?.getBoundingClientRect();
-      return {
-        surfaceBounds,
-        laneLeft: surface ? (lane ?? bar).getBoundingClientRect().left : 0,
-        rootFontSize: surface ? Number.parseFloat(window.getComputedStyle(root).fontSize) : 0,
-        timeWidth: surface ? timeMeasure.getBoundingClientRect().width : 0,
-        barTop: bar.getBoundingClientRect().top,
-        tops: Array.from(bar.querySelectorAll<HTMLElement>(FLOATING_OVER_TRANSCRIPT))
-          .filter((element) => element.getClientRects().length && window.getComputedStyle(element).visibility !== "hidden")
-          .map((element) => element.getBoundingClientRect().top),
-      };
-    };
-    const apply = ({ surfaceBounds, laneLeft, rootFontSize, timeWidth, barTop, tops }: ReturnType<typeof read>) => {
+      const laneLeft = surface ? (lane ?? bar).getBoundingClientRect().left : 0;
+      const rootFontSize = surface ? Number.parseFloat(window.getComputedStyle(root).fontSize) : 0;
+      const timeWidth = surface ? timeMeasure.getBoundingClientRect().width : 0;
+      const barTop = bar.getBoundingClientRect().top;
+      const tops = Array.from(bar.querySelectorAll<HTMLElement>(FLOATING_OVER_TRANSCRIPT))
+        .filter((element) => element.getClientRects().length && window.getComputedStyle(element).visibility !== "hidden")
+        .map((element) => element.getBoundingClientRect().top);
       if (surface && surfaceBounds) {
         syncChatTimeGutter(
           surface,
@@ -65,16 +59,13 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
       }
       return { next, changed };
     };
-    const measureAndSet = () => setInset(apply(read()).next);
-    const resize = observeLayout({
-      read,
-      write: (geometry) => {
-        const { next, changed } = apply(geometry);
-        // The activation's first delivery stands in for a layout-effect measure, so its inset still commits before paint.
-        if (!delivered && changed) flushSync(() => setInset(next));
-        else setInset(next);
-        delivered = true;
-      },
+    const measureAndSet = () => setInset(measure().next);
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const { next, changed } = measure();
+      // The activation's first delivery stands in for a layout-effect measure, so its inset still commits before paint.
+      if (!delivered && changed) flushSync(() => setInset(next));
+      else setInset(next);
+      delivered = true;
     });
     resize?.observe(bar);
     if (surface) resize?.observe(surface);

@@ -1,5 +1,4 @@
 import { useLayoutEffect, type RefObject } from "react";
-import { observeLayout, type LayoutObservation } from "../../lib/layoutPhases";
 
 const MIRRORED_TEXT_STYLES = [
   "font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-feature-settings", "font-variation-settings",
@@ -63,7 +62,7 @@ interface MirrorRead {
 
 interface EditorMirrors {
   mirrors: Set<HTMLDivElement>;
-  observation: LayoutObservation | null;
+  observer: ResizeObserver | null;
   onScroll: () => void;
 }
 
@@ -104,20 +103,20 @@ export function attachComposerMirror(editor: HTMLTextAreaElement, mirror: HTMLDi
   let entry = editors.get(editor);
   if (!entry) {
     const mirrors = new Set<HTMLDivElement>();
-    const observation = observeLayout({
-      read: (entries) => readMirrors(editor, mirrors, entries[entries.length - 1]?.contentRect ?? null, true),
-      write: writeMirrors,
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+      const content = entries[entries.length - 1]?.contentRect ?? null;
+      writeMirrors(readMirrors(editor, mirrors, content, true));
     });
-    entry = { mirrors, observation, onScroll: () => writeMirrors(readMirrors(editor, mirrors, null, false)) };
+    entry = { mirrors, observer, onScroll: () => writeMirrors(readMirrors(editor, mirrors, null, false)) };
     editors.set(editor, entry);
     editor.addEventListener("scroll", entry.onScroll);
   }
-  const { mirrors, observation, onScroll } = entry;
+  const { mirrors, observer, onScroll } = entry;
   mirrors.add(mirror);
-  if (observation) {
+  if (observer) {
     // A fresh observation delivers the current size before paint, which lays out the new mirror.
-    observation.unobserve(editor);
-    observation.observe(editor);
+    observer.unobserve(editor);
+    observer.observe(editor);
   } else {
     writeMirrors(readMirrors(editor, [mirror], null, true));
   }
@@ -126,7 +125,7 @@ export function attachComposerMirror(editor: HTMLTextAreaElement, mirror: HTMLDi
     if (mirrors.size || editors.get(editor) !== entry) return;
     editors.delete(editor);
     editor.removeEventListener("scroll", onScroll);
-    observation?.disconnect();
+    observer?.disconnect();
   };
 }
 
