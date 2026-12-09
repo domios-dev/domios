@@ -37,6 +37,11 @@ fn task_target_round_trips_powershell_quoting_and_xml_entities() {
         windows_target(&task),
         Some(r"C:\Users\O'Neil & Co\cli\domios.exe".into())
     );
+    let legacy = "<Task><Actions><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; &amp; 'C:\\Users\\O''Neil &amp; Co\\cli\\domios.exe' system supervise --binary 'C:\\Apps\\Domios\\domios-app.exe'; exit $LASTEXITCODE\"</Arguments></Exec></Actions></Task>";
+    assert_eq!(
+        windows_target(legacy),
+        Some(r"C:\Users\O'Neil & Co\cli\domios.exe".into())
+    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-# Caller: skill github-release
+﻿# Caller: skill github-release
 # Install codeterm from a local NSIS installer, replacing the running daemon.
 #
 # Usage:
@@ -40,8 +40,10 @@ if (-not $Worker) {
         '-Worker',
         '-LogPath', "`"$LogPath`""
     )
+    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $conhostArgs = @('--headless', 'powershell.exe') + $args
     Write-Host "[self-install] Spawning detached installer helper..."
-    Start-Process -FilePath 'powershell.exe' -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog | Out-Null
+    Start-Process -FilePath $conhost -ArgumentList $conhostArgs -RedirectStandardOutput $outLog -RedirectStandardError $errLog | Out-Null
     Write-Host "[self-install] Helper started. This Domios instance will restart."
     Write-Host "[self-install] Logs: $outLog / $errLog"
     exit 0

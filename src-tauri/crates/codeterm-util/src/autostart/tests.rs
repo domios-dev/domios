@@ -140,6 +140,8 @@ fn shared_windows_task_tracks_supervisor_exit_and_retries_three_times() {
         "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>"
     ));
     assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+    assert!(xml.contains("<Command>%SystemRoot%\\System32\\conhost.exe</Command>"));
+    assert!(xml.contains("<Arguments>--headless powershell.exe "));
     assert!(xml.contains("exit $LASTEXITCODE"));
     assert!(xml.contains("&amp; &apos;C:"));
     assert!(!xml.contains("Start-Process"));
@@ -251,8 +253,119 @@ fn shared_file_steps_and_disable_marker_use_only_the_supplied_roots() {
     set_disabled(root.path(), true).unwrap();
     let disabled = root.path().join("state/recovery/supervisor.disabled");
     assert!(disabled.exists());
+    assert!(is_disabled(root.path()));
     set_disabled(root.path(), false).unwrap();
     assert!(!disabled.exists());
+    assert!(!is_disabled(root.path()));
     execute(vec![Step::Remove(definition.clone())]).unwrap();
     assert!(!definition.exists());
+}
+
+#[test]
+fn windows_task_uses_conhost_headless_and_quotes_spaces_and_apostrophes() {
+    let supervisor = r"C:\Users\O'Neil & Co\Domios CLI\domios.exe";
+    let app = r"C:\Program Files\O'Neil's Apps\Domios\domios-app.exe";
+    let command = build_windows_task_command(supervisor, app);
+    assert!(command.starts_with(r"%SystemRoot%\System32\conhost.exe --headless powershell.exe "));
+    assert!(command.contains(
+        r"& 'C:\Users\O''Neil & Co\Domios CLI\domios.exe' system supervise --binary 'C:\Program Files\O''Neil''s Apps\Domios\domios-app.exe'; exit $LASTEXITCODE"
+    ));
+
+    let xml = windows_task_xml("DOMAIN\\user", supervisor, app);
+    assert!(xml.contains(r"<Exec><Command>%SystemRoot%\System32\conhost.exe</Command><Arguments>--headless powershell.exe "));
+    assert!(xml.contains("O&apos;&apos;Neil &amp; Co"));
+    assert!(xml.contains("O&apos;&apos;Neil&apos;&apos;s Apps"));
+    assert_eq!(
+        parse_windows_task_targets(&xml),
+        Some((supervisor.into(), app.into()))
+    );
+}
+
+#[test]
+fn windows_task_refresh_upgrades_legacy_powershell_and_respects_ownership() {
+    let supervisor = r"C:\Users\O'Neil & Co\Domios CLI\domios.exe";
+    let app = r"C:\Program Files\O'Neil\Domios\domios-app.exe";
+    let legacy = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n\
+         <Task version=\"1.2\">\r\n\
+           <RegistrationInfo><URI>\\Domios-Autostart</URI></RegistrationInfo>\r\n\
+           <Actions Context=\"Author\">\r\n\
+             <Exec>\r\n\
+               <Command>powershell.exe</Command>\r\n\
+               <Arguments>-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; &amp; '{}' system supervise --binary '{}'; exit $LASTEXITCODE\"</Arguments>\r\n\
+             </Exec>\r\n\
+           </Actions>\r\n\
+         </Task>\r\n",
+        supervisor.replace('\'', "''").replace('&', "&amp;"),
+        app.replace('\'', "''").replace('&', "&amp;"),
+    );
+
+    let desired = windows_task_xml("DOMAIN\\user", supervisor, app);
+    assert_eq!(
+        refreshed_windows_task_xml(&legacy, "DOMAIN\\user", app, Some(r"C:\WINDOWS")),
+        Some(desired.clone())
+    );
+    assert_eq!(
+        refreshed_windows_task_xml(
+            &legacy,
+            "DOMAIN\\user",
+            &format!(r"\\?\{app}"),
+            Some(r"C:\WINDOWS")
+        ),
+        Some(desired.clone())
+    );
+    assert!(
+        refreshed_windows_task_xml(&desired, "DOMAIN\\user", app, Some(r"C:\WINDOWS")).is_none()
+    );
+    let expanded = desired.replace(WINDOWS_CONHOST, r"C:\WINDOWS\System32\conhost.exe");
+    assert!(
+        refreshed_windows_task_xml(&expanded, "DOMAIN\\user", app, Some(r"C:\WINDOWS")).is_none()
+    );
+    // Different executable (for example DEV vs PROD) must never overwrite the installed task.
+    assert!(refreshed_windows_task_xml(
+        &legacy,
+        "DOMAIN\\user",
+        r"C:\Developer\codeterm\target\debug\domios-dev-app.exe",
+        Some(r"C:\WINDOWS")
+    )
+    .is_none());
+    // Foreign or malformed tasks are left untouched.
+    assert!(refreshed_windows_task_xml(
+        "<Task><Actions><Exec><Command>powershell.exe</Command><Arguments>-File C:\\custom.ps1</Arguments></Exec></Actions></Task>",
+        "DOMAIN\\user",
+        app,
+        Some(r"C:\WINDOWS")
+    )
+    .is_none());
+    assert!(refreshed_windows_task_xml("malformed", "DOMAIN\\user", app, None).is_none());
+}
+
+#[test]
+fn windows_task_refresh_steps_update_in_place_without_deleting_or_running() {
+    let task_file = Path::new("/fixture/refresh.xml");
+    let xml = windows_task_xml(
+        "DOMAIN\\user",
+        r"C:\cli\domios.exe",
+        r"C:\app\domios-app.exe",
+    );
+    let steps = windows::refresh_steps(task_file, &xml);
+    assert_eq!(
+        steps,
+        vec![
+            Step::Write(task_file.to_path_buf(), utf16le_with_bom(&xml)),
+            run(
+                "schtasks",
+                &[
+                    "/Create",
+                    "/TN",
+                    WINDOWS_TASK,
+                    "/XML",
+                    "/fixture/refresh.xml",
+                    "/F",
+                ],
+                true,
+            ),
+            Step::Remove(task_file.to_path_buf()),
+        ]
+    );
 }

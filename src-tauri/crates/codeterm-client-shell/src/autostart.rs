@@ -103,6 +103,15 @@ pub fn refresh_owned_linux_unit() -> Result<(), String> {
     )
 }
 
+#[cfg(target_os = "windows")]
+pub fn refresh_owned_windows_task() -> Result<(), String> {
+    if std::env::var_os("DOMIOS_UPDATE_ROLLBACK").is_some() {
+        return Ok(());
+    }
+    let app = std::env::current_exe().map_err(|error| error.to_string())?;
+    autostart::refresh_windows_task(&codeterm_paths::data_dir(), &app)
+}
+
 fn cli_path() -> Result<std::path::PathBuf, String> {
     let name = if cfg!(windows) {
         "domios.exe"

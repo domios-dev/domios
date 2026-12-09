@@ -49,6 +49,12 @@ pub(crate) fn install(app: &codeterm_client_shell::app_runtime::AppHandle) {
             }
         });
     }
+    #[cfg(target_os = "windows")]
+    tauri::async_runtime::spawn_blocking(|| {
+        if let Err(error) = codeterm_client_shell::refresh_owned_windows_task() {
+            log::warn!("[autostart] generated scheduled task refresh failed: {error}");
+        }
+    });
     app.manage(Arc::new(
         super::native_client::update::UpdateOperation::default(),
     ));

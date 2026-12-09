@@ -296,16 +296,15 @@ fn is_linked_worktree(root: &Path) -> bool {
 }
 
 fn git_checkout_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let output = std::process::Command::new("git")
-        .current_dir(root)
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-dir",
-            "--git-common-dir",
-        ])
-        .output()
-        .ok()?;
+    let mut command = std::process::Command::new("git");
+    command.current_dir(root).args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ]);
+    codeterm_util::process_util::no_window_std(&mut command);
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }

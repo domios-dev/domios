@@ -979,7 +979,9 @@ async fn peer_export_archive(
 
     let run_result = async {
         use tokio::io::AsyncWriteExt;
-        let mut child = tokio::process::Command::new(&python_bin)
+        let mut command = tokio::process::Command::new(&python_bin);
+        codeterm_util::process_util::no_window_tokio(&mut command);
+        let mut child = command
             .arg(&script_path)
             .arg("export-and-upload")
             .env_remove("DOMIOS_EXPORT_ARCHIVE_KEY_HEX")
