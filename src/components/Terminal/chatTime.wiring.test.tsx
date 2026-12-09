@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { ChatDaySeparator, chatDaySeparators, MessageTimeFrame } from "@codeterm/chat-ui";
 import { MessageActionsDot } from "./MessageActionsMenu";
 import { useChatLayoutInsets } from "./useChatLayoutInsets";
+import { stubResizeObserver } from "../../test/resizeObserverStub";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,12 +41,7 @@ it("renders separators from the day model between consecutive local days", async
 it("hides the side time gutter until the side margin fits it", async () => {
   let width = 879;
   let composerLeft = 20;
-  let resized = () => {};
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { resized = callback; }
-    observe() {}
-    disconnect() {}
-  });
+  const { resize: resized } = stubResizeObserver();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const left = this.classList.contains("ct-composer-lane") ? composerLeft : 0;
     const measuredWidth = this.classList.contains("ct-chat-time-measure") ? 28 : width;

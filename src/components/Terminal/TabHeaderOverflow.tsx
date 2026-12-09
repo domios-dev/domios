@@ -2,6 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ChevronDown } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
+import { observeLayout } from "../../lib/layoutPhases";
+
+type HeaderOverflowRead = { paneWidth: number } | { clipped: (readonly [Element, boolean])[] } | null;
 
 function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
   // One owned chips node moved into the in-tree panel; a portal container would cost every mounted tab a React listener set.
@@ -45,17 +48,14 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
     if (open) panelSlot.current?.focus({ preventScroll: true });
 
     const bar = inline.closest(".ct-tab-top-bar");
-    const measure = () => {
+    const read = (): HeaderOverflowRead => {
       const pane = bar?.getBoundingClientRect();
       if (open) {
         const end = trigger.current?.getBoundingClientRect().right;
-        if (pane && end !== undefined) {
-          setPaneWidth(Math.max(0, Math.min(pane.width - 32, end - pane.left - 8)));
-        }
-        return;
+        return pane && end !== undefined ? { paneWidth: Math.max(0, Math.min(pane.width - 32, end - pane.left - 8)) } : null;
       }
       const bounds = chips.getBoundingClientRect();
-      if (bounds.width === 0) return;
+      if (bounds.width === 0) return null;
       const items = Array.from(chips.children);
       const boxes = items.map(item => item.getBoundingClientRect());
       const occupied = boxes.filter(box => box.width > 0);
@@ -66,32 +66,38 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
         ? trigger.current.getBoundingClientRect().width + (parseFloat(getComputedStyle(actions).columnGap) || 0)
         : 0;
       const allFit = trigger.current !== null && required <= bounds.width + triggerSpace + 0.5;
-      let clipped = 0;
-      items.forEach((item, index) => {
-        const box = boxes[index];
-        const wrapped = firstBox !== undefined && box.top >= firstBox.bottom - 0.5;
-        const hidden = !allFit && box.width > 0
-          && (wrapped || box.right > bounds.right + 0.5);
-        if (item.hasAttribute("data-tab-chip-clipped") !== hidden) {
-          item.toggleAttribute("data-tab-chip-clipped", hidden);
-        }
-        if (hidden) clipped += 1;
-      });
-      setCount(clipped);
+      return {
+        clipped: items.map((item, index) => {
+          const box = boxes[index];
+          const wrapped = firstBox !== undefined && box.top >= firstBox.bottom - 0.5;
+          return [item, !allFit && box.width > 0 && (wrapped || box.right > bounds.right + 0.5)] as const;
+        }),
+      };
     };
-    const sizes = new ResizeObserver(measure);
+    const write = (overflow: HeaderOverflowRead) => {
+      if (!overflow) return;
+      if ("paneWidth" in overflow) {
+        setPaneWidth(overflow.paneWidth);
+        return;
+      }
+      for (const [item, hidden] of overflow.clipped) {
+        if (item.hasAttribute("data-tab-chip-clipped") !== hidden) item.toggleAttribute("data-tab-chip-clipped", hidden);
+      }
+      setCount(overflow.clipped.filter(([, hidden]) => hidden).length);
+    };
+    const sizes = observeLayout({ read, write });
     const watch = () => {
-      sizes.disconnect();
-      if (bar) sizes.observe(bar);
-      sizes.observe(inline);
-      for (const item of chips.children) sizes.observe(item);
-      measure();
+      sizes?.disconnect();
+      if (bar) sizes?.observe(bar);
+      sizes?.observe(inline);
+      for (const item of chips.children) sizes?.observe(item);
+      write(read());
     };
     const mutations = new MutationObserver(watch);
     mutations.observe(chips, { childList: true, subtree: true, characterData: true });
     watch();
     return () => {
-      sizes.disconnect();
+      sizes?.disconnect();
       mutations.disconnect();
       restore();
     };
