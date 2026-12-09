@@ -605,6 +605,7 @@
   "packages/chat-ui/src/turnStopCopy.test.ts",
   "packages/chat-ui/src/runtimeFailureCollapse.test.ts",
   "packages/chat-ui/src/toolcard/LivePreview.test.tsx",
+  "packages/chat-ui/src/toolcard/streamingArgs.test.ts",
   "src/components/Terminal/chatStreamFanout.perf.test.tsx",
   "src/test/mountCycleLeak.test.tsx",
   "src/test/listenerCensus.perf.test.tsx",
