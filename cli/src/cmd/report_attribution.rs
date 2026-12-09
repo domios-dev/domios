@@ -7,6 +7,16 @@
 //! launched the shell — it goes stale the instant the tab is re-dispatched on a
 //! new base, because the exported variable does not move with the attempt.
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportBaseCandidate {
+    /// Explicitly passed via `--base`: must resolve in the reporting repository.
+    Explicit(String),
+    /// Inherited from the live attempt, `CODETERM_LANE_BASE`, or recorded checkout:
+    /// resolved in order, falling back to the reporting repo's own base if none
+    /// exist in the reporting repository.
+    Inherited(Vec<String>),
+}
+
 /// A `--base` value paired with the environment default clap may have filled it
 /// from, so the two can be told apart at the point precedence is decided.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,11 +60,36 @@ impl ReportBase {
     /// Explicit intent, then the live attempt, then the dispatch snapshot. The
     /// environment stays as a last resort so a report with no resolvable plan
     /// task still attributes over the interval its launch knew about.
+    #[cfg(test)]
     pub fn resolve(&self, live_attempt_base: Option<String>) -> Option<String> {
         self.explicit
             .clone()
             .or_else(|| nonempty(live_attempt_base))
             .or_else(|| self.environment.clone())
+    }
+
+    pub fn candidate(
+        &self,
+        live_attempt_base: Option<String>,
+        recorded_start_sha: Option<String>,
+    ) -> Option<ReportBaseCandidate> {
+        if let Some(explicit) = &self.explicit {
+            return Some(ReportBaseCandidate::Explicit(explicit.clone()));
+        }
+        let mut inherited = Vec::new();
+        for raw in [
+            nonempty(live_attempt_base),
+            self.environment.clone(),
+            nonempty(recorded_start_sha),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !inherited.contains(&raw) {
+                inherited.push(raw);
+            }
+        }
+        (!inherited.is_empty()).then_some(ReportBaseCandidate::Inherited(inherited))
     }
 }
 

@@ -173,7 +173,7 @@ impl SpawnTabSpec {
             parent_tab_id: params.parent_tab_id.clone(),
             team_id: params.team_id.clone(),
             creator_tab_id: params.creator_tab_id.clone(),
-            detach_from_team: false,
+            detach_from_team: params.detach_from_team,
             cwd: params.cwd.clone(),
             title: params.title.clone(),
             description: params.description.clone(),
@@ -342,6 +342,7 @@ impl SpawnTabSpec {
                 .is_some_and(|metadata| metadata.params.user_created),
             team_id: self.team_id.clone(),
             creator_tab_id: self.creator_tab_id.clone(),
+            detach_from_team: self.detach_from_team,
             ownership: None,
             remote_origin_peer_id: self
                 .chatbackend_launch
@@ -929,14 +930,17 @@ mod tests {
             agent: Some("claude".into()),
             team_id: Some("team_alpha".into()),
             creator_tab_id: Some("tab_manager".into()),
+            detach_from_team: true,
             ..Default::default()
         });
         assert_eq!(spec.team_id.as_deref(), Some("team_alpha"));
         assert_eq!(spec.creator_tab_id.as_deref(), Some("tab_manager"));
+        assert!(spec.detach_from_team);
         let params = spec.to_agent_params().unwrap();
         assert_eq!(params.account_id.as_deref(), Some("account-selected"));
         assert_eq!(params.team_id.as_deref(), Some("team_alpha"));
         assert_eq!(params.creator_tab_id.as_deref(), Some("tab_manager"));
+        assert!(params.detach_from_team);
     }
 }
 

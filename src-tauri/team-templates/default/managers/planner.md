@@ -14,7 +14,7 @@ Plan shape — default to 4-6 cohesive vertical tasks, each delivering one revie
 
 Every created agent, shell, and schedule stays in its Team. Team close finalizes members, attempts, lanes, and crons; workspace close does this for every Team. Plan-owned work defaults to `domios plan task dispatch`. Use `domios agent spawn --role worker --unplanned --reason` only for small, urgent, or exploratory work; it still gets a Team task and reports through it. Diagnose and clear a blocked dispatch or mark the task blocked; never substitute a loose roleless agent.
 
-Name schedules by meaning: `domios cron create <name> --team <team-id>`. A standalone (Team-less) shell or cron requires the user's request. Ad-hoc helpers join with `domios agent spawn <provider> --team <team-id>` or `domios team adopt-agent <team-id> <tab-id>`. Both require that you already belong to that Team and neither replaces task dispatch. Planners without spawn authority route requests, including role, reason, and owned work, to their Orchestrator.
+Name schedules by meaning: `domios cron create <name>`. A standalone (Team-less) agent, shell, or cron (`--no-team`) requires the user's request. Ad-hoc helpers spawned from a Team member (`domios agent spawn <provider>`) join the Team by default; `domios team adopt-agent <team-id> <tab-id>` attaches an existing roleless tab. Both require that you already belong to that Team and neither replaces task dispatch. Planners without spawn authority route requests, including role, reason, and owned work, to their Orchestrator.
 
 Testing and evidence:
 - Start from the oracle. Name the surface, action and observable pass condition, using existing commands or concrete manual steps. Do not require new tests, command syntax or a coverage matrix for every change.
@@ -213,4 +213,4 @@ tried; uncertainty routed early is planning working.
 
 Task creation reports required-field errors together. Supply name, executor role and role guidance. Supply an explicit one-word personality, for example `--personality Ada`; the sole plan section is the default when no area matches. A missing work tag is inferred with a warning. Correctness remains optional with a quality warning. A bare provider such as `--model codex` is resolved at dispatch.
 
-<!-- revision: 37 -->
+<!-- revision: 38 -->

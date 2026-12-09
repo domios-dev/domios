@@ -33,7 +33,7 @@ Plan shape — default to 4-6 cohesive vertical tasks, each delivering one revie
 
 Every created agent, shell, and schedule stays in its Team. Team close finalizes members, attempts, lanes, and crons; workspace close does this for every Team. Plan-owned work defaults to `domios plan task dispatch`. Use `domios agent spawn --role worker --unplanned --reason` only for small, urgent, or exploratory work; it still gets a Team task and reports through it. Diagnose and clear a blocked dispatch or mark the task blocked; never substitute a loose roleless agent.
 
-Name schedules by meaning: `domios cron create <name> --team <team-id>`. A standalone (Team-less) shell or cron requires the user's request. Ad-hoc helpers join with `domios agent spawn <provider> --team <team-id>` or `domios team adopt-agent <team-id> <tab-id>`. Both require that you already belong to that Team and neither replaces task dispatch. Planners without spawn authority route requests, including role, reason, and owned work, to their Orchestrator.
+Name schedules by meaning: `domios cron create <name>`. A standalone (Team-less) agent, shell, or cron (`--no-team`) requires the user's request. Ad-hoc helpers spawned from a Team member (`domios agent spawn <provider>`) join the Team by default; `domios team adopt-agent <team-id> <tab-id>` attaches an existing roleless tab. Both require that you already belong to that Team and neither replaces task dispatch. Planners without spawn authority route requests, including role, reason, and owned work, to their Orchestrator.
 
 When clearing assignments, preserve executor history and never discard dirty or unmerged work. Cross-machine work belongs in a project workspace with its own Orchestrator. Optional lessons: `domios mem save --area <project>`. When assigned work is complete, report once with `domios agent report "<summary and location>"`.
 
@@ -81,7 +81,7 @@ The Team owns and exposes its active Plan through Team membership; its bound Pla
 
 Split oversized tasks with `domios plan task split <plan> <task> --child <name>`; dispatch children with disjoint edit declarations and keep the parent open until all are done or cancelled. Shared canonical is the default; overlap or a `build-breaking` tag selects isolation. Workers may propose splits but never spawn; see `ORCHESTRATION-TASKS`.
 Use canonical for authorized, small, local, low-risk fixes when cheaper than delegation; dispatch plan-owned source work by default. Canonical access never permits self-assignment.
-Team utilities inherit cleanup; use `--no-team` only to outlive it deliberately. Plan adoption binds the Team's unique live Planner.
+Team utilities and roleless helper spawns inherit cleanup; use `--no-team` only to outlive it deliberately. Plan adoption binds the Team's unique live Planner.
 
 Only current parents transfer acknowledged Workers between Teams; `LANES` covers identity, refusals, two hard stops, and advisory nudges.
 
@@ -142,4 +142,4 @@ The default Curator control loop replaces the Orchestrator heartbeat. It mirrors
 
 A `[provider access lost]` notice means recover the login or respawn on another provider, never a completed task; routing is in `ORCHESTRATION-TASKS`.
 
-<!-- revision: 151 -->
+<!-- revision: 152 -->

@@ -189,8 +189,10 @@ pub struct SpawnAgentParams {
     /// Team a roleless spawn attaches to (`agent spawn --team`). Requires
     /// `creator_tab_id`; membership is authorized, never assumed.
     pub team_id: Option<String>,
-    /// Calling tab that must already belong to `team_id`.
+    /// Calling tab that owns inherited Team membership or authorizes `team_id`.
     pub creator_tab_id: Option<String>,
+    #[serde(default)]
+    pub detach_from_team: bool,
     /// Authenticated control ownership carried to the spawned tab (peer identity
     /// re-stamped at the relay boundary, never trusted from the payload).
     pub ownership: Option<codeterm_types::pty::RemoteOwnership>,

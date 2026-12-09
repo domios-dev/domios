@@ -7,7 +7,7 @@
 
 use super::ReportBase;
 use crate::args::agent::ReportStatusArg;
-use crate::cmd::report_guard::enrich_ready_report;
+use crate::cmd::report_guard::{enrich_ready_report, enrich_ready_report_with_base};
 use crate::cmd::report_lane::TaskReadinessScope;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -181,4 +181,165 @@ fn base_precedence_uses_explicit_then_live_then_environment() {
             "supplied={supplied:?}, environment={environment:?}, live={live:?}"
         );
     }
+}
+
+fn init_repo(dir: &Path) {
+    git(dir, &["init", "--initial-branch", "main"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "user.name", "Test User"]);
+}
+
+#[test]
+fn other_repo_worker_attributes_over_own_default_branch_when_lane_base_is_foreign() {
+    let primary = tempfile::tempdir().unwrap();
+    init_repo(primary.path());
+    let foreign_base = commit(primary.path(), "domios.rs", "primary repo\n");
+
+    let other = tempfile::tempdir().unwrap();
+    init_repo(other.path());
+    let own_main = commit(other.path(), "README.md", "plugins init\n");
+    git(other.path(), &["checkout", "-b", "fix/rotterdom"]);
+    let own_head = commit(other.path(), "plugin.js", "export const v = 2;\n");
+
+    let scope = TaskReadinessScope {
+        worktree_path: Some(other.path().to_path_buf()),
+        base: Some(foreign_base.clone()),
+        requires_repository: true,
+        ..TaskReadinessScope::default()
+    };
+    let report_base = ReportBase::classify(Some(foreign_base.clone()), Some(foreign_base));
+
+    let (branch, sha, changed, resolved_base) = enrich_ready_report_with_base(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(own_head.clone()),
+        report_base,
+        None,
+        false,
+    )
+    .expect("a Worker in another repo must attribute over its own default branch base");
+
+    assert_eq!(branch.as_deref(), Some("fix/rotterdom"));
+    assert_eq!(sha.as_deref(), Some(own_head.as_str()));
+    assert_eq!(changed, Some(vec!["plugin.js".to_string()]));
+    assert_eq!(resolved_base.as_deref(), Some(own_main.as_str()));
+}
+
+#[test]
+fn other_repo_worker_attributes_over_upstream_on_default_branch_and_after_push() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join("origin.git");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--bare", "--initial-branch", "main"]);
+
+    let seed = dir.path().join("seed");
+    fs::create_dir_all(&seed).unwrap();
+    init_repo(&seed);
+    let origin_main = commit(&seed, "README.md", "seed\n");
+    let origin_str = origin.to_string_lossy().into_owned();
+    git(&seed, &["remote", "add", "origin", &origin_str]);
+    git(&seed, &["push", "-u", "origin", "main"]);
+
+    let clone = dir.path().join("clone");
+    let clone_str = clone.to_string_lossy().into_owned();
+    git(dir.path(), &["clone", &origin_str, &clone_str]);
+    git(&clone, &["config", "user.email", "test@example.invalid"]);
+    git(&clone, &["config", "user.name", "Test User"]);
+
+    let foreign_base = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef".to_string();
+    let scope = TaskReadinessScope {
+        worktree_path: Some(clone.clone()),
+        base: Some(foreign_base.clone()),
+        requires_repository: true,
+        ..TaskReadinessScope::default()
+    };
+
+    let main_commit = commit(&clone, "on_main.rs", "unpushed on main\n");
+    let (_branch, _sha, changed, resolved_base) = enrich_ready_report_with_base(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(main_commit),
+        ReportBase::classify(Some(foreign_base.clone()), Some(foreign_base.clone())),
+        None,
+        false,
+    )
+    .expect("commits on main ahead of origin/main must attribute over origin/main");
+    assert_eq!(changed, Some(vec!["on_main.rs".to_string()]));
+    assert_eq!(resolved_base.as_deref(), Some(origin_main.as_str()));
+
+    git(&clone, &["reset", "--hard", &origin_main]);
+    git(&clone, &["checkout", "-b", "feat/pushed"]);
+    let pushed_head = commit(&clone, "pushed.rs", "pushed feature\n");
+    git(&clone, &["push", "-u", "origin", "feat/pushed"]);
+    let (_branch, _sha, changed, resolved_base) = enrich_ready_report_with_base(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(pushed_head),
+        ReportBase::classify(Some(foreign_base.clone()), Some(foreign_base)),
+        None,
+        false,
+    )
+    .expect("pushed feature branch must attribute over origin/HEAD, not empty HEAD..HEAD");
+    assert_eq!(changed, Some(vec!["pushed.rs".to_string()]));
+    assert_eq!(resolved_base.as_deref(), Some(origin_main.as_str()));
+}
+
+#[test]
+fn other_repo_worker_refuses_with_missing_base_and_flag_remedy_when_no_base_resolves() {
+    let other = tempfile::tempdir().unwrap();
+    init_repo(other.path());
+    let _init = commit(other.path(), "README.md", "init\n");
+    let head_sha = commit(other.path(), "solo.rs", "work\n");
+    let foreign_base = "b3798ae000000000000000000000000000000000".to_string();
+
+    let scope = TaskReadinessScope {
+        worktree_path: Some(other.path().to_path_buf()),
+        base: Some(foreign_base.clone()),
+        requires_repository: true,
+        ..TaskReadinessScope::default()
+    };
+    let error = enrich_ready_report(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(head_sha),
+        ReportBase::classify(Some(foreign_base.clone()), Some(foreign_base.clone())),
+        None,
+        false,
+    )
+    .expect_err("single-branch repo with no remote and foreign base must refuse");
+    let message = error.message();
+    assert!(message.contains(&foreign_base), "{message}");
+    assert!(message.contains("--base <sha>"), "{message}");
+}
+
+#[test]
+fn explicit_foreign_base_still_refuses_naming_missing_base_and_flag_remedy() {
+    let other = tempfile::tempdir().unwrap();
+    init_repo(other.path());
+    let _own_main = commit(other.path(), "README.md", "init\n");
+    git(other.path(), &["checkout", "-b", "feat/x"]);
+    let head_sha = commit(other.path(), "work.rs", "work\n");
+
+    let scope = TaskReadinessScope {
+        worktree_path: Some(other.path().to_path_buf()),
+        requires_repository: true,
+        ..TaskReadinessScope::default()
+    };
+    let error = enrich_ready_report(
+        Some(&scope),
+        Some(ReportStatusArg::InReview),
+        None,
+        Some(head_sha),
+        ReportBase::typed("b3798ae"),
+        None,
+        false,
+    )
+    .expect_err("explicitly typed foreign --base must refuse");
+    let message = error.message();
+    assert!(message.contains("b3798ae"), "{message}");
+    assert!(message.contains("--base <sha>"), "{message}");
 }

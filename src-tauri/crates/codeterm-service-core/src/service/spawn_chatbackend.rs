@@ -240,12 +240,8 @@ impl ServiceContext {
                 None,
             )
         };
-        let team_attachment = crate::service::team_membership::resolve_spawn_attachment(
-            &self.mux.read(),
-            spec.team_id.as_deref(),
-            spec.creator_tab_id.as_deref(),
-            &ws_id,
-        )?;
+        let team_attachment =
+            self.resolve_chatbackend_team_attachment(&spec, &ws_id, role.as_deref())?;
 
         let allocation =
             if let Some(super::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id }) = spec
@@ -355,10 +351,6 @@ impl ServiceContext {
         if let Some(provisional) = &provisional {
             provisional.prepare()?;
         }
-        if let Some(attachment) = &team_attachment {
-            let mut mux = self.mux.write();
-            crate::service::team_membership::apply_team_attachment(&mut mux, attachment, &tab_id)?;
-        }
 
         let launch = spec.chatbackend_launch.as_deref();
 
@@ -402,6 +394,12 @@ impl ServiceContext {
                 ],
             );
         }
+        self.apply_chatbackend_team_attachment(
+            team_attachment.as_ref(),
+            &tab_id,
+            provisional.is_none(),
+            emit_state_change,
+        )?;
         if let Some(ref role) = role {
             let role_result = self.assign_chatbackend_spawn_role(
                 &tab_id,

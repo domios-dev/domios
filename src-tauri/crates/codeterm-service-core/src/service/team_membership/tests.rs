@@ -110,6 +110,102 @@ fn a_teamless_creator_keeps_an_ordinary_shell_teamless() {
 }
 
 #[test]
+fn roleless_agent_spawn_inherits_live_creator_team() {
+    let (mux, team_id, orchestrator, workspace_id) = anchored_team();
+    let attachment =
+        resolve_agent_team_attachment(&mux, None, Some(&orchestrator), &workspace_id, false, false)
+            .unwrap()
+            .expect("Team member roleless agent spawn inherits its Team");
+    assert_eq!(attachment.team_id, team_id);
+    assert_eq!(attachment.caller_tab_id, orchestrator);
+    assert_eq!(attachment.manager_tab_id, orchestrator);
+}
+
+#[test]
+fn roleless_agent_spawn_honors_explicit_team_and_no_team_detach() {
+    let (mux, team_id, orchestrator, workspace_id) = anchored_team();
+    let explicit = resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&orchestrator),
+        &workspace_id,
+        false,
+        false,
+    )
+    .unwrap()
+    .expect("explicit member attach succeeds");
+    assert_eq!(explicit.team_id, team_id);
+
+    assert!(resolve_agent_team_attachment(
+        &mux,
+        None,
+        Some(&orchestrator),
+        &workspace_id,
+        true,
+        false,
+    )
+    .unwrap()
+    .is_none());
+
+    let conflict = resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&orchestrator),
+        &workspace_id,
+        true,
+        false,
+    )
+    .unwrap_err();
+    assert!(conflict.contains("cannot be combined"), "{conflict}");
+}
+
+#[test]
+fn roleless_agent_spawn_stays_teamless_for_teamless_general_or_missing_creator() {
+    let (mut mux, _team_id, _orchestrator, workspace_id) = anchored_team();
+    let outsider = mux.create_tab(&workspace_id).unwrap();
+    let general = general_agent_tab(&mut mux, &workspace_id);
+    for creator in [Some(outsider.as_str()), Some(general.as_str()), None] {
+        assert!(
+            resolve_agent_team_attachment(&mux, None, creator, &workspace_id, false, false)
+                .unwrap()
+                .is_none(),
+            "creator={creator:?} should remain team-less"
+        );
+    }
+}
+
+#[test]
+fn role_bearing_agent_spawn_does_not_inherit_creator_team() {
+    let (mut mux, team_id, orchestrator, workspace_id) = anchored_team();
+    let other_ws = mux.create_workspace("Other".into(), None).id;
+    assert!(resolve_agent_team_attachment(
+        &mux,
+        None,
+        Some(&orchestrator),
+        &workspace_id,
+        false,
+        true,
+    )
+    .unwrap()
+    .is_none());
+    assert!(
+        resolve_agent_team_attachment(&mux, None, Some(&orchestrator), &other_ws, false, true,)
+            .unwrap()
+            .is_none()
+    );
+    let conflict = resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&orchestrator),
+        &workspace_id,
+        true,
+        true,
+    )
+    .unwrap_err();
+    assert!(conflict.contains("cannot be combined"), "{conflict}");
+}
+
+#[test]
 fn applying_an_attachment_binds_team_parent_and_spawner() {
     let (mut mux, team_id, orchestrator, workspace_id) = anchored_team();
     let attached = mux.create_tab(&workspace_id).unwrap();

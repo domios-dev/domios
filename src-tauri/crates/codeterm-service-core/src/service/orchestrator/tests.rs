@@ -321,6 +321,7 @@ fn make_params(agent: &str, task: Option<&str>) -> SpawnAgentParams {
         spawned_by_tab_id: None,
         team_id: None,
         creator_tab_id: None,
+        detach_from_team: false,
         ownership: None,
         remote_origin_peer_id: None,
         model: None,

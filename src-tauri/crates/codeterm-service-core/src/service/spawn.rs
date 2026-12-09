@@ -333,11 +333,13 @@ impl ServiceContext {
 
         // Authorized before the tab exists: a non-member caller must never leave
         // an orphan agent behind.
-        let team_attachment = super::team_membership::resolve_spawn_attachment(
+        let team_attachment = super::team_membership::resolve_agent_team_attachment(
             &self.mux.read(),
             spec.team_id.as_deref(),
             spec.creator_tab_id.as_deref(),
             &ws_id,
+            spec.detach_from_team,
+            agent.role.is_some(),
         )?;
 
         let (resolved_cwd, cwd_warning) = Self::resolve_agent_cwd(&spec.cwd, &ws_cwd);

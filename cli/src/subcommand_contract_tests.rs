@@ -793,6 +793,35 @@ fn tab_new_requires_an_explicit_escape_to_leave_the_callers_team() {
 }
 
 #[test]
+fn agent_spawn_requires_an_explicit_escape_to_leave_the_callers_team() {
+    let inherited = Cli::try_parse_from(["codeterm", "agent", "spawn", "claude"]).unwrap();
+    match inherited.command {
+        Commands::Agent {
+            action: AgentAction::Spawn { no_team, .. },
+        } => assert!(!no_team),
+        _ => panic!("expected agent spawn"),
+    }
+    let detached =
+        Cli::try_parse_from(["codeterm", "agent", "spawn", "claude", "--no-team"]).unwrap();
+    match detached.command {
+        Commands::Agent {
+            action: AgentAction::Spawn { no_team, .. },
+        } => assert!(no_team),
+        _ => panic!("expected agent spawn"),
+    }
+    assert!(Cli::try_parse_from([
+        "codeterm",
+        "agent",
+        "spawn",
+        "claude",
+        "--team",
+        "team_alpha",
+        "--no-team",
+    ])
+    .is_err());
+}
+
+#[test]
 fn cron_create_requires_an_explicit_escape_to_leave_the_callers_team() {
     let inherited = Cli::try_parse_from([
         "codeterm",

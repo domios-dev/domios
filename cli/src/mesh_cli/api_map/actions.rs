@@ -796,6 +796,7 @@ pub(super) fn agent_to_api(action: &AgentAction) -> (String, String, Option<Stri
             bound_task,
             plan_task,
             team,
+            no_team,
             execution_intent,
             sandbox,
             authorized_gates,
@@ -936,6 +937,9 @@ pub(super) fn agent_to_api(action: &AgentAction) -> (String, String, Option<Stri
             }
             if let Some(pt) = plan_task {
                 body["plan_task"] = serde_json::json!(pt);
+            }
+            if *no_team {
+                body["detach_from_team"] = serde_json::json!(true);
             }
             if let Some(sandbox) = sandbox { body["sandbox"] = serde_json::json!(sandbox); }
             let worker_type = role

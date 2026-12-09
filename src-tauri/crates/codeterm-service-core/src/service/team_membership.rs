@@ -185,6 +185,23 @@ pub(crate) fn resolve_inherited_team_attachment(
     authorize_team_attachment(mux, team_id, creator_tab_id, workspace_id).map(Some)
 }
 
+pub(crate) fn resolve_agent_team_attachment(
+    mux: &MultiplexerState,
+    team_id: Option<&str>,
+    creator_tab_id: Option<&str>,
+    workspace_id: &str,
+    detach_from_team: bool,
+    has_role: bool,
+) -> Result<Option<TeamAttachment>, String> {
+    if has_role {
+        if detach_from_team && team_id.is_some() {
+            return Err("team_id cannot be combined with detach_from_team".into());
+        }
+        return resolve_spawn_attachment(mux, team_id, creator_tab_id, workspace_id);
+    }
+    resolve_inherited_team_attachment(mux, team_id, creator_tab_id, workspace_id, detach_from_team)
+}
+
 /// Attach an already-running roleless agent tab to a Team. A role-bearing tab
 /// already draws its Team from its own hierarchy binding, so it is refused
 /// rather than silently re-parented.

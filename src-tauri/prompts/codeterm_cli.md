@@ -11,7 +11,7 @@ Env: `$CODETERM=1`, `$CODETERM_TAB_ID`, `$CODETERM_SOCKET_PATH`, `$CODETERM_API_
 - ORIENTATION: use plain `domios tab list` (`--verbose` / `--workspace <id>`) and `domios tab inspect <id>` (`--lifecycle` for telemetry); never dump whole-list JSON just to orient.
 - ROUTING: follow `<tip>…</tip>` (agent: hinted command; shell: own chat; reports/system: never reply; `ROUTING`).
 - WORKSPACE INHERITANCE: `tab new`, `agent spawn`, and `cron create` inherit your project workspace; pass `--workspace <id>` for another — spawning an agent from General (or into General) requires a project `--workspace <id>`.
-- TEAM CONTAINMENT: from a live Team tab, `tab new` and `cron create` automatically inherit that Team; pass `--no-team` only to outlive Team cleanup.
+- TEAM CONTAINMENT: from a live Team tab, roleless `agent spawn`, `tab new`, and `cron create` automatically inherit that Team; pass `--no-team` only to outlive Team cleanup.
 - UTILITY SHELLS: run builds, servers, watchers, and heavy tests in `domios tab new --purpose build|qa|dev --description "..."` (`--timeout 60m` builds/QA, none servers; `--backend-cmd` for app backends), not hidden background shells (`TAB-LIFECYCLE`).
 - NO SHELL ON `chat_backend`: check `backing.kind` via `domios tab inspect <id> --json` before sending shell commands; send chat text instead.
 - NEVER REPLAY UNCERTAIN SENDS: immediate `send` exits non-zero when `ok:false` or `bytes_written:false` (including held input). Inspect with `domios tab send-status <id>` or cancel never-written input with `domios tab send-cancel <id>`; never replay held, written, or `submit_unconfirmed` input (`API-CHAT`).

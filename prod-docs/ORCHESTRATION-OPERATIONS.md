@@ -159,7 +159,7 @@ An effort is complete only when:
 
 ## Team-bound resources
 
-Every created agent, utility shell, and schedule belongs to its Team. Bind utility tabs and crons with `--team <team-id>`; helpers join with `domios agent spawn <provider> --team <team-id>` or `domios team adopt-agent <team-id> <tab-id>`. Create a standalone shell or cron only at the user's request. Team close finalizes members, attempts, lanes, and crons; workspace close applies this to every Team it contains. A Planner without spawn authority routes requests, including role, reason, and owned work, to its Orchestrator.
+Every created agent, utility shell, and schedule belongs to its Team. Roleless agents (`domios agent spawn <provider>`), utility tabs (`domios tab new`), and crons (`domios cron create`) created by a Team member inherit that Team by default; `domios team adopt-agent <team-id> <tab-id>` attaches an existing roleless tab. Create a standalone agent, shell, or cron (`--no-team`) only at the user's request. Team close finalizes members, attempts, lanes, and crons; workspace close applies this to every Team it contains. A Planner without spawn authority routes requests, including role, reason, and owned work, to its Orchestrator.
 
 ## Closing a busy Team
 
@@ -175,4 +175,4 @@ Each non-quiet Curator finish note includes `MOVE: <one highest-leverage next st
 
 Every sixth real Curator round and each newly closed group triggers synthesis. Its digest includes the goal, correctness vector, open acceptance criteria count and the newest prior MOVE, RETRO and LEARN lines, dropping oldest history within the shared 8 KiB cap. A synthesis note may include `READY: yes|no ... [ids]`. READY is advisory: it appears in the round summary and never changes plan or release state.
 
-<!-- revision: 22 -->
+<!-- revision: 23 -->
