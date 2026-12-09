@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
@@ -79,13 +80,19 @@ function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
       });
       setCount(clipped);
     };
-    const sizes = new ResizeObserver(measure);
+    let observed = false;
+    const sizes = new ResizeObserver(() => {
+      // The first delivery after (re)observing replaces a synchronous measure; it still commits before paint.
+      if (observed) measure();
+      else flushSync(measure);
+      observed = true;
+    });
     const watch = () => {
       sizes.disconnect();
+      observed = false;
       if (bar) sizes.observe(bar);
       sizes.observe(inline);
       for (const item of chips.children) sizes.observe(item);
-      measure();
     };
     const mutations = new MutationObserver(watch);
     mutations.observe(chips, { childList: true, subtree: true, characterData: true });
