@@ -68,3 +68,30 @@ async fn listener_restart_contract_shutdown_wins_over_buffered_items_and_is_gene
     assert_eq!(old_stream.next().await, None);
     assert_eq!(new_stream.collect::<Vec<_>>().await, vec![3, 4]);
 }
+
+#[tokio::test]
+async fn listener_restart_contract_exposes_generation_closed_extension_to_handlers() {
+    let generation = GenerationStreams::new();
+    let captured = std::sync::Arc::new(parking_lot::Mutex::new(None));
+    let capture = captured.clone();
+    let router = generation.router(Router::new().route(
+        "/ws",
+        get(move |closed: axum::Extension<GenerationClosed>| {
+            let capture = capture.clone();
+            async move {
+                *capture.lock() = Some(closed.0);
+                StatusCode::OK
+            }
+        }),
+    ));
+    let response = router
+        .oneshot(Request::builder().uri("/ws").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let closed = captured.lock().take().expect("GenerationClosed extension");
+    assert!(!closed.is_closed());
+    generation.close();
+    assert!(closed.is_closed());
+    closed.closed().await;
+}

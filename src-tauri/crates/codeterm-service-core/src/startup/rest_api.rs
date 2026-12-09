@@ -13,6 +13,7 @@ pub mod listeners;
 mod restart;
 mod streams;
 pub use restart::RestartAcceptance;
+pub use streams::GenerationClosed;
 
 pub use codeterm_wire::api_contracts::RestApiPhase;
 

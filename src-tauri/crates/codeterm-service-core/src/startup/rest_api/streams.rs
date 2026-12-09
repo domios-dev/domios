@@ -10,6 +10,31 @@ use tokio::sync::watch;
 
 mod diagnostics;
 
+/// Watch handle signalling that the owning REST listener generation has closed.
+#[derive(Clone)]
+pub struct GenerationClosed(watch::Receiver<bool>);
+
+impl GenerationClosed {
+    pub fn new(closed: watch::Receiver<bool>) -> Self {
+        Self(closed)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    pub async fn closed(mut self) {
+        loop {
+            if *self.0.borrow_and_update() {
+                return;
+            }
+            if self.0.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct GenerationStreams(watch::Sender<bool>);
 
@@ -26,13 +51,16 @@ impl GenerationStreams {
         let closed = self.0.subscribe();
         let diagnostics = diagnostics::RequestStreams::default();
         router.layer(axum::middleware::from_fn(
-            move |request: Request, next: Next| {
+            move |mut request: Request, next: Next| {
                 let closed = closed.clone();
                 let diagnostics = diagnostics.clone();
                 async move {
                     if *closed.borrow() {
                         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
+                    request
+                        .extensions_mut()
+                        .insert(GenerationClosed::new(closed.clone()));
                     #[cfg(debug_assertions)]
                     let _timing = crate::startup::runtime_diagnostics::RequestTiming::start(
                         request.method().as_str(),

@@ -223,6 +223,9 @@ pub(crate) fn is_custom_auth(method: &Method, path: &str) -> bool {
     if path.starts_with("/api/mesh/relay-asset/") {
         return true;
     }
+    if crate::stream_mux::is_ws_upgrade_path(method, path) {
+        return true;
+    }
     false
 }
 

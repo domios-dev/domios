@@ -1091,3 +1091,19 @@ fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
     assert!(!external_decision.allowed);
     assert!(external_decision.open_externally);
 }
+
+#[test]
+fn shell_bootstrap_reports_ws_mux_carrier_capability_on_linux_only() {
+    let bootstrap = ShellBootstrap {
+        origin: "http://127.0.0.1:7686".into(),
+        token: "test-token".into(),
+        frontend_origin: None,
+        mux_carrier: host_mux_carrier(),
+    };
+    let value = serde_json::to_value(&bootstrap).unwrap();
+    if cfg!(target_os = "linux") {
+        assert_eq!(value["muxCarrier"], "ws");
+    } else {
+        assert!(value.get("muxCarrier").is_none());
+    }
+}

@@ -59,6 +59,34 @@ async fn held_stream_mux_sessions_do_not_block_rest_worker() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn held_stream_mux_sessions_do_not_block_rest_worker_for_ws_ticket() {
+    let (_fixture, state) = fixture();
+    let held = Held::new(|entered, release| {
+        let _guard = SESSIONS.lock();
+        entered.send(()).unwrap();
+        release.recv_timeout(Duration::from_secs(5)).unwrap();
+    })
+    .await;
+    let session = format!("held-ws-{}", uuid::Uuid::new_v4().simple());
+    let mut issuing = Box::pin(ws::stream_mux_ws_ticket(
+        None,
+        headers(),
+        Json(ws::WsTicketRequest {
+            session: session.clone(),
+        }),
+    ));
+    assert!(issuing.as_mut().now_or_never().is_none());
+    crate::rest_liveness_tests::assert_health_list_send_respond(state).await;
+    assert!(issuing.as_mut().now_or_never().is_none());
+    drop(held);
+    let ticket = issuing.await.unwrap().0["ticket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!ticket.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn held_stream_mux_scheduler_does_not_block_rest_worker_and_frame_is_conserved() {
     let (_fixture, state) = fixture();
     let (scheduler, mut receiver) = Scheduler::new();

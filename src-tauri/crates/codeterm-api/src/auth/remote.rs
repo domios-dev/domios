@@ -11,7 +11,7 @@ use crate::routes::AppState;
 
 pub(crate) async fn middleware(
     State(state): State<AppState>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
     if req
@@ -34,16 +34,20 @@ pub(crate) async fn middleware(
         }
         return refused();
     };
+    req.extensions_mut().insert(fence.clone());
     let response = tokio::select! {
         biased;
         _ = fence.closed() => return refused(),
         response = next.run(req) => response,
     };
+    if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+        return response;
+    }
     fence.fence_response(response)
 }
 
 #[derive(Clone)]
-pub(super) struct RemoteFence {
+pub(crate) struct RemoteFence {
     mesh: MeshStateHandle,
     epoch: u64,
 }
@@ -54,7 +58,7 @@ impl RemoteFence {
         Some(Self { mesh, epoch })
     }
 
-    pub(super) async fn closed(&self) {
+    pub(crate) async fn closed(&self) {
         loop {
             let mut changed = {
                 let mesh = self.mesh.lock();
