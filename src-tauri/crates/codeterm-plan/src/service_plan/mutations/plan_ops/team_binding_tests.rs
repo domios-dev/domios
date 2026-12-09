@@ -65,7 +65,15 @@ fn team_close_archives_plan_until_atomic_adoption() {
     );
     let archived = s.get(&plan.id).unwrap();
     assert_eq!(archived.team_id, None);
+    assert_eq!(archived.closed_team_id.as_deref(), Some("team_closed"));
     assert_eq!(archived.status, PlanStatus::Archived);
+    let summary = s
+        .ui_plan_projection(
+            &plan.id,
+            crate::service_plan::ui_projections::PlanViewProjection::Summary,
+        )
+        .unwrap();
+    assert_eq!(summary["closed_team_id"], "team_closed");
 
     assert!(matches!(
         s.resume_plan(&plan.id, 3),

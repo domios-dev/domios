@@ -18,7 +18,8 @@ const HEADER: &str = "json_object(
     'created_at',json_extract(p.header_json,'$.created_at'),'updated_at',p.updated_at,
     'owner',json_extract(p.header_json,'$.owner'),'planner',json_extract(p.header_json,'$.planner'),
     'mode',json_extract(p.header_json,'$.mode'),'planning_state',json_extract(p.header_json,'$.planning_state'),
-    'team_id',p.team_id,'canvas',json_extract(p.header_json,'$.canvas'))";
+    'team_id',p.team_id,'closed_team_id',json_extract(p.header_json,'$.closed_team_id'),
+    'canvas',json_extract(p.header_json,'$.canvas'))";
 
 pub(super) const TASK_SUMMARY: &str = "json_object(
     'id',t.task_id,'name',json_extract(t.row_json,'$.name'),'type',json_extract(t.row_json,'$.type'),
