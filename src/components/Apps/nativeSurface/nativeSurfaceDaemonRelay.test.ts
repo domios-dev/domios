@@ -21,12 +21,12 @@ const daemon = vi.hoisted(() => {
 });
 vi.mock("../../../lib/bridge", () => ({
   invoke: daemon.invoke,
-  listen: async (event: string, handler: (event: { payload: unknown }) => void) => {
-    if (daemon.holdListen) await daemon.holdListen;
+  listen: (event: string, handler: (event: { payload: unknown }) => void) => {
     const set = daemon.handlers.get(event) ?? new Set();
     set.add(handler);
     daemon.handlers.set(event, set);
-    return () => set.delete(handler);
+    const unlisten = () => set.delete(handler);
+    return daemon.holdListen ? daemon.holdListen.then(() => unlisten) : Promise.resolve(unlisten);
   },
 }));
 vi.mock("../../../lib/workspaceAppsClient", () => ({
@@ -343,9 +343,10 @@ describe("app surface daemon relay", () => {
     expect(daemon.listenerCount("workspace-app-inspect-request")).toBe(0);
   });
 
-  it("replays events that arrive while the child subscription is still settling", async () => {
+  it("delivers an event once when it arrives in the microtask window before listen settles", async () => {
     mountBound();
     await settle();
+    daemon.emit("workspace-app-message", { app_id: "app_1", seq: "before-listen" });
     let release: () => void = () => undefined;
     daemon.holdListen = new Promise((resolve) => (release = resolve));
 
@@ -353,46 +354,113 @@ describe("app surface daemon relay", () => {
     const messages: unknown[] = [];
     const subscribing = relay.listen("workspace-app-message", (event) => messages.push(event.payload));
     await settle();
+    // Host listen() registered synchronously and claimed capture; an event before listen resolves arrives once.
     daemon.emit("workspace-app-message", { app_id: "app_1", seq: "during-subscribe" });
-    expect(messages).toEqual([]);
-
     release();
     await subscribing;
-    expect(messages).toEqual([{ app_id: "app_1", seq: "during-subscribe" }]);
+    expect(messages).toEqual([
+      { app_id: "app_1", seq: "before-listen" },
+      { app_id: "app_1", seq: "during-subscribe" },
+    ]);
     expect(daemon.listenerCount("workspace-app-message")).toBe(1);
   });
 
-  it("removes tracked inspect frames when the surface unmounts or its page reloads", async () => {
+  it("re-arms capture on native reload so events posted immediately reach the new page once", async () => {
     mountBound();
-    daemon.updateInspectFrame.mockResolvedValue(undefined);
     const first = loadPage("first");
-    await first.client("peer-a").updateInspectFrame?.("app_1", {
+    const firstMessages: unknown[] = [];
+    await first.listen("workspace-app-message", (event) => firstMessages.push(event.payload));
+    await first.listen("workspace-app-inspect-request", () => undefined);
+
+    // Reload: new page triggers adoptPage (e.g. via initial inspect frame upsert) before subscribing to messages.
+    const second = loadPage("second");
+    daemon.updateInspectFrame.mockResolvedValue(undefined);
+    await second.client("peer-a").updateInspectFrame?.("app_1", {
+      frame_id: "frame_reloaded",
+      action: "upsert",
+      client_kind: "desktop",
+      focused: true,
+      last_active_at: 2,
+    });
+    // Event posted right after reload, before the new page calls listen("workspace-app-message").
+    daemon.emit("workspace-app-message", { app_id: "app_1", seq: "after-reload-1" });
+
+    const secondMessages: unknown[] = [];
+    await second.listen("workspace-app-message", (event) => secondMessages.push(event.payload));
+    daemon.emit("workspace-app-message", { app_id: "app_1", seq: "after-reload-2" });
+
+    expect(firstMessages).toEqual([]);
+    expect(secondMessages).toEqual([
+      { app_id: "app_1", seq: "after-reload-1" },
+      { app_id: "app_1", seq: "after-reload-2" },
+    ]);
+    expect(daemon.listenerCount("workspace-app-message")).toBe(1);
+
+    // Full webview recreate also preserves capture across unmount -> remount.
+    closeSurfaceDaemonRelay(KEY, { preserveCapture: true });
+    daemon.emit("workspace-app-message", { app_id: "app_1", seq: "during-recreate" });
+    mountBound();
+    const third = loadPage("third");
+    const thirdMessages: unknown[] = [];
+    await third.listen("workspace-app-message", (event) => thirdMessages.push(event.payload));
+    expect(thirdMessages).toEqual([{ app_id: "app_1", seq: "during-recreate" }]);
+  });
+
+  it("serializes inspect-frame remove after any in-flight upsert on reload and close", async () => {
+    mountBound();
+    let resolveUpsert: () => void = () => undefined;
+    const actions: Array<{ frame_id: string; action: string }> = [];
+    daemon.updateInspectFrame.mockImplementation((_appId, payload) => {
+      const entry = payload as { frame_id: string; action: string };
+      actions.push({ frame_id: entry.frame_id, action: entry.action });
+      if (entry.frame_id === "frame_1" && entry.action === "upsert") {
+        return new Promise<void>((resolve) => {
+          resolveUpsert = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const first = loadPage("first");
+    const heldUpsert = first.client("peer-a").updateInspectFrame?.("app_1", {
       frame_id: "frame_1",
       action: "upsert",
       client_kind: "desktop",
       focused: true,
       last_active_at: 1,
     });
+    await settle();
+    expect(actions).toEqual([{ frame_id: "frame_1", action: "upsert" }]);
 
-    // Reloading the page unregisters the dead page's inspect frame.
+    // Reload while frame_1's upsert is still in flight: remove must wait behind the held upsert.
     const second = loadPage("second");
-    await second.client("peer-a").updateInspectFrame?.("app_1", {
+    const secondUpsert = second.client("peer-a").updateInspectFrame?.("app_1", {
       frame_id: "frame_2",
       action: "upsert",
       client_kind: "desktop",
       focused: true,
       last_active_at: 2,
     });
-    expect(daemon.updateInspectFrame).toHaveBeenCalledWith("app_1", {
-      frame_id: "frame_1",
-      action: "remove",
-    });
+    await settle();
+    expect(actions).toEqual([{ frame_id: "frame_1", action: "upsert" }]);
 
-    // Closing the surface unregisters the active page's inspect frame.
+    resolveUpsert();
+    await secondUpsert;
+    void heldUpsert?.catch(() => undefined);
+    expect(actions).toEqual([
+      { frame_id: "frame_1", action: "upsert" },
+      { frame_id: "frame_1", action: "remove" },
+      { frame_id: "frame_2", action: "upsert" },
+    ]);
+
+    // Closing the surface also chains frame_2's remove last on clientCalls.
     closeSurfaceDaemonRelay(KEY);
-    expect(daemon.updateInspectFrame).toHaveBeenCalledWith("app_1", {
-      frame_id: "frame_2",
-      action: "remove",
-    });
+    await settle();
+    expect(actions).toEqual([
+      { frame_id: "frame_1", action: "upsert" },
+      { frame_id: "frame_1", action: "remove" },
+      { frame_id: "frame_2", action: "upsert" },
+      { frame_id: "frame_2", action: "remove" },
+    ]);
   });
 });

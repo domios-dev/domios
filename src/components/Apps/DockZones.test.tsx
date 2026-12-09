@@ -15,7 +15,8 @@ import {
   type WorkspaceAppPlacementHostPayload,
   type WorkspaceAppPlacementResultPayload,
 } from "../../lib/workspaceApps";
-import { __resetEarlyAppEventCaptureForTest } from "./appEarlyEventCapture";
+import { __resetEarlyAppEventCaptureForTest, armEarlyAppEventCapture } from "./appEarlyEventCapture";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { useWorkspaceAppPlacementSync } from "./useDockHostControllers";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
@@ -573,10 +574,10 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     __seedAllAppsForTest({ active: [appV1], saved: [] });
     __seedWorkspaceAppsForTest("ws-1", { active: [appV1], saved: [] });
 
-    const renderLocked = (apps: ActiveAppInstance[]) => {
+    const renderLocked = async (apps: ActiveAppInstance[]) => {
       __seedAllAppsForTest({ active: apps, saved: [] });
       __seedWorkspaceAppsForTest("ws-1", { active: apps, saved: [] });
-      act(() => {
+      await act(async () => {
         root.render(
           <WorkspaceAppHostLayer
             mainView="workspace"
@@ -592,13 +593,11 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
             <div>First run gate</div>
           </WorkspaceAppHostLayer>,
         );
+        await Promise.resolve();
       });
     };
 
-    renderLocked([appV1]);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await renderLocked([appV1]);
 
     // Dock -> early message posted immediately before iframe loads is replayed on load.
     await act(async () => {
@@ -655,7 +654,7 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     const surfaceFull = byTestId("workspace-app-surface-app-1");
     expect(surfaceFull).toBe(surfaceDocked);
     expect(surfaceFull?.getAttribute("data-window-mode")).toBe("full");
-    expect(surfaceFull?.style.display).toBe("none");
+    expect(surfaceFull?.getAttribute("aria-hidden")).toBe("true");
 
     await act(async () => {
       emitEvent("workspace-app-message", {
@@ -669,7 +668,7 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     ).toEqual([{ seq: "docked-early-1" }, { seq: "undocked-tab-1" }]);
 
     // Reload (revision bump) while undocked keeps the surface mounted and subscribed.
-    renderLocked([{ ...appV1, revision: 2 }]);
+    await renderLocked([{ ...appV1, revision: 2 }]);
     await act(async () => {
       emitEvent("workspace-app-message", {
         app_id: "app-1",
@@ -711,5 +710,137 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
       { seq: "reloaded-1" },
       { seq: "floating-1" },
     ]);
+  });
+
+  it("preserves relative order of plain and delivery_id messages queued before iframe load", async () => {
+    const appA = makeApp("app-order", "Order");
+    renderHost([appA]);
+
+    await act(async () => {
+      emitPlacement({
+        action: "dock",
+        app_id: "app-order",
+        workspace_id: "ws-1",
+        zone: "right",
+        actor: "agent",
+        ts: 100,
+      });
+      await Promise.resolve();
+    });
+
+    const iframe = byTestId("workspace-app-surface-app-order")!.querySelector("iframe") as HTMLIFrameElement;
+    const posted: Array<{ message: { type?: string; payload?: unknown } }> = [];
+    Object.defineProperty(iframe, "contentWindow", {
+      configurable: true,
+      value: { postMessage: (message: { type?: string; payload?: unknown }) => posted.push({ message }) },
+    });
+
+    await act(async () => {
+      emitEvent("workspace-app-message", {
+        app_id: "app-order",
+        workspace_id: "ws-1",
+        payload: { seq: "plain-1" },
+      });
+      emitEvent("workspace-app-message", {
+        delivery_id: "deliv-2",
+        app_id: "app-order",
+        workspace_id: "ws-1",
+        handle: "open",
+        payload: { seq: "link-2" },
+      });
+      emitEvent("workspace-app-message", {
+        app_id: "app-order",
+        workspace_id: "ws-1",
+        payload: { seq: "plain-3" },
+      });
+      iframe.dispatchEvent(new Event("load"));
+      await Promise.resolve();
+    });
+
+    expect(
+      posted.filter((entry) => entry.message.type === "domios:message").map((entry) => entry.message.payload),
+    ).toEqual([{ seq: "plain-1" }, { seq: "link-2" }, { seq: "plain-3" }]);
+  });
+
+  it("keeps local arms across peer changes and disarms detached or closed apps", async () => {
+    function PeerSyncHarness({ peers }: { peers: string }) {
+      const wsRef = useRef<string | null>("ws-1");
+      useWorkspaceAppPlacementSync({
+        subscribedPeersKey: peers,
+        activeWorkspaceIdRef: wsRef,
+        getViewport: () => ({ width: 1200, height: 800 }),
+        onRefused: () => {},
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(<PeerSyncHarness peers="peer-1" />);
+      await Promise.resolve();
+    });
+
+    // Local placement arms capture; changing subscribedPeersKey must not disarm it.
+    await act(async () => {
+      emitPlacement({
+        action: "dock",
+        app_id: "app-keep",
+        workspace_id: "ws-1",
+        zone: "right",
+        actor: "agent",
+        ts: 100,
+      });
+      root.render(<PeerSyncHarness peers="peer-1,peer-2" />);
+      await Promise.resolve();
+    });
+    expect(daemonListeners.get("workspace-app-message")?.size ?? 0).toBe(1);
+
+    // Detaching an app disarms capture, and an event while detached is not replayed when re-attached.
+    const appDetached = makeApp("app-detach", "Detached");
+    renderHost([appDetached]);
+    armEarlyAppEventCapture(nativeSurfaceKey("app-detach", null), "app-detach");
+    await act(async () => {
+      workspaceAppWindowStore.detachToOsWindow("app-detach", "ws-1", { width: 1200, height: 800 });
+      await Promise.resolve();
+    });
+    emitEvent("workspace-app-message", {
+      app_id: "app-detach",
+      workspace_id: "ws-1",
+      payload: { seq: "sent-while-detached" },
+    });
+
+    await act(async () => {
+      emitPlacement({
+        action: "dock",
+        app_id: "app-detach",
+        workspace_id: "ws-1",
+        zone: "right",
+        actor: "agent",
+        ts: 200,
+      });
+      await Promise.resolve();
+    });
+    const iframe = byTestId("workspace-app-surface-app-detach")!.querySelector("iframe") as HTMLIFrameElement;
+    const posted: Array<{ message: { type?: string; payload?: unknown } }> = [];
+    Object.defineProperty(iframe, "contentWindow", {
+      configurable: true,
+      value: { postMessage: (message: { type?: string; payload?: unknown }) => posted.push({ message }) },
+    });
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      await Promise.resolve();
+    });
+    expect(posted.filter((entry) => entry.message.type === "domios:message")).toEqual([]);
+
+    // Leaving the active feed disarms capture for closed apps.
+    const appClosing = makeApp("app-close", "Closing");
+    renderHost([appDetached, appClosing]);
+    armEarlyAppEventCapture(nativeSurfaceKey("app-close", null), "app-close");
+    expect(daemonListeners.get("workspace-app-message")?.size ?? 0).toBeGreaterThanOrEqual(1);
+    renderHost([appDetached]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // Only the live mounted app-detach listener remains; app-close's capture listener is released.
+    expect(daemonListeners.get("workspace-app-message")?.size ?? 0).toBe(1);
   });
 });

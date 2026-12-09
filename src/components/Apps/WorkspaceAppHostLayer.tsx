@@ -29,6 +29,8 @@ import {
   unlistedAppEvidence,
   unlistedAppFate,
 } from "./appMountMembership";
+import { disarmEarlyAppEventCapture } from "./appEarlyEventCapture";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
 import { useWorkspaceAppPrunes } from "./useWorkspaceAppPrunes";
 import { appSurfaceVisible } from "./appSurfaceVisibility";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
@@ -304,6 +306,24 @@ export function WorkspaceAppHostLayer({
     pruneGateOpenRef,
     flushDetachedBounds,
   });
+
+  const prevLocalActiveIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!allAppsFeed.loaded || allAppsFeed.loading) return;
+    const next = new Set(allAppsFeed.active.map((app) => app.app_id));
+    for (const appId of prevLocalActiveIdsRef.current) {
+      if (!next.has(appId)) disarmEarlyAppEventCapture(nativeSurfaceKey(appId, null));
+    }
+    prevLocalActiveIdsRef.current = next;
+  }, [allAppsFeed.active, allAppsFeed.loaded, allAppsFeed.loading]);
+
+  useEffect(() => {
+    for (const entry of Object.values(windowState.entries)) {
+      if (entry.surfaceKind === "app" && entry.mode === "detached") {
+        disarmEarlyAppEventCapture(nativeSurfaceKey(entry.surfaceId, null));
+      }
+    }
+  }, [windowState.entries]);
 
   useEffect(() => {
     mountedRef.current = true;

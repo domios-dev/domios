@@ -126,7 +126,7 @@ export function useWorkspaceAppBridge(
   const readySeenRef = useRef(false);
   const frameReadyForMessagesRef = useRef(false);
   const messageListenerReadyRef = useRef(false);
-  const pendingDirectMessagesRef = useRef<WorkspaceAppMessageEvent[]>([]);
+  const pendingMessagesRef = useRef<WorkspaceAppMessageEvent[]>([]);
   const frameGenerationRef = useRef(0);
   const revealGateRef = useRef(createAppRevealGate());
   const openAppGateRef = useRef(createAppRevealGate());
@@ -208,9 +208,13 @@ export function useWorkspaceAppBridge(
         }),
       );
     }
-    const direct = pendingDirectMessagesRef.current.splice(0);
-    for (const payload of direct) {
+    const pending = pendingMessagesRef.current.splice(0);
+    for (const payload of pending) {
       if (payload.app_id !== appRef.current.app_id) continue;
+      if (payload.delivery_id) {
+        if (hasDeliveredAppMessage(peerIdRef.current, payload.app_id, payload.delivery_id)) continue;
+        markAppMessageDelivered(peerIdRef.current, payload.app_id, payload.delivery_id);
+      }
       postToIframe(
         buildDomiosPayloadMessage(payload.payload, {
           handle: payload.handle ?? null,
@@ -293,26 +297,21 @@ export function useWorkspaceAppBridge(
     const deliverMessage = (payload: WorkspaceAppMessageEvent) => {
       if (!alive || payload?.app_id !== appId) return;
       const deliveryId = payload.delivery_id ?? null;
-      if (deliveryId) {
-        if (hasDeliveredAppMessage(peerIdRef.current, appId, deliveryId)) {
-          return;
-        }
-        if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) {
-          enqueuePendingAppLinkMessage(peerIdRef.current, {
-            delivery_id: deliveryId,
-            app_id: appId,
-            workspace_id: payload.workspace_id,
-            handle: payload.handle ?? "open",
-            sender_tab_id: payload.sender_tab_id ?? null,
-            sender_tab_title: payload.sender_tab_title ?? null,
-            payload: payload.payload,
-          });
-          return;
-        }
-        markAppMessageDelivered(peerIdRef.current, appId, deliveryId);
-      } else if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) {
-        pushBoundedQueue(pendingDirectMessagesRef.current, payload);
+      if (deliveryId && hasDeliveredAppMessage(peerIdRef.current, appId, deliveryId)) {
         return;
+      }
+      if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) {
+        if (
+          deliveryId &&
+          pendingMessagesRef.current.some((existing) => existing.delivery_id === deliveryId)
+        ) {
+          return;
+        }
+        pushBoundedQueue(pendingMessagesRef.current, payload);
+        return;
+      }
+      if (deliveryId) {
+        markAppMessageDelivered(peerIdRef.current, appId, deliveryId);
       }
       postToIframe(
         buildDomiosPayloadMessage(payload.payload, {
@@ -344,30 +343,33 @@ export function useWorkspaceAppBridge(
     const directHost = !daemonRelay();
     const captureKey = nativeSurfaceKey(appId, null);
     let claimedMessages = false;
-    const claimBufferedMessages = () => {
-      if (!directHost || claimedMessages || !alive) return;
+    const listeningMessages = listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
+      deliverMessage(event.payload);
+    });
+    if (directHost) {
       claimedMessages = true;
       for (const buffered of claimEarlyAppEvents(captureKey, "workspace-app-message")) {
         deliverMessage(buffered as WorkspaceAppMessageEvent);
       }
-    };
-    listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
-      claimBufferedMessages();
-      deliverMessage(event.payload);
-    })
+    }
+    listeningMessages
       .then((release) => {
         if (!alive) {
           release();
           return;
         }
         unlisten = release;
-        claimBufferedMessages();
         messageListenerReadyRef.current = true;
         if (readySeenRef.current && isLiveTranscriptApp(appRef.current)) {
           notifyLiveTranscriptReady(appRef.current.app_id);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (claimedMessages) {
+          claimedMessages = false;
+          releaseEarlyAppEventSubscription(captureKey, "workspace-app-message");
+        }
+      });
     listen<WorkspaceAppDropProgressEvent>("workspace-app-drop-progress", (event) => {
       const payload = event.payload;
       if (!alive || payload?.app_id !== appId) return;
@@ -716,29 +718,32 @@ export function useWorkspaceAppBridge(
     const directHost = !daemonRelay();
     const captureKey = nativeSurfaceKey(appId, null);
     let claimedInspect = false;
-    const claimBufferedInspects = () => {
-      if (!directHost || claimedInspect || !alive) return;
+    const listeningInspect = listen<WorkspaceAppInspectRequestEvent>("workspace-app-inspect-request", (event) => {
+      if (!alive || !event.payload) return;
+      relay.handleRequest(event.payload);
+    });
+    if (directHost) {
       claimedInspect = true;
       for (const buffered of claimEarlyAppEvents(captureKey, "workspace-app-inspect-request")) {
         if (buffered) relay.handleRequest(buffered as WorkspaceAppInspectRequestEvent);
       }
-    };
-    listen<WorkspaceAppInspectRequestEvent>("workspace-app-inspect-request", (event) => {
-      if (!alive || !event.payload) return;
-      claimBufferedInspects();
-      relay.handleRequest(event.payload);
-    })
+    }
+    listeningInspect
       .then((release) => {
         if (!alive) {
           release();
           return;
         }
         unlistenInspect = release;
-        claimBufferedInspects();
         // Registered again once requests can arrive: a relayed listen is live only from here.
         publishPresence(true);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (claimedInspect) {
+          claimedInspect = false;
+          releaseEarlyAppEventSubscription(captureKey, "workspace-app-inspect-request");
+        }
+      });
 
     const onFocus = () => publishPresence(true);
     const onBlur = () => publishPresence(false);
@@ -822,10 +827,13 @@ export function useWorkspaceAppBridge(
     }).catch(() => undefined);
   }, [enabled, app.app_id, explicitPeerId, options?.surfaceVisible, options?.windowFocused]);
 
+  const prevAppIdRef = useRef(app.app_id);
   useEffect(() => {
+    if (prevAppIdRef.current === app.app_id) return;
+    prevAppIdRef.current = app.app_id;
     frameGenerationRef.current += 1;
     frameReadyForMessagesRef.current = false;
-    pendingDirectMessagesRef.current = [];
+    pendingMessagesRef.current = [];
     setKeepAliveWhenHidden(false);
     settleAllPendingInspects();
   }, [app.app_id, settleAllPendingInspects]);

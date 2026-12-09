@@ -84,6 +84,7 @@ export function useWorkspaceAppPlacementSync(params: {
   const localHostIdRef = useRef<string | null>(null);
   const peerHostIdsRef = useRef<Map<string, string>>(new Map());
   const peerReconcileUnsubsRef = useRef<Map<string, () => void>>(new Map());
+  const armedKeysRef = useRef<Set<string>>(new Set());
 
   // Local placement host registration: fresh host ID per activation so a late remove never deletes a new registration.
   useEffect(() => {
@@ -157,10 +158,11 @@ export function useWorkspaceAppPlacementSync(params: {
     }
   }, [hostReady, subscribedPeersKey]);
 
-  // Clean up any remaining peer host registrations on unmount.
+  // Clean up any remaining peer host registrations and local capture arms on unmount.
   useEffect(() => {
     const hosts = peerHostIdsRef.current;
     const unsubs = peerReconcileUnsubsRef.current;
+    const armedKeys = armedKeysRef.current;
     return () => {
       for (const unsub of unsubs.values()) unsub();
       unsubs.clear();
@@ -170,12 +172,13 @@ export function useWorkspaceAppPlacementSync(params: {
         );
       }
       hosts.clear();
+      for (const key of armedKeys) disarmEarlyAppEventCapture(key);
+      armedKeys.clear();
     };
   }, []);
 
   useEffect(() => {
     const peerIds = subscribedPeersKey ? subscribedPeersKey.split(",").filter(Boolean) : [];
-    const armedKeys = new Set<string>();
 
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
       const appId = event.app_id;
@@ -255,8 +258,13 @@ export function useWorkspaceAppPlacementSync(params: {
       }
       if (!event.peerId) {
         const key = nativeSurfaceKey(appId, null);
-        armEarlyAppEventCapture(key, appId);
-        armedKeys.add(key);
+        if (workspaceAppWindowStore.isDetached(appId)) {
+          disarmEarlyAppEventCapture(key);
+          armedKeysRef.current.delete(key);
+        } else {
+          armEarlyAppEventCapture(key, appId);
+          armedKeysRef.current.add(key);
+        }
       }
       if (event.action === "dock") {
         workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);
@@ -318,8 +326,6 @@ export function useWorkspaceAppPlacementSync(params: {
     }
     return () => {
       for (const fn of unsubs) fn();
-      for (const key of armedKeys) disarmEarlyAppEventCapture(key);
-      armedKeys.clear();
     };
   }, [activeWorkspaceIdRef, getViewport, subscribedPeersKey]);
 }
@@ -602,6 +608,7 @@ export function useWorkspaceAppPopOut(params: {
       const height = overrideBounds?.height ?? cachedBounds?.height ?? remembered?.height;
 
       workspaceAppWindowStore.detachToOsWindow(app.app_id, app.workspace_id, getViewport());
+      if (!ownerPeer) disarmEarlyAppEventCapture(nativeSurfaceKey(app.app_id, null));
       workspaceAppsSelectionStore.closeApp(app.app_id);
       upsertRememberedDetachedApp({
         appId: app.app_id,
