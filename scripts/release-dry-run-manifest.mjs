@@ -11,7 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HEADLESS_TARGETS, headlessAssetNames } from './headless-release-package.mjs';
-import { verifyHeadlessAssets } from './release-headless-assets.mjs';
+import { verifyHeadlessAssets, verifyHeadlessMetadata } from './release-headless-assets.mjs';
+import { promotionPlan, verifyAssetDigests } from './release-asset-inventory.mjs';
+import { sourceRepository } from './source-repository.mjs';
+import { loadPublicKey, verifyManifestMetadata } from './verify-updater-manifest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLATFORMS = Object.keys(HEADLESS_TARGETS).sort();
@@ -117,7 +120,6 @@ function verify(manifest, directory, version, platforms, pubkey) {
 
 export async function capture({ tag, platform, sourceSha, artifactDirectory, headlessDirectory, outputDirectory, pubkey }) {
   identity(tag, platform, sourceSha);
-  await verifyHeadlessAssets({ tag, platform, directory: headlessDirectory, sourceSha });
   const version = tag.slice(1);
   const all = await files(artifactDirectory);
   const expected = evidenceNames(tag, platform);
@@ -250,6 +252,237 @@ export async function fetchAndAggregate({ tag, sourceSha, runId, inputDirectory,
   return aggregate({ tag, sourceSha, inputDirectory, outputDirectory, locations: parseSources(await readFile(sources, 'utf8'), runId) });
 }
 
+function sha256Buffer(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+async function downloadDraftAsset({ repository, assetId, env }) {
+  const { stdout } = await execAsync('gh', [
+    'api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${assetId}`,
+  ], { env, encoding: 'buffer', timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+  return Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+}
+
+async function listDraftAssets(repository, draftId, env, run) {
+  const raw = await run(['api', '--paginate', '--jq', '.[] | tojson',
+    `repos/${repository}/releases/${draftId}/assets?per_page=100`], env);
+  const assets = raw.split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const byName = new Map();
+  for (const asset of assets) {
+    if (byName.has(asset.name)) throw new Error(`${repository} draft has duplicate asset ${asset.name}`);
+    byName.set(asset.name, asset);
+  }
+  return { assets, byName };
+}
+
+function assertVerifiedAssetDigest(asset, bytes, repository) {
+  if (!asset || asset.state !== 'uploaded' || !/^sha256:[a-f0-9]{64}$/.test(asset.digest ?? '')) {
+    throw new Error(`${repository} metadata asset ${asset?.name ?? '<missing>'} has no uploaded sha256 digest`);
+  }
+  const actual = sha256Buffer(bytes);
+  if (bytes.length !== asset.size || asset.digest !== `sha256:${actual}`) {
+    throw new Error(`${repository} metadata asset ${asset.name} digest or size mismatch on download`);
+  }
+  return actual;
+}
+
+// Assembles and verifies consolidated updater manifests directly from the hidden qualification
+// draft's tiny metadata assets and GitHub server-computed API digests, without downloading payloads.
+export async function aggregateFromDraft({
+  tag,
+  sourceSha,
+  runId,
+  outputDirectory,
+  pubkey,
+  repository = sourceRepository(),
+  mirrorRepository = null,
+  env = process.env,
+  run,
+  download = downloadDraftAsset,
+}) {
+  if (!/^[1-9]\d*$/.test(String(runId))) throw new Error('invalid CI evidence run ID');
+  identity(tag, PLATFORMS[0], sourceSha);
+  const { admitDraft, gh, qualificationTag, readDraft } = await import('./release-qualification-draft.mjs');
+  const execGh = run ?? gh;
+  const sourceEnv = env;
+  const draft = await readDraft(qualificationTag(tag, runId), repository, sourceEnv, execGh)
+    ?? await readDraft(tag, repository, sourceEnv, execGh);
+  const draftId = admitDraft(draft, tag, sourceSha, runId, repository);
+  const { assets: sourceAssets, byName: sourceByName } = await listDraftAssets(repository, draftId, sourceEnv, execGh);
+  const fetchMeta = async name => {
+    const asset = sourceByName.get(name);
+    if (!asset) throw new Error(`${repository} draft is missing required metadata asset ${name}`);
+    const bytes = await download({ repository, assetId: asset.id, name, env: sourceEnv });
+    assertVerifiedAssetDigest(asset, bytes, repository);
+    return { asset, bytes };
+  };
+
+  let mirrorAssets = null;
+  let mirrorByName = null;
+  if (mirrorRepository) {
+    const mirrorToken = env.MIRROR_TOKEN;
+    if (!mirrorToken) throw new Error(`missing MIRROR_TOKEN for ${mirrorRepository}`);
+    const mirrorEnv = { ...env, GH_TOKEN: mirrorToken };
+    const mirrorDraft = await readDraft(qualificationTag(tag, runId), mirrorRepository, mirrorEnv, execGh)
+      ?? await readDraft(tag, mirrorRepository, mirrorEnv, execGh);
+    const mirrorDraftId = admitDraft(mirrorDraft, tag, sourceSha, runId, mirrorRepository);
+    const listed = await listDraftAssets(mirrorRepository, mirrorDraftId, mirrorEnv, execGh);
+    mirrorAssets = listed.assets;
+    mirrorByName = listed.byName;
+  }
+
+  const version = tag.slice(1);
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'domios-draft-manifest-'));
+  try {
+    const main = path.join(scratch, 'main');
+    const deb = path.join(scratch, 'deb');
+    await Promise.all([mkdir(main), mkdir(deb)]);
+
+    const receiptRows = await Promise.all(PLATFORMS.map(async platform => {
+      identity(tag, platform, sourceSha);
+      const qualName = `qualification-${platform}.json`;
+      const { asset: qualAsset, bytes } = await fetchMeta(qualName);
+      const receipt = JSON.parse(bytes.toString('utf8'));
+      if (receipt.schema !== 1 || receipt.tag !== tag || receipt.platform !== platform ||
+          receipt.source_sha !== sourceSha || !Array.isArray(receipt.files)) {
+        throw new Error('foreign dry-run platform receipt: ' + platform);
+      }
+      return { platform, qualName, qualAsset, receipt };
+    }));
+
+    const expectedSourceAssets = new Set();
+    const artifactNames = new Set();
+    const payloadReceipts = new Map();
+    const evidence = [];
+
+    for (const { platform, qualName, qualAsset, receipt } of receiptRows) {
+      expectedSourceAssets.add(qualName);
+      const expected = evidenceNames(tag, platform);
+      const payloadNames = new Set(expected.payloads.map(entry => entry.name));
+      const seen = new Set();
+      const byFileName = new Map();
+      for (const file of receipt.files) {
+        if (!/^[A-Za-z0-9_.-]+$/.test(file.name) || file.name.includes('..') || seen.has(file.name)) {
+          throw new Error('unsafe/duplicate evidence path');
+        }
+        seen.add(file.name);
+        byFileName.set(file.name, file);
+        expectedSourceAssets.add(file.name);
+        if (!expected.fragments.includes(file.name)) {
+          if (artifactNames.has(file.name)) throw new Error('duplicate cross-platform artifact basename');
+          artifactNames.add(file.name);
+        }
+      }
+      const required = [...payloadNames, ...expected.fragments, ...expected.installers, ...expected.headless].sort();
+      if (JSON.stringify([...seen].sort()) !== JSON.stringify(required)) {
+        throw new Error('incomplete platform evidence: ' + platform);
+      }
+
+      // Prove every uploaded payload, installer, headless archive and metadata file matches its receipt digest.
+      verifyAssetDigests(receipt.files, sourceAssets, repository);
+
+      if (mirrorAssets) {
+        const mirrorNames = new Set(promotionPlan(receipt).mirror);
+        verifyAssetDigests(receipt.files.filter(file => mirrorNames.has(file.name)), mirrorAssets, mirrorRepository);
+        const mirrorQual = mirrorByName.get(qualName);
+        if (!mirrorQual || mirrorQual.state !== 'uploaded' || mirrorQual.digest !== qualAsset.digest || mirrorQual.size !== qualAsset.size) {
+          throw new Error(`${mirrorRepository} draft qualification receipt mismatch: ${qualName}`);
+        }
+      }
+
+      const [archiveName, checksumName, manifestName] = expected.headless;
+      const [checksumMeta, manifestMeta, ...fragmentMetas] = await Promise.all([
+        fetchMeta(checksumName),
+        fetchMeta(manifestName),
+        ...expected.fragments.map(name => fetchMeta(name)),
+      ]);
+      verifyHeadlessMetadata({
+        tag,
+        platform,
+        sourceSha,
+        archiveSha256: byFileName.get(archiveName).sha256,
+        checksum: checksumMeta.bytes.toString('utf8'),
+        manifestBytes: manifestMeta.bytes,
+      });
+
+      for (const [index, fragmentName] of expected.fragments.entries()) {
+        const { bytes } = fragmentMetas[index];
+        const fragment = JSON.parse(bytes.toString('utf8'));
+        if (fragment.version !== version || JSON.stringify(Object.keys(fragment.platforms ?? {})) !== JSON.stringify([platform])) {
+          throw new Error('foreign updater fragment: ' + fragmentName);
+        }
+        const entry = fragment.platforms[platform];
+        const payloadName = expected.payloads[index].name;
+        const payloadFile = byFileName.get(payloadName);
+        const expectedUrl = `https://github.com/domios-dev/domios/releases/download/${tag}/${payloadName}`;
+        if (entry?.url !== expectedUrl || entry?.sha256 !== payloadFile.sha256 || entry?.size !== payloadFile.size) {
+          throw new Error(`updater fragment digest/url mismatch: ${fragmentName}`);
+        }
+        payloadReceipts.set(payloadName, payloadFile);
+        await writeFile(path.join(fragmentName.endsWith('-deb.json') ? deb : main, fragmentName), bytes);
+      }
+
+      evidence.push({
+        ...receipt,
+        retained_via: 'qualification-draft',
+        files: [
+          ...receipt.files.map(file => ({ ...file, location: `github-draft:${repository}#${draftId}/${file.name}` })),
+          { name: 'dry-run-evidence.json', location: `github-draft:${repository}#${draftId}/${qualName}` },
+        ],
+      });
+    }
+
+    const retryPublicationAssets = new Set([
+      'domios-latest.json', 'domios-latest-deb.json',
+      'latest.json', 'latest-deb.json', 'latest-rpm.json',
+      'SHA256SUMS.txt', 'release-admission.json',
+      'manifest-verification.json', 'deb-manifest-verification.json', 'issue-closure-boundary.json',
+    ]);
+    const unexpected = sourceAssets.map(asset => asset.name).filter(name =>
+      !expectedSourceAssets.has(name) && !(draft.tagName === tag && retryPublicationAssets.has(name)));
+    if (unexpected.length) throw new Error(`unlisted qualification draft assets: ${unexpected.sort().join(', ')}`);
+
+    const latestPath = path.join(scratch, 'domios-latest.json');
+    const latestDebPath = path.join(scratch, 'domios-latest-deb.json');
+    invoke('merge-latest-json.js', ['--in', main, '--out', latestPath]);
+    invoke('merge-latest-json.js', ['--in', deb, '--out', latestDebPath]);
+
+    const key = await loadPublicKey({ pubkey });
+    const latest = JSON.parse(await readFile(latestPath, 'utf8'));
+    const latestDeb = JSON.parse(await readFile(latestDebPath, 'utf8'));
+    verifyManifestMetadata({ manifest: latest, requiredPlatforms: PLATFORMS, requireVersion: version, key });
+    verifyManifestMetadata({ manifest: latestDeb, requiredPlatforms: ['linux-aarch64', 'linux-x86_64'], requireVersion: version, key });
+    for (const manifest of [latest, latestDeb]) {
+      for (const entry of Object.values(manifest.platforms)) {
+        const name = path.posix.basename(new URL(entry.url).pathname);
+        const file = payloadReceipts.get(name);
+        if (!file || entry.sha256 !== file.sha256 || entry.size !== file.size) {
+          throw new Error(`consolidated manifest asset mismatch: ${name}`);
+        }
+      }
+    }
+
+    await mkdir(outputDirectory, { recursive: true });
+    await copyFile(latestPath, path.join(outputDirectory, 'domios-latest.json'));
+    await copyFile(latestDebPath, path.join(outputDirectory, 'domios-latest-deb.json'));
+    writeLegacyRefusals(outputDirectory);
+    const result = {
+      manifests: { 'domios-latest.json': latest, 'domios-latest-deb.json': latestDeb },
+      schema: 1,
+      mode: 'local_dry_run',
+      verification_mode: 'draft_metadata',
+      tag,
+      source_sha: sourceSha,
+      run_id: String(runId),
+      platforms: PLATFORMS,
+      retained_via: 'qualification-draft',
+      evidence,
+    };
+    await writeFile(path.join(outputDirectory, 'manifest-local-verification.json'), JSON.stringify(result, null, 2) + '\n');
+    return result;
+  } finally { await rm(scratch, { recursive: true, force: true }); }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [verb, tag, sourceSha, runId, ...args] = process.argv.slice(2);
   try {
@@ -261,16 +494,21 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         const { uploadDraft, qualificationRepositories, requireQualificationPush } = await import('./release-qualification-draft.mjs');
         requireQualificationPush(tag, sourceSha, runId);
         await qualificationRepositories((repository, env) => uploadDraft({ tag, sourceSha, runId, directory: outputDirectory, receipt, repository, env }));
-      }
-      const stored = (await readdir(outputDirectory)).sort((left, right) =>
-        Number(left === 'dry-run-evidence.json') - Number(right === 'dry-run-evidence.json'));
-      for (const file of stored) {
-        const local = path.join(outputDirectory, file);
-        store('put', `${platformEvidencePrefix(runId)}${platform}/${file}`, local, { bytes: (await lstat(local)).size });
+      } else {
+        const stored = (await readdir(outputDirectory)).sort((left, right) =>
+          Number(left === 'dry-run-evidence.json') - Number(right === 'dry-run-evidence.json'));
+        for (const file of stored) {
+          const local = path.join(outputDirectory, file);
+          store('put', `${platformEvidencePrefix(runId)}${platform}/${file}`, local, { bytes: (await lstat(local)).size });
+        }
       }
     } else if (verb === 'aggregate') {
       const [inputDirectory, outputDirectory] = args;
       await fetchAndAggregate({ tag, sourceSha, runId, inputDirectory, outputDirectory });
+    } else if (verb === 'aggregate-draft') {
+      const [outputDirectory] = args;
+      const mirrorRepository = process.env.MIRROR_TOKEN ? 'rollacode/codeterm-releases' : null;
+      await aggregateFromDraft({ tag, sourceSha, runId, outputDirectory, mirrorRepository });
     } else throw new Error('unknown dry-run manifest operation');
   } catch (error) { console.error('local dry-run manifest refused: ' + error.message); process.exitCode = 1; }
 }

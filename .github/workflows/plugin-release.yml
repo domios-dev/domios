@@ -19,7 +19,8 @@ jobs:
   publish:
     name: validate and publish plugin
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch' }}
-    environment: release
+    # Single owner publish gate for plugin releases (also gates publish_core_channel).
+    environment: release-publish
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -67,7 +68,8 @@ jobs:
     name: publish public codeterm-core channel
     needs: publish
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch' }}
-    environment: release
+    # Gated by needs: publish (release-publish); uses release-build for one owner approval.
+    environment: release-build
     runs-on: ubuntu-24.04
     concurrency:
       group: codeterm-core-channel-publication

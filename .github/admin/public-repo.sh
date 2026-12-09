@@ -68,22 +68,38 @@ upsert_ruleset owner-code-review "$scratch/review.json"
 stale=$(api "repos/$repo/rulesets" --paginate --jq '.[] | select(.name == "release-required-checks") | .id')
 for id in $stale; do api --method DELETE "repos/$repo/rulesets/$id"; done
 
-jq -n --argjson owner "$owner_id" '{wait_timer:0,prevent_self_review:false,
-  reviewers:[{type:"User",id:$owner}],deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' > "$scratch/environment.json"
-api --method PUT "repos/$repo/environments/release" --input "$scratch/environment.json"
-# release/next serves the release push dry run and owner dispatches; master serves the one publication path,
-# the merge push of the release PR. Anything else is removed.
-policies=$(api "repos/$repo/environments/release/deployment-branch-policies" --paginate --jq '.branch_policies[] | "\(.id) \(.type // "branch") \(.name)"')
-while read -r id type name; do
-  [[ -n "$id" ]] || continue
-  [[ "$type" == branch && ( "$name" == 'release/next' || "$name" == master ) ]] || \
-    api --method DELETE "repos/$repo/environments/release/deployment-branch-policies/$id"
-done <<< "$policies"
-existing=$(cut -d' ' -f2- <<< "$policies")
-for name in 'release/next' master; do
-  grep -qxF "branch $name" <<< "$existing" || \
-    api --method POST "repos/$repo/environments/release/deployment-branch-policies" -f name="$name" -f type=branch
-done
+reconcile_env_branches() {
+  local env_name="$1"
+  shift
+  local policies existing id type name keep want
+  policies=$(api "repos/$repo/environments/$env_name/deployment-branch-policies" --paginate --jq '.branch_policies[] | "\(.id) \(.type // "branch") \(.name)"')
+  while read -r id type name; do
+    [[ -n "$id" ]] || continue
+    keep=0
+    for want in "$@"; do
+      [[ "$type" == branch && "$name" == "$want" ]] && keep=1
+    done
+    [[ "$keep" -eq 1 ]] || api --method DELETE "repos/$repo/environments/$env_name/deployment-branch-policies/$id"
+  done <<< "$policies"
+  existing=$(awk 'NF >= 3 {print $2 " " $3}' <<< "$policies")
+  for want in "$@"; do
+    grep -qxF "branch $want" <<< "$existing" || \
+      api --method POST "repos/$repo/environments/$env_name/deployment-branch-policies" -f name="$want" -f type=branch
+  done
+}
+
+# release-build: unattended build/sign/dry-run on owner-only release/next and master.
+jq -n '{wait_timer:0,prevent_self_review:false,can_admins_bypass:false,reviewers:[],
+  deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' > "$scratch/release-build.json"
+api --method PUT "repos/$repo/environments/release-build" --input "$scratch/release-build.json"
+reconcile_env_branches release-build 'release/next' master
+
+# release-publish: single required owner review for public publication jobs.
+jq -n --argjson owner "$owner_id" '{wait_timer:0,prevent_self_review:false,can_admins_bypass:false,
+  reviewers:[{type:"User",id:$owner}],
+  deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' > "$scratch/release-publish.json"
+api --method PUT "repos/$repo/environments/release-publish" --input "$scratch/release-publish.json"
+reconcile_env_branches release-publish master 'release/next'
 
 
 api --method PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=all_external_contributors
@@ -94,8 +110,10 @@ api --method PUT "repos/$repo/actions/permissions/fork-pr-workflows-private-repo
   -F send_secrets_and_variables=false -F require_approval_for_fork_pr_workflows=true
 
 api "repos/$repo/rulesets" --paginate
-api "repos/$repo/environments/release"
-api "repos/$repo/environments/release/deployment-branch-policies"
+api "repos/$repo/environments/release-build"
+api "repos/$repo/environments/release-build/deployment-branch-policies"
+api "repos/$repo/environments/release-publish"
+api "repos/$repo/environments/release-publish/deployment-branch-policies"
 api "repos/$repo/actions/permissions/fork-pr-contributor-approval"
 api "repos/$repo/actions/permissions/workflow"
 api "repos/$repo/actions/runners" --paginate
