@@ -33,15 +33,19 @@ export function linkAbortSignals(sources: ReadonlyArray<AbortSignal | undefined>
   return { controller, signal: controller.signal, release };
 }
 
-/** Runs `run` under one linked signal and releases the link on every exit path. */
+/** Runs `run` under one linked signal, optionally bounded by `timeoutMs`, and releases link and timer on every exit path. */
 export async function withLinkedSignal<T>(
   sources: ReadonlyArray<AbortSignal | undefined>,
   run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs?: number,
 ): Promise<T> {
   const link = linkAbortSignals(sources);
+  const timer = timeoutMs === undefined ? undefined
+    : setTimeout(() => link.controller.abort(new DOMException("The operation timed out.", "TimeoutError")), timeoutMs);
   try {
     return await run(link.signal);
   } finally {
+    clearTimeout(timer);
     link.release();
   }
 }

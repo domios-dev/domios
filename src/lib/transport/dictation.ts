@@ -1,3 +1,4 @@
+import { withLinkedSignal } from "../abortLink";
 import { baseDaemonTransport } from "../daemonBootstrap";
 import { assertWebRequestContext, IS_WEB, relayTarget, webRequestContext } from "../webApi";
 import { createTransportClient, decodeTransportResponse } from "../transportClient";
@@ -77,9 +78,8 @@ export function createDictationTransport(session: string, tabId: string) {
       const payload: DictationStart = target.remotePeerId
         ? { session, tabId: target.tabId, remotePeerId: target.remotePeerId }
         : { session, tabId: target.tabId };
-      const timeout = AbortSignal.timeout(20_000);
-      const startSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-      return await post<DictationStartResult>("/api/dictation/start", JSON.stringify(payload), startSignal);
+      return await withLinkedSignal([signal], startSignal =>
+        post<DictationStartResult>("/api/dictation/start", JSON.stringify(payload), startSignal), 20_000);
     },
     frame(sequence: number, audio: ArrayBuffer, signal: AbortSignal) {
       return update(sequence, audio, false, signal);

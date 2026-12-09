@@ -10,7 +10,10 @@ interface FetchCensusSnapshot {
   perSecond: Record<FetchCensusKind, number>;
   topRoutes: Array<{ route: string; perSecond: number; count: number }>;
   totals: Record<FetchCensusKind, number>;
-  /** Synthesized mux responses: `alive` counts those not yet collected, `unreadAlive` those alive whose body nobody read. */
+  /**
+   * Synthesized mux responses: `alive` counts those not yet collected, `unreadAlive` those alive whose body nobody read.
+   * A native pin also keeps the JS wrapper, so growing `alive` means pinned (JS or engine), not JS retention alone.
+   */
   responses: { created: number; read: number; alive: number | null; unreadAlive: number | null; collectedUnread: number | null };
   /** Per-request signal links: `active` are still attached to a source, `alive` not yet collected. */
   signals: { links: number; active: number; alive: number | null };

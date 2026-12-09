@@ -31,11 +31,10 @@ function fixture() {
     client, posted,
     ackStatus(value: number) { status = value; },
     next(): Promise<Posted> { const post = posted[cursor++]; return post ? Promise.resolve(post) : new Promise(resolve => waiting.push(resolve)); },
-    reply(post: Posted, text: string) {
-      push({ channel: post.id, open: true, status: 200, headers: [["content-type", "application/json"]] });
-      push({ channel: post.id, chunk: text, enc: "utf8" });
-      push({ channel: post.id, end: { reason: "eof" } });
-    },
+    head(post: Posted) { push({ channel: post.id, open: true, status: 200, headers: [["content-type", "application/json"]] }); },
+    chunk(post: Posted, text: string) { push({ channel: post.id, chunk: text, enc: "utf8" }); },
+    end(post: Posted) { push({ channel: post.id, end: { reason: "eof" } }); },
+    reply(post: Posted, text: string) { this.head(post); this.chunk(post, text); this.end(post); },
   };
 }
 
@@ -66,6 +65,22 @@ describe("mux request lifecycle", () => {
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toBe('{"large":"payload"}');
     expect((await reader.read()).done).toBe(true);
+  });
+
+  it("keeps every byte in order when a partial read spans the end of the request", async () => {
+    const f = fixture();
+    const response = f.client.request!("/api/partial");
+    const post = await f.next();
+    f.head(post);
+    for (const part of ["a", "b", "c"]) f.chunk(post, part);
+    const reader = (await response).body!.getReader();
+    const decoder = new TextDecoder();
+    let text = decoder.decode((await reader.read()).value, { stream: true });
+    for (const part of ["d", "e"]) f.chunk(post, part);
+    text += decoder.decode((await reader.read()).value, { stream: true });
+    f.chunk(post, "f"); f.end(post);
+    for (let next = await reader.read(); !next.done; next = await reader.read()) text += decoder.decode(next.value, { stream: true });
+    expect(text).toBe("abcdef");
   });
 
   it("leaves no listener on a long-lived caller signal after success, refusal, error status and abort", async () => {

@@ -170,6 +170,7 @@ export async function webFetch(
   requestControllers.add(link.controller);
   try {
     const requestInit = { ...init, signal: link.signal };
+    // `request` drains the body before resolving, so a caller or peer-context abort also reaches the body read.
     const response = await daemonTransportForPeer(target?.id).request!(path, requestInit);
     assertWebRequestContext(generation);
     return response;

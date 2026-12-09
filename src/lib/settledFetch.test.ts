@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { linkAbortSignals, withLinkedSignal } from "./abortLink";
-import { settledFetch } from "./settledFetch";
+import { bufferedFetch, bufferedResponse, settledFetch } from "./settledFetch";
 import { longLivedSignal as parent } from "./signalProbe.testSupport";
 
 describe("signal links", () => {
@@ -58,17 +58,33 @@ describe("settled native fetch", () => {
     expect(settled.text()).toBe("x");
   });
 
-  it("cancels a body that fails mid-read and still detaches the caller", async () => {
+  it("rejects a body that fails mid-read, aborts its per-call signal and detaches the caller", async () => {
     const caller = parent();
-    let cancelled = false;
-    const response = {
-      bodyUsed: false,
-      body: { cancel: async () => { cancelled = true; } },
-      arrayBuffer: () => Promise.reject(new Error("torn")),
-    } as unknown as Response;
-    await expect(settledFetch(async () => response, "http://daemon/api/x", { signal: caller.signal })).rejects.toThrow("torn");
-    expect(cancelled).toBe(true);
+    let engine!: AbortSignal;
+    const body = new ReadableStream<Uint8Array>({ pull(controller) { controller.error(new Error("torn")); } });
+    await expect(settledFetch(async (_input, init) => { engine = init!.signal!; return new Response(body); },
+      "http://daemon/api/x", { signal: caller.signal })).rejects.toThrow();
+    expect(engine.aborted).toBe(true);
     expect(caller.attached()).toBe(0);
+  });
+
+  it("hands ordinary callers a drained, bytes-backed Response with the same status, headers and bytes", async () => {
+    const caller = parent();
+    let original!: Response, engine!: AbortSignal;
+    const response = await bufferedFetch(async (_input, init) => {
+      engine = init!.signal!;
+      original = new Response('{"plan":1}', { status: 409, headers: { etag: "v1" } });
+      return original;
+    }, "http://daemon/api/plans", { signal: caller.signal });
+    expect(original.bodyUsed).toBe(true);
+    expect(engine.aborted).toBe(true);
+    expect(caller.attached()).toBe(0);
+    expect(response.status).toBe(409);
+    expect(response.headers.get("etag")).toBe("v1");
+    expect(await response.json()).toEqual({ plan: 1 });
+    const empty = await bufferedResponse(new Response(null, { status: 204 }));
+    expect(empty.status).toBe(204);
+    expect(empty.body).toBeNull();
   });
 
   it("forwards a caller abort to the engine and detaches when the fetch rejects", async () => {

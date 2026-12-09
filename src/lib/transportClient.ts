@@ -2,6 +2,7 @@ import { SseAccumulator, SseCapacityError, parseSseFrame } from "./sseParser";
 export { MAX_SSE_FRAME_BYTES, SseCapacityError, parseSseFrame, type SseMessage } from "./sseParser";
 import { uid } from "./uid";
 import { recordFetchCensus } from "./fetchCensus";
+import { bufferedFetch, isEventStreamRequest } from "./settledFetch";
 import { withRestRequestSignal } from "./restTimeoutPolicy";
 import { createStartupLoading, startingSubsystem } from "./startupLoading";
 import { createStartupMutations, startupMutationKey } from "./startupMutations";
@@ -10,10 +11,12 @@ import type { MuxCarrier, MuxWebSocketFactory } from "./streamMuxModel";
 import { parseRetryAfterMs } from "./peerStreamBackoff";
 
 export const streamClientId = uid();
+// Every native daemon call: an event stream is read and cancelled by its subscriber; anything else is settled here.
 export const browserFetch: NonNullable<TransportOptions["fetch"]> = (input, init) => {
   recordFetchCensus("native", init?.method ?? (input instanceof Request ? input.method : "GET"), input instanceof Request ? input.url : String(input));
   // biome-ignore lint/nursery/noJsRestrictedProperties: Real browser carrier seam, including its control traffic.
-  return globalThis.fetch(input, init);
+  const native: typeof globalThis.fetch = (target, options) => globalThis.fetch(target, options);
+  return isEventStreamRequest(input, init) ? native(input, init) : bufferedFetch(native, input, init);
 };
 
 export type Unsubscribe = () => void;

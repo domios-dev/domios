@@ -140,7 +140,10 @@ async function fixture(local = false) {
         release() {
           if (!envelope && method === "GET" && holdLocalBody) {
             const stream = new ReadableStream<Uint8Array>({ start(controller) {
-              bodyRelease = () => { controller.enqueue(new TextEncoder().encode(JSON.stringify(result))); controller.close(); };
+              bodyRelease = () => {
+                // A peer-context switch may already have cancelled this read; then there is nothing left to deliver.
+                try { controller.enqueue(new TextEncoder().encode(JSON.stringify(result))); controller.close(); } catch {}
+              };
             } });
             reply.resolve(new Response(stream));
             bodyStarted.resolve();

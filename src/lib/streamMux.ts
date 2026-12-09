@@ -7,7 +7,7 @@ import { RECONNECT_FIRST_MS, shouldResetReconnectBackoff } from "./webReconnectM
 import { DEV_BUILD } from "./devBuild";
 import { linkAbortSignals } from "./abortLink";
 import { censusSynthesizedBody, recordFetchCensus } from "./fetchCensus";
-import { settledFetch, settleResponse, type SettledResponse } from "./settledFetch";
+import { settledFetch, type SettledResponse } from "./settledFetch";
 import { eventReconnectDelay, isLocalEventStream, LOCAL_EVENT_RETRY_MS, nextEventReconnectBackoff } from "./webEventRecovery";
 
 type FetchPort = NonNullable<TransportOptions["fetch"]>;
@@ -274,7 +274,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
     const body = nullBody ? null : new ReadableStream<Uint8Array>({
       start(value) { controller = value; },
-      pull() { if (owner) { owner.demand = true; drain(owner); } },
+      pull() { census.read(); if (owner) { owner.demand = true; drain(owner); } },
       cancel(reason) { census.read(); if (owner) cancel(owner, reason); },
     }, { highWaterMark: 0 });
     entry.controller = controller;
@@ -518,9 +518,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
         body: JSON.stringify({ session: owner }),
         signal: aborter.signal,
       };
-      const response = client.request
-        ? await settleResponse(await client.request(ticketPath, ticketInit, true))
-        : await control(ticketPath, ticketInit);
+      const response = await control(ticketPath, ticketInit);
       if (stopped || current !== owner) return;
       if (!response.ok) {
         const text = response.text();
