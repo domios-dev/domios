@@ -233,7 +233,9 @@ fn app_run_help_prints_domios_help_and_forwarded_agent_spawn_is_not_rewritten() 
             .map(str::to_owned)
             .collect(),
     ));
-    let err = Cli::try_parse_from(help_argv).expect_err("domios app run --help should print help");
+    let Err(err) = Cli::try_parse_from(help_argv) else {
+        panic!("domios app run --help should print help");
+    };
     assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
     let rendered = err.to_string();
     assert!(rendered.contains("--instance"));
