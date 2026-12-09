@@ -107,3 +107,17 @@ test("JSONL matched-row identity is retained but not approximated as a structure
   assert.equal(stampConfirmedTranscriptRow(key, jsonl), false);
   assert.equal(transcriptRows(readTranscriptWindow(key).transcript)[0]?.correlationId, undefined);
 });
+
+test("a delivered status announced before its echo row stamps that row when the row's chunk commits", () => {
+  clearTranscriptWindows();
+  const key = "tab-1:session-1";
+  commitUsers(key, [{ id: "assistant-0", type: "assistant", content: "earlier" }]);
+
+  assert.equal(stampConfirmedTranscriptRow(key, status("send-late", "token-late", "echo-late")), false);
+  commitUsers(key, [{ id: "assistant-1", type: "assistant", content: "streamed" }]);
+  assert.equal(transcriptRows(readTranscriptWindow(key).transcript).some((row) => row.correlationId), false);
+
+  commitUsers(key, [{ id: "echo-late", type: "user", content: "provider echo" }]);
+  const echo = transcriptRows(readTranscriptWindow(key).transcript).find((row) => row.id === "echo-late");
+  assert.equal(echo?.correlationId, "token-late");
+});

@@ -36,6 +36,7 @@ test("optimistic chat session preserves committed send identity across stream up
 
   const listeners = new Map<string, Set<Handler>>();
   let confirmedStatuses: ChatSendStatus[] = [];
+  let ledgerReads = 0;
   (bridge as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
     async (event: string, handler: Handler) => {
       let set = listeners.get(event);
@@ -62,7 +63,10 @@ test("optimistic chat session preserves committed send identity across stream up
           session_binding_nonce: "nonce-1",
         };
       }
-      if (command === "chat_send_status") return confirmedStatuses;
+      if (command === "chat_send_status") {
+        ledgerReads++;
+        return confirmedStatuses;
+      }
       return {};
     },
   );
@@ -133,6 +137,10 @@ test("optimistic chat session preserves committed send identity across stream up
       ordinal: 1,
     },
   }];
+  // The host announces delivery before the chunk that carries the echo row.
+  await act(async () => { v().observeChatSendStatus(confirmedStatuses[0]!); });
+  await flush();
+  const ledgerReadsBeforeChunks = ledgerReads;
   await act(async () => {
     for (const handler of listeners.get("tab-chat-msg-tab") ?? []) {
       handler({
@@ -181,6 +189,7 @@ test("optimistic chat session preserves committed send identity across stream up
     v().allMessages.some((row) => row.content === "streamed"),
     "the streamed delta landed (ordinal assertions below depend on it)",
   );
+  assert(ledgerReads === ledgerReadsBeforeChunks, "the echo and streamed chunks stamp locally without re-reading the send ledger");
   assert(
     v().allMessages.findIndex((row) => row.id === "a-1") < v().allMessages.findIndex((row) => row.id === "chip-echo"),
     "display chronology places the latest appended row before the prior echo",

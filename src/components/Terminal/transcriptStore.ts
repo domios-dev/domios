@@ -10,6 +10,7 @@ import {
   type TranscriptState,
 } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
+import { createPendingEchoStamps, isEchoStampStatus, type EchoStampStatus, type PendingEchoStamps } from "./chatSendReconcileTrigger";
 import { frameNotifications } from "./frameNotifications";
 import type { KnownChatWindow } from "./chatSessionAuthority";
 
@@ -24,6 +25,7 @@ export interface TranscriptWindow {
 const windows = new Map<string, TranscriptWindow>();
 const knownWindows = new Map<string, KnownChatWindow>();
 const listeners = new Map<string, Set<() => void>>();
+const pendingEchoStamps = new Map<string, PendingEchoStamps>();
 const MAX_TRANSCRIPT_WINDOWS = 8;
 const MAX_TRANSCRIPT_MEMOS = 256;
 
@@ -74,6 +76,7 @@ function evictUnsubscribedWindows(protectedKey?: string): void {
     if (windows.size <= MAX_TRANSCRIPT_WINDOWS) break;
     if (key === protectedKey || (listeners.get(key)?.size ?? 0) > 0) continue;
     windows.delete(key);
+    pendingEchoStamps.delete(key);
     notifications.remove(key);
   }
 }
@@ -91,7 +94,10 @@ function publish(key: string, next: TranscriptWindow, coalesce = false): void {
 export function commitTranscriptBatch(key: string, batch: TranscriptBatch): TranscriptOutcome {
   const current = readTranscriptWindow(key);
   const { state, outcome } = reduceTranscript(current.transcript, batch);
-  if (state !== current.transcript) publish(key, { ...current, transcript: state }, batch.kind === "delta");
+  if (state !== current.transcript) {
+    publish(key, { ...current, transcript: state }, batch.kind === "delta");
+    stampLandedEchoes(key, batch.rows, batch.authority.sourceSessionId);
+  }
   return outcome;
 }
 
@@ -102,15 +108,44 @@ export function expandTranscriptWindowGap(
 ): TranscriptOutcome {
   const current = readTranscriptWindow(key);
   const { state, outcome } = expandTranscriptGap(current.transcript, gapId, page);
-  if (state !== current.transcript) publish(key, { ...current, transcript: state });
+  if (state !== current.transcript) {
+    publish(key, { ...current, transcript: state });
+    stampLandedEchoes(key, page, state.authority?.sourceSessionId ?? null);
+  }
   return outcome;
 }
 
+function stampLandedEchoes(key: string, rows: readonly NormalizedChatMessage[], sourceSessionId: string | null): void {
+  const pending = pendingEchoStamps.get(key);
+  if (!pending?.size) return;
+  for (const status of pending.landedIn(rows, sourceSessionId)) stampConfirmedTranscriptRow(key, status);
+}
+
+/** Stamps the delivered send's echo row with its correlation token; an echo row that has not landed yet is
+ *  remembered and stamped by the commit that carries it. */
 export function stampConfirmedTranscriptRow(key: string, status: ChatSendStatus): boolean {
+  if (!isEchoStampStatus(status)) {
+    pendingEchoStamps.get(key)?.forget(status.send_id);
+    return false;
+  }
+  const outcome = stampEchoRow(key, status);
+  if (outcome === "absent") rememberPendingEchoStamp(key, status);
+  else pendingEchoStamps.get(key)?.forget(status.send_id);
+  return outcome === "stamped";
+}
+
+function rememberPendingEchoStamp(key: string, status: EchoStampStatus): void {
+  const pending = pendingEchoStamps.get(key) ?? createPendingEchoStamps();
+  pendingEchoStamps.delete(key);
+  pendingEchoStamps.set(key, pending);
+  if (pendingEchoStamps.size > MAX_TRANSCRIPT_MEMOS) pendingEchoStamps.delete(pendingEchoStamps.keys().next().value!);
+  pending.remember(status);
+}
+
+function stampEchoRow(key: string, status: EchoStampStatus): "stamped" | "claimed" | "absent" {
   const matchedRow = status.matched_row;
-  if (status.state !== "delivered" || !status.correlationId || !matchedRow) return false;
   const current = readTranscriptWindow(key);
-  if (current.transcript.authority?.sourceSessionId !== matchedRow.source.source_session_id) return false;
+  if (current.transcript.authority?.sourceSessionId !== matchedRow.source.source_session_id) return "absent";
   let found = false;
   let changed = false;
   const segments = current.transcript.segments.map((segment) => ({
@@ -124,10 +159,10 @@ export function stampConfirmedTranscriptRow(key: string, status: ChatSendStatus)
       return { ...row, correlationId: status.correlationId };
     }),
   }));
-  if (!found) return false;
+  if (!found) return "absent";
   if (changed) publish(key, { ...current, transcript: { ...current.transcript, segments } });
   return changed || segments.some((segment) => segment.rows.some((row) =>
-    matchesMatchedRow(row, matchedRow) && row.correlationId === status.correlationId));
+    matchesMatchedRow(row, matchedRow) && row.correlationId === status.correlationId)) ? "stamped" : "claimed";
 }
 
 export function setTranscriptAnchor(key: string, anchorKey: string | null): void {
@@ -158,11 +193,13 @@ export function reconcileTranscriptWindow(
     transcript: state,
     anchorKey: outcome === "rotated" ? null : current.anchorKey,
   });
+  stampLandedEchoes(key, batch.rows, batch.authority.sourceSessionId);
   return outcome;
 }
 
 export function clearTranscriptWindows(): void {
   knownWindows.clear();
+  pendingEchoStamps.clear();
   notifications.clear();
   for (const key of [...windows.keys()]) {
     windows.delete(key);

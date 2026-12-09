@@ -62,7 +62,8 @@ import {
   useTranscriptWindow,
 } from "./transcriptStore";
 import { normalizeChatSendStatusTab, reconcileTrackedChatMessages, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
-import { observeDeliveryStatus } from "./chatSendStore";
+import { observeDeliveryStatus, readChatSends } from "./chatSendStore";
+import { chunkMayChangeTrackedSend } from "./chatSendReconcileTrigger";
 import { useIdleHeldSendReconcile } from "./useIdleHeldSendReconcile";
 import type { TabActivity } from "../../lib/tabActivity";
 import { clearPersistedChatScrollState } from "./chatViewport";
@@ -619,7 +620,7 @@ export function useChatSession({
               return;
             }
             if (needsRecovery(commitLiveEvent(ev.payload))) requestRecoveryAttach(true, "recover_gap");
-            void reconcileSendStatuses();
+            if (chunkMayChangeTrackedSend(ev.payload.messages, readChatSends(tabId))) void reconcileSendStatuses();
             emitDiagnostic({ edge: "state_enqueued", ...diagnosticBase });
             if (attachmentStateRef.current !== "attached") markAttached();
           },
@@ -851,7 +852,8 @@ export function useChatSession({
           if (needsRecovery(commitLiveEvent(event))) recover = true;
         }
         markAttached();
-        if (parseCompositeTabId(tabId)) void reconcileSendStatuses();
+        if (parseCompositeTabId(tabId)
+          || pending.some(event => chunkMayChangeTrackedSend(event.messages, readChatSends(tabId)))) void reconcileSendStatuses();
         if (recover) requestRecoveryAttach(true, "pending_recover_gap");
       } catch (e) {
         if (cancelled || !owner.isCurrent(generationAtRequest)) return;
