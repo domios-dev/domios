@@ -1,18 +1,18 @@
-import { useMemo, type CSSProperties } from "react";
+import { useCallback, useMemo, type CSSProperties } from "react";
 import { Workflow } from "lucide-react";
 import { BLUEPRINT_CHAT_CONNECTION, hostAutomationAdapter } from "../Automation/hostAdapter";
 import { pipelineModel } from "../Automation/pipelineModel";
 import { requestOpenJob } from "../Jobs/openJobEvent";
-import { useWorkspaceGraphs } from "../Jobs/useWorkspaceGraphs";
+import { useWorkspaceGraphSelection } from "../Jobs/useWorkspaceGraphs";
+import { sameTabBlueprints, tabBlueprints } from "./tabBlueprintsModel";
 
 const NO_SOURCES: readonly string[] = [];
 
 export function BlueprintChatCards({ tabId, workspaceId }: { tabId: string; workspaceId: string | null }) {
   const sources = useMemo(() => workspaceId ? [workspaceId] : NO_SOURCES, [workspaceId]);
-  const graphs = useWorkspaceGraphs(hostAutomationAdapter, BLUEPRINT_CHAT_CONNECTION, sources);
-  const blueprints = useMemo(() => graphs.flatMap((graph) => (graph.graph?.blueprints ?? [])
-    .filter((blueprint) => blueprint.owner?.tab_id === tabId)
-    .map((blueprint) => ({ blueprint, workspaceId: graph.attachment.workspace_id, pipeline: pipelineModel(blueprint) }))), [graphs, tabId]);
+  const select = useCallback((graphs: Parameters<typeof tabBlueprints>[0]) => tabBlueprints(graphs, tabId), [tabId]);
+  const owned = useWorkspaceGraphSelection(hostAutomationAdapter, BLUEPRINT_CHAT_CONNECTION, sources, select, sameTabBlueprints);
+  const blueprints = useMemo(() => owned.map((entry) => ({ ...entry, pipeline: pipelineModel(entry.blueprint) })), [owned]);
   if (blueprints.length === 0) return null;
   return <section aria-label="Blueprint activity" className="my-2 space-y-2">
     {blueprints.map(({ blueprint, workspaceId: ownerWorkspaceId, pipeline }) => {

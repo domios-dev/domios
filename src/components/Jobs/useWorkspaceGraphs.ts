@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
 import { primeWorkspaceGraphs } from "../Automation/hostAdapter";
 import { AutomationResource, type AutomationSnapshot } from "../Automation/resource";
 import { ALL_JOBS_SCOPE, type AutomationAttachment, type AutomationGraphAdapter } from "../Automation/types";
@@ -58,4 +59,13 @@ export function useWorkspaceGraphs(adapter: AutomationGraphAdapter, connectionId
   return useMemo(() => set.entries.map(({ attachment, resource }, index) => ({
     ...snapshots[index], attachment, stop: resource.stop, refresh: resource.refresh,
   })), [set, snapshots]);
+}
+
+/** One value derived from the listed workspaces' graphs; a read or loading change that leaves it equal renders nothing. */
+export function useWorkspaceGraphSelection<T>(adapter: AutomationGraphAdapter, connectionId: string, workspaceIds: readonly string[],
+  select: (graphs: readonly (AutomationSnapshot & { attachment: AutomationAttachment })[]) => T, equal: (left: T, right: T) => boolean): T {
+  const key = workspaceIds.join("\n");
+  const set = useMemo(() => new WorkspaceGraphSet(adapter, connectionId, workspaceIds), [adapter, connectionId, key]);
+  return useSyncExternalStoreWithSelector(set.subscribe, set.getSnapshot, set.getSnapshot,
+    (snapshots) => select(set.entries.map(({ attachment }, index) => ({ ...snapshots[index], attachment }))), equal);
 }
