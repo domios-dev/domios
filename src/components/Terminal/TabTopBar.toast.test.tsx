@@ -28,7 +28,6 @@ vi.mock("../Extensions/PluginBubbles", () => ({ PluginBubbles: () => null }));
 
 import { TabTopBar, type HeaderTabMenu } from "./TabTopBar";
 import { TabHeaderOverflow } from "./TabHeaderOverflow";
-import { stubResizeObserver } from "../../test/resizeObserverStub";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { restoreStageView, transcriptLoadingStageView } from "../../lib/restoreStageView";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -191,7 +190,12 @@ it("announces restoring and starting stages in the header subtitle after deferra
 });
 
 it("opens a single set of overflow controls in a dialog and dismisses it from inside or outside", async () => {
-  const { resize } = stubResizeObserver();
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
   const host = document.createElement("div");
   host.className = "ct-tab-top-bar";
   document.body.append(host);
@@ -207,7 +211,7 @@ it("opens a single set of overflow controls in a dialog and dismisses it from in
     vi.spyOn(usage.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(190, 6, 110, 27));
     vi.spyOn(usage, "getBoundingClientRect").mockReturnValue(new DOMRect(190, 6, 70, 27));
     vi.spyOn(details, "getBoundingClientRect").mockReturnValue(new DOMRect(190, 39, 70, 27));
-    await act(async () => resize());
+    await act(async () => callbacks[0]([], {} as ResizeObserver));
 
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Show all 1 hidden details"]')!;
     await act(async () => trigger.click());
@@ -235,7 +239,12 @@ it("opens a single set of overflow controls in a dialog and dismisses it from in
 });
 
 it("detects a wrapped chip below a short first row in a narrow header and reaches it by role", async () => {
-  const { resize } = stubResizeObserver();
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
   const host = document.createElement("div");
   host.className = "ct-tab-top-bar";
   document.body.append(host);
@@ -260,7 +269,7 @@ it("detects a wrapped chip below a short first row in a narrow header and reache
     vi.spyOn(empty, "getBoundingClientRect").mockReturnValue(new DOMRect(177, 13, 0, 0));
     // Wrapped at +20px below the 15px first row (< TAB_BAR_CONTROL_H = 27px).
     vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 26, 68, 27));
-    await act(async () => resize());
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
 
     const trigger = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
       .find(button => button.getAttribute("aria-label") === "Show all 1 hidden details");
@@ -285,7 +294,7 @@ it("detects a wrapped chip below a short first row in a narrow header and reache
     vi.spyOn(icon, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 68, 27));
     vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(86, 12, 120, 15));
     vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(212, 6, 68, 27));
-    await act(async () => resize());
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
     expect(host.querySelector('button[aria-haspopup="dialog"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -295,7 +304,12 @@ it("detects a wrapped chip below a short first row in a narrow header and reache
 });
 
 it("closes an open overflow panel when another window takes focus", async () => {
-  const { resize } = stubResizeObserver();
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
   const host = document.createElement("div");
   const otherWindow = document.createElement("div");
   otherWindow.tabIndex = -1;
@@ -332,7 +346,7 @@ it("closes an open overflow panel when another window takes focus", async () => 
     vi.spyOn(icon, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6.5, 14, 14));
     vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(32, 6, 145, 15));
     vi.spyOn(watcher, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 26, 68, 20));
-    await act(async () => resize());
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
 
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Show all 1 hidden details"]')!;
     expect(trigger).not.toBeNull();
