@@ -1,5 +1,25 @@
 const MUX_STREAM_PATHS = new Set(["/api/mesh/relay-stream", "/api/output/stream", "/api/events/stream"]);
 
+export type MuxCarrier = "sse" | "ws";
+
+export type MuxWebSocketLike = Pick<WebSocket, "onopen" | "onmessage" | "onerror" | "onclose" | "close">;
+
+export type MuxWebSocketFactory = (url: string) => MuxWebSocketLike;
+
+export function normalizeMuxCarrier(value: unknown): MuxCarrier {
+  return value === "ws" ? "ws" : "sse";
+}
+
+export function toWebSocketOrigin(origin: string): string {
+  const url = new URL(origin);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+    || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("Explicit daemon HTTP origin required");
+  }
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.origin;
+}
+
 /** Startup readiness stays a direct, finite stream: the carrier's own session waits for that readiness. */
 export function isDirectDaemonPath(path: string): boolean {
   return new URL(path, "http://daemon").pathname === "/api/startup/events";

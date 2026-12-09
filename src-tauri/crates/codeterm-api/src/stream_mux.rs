@@ -24,6 +24,9 @@ mod scheduler;
 mod spool;
 #[cfg(test)]
 mod tests;
+mod ws;
+
+pub(crate) use ws::is_ws_upgrade_path;
 
 use scheduler::{Scheduler, Traffic};
 type Failure = (StatusCode, String);
@@ -31,6 +34,11 @@ type Failure = (StatusCode, String);
 pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
     axum::Router::new()
         .route("/api/stream-mux", axum::routing::get(stream_mux_open))
+        .route(ws::WS_PATH, axum::routing::get(ws::stream_mux_ws_open))
+        .route(
+            ws::WS_TICKET_PATH,
+            axum::routing::post(ws::stream_mux_ws_ticket),
+        )
         .route(
             "/api/stream-mux/{session}/channels",
             axum::routing::post(stream_mux_open_channel),
@@ -265,16 +273,11 @@ pub(crate) fn unix_micros() -> u128 {
         .as_micros()
 }
 
-pub(crate) async fn stream_mux_open(
-    headers: HeaderMap,
-    Query(query): Query<MuxSessionQuery>,
-) -> Result<Response, Failure> {
-    if !frames::valid_mux_id(&query.session) {
-        return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
-    }
-    let owner = owner(&headers)?;
-    let (scheduler, mut receiver) = Scheduler::new();
-    let session_id = query.session.clone();
+async fn open_session(
+    session_id: String,
+    owner: HeaderValue,
+) -> Result<(SessionGuard, scheduler::Receiver), Failure> {
+    let (scheduler, receiver) = Scheduler::new();
     let registered = scheduler.clone();
     let guard = tokio::task::spawn_blocking(move || -> Result<SessionGuard, Failure> {
         {
@@ -297,6 +300,18 @@ pub(crate) async fn stream_mux_open(
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
+    Ok((guard, receiver))
+}
+
+pub(crate) async fn stream_mux_open(
+    headers: HeaderMap,
+    Query(query): Query<MuxSessionQuery>,
+) -> Result<Response, Failure> {
+    if !frames::valid_mux_id(&query.session) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
+    }
+    let owner = owner(&headers)?;
+    let (guard, mut receiver) = open_session(query.session, owner).await?;
     let stream = async_stream::stream! {
         let _guard = guard;
         yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b": mux\n\n"));

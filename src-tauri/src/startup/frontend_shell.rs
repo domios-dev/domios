@@ -207,12 +207,22 @@ struct WindowEpoch {
     available: bool,
 }
 
+pub(crate) const fn host_mux_carrier() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        Some("ws")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct ShellBootstrap {
     origin: String,
     token: String,
     #[serde(rename = "frontendOrigin", skip_serializing_if = "Option::is_none")]
     frontend_origin: Option<String>,
+    #[serde(rename = "muxCarrier", skip_serializing_if = "Option::is_none")]
+    mux_carrier: Option<&'static str>,
 }
 
 fn bootstrap_attachment(attachment: &ServerApiAttachment) -> Result<ShellBootstrap, String> {
@@ -223,6 +233,7 @@ fn bootstrap_attachment(attachment: &ServerApiAttachment) -> Result<ShellBootstr
         origin: attachment.api_origin(),
         token: attachment.token().to_owned(),
         frontend_origin: None,
+        mux_carrier: host_mux_carrier(),
     })
 }
 

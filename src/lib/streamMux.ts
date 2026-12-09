@@ -1,6 +1,6 @@
 import { uid } from "./uid";
-import { browserFetch, createTransportClient, SseCapacityError, streamClientId, TransportError, type TransportClient, type TransportOptions, type Unsubscribe } from "./transportClient";
-import { bulkCreditDue, CARRIER_PROOF_MS, CREDIT_ATTEMPTS, decodeMuxFrame, isDirectDaemonPath, isMuxStreamPath, muxSessionRefused, transitionCarrierLiveness, type CarrierLiveness, type CarrierLivenessEvent, type MuxFrame } from "./streamMuxModel";
+import { browserFetch, createTransportClient, MAX_SSE_FRAME_BYTES, SseCapacityError, streamClientId, TransportError, type TransportClient, type TransportOptions, type Unsubscribe } from "./transportClient";
+import { bulkCreditDue, CARRIER_PROOF_MS, CREDIT_ATTEMPTS, decodeMuxFrame, isDirectDaemonPath, isMuxStreamPath, muxSessionRefused, normalizeMuxCarrier, toWebSocketOrigin, transitionCarrierLiveness, type CarrierLiveness, type CarrierLivenessEvent, type MuxCarrier, type MuxFrame, type MuxWebSocketFactory, type MuxWebSocketLike } from "./streamMuxModel";
 import { createMuxReadCapacity, EMPTY_MUX_POSTS, initialMuxRequest, MUX_READ_CAPACITY, MUX_CAPACITY_WAIT, MUX_REQUEST_TIMEOUT, muxPostCancel, muxPostEnqueue, muxPostRemove, muxPostStart, muxPostTraffic, muxRequestAdmission, muxRequestOperation, muxRequestPolicy, muxRequestPriority, muxRequestWireLimit, requestWhenMuxCapacityAvailable, transitionMuxRequest, type MuxPostState, type MuxRequestInit, type MuxRequestPriority, type MuxRequestState, type MuxTraffic } from "./streamMuxRequestModel";
 import { restRequestTimeoutMs } from "./restTimeoutPolicy";
 import { RECONNECT_FIRST_MS, shouldResetReconnectBackoff } from "./webReconnectModel";
@@ -104,13 +104,20 @@ interface Pending {
 }
 
 export interface MuxDiagnostics {
-  requests: number; streams: number; queued: number; bufferedBytes: number; carrier: CarrierLiveness; connected: boolean;
+  requests: number; streams: number; queued: number; bufferedBytes: number; carrier: CarrierLiveness; carrierKind: MuxCarrier; connected: boolean;
   waitingReads: number; waitingStreams: number;
   readHolders: Array<{ method: string; path: string; phase: MuxRequestState["phase"]; ageMs: number }>;
 }
 export interface StreamMux { fetch: FetchPort; close: () => void; wake: () => void; verify: () => Promise<boolean>; idle: () => Promise<void>; busy: () => boolean; diagnostics: () => MuxDiagnostics }
 
-export function createStreamMux(transport: () => TransportClient, fetcher: FetchPort): StreamMux {
+export interface StreamMuxOptions {
+  carrier?: MuxCarrier;
+  webSocket?: MuxWebSocketFactory;
+}
+
+export function createStreamMux(transport: () => TransportClient, fetcher: FetchPort, muxOptions: StreamMuxOptions = {}): StreamMux {
+  const carrierKind: MuxCarrier = normalizeMuxCarrier(muxOptions.carrier);
+  const makeWebSocket: MuxWebSocketFactory = muxOptions.webSocket ?? ((url) => new WebSocket(url));
   const pending = new Map<string, Pending>();
   let pendingReads = 0, pendingStreams = 0, pendingBulk = 0;
   const waiting = new Map<string, { resolve: (session: string) => void; reject: (error: unknown) => void }>();
@@ -424,11 +431,8 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     if (waiting.size) open();
   }
 
-  function open(): void {
-    if (closed || current || retry) return;
-    const owner = uid(), started = Date.now();
+  function openSse(owner: string, started: number): void {
     let sawFrame = false;
-    current = owner;
     closeStream = transport().subscribe("/api/stream-mux?session=" + owner, (_name, value) => {
       if (current !== owner) return;
       sawFrame = true; route(value);
@@ -449,6 +453,99 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
         lost(owner, end.error);
       },
     });
+  }
+
+  function openWs(owner: string, started: number): void {
+    const aborter = new AbortController();
+    let socket: MuxWebSocketLike | null = null;
+    let stopped = false;
+    let sawFrame = false;
+    let ended = false;
+    const detachSocket = (active: MuxWebSocketLike | null) => {
+      if (!active) return;
+      active.onopen = null; active.onmessage = null; active.onerror = null; active.onclose = null;
+      try { active.close(); } catch {}
+    };
+    closeStream = () => {
+      stopped = true;
+      aborter.abort();
+      const active = socket;
+      socket = null;
+      detachSocket(active);
+    };
+    const finishWs = (reason: "eof" | "error" | "capacity", error?: unknown) => {
+      if (ended || stopped || current !== owner) return;
+      ended = true;
+      const active = socket;
+      socket = null;
+      detachSocket(active);
+      diagnose("end", { reason, error: error instanceof Error ? error.name : undefined });
+      if (shouldResetReconnectBackoff(sawFrame, Date.now() - started)) backoff = firstBackoff;
+      lost(owner, error);
+    };
+    void (async () => {
+      const client = transport();
+      const ticketPath = "/api/stream-mux/ws-ticket";
+      const ticketInit: RequestInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session: owner }),
+        signal: aborter.signal,
+      };
+      const response = client.request
+        ? await client.request(ticketPath, ticketInit, true)
+        : await control(ticketPath, ticketInit);
+      if (stopped || current !== owner) { await response.body?.cancel().catch(() => {}); return; }
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        if (stopped || current !== owner) return;
+        if (muxSessionRefused(response.status)) { refused(owner, response.status); return; }
+        finishWs("error", new TransportError(response.status, ticketPath, text));
+        return;
+      }
+      const payload: unknown = await response.json();
+      const ticket = payload && typeof payload === "object" && "ticket" in payload && typeof payload.ticket === "string" && payload.ticket
+        ? payload.ticket : null;
+      if (!ticket) { finishWs("error", new Error("Invalid mux WebSocket ticket")); return; }
+      if (stopped || current !== owner) return;
+      const wsUrl = `${toWebSocketOrigin(client.origin())}/api/stream-mux/ws?session=${encodeURIComponent(owner)}&ticket=${encodeURIComponent(ticket)}`;
+      const active = makeWebSocket(wsUrl);
+      socket = active;
+      active.onopen = () => {
+        if (stopped || current !== owner) { detachSocket(active); return; }
+        live = owner;
+        credit = { session: owner, received: 0, posted: 0 };
+        const waiters = [...waiting.values()]; waiting.clear();
+        for (const waiter of waiters) waiter.resolve(owner);
+      };
+      active.onmessage = (event) => {
+        if (stopped || current !== owner) return;
+        if (typeof event.data !== "string") { finishWs("error", new Error("Invalid mux WebSocket frame")); return; }
+        const bytes = new TextEncoder().encode(event.data).byteLength;
+        if (bytes > MAX_SSE_FRAME_BYTES) { finishWs("capacity", new SseCapacityError(bytes)); return; }
+        let value: unknown;
+        try { value = JSON.parse(event.data); }
+        catch (error) { finishWs("error", error); return; }
+        try { sawFrame = true; route(value); }
+        catch (error) { finishWs("error", error); }
+      };
+      active.onerror = () => { finishWs("error", new Error("Mux WebSocket error")); };
+      active.onclose = (event) => {
+        finishWs(event?.wasClean ? "eof" : "error", event?.wasClean ? undefined : new Error(`Mux WebSocket closed (${event?.code ?? 1006})`));
+      };
+    })().catch((error: unknown) => {
+      if (stopped || current !== owner) return;
+      if (error instanceof TransportError && muxSessionRefused(error.status)) { refused(owner, error.status); return; }
+      finishWs("error", error);
+    });
+  }
+
+  function open(): void {
+    if (closed || current || retry) return;
+    const owner = uid(), started = Date.now();
+    current = owner;
+    if (carrierKind === "ws") openWs(owner, started);
+    else openSse(owner, started);
   }
 
   function ready(entry: Pending): Promise<string> {
@@ -592,7 +689,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       const readHolders = entries.filter(entry => !entry.stream && entry.state.cancellable)
         .sort((a, b) => a.startedAt - b.startedAt).slice(0, 48)
         .map(entry => ({ method: entry.operation.method, path: entry.operation.path.split("?")[0], phase: entry.state.phase, ageMs: Math.round(now - entry.startedAt) }));
-      return { requests: entries.length - streams, streams, queued: postState.pending.length, bufferedBytes: buffered, carrier: liveness, connected: live !== null,
+      return { requests: entries.length - streams, streams, queued: postState.pending.length, bufferedBytes: buffered, carrier: liveness, carrierKind, connected: live !== null,
         waitingReads: readCapacity.waiting() + visibleReadCapacity.waiting(), waitingStreams: streamCapacity.waiting(), readHolders };
     },
     idle() {
@@ -627,18 +724,30 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
   return mux;
 }
 
-interface Holder { client: TransportClient; fetcher: FetchPort; mux: StreamMux; token: TransportOptions["token"] }
+interface Holder {
+  client: TransportClient;
+  fetcher: FetchPort;
+  mux: StreamMux;
+  token: TransportOptions["token"];
+  carrier: MuxCarrier;
+  webSocket?: MuxWebSocketFactory;
+}
 const muxesByOrigin = new Map<string, Holder>();
 
 export function withStreamMux(options: TransportOptions): TransportClient {
   const fetcher = options.fetch ?? browserFetch;
+  const carrier = normalizeMuxCarrier(options.muxCarrier);
   const client = createTransportClient({ ...options, relayPeerId: undefined, fetch: fetcher });
   let holder = muxesByOrigin.get(client.origin());
-  if (holder && holder.token !== options.token) { holder.mux.close(); muxesByOrigin.delete(client.origin()); holder = undefined; }
-  if (holder) { holder.client = client; holder.fetcher = fetcher; }
+  if (holder && (holder.token !== options.token || holder.carrier !== carrier)) { holder.mux.close(); muxesByOrigin.delete(client.origin()); holder = undefined; }
+  if (holder) { holder.client = client; holder.fetcher = fetcher; holder.webSocket = options.webSocket; }
   else {
-    const created: Holder = { client, fetcher, token: options.token, mux: null! };
-    created.mux = createStreamMux(() => created.client, (input, init) => created.fetcher(input, init));
+    const created: Holder = { client, fetcher, token: options.token, carrier, webSocket: options.webSocket, mux: null! };
+    created.mux = createStreamMux(
+      () => created.client,
+      (input, init) => created.fetcher(input, init),
+      { carrier, webSocket: (url) => (created.webSocket ? created.webSocket(url) : new WebSocket(url)) },
+    );
     muxesByOrigin.set(client.origin(), created); holder = created;
   }
   return createTransportClient({ ...options, fetch: holder.mux.fetch });

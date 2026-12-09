@@ -67,6 +67,8 @@ struct DetachedBootstrap {
     token: String,
     #[serde(rename = "frontendOrigin", skip_serializing_if = "Option::is_none")]
     frontend_origin: Option<String>,
+    #[serde(rename = "muxCarrier", skip_serializing_if = "Option::is_none")]
+    mux_carrier: Option<&'static str>,
 }
 
 fn is_safe_id_segment(segment: &str) -> bool {
@@ -429,6 +431,7 @@ pub(crate) fn detached_bootstrap_script(app: &AppHandle, target_url: &Url) -> Op
         origin,
         token: attachment.token().to_owned(),
         frontend_origin,
+        mux_carrier: crate::startup::frontend_shell::host_mux_carrier(),
     };
     let serialized = serde_json::to_string(&bootstrap).ok()?;
     let script = include_str!("startup/frontend_shell_bootstrap.js")

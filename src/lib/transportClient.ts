@@ -5,6 +5,7 @@ import { withRestRequestSignal } from "./restTimeoutPolicy";
 import { createStartupLoading, startingSubsystem } from "./startupLoading";
 import { createStartupMutations, startupMutationKey } from "./startupMutations";
 import { MUX_REQUEST_TIMEOUT, MUX_CAPACITY_WAIT, type MuxRequestInit } from "./streamMuxRequestModel";
+import type { MuxCarrier, MuxWebSocketFactory } from "./streamMuxModel";
 import { parseRetryAfterMs } from "./peerStreamBackoff";
 
 export const streamClientId = uid();
@@ -20,6 +21,8 @@ export interface TransportOptions {
   origin: string;
   token: TokenSource;
   fetch?: typeof globalThis.fetch;
+  muxCarrier?: MuxCarrier;
+  webSocket?: MuxWebSocketFactory;
   relayPeerId?: string;
   headers?: HeadersInit;
   onGatewayState?: (available: boolean) => void;

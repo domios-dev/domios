@@ -32,9 +32,15 @@ fn tailnet_webhooks_reach_handler_authentication_only_on_exact_post_routes() {
         "/api/graph/events/graph",
         "/api/mesh/relay-asset/peer/foo",
         "/api/secrets/list",
+        "/api/stream-mux/ws-ticket",
     ] {
         assert!(!listener_bearer_exempt(&Method::POST, path, true), "{path}");
     }
+    assert!(listener_bearer_exempt(&Method::GET, "/api/stream-mux/ws", true));
+    assert!(listener_bearer_exempt(&Method::GET, "/api/stream-mux/ws", false));
+    assert!(!tailnet_exempt(&Method::GET, "/api/stream-mux/ws"));
+    assert!(!listener_bearer_exempt(&Method::POST, "/api/stream-mux/ws", true));
+    assert!(!listener_bearer_exempt(&Method::GET, "/api/stream-mux/ws/extra", true));
 }
 
 #[test]

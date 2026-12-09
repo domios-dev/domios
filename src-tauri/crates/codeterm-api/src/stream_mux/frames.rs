@@ -91,3 +91,11 @@ pub(crate) fn encode_chunk(channel: &str, bytes: &[u8], text: bool, credit: u64)
 pub(crate) fn encode_end(channel: &str, end: &ChannelEnd) -> Bytes {
     encode(serde_json::json!({"channel":channel,"end":end}))
 }
+
+pub(crate) fn unwrap_sse_json(bytes: Bytes) -> Option<Bytes> {
+    if bytes.len() >= 8 && bytes.starts_with(b"data: ") && bytes.ends_with(b"\n\n") {
+        Some(bytes.slice(6..bytes.len() - 2))
+    } else {
+        None
+    }
+}

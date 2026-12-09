@@ -89,6 +89,7 @@ fn listener_bearer_exempt(method: &Method, path: &str, tailnet_listener: bool) -
         !path.starts_with("/api/")
             || tailnet_exempt(method, path)
             || is_inbound_webhook_path(method, path)
+            || crate::stream_mux::is_ws_upgrade_path(method, path)
     } else {
         bearer_exempt(method, path)
     }
@@ -221,6 +222,9 @@ pub(crate) fn is_custom_auth(method: &Method, path: &str) -> bool {
         return true;
     }
     if path.starts_with("/api/mesh/relay-asset/") {
+        return true;
+    }
+    if crate::stream_mux::is_ws_upgrade_path(method, path) {
         return true;
     }
     false
