@@ -300,11 +300,16 @@ export function NewSessionPicker({
     };
   }, [visibleProviders, remoteMachineId]);
 
+  // Escape steps back out of Choose a team before it closes the dialog.
+  const escapeToFormRef = useRef<(() => void) | null>(null);
+  escapeToFormRef.current = choice.mode === "pair" && templates.view.kind === "gallery" ? templates.backToForm : null;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || busy) return;
       event.preventDefault();
-      onClose();
+      const backToForm = escapeToFormRef.current;
+      if (backToForm) backToForm();
+      else onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -618,7 +623,7 @@ export function NewSessionPicker({
         aria-labelledby="new-session-picker-title"
         tabIndex={-1}
         style={teamForm ? { display: "flex", flexDirection: "column", overflow: "hidden" } : undefined}
-        className={`new-session-picker-card picker-stagger relative my-auto w-full max-w-lg overflow-hidden rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-5 shadow-2xl outline-none`}
+        className={`new-session-picker-card picker-stagger relative my-auto w-full ${choice.mode === "pair" && templates.view.kind === "gallery" ? "max-w-3xl" : "max-w-lg"} overflow-hidden transition-[max-width] duration-200 motion-reduce:transition-none rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-5 shadow-2xl outline-none`}
       >
         <span
           aria-hidden

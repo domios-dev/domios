@@ -22,10 +22,51 @@
   }
 }
 
-.template-gallery-card.ct-card--choice[data-selected="true"],
-.template-gallery-card.ct-card--choice[data-selected="true"]:is(:hover, :focus-within) {
-  border-color: var(--ct-card-tone);
-  background: color-mix(in srgb, var(--ct-card-tone) 7%, var(--ct-bg));
+/* Choose a team: the list of teams beside the shown team's detail, at a fixed height so switching never resizes the dialog. */
+.template-gallery-split {
+  display: grid;
+  grid-template-columns: minmax(0, 15.5rem) minmax(0, 1fr);
+  height: 26rem;
+  overflow: hidden;
+  border: 1px solid var(--ct-border);
+  border-radius: 0.75rem;
+}
+.template-gallery-split.is-drag-over {
+  border-style: dashed;
+  border-color: var(--ct-accent);
+}
+.template-gallery-list {
+  min-height: 0;
+  background: var(--ct-bg);
+  border-right: 1px solid var(--ct-border);
+}
+.template-gallery-detail {
+  min-height: 0;
+  padding: 1rem 1.125rem;
+}
+
+.template-gallery-card {
+  border-radius: 0.5rem;
+}
+.template-gallery-card[data-selected="false"]:hover {
+  background: var(--ct-bg-hover);
+}
+.template-gallery-card[data-selected="true"] {
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--ct-accent);
+}
+
+/* Phone: the list sits above the detail, and the sheet scrolls them together. */
+@media (max-width: 640px) {
+  .template-gallery-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 14rem auto;
+    height: auto;
+  }
+  .template-gallery-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--ct-border);
+  }
 }
 
 .template-gallery-card .template-trust-label {
