@@ -17,6 +17,12 @@ export function earlierMessageLabel(loaded: number, canBackfill: boolean): strin
     : `Load previous ${count} ${count === 1 ? "message" : "messages"}`;
 }
 
+export function newerMessageLabel(loaded: number, hasUnprojectedNewer: boolean): string {
+  if (hasUnprojectedNewer) return "Show newer messages";
+  if (loaded > 0) return `Show ${loaded} ${loaded === 1 ? "new message" : "new messages"}`;
+  return "Scroll to latest";
+}
+
 /** Extends a detached window over rows that arrived below it; its start holds until the reading cap. */
 export function revealNewerMessages(
   items: readonly TimelineItem[],

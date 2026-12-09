@@ -274,9 +274,11 @@ function TabSessionChatBody({
     allMessages,
     documentAttachmentNames,
     enrichedMessages,
-    hiddenMessageCount,
+    hasHiddenOlder,
     olderMessageLabel,
     newerMessageCount,
+    hasNewerMessages,
+    newerMessageLabel,
     canBackfillOlder,
     backfillLoading,
     backfillNotice,
@@ -356,7 +358,7 @@ function TabSessionChatBody({
     [deliverySends, tab?.pty_id, tab?.session_binding_nonce]);
   const firstTurnReady = lazyFirstTurnComposerIsLive(tab) || (!snapshotReady && !tab?.frozen
     && !tab?.agent_booting && tab?.boot_stage !== "spawn_failed" && localFirstTurnSends.length > 0);
-  const forkableMessages = useMemo(() => forkableTurnEnds(allMessages, descriptor?.agent_runtime?.threadHistory?.actions.includes("fork") === true || runtime.state?.sessionCapabilities?.fork === true, newerMessageCount > 0), [allMessages, descriptor, newerMessageCount, runtime.state?.sessionCapabilities?.fork]);
+  const forkableMessages = useMemo(() => forkableTurnEnds(allMessages, descriptor?.agent_runtime?.threadHistory?.actions.includes("fork") === true || runtime.state?.sessionCapabilities?.fork === true, hasNewerMessages), [allMessages, descriptor, hasNewerMessages, runtime.state?.sessionCapabilities?.fork]);
   const heldAuthority = readTranscriptWindow(transcriptWindowKey(tabId, agentSessionId)).transcript.authority;
   const hasHeldWindow = heldAuthority != null
     && heldAuthority.sourceSessionId === agentSessionId
@@ -444,7 +446,7 @@ function TabSessionChatBody({
     prependVersion: enrichedMessages[0]?.msg.id ?? null,
     followTailRef: chatFollowTailRef,
     onModeChange: (mode) => setHistoryReading(mode === "detached"),
-    newerCount: newerMessageCount, onNewerEdge: revealNewer, journalTabId: tabId,
+    newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
   });
   useChatMessageReveal({
     tabId,
@@ -646,8 +648,8 @@ function TabSessionChatBody({
   const { reports: reportPlacement, asks: askPlacement } = useMemo(
     () => placeChatRails({
       visible: railsVisible,
-      hiddenBefore: hiddenMessageCount > 0 || canBackfillOlder,
-      hiddenAfter: newerMessageCount > 0,
+      hiddenBefore: hasHiddenOlder || canBackfillOlder,
+      hiddenAfter: hasNewerMessages,
       messages: renderedEnrichedMessages,
       messageTimeMs: ({ msg }) => messageTimeMs(msg.timestamp),
       reportTimes: outboundReports.map((report) => report.at),
@@ -658,7 +660,7 @@ function TabSessionChatBody({
       },
       askTimes: asks.map((ask) => normalizeEpochMs(ask.timestamp)),
     }),
-    [agentSessionId, allMessages, asks, canBackfillOlder, hiddenMessageCount, newerMessageCount, outboundReports, railsVisible,
+    [agentSessionId, allMessages, asks, canBackfillOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
   const deferredPlanRefMessages = useDeferredValue(enrichedMessages);
@@ -1066,7 +1068,7 @@ function TabSessionChatBody({
           scrollRef={scrollRef}
           active={isActive && !loading && !chatLoading && renderedEnrichedMessages.length > 0}
           railsVisible={railsVisible}
-          hasMore={hiddenMessageCount > 0 || canBackfillOlder}
+          hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
           paused={gestureOwned}
           stalled={backfillNotice === "stalled_cursor"}
@@ -1145,14 +1147,14 @@ function TabSessionChatBody({
         onAsk={messageSelection.askSelection}
         onClear={messageSelection.clear}
       />
-      {(showScrollDown || newerMessageCount > 0) && (
+      {(showScrollDown || hasNewerMessages) && (
         <div className="ct-scroll-latest-anchor absolute z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
         <ScrollToLatestButton
           testId="chat-scroll-bottom"
           gestureOwned={gestureOwned}
           userScrollingRef={chatUserScrollingRef}
           onClick={handleScrollToLatestClick}
-          title={newerMessageCount > 0 ? `Show ${newerMessageCount} new messages` : "Scroll to latest"}
+          title={newerMessageLabel}
         />
         </div>
       )}

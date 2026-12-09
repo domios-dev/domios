@@ -35,7 +35,7 @@ import {
 import { getPersistedChatScrollState } from "./chatViewport";
 import { initialChatScrollAnchor } from "./chatScrollMemory";
 import { chatWindowRows } from "./chatWindowRowsModel";
-import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
+import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, newerMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
 import {
   addChatSend,
   readChatSendDismissalMarkers,
@@ -60,7 +60,7 @@ import {
 } from "./chatWindow";
 import { findRawAnchorIndex, projectBoundedChatWindow } from "./chatTailWindowModel";
 import { deliveryProjectionSends, sendForRow, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
-import { createDeliveryProjectionMemory, queuedDeliveryIds, stableDeliveryEntries, type DeliveryProjectionMemory } from "./chatDeliveryProjection";
+import { createDeliveryProjectionMemory, outsideSliceSendIds, queuedDeliveryIds, stableDeliveryEntries, type DeliveryProjectionMemory } from "./chatDeliveryProjection";
 import { useChatSendDismissals } from "./useChatSendDismissals";
 import { cancelChatStartPaintTiming, paintChatStartTiming } from "./chatStartTiming";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
@@ -217,7 +217,7 @@ export function useChatWindowView({
       anchorKey,
       startIdentity: committedStartRef.current,
       endIdentity: anchorIdentityRef.current,
-      projectSlice: (rawSlice, includesLeadingGap) => {
+      projectSlice: (rawSlice, includesLeadingGap, sliceStart, sliceEnd) => {
         const reduced = stabilizeTimelineItems(
           reducedTimelineRef.current,
           reduceToolEvents(rawSlice, cwd, liveToolsScope !== null),
@@ -236,12 +236,21 @@ export function useChatWindowView({
           { start: priority.start, end: priority.end },
           priorityMessageIds,
         );
+        const sliceOutside = outsideSliceSendIds(
+          visibleMessages,
+          sliceStart,
+          sliceEnd,
+          liveSends,
+          projection.echoes,
+          deliveryMemory.current,
+          projection.outside,
+        );
         const base = stableDeliveryEntries(
           chatWindowRows(enrichment.entries),
           liveSends,
           projection.echoes,
           deliveryMemory.current,
-          projection.outside,
+          sliceOutside,
         );
         const withGaps = gaps.project(base);
         const gap = includesLeadingGap && withGaps[0]?.msg.timelineMarker?.kind === "history_gap"
@@ -374,12 +383,17 @@ export function useChatWindowView({
 
   useLayoutEffect(() => () => cancelChatStartPaintTiming(tabId), [tabId]);
 
-  const hiddenMessageCount = windowRange.start + bounded.unprojectedOlderCount;
-  const newerMessageCount = windowProjection.newerCount + bounded.unprojectedNewerCount;
+  const hasUnprojectedOlder = bounded.unprojectedOlderCount > 0;
+  const hasUnprojectedNewer = bounded.unprojectedNewerCount > 0;
+  const hiddenMessageCount = windowRange.start;
+  const newerMessageCount = windowProjection.newerCount;
+  const hasHiddenOlder = hiddenMessageCount > 0 || hasUnprojectedOlder;
+  const hasNewerMessages = newerMessageCount > 0 || hasUnprojectedNewer;
   const backfillCursor = transcriptBackfillCursor(transcript);
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
-  const olderMessageLabel = earlierMessageLabel(hiddenMessageCount, canBackfillOlder);
+  const olderMessageLabel = earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
+  const newerLabel = newerMessageLabel(newerMessageCount, hasUnprojectedNewer);
 
   const revealOlder = useLatestCallback(() => {
     const next = revealEarlierMessages(
@@ -400,7 +414,7 @@ export function useChatWindowView({
 
   const loadOlder = useLatestCallback(async (initial = false) => {
     if (backfillInFlightRef.current) return;
-    const needsRead = hiddenMessageCount < CHAT_PAGE_SIZE && canBackfillOlder;
+    const needsRead = hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder;
     const signal = pagingLifetimeRef.current?.signal;
     if (needsRead && !signal) return;
     if (!initial) followTailRef.current = false;
@@ -453,7 +467,7 @@ export function useChatWindowView({
         setBackfillLoading(false);
       }
     }
-  }, [allTimelineItems, backfillCursor, canBackfillOlder, followTailRef, hiddenMessageCount,
+  }, [allTimelineItems, backfillCursor, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount,
     canReadServer, cwd, gaps.load, leadingGap, loadOlderPage, revealOlder, updateWindowAnchor, windowRange]);
 
   useLayoutEffect(() => {
@@ -573,10 +587,13 @@ export function useChatWindowView({
     committedRows,
     enrichedMessages,
     hiddenMessageCount,
+    hasHiddenOlder,
     olderMessageLabel,
     historyGapLabel: gaps.label,
     loadHistoryGap,
     newerMessageCount,
+    hasNewerMessages,
+    newerMessageLabel: newerLabel,
     loadOlder,
     setHistoryReading,
     showLatest,

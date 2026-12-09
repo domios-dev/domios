@@ -49,7 +49,21 @@ export function projectContextEpochs<T extends NormalizedChatMessage>(
       break;
     }
   }
-  if (!hasBoundary) return messages;
+  if (!hasBoundary) {
+    let allZero = true;
+    for (let index = 0; index < messages.length; index += 1) {
+      if (messages[index].contextEpoch !== 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (allZero) return messages;
+    const projected = new Array<NormalizedChatMessage>(messages.length);
+    for (let index = 0; index < messages.length; index += 1) {
+      projected[index] = withContextEpoch(messages[index], 0);
+    }
+    return projected;
+  }
   let epoch = 0;
   const projected: NormalizedChatMessage[] = [];
   let awaitingPersistedBoundary = false;

@@ -52,6 +52,18 @@ assert(
   projectContextEpochs([{ id: "only", type: "tool_call", content: "", toolStatus: "running" }])[0]?.toolStatus === "running",
   "without a reset a running tool stays live",
 );
+const resetFree = projectContextEpochs([
+  { id: "rf-0", type: "user", content: "hello", seq: 0 },
+  { id: "rf-1", type: "assistant", content: "world", seq: 1 },
+]);
+assert(
+  resetFree.every((message) => message.contextEpoch === 0),
+  "reset-free transcript still stamps contextEpoch 0 on every row",
+);
+assert(
+  projectContextEpochs(resetFree) === resetFree,
+  "already-stamped reset-free transcript reuses the array without reallocation",
+);
 
 const beforeAppend = projectContextEpochs(transcript);
 const afterAppend = projectContextEpochs([...transcript, { id: "a1", type: "assistant", content: "streamed reply", seq: 4 }]);

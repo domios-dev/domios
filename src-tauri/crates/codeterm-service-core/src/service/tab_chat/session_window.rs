@@ -61,6 +61,18 @@ pub fn resume_window(
     epoch: &ChatEpoch,
     known: &KnownChatWindow,
 ) -> Option<(ChatStartKind, SessionSnapshot)> {
+    resume_window_with_cap(registry, provider_id, source, path, epoch, known, true)
+}
+
+pub fn resume_window_with_cap(
+    registry: &Arc<AgentRegistry>,
+    provider_id: &str,
+    source: &super::registry::JsonlSource,
+    path: &Path,
+    epoch: &ChatEpoch,
+    known: &KnownChatWindow,
+    cap_to_tail: bool,
+) -> Option<(ChatStartKind, SessionSnapshot)> {
     let total = std::fs::metadata(path).ok()?.len();
     let incarnation =
         super::resume::capture_incarnation(source, epoch, path, known.end_offset, None)?;
@@ -93,10 +105,11 @@ pub fn resume_window(
     }
     let all_messages = super::rich_rows_to_chat_msgs(&rich, known.end_offset);
     let (result_kind, start_offset, messages) =
-        if all_messages.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT {
+        if cap_to_tail && all_messages.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT {
             let (tail_start, tail_messages) =
                 super::snapshot_rows::retain_tail(&rich, known.end_offset);
-            let next_kind = if tail_start > known.end_offset {
+            let dropped = tail_messages.len() < all_messages.len();
+            let next_kind = if dropped || tail_start > known.end_offset {
                 ChatStartKind::Snapshot
             } else {
                 kind
@@ -105,14 +118,18 @@ pub fn resume_window(
         } else {
             (kind, known.end_offset, all_messages)
         };
+    let mut last_start = start_offset;
     let row_record_starts = messages
         .iter()
         .map(|message| {
-            usize::try_from(message.seq)
+            let start = usize::try_from(message.seq)
                 .ok()
                 .and_then(|index| rich.get(index))
                 .and_then(|row| row.record_start)
-                .unwrap_or(start_offset)
+                .map(|offset| last_start.max(offset))
+                .unwrap_or(last_start);
+            last_start = start;
+            start
         })
         .collect();
     Some((

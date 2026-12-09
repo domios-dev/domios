@@ -41,36 +41,35 @@ function stripSegmentSuffix(key: string): string {
   return match ? key.slice(0, match.index) : key;
 }
 
-function matchesRawMessage(
-  msg: NormalizedChatMessage,
-  anchorKey: string,
-  baseKey: string,
-  identity: ChatWindowAnchorIdentity | null,
-): boolean {
-  if (
-    msg.id === anchorKey
+function matchesExactAnchor(msg: NormalizedChatMessage, anchorKey: string, baseKey: string): boolean {
+  return msg.id === anchorKey
     || msg.sourceMessageId === anchorKey
-    || (baseKey !== anchorKey && (msg.id === baseKey || msg.sourceMessageId === baseKey))
-  ) {
-    return true;
-  }
-  if (!identity) return false;
+    || (baseKey !== anchorKey && (msg.id === baseKey || msg.sourceMessageId === baseKey));
+}
+
+function matchesIdentityAnchor(msg: NormalizedChatMessage, identity: ChatWindowAnchorIdentity): boolean {
   const sourceId = msg.sourceMessageId ?? msg.id;
   if (sourceId === identity.sourceId || msg.id === identity.sourceId) return true;
   return identity.correlationId != null && msg.correlationId === identity.correlationId;
 }
 
-/** Searches backwards from the tail so recent/tail anchors resolve in O(distance from tail). */
+/** Searches backwards from the tail so recent/tail anchors resolve in O(distance from tail).
+ *  Prefers an exact `anchorKey` match over a fallback `identity` match. */
 export function findRawAnchorIndex(
   messages: readonly NormalizedChatMessage[],
   anchorKey: string | null,
   identity: ChatWindowAnchorIdentity | null,
 ): number {
-  const target = anchorKey ?? identity?.sourceId ?? null;
-  if (target == null) return -1;
-  const baseKey = stripSegmentSuffix(target);
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (matchesRawMessage(messages[index], target, baseKey, identity)) return index;
+  if (anchorKey != null) {
+    const baseKey = stripSegmentSuffix(anchorKey);
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (matchesExactAnchor(messages[index], anchorKey, baseKey)) return index;
+    }
+  }
+  if (identity != null) {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (matchesIdentityAnchor(messages[index], identity)) return index;
+    }
   }
   return -1;
 }
@@ -191,14 +190,19 @@ export function projectBoundedChatWindow<
   anchorKey: string | null;
   startIdentity: ChatWindowAnchorIdentity | null;
   endIdentity: ChatWindowAnchorIdentity | null;
-  projectSlice: (rawSlice: NormalizedChatMessage[], includesLeadingGap: boolean) => TProjection;
+  projectSlice: (
+    rawSlice: NormalizedChatMessage[],
+    includesLeadingGap: boolean,
+    sliceStart: number,
+    sliceEnd: number,
+  ) => TProjection;
 }): BoundedChatWindowResult<TEntry, TProjection> {
   const len = messages.length;
   const rawLeadingGap = len > 0 && messages[0].timelineMarker?.kind === "history_gap" ? messages[0] : null;
   const contentStart = rawLeadingGap ? 1 : 0;
 
   if (len <= SMALL_TRANSCRIPT_RAW_LIMIT) {
-    const projection = projectSlice(messages as NormalizedChatMessage[], true);
+    const projection = projectSlice(messages as NormalizedChatMessage[], true, 0, len);
     return {
       projection,
       leadingGap: projection.leadingGap,
@@ -227,6 +231,8 @@ export function projectBoundedChatWindow<
         projection = projectSlice(
           rawStart === 0 && rawEnd === len ? (messages as NormalizedChatMessage[]) : messages.slice(rawStart, rawEnd),
           rawStart === 0,
+          rawStart,
+          rawEnd,
         );
         const anchorEntryIdx = findEntryAnchorIndex(projection.entries, anchorKey, endIdentity);
         const entriesBefore = anchorEntryIdx >= 0 ? anchorEntryIdx + 1 : projection.entries.length;
@@ -261,6 +267,8 @@ export function projectBoundedChatWindow<
         projection = projectSlice(
           rawStart === 0 ? (messages as NormalizedChatMessage[]) : messages.slice(rawStart, len),
           rawStart === 0,
+          rawStart,
+          len,
         );
         const startEntryIdx = findEntryAnchorIndex(projection.entries, startIdentity.sourceId, startIdentity);
         if (startEntryIdx >= olderHeadroom || rawStart === 0) break;
@@ -288,6 +296,8 @@ export function projectBoundedChatWindow<
     projection = projectSlice(
       rawStart === 0 ? (messages as NormalizedChatMessage[]) : messages.slice(rawStart, len),
       rawStart === 0,
+      rawStart,
+      len,
     );
     if (projection.entries.length >= targetCount || rawStart === 0) break;
     rawBudget *= 2;

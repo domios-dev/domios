@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { reduceToolEvents, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
+import { createDeliveryProjectionMemory, outsideSliceSendIds, stableDeliveryEntries } from "./chatDeliveryProjection";
+import type { DeliverySend } from "./chatDeliveryModel";
 import { createEnrichmentCache, enrichTimelineItems } from "./chatEnrichment";
-import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
+import {
+  CHAT_PAGE_SIZE,
+  CHAT_READING_SIZE,
+  earlierMessageLabel,
+  newerMessageLabel,
+  revealEarlierMessages,
+  revealNewerMessages,
+} from "./chatPagingModel";
 import {
   chatWindowAnchorIdentity,
   chatWindowProjection,
@@ -266,5 +275,115 @@ describe("chatTailWindowModel", () => {
     expect(result.sliceStart).toBeGreaterThan(1);
     expect(result.unprojectedOlderCount).toBe(result.sliceStart - 1);
     expect(findRawAnchorIndex(messages, "m-10", null)).toBe(11);
+  });
+
+  it("never duplicates a pending or failed send sitting in the unprojected older prefix", () => {
+    const sendId = "opt-pending-1";
+    const send: DeliverySend = {
+      id: sendId,
+      content: "my failed prompt",
+      sentAtMs: Date.UTC(2026, 0, 1, 10, 0, 0),
+      correlationId: sendId,
+      status: { send_id: sendId, tab_id: "t1", state: "failed", text: "my failed prompt", updated_at_ms: 1 } as never,
+    };
+    const pendingRow: NormalizedChatMessage = {
+      id: sendId,
+      type: "user",
+      content: "my failed prompt",
+      timestamp: new Date(send.sentAtMs).toISOString(),
+      correlationId: sendId,
+    };
+    const memory = createDeliveryProjectionMemory("t1:s1");
+    const echoes = new Map<string, SendEcho>();
+    const cache = createEnrichmentCache();
+
+    // Step 1: initial small transcript containing the pending send records it in deliveryMemory.pending.
+    const initialMessages = [pendingRow, ...syntheticTranscript(10)];
+    const initial = projectBoundedChatWindow({
+      messages: initialMessages,
+      windowSize: CHAT_PAGE_SIZE,
+      followTail: true,
+      anchorKey: null,
+      startIdentity: null,
+      endIdentity: null,
+      projectSlice: (rawSlice, _gap, sliceStart, sliceEnd) => {
+        const entries = chatWindowRows(enrichTimelineItems(reduceToolEvents(rawSlice, "/repo", false), cache));
+        const outside = outsideSliceSendIds(initialMessages, sliceStart, sliceEnd, [send], echoes, memory, new Set());
+        return {
+          entries: stableDeliveryEntries(entries, [send], echoes, memory, outside),
+          leadingGap: null,
+        };
+      },
+    });
+    expect(initial.projection.entries.filter((e) => e.msg.id === sendId)).toHaveLength(1);
+    expect(memory.pending.has(sendId)).toBe(true);
+
+    // Step 2: 600 newer rows arrive so pendingRow lies in the unprojected prefix [0..sliceStart).
+    const grownMessages = [pendingRow, ...syntheticTranscript(600)];
+    const tail = projectBoundedChatWindow({
+      messages: grownMessages,
+      windowSize: CHAT_PAGE_SIZE,
+      followTail: true,
+      anchorKey: null,
+      startIdentity: null,
+      endIdentity: null,
+      projectSlice: (rawSlice, _gap, sliceStart, sliceEnd) => {
+        const entries = chatWindowRows(enrichTimelineItems(reduceToolEvents(rawSlice, "/repo", false), cache));
+        const outside = outsideSliceSendIds(grownMessages, sliceStart, sliceEnd, [send], echoes, memory, new Set());
+        return {
+          entries: stableDeliveryEntries(entries, [send], echoes, memory, outside),
+          leadingGap: null,
+        };
+      },
+    });
+    expect(tail.sliceStart).toBeGreaterThan(0);
+    // Must never re-splice a duplicate bubble into the tail window.
+    expect(tail.projection.entries.filter((e) => e.msg.id === sendId).length).toBeLessThanOrEqual(1);
+    expect(tail.projection.entries.filter((e) => e.msg.id === sendId)).toHaveLength(0);
+
+    // Step 3: scrolling back up to the send renders it exactly once.
+    const anchored = projectBoundedChatWindow({
+      messages: grownMessages,
+      windowSize: 40,
+      olderHeadroom: 10,
+      newerHeadroom: 10,
+      followTail: false,
+      anchorKey: sendId,
+      startIdentity: null,
+      endIdentity: { sourceId: sendId, correlationId: sendId },
+      projectSlice: (rawSlice, _gap, sliceStart, sliceEnd) => {
+        const entries = chatWindowRows(enrichTimelineItems(reduceToolEvents(rawSlice, "/repo", false), cache));
+        const outside = outsideSliceSendIds(grownMessages, sliceStart, sliceEnd, [send], echoes, memory, new Set());
+        return {
+          entries: stableDeliveryEntries(entries, [send], echoes, memory, outside),
+          leadingGap: null,
+        };
+      },
+    });
+    expect(anchored.projection.entries.filter((e) => e.msg.id === sendId)).toHaveLength(1);
+  });
+
+  it("findRawAnchorIndex prefers an exact anchorKey match before falling back to identity", () => {
+    const messages: NormalizedChatMessage[] = [
+      { id: "target-exact", type: "assistant", content: "exact" },
+      { id: "newer-corr", type: "assistant", content: "newer", correlationId: "shared-corr" },
+    ];
+    expect(
+      findRawAnchorIndex(messages, "target-exact", { sourceId: "other", correlationId: "shared-corr" }),
+    ).toBe(0);
+    expect(
+      findRawAnchorIndex(messages, "missing-key", { sourceId: "other", correlationId: "shared-corr" }),
+    ).toBe(1);
+  });
+
+  it("paging labels stay honest without mixing raw-row counts into timeline-item counts", () => {
+    expect(earlierMessageLabel(40, true)).toBe("Load previous messages (up to 100)");
+    expect(earlierMessageLabel(100, true)).toBe("Load previous 100 messages");
+    expect(earlierMessageLabel(40, false)).toBe("Load previous 40 messages");
+    expect(newerMessageLabel(12, false)).toBe("Show 12 new messages");
+    expect(newerMessageLabel(1, false)).toBe("Show 1 new message");
+    expect(newerMessageLabel(100, true)).toBe("Show newer messages");
+    expect(newerMessageLabel(0, true)).toBe("Show newer messages");
+    expect(newerMessageLabel(0, false)).toBe("Scroll to latest");
   });
 });

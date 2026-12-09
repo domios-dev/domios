@@ -410,7 +410,7 @@ export function useChatSession({
         );
         if (outcome === "attach" && isCurrent()) {
           resumeCursorRef.current = null;
-          forgetTranscriptWindowCursor(windowKeyRef.current);
+          if (followTailRef.current) forgetTranscriptWindowCursor(windowKeyRef.current);
           requestAttach("resume_fallback");
         }
       }).catch((error: unknown) => {
@@ -727,6 +727,7 @@ export function useChatSession({
             tabId, agentSessionId: requestedSessionId, subscriptionId: requestedSubscriptionId,
             knownWindow: knownWindowForAuthority(retainedTranscriptMemo(windowKeyRef.current),
               requestedSessionId, requestedSessionBindingNonce),
+            ...(followTailRef.current ? {} : { followTail: false }),
           }).then(result => {
             if (signal.aborted) owner.discardForeign(result.subscription_id);
             return result;
@@ -959,9 +960,12 @@ export function useChatSession({
     documentAttachmentNames: view.documentAttachmentNames,
     enrichedMessages: view.enrichedMessages,
     hiddenMessageCount: view.hiddenMessageCount,
+    hasHiddenOlder: view.hasHiddenOlder,
     olderMessageLabel: view.olderMessageLabel,
     historyGapLabel: view.historyGapLabel,
     newerMessageCount: view.newerMessageCount,
+    hasNewerMessages: view.hasNewerMessages,
+    newerMessageLabel: view.newerMessageLabel,
     canBackfillOlder: view.canBackfillOlder || historyLoading,
     backfillLoading: view.backfillLoading || historyLoading,
     backfillNotice: view.backfillNotice,

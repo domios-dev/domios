@@ -101,18 +101,29 @@ impl CachedRows {
 }
 
 fn row_record_starts(snapshot: &SessionSnapshot) -> Vec<u64> {
+    let mut last = snapshot.start_offset;
     if snapshot.row_record_starts.len() == snapshot.messages.len() {
-        return snapshot.row_record_starts.clone();
+        return snapshot
+            .row_record_starts
+            .iter()
+            .map(|&start| {
+                last = last.max(start);
+                last
+            })
+            .collect();
     }
     snapshot
         .messages
         .iter()
         .map(|message| {
-            usize::try_from(message.seq)
+            let start = usize::try_from(message.seq)
                 .ok()
                 .and_then(|index| snapshot.runtime_observations.get(index))
                 .and_then(|row| row.record_start)
-                .unwrap_or(snapshot.start_offset)
+                .map(|offset| last.max(offset))
+                .unwrap_or(last);
+            last = start;
+            start
         })
         .collect()
 }
@@ -182,23 +193,26 @@ impl RowCache {
         let entry = self.get(tab_id, epoch, incarnation, total)?;
         let cache_refresh = entry.file_length() != total;
         let mut direct_snapshot: Option<SessionSnapshot> = None;
-        let snapshot = entry
-            .resume(epoch, incarnation, total, |known| {
-                let (kind, mut snapshot) = read(known)?;
-                if kind == ChatStartKind::Snapshot {
-                    if snapshot.context_usage.is_none() {
-                        snapshot.context_usage = entry.snapshot.context_usage.clone();
-                    }
-                    direct_snapshot = Some(snapshot);
-                    return None;
+        let resumed = entry.resume(epoch, incarnation, total, |known| {
+            let (kind, mut snapshot) = read(known)?;
+            if kind == ChatStartKind::Snapshot {
+                if snapshot.context_usage.is_none() {
+                    snapshot.context_usage = entry.snapshot.context_usage.clone();
                 }
-                Some(snapshot)
-            })
-            .or(direct_snapshot)?;
+                direct_snapshot = Some(snapshot);
+                return None;
+            }
+            Some(snapshot)
+        });
+        let (snapshot, cache_hit) = match (resumed, direct_snapshot) {
+            (Some(snapshot), _) => (snapshot, true),
+            (None, Some(snapshot)) => (snapshot, false),
+            (None, None) => return None,
+        };
         Some(CacheAttach {
             kind: ChatStartKind::Snapshot,
             snapshot,
-            cache_hit: true,
+            cache_hit,
             cache_refresh,
         })
     }

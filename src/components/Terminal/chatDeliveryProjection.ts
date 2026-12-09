@@ -1,4 +1,4 @@
-import { normalizeChatText, pendingSendPosition, timestampMs, type SendEcho } from "@codeterm/chat-core";
+import { normalizeChatText, pendingSendPosition, timestampMs, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
 import { ACTIVE_TURN_HOLD, deliveryState, sendForRow, sendsForRow, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
@@ -64,6 +64,54 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
   }
   memory.seen = current;
   return memory.queued;
+}
+
+function rowMatchesSendOrEcho(row: NormalizedChatMessage, send: DeliverySend): boolean {
+  if (row.id === send.id || row.sourceMessageId === send.id || sendsForRow([send], row).length > 0) return true;
+  if (send.matchedRow || !send.echo || row.type !== "user" || row.inheritedFromSessionId != null) return false;
+  const source = send.echoBoundary?.sourceSessionId;
+  return source != null && row.sourceSessionId === source
+    && send.echo.timestampMs === timestampMs(row.timestamp)
+    && send.echo.content === normalizeChatText(row.content).toLowerCase();
+}
+
+/** Collects send ids whose real or echoed rows sit outside `[sliceStart, sliceEnd)` so bounded
+ *  projection never re-splices a duplicate bubble from `memory.pending`. */
+export function outsideSliceSendIds(
+  messages: readonly NormalizedChatMessage[],
+  sliceStart: number,
+  sliceEnd: number,
+  sends: readonly DeliverySend[],
+  echoes: ReadonlyMap<string, SendEcho>,
+  memory: DeliveryProjectionMemory,
+  baseOutside: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (memory.pending.size === 0 || (sliceStart <= 0 && sliceEnd >= messages.length)) {
+    return baseOutside;
+  }
+  const pendingSends: DeliverySend[] = [];
+  for (const send of sends) {
+    if (!baseOutside.has(send.id) && memory.pending.has(send.id)) {
+      pendingSends.push({ ...send, echo: send.echo ?? echoes.get(send.id) });
+    }
+  }
+  if (pendingSends.length === 0) return baseOutside;
+  let result: Set<string> | null = null;
+  const checkRange = (from: number, to: number) => {
+    for (let index = from; index < to && pendingSends.length > 0; index += 1) {
+      const row = messages[index];
+      for (let s = pendingSends.length - 1; s >= 0; s -= 1) {
+        if (rowMatchesSendOrEcho(row, pendingSends[s])) {
+          result ??= new Set(baseOutside);
+          result.add(pendingSends[s].id);
+          pendingSends.splice(s, 1);
+        }
+      }
+    }
+  };
+  if (sliceStart > 0) checkRange(0, sliceStart);
+  if (sliceEnd < messages.length) checkRange(sliceEnd, messages.length);
+  return result ?? baseOutside;
 }
 
 export function stableDeliveryEntries(
