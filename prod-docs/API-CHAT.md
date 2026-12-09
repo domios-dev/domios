@@ -75,6 +75,8 @@ The start request accepts optional `knownWindow`: `{source_session_id, session_b
 
 Snapshots and backfill return `offset_kind`: `bytes` identifies complete-record byte windows; `items` identifies structured item paging positions. Paging positions never identify rows or imply byte gaps. Message `id` remains the provider item or source-record identity across snapshots, live deltas and backfill; equal content under different ids remains distinct.
 
+A live `tab-chat-msg-{id}` event may carry `appends` instead of full `messages` for a streaming row already sent in full: `{id, seq, field, base_len, base_hash, append}`, where `field` is `content` or `tool_result`, `base_len` counts UTF-16 code units and `base_hash` is the host's live-row hash of the value being extended. Apply one only when the stored row's field has exactly that length and hash: set the field to the stored value plus `append` and the row's `seq` to the append's `seq`; every other field is unchanged. A stored row that already holds the append after that base needs nothing. Any other case means the row was missed; re-attach for a snapshot instead of applying it. The hash is two 32-bit lanes starting at `a = 0x811c9dc5` and `b = 0x7f4a7c15`; for each code unit `u` in order, `a = (a ^ u) * 0x01000193` and `b = (b ^ u) * 0x9e3779b1; b ^= b >>> 15` with wrapping 32-bit arithmetic, then `a` and `b` as eight lowercase hex digits each.
+
 `pending=true` without session authority means the Tab awaits its own session and never falls back to another; with authority and a subscription it awaits its own store. `pending=false` completes attachment, possibly with an empty snapshot. Once activated, a retained mounted Chat keeps its listener and subscription while hidden; eviction releases them. A cached remount attaches from its known window, and resync recovers from the adopted cursor or requests a snapshot.
 
 #### Interactive chat prompts
@@ -111,4 +113,4 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming. |
 | POST | `/api/tabs/{id}/chat-send/admissions` | Read admission results for submitted chat sends. |
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

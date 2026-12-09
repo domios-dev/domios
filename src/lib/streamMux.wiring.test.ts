@@ -644,6 +644,10 @@ describe("WebSocket mux carrier", () => {
           activeSocket?.sendFrame({ channel, open: true, status: 200, headers: [["content-type", "application/json"]] });
           activeSocket?.sendFrame({ channel, chunk: "{\"ok\":true}", enc: "utf8", credit: 256 * 1024 });
           activeSocket?.sendFrame({ channel, end: { reason: "eof" } });
+        } else if (rpc.path === "/api/json-frame") {
+          activeSocket?.sendFrame({ channel, open: true, status: 200, headers: [["content-type", "application/json"]] });
+          activeSocket?.sendFrame({ channel, json: { ok: true, text: "雪\n" }, credit: 256 * 1024 });
+          activeSocket?.sendFrame({ channel, end: { reason: "eof" } });
         } else {
           activeSocket?.sendFrame({ channel, open: true, status: 200, headers: [["content-type", "application/json"]] });
           activeSocket?.sendFrame({ channel, chunk: JSON.stringify({ ok: true, path: rpc.path }), enc: "utf8" });
@@ -718,6 +722,28 @@ describe("WebSocket mux carrier", () => {
     } finally {
       vi.useRealTimers();
       stop();
+    }
+  });
+
+  it("a whole JSON body frame is parsed once for JSON readers and still reads as text", async () => {
+    const fixture = createWsFixture();
+    const { withStreamMux } = await import("./streamMux");
+    const client = withStreamMux({
+      origin: "http://127.0.0.1:7686", token: "ws-secret", muxCarrier: "ws", fetch: fixture.fetch, webSocket: fixture.webSocket,
+    });
+    const body = { ok: true, text: "雪\n" };
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(await client.json("GET", "/api/json-frame")).toEqual(body);
+      expect(parse.mock.calls.some(([text]) => text === JSON.stringify(body)), "the body text is never re-parsed").toBe(false);
+      await vi.waitFor(() => expect(fixture.credits).toEqual([256 * 1024]));
+      const request = client.request!;
+      expect(await (await request("/api/json-frame")).json()).toEqual(body);
+      const response = await request("/api/json-frame");
+      expect(JSON.parse(await response.text())).toEqual(body);
+      expect(await client.json("GET", "/api/other")).toEqual({ ok: true, path: "/api/other" });
+    } finally {
+      parse.mockRestore();
     }
   });
 

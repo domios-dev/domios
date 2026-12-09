@@ -88,6 +88,45 @@ pub(crate) fn encode_chunk(channel: &str, bytes: &[u8], text: bool, credit: u64)
     encode(frame)
 }
 
+/// An `application/json` response whose declared length fits one chunk frame.
+pub(crate) fn fits_one_json_frame(response: &Response, cap: usize) -> bool {
+    let json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"));
+    json && response
+        .body()
+        .size_hint()
+        .exact()
+        .is_some_and(|len| len <= cap as u64)
+}
+
+/// A complete JSON body as one frame value, so the client parses it once. `None` when the
+/// bytes are not one JSON value or carry line breaks the SSE carrier cannot frame.
+pub(crate) fn encode_json(channel: &str, bytes: &[u8], credit: u64) -> Option<Bytes> {
+    #[derive(Serialize)]
+    struct JsonFrame<'a> {
+        channel: &'a str,
+        json: &'a serde_json::value::RawValue,
+        #[serde(skip_serializing_if = "is_zero")]
+        credit: u64,
+    }
+    fn is_zero(credit: &u64) -> bool {
+        *credit == 0
+    }
+    if bytes.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+        return None;
+    }
+    let json = serde_json::from_slice(bytes).ok()?;
+    Some(encode(JsonFrame {
+        channel,
+        json,
+        credit,
+    }))
+}
+
 pub(crate) fn encode_end(channel: &str, end: &ChannelEnd) -> Bytes {
     encode(serde_json::json!({"channel":channel,"end":end}))
 }

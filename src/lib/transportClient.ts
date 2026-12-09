@@ -5,7 +5,7 @@ import { withRestRequestSignal } from "./restTimeoutPolicy";
 import { createStartupLoading, startingSubsystem } from "./startupLoading";
 import { createStartupMutations, startupMutationKey } from "./startupMutations";
 import { MUX_REQUEST_TIMEOUT, MUX_CAPACITY_WAIT, type MuxRequestInit } from "./streamMuxRequestModel";
-import type { MuxCarrier, MuxWebSocketFactory } from "./streamMuxModel";
+import { parsedMuxJson, type MuxCarrier, type MuxWebSocketFactory } from "./streamMuxModel";
 import { parseRetryAfterMs } from "./peerStreamBackoff";
 
 export const streamClientId = uid();
@@ -70,6 +70,10 @@ export class InvalidJsonResponseError extends TransportError {
   }
 }
 
+function isJsonContentType(contentType: string | null): boolean {
+  return contentType?.split(";")[0].trim().toLowerCase() === "application/json";
+}
+
 export function decodeTransportResponse<T>(status: number, path: string, text: string, contentType: string | null, promptResponse = true): T {
   let value: unknown;
   let parsed = false;
@@ -79,7 +83,7 @@ export function decodeTransportResponse<T>(status: number, path: string, text: s
     && "ok" in value && value.ok === false
     && "reason" in value && value.reason === "prompt_not_on_screen";
   if ((status < 200 || status >= 300) && !promptMissing) throw new TransportError(status, path, text);
-  if (contentType?.split(";")[0].trim().toLowerCase() !== "application/json" || !parsed) {
+  if (!isJsonContentType(contentType) || !parsed) {
     throw new InvalidJsonResponseError(status, path, text, contentType);
   }
   return value as T;
@@ -169,6 +173,9 @@ export function createTransportClient(options: TransportOptions): TransportClien
 
   const json = async <T>(method: string, path: string, body: unknown, init: MuxRequestInit = {}, local = false) => {
     const response = await tracked(path, { ...init, method, body: body === undefined ? undefined : JSON.stringify(body) }, local);
+    const parsed = response.status >= 200 && response.status < 300 && isJsonContentType(response.headers.get("content-type"))
+      ? await parsedMuxJson(response) : null;
+    if (parsed) return parsed.value as T;
     const text = await response.text();
     return decodeTransportResponse<T>(response.status, path, text, response.headers.get("content-type"), !local);
   };

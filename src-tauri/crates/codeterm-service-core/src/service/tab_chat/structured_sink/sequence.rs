@@ -2,15 +2,15 @@ use super::ChatMsg;
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::LazyLock};
 
-#[derive(Hash, PartialEq, Eq)]
-struct Stream {
-    tab: String,
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(super) struct Stream {
+    pub(super) tab: String,
     session: Option<String>,
     nonce: Option<String>,
 }
 
 impl Stream {
-    fn new(tab: &str, session: Option<&str>, nonce: Option<&str>) -> Self {
+    pub(super) fn new(tab: &str, session: Option<&str>, nonce: Option<&str>) -> Self {
         Self {
             tab: tab.into(),
             session: session.map(str::to_owned),
