@@ -457,6 +457,7 @@ export interface WorkspaceAppPlacementEvent {
 export interface WorkspaceAppPlacementHostPayload {
   host_id: string;
   action: "upsert" | "remove";
+  stream_id?: string | null;
 }
 
 export interface WorkspaceAppPlacementResultPayload {
@@ -469,6 +470,11 @@ export interface WorkspaceAppPlacementResultPayload {
   reopened_collapsed?: boolean;
   error?: string | null;
   message?: string | null;
+}
+
+export interface WorkspaceAppPlacementResultResponse {
+  ok: boolean;
+  delivered: boolean;
 }
 
 export interface WorkspaceAppOpenLinkEvent {
@@ -653,7 +659,10 @@ export interface WorkspaceAppsClient {
   updateInspectFrame?(appId: string, payload: WorkspaceAppInspectFramePayload): Promise<void>;
   submitInspectResult?(appId: string, payload: WorkspaceAppInspectResultPayload): Promise<void>;
   updatePlacementHost?(payload: WorkspaceAppPlacementHostPayload): Promise<void>;
-  submitPlacementResult?(appId: string, payload: WorkspaceAppPlacementResultPayload): Promise<void>;
+  submitPlacementResult?(
+    appId: string,
+    payload: WorkspaceAppPlacementResultPayload,
+  ): Promise<WorkspaceAppPlacementResultResponse | void>;
   /**
    * Local origin (issued by the daemon) under which `peerId`'s remote app `appId` is shown.
    * With `frameId`, the daemon keeps that site up until {@link releaseLocalOrigin}.

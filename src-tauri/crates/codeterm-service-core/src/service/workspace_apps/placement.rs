@@ -44,12 +44,19 @@ pub enum PlacementStreamOwner {
 
 pub struct PlacementStreamGuard {
     hub: Arc<PlacementRelayHub>,
+    stream_id: String,
     owner: PlacementStreamOwner,
+}
+
+impl PlacementStreamGuard {
+    pub fn stream_id(&self) -> &str {
+        &self.stream_id
+    }
 }
 
 impl Drop for PlacementStreamGuard {
     fn drop(&mut self) {
-        self.hub.close_stream(&self.owner);
+        self.hub.close_stream(&self.stream_id, &self.owner);
     }
 }
 
@@ -88,6 +95,8 @@ pub enum PlacementHostAction {
 pub struct UpdatePlacementHostRequest {
     pub host_id: String,
     pub action: PlacementHostAction,
+    #[serde(default)]
+    pub stream_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -112,6 +121,7 @@ pub struct SubmitPlacementResultRequest {
 
 struct PlacementHostEntry {
     kind: PlacementHostKind,
+    stream_id: Option<String>,
     registered_seq: u64,
 }
 
@@ -126,8 +136,7 @@ struct PendingPlacement {
 struct PlacementHubInner {
     hosts: HashMap<String, PlacementHostEntry>,
     next_seq: u64,
-    local_streams: usize,
-    viewer_streams: HashMap<String, usize>,
+    streams: HashMap<String, PlacementStreamOwner>,
     pending: HashMap<String, PendingPlacement>,
 }
 
@@ -138,52 +147,35 @@ pub struct PlacementRelayHub {
 
 impl PlacementRelayHub {
     pub fn open_stream(self: &Arc<Self>, owner: PlacementStreamOwner) -> PlacementStreamGuard {
-        let mut guard = self.inner.lock();
-        match &owner {
-            PlacementStreamOwner::Local => {
-                guard.local_streams = guard.local_streams.saturating_add(1);
-            }
-            PlacementStreamOwner::Viewer(peer_id) => {
-                let count = guard.viewer_streams.entry(peer_id.clone()).or_insert(0);
-                *count = count.saturating_add(1);
-            }
-        }
+        let hex = uuid::Uuid::new_v4().simple().to_string();
+        let stream_id = format!("pstr_{}", &hex[..12]);
+        self.inner
+            .lock()
+            .streams
+            .insert(stream_id.clone(), owner.clone());
         PlacementStreamGuard {
             hub: Arc::clone(self),
+            stream_id,
             owner,
         }
     }
 
-    fn close_stream(&self, owner: &PlacementStreamOwner) {
+    fn close_stream(&self, stream_id: &str, owner: &PlacementStreamOwner) {
         let mut guard = self.inner.lock();
-        let owner_gone = match owner {
-            PlacementStreamOwner::Local => {
-                guard.local_streams = guard.local_streams.saturating_sub(1);
-                guard.local_streams == 0
-            }
-            PlacementStreamOwner::Viewer(peer_id) => {
-                let remaining = match guard.viewer_streams.get_mut(peer_id) {
-                    Some(count) => {
-                        *count = count.saturating_sub(1);
-                        *count
-                    }
-                    None => 0,
-                };
-                if remaining == 0 {
-                    guard.viewer_streams.remove(peer_id);
-                    true
-                } else {
-                    false
-                }
-            }
-        };
-        if !owner_gone {
-            return;
-        }
+        guard.streams.remove(stream_id);
+        let owner_has_other_stream = guard.streams.values().any(|o| o == owner);
+
+        // Purge every host bound to this exact stream_id (leaving hosts re-bound to newer streams
+        // or other live streams untouched), and unbound hosts only when the owner's last stream closes.
         let removed_hosts: Vec<String> = guard
             .hosts
             .iter()
-            .filter(|(_, entry)| entry.kind.owner() == *owner)
+            .filter(|(_, entry)| {
+                entry.stream_id.as_deref() == Some(stream_id)
+                    || (entry.stream_id.is_none()
+                        && entry.kind.owner() == *owner
+                        && !owner_has_other_stream)
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for host_id in &removed_hosts {
@@ -200,6 +192,7 @@ impl PlacementRelayHub {
         &self,
         host_id: &str,
         kind: PlacementHostKind,
+        stream_id: Option<&str>,
     ) -> Result<(), WorkspaceAppError> {
         let trimmed = host_id.trim();
         if trimmed.is_empty() || trimmed.len() > MAX_HOST_ID_LEN {
@@ -207,23 +200,66 @@ impl PlacementRelayHub {
                 "host_id must be 1..=128 non-empty characters".into(),
             ));
         }
+        let normalized_stream = match stream_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) if sid.len() > MAX_HOST_ID_LEN => {
+                return Err(WorkspaceAppError::BadRequest(
+                    "stream_id must be 1..=128 characters".into(),
+                ));
+            }
+            Some(sid) => Some(sid.to_owned()),
+            None => None,
+        };
         let mut guard = self.inner.lock();
+        if let Some(existing) = guard.hosts.get(trimmed) {
+            if existing.kind != kind {
+                return Err(WorkspaceAppError::Forbidden(
+                    "Cannot change the kind of an existing placement host".into(),
+                ));
+            }
+        }
+        if let Some(ref sid) = normalized_stream {
+            match guard.streams.get(sid) {
+                Some(stream_owner) if *stream_owner == kind.owner() => {}
+                Some(_) => {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "Placement stream_id does not belong to this host owner".into(),
+                    ));
+                }
+                // Stream already closed; ignore stale upsert so it cannot resurrect a dead host
+                // or overwrite a host already rebound to a newer stream.
+                None => return Ok(()),
+            }
+        }
         if !guard.hosts.contains_key(trimmed) && guard.hosts.len() >= MAX_PLACEMENT_HOSTS {
-            // Evict the oldest viewer before touching any local owner host.
+            let local_stream_open = guard
+                .streams
+                .values()
+                .any(|owner| matches!(owner, PlacementStreamOwner::Local));
             let evict = guard
                 .hosts
                 .iter()
                 .filter(|(_, entry)| !matches!(entry.kind, PlacementHostKind::Local))
                 .min_by_key(|(_, entry)| entry.registered_seq)
                 .or_else(|| {
-                    guard
-                        .hosts
-                        .iter()
-                        .min_by_key(|(_, entry)| entry.registered_seq)
+                    (!local_stream_open)
+                        .then(|| {
+                            guard
+                                .hosts
+                                .iter()
+                                .min_by_key(|(_, entry)| entry.registered_seq)
+                        })
+                        .flatten()
                 })
                 .map(|(id, _)| id.clone());
-            if let Some(evict_id) = evict {
-                guard.hosts.remove(&evict_id);
+            match evict {
+                Some(evict_id) => {
+                    guard.hosts.remove(&evict_id);
+                }
+                None => {
+                    return Err(WorkspaceAppError::BadRequest(
+                        "Maximum number of active local placement hosts reached".into(),
+                    ));
+                }
             }
         }
         guard.next_seq = guard.next_seq.saturating_add(1);
@@ -232,6 +268,7 @@ impl PlacementRelayHub {
             trimmed.to_owned(),
             PlacementHostEntry {
                 kind,
+                stream_id: normalized_stream,
                 registered_seq: seq,
             },
         );
@@ -254,11 +291,6 @@ impl PlacementRelayHub {
                 .pending
                 .retain(|_, pending| pending.target_host_id != trimmed);
         }
-    }
-
-    fn evict_host(&self, host_id: &str) {
-        let mut guard = self.inner.lock();
-        guard.hosts.remove(host_id);
     }
 
     pub fn select_host(&self) -> Option<(String, PlacementHostKind)> {
@@ -410,7 +442,10 @@ impl WorkspaceAppsRegistry {
         kind: PlacementHostKind,
     ) -> Result<(), WorkspaceAppError> {
         match req.action {
-            PlacementHostAction::Upsert => self.placement.upsert_host(&req.host_id, kind),
+            PlacementHostAction::Upsert => {
+                self.placement
+                    .upsert_host(&req.host_id, kind, req.stream_id.as_deref())
+            }
             PlacementHostAction::Remove => {
                 self.placement.remove_host(&req.host_id, &kind);
                 Ok(())
@@ -665,103 +700,16 @@ impl WorkspaceAppsRegistry {
                     instance.app_id
                 ),
             }),
-            Err(_) => {
-                drop(pending_guard);
-                self.placement.evict_host(&target_host_id);
-                Err(WorkspaceAppError::PlacementTimeout {
-                    app_id: instance.app_id.clone(),
-                    action: action.to_string(),
-                    message: format!(
-                        "Placement host did not acknowledge {action} for app '{}' before timeout.",
-                        instance.app_id
-                    ),
-                })
-            }
+            // Stream guards are the liveness authority; timeout fails only this request.
+            Err(_) => Err(WorkspaceAppError::PlacementTimeout {
+                app_id: instance.app_id.clone(),
+                action: action.to_string(),
+                message: format!(
+                    "Placement host did not acknowledge {action} for app '{}' before timeout.",
+                    instance.app_id
+                ),
+            }),
         }
-    }
-
-    pub async fn dock(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-        req: DockWorkspaceAppRequest,
-    ) -> Result<WorkspaceAppPlacementResponse, WorkspaceAppError> {
-        self.dock_with_timeout(
-            svc,
-            caller_tab_id,
-            app_id,
-            req,
-            Duration::from_millis(DEFAULT_PLACEMENT_TIMEOUT_MS),
-        )
-        .await
-    }
-
-    pub async fn dock_with_timeout(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-        req: DockWorkspaceAppRequest,
-        timeout: Duration,
-    ) -> Result<WorkspaceAppPlacementResponse, WorkspaceAppError> {
-        let prepared = self.prepare_dock(svc, caller_tab_id, app_id, req)?;
-        self.execute_placement(svc, prepared, timeout).await
-    }
-
-    pub async fn undock(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-        req: UndockWorkspaceAppRequest,
-    ) -> Result<WorkspaceAppPlacementResponse, WorkspaceAppError> {
-        self.undock_with_timeout(
-            svc,
-            caller_tab_id,
-            app_id,
-            req,
-            Duration::from_millis(DEFAULT_PLACEMENT_TIMEOUT_MS),
-        )
-        .await
-    }
-
-    pub async fn undock_with_timeout(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-        req: UndockWorkspaceAppRequest,
-        timeout: Duration,
-    ) -> Result<WorkspaceAppPlacementResponse, WorkspaceAppError> {
-        let prepared = self.prepare_undock(svc, caller_tab_id, app_id, req)?;
-        self.execute_placement(svc, prepared, timeout).await
-    }
-
-    pub async fn focus(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-    ) -> Result<WorkspaceAppPlacementResponse, WorkspaceAppError> {
-        self.focus_with_timeout(
-            svc,
-            caller_tab_id,
-            app_id,
-            Duration::from_millis(DEFAULT_PLACEMENT_TIMEOUT_MS),
-        )
-        .await
-    }
-
-    pub async fn focus_with_timeout(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-        timeout: Duration,
-    ) -> Result<WorkspaceAppPlacementResponse, WorkspaceAppError> {
-        let prepared = self.prepare_focus(svc, caller_tab_id, app_id)?;
-        self.execute_placement(svc, prepared, timeout).await
     }
 }
 

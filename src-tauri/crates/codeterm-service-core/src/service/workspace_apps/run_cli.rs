@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use codeterm_types::workspace_app::{infer_cli_runtime, validate_cli_entry, validate_cli_runtime};
 
+use super::app_server::origin;
 use super::backend::ManagedBackend;
 use super::capabilities::{effective_visible_scopes, format_scope_label, CallerScopeVisibility};
 use super::core_apps;
@@ -13,9 +14,8 @@ use super::paths::AppsPaths;
 use super::registry::{clean_display_path, WorkspaceAppsRegistry};
 use super::scope;
 use super::types::{
-    ActiveAppInstance, AmbiguousInstanceCandidate, AppBackendStatus, AppScope,
-    ResolveAppCliRequest, ResolvedAppCliPlan, SavedWorkspaceApp, WorkspaceAppError,
-    WorkspaceAppSource,
+    ActiveAppInstance, AmbiguousInstanceCandidate, AppScope, ResolveAppCliRequest,
+    ResolvedAppCliPlan, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
 };
 use super::validation::{is_path_within, validate_slug};
 use crate::service::ServiceContext;
@@ -181,7 +181,49 @@ pub fn select_running_instance(
 }
 
 #[cfg(windows)]
-fn resolve_windows_posix_shell(shell: &str) -> String {
+fn canonical_dir_within(candidate_dir: &Path, root_dir: &Path) -> bool {
+    let Ok(canon_cand) = fs::canonicalize(candidate_dir) else {
+        return true;
+    };
+    let Ok(canon_root) = fs::canonicalize(root_dir) else {
+        return false;
+    };
+    if canon_cand.starts_with(&canon_root) {
+        return true;
+    }
+    let cand_norm = clean_display_path(&canon_cand).to_ascii_lowercase();
+    let root_norm = clean_display_path(&canon_root).to_ascii_lowercase();
+    cand_norm == root_norm
+        || cand_norm
+            .strip_prefix(&root_norm)
+            .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
+}
+
+#[cfg(windows)]
+fn is_windows_system_bash(candidate: &Path) -> bool {
+    let Some(parent) = candidate.parent() else {
+        return true;
+    };
+    let system_root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    if canonical_dir_within(parent, &system_root) {
+        return true;
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let windows_apps = PathBuf::from(local_app_data)
+            .join("Microsoft")
+            .join("WindowsApps");
+        if windows_apps.is_dir() && canonical_dir_within(parent, &windows_apps) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn resolve_windows_posix_shell(shell: &str) -> Result<String, WorkspaceAppError> {
     let exe = if shell == "sh" { "sh.exe" } else { "bash.exe" };
     let git_candidates = [
         ("ProgramFiles", &["Git\\bin", "Git\\usr\\bin"][..]),
@@ -195,8 +237,8 @@ fn resolve_windows_posix_shell(shell: &str) -> String {
         if let Some(root) = std::env::var_os(env_key) {
             for rel in rel_dirs {
                 let candidate = PathBuf::from(&root).join(rel).join(exe);
-                if candidate.is_file() {
-                    return clean_display_path(&candidate);
+                if candidate.is_file() && !is_windows_system_bash(&candidate) {
+                    return Ok(clean_display_path(&candidate));
                 }
             }
         }
@@ -208,8 +250,8 @@ fn resolve_windows_posix_shell(shell: &str) -> String {
                 if let Some(git_root) = dir.parent() {
                     for rel in ["bin", "usr\\bin"] {
                         let candidate = git_root.join(rel).join(exe);
-                        if candidate.is_file() {
-                            return clean_display_path(&candidate);
+                        if candidate.is_file() && !is_windows_system_bash(&candidate) {
+                            return Ok(clean_display_path(&candidate));
                         }
                     }
                 }
@@ -217,23 +259,17 @@ fn resolve_windows_posix_shell(shell: &str) -> String {
         }
         for dir in &dirs {
             let candidate = dir.join(exe);
-            if candidate.is_file() {
-                let lower = candidate.to_string_lossy().to_ascii_lowercase();
-                // Skip the System32 WSL bash.exe shim and WindowsApps stubs.
-                if lower.contains("\\system32\\")
-                    || lower.contains("\\syswow64\\")
-                    || lower.contains("\\windowsapps\\")
-                {
-                    continue;
-                }
-                return clean_display_path(&candidate);
+            if candidate.is_file() && !is_windows_system_bash(&candidate) {
+                return Ok(clean_display_path(&candidate));
             }
         }
     }
-    shell.to_string()
+    Err(WorkspaceAppError::BadRequest(
+        "Git Bash not found; install Git for Windows to run bash/sh Workspace App CLIs".into(),
+    ))
 }
 
-pub fn resolve_runtime_command(runtime: &str) -> (String, Vec<String>) {
+pub fn resolve_runtime_command(runtime: &str) -> Result<(String, Vec<String>), WorkspaceAppError> {
     match runtime {
         "node" => {
             let program = node_runtime::resolved_node()
@@ -241,11 +277,11 @@ pub fn resolve_runtime_command(runtime: &str) -> (String, Vec<String>) {
                 .flatten()
                 .map(|path| clean_display_path(&path))
                 .unwrap_or_else(|| "node".to_string());
-            (program, Vec::new())
+            Ok((program, Vec::new()))
         }
         "python" | "python3" => {
             let program = if cfg!(windows) { "python" } else { "python3" };
-            (program.to_string(), Vec::new())
+            Ok((program.to_string(), Vec::new()))
         }
         "pwsh" => {
             let args = if cfg!(windows) {
@@ -258,33 +294,20 @@ pub fn resolve_runtime_command(runtime: &str) -> (String, Vec<String>) {
             } else {
                 vec!["-NoProfile".to_string(), "-File".to_string()]
             };
-            ("pwsh".to_string(), args)
+            Ok(("pwsh".to_string(), args))
         }
         "bash" | "sh" => {
             #[cfg(windows)]
             {
-                (resolve_windows_posix_shell(runtime), Vec::new())
+                Ok((resolve_windows_posix_shell(runtime)?, Vec::new()))
             }
             #[cfg(not(windows))]
             {
-                (runtime.to_string(), Vec::new())
+                Ok((runtime.to_string(), Vec::new()))
             }
         }
-        other => (other.to_string(), Vec::new()),
+        other => Ok((other.to_string(), Vec::new())),
     }
-}
-
-fn static_app_base_url(instance: &ActiveAppInstance) -> String {
-    let trimmed = instance.serve_url.trim_end_matches('/');
-    if let WorkspaceAppSource::Dir { entry, .. } | WorkspaceAppSource::Core { entry, .. } =
-        &instance.source
-    {
-        let suffix = format!("/{}", entry.trim_start_matches('/'));
-        if let Some(base) = trimmed.strip_suffix(&suffix) {
-            return base.trim_end_matches('/').to_string();
-        }
-    }
-    trimmed.to_string()
 }
 
 pub fn build_cli_env(
@@ -298,21 +321,23 @@ pub fn build_cli_env(
     let mut env = BTreeMap::new();
     let mut unset_env = Vec::new();
 
-    let (app_url, backend_url) = if let Some(port) = backend_port {
-        let url = format!("http://127.0.0.1:{port}");
-        (url.clone(), Some(url))
-    } else if let WorkspaceAppSource::Url { url, .. } = &instance.source {
-        (url.trim_end_matches('/').to_string(), None)
+    if let Some(app_url) = origin::app_base_url(&instance.serve_url, &instance.app_id) {
+        env.insert("DOMIOS_APP_URL".to_string(), app_url);
     } else {
-        (static_app_base_url(instance), None)
-    };
+        unset_env.push("DOMIOS_APP_URL".to_string());
+    }
 
-    env.insert("DOMIOS_APP_URL".to_string(), app_url);
-    if let Some(url) = backend_url {
-        env.insert("DOMIOS_APP_BACKEND_URL".to_string(), url);
+    if let Some(port) = backend_port {
+        env.insert(
+            "DOMIOS_APP_BACKEND_URL".to_string(),
+            format!("http://127.0.0.1:{port}"),
+        );
+        env.insert("DOMIOS_APP_PORT".to_string(), port.to_string());
     } else {
         unset_env.push("DOMIOS_APP_BACKEND_URL".to_string());
+        unset_env.push("DOMIOS_APP_PORT".to_string());
     }
+
     env.insert("DOMIOS_APP_ID".to_string(), instance.app_id.clone());
     env.insert("DOMIOS_APP_SLUG".to_string(), slug.to_string());
     env.insert(
@@ -323,12 +348,6 @@ pub fn build_cli_env(
         "DOMIOS_APP_DATA_DIR".to_string(),
         clean_display_path(data_dir),
     );
-
-    if let Some(port) = backend_port {
-        env.insert("DOMIOS_APP_PORT".to_string(), port.to_string());
-    } else {
-        unset_env.push("DOMIOS_APP_PORT".to_string());
-    }
 
     if let Some(tab_id) = caller.tab_id.as_deref().filter(|s| !s.is_empty()) {
         env.insert("DOMIOS_CALLER_TAB_ID".to_string(), tab_id.to_string());
@@ -497,18 +516,13 @@ impl WorkspaceAppsRegistry {
                 ),
             })?;
 
-        // Query backend liveness after releasing the registry lock; never hand out a dead port.
+        // Query the live ManagedBackend handle after releasing the registry lock; never trust a stored status.
         let has_declared_backend = instance.backend.is_some()
             || backend_handle.is_some()
             || instance.backend_runtime.is_some();
-        let backend_port = match backend_handle.as_ref() {
-            Some(backend) => backend.active_port(),
-            None => instance
-                .backend_runtime
-                .as_ref()
-                .filter(|info| info.status == AppBackendStatus::Running)
-                .and_then(|info| info.port),
-        };
+        let backend_port = backend_handle
+            .as_ref()
+            .and_then(|backend| backend.active_port());
         if has_declared_backend && backend_port.is_none() {
             return Err(WorkspaceAppError::BackendNotRunning {
                 slug: slug.clone(),
@@ -535,7 +549,7 @@ impl WorkspaceAppsRegistry {
             ))
         })?;
 
-        let (program, prefix_args) = resolve_runtime_command(&runtime);
+        let (program, prefix_args) = resolve_runtime_command(&runtime)?;
         let (env, unset_env) = build_cli_env(
             &instance,
             &slug,

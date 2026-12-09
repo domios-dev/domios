@@ -258,7 +258,7 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
 }
 
 #[test]
-fn resolve_cli_run_injects_env_refuses_stopped_backend_and_missing_entry() {
+fn resolve_cli_run_injects_env_refuses_unbacked_or_stopped_backend_and_missing_entry() {
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("stroika-src");
     fs::create_dir_all(app_dir.join("cli")).unwrap();
@@ -316,19 +316,10 @@ fn resolve_cli_run_injects_env_refuses_stopped_backend_and_missing_entry() {
         )
         .expect("open stroika");
 
-    // Simulate a running managed backend port on the active instance.
-    {
-        let mut guard = apps.inner.lock();
-        let entry = guard.active.get_mut(&opened.app_id).unwrap();
-        entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
-            status: AppBackendStatus::Running,
-            requirement: None,
-            port: Some(55611),
-            exit_code: None,
-            error: None,
-        });
-    }
+    let expected_app_url = origin::app_base_url(&opened.serve_url, &opened.app_id)
+        .expect("dir app has serve_url app tree");
 
+    // Static app (no managed backend): DOMIOS_APP_URL is origin::app_base_url, backend vars unset.
     let plan = apps
         .resolve_cli_run(
             &fixture.service,
@@ -343,16 +334,13 @@ fn resolve_cli_run_injects_env_refuses_stopped_backend_and_missing_entry() {
     assert_eq!(plan.slug, "stroika");
     assert_eq!(
         plan.env.get("DOMIOS_APP_URL").map(String::as_str),
-        Some("http://127.0.0.1:55611")
+        Some(expected_app_url.as_str())
     );
-    assert_eq!(
-        plan.env.get("DOMIOS_APP_BACKEND_URL").map(String::as_str),
-        Some("http://127.0.0.1:55611")
-    );
-    assert_eq!(
-        plan.env.get("DOMIOS_APP_PORT").map(String::as_str),
-        Some("55611")
-    );
+    assert!(!plan.env.contains_key("DOMIOS_APP_BACKEND_URL"));
+    assert!(plan
+        .unset_env
+        .contains(&"DOMIOS_APP_BACKEND_URL".to_string()));
+    assert!(plan.unset_env.contains(&"DOMIOS_APP_PORT".to_string()));
     assert_eq!(
         plan.env.get("DOMIOS_CALLER_TAB_ID").map(String::as_str),
         Some(tab_agent.as_str())
@@ -366,6 +354,35 @@ fn resolve_cli_run_injects_env_refuses_stopped_backend_and_missing_entry() {
         .get("DOMIOS_APP_DATA_DIR")
         .is_some_and(|p| p.ends_with("stroika")));
     assert!(plan.entry_path.ends_with("stroika.mjs"));
+
+    // With a live backend port, DOMIOS_APP_URL stays the app base URL and direct URL goes in DOMIOS_APP_BACKEND_URL.
+    let (backend_env, _) = build_cli_env(
+        &opened,
+        "stroika",
+        &app_dir,
+        dir.path(),
+        Some(55611),
+        &RunCallerContext {
+            tab_id: Some(tab_agent.clone()),
+            team_id: Some(team.id.clone()),
+            agent_name: Some("Eight".into()),
+            is_general: false,
+        },
+    );
+    assert_eq!(
+        backend_env.get("DOMIOS_APP_URL").map(String::as_str),
+        Some(expected_app_url.as_str())
+    );
+    assert_eq!(
+        backend_env
+            .get("DOMIOS_APP_BACKEND_URL")
+            .map(String::as_str),
+        Some("http://127.0.0.1:55611")
+    );
+    assert_eq!(
+        backend_env.get("DOMIOS_APP_PORT").map(String::as_str),
+        Some("55611")
+    );
 
     // Owner call unsets caller tab/agent env vars.
     let owner_plan = apps
@@ -387,16 +404,16 @@ fn resolve_cli_run_injects_env_refuses_stopped_backend_and_missing_entry() {
         .unset_env
         .contains(&"DOMIOS_CALLER_AGENT".to_string()));
 
-    // A declared backend that has exited (even with a stale port) must refuse with BackendNotRunning.
+    // A stored Running status without a live ManagedBackend handle must still refuse with BackendNotRunning.
     {
         let mut guard = apps.inner.lock();
         let entry = guard.active.get_mut(&opened.app_id).unwrap();
         entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
-            status: AppBackendStatus::Exited,
+            status: AppBackendStatus::Running,
             requirement: None,
             port: Some(55611),
-            exit_code: Some(1),
-            error: Some("process exited".into()),
+            exit_code: None,
+            error: None,
         });
     }
     let backend_err = apps

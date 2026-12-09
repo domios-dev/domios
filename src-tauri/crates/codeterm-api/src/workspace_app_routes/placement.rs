@@ -24,15 +24,17 @@ pub(crate) fn open_stream_for_events(
     state: &AppState,
     caller: Option<&CallerIdentity>,
     tab_id: Option<&str>,
-    peer_scope: bool,
 ) -> Option<PlacementStreamGuard> {
+    if tab_id.is_some() {
+        return None;
+    }
     let owner = match caller {
-        Some(CallerIdentity::Local) if tab_id.is_none() => PlacementStreamOwner::Local,
+        Some(CallerIdentity::Local) => PlacementStreamOwner::Local,
         Some(CallerIdentity::Peer {
             instance_id,
             access_level: AccessLevel::Full,
             ..
-        }) if peer_scope => PlacementStreamOwner::Viewer(instance_id.clone()),
+        }) => PlacementStreamOwner::Viewer(instance_id.clone()),
         _ => return None,
     };
     Some(state.svc.workspace_apps().open_placement_stream(owner))

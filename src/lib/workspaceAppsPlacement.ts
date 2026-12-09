@@ -6,6 +6,7 @@ import type {
   WorkspaceAppPlacementEvent,
   WorkspaceAppPlacementHostPayload,
   WorkspaceAppPlacementResultPayload,
+  WorkspaceAppPlacementResultResponse,
   WorkspaceAppUndockTarget,
 } from "./workspaceAppsTypes";
 
@@ -50,7 +51,7 @@ export function submitWorkspaceAppPlacementResult(
   appId: string,
   payload: WorkspaceAppPlacementResultPayload,
   peerId?: string | null,
-): Promise<void> {
+): Promise<WorkspaceAppPlacementResultResponse | void> {
   const client = resolveWorkspaceAppsClient(peerId);
   return client.submitPlacementResult
     ? client.submitPlacementResult(appId, payload)

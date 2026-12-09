@@ -13,6 +13,8 @@ use super::{dispatch, format_http_error, str_field, AppRequest, Outcome};
 
 /// Distinct exit code for Domios daemon/transport/spawn failures before the app CLI executes.
 pub(crate) const APP_RUN_INFRA_EXIT_CODE: i32 = 125;
+/// Distinct exit code when the resolved runtime executable cannot be found (ENOENT).
+pub(crate) const APP_RUN_NOT_FOUND_EXIT_CODE: i32 = 127;
 
 pub(crate) fn prefix_infra_error(mut error: CliError) -> CliError {
     if !error.message.starts_with("domios app run:") {
@@ -30,14 +32,32 @@ pub(crate) struct SpawnSpec {
     pub unset_env: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpawnError {
+    pub exit_code: i32,
+    pub message: String,
+}
+
+pub(crate) fn classify_spawn_error(program: &str, entry: &str, err: &std::io::Error) -> SpawnError {
+    let exit_code = if err.kind() == std::io::ErrorKind::NotFound {
+        APP_RUN_NOT_FOUND_EXIT_CODE
+    } else {
+        APP_RUN_INFRA_EXIT_CODE
+    };
+    SpawnError {
+        exit_code,
+        message: format!("failed to start app CLI '{program}' ({entry}): {err}"),
+    }
+}
+
 pub(crate) trait ProcessRunner {
-    fn run(&self, spec: &SpawnSpec) -> Result<i32, String>;
+    fn run(&self, spec: &SpawnSpec) -> Result<i32, SpawnError>;
 }
 
 struct StdProcessRunner;
 
 impl ProcessRunner for StdProcessRunner {
-    fn run(&self, spec: &SpawnSpec) -> Result<i32, String> {
+    fn run(&self, spec: &SpawnSpec) -> Result<i32, SpawnError> {
         let mut command = Command::new(&spec.program);
         command
             .args(&spec.args)
@@ -53,10 +73,7 @@ impl ProcessRunner for StdProcessRunner {
         }
         let status = command.status().map_err(|err| {
             let entry = spec.args.first().map(String::as_str).unwrap_or("");
-            format!(
-                "failed to start app CLI '{}' ({entry}): {err}",
-                spec.program
-            )
+            classify_spawn_error(&spec.program, entry, &err)
         })?;
         Ok(exit_code_from_status(status))
     }
@@ -166,9 +183,11 @@ pub(crate) fn execute_plan(
     user_args: &[String],
     cwd: &Path,
     runner: &dyn ProcessRunner,
-) -> Result<i32, CliError> {
-    let spec = build_spawn_spec(plan, user_args, cwd)?;
-    runner.run(&spec).map_err(CliError::new)
+) -> Result<i32, (i32, CliError)> {
+    let spec = build_spawn_spec(plan, user_args, cwd).map_err(|e| (APP_RUN_INFRA_EXIT_CODE, e))?;
+    runner
+        .run(&spec)
+        .map_err(|err| (err.exit_code, CliError::new(err.message)))
 }
 
 pub(super) fn handle(
@@ -186,8 +205,8 @@ pub(super) fn handle(
     match dispatch(http, &request) {
         Outcome::Ok(plan) => match execute_plan(&plan, user_args, cwd, &StdProcessRunner) {
             Ok(code) => std::process::exit(code),
-            Err(error) => {
-                crate::cmd::print::fail_with(APP_RUN_INFRA_EXIT_CODE, &prefix_infra_error(error))
+            Err((exit_code, error)) => {
+                crate::cmd::print::fail_with(exit_code, &prefix_infra_error(error))
             }
         },
         Outcome::Refused { status, body } => {

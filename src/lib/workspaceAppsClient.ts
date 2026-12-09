@@ -16,6 +16,7 @@ import type {
   OpenAppLinkSuccess,
   RevealWorkspaceAppPathResult,
   SavedWorkspaceApp,
+  WorkspaceAppPlacementResultResponse,
   WorkspaceAppStateResponse,
   WorkspaceAppsClient,
   WorkspaceAppsClientOverride,
@@ -295,7 +296,7 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
       return requestVoid("POST", "/api/apps/placement-host", payload, targetPeer);
     },
     submitPlacementResult(appId, payload) {
-      return requestVoid(
+      return requestJson<WorkspaceAppPlacementResultResponse>(
         "POST",
         `/api/apps/${encodeURIComponent(appId)}/placement-result`,
         payload,

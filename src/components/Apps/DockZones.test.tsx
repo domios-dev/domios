@@ -1,8 +1,9 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setListenForTest } from "../../lib/bridge";
-import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { setEventStreamId, signalEventStreamLost } from "../../lib/eventStreamReady";
+import { peerEventRail, type PeerEvent } from "../../lib/peerEventRail";
 import {
   __resetWorkspaceAppsStoreForTest,
   __seedAllAppsForTest,
@@ -75,6 +76,8 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     });
     container.remove();
     __setListenForTest(null);
+    signalEventStreamLost();
+    vi.restoreAllMocks();
     placementListeners.clear();
   });
 
@@ -450,13 +453,13 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
       false,
     );
 
-    // Local SSE reconnect re-registers the active local host immediately.
+    // Local stream_id announcement re-registers the active local host bound to that stream_id.
     act(() => {
-      window.dispatchEvent(new Event(EVENT_STREAM_READY));
+      setEventStreamId("pstr_local_2");
     });
     expect(hostCalls[hostCalls.length - 1]).toEqual({
       peerId: null,
-      payload: { host_id: localHost1, action: "upsert" },
+      payload: { host_id: localHost1, action: "upsert", stream_id: "pstr_local_2" },
     });
 
     // Re-activating hostReady mints a fresh host_id so a late remove of the old ID cannot delete the new one.
@@ -471,5 +474,81 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
       .map((c) => c.payload.host_id);
     const localHost2 = localUpserts[localUpserts.length - 1];
     expect(localHost2).not.toBe(localHost1);
+  });
+
+  it("re-upserts host on peer reconcile and when submitPlacementResult returns delivered: false", async () => {
+    const hostCalls: Array<{ peerId: string | null; payload: WorkspaceAppPlacementHostPayload }> = [];
+    const peerObservers = new Map<string, Set<(ev: PeerEvent) => void>>();
+    vi.spyOn(peerEventRail, "observe").mockImplementation((peerId, listener) => {
+      const set = peerObservers.get(peerId) ?? new Set();
+      set.add(listener);
+      peerObservers.set(peerId, set);
+      return () => {
+        set.delete(listener);
+      };
+    });
+
+    __setWorkspaceAppsClientForTest((peerId) => ({
+      list: async () => ({ active: [], saved: [] }),
+      localOrigin: async () => "http://127.0.0.1:41000",
+      releaseLocalOrigin: async () => undefined,
+      updatePlacementHost: async (payload) => {
+        hostCalls.push({ peerId, payload });
+      },
+      submitPlacementResult: async () => ({ ok: true, delivered: false }),
+    }));
+
+    function SyncProbe() {
+      const wsRef = useRef<string | null>("ws-1");
+      useWorkspaceAppPlacementSync({
+        subscribedPeersKey: "peer-a",
+        activeWorkspaceIdRef: wsRef,
+        getViewport: () => ({ width: 1280, height: 800 }),
+        hostReady: true,
+        onRefused: () => {},
+      });
+      return null;
+    }
+
+    act(() => {
+      root.render(<SyncProbe />);
+    });
+    const localHostId = hostCalls.find((c) => c.peerId === null)?.payload.host_id;
+    const peerAHostId = hostCalls.find((c) => c.peerId === "peer-a")?.payload.host_id;
+    expect(localHostId).toBeTruthy();
+    expect(peerAHostId).toBeTruthy();
+
+    // Peer reconcile re-registers the remote peer host with the server-minted stream_id.
+    act(() => {
+      for (const listener of peerObservers.get("peer-a") ?? []) {
+        listener({ type: "reconcile", streamId: "pstr_peer_42" });
+      }
+    });
+    expect(hostCalls[hostCalls.length - 1]).toEqual({
+      peerId: "peer-a",
+      payload: { host_id: peerAHostId, action: "upsert", stream_id: "pstr_peer_42" },
+    });
+
+    // When submitPlacementResult reports delivered: false, the host re-upserts immediately.
+    const beforeUndelivered = hostCalls.length;
+    await act(async () => {
+      emitPlacement({
+        request_id: "plc_late_ack",
+        target_host_id: localHostId,
+        action: "dock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        zone: "top",
+        actor: "agent",
+        caller_tab_id: "tab-agent-1",
+        reopen_collapsed: true,
+      });
+      await Promise.resolve();
+    });
+    expect(hostCalls.length).toBeGreaterThan(beforeUndelivered);
+    expect(hostCalls[hostCalls.length - 1]).toEqual({
+      peerId: null,
+      payload: { host_id: localHostId, action: "upsert" },
+    });
   });
 });

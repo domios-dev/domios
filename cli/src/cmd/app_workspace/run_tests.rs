@@ -5,8 +5,8 @@ use clap::Parser;
 use serde_json::json;
 
 use super::run::{
-    build_resolve_request, execute_plan, prefix_infra_error, ProcessRunner, SpawnSpec,
-    APP_RUN_INFRA_EXIT_CODE,
+    build_resolve_request, classify_spawn_error, execute_plan, prefix_infra_error, ProcessRunner,
+    SpawnError, SpawnSpec, APP_RUN_INFRA_EXIT_CODE, APP_RUN_NOT_FOUND_EXIT_CODE,
 };
 use super::*;
 use crate::local_admission::operation_for;
@@ -28,7 +28,7 @@ impl MockRunner {
 }
 
 impl ProcessRunner for MockRunner {
-    fn run(&self, spec: &SpawnSpec) -> Result<i32, String> {
+    fn run(&self, spec: &SpawnSpec) -> Result<i32, SpawnError> {
         *self.recorded.borrow_mut() = Some(spec.clone());
         Ok(self.exit_code)
     }
@@ -207,8 +207,22 @@ fn app_run_formats_structured_daemon_refusals_cleanly() {
         r#"{"ok":false,"error":"backend_not_running","slug":"stroika","app_id":"app_1","message":"Managed backend for app 'stroika' (app_1) is not running. Reload it with `domios app reload app_1`."}"#,
     ));
     assert_eq!(APP_RUN_INFRA_EXIT_CODE, 125);
+    assert_eq!(APP_RUN_NOT_FOUND_EXIT_CODE, 127);
     assert!(backend_down.message.starts_with("domios app run: "));
     assert!(backend_down.message.contains("domios app reload app_1"));
+
+    let not_found = classify_spawn_error(
+        "node",
+        "cli/stroika.mjs",
+        &std::io::Error::new(std::io::ErrorKind::NotFound, "missing binary"),
+    );
+    assert_eq!(not_found.exit_code, 127);
+    let perm_denied = classify_spawn_error(
+        "node",
+        "cli/stroika.mjs",
+        &std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+    );
+    assert_eq!(perm_denied.exit_code, 125);
 }
 
 #[test]

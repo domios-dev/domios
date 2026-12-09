@@ -376,7 +376,6 @@ pub async fn events_stream(
         &state,
         caller.as_ref(),
         q.tab_id.as_deref(),
-        matches!(q.scope, Some(PeerEventScope::Peer)),
     );
     let events = state.events.clone();
     let scope = q.scope;
@@ -460,7 +459,15 @@ fn events_sse_filtered_with_scope(
     let peer_scope = matches!(q.scope, Some(PeerEventScope::Peer));
 
     let stream = async_stream::stream! {
-        let _placement_stream = placement_stream;
+        let placement_stream = placement_stream;
+        if !peer_scope {
+            if let Some(ref stream_guard) = placement_stream {
+                yield Ok(Event::default().data(serde_json::json!({
+                    "event_type": "placement-stream-ready",
+                    "data": { "stream_id": stream_guard.stream_id() },
+                }).to_string()));
+            }
+        }
         let (mut replayed_max, mut previous, replay) = match plan {
             ReplayPlan::FromNow => {
                 (0, None, Vec::new())
@@ -488,9 +495,13 @@ fn events_sse_filtered_with_scope(
         if peer_scope {
             replayed_max = replayed_max.max(watermark);
             previous = Some(replayed_max);
-            yield Ok(Event::default().data(serde_json::json!({
+            let mut frame = serde_json::json!({
                 "event_type": "peer-replay-complete", "data": null, "boot": boot, "seq": replayed_max,
-            }).to_string()));
+            });
+            if let Some(ref stream_guard) = placement_stream {
+                frame["stream_id"] = serde_json::json!(stream_guard.stream_id());
+            }
+            yield Ok(Event::default().data(frame.to_string()));
         }
         loop {
             match rx.recv().await {

@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { DEV_BUILD } from "../../lib/devBuild";
-import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import type { Notification } from "../../lib/notificationTypes";
 import { peerEventRail } from "../../lib/peerEventRail";
 import {
@@ -90,7 +90,12 @@ export function useWorkspaceAppPlacementSync(params: {
     localHostIdRef.current = hostId;
     const registerLocal = () => {
       if (localHostIdRef.current !== hostId) return;
-      void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "upsert" }).catch(() => {});
+      const streamId = currentEventStreamId();
+      void updateWorkspaceAppPlacementHost({
+        host_id: hostId,
+        action: "upsert",
+        ...(streamId ? { stream_id: streamId } : {}),
+      }).catch(() => {});
     };
     registerLocal();
     if (typeof window !== "undefined") {
@@ -130,15 +135,21 @@ export function useWorkspaceAppPlacementSync(params: {
       if (currentHosts.has(peerId)) continue;
       const peerHostId = createPlacementHostId();
       currentHosts.set(peerId, peerHostId);
-      const registerPeer = () => {
+      const registerPeer = (streamIdOverride?: string) => {
         if (peerHostIdsRef.current.get(peerId) !== peerHostId) return;
-        void updateWorkspaceAppPlacementHost({ host_id: peerHostId, action: "upsert" }, peerId).catch(
-          () => {},
-        );
+        const streamId = streamIdOverride ?? peerEventRail.currentStreamId(peerId);
+        void updateWorkspaceAppPlacementHost(
+          {
+            host_id: peerHostId,
+            action: "upsert",
+            ...(streamId ? { stream_id: streamId } : {}),
+          },
+          peerId,
+        ).catch(() => {});
       };
       registerPeer();
       const unsub = peerEventRail.observe(peerId, (ev) => {
-        if (ev.type === "reconcile") registerPeer();
+        if (ev.type === "reconcile") registerPeer(ev.streamId);
       });
       currentUnsubs.set(peerId, unsub);
     }
@@ -189,6 +200,29 @@ export function useWorkspaceAppPlacementSync(params: {
         viewport: getViewport(),
         now: event.ts,
       });
+      const reupsertIfUndelivered = (
+        ack: { ok: boolean; delivered: boolean } | void,
+        hostId: string,
+        peerId: string | null,
+      ) => {
+        if (!ack || ack.delivered !== false) return;
+        if (peerId) {
+          if (peerHostIdsRef.current.get(peerId) !== hostId) return;
+          const streamId = peerEventRail.currentStreamId(peerId);
+          void updateWorkspaceAppPlacementHost(
+            { host_id: hostId, action: "upsert", ...(streamId ? { stream_id: streamId } : {}) },
+            peerId,
+          ).catch(() => {});
+          return;
+        }
+        if (localHostIdRef.current !== hostId) return;
+        const streamId = currentEventStreamId();
+        void updateWorkspaceAppPlacementHost({
+          host_id: hostId,
+          action: "upsert",
+          ...(streamId ? { stream_id: streamId } : {}),
+        }).catch(() => {});
+      };
       if (!result.ok) {
         if (DEV_BUILD) console.warn("[workspace-apps] placement refused:", event, result.error);
         if (event.request_id && isTargetHost && activeHostId) {
@@ -202,7 +236,9 @@ export function useWorkspaceAppPlacementSync(params: {
               message: result.message,
             },
             event.peerId ?? null,
-          ).catch(() => {});
+          )
+            .then((ack) => reupsertIfUndelivered(ack, activeHostId, event.peerId ?? null))
+            .catch(() => {});
         }
         if (isTargetHost) {
           onRefusedRef.current(placementRefusalNotice(event, result.message));
@@ -262,7 +298,9 @@ export function useWorkspaceAppPlacementSync(params: {
             reopened_collapsed: result.event.reopenedCollapsed,
           },
           event.peerId ?? null,
-        ).catch(() => {});
+        )
+          .then((ack) => reupsertIfUndelivered(ack, activeHostId, event.peerId ?? null))
+          .catch(() => {});
       }
     };
 
