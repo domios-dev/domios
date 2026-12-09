@@ -23,10 +23,19 @@ function useStableElements(rows: readonly SidebarSelectedRow[], tabId: string | 
   return previous.current;
 }
 
+/** A header seen before keeps its observed height; only a header never observed is measured now. */
+function stickyHeaderHeight(header: HTMLElement, observed: WeakMap<HTMLElement, number>, willObserve: boolean): number {
+  const known = observed.get(header);
+  if (known !== undefined || willObserve) return known ?? 0;
+  return header.offsetHeight;
+}
+
 export function useSidebarSelectionCue(
   root: HTMLElement | null, tabId: string | null, registeredRows: readonly SidebarSelectedRow[],
 ): SelectionCue | null {
   const [cue, setCue] = useState<ObservedCue | null>(null);
+  // Header heights come from ResizeObserver deliveries, so a tab switch never reads layout for them.
+  const headerHeights = useRef(new WeakMap<HTMLElement, number>());
   // WHY: a row re-registers whenever its tab object changes (every activity tick of a working
   // agent); observing only element identity keeps the cue from resetting and blinking.
   const elements = useStableElements(registeredRows, tabId);
@@ -73,6 +82,7 @@ export function useSidebarSelectionCue(
     };
     const headerSize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       const height = header?.offsetHeight ?? 0;
+      if (header) headerHeights.current.set(header, height);
       if (height === headerHeight) return;
       headerHeight = height;
       observeRow();
@@ -87,7 +97,8 @@ export function useSidebarSelectionCue(
       selected = next;
       header = next?.closest(".sidebar-workspace-detail")
         ?.querySelector<HTMLElement>(":scope > .sidebar-workspace-detail-header") ?? null;
-      headerHeight = header?.offsetHeight ?? 0;
+      // The observation's first delivery, before paint, corrects a height that changed while unobserved.
+      headerHeight = header ? stickyHeaderHeight(header, headerHeights.current, headerSize !== null) : 0;
       if (header) headerSize?.observe(header);
       setCue(null);
       observeRow();

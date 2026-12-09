@@ -61,6 +61,8 @@ it("hides the side time gutter until the side margin fits it", async () => {
   const root = createRoot(host);
   try {
     await act(async () => root.render(<Surface />));
+    // The observer's first delivery after layout takes the activation measure.
+    await act(async () => resized());
     await act(async () => host.querySelector("button")!.focus());
     const time = host.querySelector("time")!;
     expect(time).toBeTruthy();

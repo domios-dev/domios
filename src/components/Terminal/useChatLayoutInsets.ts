@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { syncChatTimeGutter } from "./chatTimeGutter";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatFloatingBottomInset } from "./chatLayoutInsets";
@@ -30,6 +31,7 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
       const columnWidth = CHAT_READABLE_WIDTH_REM * rootFontSize;
       syncChatTimeGutter(surface, bounds.width, Math.max(0, (lane ?? bar).getBoundingClientRect().left - bounds.left), timeMeasure.getBoundingClientRect().width, columnWidth);
     };
+    let delivered = false;
     const measure = () => {
       // Read all layout geometry before mutating styles/attributes to prevent forced reflows.
       const surfaceBounds = surface?.getBoundingClientRect();
@@ -50,13 +52,21 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
         );
       }
       const next = chatFloatingBottomInset(barTop, tops);
-      if (next !== previousInset.current) {
+      const changed = next !== previousInset.current;
+      if (changed) {
         chatScrollDiagnostic(root.dataset.tabId ?? "chat", "inset", { before: previousInset.current, inset: next, barTop });
         previousInset.current = next;
       }
-      setInset(next);
+      return { next, changed };
     };
-    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const measureAndSet = () => setInset(measure().next);
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const { next, changed } = measure();
+      // The activation's first delivery stands in for a layout-effect measure, so its inset still commits before paint.
+      if (!delivered && changed) flushSync(() => setInset(next));
+      else setInset(next);
+      delivered = true;
+    });
     resize?.observe(bar);
     if (surface) resize?.observe(surface);
     if (lane) resize?.observe(lane);
@@ -64,7 +74,7 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
     bar.querySelectorAll(FLOATING_OVER_TRANSCRIPT).forEach((element) => resize?.observe(element));
     const mutations = new window.MutationObserver(() => {
       bar.querySelectorAll(FLOATING_OVER_TRANSCRIPT).forEach((element) => resize?.observe(element));
-      measure();
+      measureAndSet();
     });
     mutations.observe(bar, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "aria-hidden"] });
     let transcriptFrame: number | null = null;
@@ -81,14 +91,15 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
     };
     const transcript = new window.MutationObserver(scheduleTimeGutter);
     if (surface) transcript.observe(surface, { childList: true, subtree: true });
-    if (!resize) window.addEventListener("resize", measure);
-    measure();
+    if (!resize) window.addEventListener("resize", measureAndSet);
+    // With a ResizeObserver, its first delivery (after layout, before paint) takes the activation measure.
+    if (!resize) measureAndSet();
     return () => {
       resize?.disconnect();
       mutations.disconnect();
       transcript.disconnect();
       if (transcriptFrame !== null) window.cancelAnimationFrame(transcriptFrame);
-      if (!resize) window.removeEventListener("resize", measure);
+      if (!resize) window.removeEventListener("resize", measureAndSet);
       timeMeasure.remove();
     };
   }, [rootRef, active]);
