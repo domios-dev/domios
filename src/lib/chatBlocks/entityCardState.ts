@@ -88,14 +88,11 @@ function ready(info: EntityCardInfo): EntityCardState {
   return { kind: "ready", info };
 }
 
-/** Closing a Team unbinds its plans and records the Team as `closed_team_id`. */
-type ClosedTeamPlan = Plan & { closed_team_id?: string | null };
-
 /** A Team no longer live whose plans still name it was closed here; its newest plan carries its name. */
 export function closedTeamName(teamId: string, snapshot: EntitySnapshot): string | null {
   if (snapshot.teams.some((team) => team.id === teamId)) return null;
   const ids = new Set([
-    ...snapshot.plans.filter((plan: ClosedTeamPlan) => plan.team_id === teamId || plan.closed_team_id === teamId).map((plan) => plan.id),
+    ...snapshot.plans.filter((plan) => plan.team_id === teamId || plan.closed_team_id === teamId).map((plan) => plan.id),
     ...snapshot.planIndex.filter((entry) => entry.team_id === teamId).map((entry) => entry.plan_id),
   ]);
   const newest = [...ids].map((id) => planFacts(id, snapshot)).filter((plan): plan is PlanFacts => plan !== null)
