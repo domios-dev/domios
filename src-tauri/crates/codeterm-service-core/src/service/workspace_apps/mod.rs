@@ -55,7 +55,8 @@ pub use inspect::{
 };
 pub use paths::AppsPaths;
 pub use placement::{
-    PlacementHostAction, SubmitPlacementResultRequest, UpdatePlacementHostRequest,
+    PlacementHostAction, PlacementHostKind, PlacementStreamGuard, PlacementStreamOwner,
+    PreparedPlacement, SubmitPlacementResultRequest, UpdatePlacementHostRequest,
     DEFAULT_PLACEMENT_TIMEOUT_MS, MAX_PLACEMENT_RESULT_BODY_BYTES,
 };
 pub use registry::WorkspaceAppsRegistry;

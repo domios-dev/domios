@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use codeterm_types::workspace_app::{infer_cli_runtime, validate_cli_entry, validate_cli_runtime};
 
+use super::backend::ManagedBackend;
 use super::capabilities::{effective_visible_scopes, format_scope_label, CallerScopeVisibility};
 use super::core_apps;
 use super::node_runtime;
@@ -11,8 +13,9 @@ use super::paths::AppsPaths;
 use super::registry::{clean_display_path, WorkspaceAppsRegistry};
 use super::scope;
 use super::types::{
-    ActiveAppInstance, AmbiguousInstanceCandidate, AppScope, ResolveAppCliRequest,
-    ResolvedAppCliPlan, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
+    ActiveAppInstance, AmbiguousInstanceCandidate, AppBackendStatus, AppScope,
+    ResolveAppCliRequest, ResolvedAppCliPlan, SavedWorkspaceApp, WorkspaceAppError,
+    WorkspaceAppSource,
 };
 use super::validation::{is_path_within, validate_slug};
 use crate::service::ServiceContext;
@@ -32,18 +35,7 @@ pub struct RunningInstanceCandidate {
     pub scope: AppScope,
     pub controller_tab_id: Option<String>,
     pub controller_tab_title: Option<String>,
-}
-
-impl From<&ActiveAppInstance> for RunningInstanceCandidate {
-    fn from(inst: &ActiveAppInstance) -> Self {
-        Self {
-            app_id: inst.app_id.clone(),
-            slug: inst.slug.clone(),
-            scope: inst.scope.clone(),
-            controller_tab_id: inst.controller_tab_id.clone(),
-            controller_tab_title: inst.controller_tab_title.clone(),
-        }
-    }
+    pub authorized: bool,
 }
 
 pub fn resolve_contained_cli_entry(
@@ -82,20 +74,6 @@ pub fn resolve_contained_cli_entry(
         )));
     }
     Ok(canon_entry)
-}
-
-fn can_control_candidate(caller: &RunCallerContext, cand: &RunningInstanceCandidate) -> bool {
-    let Some(caller_tab) = caller.tab_id.as_deref() else {
-        return true;
-    };
-    if cand.controller_tab_id.as_deref() == Some(caller_tab) {
-        return true;
-    }
-    match &cand.scope {
-        AppScope::Tab { tab_id } => tab_id == caller_tab,
-        AppScope::Team { team_id } => caller.team_id.as_deref() == Some(team_id.as_str()),
-        AppScope::General => caller.is_general,
-    }
 }
 
 fn ambiguous_error(slug: &str, items: &[&RunningInstanceCandidate]) -> WorkspaceAppError {
@@ -141,7 +119,7 @@ pub fn select_running_instance(
                 "Running instance '{app_id}' does not belong to app '{slug}'"
             )));
         }
-        if !can_control_candidate(caller, cand) {
+        if !cand.authorized {
             return Err(WorkspaceAppError::ControlledByAnotherTab {
                 controller_tab_id: cand.controller_tab_id.clone(),
                 controller_tab_title: cand.controller_tab_title.clone(),
@@ -152,7 +130,7 @@ pub fn select_running_instance(
 
     let eligible: Vec<&RunningInstanceCandidate> = all_active
         .iter()
-        .filter(|cand| cand.slug.as_deref() == Some(slug) && can_control_candidate(caller, cand))
+        .filter(|cand| cand.slug.as_deref() == Some(slug) && cand.authorized)
         .collect();
 
     if let Some(caller_tab) = caller.tab_id.as_deref() {
@@ -202,6 +180,59 @@ pub fn select_running_instance(
     }
 }
 
+#[cfg(windows)]
+fn resolve_windows_posix_shell(shell: &str) -> String {
+    let exe = if shell == "sh" { "sh.exe" } else { "bash.exe" };
+    let git_candidates = [
+        ("ProgramFiles", &["Git\\bin", "Git\\usr\\bin"][..]),
+        ("ProgramFiles(x86)", &["Git\\bin", "Git\\usr\\bin"][..]),
+        (
+            "LOCALAPPDATA",
+            &["Programs\\Git\\bin", "Programs\\Git\\usr\\bin"][..],
+        ),
+    ];
+    for (env_key, rel_dirs) in git_candidates {
+        if let Some(root) = std::env::var_os(env_key) {
+            for rel in rel_dirs {
+                let candidate = PathBuf::from(&root).join(rel).join(exe);
+                if candidate.is_file() {
+                    return clean_display_path(&candidate);
+                }
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+        for dir in &dirs {
+            if dir.join("git.exe").is_file() {
+                if let Some(git_root) = dir.parent() {
+                    for rel in ["bin", "usr\\bin"] {
+                        let candidate = git_root.join(rel).join(exe);
+                        if candidate.is_file() {
+                            return clean_display_path(&candidate);
+                        }
+                    }
+                }
+            }
+        }
+        for dir in &dirs {
+            let candidate = dir.join(exe);
+            if candidate.is_file() {
+                let lower = candidate.to_string_lossy().to_ascii_lowercase();
+                // Skip the System32 WSL bash.exe shim and WindowsApps stubs.
+                if lower.contains("\\system32\\")
+                    || lower.contains("\\syswow64\\")
+                    || lower.contains("\\windowsapps\\")
+                {
+                    continue;
+                }
+                return clean_display_path(&candidate);
+            }
+        }
+    }
+    shell.to_string()
+}
+
 pub fn resolve_runtime_command(runtime: &str) -> (String, Vec<String>) {
     match runtime {
         "node" => {
@@ -212,17 +243,48 @@ pub fn resolve_runtime_command(runtime: &str) -> (String, Vec<String>) {
                 .unwrap_or_else(|| "node".to_string());
             (program, Vec::new())
         }
-        "python" => {
+        "python" | "python3" => {
             let program = if cfg!(windows) { "python" } else { "python3" };
             (program.to_string(), Vec::new())
         }
-        "pwsh" => (
-            "pwsh".to_string(),
-            vec!["-NoProfile".to_string(), "-File".to_string()],
-        ),
-        "deno" => ("deno".to_string(), vec!["run".to_string()]),
+        "pwsh" => {
+            let args = if cfg!(windows) {
+                vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                ]
+            } else {
+                vec!["-NoProfile".to_string(), "-File".to_string()]
+            };
+            ("pwsh".to_string(), args)
+        }
+        "bash" | "sh" => {
+            #[cfg(windows)]
+            {
+                (resolve_windows_posix_shell(runtime), Vec::new())
+            }
+            #[cfg(not(windows))]
+            {
+                (runtime.to_string(), Vec::new())
+            }
+        }
         other => (other.to_string(), Vec::new()),
     }
+}
+
+fn static_app_base_url(instance: &ActiveAppInstance) -> String {
+    let trimmed = instance.serve_url.trim_end_matches('/');
+    if let WorkspaceAppSource::Dir { entry, .. } | WorkspaceAppSource::Core { entry, .. } =
+        &instance.source
+    {
+        let suffix = format!("/{}", entry.trim_start_matches('/'));
+        if let Some(base) = trimmed.strip_suffix(&suffix) {
+            return base.trim_end_matches('/').to_string();
+        }
+    }
+    trimmed.to_string()
 }
 
 pub fn build_cli_env(
@@ -236,15 +298,21 @@ pub fn build_cli_env(
     let mut env = BTreeMap::new();
     let mut unset_env = Vec::new();
 
-    let app_url = if let Some(port) = backend_port {
-        format!("http://127.0.0.1:{port}")
+    let (app_url, backend_url) = if let Some(port) = backend_port {
+        let url = format!("http://127.0.0.1:{port}");
+        (url.clone(), Some(url))
     } else if let WorkspaceAppSource::Url { url, .. } = &instance.source {
-        url.trim_end_matches('/').to_string()
+        (url.trim_end_matches('/').to_string(), None)
     } else {
-        instance.serve_url.trim_end_matches('/').to_string()
+        (static_app_base_url(instance), None)
     };
 
     env.insert("DOMIOS_APP_URL".to_string(), app_url);
+    if let Some(url) = backend_url {
+        env.insert("DOMIOS_APP_BACKEND_URL".to_string(), url);
+    } else {
+        unset_env.push("DOMIOS_APP_BACKEND_URL".to_string());
+    }
     env.insert("DOMIOS_APP_ID".to_string(), instance.app_id.clone());
     env.insert("DOMIOS_APP_SLUG".to_string(), slug.to_string());
     env.insert(
@@ -390,29 +458,36 @@ impl WorkspaceAppsRegistry {
                 .to_string(),
         };
 
-        let active_snapshot: Vec<(ActiveAppInstance, Option<u16>)> = {
+        let active_snapshot: Vec<(ActiveAppInstance, Option<Arc<ManagedBackend>>)> = {
             let guard = self.inner.lock();
             guard
                 .order
                 .iter()
                 .filter_map(|id| guard.active.get(id))
-                .map(|entry| {
-                    let port = entry
-                        .backend
-                        .as_ref()
-                        .and_then(|backend| backend.runtime_info().port)
-                        .or_else(|| entry.instance.backend_runtime.as_ref().and_then(|r| r.port));
-                    (entry.instance.clone(), port)
+                .map(|entry| (entry.instance.clone(), entry.backend.clone()))
+                .collect()
+        };
+        let candidates: Vec<RunningInstanceCandidate> = {
+            let mux = svc.mux.read();
+            active_snapshot
+                .iter()
+                .map(|(inst, _)| RunningInstanceCandidate {
+                    app_id: inst.app_id.clone(),
+                    slug: inst.slug.clone(),
+                    scope: inst.scope.clone(),
+                    controller_tab_id: inst.controller_tab_id.clone(),
+                    controller_tab_title: inst.controller_tab_title.clone(),
+                    authorized: scope::has_full_control_locked(
+                        &mux,
+                        caller.tab_id.as_deref(),
+                        inst,
+                    ),
                 })
                 .collect()
         };
-        let candidates: Vec<RunningInstanceCandidate> = active_snapshot
-            .iter()
-            .map(|(inst, _)| RunningInstanceCandidate::from(inst))
-            .collect();
         let chosen_id =
             select_running_instance(&slug, &candidates, &caller, req.instance.as_deref())?;
-        let (instance, backend_port) = active_snapshot
+        let (instance, backend_handle) = active_snapshot
             .into_iter()
             .find(|(inst, _)| inst.app_id == chosen_id)
             .ok_or_else(|| WorkspaceAppError::AppNotRunning {
@@ -422,6 +497,29 @@ impl WorkspaceAppsRegistry {
                 ),
             })?;
 
+        // Query backend liveness after releasing the registry lock; never hand out a dead port.
+        let has_declared_backend = instance.backend.is_some()
+            || backend_handle.is_some()
+            || instance.backend_runtime.is_some();
+        let backend_port = match backend_handle.as_ref() {
+            Some(backend) => backend.active_port(),
+            None => instance
+                .backend_runtime
+                .as_ref()
+                .filter(|info| info.status == AppBackendStatus::Running)
+                .and_then(|info| info.port),
+        };
+        if has_declared_backend && backend_port.is_none() {
+            return Err(WorkspaceAppError::BackendNotRunning {
+                slug: slug.clone(),
+                app_id: instance.app_id.clone(),
+                message: format!(
+                    "Managed backend for app '{slug}' ({}) is not running. Reload it with `domios app reload {}` or relaunch with `domios app launch {slug}`.",
+                    instance.app_id, instance.app_id
+                ),
+            });
+        }
+
         let payload_dir = payload_dir_for(&instance, saved)?;
         let canon_entry = resolve_contained_cli_entry(&payload_dir, raw_entry)?;
         let canon_payload = fs::canonicalize(&payload_dir).unwrap_or(payload_dir);
@@ -430,7 +528,12 @@ impl WorkspaceAppsRegistry {
         let data_dir = paths
             .primary_app_data_dir(&instance.app_id, Some(&slug))
             .unwrap_or_else(|| paths.apps_data_root().join(&slug));
-        let _ = fs::create_dir_all(&data_dir);
+        fs::create_dir_all(&data_dir).map_err(|err| {
+            WorkspaceAppError::Internal(format!(
+                "Failed to create app data directory '{}': {err}",
+                clean_display_path(&data_dir)
+            ))
+        })?;
 
         let (program, prefix_args) = resolve_runtime_command(&runtime);
         let (env, unset_env) = build_cli_env(

@@ -301,8 +301,6 @@ pub struct SavedWorkspaceApp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<AppForkProvenance>,
@@ -356,8 +354,6 @@ pub struct ActiveAppInstance {
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -422,8 +418,6 @@ pub struct OpenWorkspaceAppRequest {
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default)]
@@ -524,8 +518,6 @@ pub struct SaveWorkspaceAppRequest {
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
     #[serde(default)]
@@ -772,6 +764,11 @@ pub enum WorkspaceAppError {
         slug: String,
         message: String,
     },
+    BackendNotRunning {
+        slug: String,
+        app_id: String,
+        message: String,
+    },
     AmbiguousInstance {
         slug: String,
         candidates: Vec<AmbiguousInstanceCandidate>,
@@ -817,6 +814,7 @@ impl fmt::Display for WorkspaceAppError {
             | Self::AppNotAvailable { message, .. }
             | Self::ConsentRequired { message, .. }
             | Self::AppNotRunning { message, .. }
+            | Self::BackendNotRunning { message, .. }
             | Self::AmbiguousInstance { message, .. }
             | Self::CliEntryMissing { message, .. }
             | Self::PlacementFailed { message, .. }

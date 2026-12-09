@@ -11,6 +11,16 @@ use crate::local_api::LocalApiClient;
 
 use super::{dispatch, format_http_error, str_field, AppRequest, Outcome};
 
+/// Distinct exit code for Domios daemon/transport/spawn failures before the app CLI executes.
+pub(crate) const APP_RUN_INFRA_EXIT_CODE: i32 = 125;
+
+pub(crate) fn prefix_infra_error(mut error: CliError) -> CliError {
+    if !error.message.starts_with("domios app run:") {
+        error.message = format!("domios app run: {}", error.message);
+    }
+    error
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpawnSpec {
     pub program: String,
@@ -171,17 +181,22 @@ pub(super) fn handle(
 ) {
     let request = match build_resolve_request(slug, instance) {
         Ok(req) => req,
-        Err(error) => crate::cmd::print::fail_with(2, &error),
+        Err(error) => crate::cmd::print::fail_with(2, &prefix_infra_error(error)),
     };
     match dispatch(http, &request) {
         Outcome::Ok(plan) => match execute_plan(&plan, user_args, cwd, &StdProcessRunner) {
             Ok(code) => std::process::exit(code),
-            Err(error) => crate::cmd::print::fail_with(1, &error),
+            Err(error) => {
+                crate::cmd::print::fail_with(APP_RUN_INFRA_EXIT_CODE, &prefix_infra_error(error))
+            }
         },
         Outcome::Refused { status, body } => {
-            let error = format_http_error(action, status, &body);
-            crate::cmd::print::fail_with(1, &error);
+            let error = prefix_infra_error(format_http_error(action, status, &body));
+            crate::cmd::print::fail_with(APP_RUN_INFRA_EXIT_CODE, &error);
         }
-        Outcome::Failed(message) => crate::cmd::print::fail(1, message),
+        Outcome::Failed(message) => crate::cmd::print::fail(
+            APP_RUN_INFRA_EXIT_CODE,
+            format!("domios app run: {message}"),
+        ),
     }
 }

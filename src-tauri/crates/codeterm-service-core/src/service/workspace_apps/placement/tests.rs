@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
@@ -19,7 +20,7 @@ fn open_test_app() -> (ServiceFixture, String, String) {
             OpenWorkspaceAppRequest {
                 title: Some("Dockable".into()),
                 icon: Some("layout".into()),
-                description: Some("Placement ack test".into()),
+                description: Some("Placement relay test".into()),
                 html: Some("<h1>ok</h1>".into()),
                 ..Default::default()
             },
@@ -29,181 +30,162 @@ fn open_test_app() -> (ServiceFixture, String, String) {
     (fixture, tab, opened.app_id)
 }
 
-#[tokio::test]
-async fn dock_without_placement_host_fails_immediately_with_named_error() {
-    let (fixture, tab, app_id) = open_test_app();
-    let err = fixture
-        .service
-        .workspace_apps()
-        .dock(
-            &fixture.service,
-            Some(&tab),
-            &app_id,
-            DockWorkspaceAppRequest {
-                zone: AppDockZone::Top,
+#[test]
+fn relay_hub_prefers_local_owner_over_viewer_and_verifies_target_host_and_kind() {
+    let hub = Arc::new(PlacementRelayHub::default());
+    let viewer_kind = PlacementHostKind::Viewer {
+        peer_id: "peer_a".into(),
+    };
+    hub.upsert_host("viewer_1", viewer_kind.clone()).unwrap();
+    assert_eq!(
+        hub.select_host(),
+        Some(("viewer_1".to_string(), viewer_kind.clone()))
+    );
+
+    // Local UI takes precedence even when registered after a viewer.
+    hub.upsert_host("local_1", PlacementHostKind::Local)
+        .unwrap();
+    assert_eq!(
+        hub.select_host(),
+        Some(("local_1".to_string(), PlacementHostKind::Local))
+    );
+
+    // A viewer cannot remove a local host.
+    hub.remove_host("local_1", &viewer_kind);
+    assert_eq!(
+        hub.select_host(),
+        Some(("local_1".to_string(), PlacementHostKind::Local))
+    );
+
+    let (mut guard, _rx) = hub.begin_request("app_1", "local_1", PlacementHostKind::Local);
+    let req_id = guard.request_id().to_string();
+
+    // Wrong app_id, wrong host_id, or wrong caller kind are all rejected.
+    for (app_id, host_id, kind) in [
+        ("app_wrong", "local_1", PlacementHostKind::Local),
+        ("app_1", "viewer_1", PlacementHostKind::Local),
+        ("app_1", "local_1", viewer_kind.clone()),
+    ] {
+        let rejected = hub.complete_request(
+            app_id,
+            &kind,
+            SubmitPlacementResultRequest {
+                request_id: req_id.clone(),
+                host_id: host_id.into(),
+                ok: true,
+                zone: Some(AppDockZone::Top),
+                target: None,
+                mode: Some("docked".into()),
+                reopened_collapsed: false,
+                error: None,
+                message: None,
             },
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        WorkspaceAppError::PlacementFailed { ref code, ref action, .. }
-            if code == "placement_owner_unavailable" && action == "dock"
-    ));
+        );
+        assert!(!rejected);
+    }
+
+    // Matching app_id, host_id, and caller kind delivers the reply.
+    let delivered = hub.complete_request(
+        "app_1",
+        &PlacementHostKind::Local,
+        SubmitPlacementResultRequest {
+            request_id: req_id,
+            host_id: "local_1".into(),
+            ok: true,
+            zone: Some(AppDockZone::Top),
+            target: None,
+            mode: Some("docked".into()),
+            reopened_collapsed: false,
+            error: None,
+            message: None,
+        },
+    );
+    assert!(delivered);
+    guard.disarm();
+    assert_eq!(hub.pending_count(), 0);
+
+    // Removing the local host falls back to the surviving viewer.
+    hub.remove_host("local_1", &PlacementHostKind::Local);
+    assert_eq!(
+        hub.select_host(),
+        Some(("viewer_1".to_string(), viewer_kind))
+    );
+}
+
+#[test]
+fn stream_guard_drop_purges_owner_hosts_and_cancels_pending_requests() {
+    let hub = Arc::new(PlacementRelayHub::default());
+    let viewer_kind = PlacementHostKind::Viewer {
+        peer_id: "peer_a".into(),
+    };
+    let local_stream = hub.open_stream(PlacementStreamOwner::Local);
+    let viewer_stream = hub.open_stream(PlacementStreamOwner::Viewer("peer_a".into()));
+
+    hub.upsert_host("local_1", PlacementHostKind::Local)
+        .unwrap();
+    hub.upsert_host("viewer_1", viewer_kind.clone()).unwrap();
+    let (_pending_guard, mut rx) = hub.begin_request("app_1", "local_1", PlacementHostKind::Local);
+    assert_eq!(hub.pending_count(), 1);
+
+    // Dropping the last local stream removes local hosts immediately and wakes the pending caller.
+    drop(local_stream);
+    assert_eq!(hub.pending_count(), 0);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        hub.select_host(),
+        Some(("viewer_1".to_string(), viewer_kind))
+    );
+
+    // Dropping the last viewer stream leaves no hosts registered.
+    drop(viewer_stream);
+    assert!(!hub.has_host());
 }
 
 #[tokio::test]
-async fn dock_undock_and_focus_return_owner_acknowledged_placement_or_zone_refusal() {
+async fn dropping_in_flight_dock_future_cleans_up_pending_entry() {
     let (fixture, tab, app_id) = open_test_app();
     let apps = fixture.service.workspace_apps();
-    apps.update_placement_host(UpdatePlacementHostRequest {
-        host_id: "host_desktop_1".into(),
-        action: PlacementHostAction::Upsert,
-    })
+    apps.update_placement_host(
+        UpdatePlacementHostRequest {
+            host_id: "host_slow".into(),
+            action: PlacementHostAction::Upsert,
+        },
+        PlacementHostKind::Local,
+    )
     .unwrap();
 
-    // Deterministic event-driven placement owner: accepts top/right/undock/focus, refuses bottom as zone_full.
-    let svc_for_listener = fixture.service.clone();
-    let _sub = fixture
-        .ui
-        .listen("workspace-app-placement", move |payload| {
-            let req_id = payload["request_id"].as_str().unwrap().to_string();
-            let target_app = payload["app_id"].as_str().unwrap().to_string();
-            let action = payload["action"].as_str().unwrap();
-            let zone = payload.get("zone").and_then(|v| v.as_str());
-            let reply = if action == "dock" && zone == Some("bottom") {
-                SubmitPlacementResultRequest {
-                    request_id: req_id,
-                    ok: false,
-                    zone: None,
-                    target: None,
-                    mode: None,
-                    reopened_collapsed: false,
-                    error: Some("zone_full".into()),
-                    message: Some("Dock zone 'bottom' already holds 3 apps".into()),
-                }
-            } else if action == "dock" {
-                let parsed_zone = match zone {
-                    Some("top") => Some(AppDockZone::Top),
-                    Some("bottom-right") => Some(AppDockZone::BottomRight),
-                    _ => Some(AppDockZone::Right),
-                };
-                SubmitPlacementResultRequest {
-                    request_id: req_id,
-                    ok: true,
-                    zone: parsed_zone,
-                    target: None,
-                    mode: Some("docked".into()),
-                    reopened_collapsed: true,
-                    error: None,
-                    message: None,
-                }
-            } else if action == "undock" {
-                let parsed_target = match payload.get("target").and_then(|v| v.as_str()) {
-                    Some("floating") => Some(AppUndockTarget::Floating),
-                    _ => Some(AppUndockTarget::Tab),
-                };
-                SubmitPlacementResultRequest {
-                    request_id: req_id,
-                    ok: true,
-                    zone: None,
-                    target: parsed_target,
-                    mode: Some(
-                        if parsed_target == Some(AppUndockTarget::Floating) {
-                            "floating"
-                        } else {
-                            "full"
-                        }
-                        .into(),
-                    ),
-                    reopened_collapsed: false,
-                    error: None,
-                    message: None,
-                }
-            } else {
-                SubmitPlacementResultRequest {
-                    request_id: req_id,
-                    ok: true,
-                    zone: Some(AppDockZone::Top),
-                    target: None,
-                    mode: Some("docked".into()),
-                    reopened_collapsed: true,
-                    error: None,
-                    message: None,
-                }
-            };
-            let delivered = svc_for_listener
-                .workspace_apps()
-                .submit_placement_result(&target_app, reply)
-                .expect("submit placement result");
-            assert!(delivered);
-        });
-
-    let docked = apps
-        .dock(
+    {
+        let fut = apps.dock_with_timeout(
             &fixture.service,
             Some(&tab),
             &app_id,
             DockWorkspaceAppRequest {
                 zone: AppDockZone::Top,
             },
-        )
-        .await
-        .expect("dock acked");
-    assert!(docked.ok);
-    assert!(docked.applied);
-    assert_eq!(docked.zone, Some(AppDockZone::Top));
-    assert_eq!(docked.mode.as_deref(), Some("docked"));
+            Duration::from_secs(30),
+        );
+        tokio::pin!(fut);
+        // Poll once so begin_request inserts the pending oneshot and emits the event, then drop.
+        let mut cx = std::task::Context::from_waker(futures_util::task::noop_waker_ref());
+        let poll = std::future::Future::poll(fut.as_mut(), &mut cx);
+        assert!(poll.is_pending());
+        assert_eq!(apps.placement_pending_count(), 1);
+    }
 
-    let focused = apps
-        .focus(&fixture.service, Some(&tab), &app_id)
-        .await
-        .expect("focus acked");
-    assert!(focused.applied);
-    assert_eq!(focused.zone, Some(AppDockZone::Top));
-    assert_eq!(focused.mode.as_deref(), Some("docked"));
-
-    let undocked = apps
-        .undock(
-            &fixture.service,
-            Some(&tab),
-            &app_id,
-            UndockWorkspaceAppRequest {
-                target: AppUndockTarget::Floating,
-            },
-        )
-        .await
-        .expect("undock acked");
-    assert!(undocked.applied);
-    assert_eq!(undocked.target, Some(AppUndockTarget::Floating));
-    assert_eq!(undocked.mode.as_deref(), Some("floating"));
-
-    let full_err = apps
-        .dock(
-            &fixture.service,
-            Some(&tab),
-            &app_id,
-            DockWorkspaceAppRequest {
-                zone: AppDockZone::Bottom,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        full_err,
-        WorkspaceAppError::PlacementFailed { ref code, ref message, .. }
-            if code == "zone_full" && message.contains("bottom")
-    ));
+    assert_eq!(apps.placement_pending_count(), 0);
 }
 
 #[tokio::test]
-async fn dock_times_out_cleanly_when_registered_host_does_not_ack() {
+async fn dock_timeout_cleans_up_pending_and_evicts_unresponsive_host() {
     let (fixture, tab, app_id) = open_test_app();
     let apps = fixture.service.workspace_apps();
-    apps.update_placement_host(UpdatePlacementHostRequest {
-        host_id: "host_silent".into(),
-        action: PlacementHostAction::Upsert,
-    })
+    apps.update_placement_host(
+        UpdatePlacementHostRequest {
+            host_id: "host_silent".into(),
+            action: PlacementHostAction::Upsert,
+        },
+        PlacementHostKind::Local,
+    )
     .unwrap();
 
     let err = apps
@@ -219,24 +201,6 @@ async fn dock_times_out_cleanly_when_registered_host_does_not_ack() {
         .await
         .unwrap_err();
     assert!(matches!(err, WorkspaceAppError::PlacementTimeout { .. }));
-}
-
-#[test]
-fn relay_hub_rejects_mismatched_app_id() {
-    let hub = PlacementRelayHub::default();
-    let (req_id, _rx) = hub.begin_request("app_1");
-    let rejected = hub.complete_request(
-        "app_wrong",
-        SubmitPlacementResultRequest {
-            request_id: req_id,
-            ok: true,
-            zone: Some(AppDockZone::Top),
-            target: None,
-            mode: Some("docked".into()),
-            reopened_collapsed: false,
-            error: None,
-            message: None,
-        },
-    );
-    assert!(!rejected);
+    assert_eq!(apps.placement_pending_count(), 0);
+    assert!(!apps.placement.has_host());
 }

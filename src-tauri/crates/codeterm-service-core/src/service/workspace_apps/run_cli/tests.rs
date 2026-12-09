@@ -10,13 +10,19 @@ use crate::service::workspace_apps::types::{
     AppBackendRuntimeInfo, AppBackendStatus, AppCliSpec, OpenWorkspaceAppRequest,
 };
 
-fn candidate(app_id: &str, slug: &str, scope: AppScope) -> RunningInstanceCandidate {
+fn candidate(
+    app_id: &str,
+    slug: &str,
+    scope: AppScope,
+    authorized: bool,
+) -> RunningInstanceCandidate {
     RunningInstanceCandidate {
         app_id: app_id.to_string(),
         slug: Some(slug.to_string()),
         scope,
         controller_tab_id: None,
         controller_tab_title: None,
+        authorized,
     }
 }
 
@@ -28,7 +34,9 @@ fn entry_path_validation_confines_script_strictly_inside_payload_dir() {
     fs::create_dir_all(&cli_dir).unwrap();
     let script = cli_dir.join("stroika.mjs");
     fs::write(&script, "console.log('ok');\n").unwrap();
-    let outside = root.path().join("outside.mjs");
+    let outside_dir = root.path().join("outside");
+    fs::create_dir_all(&outside_dir).unwrap();
+    let outside = outside_dir.join("outside.mjs");
     fs::write(&outside, "console.log('escape');\n").unwrap();
 
     let resolved = resolve_contained_cli_entry(&payload, "cli/stroika.mjs").unwrap();
@@ -37,8 +45,8 @@ fn entry_path_validation_confines_script_strictly_inside_payload_dir() {
     for bad in [
         "",
         "   ",
-        "../outside.mjs",
-        "cli/../../outside.mjs",
+        "../outside/outside.mjs",
+        "cli/../../outside/outside.mjs",
         "cli/./stroika.mjs",
         "/etc/passwd",
         "C:\\evil.mjs",
@@ -61,6 +69,24 @@ fn entry_path_validation_confines_script_strictly_inside_payload_dir() {
         let err = resolve_contained_cli_entry(&payload, "cli/escape.mjs").unwrap_err();
         assert!(matches!(err, WorkspaceAppError::Forbidden(_)));
     }
+
+    #[cfg(windows)]
+    {
+        let junction = cli_dir.join("escape_dir");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction.to_string_lossy(),
+                &outside_dir.to_string_lossy(),
+            ])
+            .status()
+            .expect("create NTFS junction");
+        assert!(status.success(), "mklink /J failed");
+        let err = resolve_contained_cli_entry(&payload, "cli/escape_dir/outside.mjs").unwrap_err();
+        assert!(matches!(err, WorkspaceAppError::Forbidden(_)));
+    }
 }
 
 #[test]
@@ -78,6 +104,7 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
         AppScope::Tab {
             tab_id: "tab_1".into(),
         },
+        true,
     );
     let team_inst = candidate(
         "app_team",
@@ -85,16 +112,18 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
         AppScope::Team {
             team_id: "team_a".into(),
         },
+        true,
     );
-    let gen_inst = candidate("app_gen", "stroika", AppScope::General);
+    let gen_inst = candidate("app_gen", "stroika", AppScope::General, true);
     let foreign_team = candidate(
         "app_team_b",
         "stroika",
         AppScope::Team {
             team_id: "team_b".into(),
         },
+        false,
     );
-    let other_app = candidate("app_other", "canvas", AppScope::General);
+    let other_app = candidate("app_other", "canvas", AppScope::General, true);
 
     // Tab beats Team and General.
     assert_eq!(
@@ -126,7 +155,7 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
         "app_team"
     );
 
-    // General is picked when caller is general-capable and no Tab or Team instance exists.
+    // General is picked when authorized and no Tab or Team instance exists.
     assert_eq!(
         select_running_instance(
             "stroika",
@@ -138,12 +167,13 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
         "app_gen"
     );
 
-    // Non-general team caller cannot silently attach to a General-only instance.
+    // Unauthorized General-only instance is skipped and returns AppNotRunning.
+    let unauthorized_gen = candidate("app_gen", "stroika", AppScope::General, false);
     let non_general_caller = RunCallerContext {
         is_general: false,
         ..caller.clone()
     };
-    let err = select_running_instance("stroika", &[gen_inst.clone()], &non_general_caller, None)
+    let err = select_running_instance("stroika", &[unauthorized_gen], &non_general_caller, None)
         .unwrap_err();
     assert!(matches!(
         err,
@@ -185,6 +215,7 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
         AppScope::Team {
             team_id: "team_a".into(),
         },
+        true,
     );
     let err = select_running_instance(
         "stroika",
@@ -227,7 +258,7 @@ fn instance_resolution_follows_tab_then_team_then_general_and_refuses_ambiguity(
 }
 
 #[test]
-fn resolve_cli_run_injects_backend_url_data_dir_and_caller_identity_and_refuses_missing_entry() {
+fn resolve_cli_run_injects_env_refuses_stopped_backend_and_missing_entry() {
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("stroika-src");
     fs::create_dir_all(app_dir.join("cli")).unwrap();
@@ -315,6 +346,10 @@ fn resolve_cli_run_injects_backend_url_data_dir_and_caller_identity_and_refuses_
         Some("http://127.0.0.1:55611")
     );
     assert_eq!(
+        plan.env.get("DOMIOS_APP_BACKEND_URL").map(String::as_str),
+        Some("http://127.0.0.1:55611")
+    );
+    assert_eq!(
         plan.env.get("DOMIOS_APP_PORT").map(String::as_str),
         Some("55611")
     );
@@ -351,6 +386,37 @@ fn resolve_cli_run_injects_backend_url_data_dir_and_caller_identity_and_refuses_
     assert!(owner_plan
         .unset_env
         .contains(&"DOMIOS_CALLER_AGENT".to_string()));
+
+    // A declared backend that has exited (even with a stale port) must refuse with BackendNotRunning.
+    {
+        let mut guard = apps.inner.lock();
+        let entry = guard.active.get_mut(&opened.app_id).unwrap();
+        entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
+            status: AppBackendStatus::Exited,
+            requirement: None,
+            port: Some(55611),
+            exit_code: Some(1),
+            error: Some("process exited".into()),
+        });
+    }
+    let backend_err = apps
+        .resolve_cli_run(
+            &fixture.service,
+            Some(&tab_agent),
+            ResolveAppCliRequest {
+                slug: "stroika".into(),
+                instance: None,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        backend_err,
+        WorkspaceAppError::BackendNotRunning { ref slug, ref app_id, ref message }
+            if slug == "stroika"
+                && app_id == &opened.app_id
+                && message.contains("domios app reload")
+                && message.contains("domios app launch stroika")
+    ));
 
     // Closing the instance yields AppNotRunning naming `domios app launch stroika`.
     apps.close(&fixture.service, Some(&tab_agent), &opened.app_id)

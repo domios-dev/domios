@@ -161,7 +161,7 @@ mod restricted_cli_tests;
 
 fn main_impl() {
     let args: Vec<String> =
-        normalize_app_run_args(normalize_agent_spawn_label_args(std::env::args().collect()));
+        normalize_agent_spawn_label_args(normalize_app_run_args(std::env::args().collect()));
     if matches!(
         args.as_slice(),
         [_, command, flag]
@@ -983,8 +983,12 @@ pub(crate) fn normalize_app_run_args(args: Vec<String>) -> Vec<String> {
     out
 }
 
-fn normalize_agent_spawn_label_args(args: Vec<String>) -> Vec<String> {
-    let Some(spawn_idx) = args
+pub(crate) fn normalize_agent_spawn_label_args(args: Vec<String>) -> Vec<String> {
+    let end_of_flags = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let Some(spawn_idx) = args[..end_of_flags]
         .windows(2)
         .position(|pair| pair[0] == "agent" && pair[1] == "spawn")
     else {
@@ -996,7 +1000,7 @@ fn normalize_agent_spawn_label_args(args: Vec<String>) -> Vec<String> {
     let mut i = spawn_idx + 2;
     while i < args.len() {
         let arg = &args[i];
-        if arg == "--args" || arg.starts_with("--args=") {
+        if arg == "--" || arg == "--args" || arg.starts_with("--args=") {
             out.extend_from_slice(&args[i..]);
             break;
         } else if arg == "--title" || arg == "--description" {

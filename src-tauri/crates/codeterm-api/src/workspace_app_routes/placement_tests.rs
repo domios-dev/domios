@@ -42,7 +42,7 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
     assert_eq!(no_host["ok"], false);
     assert_eq!(no_host["error"], "placement_owner_unavailable");
 
-    // Agent tabs cannot register as a placement host; owner UI can.
+    // Agent tabs cannot register as a placement host or submit forged placement acks; owner UI can.
     let (st, _) = send_json(
         &h.state,
         Method::POST,
@@ -53,6 +53,26 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
+    let (st, forged_ack) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/placement-result"),
+        Some(&h.tab_a_token),
+        Some(json!({
+            "request_id": "plc_forged",
+            "host_id": "owner_desktop_1",
+            "ok": true,
+            "zone": "top"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "forged agent ack must be 403: {forged_ack}"
+    );
+    assert_eq!(forged_ack["error"], "owner_only");
+
     let (st, _) = send_json(
         &h.state,
         Method::POST,
@@ -62,6 +82,27 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+
+    // Unmatched host_id or request_id from owner is ignored cleanly (delivered: false).
+    let (st, unmatched_ack) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/placement-result"),
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "request_id": "plc_unknown",
+            "host_id": "other_host",
+            "ok": true,
+            "zone": "top"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "unmatched owner ack failed: {unmatched_ack}"
+    );
+    assert_eq!(unmatched_ack["delivered"], false);
 
     // Deterministic placement owner acks events synchronously via the registry relay.
     let reject_next_zone = std::sync::Arc::new(parking_lot::Mutex::new(Option::<String>::None));
@@ -75,6 +116,11 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
                 .as_str()
                 .expect("request_id")
                 .to_string();
+            let target_host = payload["target_host_id"]
+                .as_str()
+                .expect("target_host_id")
+                .to_string();
+            assert_eq!(target_host, "owner_desktop_1");
             let target_app = payload["app_id"].as_str().expect("app_id").to_string();
             let action = payload["action"].as_str().expect("action");
             let zone = payload.get("zone").and_then(|v| v.as_str());
@@ -83,6 +129,7 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
             let reply = if action == "dock" && refused_zone.as_deref() == zone && zone.is_some() {
                 codeterm_service_core::service::workspace_apps::SubmitPlacementResultRequest {
                     request_id: req_id,
+                    host_id: target_host,
                     ok: false,
                     zone: None,
                     target: None,
@@ -130,6 +177,7 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
                 };
                 codeterm_service_core::service::workspace_apps::SubmitPlacementResultRequest {
                     request_id: req_id,
+                    host_id: target_host,
                     ok: true,
                     zone: parsed_zone,
                     target: parsed_target,
@@ -141,7 +189,11 @@ async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreig
             };
             let delivered = svc_for_ack
                 .workspace_apps()
-                .submit_placement_result(&target_app, reply)
+                .submit_placement_result(
+                    &target_app,
+                    codeterm_service_core::service::workspace_apps::PlacementHostKind::Local,
+                    reply,
+                )
                 .expect("submit placement result");
             assert!(delivered);
         });

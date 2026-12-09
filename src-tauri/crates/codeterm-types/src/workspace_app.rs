@@ -68,9 +68,8 @@ const MAX_CLI_CMD_LEN: usize = 128;
 const MAX_CLI_ENTRY_LEN: usize = 256;
 const MAX_CLI_HELP_LEN: usize = 240;
 const MAX_SKILL_LEN: usize = 64;
-pub const ALLOWED_CLI_RUNTIMES: &[&str] = &[
-    "node", "python", "python3", "bun", "deno", "bash", "sh", "pwsh",
-];
+pub const ALLOWED_CLI_RUNTIMES: &[&str] =
+    &["node", "python", "python3", "bun", "bash", "sh", "pwsh"];
 
 fn bad_request(value: String) -> String {
     value

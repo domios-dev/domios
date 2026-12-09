@@ -439,6 +439,7 @@ export type WorkspaceAppUndockTarget = "tab" | "floating";
 
 export interface WorkspaceAppPlacementEvent {
   request_id?: string;
+  target_host_id?: string | null;
   applied?: boolean;
   action: "dock" | "undock" | "focus";
   app_id: string;
@@ -460,6 +461,7 @@ export interface WorkspaceAppPlacementHostPayload {
 
 export interface WorkspaceAppPlacementResultPayload {
   request_id: string;
+  host_id: string;
   ok: boolean;
   zone?: WorkspaceAppDockZone | null;
   target?: WorkspaceAppUndockTarget | null;

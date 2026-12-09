@@ -7,7 +7,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { DEV_BUILD } from "../../lib/devBuild";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import type { Notification } from "../../lib/notificationTypes";
+import { peerEventRail } from "../../lib/peerEventRail";
 import {
   resolveAppScope,
   submitWorkspaceAppPlacementResult,
@@ -77,36 +79,89 @@ export function useWorkspaceAppPlacementSync(params: {
   const { subscribedPeersKey, activeWorkspaceIdRef, getViewport, hostReady = true } = params;
   const onRefusedRef = useRef(params.onRefused);
   onRefusedRef.current = params.onRefused;
-  const hostIdRef = useRef<string | null>(null);
-  if (!hostIdRef.current) {
-    hostIdRef.current = createPlacementHostId();
-  }
+  const localHostIdRef = useRef<string | null>(null);
+  const peerHostIdsRef = useRef<Map<string, string>>(new Map());
+  const peerReconcileUnsubsRef = useRef<Map<string, () => void>>(new Map());
 
+  // Local placement host registration: fresh host ID per activation so a late remove never deletes a new registration.
   useEffect(() => {
-    const hostId = hostIdRef.current!;
-    const peerIds = subscribedPeersKey ? subscribedPeersKey.split(",").filter(Boolean) : [];
-    const registerAll = () => {
+    if (!hostReady) return;
+    const hostId = createPlacementHostId();
+    localHostIdRef.current = hostId;
+    const registerLocal = () => {
+      if (localHostIdRef.current !== hostId) return;
       void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "upsert" }).catch(() => {});
-      for (const peerId of peerIds) {
-        void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "upsert" }, peerId).catch(
+    };
+    registerLocal();
+    if (typeof window !== "undefined") {
+      window.addEventListener(EVENT_STREAM_READY, registerLocal);
+    }
+    return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener(EVENT_STREAM_READY, registerLocal);
+      }
+      if (localHostIdRef.current === hostId) {
+        localHostIdRef.current = null;
+      }
+      void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "remove" }).catch(() => {});
+    };
+  }, [hostReady]);
+
+  // Remote peer placement host registration: diff peers incrementally so unchanged peers keep their live host ID.
+  useEffect(() => {
+    const desiredPeers = new Set(
+      hostReady && subscribedPeersKey ? subscribedPeersKey.split(",").filter(Boolean) : [],
+    );
+    const currentHosts = peerHostIdsRef.current;
+    const currentUnsubs = peerReconcileUnsubsRef.current;
+
+    for (const [peerId, oldHostId] of Array.from(currentHosts.entries())) {
+      if (!desiredPeers.has(peerId)) {
+        currentHosts.delete(peerId);
+        currentUnsubs.get(peerId)?.();
+        currentUnsubs.delete(peerId);
+        void updateWorkspaceAppPlacementHost({ host_id: oldHostId, action: "remove" }, peerId).catch(
           () => {},
         );
       }
-    };
-    const unregisterAll = () => {
-      void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "remove" }).catch(() => {});
-      for (const peerId of peerIds) {
+    }
+
+    for (const peerId of desiredPeers) {
+      if (currentHosts.has(peerId)) continue;
+      const peerHostId = createPlacementHostId();
+      currentHosts.set(peerId, peerHostId);
+      const registerPeer = () => {
+        if (peerHostIdsRef.current.get(peerId) !== peerHostId) return;
+        void updateWorkspaceAppPlacementHost({ host_id: peerHostId, action: "upsert" }, peerId).catch(
+          () => {},
+        );
+      };
+      registerPeer();
+      const unsub = peerEventRail.observe(peerId, (ev) => {
+        if (ev.type === "reconcile") registerPeer();
+      });
+      currentUnsubs.set(peerId, unsub);
+    }
+  }, [hostReady, subscribedPeersKey]);
+
+  // Clean up any remaining peer host registrations on unmount.
+  useEffect(() => {
+    const hosts = peerHostIdsRef.current;
+    const unsubs = peerReconcileUnsubsRef.current;
+    return () => {
+      for (const unsub of unsubs.values()) unsub();
+      unsubs.clear();
+      for (const [peerId, hostId] of hosts.entries()) {
         void updateWorkspaceAppPlacementHost({ host_id: hostId, action: "remove" }, peerId).catch(
           () => {},
         );
       }
+      hosts.clear();
     };
+  }, []);
 
-    registerAll();
-    const handleFocus = () => registerAll();
-    if (typeof window !== "undefined") {
-      window.addEventListener("focus", handleFocus);
-    }
+  useEffect(() => {
+    const peerIds = subscribedPeersKey ? subscribedPeersKey.split(",").filter(Boolean) : [];
 
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
       const appId = event.app_id;
@@ -114,6 +169,11 @@ export function useWorkspaceAppPlacementSync(params: {
       if (event.peerId) {
         workspaceAppsSelectionStore.rememberAppPeer(appId, event.peerId);
       }
+      const activeHostId = event.peerId
+        ? (peerHostIdsRef.current.get(event.peerId) ?? null)
+        : localHostIdRef.current;
+      const isTargetHost =
+        !event.target_host_id || (activeHostId !== null && event.target_host_id === activeHostId);
       const zone = normalizeDockZone(event.zone) ?? undefined;
       const target = event.target === "floating" ? "floating" : "tab";
       const wasDetached = workspaceAppWindowStore.isDetached(appId);
@@ -131,11 +191,12 @@ export function useWorkspaceAppPlacementSync(params: {
       });
       if (!result.ok) {
         if (DEV_BUILD) console.warn("[workspace-apps] placement refused:", event, result.error);
-        if (event.request_id) {
+        if (event.request_id && isTargetHost && activeHostId) {
           void submitWorkspaceAppPlacementResult(
             appId,
             {
               request_id: event.request_id,
+              host_id: activeHostId,
               ok: false,
               error: result.error,
               message: result.message,
@@ -143,7 +204,9 @@ export function useWorkspaceAppPlacementSync(params: {
             event.peerId ?? null,
           ).catch(() => {});
         }
-        onRefusedRef.current(placementRefusalNotice(event, result.message));
+        if (isTargetHost) {
+          onRefusedRef.current(placementRefusalNotice(event, result.message));
+        }
         return;
       }
       // One instance, one view: a torn-off app placed back in the host leaves its OS window.
@@ -168,7 +231,7 @@ export function useWorkspaceAppPlacementSync(params: {
           workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);
         }
       }
-      if (event.request_id) {
+      if (event.request_id && isTargetHost && activeHostId) {
         const entry = workspaceAppWindowStore.get().entries[appId];
         const appliedZone =
           event.action === "dock"
@@ -191,6 +254,7 @@ export function useWorkspaceAppPlacementSync(params: {
           appId,
           {
             request_id: event.request_id,
+            host_id: activeHostId,
             ok: true,
             zone: appliedZone,
             target: appliedTarget,
@@ -207,13 +271,9 @@ export function useWorkspaceAppPlacementSync(params: {
       unsubs.push(subscribeWorkspaceAppPlacement(handlePlacement, peerId));
     }
     return () => {
-      if (typeof window !== "undefined") {
-        window.removeEventListener("focus", handleFocus);
-      }
-      unregisterAll();
       for (const fn of unsubs) fn();
     };
-  }, [activeWorkspaceIdRef, getViewport, hostReady, subscribedPeersKey]);
+  }, [activeWorkspaceIdRef, getViewport, subscribedPeersKey]);
 }
 
 export function useDockDividerControllers(params: {

@@ -279,6 +279,7 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                     | "verification_failed"
                     | "apps_root_forbidden"
                     | "app_not_running"
+                    | "backend_not_running"
                     | "ambiguous_instance"
                     | "cli_entry_missing"
                     | "zone_full"

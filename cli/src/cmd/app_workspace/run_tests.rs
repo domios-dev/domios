@@ -4,11 +4,14 @@ use std::path::Path;
 use clap::Parser;
 use serde_json::json;
 
-use super::run::{build_resolve_request, execute_plan, ProcessRunner, SpawnSpec};
+use super::run::{
+    build_resolve_request, execute_plan, prefix_infra_error, ProcessRunner, SpawnSpec,
+    APP_RUN_INFRA_EXIT_CODE,
+};
 use super::*;
 use crate::local_admission::operation_for;
 use crate::transport::{transport_for, ApiVerdict, Local};
-use crate::{normalize_app_run_args, Cli, Commands};
+use crate::{normalize_agent_spawn_label_args, normalize_app_run_args, Cli, Commands};
 
 struct MockRunner {
     exit_code: i32,
@@ -32,7 +35,9 @@ impl ProcessRunner for MockRunner {
 }
 
 fn parse_normalized(argv: &[&str]) -> Cli {
-    let normalized = normalize_app_run_args(argv.iter().map(|s| (*s).to_string()).collect());
+    let normalized = normalize_agent_spawn_label_args(normalize_app_run_args(
+        argv.iter().map(|s| (*s).to_string()).collect(),
+    ));
     Cli::try_parse_from(normalized).expect("parse domios app run command")
 }
 
@@ -195,6 +200,43 @@ fn app_run_formats_structured_daemon_refusals_cleanly() {
         r#"{"ok":false,"error":"cli_entry_missing","slug":"canvas","message":"App 'canvas' does not declare cli.entry in its manifest."}"#,
     );
     assert!(no_entry.message.contains("cli.entry"));
+
+    let backend_down = prefix_infra_error(format_http_error(
+        &action,
+        503,
+        r#"{"ok":false,"error":"backend_not_running","slug":"stroika","app_id":"app_1","message":"Managed backend for app 'stroika' (app_1) is not running. Reload it with `domios app reload app_1`."}"#,
+    ));
+    assert_eq!(APP_RUN_INFRA_EXIT_CODE, 125);
+    assert!(backend_down.message.starts_with("domios app run: "));
+    assert!(backend_down.message.contains("domios app reload app_1"));
+}
+
+#[test]
+fn app_run_help_prints_domios_help_and_forwarded_agent_spawn_is_not_rewritten() {
+    let help_argv = normalize_agent_spawn_label_args(normalize_app_run_args(
+        ["domios", "app", "run", "--help"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    ));
+    let err = Cli::try_parse_from(help_argv).expect_err("domios app run --help should print help");
+    assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+    let rendered = err.to_string();
+    assert!(rendered.contains("--instance"));
+    assert!(rendered.contains("Run a Workspace App's declared CLI entry script"));
+
+    // App arguments containing `agent spawn --title ...` must pass through untouched.
+    let cli = parse_normalized(&[
+        "domios", "app", "run", "stroika", "agent", "spawn", "--title", "foo", "bar",
+    ]);
+    let Commands::App {
+        action: AppAction::Run { slug, args, .. },
+    } = cli.command
+    else {
+        panic!("expected AppAction::Run");
+    };
+    assert_eq!(slug, "stroika");
+    assert_eq!(args, vec!["agent", "spawn", "--title", "foo", "bar"]);
 }
 
 #[test]

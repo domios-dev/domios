@@ -92,6 +92,20 @@ pub(super) fn map_error(error: WorkspaceAppError) -> Refusal {
                 "message": message,
             })),
         ),
+        WorkspaceAppError::BackendNotRunning {
+            slug,
+            app_id,
+            message,
+        } => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "ok": false,
+                "error": "backend_not_running",
+                "slug": slug,
+                "app_id": app_id,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::AmbiguousInstance {
             slug,
             candidates,
