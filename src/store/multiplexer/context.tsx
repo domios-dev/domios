@@ -18,7 +18,7 @@ export interface SpawnedTab {
 
 export interface MultiplexerActionsContextType {
   createWorkspace: (name: string, cwd?: string, opts?: { activate?: boolean }) => Promise<{ id: string; name: string } | undefined>;
-  setActiveWorkspace: (id: string) => void;
+  setActiveWorkspace: (id: string, opts?: { background?: boolean }) => void;
   closeWorkspace: (id: string, force?: boolean) => void;
   setWorkspaceCwd: (id: string, cwd: string) => Promise<{ warnings: string[] }>;
   renameWorkspace: (id: string, name: string) => void;
@@ -40,7 +40,7 @@ export interface MultiplexerActionsContextType {
   reopenGroup: (groupId: string) => void | Promise<void>;
   /** Reopen a tab from the orphaned ring (workspace was deleted). */
   restoreOrphaned: (tabId: string) => void;
-  setActiveTab: (workspaceId: string, tabId: string) => void;
+  setActiveTab: (workspaceId: string, tabId: string, opts?: { background?: boolean }) => void;
   /** Select + focus the tab that owns `tabId` (resolves via a fresh snapshot
    *  when the tab isn't in local state yet). Used to jump to a just-spawned
    *  agent or orchestration pair. */

@@ -95,6 +95,7 @@ export function CommandPalette({ commands, disabled = false }: CommandPalettePro
   }, []);
 
   const doClose = useCallback(() => {
+    inputRef.current?.blur();
     setAnimState("exiting");
     clearTimeout(animTimeoutRef.current);
     animTimeoutRef.current = setTimeout(() => {
@@ -218,6 +219,7 @@ export function CommandPalette({ commands, disabled = false }: CommandPalettePro
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
+        inert={isExiting || undefined}
         onKeyDown={handleKeyDown}
         style={{
           position: "relative",

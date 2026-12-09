@@ -94,6 +94,7 @@ import { tabActivity } from "../../lib/tabActivity";
 import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
+import { useComposerAutoFocus } from "./useComposerAutoFocus";
 
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
@@ -519,12 +520,9 @@ function ChatComposerImpl({
     setPickerHighlight(0);
   }, [firstLine, suggestions.length]);
 
-  useEffect(() => {
-    const id = setTimeout(() => {
-      if (isActiveRef.current && !hasPendingSecureInputRef.current) textareaRef.current?.focus();
-    }, 0);
-    return () => clearTimeout(id);
-  }, []);
+  useComposerAutoFocus({
+    tabId, isActive, textareaRef, hasPendingSecureInputRef, isPhoneDevice: composerDevice === "phone", muxStore,
+  });
 
   const delayedFeedRef = useRef<ReturnType<typeof createDelayedMessageFeed> | null>(null);
   const delayedTabRef = useRef<string | null>(null);

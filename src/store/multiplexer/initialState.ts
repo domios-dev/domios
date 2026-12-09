@@ -20,6 +20,8 @@ export function buildInitialState(): ExtendedState {
     generation: 0,
     pendingCloses: [],
     storageUnavailable: false,
+    selectionOrigin: "background",
+    selectionSeq: 0,
   };
   if (!IS_WEB) return empty;
   const cached = loadCachedStateSync();
