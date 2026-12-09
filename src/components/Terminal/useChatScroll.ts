@@ -203,7 +203,7 @@ export function useChatScroll({
       hookScrollTopRef.current = el.scrollTop;
     }
     const notice = { ...lastViewportRef.current, pinned: modeRef.current === "pinned" };
-    if (!shouldNotifyChatViewportChange(notifiedViewportRef.current, notice)) return;
+    if (!shouldNotifyChatViewportChange(notifiedViewportRef.current, notice, el.scrollTop !== before)) return;
     notifiedViewportRef.current = notice;
     onViewportChange?.();
   }, [onViewportChange, userScrollingRef]);

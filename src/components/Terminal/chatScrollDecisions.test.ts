@@ -113,10 +113,15 @@ test("newer-page reveal waits until both active scrolling and gesture ownership 
 
 test("a viewport write that moved nothing the window reads needs no new viewport read", () => {
   const notice = { ...before, pinned: true };
-  assert.equal(shouldNotifyChatViewportChange(null, notice), true);
-  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice }), false);
-  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, scrollTop: 601 }), true);
-  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, scrollHeight: 1100 }), true);
-  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, clientHeight: 0 }), true);
-  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, pinned: false }), true);
+  assert.equal(shouldNotifyChatViewportChange(null, notice, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice }, false), false);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, scrollTop: 601 }, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, scrollHeight: 1100 }, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, clientHeight: 0 }, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, pinned: false }, false), true);
+});
+
+test("a write that restores the last notified geometry is still read: the window may have read other geometry since", () => {
+  const notice = { ...before, pinned: true };
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice }, true), true);
 });
