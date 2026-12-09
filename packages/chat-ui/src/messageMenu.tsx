@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatCardMenuItem, MessageMenuKind } from "./blocks/ChatBlockHost";
 
 /**
@@ -33,18 +33,45 @@ export function mergeMessageMenu(message: readonly ChatCardMenuItem[], card: rea
   return merged.map((item, index) => ({ item, index })).sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index).map(({ item }) => item);
 }
 
+/** The card that speaks for a row; the first card to claim it wins. Only subscribers hear a claim, so the row and its context stay still. */
+export interface RowMenuOwner {
+  current(): string | null;
+  subscribe(listener: () => void): () => void;
+  claim(key: string): void;
+  release(key: string): void;
+}
+
+export function createRowMenuOwner(): RowMenuOwner {
+  let owner: string | null = null;
+  const listeners = new Set<() => void>();
+  const set = (next: string | null) => {
+    if (next === owner) return;
+    owner = next;
+    for (const listener of [...listeners]) listener();
+  };
+  return {
+    current: () => owner,
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    claim: (key) => set(owner ?? key),
+    release: (key) => { if (owner === key) set(null); },
+  };
+}
+
+/** A card speaks for its row while the row is free or its own; a lost race renders it again with its own ⋮. */
+export function speaksForRow(owner: string | null, key: string): boolean {
+  return owner === null || owner === key;
+}
+
 export interface MessageMenuBridge {
   /** The message row's own items, built when a menu draws them. */
   messageItems(): ChatCardMenuItem[];
-  /** The card that speaks for the row; the first card to claim it wins. */
-  owner: string | null;
-  claim(key: string): void;
-  release(key: string): void;
+  owner: RowMenuOwner;
   /** The owner's current items, read by the row's menu when it opens. */
   publish(key: string, items: readonly ChatCardMenuItem[]): void;
 }
 
 const MessageMenuBridgeContext = createContext<MessageMenuBridge | null>(null);
+const NO_OWNER_SUBSCRIPTION = () => () => {};
 
 export const MessageMenuBridgeProvider = MessageMenuBridgeContext.Provider;
 
@@ -57,16 +84,15 @@ export function RowMenuIsolate({ children }: { children: ReactNode }) {
 export function useRowMenu(key: string, items: readonly ChatCardMenuItem[], enabled: boolean): MessageMenuBridge | null {
   const bridge = useContext(MessageMenuBridgeContext);
   const active = enabled ? bridge : null;
-  const claim = active?.claim;
-  const release = active?.release;
-  const free = active?.owner === null;
+  const owner = active?.owner;
+  const speaks = useSyncExternalStore(owner?.subscribe ?? NO_OWNER_SUBSCRIPTION,
+    () => owner ? speaksForRow(owner.current(), key) : false);
   useLayoutEffect(() => {
-    if (!claim || !release || !free) return;
-    claim(key);
-  }, [claim, release, free, key]);
-  useLayoutEffect(() => () => release?.(key), [release, key]);
+    if (owner && speaks) owner.claim(key);
+  }, [owner, speaks, key]);
+  useLayoutEffect(() => () => owner?.release(key), [owner, key]);
   useLayoutEffect(() => {
-    if (active?.owner === key) active.publish(key, items);
+    if (active && active.owner.current() === key) active.publish(key, items);
   });
-  return active?.owner === key ? active : null;
+  return speaks ? active : null;
 }

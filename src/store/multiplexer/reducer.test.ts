@@ -1183,5 +1183,11 @@ test("REORDER_DISPLAY assigns sort_order by list position across tab levels", ()
   assert(!("gone" in next.tabs), "unknown ids never create tabs");
 });
 
+test("SET_FOCUSED_TAB: the daemon's echo of the focus already held keeps the state", () => {
+  const state = { ...base(), tabs: { a: { id: "a" } as unknown as Tab, b: { id: "b" } as unknown as Tab }, focused_tab_id: "a" };
+  assert(reducer(state, { type: "SET_FOCUSED_TAB", tabId: "a" }) === state, "unchanged focus keeps state identity");
+  assert(reducer(state, { type: "SET_FOCUSED_TAB", tabId: "b" }).focused_tab_id === "b", "a new focus still applies");
+});
+
 console.log(failures === 0 ? "✓ reducer tests green" : `✗ ${failures} failure(s)`);
 process.exit(failures === 0 ? 0 : 1);

@@ -3,7 +3,7 @@ import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-c
 import { applyDeliveryStatus, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
-import { applyQueuedSendEdit, EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
+import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
 import { uid } from "../../lib/uid";
 import {
   createChatSendRepository,
@@ -450,7 +450,7 @@ export function readHostChatSendStatuses(tabId: string): ReadonlyMap<string, Cha
 }
 
 export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): void {
-  queuesByTab.set(tabId, queue);
+  if (!sameComposerQueue(queuesByTab.get(tabId) ?? EMPTY_QUEUE, queue)) queuesByTab.set(tabId, queue);
   const edits = new Map(queue.edits.map(edit => [edit.correlationId, edit]));
   updateQueueEdits(tabId, edits);
   notifyIfLoadedSnapshotChanged(tabId);
