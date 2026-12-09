@@ -19,6 +19,8 @@ import {
   type ActiveAppInstance,
   type WorkspaceAppPlacementEvent,
 } from "../../lib/workspaceApps";
+import { armEarlyAppEventCapture, disarmEarlyAppEventCapture } from "./appEarlyEventCapture";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
 import type { TearOffDragHandoff } from "./workspaceAppEdgeSnapModel";
 import {
   closeWorkspaceAppWindow,
@@ -173,6 +175,7 @@ export function useWorkspaceAppPlacementSync(params: {
 
   useEffect(() => {
     const peerIds = subscribedPeersKey ? subscribedPeersKey.split(",").filter(Boolean) : [];
+    const armedKeys = new Set<string>();
 
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
       const appId = event.app_id;
@@ -250,6 +253,11 @@ export function useWorkspaceAppPlacementSync(params: {
         markRememberedDetachedState(appId, false);
         void closeWorkspaceAppWindow(appId).catch(() => undefined);
       }
+      if (!event.peerId) {
+        const key = nativeSurfaceKey(appId, null);
+        armEarlyAppEventCapture(key, appId);
+        armedKeys.add(key);
+      }
       if (event.action === "dock") {
         workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);
       } else if (event.action === "undock") {
@@ -310,6 +318,8 @@ export function useWorkspaceAppPlacementSync(params: {
     }
     return () => {
       for (const fn of unsubs) fn();
+      for (const key of armedKeys) disarmEarlyAppEventCapture(key);
+      armedKeys.clear();
     };
   }, [activeWorkspaceIdRef, getViewport, subscribedPeersKey]);
 }

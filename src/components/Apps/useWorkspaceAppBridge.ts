@@ -63,6 +63,9 @@ import {
   type InspectClientKind,
   type WorkspaceAppInspectRequestEvent,
 } from "./workspaceAppInspectModel";
+import { claimEarlyAppEvents, releaseEarlyAppEventSubscription } from "./appEarlyEventCapture";
+import { pushBoundedQueue } from "./appEventReplayModel";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 
 const STATE_DEBOUNCE_MS = 250;
@@ -123,6 +126,7 @@ export function useWorkspaceAppBridge(
   const readySeenRef = useRef(false);
   const frameReadyForMessagesRef = useRef(false);
   const messageListenerReadyRef = useRef(false);
+  const pendingDirectMessagesRef = useRef<WorkspaceAppMessageEvent[]>([]);
   const frameGenerationRef = useRef(0);
   const revealGateRef = useRef(createAppRevealGate());
   const openAppGateRef = useRef(createAppRevealGate());
@@ -196,6 +200,17 @@ export function useWorkspaceAppBridge(
     if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) return;
     const queued = drainPendingAppLinkMessages(peerIdRef.current, appRef.current.app_id);
     for (const payload of queued) {
+      postToIframe(
+        buildDomiosPayloadMessage(payload.payload, {
+          handle: payload.handle ?? null,
+          sender_tab_id: payload.sender_tab_id ?? null,
+          sender_tab_title: payload.sender_tab_title ?? null,
+        }),
+      );
+    }
+    const direct = pendingDirectMessagesRef.current.splice(0);
+    for (const payload of direct) {
+      if (payload.app_id !== appRef.current.app_id) continue;
       postToIframe(
         buildDomiosPayloadMessage(payload.payload, {
           handle: payload.handle ?? null,
@@ -295,6 +310,9 @@ export function useWorkspaceAppBridge(
           return;
         }
         markAppMessageDelivered(peerIdRef.current, appId, deliveryId);
+      } else if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) {
+        pushBoundedQueue(pendingDirectMessagesRef.current, payload);
+        return;
       }
       postToIframe(
         buildDomiosPayloadMessage(payload.payload, {
@@ -323,7 +341,18 @@ export function useWorkspaceAppBridge(
       };
     }
     let unlistenDropProgress: UnlistenFn | undefined;
+    const directHost = !daemonRelay();
+    const captureKey = nativeSurfaceKey(appId, null);
+    let claimedMessages = false;
+    const claimBufferedMessages = () => {
+      if (!directHost || claimedMessages || !alive) return;
+      claimedMessages = true;
+      for (const buffered of claimEarlyAppEvents(captureKey, "workspace-app-message")) {
+        deliverMessage(buffered as WorkspaceAppMessageEvent);
+      }
+    };
     listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
+      claimBufferedMessages();
       deliverMessage(event.payload);
     })
       .then((release) => {
@@ -332,6 +361,7 @@ export function useWorkspaceAppBridge(
           return;
         }
         unlisten = release;
+        claimBufferedMessages();
         messageListenerReadyRef.current = true;
         if (readySeenRef.current && isLiveTranscriptApp(appRef.current)) {
           notifyLiveTranscriptReady(appRef.current.app_id);
@@ -354,6 +384,10 @@ export function useWorkspaceAppBridge(
     return () => {
       alive = false;
       messageListenerReadyRef.current = false;
+      if (claimedMessages) {
+        claimedMessages = false;
+        releaseEarlyAppEventSubscription(captureKey, "workspace-app-message");
+      }
       unlisten?.();
       unlistenDropProgress?.();
     };
@@ -679,8 +713,19 @@ export function useWorkspaceAppBridge(
 
     let alive = true;
     let unlistenInspect: UnlistenFn | undefined;
+    const directHost = !daemonRelay();
+    const captureKey = nativeSurfaceKey(appId, null);
+    let claimedInspect = false;
+    const claimBufferedInspects = () => {
+      if (!directHost || claimedInspect || !alive) return;
+      claimedInspect = true;
+      for (const buffered of claimEarlyAppEvents(captureKey, "workspace-app-inspect-request")) {
+        if (buffered) relay.handleRequest(buffered as WorkspaceAppInspectRequestEvent);
+      }
+    };
     listen<WorkspaceAppInspectRequestEvent>("workspace-app-inspect-request", (event) => {
       if (!alive || !event.payload) return;
+      claimBufferedInspects();
       relay.handleRequest(event.payload);
     })
       .then((release) => {
@@ -689,6 +734,7 @@ export function useWorkspaceAppBridge(
           return;
         }
         unlistenInspect = release;
+        claimBufferedInspects();
         // Registered again once requests can arrive: a relayed listen is live only from here.
         publishPresence(true);
       })
@@ -715,6 +761,10 @@ export function useWorkspaceAppBridge(
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
+      if (claimedInspect) {
+        claimedInspect = false;
+        releaseEarlyAppEventSubscription(captureKey, "workspace-app-inspect-request");
+      }
       unlistenInspect?.();
       relay.clear();
       if (inspectRelayRef.current === relay) {
@@ -775,6 +825,7 @@ export function useWorkspaceAppBridge(
   useEffect(() => {
     frameGenerationRef.current += 1;
     frameReadyForMessagesRef.current = false;
+    pendingDirectMessagesRef.current = [];
     setKeepAliveWhenHidden(false);
     settleAllPendingInspects();
   }, [app.app_id, settleAllPendingInspects]);

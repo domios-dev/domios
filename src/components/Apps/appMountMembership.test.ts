@@ -3,9 +3,11 @@ import {
   ALL_APPS_FEED,
   FeedListings,
   feedPrunePlan,
+  mountedSurfaceAppIds,
   unlistedAppEvidence,
   unlistedAppFate,
   type FeedPruneInput,
+  type MountedSurfaceEntry,
   type UnlistedAppInput,
 } from "./appMountMembership";
 import { updateExtraFeedRecord, type ExtraWorkspaceSnapshot } from "./workspaceAppHostFeeds";
@@ -146,5 +148,57 @@ describe("feed prune plan", () => {
     expect(extraPrune(records, listings)).toEqual([]);
     // The record from Probe's previous extra turn would have closed the new app.
     expect(extraPrune({ Probe: feedOf("old") }, listings)).toEqual(["fresh"]);
+  });
+});
+
+describe("mounted surface subscription set", () => {
+  const appEntry = (surfaceId: string, mode: WorkspaceAppWindowMode): MountedSurfaceEntry => ({
+    surfaceKind: "app",
+    surfaceId,
+    mode,
+  });
+
+  it("keeps docked, floating, and selected full-tab apps mounted across placement transitions and reloads", () => {
+    const active = new Set(["app-docked", "app-float", "app-tab", "app-detached", "app-idle"]);
+    const entries: Record<string, MountedSurfaceEntry> = {
+      "app-docked": appEntry("app-docked", "docked"),
+      "app-float": appEntry("app-float", "floating"),
+      "app-tab": appEntry("app-tab", "full"),
+      "app-detached": appEntry("app-detached", "detached"),
+      "app-idle": appEntry("app-idle", "full"),
+      "tab:t1": { surfaceKind: "tab", surfaceId: "t1", mode: "docked" },
+    };
+
+    expect(
+      mountedSurfaceAppIds({ entries, activeAppIds: active, selectedAppId: "app-tab" }),
+    ).toEqual(["app-docked", "app-float", "app-tab"]);
+
+    // Undocking a docked app into its own tab keeps it in the mounted subscription set.
+    const undockedEntries = { ...entries, "app-docked": appEntry("app-docked", "full") };
+    expect(
+      mountedSurfaceAppIds({ entries: undockedEntries, activeAppIds: active, selectedAppId: "app-docked" }),
+    ).toEqual(["app-docked", "app-float"]);
+
+    // Reloading keeps the same app id active and mounted; switching to floating keeps it mounted without selection.
+    const floatingEntries = { ...entries, "app-docked": appEntry("app-docked", "floating") };
+    expect(
+      mountedSurfaceAppIds({ entries: floatingEntries, activeAppIds: active, selectedAppId: null }),
+    ).toEqual(["app-docked", "app-float"]);
+  });
+
+  it("never mounts detached OS windows, closed apps, or unselected full-tab apps", () => {
+    const entries: Record<string, MountedSurfaceEntry> = {
+      "app-detached": appEntry("app-detached", "detached"),
+      "app-closed": appEntry("app-closed", "docked"),
+      "app-unselected": appEntry("app-unselected", "full"),
+    };
+    const active = new Set(["app-detached", "app-unselected"]);
+
+    expect(
+      mountedSurfaceAppIds({ entries, activeAppIds: active, selectedAppId: "app-detached" }),
+    ).toEqual([]);
+    expect(
+      mountedSurfaceAppIds({ entries, activeAppIds: active, selectedAppId: null }),
+    ).toEqual([]);
   });
 });

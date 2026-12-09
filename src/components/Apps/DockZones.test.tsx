@@ -15,6 +15,7 @@ import {
   type WorkspaceAppPlacementHostPayload,
   type WorkspaceAppPlacementResultPayload,
 } from "../../lib/workspaceApps";
+import { __resetEarlyAppEventCaptureForTest } from "./appEarlyEventCapture";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { useWorkspaceAppPlacementSync } from "./useDockHostControllers";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
@@ -43,9 +44,12 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
   let container: HTMLDivElement;
   let root: Root;
   const placementListeners = new Set<(payload: WorkspaceAppPlacementEvent) => void>();
+  const daemonListeners = new Map<string, Set<(payload: unknown) => void>>();
 
   beforeEach(() => {
     placementListeners.clear();
+    daemonListeners.clear();
+    __resetEarlyAppEventCaptureForTest();
     __setListenForTest((async (eventName, handler) => {
       if (eventName === "workspace-app-placement") {
         const fn = (payload: WorkspaceAppPlacementEvent) =>
@@ -55,7 +59,13 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
           placementListeners.delete(fn);
         };
       }
-      return () => {};
+      const set = daemonListeners.get(eventName) ?? new Set();
+      const fn = (payload: unknown) => (handler as (event: { payload: unknown }) => void)({ payload });
+      set.add(fn);
+      daemonListeners.set(eventName, set);
+      return () => {
+        set.delete(fn);
+      };
     }) as Parameters<typeof __setListenForTest>[0]);
     workspaceAppWindowStore.reset();
     workspaceAppsSelectionStore.close();
@@ -79,10 +89,16 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     signalEventStreamLost();
     vi.restoreAllMocks();
     placementListeners.clear();
+    daemonListeners.clear();
+    __resetEarlyAppEventCaptureForTest();
   });
 
   function emitPlacement(event: WorkspaceAppPlacementEvent): void {
     for (const fn of placementListeners) fn(event);
+  }
+
+  function emitEvent(eventName: string, payload: unknown): void {
+    for (const fn of Array.from(daemonListeners.get(eventName) ?? [])) fn(payload);
   }
 
   function renderHost(apps: ActiveAppInstance[]) {
@@ -550,5 +566,150 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
       peerId: null,
       payload: { host_id: localHostId, action: "upsert" },
     });
+  });
+
+  it("keeps an undocked tab app mounted and subscribed across dock, undock, reload, and float even while navigationReady is false", async () => {
+    const appV1 = makeApp("app-1", "Echo");
+    __seedAllAppsForTest({ active: [appV1], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [appV1], saved: [] });
+
+    const renderLocked = (apps: ActiveAppInstance[]) => {
+      __seedAllAppsForTest({ active: apps, saved: [] });
+      __seedWorkspaceAppsForTest("ws-1", { active: apps, saved: [] });
+      act(() => {
+        root.render(
+          <WorkspaceAppHostLayer
+            mainView="workspace"
+            navigationReady={false}
+            workspaces={[{ id: "ws-1", name: "Main", tabs: ["tab-chat-1"], active_tab_id: "tab-chat-1", cwd: "/tmp" }]}
+            activeWorkspaceId={null}
+            tabs={{
+              "tab-chat-1": { id: "tab-chat-1", title: "Get started", cwd: "/tmp", pty_id: null } as never,
+            }}
+            onActivateWorkspace={() => {}}
+            onClearOverlays={() => {}}
+          >
+            <div>First run gate</div>
+          </WorkspaceAppHostLayer>,
+        );
+      });
+    };
+
+    renderLocked([appV1]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Dock -> early message posted immediately before iframe loads is replayed on load.
+    await act(async () => {
+      emitPlacement({
+        action: "dock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        zone: "right",
+        actor: "agent",
+        ts: 100,
+      });
+      emitEvent("workspace-app-message", {
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        payload: { seq: "docked-early-1" },
+      });
+      await Promise.resolve();
+    });
+
+    const surfaceDocked = byTestId("workspace-app-surface-app-1");
+    expect(surfaceDocked).not.toBeNull();
+    expect(surfaceDocked?.getAttribute("data-window-mode")).toBe("docked");
+    const iframe = surfaceDocked?.querySelector("iframe") as HTMLIFrameElement;
+    expect(iframe).not.toBeNull();
+
+    const posted: Array<{ message: { type?: string; payload?: unknown }; origin: string }> = [];
+    const fakeWin = {
+      postMessage: (message: { type?: string; payload?: unknown }, origin: string) => {
+        posted.push({ message, origin });
+      },
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: fakeWin });
+
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      await Promise.resolve();
+    });
+    expect(
+      posted.filter((entry) => entry.message.type === "domios:message").map((entry) => entry.message.payload),
+    ).toEqual([{ seq: "docked-early-1" }]);
+
+    // Undock into its own tab (full mode): surface stays mounted (hidden under first-run gate) and keeps receiving events.
+    await act(async () => {
+      emitPlacement({
+        action: "undock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        target: "tab",
+        actor: "agent",
+        ts: 200,
+      });
+      await Promise.resolve();
+    });
+    const surfaceFull = byTestId("workspace-app-surface-app-1");
+    expect(surfaceFull).toBe(surfaceDocked);
+    expect(surfaceFull?.getAttribute("data-window-mode")).toBe("full");
+    expect(surfaceFull?.style.display).toBe("none");
+
+    await act(async () => {
+      emitEvent("workspace-app-message", {
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        payload: { seq: "undocked-tab-1" },
+      });
+    });
+    expect(
+      posted.filter((entry) => entry.message.type === "domios:message").map((entry) => entry.message.payload),
+    ).toEqual([{ seq: "docked-early-1" }, { seq: "undocked-tab-1" }]);
+
+    // Reload (revision bump) while undocked keeps the surface mounted and subscribed.
+    renderLocked([{ ...appV1, revision: 2 }]);
+    await act(async () => {
+      emitEvent("workspace-app-message", {
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        payload: { seq: "reloaded-1" },
+      });
+    });
+    expect(byTestId("workspace-app-surface-app-1")).toBe(surfaceDocked);
+    expect(
+      posted.filter((entry) => entry.message.type === "domios:message").map((entry) => entry.message.payload),
+    ).toEqual([{ seq: "docked-early-1" }, { seq: "undocked-tab-1" }, { seq: "reloaded-1" }]);
+
+    // Undock to floating: surface stays mounted and subscribed.
+    await act(async () => {
+      emitPlacement({
+        action: "undock",
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        target: "floating",
+        actor: "agent",
+        ts: 300,
+      });
+      await Promise.resolve();
+    });
+    expect(byTestId("workspace-app-surface-app-1")).toBe(surfaceDocked);
+    expect(byTestId("workspace-app-surface-app-1")?.getAttribute("data-window-mode")).toBe("floating");
+    await act(async () => {
+      emitEvent("workspace-app-message", {
+        app_id: "app-1",
+        workspace_id: "ws-1",
+        payload: { seq: "floating-1" },
+      });
+    });
+    expect(
+      posted.filter((entry) => entry.message.type === "domios:message").map((entry) => entry.message.payload),
+    ).toEqual([
+      { seq: "docked-early-1" },
+      { seq: "undocked-tab-1" },
+      { seq: "reloaded-1" },
+      { seq: "floating-1" },
+    ]);
   });
 });
