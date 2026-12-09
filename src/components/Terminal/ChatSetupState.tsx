@@ -233,15 +233,19 @@ export const ChatSetupState = memo(function ChatSetupState({
     if (notInstalled) return <ProviderNotInstalledNotice key={tab?.id} tabId={tab?.id} info={notInstalled} rawReason={view.reason ?? ""} inline
       onRetry={isReadOnlyTab(tab) || legacyChat ? undefined : () => recovery.restart()} />;
     const description = chatLaunchFailureDescription(tab, view.reason) ?? describeError(view.reason, { operation: "starting this tab", cwd: tab?.cwd });
-    const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: waiting ?? description.cause, details: view.reason }, recovery, fresh);
+    const awaitsTerminal = description.actions.includes("open-terminal");
+    const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: awaitsTerminal ? (description.cause || waiting) : (waiting ?? description.cause), details: view.reason }, recovery, fresh);
     const kind = isReadOnlyTab(tab) ? null : tabFailure({ bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend", runtimeDeclared }).recovery;
-    const primary = kind === "restart" ? launch.primary : kind === "start_new_session" ? launch.secondary : undefined;
+    const recoveryAction = kind === "restart" ? launch.primary : kind === "start_new_session" ? launch.secondary : undefined;
     if (tab && workspace && !isReadOnlyTab(tab) && paneStateModel(view.reason).actions.includes("choose-folder")) {
-      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={view.reason} restart={primary} />;
+      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={view.reason} restart={recoveryAction} />;
     }
     const terminal = onOpenTerminal && tab?.backing?.kind !== "chat_backend" ? { label: "Open terminal", ariaLabel: "Open terminal", run: onOpenTerminal } : undefined;
+    const openTerminalFirst = Boolean(terminal && !launch.busy && awaitsTerminal);
+    const primary = openTerminalFirst ? terminal : recoveryAction;
+    const secondary = openTerminalFirst ? recoveryAction : (terminal ?? (kind === "restart" ? launch.secondary : undefined));
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-launch-failed" {...launch}
-      primary={primary} secondary={terminal ?? (kind === "restart" ? launch.secondary : undefined)} />;
+      primary={primary} secondary={secondary} />;
   }
   if (view.kind === "failed") {
     return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title="Chat transcript unavailable" detail={UNAVAILABLE_COPY[view.reason]} />;

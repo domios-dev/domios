@@ -1,6 +1,6 @@
 import { parseProviderNotInstalled } from "./providerNotInstalled";
 
-export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation";
+export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
 export interface ErrorDescription {
   title: string;
   cause: string;
@@ -81,7 +81,88 @@ function serialize(input: unknown): string {
   try { return JSON.stringify(input) ?? String(input); } catch { return String(input); }
 }
 
-function unpack(input: unknown): { raw: string; code: string; status: unknown; message: string; cause?: string; detailRaw?: string; reported?: string } {
+interface UnpackedError {
+  raw: string;
+  code: string;
+  status: unknown;
+  message: string;
+  cause?: string;
+  detailRaw?: string;
+  reported?: string;
+  tabState?: string;
+  promptQuestion?: string;
+  failureReason?: string;
+  recoveryCapability?: string;
+}
+
+const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
+const ALIVE_AWAITING_INSPECTION_CAUSE = "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.";
+const GENERIC_TERMINAL_PROMPT_CAUSE = "The agent is waiting for an answer in its terminal. Open the terminal to answer it.";
+const STARTUP_WAIT_KINDS = new Set(["agent_startup_failed", "worker_ack_startup_failed", "agent_startup_overdue"]);
+const STRUCTURED_PROMPT_WAIT_KINDS = new Set(["startup_awaiting_prompt", "interactive_prompt_waiting"]);
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function promptCauseFromStructuredReason(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const ownerDeadline = trimmed.match(/(?:^|:\s)owner prompt was not answered before the \d+ minute deadline:\s*(.+)$/i);
+  if (ownerDeadline) return ownerDeadline[1].trim() || GENERIC_TERMINAL_PROMPT_CAUSE;
+  const directoryTrust = trimmed.match(/(?:^|:\s)active directory-trust prompt(?::\s*(.+))?$/i);
+  if (directoryTrust) return directoryTrust[1]?.trim() || "The agent is waiting for folder trust confirmation. Open the terminal to answer it.";
+  if (/(?:^|:\s)active provider prompt$/i.test(trimmed)) return GENERIC_TERMINAL_PROMPT_CAUSE;
+  const providerDialog = trimmed.match(/(?:^|:\s)provider classified (WaitingOnAuth|UpdatePrompt|RateLimited|ClarifyingQuestion) dialog$/i);
+  if (providerDialog) {
+    switch (providerDialog[1].toLowerCase()) {
+      case "waitingonauth": return "The agent is waiting for sign-in confirmation. Open the terminal to answer it.";
+      case "updateprompt": return "The agent is waiting on an update prompt. Open the terminal to answer it.";
+      case "ratelimited": return "The agent hit a rate-limit prompt. Open the terminal to review or answer it.";
+      default: return GENERIC_TERMINAL_PROMPT_CAUSE;
+    }
+  }
+  const blockedPrompt = trimmed.match(/^blocked on provider (directory-trust|authentication|update|rate-limit|question|permission) prompt;/i);
+  if (blockedPrompt) {
+    switch (blockedPrompt[1].toLowerCase()) {
+      case "directory-trust": return "The agent is waiting for folder trust confirmation. Open the terminal to answer it.";
+      case "authentication": return "The agent is waiting for sign-in confirmation. Open the terminal to answer it.";
+      case "update": return "The agent is waiting on an update prompt. Open the terminal to answer it.";
+      case "rate-limit": return "The agent hit a rate-limit prompt. Open the terminal to review or answer it.";
+      default: return GENERIC_TERMINAL_PROMPT_CAUSE;
+    }
+  }
+  return null;
+}
+
+function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; cause: string } | null {
+  const kind = unpacked.code.toLowerCase();
+  const aliveAwaitingInspection = unpacked.tabState?.toLowerCase() === "alive_awaiting_inspection";
+  const structuredCause = (unpacked.failureReason ? promptCauseFromStructuredReason(unpacked.failureReason) : null)
+    ?? promptCauseFromStructuredReason(unpacked.raw);
+  if (STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
+    return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion ?? structuredCause ?? GENERIC_TERMINAL_PROMPT_CAUSE };
+  }
+  if (STARTUP_WAIT_KINDS.has(kind)) {
+    if (unpacked.promptQuestion) return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion };
+    if (structuredCause) return { title: TERMINAL_PROMPT_TITLE, cause: structuredCause };
+    if (aliveAwaitingInspection || unpacked.recoveryCapability === "interactive_child_pty") {
+      return { title: TERMINAL_PROMPT_TITLE, cause: ALIVE_AWAITING_INSPECTION_CAUSE };
+    }
+    return null;
+  }
+  if (aliveAwaitingInspection) {
+    return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion ?? structuredCause ?? ALIVE_AWAITING_INSPECTION_CAUSE };
+  }
+  if (!kind && structuredCause) {
+    return { title: TERMINAL_PROMPT_TITLE, cause: unpacked.promptQuestion ?? structuredCause };
+  }
+  return null;
+}
+
+function unpack(input: unknown): UnpackedError {
   const object = record(input);
   const raw = input == null ? "" : typeof input === "string" ? input : typeof object?.body === "string" ? object.body
     : input instanceof Error ? input.message : typeof object?.raw === "string" ? object.raw
@@ -92,11 +173,17 @@ function unpack(input: unknown): { raw: string; code: string; status: unknown; m
     try { parsed = record(JSON.parse(raw.slice(start))) ?? object; } catch { /* Transport messages may not be JSON. */ }
   }
   const detail = record(parsed?.error) ?? parsed;
+  const recovery = record(object?.recovery) ?? record(detail?.recovery);
   return { raw, code: String(object?.code ?? object?.kind ?? detail?.code ?? detail?.kind ?? ""), status: detail?.status ?? object?.status,
     message: typeof detail?.message === "string" ? detail.message : raw,
     cause: typeof detail?.cause === "string" ? detail.cause : undefined,
     detailRaw: typeof detail?.raw === "string" ? detail.raw : undefined,
-    reported: typeof detail?.message === "string" ? detail.message : undefined };
+    reported: typeof detail?.message === "string" ? detail.message : undefined,
+    tabState: nonEmptyString(object?.tab_state) ?? nonEmptyString(detail?.tab_state),
+    promptQuestion: nonEmptyString(object?.prompt_question) ?? nonEmptyString(detail?.prompt_question)
+      ?? nonEmptyString(object?.question) ?? nonEmptyString(detail?.question),
+    failureReason: nonEmptyString(object?.failure_reason) ?? nonEmptyString(detail?.failure_reason),
+    recoveryCapability: nonEmptyString(recovery?.capability) };
 }
 
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
@@ -118,16 +205,19 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
 }
 
 export function isPendingRuntimeDeadline(input: unknown): boolean {
-  const { raw, code } = unpack(input);
+  const unpacked = unpack(input);
+  const { raw, code } = unpacked;
   const kind = code.toLowerCase();
   if (kind === "during_turn_switch_incident" || /mid-turn model switch incident/i.test(raw) || RUNTIME_RECOVERY_REQUIRED.test(raw)) return false;
+  if (classifyStartupPromptWait(unpacked)) return false;
   if (kind) return ["runtime_deadline", "deadline", "deadline_exceeded"].includes(kind);
   if (/^(?:SpawnFailed|ProcessExited|PipeEof|PipeFailure|InvalidFrame|HookFailed|Refused|PrewriteRefused|Superseded)\b/i.test(raw.trim())) return false;
   return /\bdeadline\b|runtime did not respond in time/i.test(raw);
 }
 
 export function describeError(input: unknown, context: ErrorContext = {}): ErrorDescription {
-  const { raw, code, status, message, cause, detailRaw } = unpack(input);
+  const unpacked = unpack(input);
+  const { raw, code, status, message, cause, detailRaw } = unpacked;
   const switching = context.operation === "switching providers" || code.startsWith("provider_switch_") || /\bprovider_switch_\w+/.test(raw);
   const details = switching ? message.replace(/^Error:\s*/, "").slice(0, 2048) : raw;
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
@@ -214,6 +304,8 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result(waiting ? "An unrecognized confirmation is waiting" : "Model switch did not apply",
       waiting ? "The harness is waiting on a confirmation Domios could not recognize. Review the tab's terminal." : "The harness did not confirm the model switch. Review the incident details.", []);
   }
+  const startupPrompt = classifyStartupPromptWait(unpacked);
+  if (startupPrompt) return result(startupPrompt.title, startupPrompt.cause, ["open-terminal", "retry"]);
   const known = Object.prototype.hasOwnProperty.call(knownNotices, kind) ? knownNotices[kind] : undefined;
   if (known) return result(known[0], known[1], ["retry"]);
   if (kind === "panel_load_failed") return result("This panel could not load", "Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running.", []);

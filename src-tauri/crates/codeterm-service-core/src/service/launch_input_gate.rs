@@ -16,6 +16,7 @@ pub(crate) enum LaunchInputEvidence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LaunchInputRefusal {
     PendingPrompt,
+    DirectoryTrustPrompt(Option<String>),
     ProviderDialog(TabState),
     Deadline,
     ComposerNotRecognised,
@@ -27,6 +28,10 @@ impl LaunchInputRefusal {
     pub(crate) fn reason(self) -> String {
         match self {
             Self::PendingPrompt => "active provider prompt".into(),
+            Self::DirectoryTrustPrompt(Some(question)) => {
+                format!("active directory-trust prompt: {question}")
+            }
+            Self::DirectoryTrustPrompt(None) => "active directory-trust prompt".into(),
             Self::ProviderDialog(state) => format!("provider classified {state:?} dialog"),
             Self::Deadline => "provider composer readiness deadline elapsed".into(),
             Self::ComposerNotRecognised => "provider composer layout was not recognised".into(),
@@ -237,6 +242,7 @@ impl LaunchInputDiagnostic {
             Ok(LaunchInputEvidence::SessionBinding) => "session_binding",
             Ok(LaunchInputEvidence::ProviderComposer) => "provider_composer",
             Err(LaunchInputRefusal::PendingPrompt) => "pending_prompt",
+            Err(LaunchInputRefusal::DirectoryTrustPrompt(_)) => "directory_trust_prompt",
             Err(LaunchInputRefusal::ProviderDialog(_)) => "provider_dialog",
             Err(LaunchInputRefusal::Deadline) => "deadline",
             Err(LaunchInputRefusal::ComposerNotRecognised) => "composer_not_recognised",
@@ -304,8 +310,14 @@ fn decide_launch_input_at_deadline(
     structural_composer: bool,
     observed_tui_without_composer: bool,
 ) -> Result<Option<LaunchInputEvidence>, LaunchInputRefusal> {
+    let directory_trust_prompt = observation.directory_trust_prompt;
+    let pending_prompt = observation.pending_prompt;
     match decide_launch_input(observation, mode)? {
         Some(evidence) => Ok(Some(evidence)),
+        None if expired && directory_trust_prompt => {
+            Err(LaunchInputRefusal::DirectoryTrustPrompt(None))
+        }
+        None if expired && pending_prompt => Err(LaunchInputRefusal::PendingPrompt),
         None if expired => Err(launch_readiness_deadline_refusal(
             structural_composer,
             observed_tui_without_composer,
@@ -519,6 +531,7 @@ impl ServiceContext {
                 .agent_registry
                 .with_provider(agent_id, |provider| {
                     provider.directory_trust_prompt_response(&screen).is_some()
+                        || provider.parse_directory_trust_prompt(&screen).is_some()
                 })
                 .unwrap_or(false);
             let onboarding_response = self
@@ -592,7 +605,8 @@ impl ServiceContext {
                     ) && value.confidence >= crate::agent::state_reactor::GLOBAL_THRESHOLD
                 });
                 let directory_trust_prompt =
-                    provider.directory_trust_prompt_response(&screen).is_some();
+                    provider.directory_trust_prompt_response(&screen).is_some()
+                        || provider.parse_directory_trust_prompt(&screen).is_some();
                 let terminal_input_ready = input.as_ref().is_some_and(|state| {
                     launch_composer_input_ready_for_frame(
                         state,
@@ -717,6 +731,19 @@ impl ServiceContext {
                 declares_structural_composer,
                 observed_tui_without_composer,
             ) {
+                Err(LaunchInputRefusal::DirectoryTrustPrompt(None)) => {
+                    let question = self
+                        .agent_registry
+                        .with_provider(agent_id, |provider| {
+                            provider
+                                .parse_directory_trust_prompt(&screen)
+                                .map(|prompt| prompt.question)
+                        })
+                        .flatten()
+                        .map(|question| question.trim().to_string())
+                        .filter(|question| !question.is_empty());
+                    return Err(LaunchInputRefusal::DirectoryTrustPrompt(question));
+                }
                 Err(refusal) => return Err(refusal),
                 Ok(Some(readiness)) => return Ok(readiness),
                 Ok(None) => {}

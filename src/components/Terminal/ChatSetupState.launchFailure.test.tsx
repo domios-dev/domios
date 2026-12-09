@@ -156,6 +156,59 @@ it("replaces startup in one render with host cause and working terminal and rest
   }
 });
 
+it("names a stalled interactive trust-folder prompt and promotes Open terminal ahead of Restart", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const openTerminal = vi.fn();
+  const invoke = vi.fn(async <T,>(_command: string, _args?: Record<string, unknown>): Promise<T> => undefined as T);
+  __setInvokeForTest(invoke as unknown as Parameters<typeof __setInvokeForTest>[0]);
+  const question = "Opaque directory trust question?";
+  const trustStalled: Tab = {
+    ...starting,
+    boot_stage: "spawn_failed",
+    agent_booting: false,
+    boot_failure_reason: "blocked on provider directory-trust prompt; no provenance to auto-answer; no session binding",
+    pending_prompt_kind: "directory_trust",
+    pending_prompt: { question, options: [] },
+  };
+  try {
+    await act(async () => {
+      root.render(<ChatSetupState tab={trustStalled} view={chatSetupView(trustStalled)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const card = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(card.getAttribute("aria-label")).toBe("Waiting for an answer in the terminal");
+    expect(card.textContent).toContain("Waiting for an answer in the terminal");
+    expect(card.textContent).toContain(question);
+    expect(card.textContent).not.toContain("The operation could not finish");
+    const buttons = [...card.querySelectorAll("button")].map(button => button.getAttribute("aria-label"));
+    expect(buttons).toContain("Open terminal");
+    expect(buttons).toContain("Restart the agent");
+    // RecoveryNotice renders secondary first and primary (accent) last.
+    expect(buttons[buttons.length - 1]).toBe("Open terminal");
+    expect(invoke).not.toHaveBeenCalled();
+
+    const aliveOnly: Tab = {
+      ...starting,
+      boot_stage: "spawn_failed",
+      agent_booting: false,
+      boot_failure_reason: JSON.stringify({ kind: "agent_startup_failed", tab_state: "alive_awaiting_inspection" }),
+    };
+    await act(async () => {
+      root.render(<ChatSetupState tab={aliveOnly} view={chatSetupView(aliveOnly)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const aliveCard = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(aliveCard.getAttribute("aria-label")).toBe("Waiting for an answer in the terminal");
+    expect(aliveCard.textContent).toContain("The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+    expect(aliveCard.textContent).not.toContain("The operation could not finish");
+  } finally {
+    await act(async () => { root.unmount(); });
+    host.remove();
+    __setInvokeForTest(null);
+  }
+});
+
 it("opens the affected Neighbor's permissions once instead of retrying a refused chat connection", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const reason = "Opaque refused launch";

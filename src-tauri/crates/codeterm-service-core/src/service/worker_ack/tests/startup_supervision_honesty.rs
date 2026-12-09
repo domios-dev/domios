@@ -345,6 +345,7 @@ fn startup_deadline_on_a_trust_prompt_records_the_classified_reason() {
     }
     assert_eq!(payload["kind"], "agent_startup_failed");
     assert_eq!(payload["failure_reason"], reason);
+    assert_eq!(payload["prompt_question"], "Trust this directory?");
     let notice = worker_lifecycle_notice("Worker", Some("test"), None, &payload);
     assert_eq!(notice.lines().count(), 1);
     assert!(notice.contains(reason));

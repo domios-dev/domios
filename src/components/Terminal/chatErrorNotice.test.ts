@@ -53,6 +53,18 @@ it("preserves backend raw details for send failures and authored causes with raw
     detail: "Plain authored notice without backend details.",
     raw: "",
   });
+
+  const stalledStartup = JSON.stringify({
+    kind: "agent_startup_failed",
+    tab_state: "alive_awaiting_inspection",
+    prompt_question: "Opaque trust prompt question?",
+  });
+  notice.show(stalledStartup);
+  expect(io.report).toHaveBeenLastCalledWith({
+    title: "That didn't go through",
+    detail: "Opaque trust prompt question?",
+    raw: stalledStartup,
+  });
 });
 
 it("exposes a Details toggle on composer send failures that reveals the redacted backend cause", async () => {
