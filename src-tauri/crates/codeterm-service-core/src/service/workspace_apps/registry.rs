@@ -1048,12 +1048,12 @@ impl WorkspaceAppsRegistry {
             guard
                 .active
                 .iter()
-                .filter_map(|(id, entry)| {
+                .filter(|(_, entry)| {
                     scope_should_close(&entry.instance.scope, &ended, |id| {
                         mux.get_tab(id).is_some()
                     })
-                    .then(|| id.clone())
                 })
+                .map(|(id, _)| id.clone())
                 .collect()
         };
         for id in ids {
