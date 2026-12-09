@@ -23,15 +23,16 @@ import "./entityCard.css";
 
 const LOADING: EntityCardState = { kind: "loading" };
 
-function useEntityState(ref: EntityRef): { host: EntityCardHost | undefined; key: string; state: EntityCardState } {
-  const host = useChatBlockHost().entities;
-  const key = entityKey(ref);
-  return { host, key, state: useLiveBinding(host?.binding, key, LOADING) };
+function useEntityState(ref: EntityRef): { host: EntityCardHost | undefined; entity: EntityRef; key: string; state: EntityCardState } {
+  const { entities: host, mentionTabId } = useChatBlockHost();
+  const entity = host?.scope?.(ref, mentionTabId) ?? ref;
+  const key = entityKey(entity);
+  return { host, entity, key, state: useLiveBinding(host?.binding, key, LOADING) };
 }
 
 /** A created Team, plan, workspace or app as a live card in one shared frame. */
-export function EntityCard({ entity, source }: { entity: EntityRef; source: string }) {
-  const { host, key, state } = useEntityState(entity);
+export function EntityCard({ entity: marker, source }: { entity: EntityRef; source: string }) {
+  const { host, entity, key, state } = useEntityState(marker);
   const label = `${ENTITY_LABEL[entity.kind]} ${entity.id}`;
   const icon = REFERENCE_ICON[entity.kind];
   const name = `entity-${entity.kind}`;
@@ -40,7 +41,7 @@ export function EntityCard({ entity, source }: { entity: EntityRef; source: stri
     case "loading":
       return <BlockNotice name={name} source={source} label={label} text={`Looking for ${ENTITY_LABEL[entity.kind].toLowerCase()} ${entity.id}…`} icon={icon} />;
     case "missing":
-      return <BlockNotice name={name} source={source} label={label} text={entityMissingText(entity.kind, entity.id)} icon={icon} missing />;
+      return <BlockNotice name={name} source={source} label={label} text={state.reason ?? entityMissingText(entity.kind, entity.id)} icon={icon} missing />;
     case "unavailable":
       return <BlockNotice name={name} source={source} label={label} text={state.reason} icon={icon} />;
     case "ready":
@@ -57,7 +58,8 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
     primary: action.primary,
     run: () => host.open(key, action.id),
   }));
-  const summary = [ENTITY_LABEL[entity.kind], membersSummary(info.members), entity.peer && `on ${entity.peer}`].filter(Boolean).join(" · ");
+  const machine = info.machine ?? entity.peer;
+  const summary = [ENTITY_LABEL[entity.kind], membersSummary(info.members), machine && `on ${machine}`].filter(Boolean).join(" · ");
   return (
     <ChatBlockFrame
       name={`entity-${entity.kind}`}
@@ -70,7 +72,7 @@ function ReadyEntityCard({ entity, info, host, entityKey: key, source }: { entit
       details={(
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
           <dt>{ENTITY_LABEL[entity.kind]}</dt><dd className="m-0 break-all font-mono">{entity.id}</dd>
-          {entity.peer && <><dt>Machine</dt><dd className="m-0">{entity.peer}</dd></>}
+          {machine && <><dt>Machine</dt><dd className="m-0">{machine}</dd></>}
         </dl>
       )}
       actions={actions}
@@ -148,10 +150,11 @@ function Progress({ progress }: { progress: NonNullable<EntityCardInfo["progress
 }
 
 /** The same entity inside a sentence: a reference chip that opens it. */
-export function EntityChip({ entity }: { entity: EntityRef }) {
-  const { host, key, state } = useEntityState(entity);
-  const fullRef = entity.peer ? `${entity.kind} ${entity.id} on ${entity.peer}` : `${entity.kind} ${entity.id}`;
+export function EntityChip({ entity: marker }: { entity: EntityRef }) {
+  const { host, entity, key, state } = useEntityState(marker);
   const ready = state.kind === "ready";
+  const machine = (ready ? state.info.machine : undefined) ?? entity.peer;
+  const fullRef = machine ? `${entity.kind} ${entity.id} on ${machine}` : `${entity.kind} ${entity.id}`;
   const status = state.kind === "missing" ? "Missing" : state.kind === "unavailable" ? "Unavailable" : state.kind === "loading" && host ? "Loading" : undefined;
   return <ReferenceChip kind={entity.kind} label={ready ? state.info.title : entity.id} fullRef={fullRef}
     status={status} disabled={!ready} state={ready ? "resolved" : state.kind}

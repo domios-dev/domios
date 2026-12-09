@@ -6,6 +6,7 @@ import type { PluginBlockState, PluginLifecycleKind } from "./pluginBlockModel";
 import type { SettingBlockState, SettingValue } from "./settingBlockModel";
 import type { AgentBlockState } from "./agentBlockModel";
 import type { EntityCardState, EntityMember, EntityOpenTarget } from "./entityCardModel";
+import type { EntityRef } from "../codeterm/entityMarkers";
 import type { ChecklistBlockState } from "./checklistBlockModel";
 import type { ChoiceBlockState } from "./choiceBlockModel";
 import type { JobBlockState } from "./jobBlockModel";
@@ -82,6 +83,8 @@ export interface EntityCardHost {
   open(key: string, target: EntityOpenTarget): void | Promise<void>;
   openMember(tabId: string): void;
   renderAvatar?(member: EntityMember): React.ReactNode;
+  /** The machine a marker names when it gives none, from the chat it appears in. */
+  scope?(entity: EntityRef, chatTabId: string | undefined): EntityRef;
 }
 
 /** Crons and Blueprints keyed by id or exact name; actions use the Jobs view's own commands. */

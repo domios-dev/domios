@@ -23,11 +23,13 @@ export interface EntityCardInfo {
   members: readonly EntityMember[];
   /** Whether the thing has a board view to open. */
   board: boolean;
+  /** The paired machine it lives on; absent for this machine. */
+  machine?: string;
 }
 
 export type EntityCardState =
   | { kind: "loading" }
-  | { kind: "missing" }
+  | { kind: "missing"; reason?: string }
   | { kind: "unavailable"; reason: string }
   | { kind: "ready"; info: EntityCardInfo };
 

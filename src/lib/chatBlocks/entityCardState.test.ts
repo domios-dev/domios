@@ -5,7 +5,9 @@ import type { PlanView as Plan } from "../../components/Canvas/planProjection";
 import type { PlanIndexEntry } from "../../components/Canvas/plansApi";
 import type { ActiveAppInstance, SavedWorkspaceApp } from "../workspaceAppsTypes";
 import type { Tab, Team, Workspace } from "../types";
-import { entityCardState, type EntitySnapshot } from "./entityCardState";
+import type { BrowsedWorkspace, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
+import type { MentionPeerInventory } from "../mentionSources/peerTabs";
+import { entityCardState, peerEntityCardState, scopeEntityRef, type EntitySnapshot, type PeerEntityData } from "./entityCardState";
 
 const tab = (id: string, extra: Partial<Tab>): Tab =>
   ({ id, title: `name-${id}`, pty_id: `pty-${id}`, tab_type: "Terminal", cwd: null, agent_type: "claude", ...extra }) as Tab;
@@ -83,4 +85,62 @@ test("an app resolves by id or slug, prefers the running instance, and waits for
   assert.ok(idle.kind === "ready" && idle.info.state === "saved");
   assert.equal(read({ kind: "app", id: "nope" }, { apps: { active: [], saved: [], loaded: false } }).kind, "loading");
   assert.equal(read({ kind: "app", id: "nope" }).kind, "missing");
+});
+
+const general = (extra: Partial<PairedGeneral> = {}): PairedGeneral => ({ peerId: "peer-1", name: "machine-x", availability: "online", sessions: [], ...extra });
+const peerWorkspace = (): BrowsedWorkspace => ({
+  peerId: "peer-1",
+  workspace: { ...workspace, id: "pws", name: "peer-ws" },
+  teams: [team("team_p", { workspace_id: "pws" })],
+  tabs: [
+    { viewerId: "mesh:peer-1/o", tab: tab("o", { team_id: "team_p", role: "Manager", role_profile: "orchestrator", workspace_id: "pws" }), status: "Running" as never },
+    { viewerId: "mesh:peer-1/w", tab: tab("w", { team_id: "team_p", role: "Worker", role_profile: "worker", workspace_id: "pws" }) },
+  ],
+});
+const inventory = (extra: Partial<PairedGeneral> = {}, workspaces = [peerWorkspace()]): MentionPeerInventory => ({ generals: [general(extra)], peerWorkspaces: workspaces });
+const peerData = (extra: Partial<PeerEntityData["plans"]> = {}) => (): PeerEntityData => ({
+  plans: { plans: [plan("pl_p", { team_id: "team_p", tasks: tasks("done", "pending") })], loaded: true, error: null, ...extra },
+  apps: { active: [], saved: [], loaded: true },
+});
+const readPeer = (ref: EntityRef, peers = inventory(), data = peerData()) => peerEntityCardState(ref, peers, data, () => "provider");
+
+test("a Team on an online paired machine resolves by machine id or name, with that machine's members, plan and label", () => {
+  for (const peer of ["peer-1", "machine-x"]) {
+    const state = readPeer({ kind: "team", id: "team_p", peer });
+    assert.ok(state.kind === "ready");
+    if (state.kind !== "ready") return;
+    assert.deepEqual(state.info.members.map((member) => member.tabId), ["mesh:peer-1/o", "mesh:peer-1/w"]);
+    assert.deepEqual([state.info.progress?.done, state.info.progress?.total, state.info.board], [1, 2, true]);
+    assert.equal(state.info.machine, "machine-x");
+  }
+  const workspaceCard = readPeer({ kind: "workspace", id: "pws", peer: "peer-1" });
+  assert.ok(workspaceCard.kind === "ready" && workspaceCard.info.machine === "machine-x");
+});
+
+test("a bare marker in a remote tab's chat is scoped to that tab's machine; a local chat or an explicit peer is kept", () => {
+  assert.deepEqual(scopeEntityRef({ kind: "team", id: "team_p" }, "mesh:peer-1/tab9"), { kind: "team", id: "team_p", peer: "peer-1" });
+  assert.deepEqual(scopeEntityRef({ kind: "team", id: "team_p" }, "local-tab"), { kind: "team", id: "team_p" });
+  assert.deepEqual(scopeEntityRef({ kind: "team", id: "team_p", peer: "other" }, "mesh:peer-1/tab9"), { kind: "team", id: "team_p", peer: "other" });
+  assert.deepEqual(scopeEntityRef({ kind: "plan", id: "pl_p" }, undefined), { kind: "plan", id: "pl_p" });
+});
+
+test("an away, unknown or not yet synced machine never guesses: offline is named, reconnecting and syncing wait", () => {
+  const ref: EntityRef = { kind: "team", id: "team_p", peer: "peer-1" };
+  for (const availability of ["offline", "unreachable", "signed-out", "update-required"] as const) {
+    assert.equal(readPeer(ref, inventory({ availability })).kind, "unavailable", availability);
+  }
+  assert.equal(readPeer(ref, inventory({ cached: true })).kind, "unavailable");
+  assert.equal(readPeer({ ...ref, peer: "unknown-machine" }).kind, "unavailable");
+  assert.equal(readPeer(ref, inventory({ availability: "reconnecting" })).kind, "loading");
+  assert.equal(readPeer(ref, inventory({}, [])).kind, "loading");
+  assert.equal(readPeer({ ...ref, id: "team_gone" }).kind, "missing");
+});
+
+test("a paired machine's plan waits for its plans, and a failed read is unavailable rather than missing", () => {
+  const ref: EntityRef = { kind: "plan", id: "pl_p", peer: "peer-1" };
+  const ready = readPeer(ref);
+  assert.ok(ready.kind === "ready" && ready.info.facts.some((fact) => fact.value === "team-team_p"));
+  assert.equal(readPeer(ref, inventory(), peerData({ plans: [], loaded: false })).kind, "loading");
+  assert.equal(readPeer(ref, inventory(), peerData({ plans: [], error: "error-x" })).kind, "unavailable");
+  assert.equal(readPeer({ ...ref, id: "pl_gone" }).kind, "missing");
 });

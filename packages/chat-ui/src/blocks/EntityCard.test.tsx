@@ -118,3 +118,22 @@ test("missing, unavailable and loading entities render an inert note, and their 
     assert.deepEqual(calls, []);
   } finally { await view.close(); }
 });
+
+test("a card resolves through the host's scope for the chat it appears in, and opens that scoped entity", async () => {
+  const { host, calls } = entityHost({ "team:team_p": { kind: "ready", info: info({ board: false }) } });
+  const reads: string[] = [];
+  const scoped: EntityCardHost = {
+    ...host,
+    binding: { ...host.binding, read: (key) => { reads.push(key); return host.binding.read(key); } },
+    scope: (entity, chatTabId) => (chatTabId === "chat-tab" ? { ...entity, peer: "peer-1" } : entity),
+  };
+  const view = await mount();
+  await view.render(<ChatBlockHostProvider value={{ entities: scoped, mentionTabId: "chat-tab" }}>
+    <MessageBubble message={{ id: "m", type: "assistant", content: marker("team", "team_p") }} onOpenPlan={() => {}} />
+  </ChatBlockHostProvider>);
+  try {
+    assert.ok(reads.length > 0 && reads.every((key) => decodeEntityKey(key)?.peer === "peer-1"));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-block-action="open"]')!.click());
+    assert.deepEqual(calls, ["open:team:team_p:entity"]);
+  } finally { await view.close(); }
+});

@@ -2,8 +2,12 @@ import type { EntityCardInfo, EntityCardState, EntityFact, EntityMember, EntityR
 import type { PlanView as Plan } from "../../components/Canvas/planProjection";
 import type { PlanIndexEntry } from "../../components/Canvas/plansApi";
 import { effectiveTeamId, partitionTeamMembers } from "../../components/Sidebar/workspaceTeamModel";
+import type { GeneralAvailability, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import type { ActiveAppInstance, SavedWorkspaceApp } from "../workspaceAppsTypes";
 import type { Tab, TabStatus, Team, Workspace } from "../types";
+import { cleanMachineName } from "../machineIdentity";
+import { matchingPeers, peerMentionTabs, type MentionPeerInventory } from "../mentionSources/peerTabs";
+import { parseCompositeTabId } from "../remoteTabTransport";
 import { agentBlockInfo } from "./agentBlockState";
 
 /** Everything an entity card reads; plain snapshots so the decisions stay pure. */
@@ -85,7 +89,6 @@ function ready(info: EntityCardInfo): EntityCardState {
 }
 
 function teamState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
-  if (ref.peer) return { kind: "unavailable", reason: `This Team runs on ${ref.peer}. Open it from that machine's workspace.` };
   const team = snapshot.teams.find((candidate) => candidate.id === ref.id);
   if (!team) return missing;
   const plan = teamPlan(team.id, snapshot);
@@ -95,7 +98,7 @@ function teamState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
     state: team.lifecycle,
     members: teamMembers(team.id, snapshot),
     progress: plan ? { label: plan.title, done: plan.done, total: plan.total } : null,
-    facts: facts(["Workspace", workspaceName(team.workspace_id, snapshot)], ["Plan", plan ? null : "None yet"]),
+    facts: facts(["Workspace", workspaceName(team.workspace_id, snapshot)], ["Plan", plan || !snapshot.plansLoaded ? null : "None yet"]),
     board: plan !== null,
   });
 }
@@ -162,11 +165,91 @@ function appState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
   });
 }
 
+/** This machine's entity; a marker naming another machine resolves through `peerEntityCardState`. */
 export function entityCardState(ref: EntityRef, snapshot: EntitySnapshot): EntityCardState {
+  if (ref.peer) return { kind: "unavailable", reason: `This card lives on ${ref.peer}, which this view cannot reach.` };
   switch (ref.kind) {
     case "team": return teamState(ref, snapshot);
     case "plan": return planState(ref, snapshot);
     case "workspace": return workspaceState(ref, snapshot);
     case "app": return appState(ref, snapshot);
   }
+}
+
+/** A marker without `peer` in a remote tab's chat names that peer's entity. */
+export function scopeEntityRef(ref: EntityRef, chatTabId: string | undefined): EntityRef {
+  if (ref.peer) return ref;
+  const peer = parseCompositeTabId(chatTabId)?.peerId;
+  return peer ? { ...ref, peer } : ref;
+}
+
+/** What one paired machine's own daemon reports, read through its mesh route. */
+export interface PeerEntityData {
+  plans: { plans: readonly Plan[]; loaded: boolean; error: string | null };
+  apps: EntitySnapshot["apps"];
+}
+
+export type EntityPeer = { peer: PairedGeneral; name: string } | { reason: string };
+
+/** The paired machine a marker names, by id, installation or machine name. */
+export function resolveEntityPeer(inventory: MentionPeerInventory, ref: string): EntityPeer {
+  const peers = matchingPeers(inventory.generals, ref);
+  if (peers.length > 1) return { reason: `${ref} matches more than one paired machine.` };
+  const peer = peers[0];
+  if (!peer) return { reason: `${ref} is not a machine paired with this one.` };
+  return { peer, name: cleanMachineName(peer.name, peer.peerId) ?? peer.name };
+}
+
+const AWAY: Record<Exclude<GeneralAvailability, "online" | "reconnecting">, string> = {
+  unreachable: "unreachable",
+  offline: "offline",
+  "signed-out": "signed out",
+  "update-required": "waiting for an update",
+};
+
+/** A paired machine's Teams, tabs and workspaces as the browsed inventory shows them, in the local snapshot shape. */
+export function peerEntitySnapshot(
+  peerId: string,
+  inventory: MentionPeerInventory,
+  data: PeerEntityData,
+  providerName: EntitySnapshot["providerName"],
+): EntitySnapshot {
+  const tabs = [...peerMentionTabs(inventory, peerId)];
+  const workspaces = (inventory.peerWorkspaces ?? []).filter((row) => row.peerId === peerId);
+  return {
+    // An attached projection keeps the peer's own Team id aside; membership reads it back.
+    tabs: Object.fromEntries(tabs.map(([id, row]) => [id, { ...row.tab, team_id: row.tab.remote_team_id ?? null }])),
+    statuses: Object.fromEntries(tabs.flatMap(([id, row]) => (row.status ? [[id, row.status]] : []))),
+    teams: workspaces.flatMap((row) => row.teams),
+    workspaces: workspaces.map((row) => row.workspace),
+    plans: data.plans.plans,
+    planIndex: [],
+    plansLoaded: data.plans.loaded,
+    apps: data.apps,
+    providerName,
+  };
+}
+
+/** The same card for an entity on a paired machine; an away machine is named, never guessed at. */
+export function peerEntityCardState(
+  ref: EntityRef,
+  inventory: MentionPeerInventory,
+  data: (peerId: string) => PeerEntityData,
+  providerName: EntitySnapshot["providerName"],
+): EntityCardState {
+  const found = resolveEntityPeer(inventory, ref.peer ?? "");
+  if ("reason" in found) return { kind: "unavailable", reason: found.reason };
+  const { peer, name } = found;
+  const label = ref.kind === "app" ? "app" : ref.kind === "team" ? "Team" : ref.kind;
+  if (peer.availability === "reconnecting") return loading;
+  if (peer.availability !== "online" || peer.cached) {
+    const away = peer.availability === "online" ? "not connected yet" : AWAY[peer.availability];
+    return { kind: "unavailable", reason: `${name} is ${away}. This ${label} shows here when it is back.` };
+  }
+  if (!inventory.peerWorkspaces?.some((row) => row.peerId === peer.peerId)) return loading;
+  const peerData = data(peer.peerId);
+  if (ref.kind === "plan" && peerData.plans.error) return { kind: "unavailable", reason: `Plans on ${name} could not be read: ${peerData.plans.error}` };
+  const state = entityCardState({ ...ref, peer: undefined }, peerEntitySnapshot(peer.peerId, inventory, peerData, providerName));
+  if (state.kind === "missing") return { kind: "missing", reason: `${name} has no ${label} ${ref.id}. It may have closed.` };
+  return state.kind === "ready" ? { kind: "ready", info: { ...state.info, machine: name } } : state;
 }

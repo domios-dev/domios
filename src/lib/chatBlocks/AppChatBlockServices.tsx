@@ -8,6 +8,10 @@ import { hostAutomationAdapter, AUTOMATION_GRAPH_EVENT } from "../../components/
 import { ALL_JOBS_SCOPE } from "../../components/Automation/types";
 import { usePlanIndexOptional, useSidebarPlansOptional } from "../../components/Canvas/PlansProvider";
 import { openTeamPlanCanvas } from "../../components/Canvas/workspacePlanEntry";
+import { openRemoteTeamEffort } from "../../components/Canvas/openRemoteTeamEffort";
+import { remotePlanApi, teamPlanLookupChanged } from "../../components/Canvas/remoteTeamPlanModel";
+import { setSidebarMachineFilter } from "../../components/Sidebar/sidebarMachineFilter";
+import { peerEventRail } from "../peerEventRail";
 import { applyOpenAppPlacementAndFocus } from "../../components/Apps/workspaceAppBridgeOpenApp";
 import { launchWorkspaceApp, readAllAppsSnapshot, subscribeAllAppsSnapshot } from "../workspaceApps";
 import { createEntityCardHost } from "./entityCardHost";
@@ -98,6 +102,15 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
       }
       return resolvePeerMentionTab(inventory, id, peerIndex, mux.getState().tabs);
     };
+    const avatarTab = (id: string) => {
+      const attached = mux.getState().tabs[id];
+      const peer = !attached && id.startsWith("mesh:") ? readPeerTab(id) : undefined;
+      return attached ?? (typeof peer === "object" ? peer.tab : undefined);
+    };
+    const openTab = (workspaceId: string, tabId: string) => {
+      if (parseCompositeTabId(tabId)) live.current.setActiveTab(workspaceId, tabId);
+      else void live.current.selectTabByTab(workspaceId, tabId);
+    };
     const activeWorkspace = () => {
       const state = mux.getState();
       return state.workspaces.find((workspace) => workspace.id === state.active_workspace_id) ?? state.workspaces[0] ?? null;
@@ -144,9 +157,7 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
         mux, plans: plainPlans, taskReferences:references, readPeerTab, watchPeerTabs: peerTabs.subscribe,
         providerName: (id) => getAgentDescriptor(id)?.display_name,
         renderAvatar: (value) => {
-          const attached = mux.getState().tabs[value.id];
-          const peer = !attached && value.id.startsWith("mesh:") ? readPeerTab(value.id) : undefined;
-          const tab = attached ?? (typeof peer === "object" ? peer.tab : undefined);
+          const tab = avatarTab(value.id);
           return value.tabKind === "agent" ? <AgentIcon providerId={value.providerId} tab={tab} style={{ width: 12, height: 12 }} />
             : value.tabKind === "browser" && value.state === "closed" ? undefined
             : value.tabKind === "browser" || value.tabKind === "surface" ? <SurfaceIcon backing={surfaceBacking(tab)} size={11} /> : undefined;
@@ -160,10 +171,7 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
           return () => stops.forEach((stop) => stop());
         },
         openPlan: (target) => live.current.navigate(target),
-        openTab: (workspaceId, tabId) => {
-          if (parseCompositeTabId(tabId)) live.current.setActiveTab(workspaceId, tabId);
-          else void live.current.selectTabByTab(workspaceId, tabId);
-        },
+        openTab,
         openBlueprint: (workspaceId, teamId, blueprintId) => requestOpenJob({ workspaceId, target: { teamId, blueprintId } }),
       }),
       agents: createAgentBlockHost({
@@ -173,11 +181,20 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
         selectTab: (workspaceId, tabId) => live.current.selectTabByTab(workspaceId, tabId),
         interrupt: (args) => invoke("interrupt_agent", args),
       }),
-      entities: { renderAvatar: (member) => <AgentIcon providerId={member.providerId} tab={mux.getState().tabs[member.tabId]} style={{ width: 14, height: 14 }} />, ...createEntityCardHost({
+      entities: { renderAvatar: (member) => <AgentIcon providerId={member.providerId} tab={avatarTab(member.tabId)} style={{ width: 14, height: 14 }} />, ...createEntityCardHost({
         mux: muxSource,
         plans: plansFeed,
         planIndex: planIndexFeed,
-        apps: { read: readAllAppsSnapshot, subscribe: subscribeAllAppsSnapshot },
+        apps: { read: () => readAllAppsSnapshot(), subscribe: (listener) => subscribeAllAppsSnapshot(listener) },
+        peers: {
+          inventory: peerTabs,
+          readPlans: (peerId, signal) => fetchPlans(remotePlanApi(live.current.api, peerId), signal),
+          observePlans: (peerId, changed) => peerEventRail.observe(peerId, (event) => {
+            if (event.type === "invalidate") changed("invalidated");
+            else if (teamPlanLookupChanged(event)) changed("changed");
+          }),
+          apps: { read: readAllAppsSnapshot, subscribe: (peerId, listener) => subscribeAllAppsSnapshot(listener, peerId) },
+        },
         providerName: (agentType) => getAgentDescriptor(agentType)?.display_name ?? null,
         navigate: {
           openTeam: ({ workspaceId, teamId, managerTabId, planId, board }) => {
@@ -186,11 +203,13 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
           },
           openPlan: (planId, full) => live.current.navigate({ planId, presentation: full ? "full" : "side" }),
           openWorkspace: (workspaceId) => live.current.setActiveWorkspace(workspaceId),
-          openApp: async ({ active, saved }) => {
-            if (active) return applyOpenAppPlacementAndFocus(active);
-            if (saved) applyOpenAppPlacementAndFocus(await launchWorkspaceApp(saved.slug, saved.scope ?? { kind: "general" }, saved.workspace_id));
+          openApp: async ({ active, saved }, peerId) => {
+            if (active) return applyOpenAppPlacementAndFocus(active, peerId);
+            if (saved) applyOpenAppPlacementAndFocus(await launchWorkspaceApp(saved.slug, saved.scope ?? { kind: "general" }, saved.workspace_id, peerId), peerId);
           },
-          selectTab: (workspaceId, tabId) => void live.current.selectTabByTab(workspaceId, tabId),
+          selectTab: openTab,
+          openPeerTeam: ({ peerId, teamId, name, planId, board }) => openRemoteTeamEffort({ peerId, teamId, name, planId, jump: board ? { view: "board" } : undefined }),
+          openPeerWorkspace: (peerId, machine) => setSidebarMachineFilter({ id: peerId, name: machine }),
         },
       }) },
       jobs: createJobBlockHost(jobsStore, {

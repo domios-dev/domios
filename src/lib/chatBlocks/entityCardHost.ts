@@ -1,22 +1,43 @@
-import { decodeEntityKey, type EntityCardHost, type EntityCardState } from "@codeterm/chat-ui";
+import { decodeEntityKey, type EntityCardHost, type EntityCardState, type EntityKind, type EntityRef } from "@codeterm/chat-ui";
+import type { PlanView as Plan } from "../../components/Canvas/planProjection";
 import type { PlanIndexEntry } from "../../components/Canvas/plansApi";
 import { partitionTeamMembers, effectiveTeamId } from "../../components/Sidebar/workspaceTeamModel";
+import { peerMentionTabs, type MentionPeerInventory } from "../mentionSources/peerTabs";
+import { parseCompositeTabId } from "../remoteTabTransport";
 import { selectTeamStaffingManager } from "../teamActions";
 import type { ActiveAppInstance, SavedWorkspaceApp, WorkspaceAppsSnapshot } from "../workspaceAppsTypes";
 import type { MultiplexerState, TabStatus } from "../types";
 import { resolveTabRef } from "./agentBlockState";
-import { entityCardState, findApp, planFacts, teamPlan, type EntitySnapshot } from "./entityCardState";
+import {
+  entityCardState, findApp, peerEntityCardState, peerEntitySnapshot, planFacts, resolveEntityPeer, scopeEntityRef, teamPlan,
+  type EntitySnapshot, type PeerEntityData,
+} from "./entityCardState";
 import type { PlansSnapshot } from "./tasksBlockHost";
 import type { ValueFeed } from "./valueFeed";
 
 type MuxSnapshot = Pick<MultiplexerState, "tabs" | "workspaces" | "teams"> & { tabStatuses?: Record<string, TabStatus> };
+type FoundApp = { active?: ActiveAppInstance; saved?: SavedWorkspaceApp };
 
 export interface EntityCardNavigation {
   openTeam(target: { workspaceId: string; teamId: string; managerTabId: string | null; planId?: string; board: boolean }): void;
   openPlan(planId: string, board: boolean): void;
   openWorkspace(workspaceId: string): void;
-  openApp(app: { active?: ActiveAppInstance; saved?: SavedWorkspaceApp }): void | Promise<void>;
+  openApp(app: FoundApp, peerId?: string): void | Promise<void>;
+  /** Also takes a paired machine's tab by its `mesh:` id and that machine's workspace id. */
   selectTab(workspaceId: string, tabId: string): void;
+  openPeerTeam(target: { peerId: string; teamId: string; name: string; planId?: string; board: boolean }): void;
+  openPeerWorkspace(peerId: string, machine: string): void;
+}
+
+/** A paired machine's plans changed, or its connection was replaced and what was read no longer holds. */
+export type PeerPlansChange = "changed" | "invalidated";
+
+/** Paired machines, read through the routes remote tabs and Teams already use. */
+export interface EntityPeerSources {
+  inventory: ValueFeed<MentionPeerInventory>;
+  readPlans(peerId: string, signal: AbortSignal): Promise<readonly Plan[]>;
+  observePlans(peerId: string, changed: (change: PeerPlansChange) => void): () => void;
+  apps: { read(peerId: string): WorkspaceAppsSnapshot; subscribe(peerId: string, listener: () => void): () => void };
 }
 
 export interface EntityCardSources {
@@ -24,20 +45,41 @@ export interface EntityCardSources {
   plans: ValueFeed<PlansSnapshot>;
   planIndex: ValueFeed<readonly PlanIndexEntry[]>;
   apps: { read(): WorkspaceAppsSnapshot; subscribe(listener: () => void): () => void };
+  peers?: EntityPeerSources;
   providerName(agentType: string): string | null;
   navigate: EntityCardNavigation;
 }
 
-/** Entity cards read the mux, plan and app stores live; Open uses the same navigation the sidebar rows use. */
+interface PeerPlans { value: PeerEntityData["plans"]; holders: number; controller: AbortController | null; queued: boolean; stop(): void }
+interface PeerHold { ref: EntityRef; peerId: string | null; release(): void }
+
+const NO_PLANS: PeerEntityData["plans"] = { plans: [], loaded: false, error: null };
+
+function managerOf(snapshot: EntitySnapshot, teamId: string): string | null {
+  const members = Object.values(snapshot.tabs).filter((tab) => effectiveTeamId(tab) === teamId).map((tab, index) => ({ tab, index }));
+  return selectTeamStaffingManager(partitionTeamMembers(members).managers.map((member) => member.tab));
+}
+
+/** Entity cards read the mux, plan and app stores live, a paired machine's through its mesh route; Open uses the sidebar rows' navigation. */
 export function createEntityCardHost(sources: EntityCardSources): EntityCardHost {
+  const { peers, navigate } = sources;
   const states = new Map<string, EntityCardState>();
   const listeners = new Set<() => void>();
+  const peerPlans = new Map<string, PeerPlans>();
+  const holds = new Set<PeerHold>();
+  let stopInventory: (() => void) | null = null;
+  let peerRevision = 0;
   let cachedInputs: readonly unknown[] = [];
-  const snapshot = (): EntitySnapshot => {
+  const peerChanged = () => {
+    peerRevision += 1;
+    for (const listener of [...listeners]) listener();
+  };
+
+  const local = (): EntitySnapshot => {
     const mux = sources.mux.getState();
     const plans = sources.plans.get();
     const apps = sources.apps.read();
-    const inputs = [mux.tabs, mux.tabStatuses, mux.teams, mux.workspaces, plans, sources.planIndex.get(), apps];
+    const inputs = [mux.tabs, mux.tabStatuses, mux.teams, mux.workspaces, plans, sources.planIndex.get(), apps, peers?.inventory.get(), peerRevision];
     if (inputs.some((input, index) => input !== cachedInputs[index])) {
       cachedInputs = inputs;
       states.clear();
@@ -48,25 +90,147 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
       apps, providerName: sources.providerName,
     };
   };
+  const peerData = (peerId: string): PeerEntityData => ({
+    plans: peerPlans.get(peerId)?.value ?? NO_PLANS,
+    apps: peers?.apps.read(peerId) ?? { active: [], saved: [], loaded: false },
+  });
+
+  const loadPlans = (peerId: string, entry: PeerPlans) => {
+    if (!peers) return;
+    if (entry.controller) {
+      entry.queued = true;
+      return;
+    }
+    const controller = new AbortController();
+    entry.controller = controller;
+    const settle = (value: PeerEntityData["plans"]) => {
+      if (entry.controller !== controller) return;
+      entry.controller = null;
+      entry.value = value;
+      peerChanged();
+      if (entry.queued) {
+        entry.queued = false;
+        loadPlans(peerId, entry);
+      }
+    };
+    peers.readPlans(peerId, controller.signal).then(
+      (plans) => settle({ plans, loaded: true, error: null }),
+      (cause: unknown) => settle({ plans: [], loaded: true, error: cause instanceof Error ? cause.message : String(cause) }),
+    );
+  };
+  const holdPlans = (peerId: string): (() => void) => {
+    if (!peers) return () => {};
+    let entry = peerPlans.get(peerId);
+    if (!entry) {
+      const created: PeerPlans = { value: NO_PLANS, holders: 0, controller: null, queued: false, stop: () => {} };
+      created.stop = peers.observePlans(peerId, (change) => {
+        if (change === "changed") return loadPlans(peerId, created);
+        created.controller?.abort();
+        created.controller = null;
+        created.queued = false;
+        created.value = NO_PLANS;
+        peerChanged();
+      });
+      peerPlans.set(peerId, created);
+      loadPlans(peerId, created);
+      entry = created;
+    }
+    const held = entry;
+    held.holders += 1;
+    return () => {
+      held.holders -= 1;
+      if (held.holders > 0) return;
+      held.stop();
+      held.controller?.abort();
+      peerPlans.delete(peerId);
+    };
+  };
+  const holdPeer = (peerId: string, kind: EntityKind): (() => void) => {
+    if (kind === "app") return peers?.apps.subscribe(peerId, peerChanged) ?? (() => {});
+    return kind === "workspace" ? () => {} : holdPlans(peerId);
+  };
+  // A machine named by `peer=` may only resolve once the paired inventory arrives.
+  const syncHolds = () => {
+    if (!peers) return;
+    for (const hold of holds) {
+      const found = resolveEntityPeer(peers.inventory.get(), hold.ref.peer ?? "");
+      const peerId = "peer" in found ? found.peer.peerId : null;
+      if (peerId === hold.peerId) continue;
+      hold.release();
+      hold.peerId = peerId;
+      hold.release = peerId ? holdPeer(peerId, hold.ref.kind) : () => {};
+    }
+  };
+  const retainPeer = (ref: EntityRef): (() => void) => {
+    if (!peers) return () => {};
+    const hold: PeerHold = { ref, peerId: null, release: () => {} };
+    holds.add(hold);
+    stopInventory ??= peers.inventory.subscribe(syncHolds);
+    syncHolds();
+    return () => {
+      hold.release();
+      holds.delete(hold);
+      if (holds.size) return;
+      stopInventory?.();
+      stopInventory = null;
+    };
+  };
+
+  const openOnPeer = (ref: EntityRef, board: boolean): void | Promise<void> => {
+    if (!peers) return;
+    const inventory = peers.inventory.get();
+    const found = resolveEntityPeer(inventory, ref.peer ?? "");
+    if ("reason" in found) return Promise.reject(new Error(found.reason));
+    const peerId = found.peer.peerId;
+    const snapshot = peerEntitySnapshot(peerId, inventory, peerData(peerId), sources.providerName);
+    const openTeam = (teamId: string | null, planId: string | undefined): boolean => {
+      const team = snapshot.teams.find((candidate) => candidate.id === teamId);
+      if (!team) return false;
+      navigate.openPeerTeam({ peerId, teamId: team.id, name: team.name?.trim() || teamPlan(team.id, snapshot)?.title || "Team", planId, board });
+      return true;
+    };
+    switch (ref.kind) {
+      case "team":
+        openTeam(ref.id, teamPlan(ref.id, snapshot)?.id);
+        return;
+      case "plan":
+        // A paired machine shows a plan only inside its Team.
+        if (!openTeam(planFacts(ref.id, snapshot)?.teamId ?? null, ref.id)) return Promise.reject(new Error(`Open this plan on ${found.name}.`));
+        return;
+      case "workspace": return navigate.openPeerWorkspace(peerId, found.name);
+      case "app": {
+        const app = findApp(ref.id, snapshot.apps);
+        return app ? navigate.openApp(app, peerId) : undefined;
+      }
+    }
+  };
 
   return {
+    scope: scopeEntityRef,
     binding: {
       subscribe(listener) {
         listeners.add(listener);
         const stops = [sources.mux.subscribe(listener), sources.plans.subscribe(listener), sources.planIndex.subscribe(listener)];
+        if (peers) stops.push(peers.inventory.subscribe(listener));
         return () => {
           listeners.delete(listener);
           stops.forEach((stop) => stop());
         };
       },
-      // Only app cards load and watch the app list.
-      retain: (key) => (decodeEntityKey(key)?.kind === "app" ? sources.apps.subscribe(() => [...listeners].forEach((listener) => listener())) : () => {}),
+      // Only app cards watch the app list; only a paired machine's cards read it remotely.
+      retain(key) {
+        const ref = decodeEntityKey(key);
+        if (ref?.peer) return retainPeer(ref);
+        return ref?.kind === "app" ? sources.apps.subscribe(() => [...listeners].forEach((listener) => listener())) : () => {};
+      },
       read(key) {
-        const current = snapshot();
+        const current = local();
         let state = states.get(key);
         if (!state) {
           const ref = decodeEntityKey(key);
-          state = ref ? entityCardState(ref, current) : { kind: "missing" };
+          state = !ref ? { kind: "missing" }
+            : ref.peer && peers ? peerEntityCardState(ref, peers.inventory.get(), peerData, sources.providerName)
+            : entityCardState(ref, current);
           states.set(key, state);
         }
         return state;
@@ -76,14 +240,13 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
     open(key, target) {
       const ref = decodeEntityKey(key);
       if (!ref) return;
-      const current = snapshot();
       const board = target === "board";
+      if (ref.peer) return openOnPeer(ref, board);
+      const current = local();
       const openTeam = (teamId: string | null, planId: string | undefined): boolean => {
         const team = current.teams.find((candidate) => candidate.id === teamId);
         if (!team) return false;
-        const members = Object.values(current.tabs).filter((tab) => effectiveTeamId(tab) === team.id).map((tab, index) => ({ tab, index }));
-        const managerTabId = selectTeamStaffingManager(partitionTeamMembers(members).managers.map((member) => member.tab));
-        sources.navigate.openTeam({ workspaceId: team.workspace_id, teamId: team.id, managerTabId, planId, board });
+        navigate.openTeam({ workspaceId: team.workspace_id, teamId: team.id, managerTabId: managerOf(current, team.id), planId, board });
         return true;
       };
       switch (ref.kind) {
@@ -92,12 +255,12 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
           return;
         case "plan":
           // A plan's board lives in its Team's view; a teamless plan opens in full instead.
-          if (!board || !openTeam(planFacts(ref.id, current)?.teamId ?? null, ref.id)) sources.navigate.openPlan(ref.id, board);
+          if (!board || !openTeam(planFacts(ref.id, current)?.teamId ?? null, ref.id)) navigate.openPlan(ref.id, board);
           return;
-        case "workspace": return sources.navigate.openWorkspace(ref.id);
+        case "workspace": return navigate.openWorkspace(ref.id);
         case "app": {
           const found = findApp(ref.id, current.apps);
-          return found ? sources.navigate.openApp(found) : undefined;
+          return found ? navigate.openApp(found) : undefined;
         }
       }
     },
@@ -105,7 +268,10 @@ export function createEntityCardHost(sources: EntityCardSources): EntityCardHost
       const { tabs, workspaces } = sources.mux.getState();
       const tab = resolveTabRef(tabs, tabId);
       const workspaceId = tab && (workspaces.find((workspace) => workspace.tabs.includes(tab.id))?.id ?? tab.workspace_id);
-      if (tab && workspaceId) sources.navigate.selectTab(workspaceId, tab.id);
+      if (tab && workspaceId) return navigate.selectTab(workspaceId, tab.id);
+      const remote = parseCompositeTabId(tabId);
+      const row = remote && peers ? peerMentionTabs(peers.inventory.get(), remote.peerId).get(tabId) : undefined;
+      if (row) navigate.selectTab(row.workspaceId, tabId);
     },
   };
 }

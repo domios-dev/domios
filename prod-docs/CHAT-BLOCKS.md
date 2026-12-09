@@ -30,8 +30,11 @@ Here is the Team I created for you:
 ```
 
 Use `<domios type="plan" id="pl_xxx" />`, `<domios type="workspace" id="WORKSPACE_ID" />`
-or `<domios type="app" id="APP_ID_OR_SLUG" />` the same way. A Team on a mesh
-peer takes `peer="PEER"`; its card tells the user to open it on that machine.
+or `<domios type="app" id="APP_ID_OR_SLUG" />` the same way. When you run on a
+mesh peer, a bare id resolves on your machine, so the owner sees the same live
+card from theirs. To show something on another paired machine, add
+`peer="PEER"` (its id or machine name). If that machine is offline or
+unreachable, the card says so and names it.
 A missing or closed one shows that plainly, so post the card right after
 creating it, with the id the CLI printed. A marker in a list item, quote or
 table stays a chip.
@@ -459,4 +462,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 27 -->
+<!-- revision: 28 -->
