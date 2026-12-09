@@ -838,6 +838,7 @@ fn is_tool_owned_path(path: &str) -> bool {
 fn git_command(cwd: &Path) -> Command {
     let mut command = Command::new("git");
     command.current_dir(cwd);
+    codeterm_util::process_util::no_window_std(&mut command);
     sanitize_git_environment(&mut command);
     command
 }

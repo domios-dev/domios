@@ -23,9 +23,10 @@ try {
         if ($null -eq $desktop) { throw 'DEV requires an interactive Explorer desktop' }
         [DevDesktop]::ValidateDesktopWindow($window)
         $application = $desktop.Document.Application
+        $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
         $launch = [Action[string,string,string]] {
             param($executable, $arguments, $directory)
-            $application.ShellExecute($executable, $arguments, $directory, 'open', 0)
+            $application.ShellExecute($conhost, ('--headless ' + [DevAppProcess]::Quote($executable) + ' ' + $arguments), $directory, 'open', 0)
         }
         exit [DevDesktop]::RunController($PSCommandPath, $App, $powershell, $launch)
     }

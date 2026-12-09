@@ -7,6 +7,8 @@ mod autostart;
 pub use autostart::refresh_owned_linux_unit;
 #[cfg(target_os = "macos")]
 pub use autostart::refresh_owned_macos_agent;
+#[cfg(target_os = "windows")]
+pub use autostart::refresh_owned_windows_task;
 pub mod clipboard_files;
 pub mod commands;
 mod update;

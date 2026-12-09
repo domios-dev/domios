@@ -1,4 +1,4 @@
-# Caller: skill github-release
+﻿# Caller: skill github-release
 # Install codeterm from a local NSIS installer, replacing the running daemon.
 #
 # Usage:
@@ -27,21 +27,33 @@ if (-not (Test-Path $Installer)) {
     exit 1
 }
 
+function Quote-PsSingle([string]$Value) {
+    "'" + $Value.Replace("'", "''") + "'"
+}
+
 $scriptPath = $PSCommandPath
 if (-not $Worker) {
     $outLog = "$LogPath.out"
     $errLog = "$LogPath.err"
+    $resolvedInstaller = (Resolve-Path -LiteralPath $Installer).Path
     Remove-Item -LiteralPath $outLog, $errLog -ErrorAction SilentlyContinue
-    $args = @(
+    # Redirect inside the hosted PowerShell so conhost --headless never binds the caller's ConPTY handles.
+    $workerCommand = "& {0} -Installer {1} -Worker -LogPath {2} 6>&1 1> {3} 2> {4}" -f `
+        (Quote-PsSingle $scriptPath), `
+        (Quote-PsSingle $resolvedInstaller), `
+        (Quote-PsSingle $LogPath), `
+        (Quote-PsSingle $outLog), `
+        (Quote-PsSingle $errLog)
+    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    $conhostArgs = @(
+        '--headless',
+        'powershell.exe',
         '-NoProfile',
         '-ExecutionPolicy', 'Bypass',
-        '-File', "`"$scriptPath`"",
-        '-Installer', "`"$((Resolve-Path $Installer).Path)`"",
-        '-Worker',
-        '-LogPath', "`"$LogPath`""
+        '-Command', ('"' + $workerCommand.Replace('"', '\"') + '"')
     )
     Write-Host "[self-install] Spawning detached installer helper..."
-    Start-Process -FilePath 'powershell.exe' -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog | Out-Null
+    Start-Process -FilePath $conhost -ArgumentList $conhostArgs | Out-Null
     Write-Host "[self-install] Helper started. This Domios instance will restart."
     Write-Host "[self-install] Logs: $outLog / $errLog"
     exit 0

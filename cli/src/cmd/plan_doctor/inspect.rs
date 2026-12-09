@@ -69,11 +69,12 @@ fn canonical_project_path(project_root: &Path, plan: &Value) -> PathBuf {
 }
 
 fn worktree_roots(project_root: &Path) -> Vec<PathBuf> {
-    let Ok(out) = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .current_dir(project_root)
-        .args(["worktree", "list", "--porcelain"])
-        .output()
-    else {
+        .args(["worktree", "list", "--porcelain"]);
+    codeterm_util::process_util::no_window_std(&mut command);
+    let Ok(out) = command.output() else {
         return vec![];
     };
     if !out.status.success() {
