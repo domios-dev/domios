@@ -54,12 +54,34 @@ export function decideComposerAutoFocus(input: ComposerAutoFocusInput): Composer
   return { shouldFocus: true, reason: "focus" };
 }
 
+export interface FocusSelectionSnapshot {
+  workspaces: ReadonlyArray<{ id: string; tabs: readonly string[]; active_tab_id?: string | null }>;
+  tabs: Readonly<Record<string, unknown>>;
+  active_workspace_id: string | null;
+  activeTabIds: Readonly<Record<string, string | undefined>>;
+  focused_tab_id: string | null;
+}
+
+export function activeFocusTabId(state: FocusSelectionSnapshot): string | null {
+  const activeWorkspace = state.active_workspace_id
+    ? state.workspaces.find((ws) => ws.id === state.active_workspace_id)
+    : undefined;
+  const selectedTabId = state.active_workspace_id
+    ? state.activeTabIds[state.active_workspace_id] ?? activeWorkspace?.active_tab_id ?? null
+    : null;
+  const focusedTabId = state.focused_tab_id;
+  if (focusedTabId && focusedTabId in state.tabs && (!activeWorkspace || activeWorkspace.tabs.includes(focusedTabId))) {
+    return focusedTabId;
+  }
+  return selectedTabId ?? (focusedTabId && focusedTabId in state.tabs ? focusedTabId : null);
+}
+
 export function isBackgroundSelectionActivation(
   selectionOrigin: SelectionOrigin | undefined,
   selectionSeq: number | undefined,
   lastSeenSelectionSeq: number | null,
 ): boolean {
-  if (selectionOrigin !== "background") return false;
+  if (selectionOrigin === "user") return false;
   if (selectionSeq === undefined) return true;
   return selectionSeq !== lastSeenSelectionSeq;
 }

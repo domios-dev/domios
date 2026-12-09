@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { MuxStateStore } from "../../store/multiplexer/selectorStore";
 import {
+  activeFocusTabId,
   classifyActiveElement,
   decideComposerAutoFocus,
   hasOpenExternalModalDialog,
@@ -36,7 +37,8 @@ export function useComposerAutoFocus({
     const prev = prevActivationRef.current;
     prevActivationRef.current = { tabId, isActive };
 
-    const { selectionOrigin, selectionSeq } = muxStore.getState();
+    const muxState = muxStore.getState();
+    const { selectionOrigin, selectionSeq } = muxState;
     const justActivated = isActive && (prev === null || !prev.isActive || prev.tabId !== tabId);
     const userInitiated = !isBackgroundSelectionActivation(
       selectionOrigin,
@@ -46,6 +48,7 @@ export function useComposerAutoFocus({
     lastSeenSelectionSeqRef.current = selectionSeq ?? null;
 
     if (!justActivated) return;
+    if (activeFocusTabId(muxState) !== tabId) return;
 
     const tryFocus = (): boolean => {
       const textarea = textareaRef.current;

@@ -343,7 +343,7 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
       return {
         ...state,
         active_workspace_id: action.id,
-        selectionNavigated: state.selectionNavigated || action.source === "user",
+        selectionNavigated: state.selectionNavigated || action.source === "user" || action.source === "restore",
         selectionOrigin: action.source === "restore" ? "background" : "user",
         selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
@@ -535,7 +535,7 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
       return {
         ...state,
         activeTabIds: { ...state.activeTabIds, [action.workspaceId]: action.tabId },
-        selectionNavigated: state.selectionNavigated || action.source === "user",
+        selectionNavigated: state.selectionNavigated || action.source === "user" || action.source === "restore",
         selectionOrigin: action.source === "restore" ? "background" : "user",
         selectionSeq: (state.selectionSeq ?? 0) + 1,
       };

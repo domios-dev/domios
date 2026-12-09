@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
 import {
+  activeFocusTabId,
   classifyActiveElement,
   decideComposerAutoFocus,
   hasOpenExternalModalDialog,
@@ -11,6 +12,7 @@ import {
   isWindowFocused,
   type ComposerAutoFocusInput,
 } from "./composerAutoFocus";
+import { buildInitialState } from "../../store/multiplexer/initialState";
 import { reducer } from "../../store/multiplexer/reducer";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 
@@ -57,13 +59,38 @@ test("rejects every negative guard with its exact reason", () => {
   }
 });
 
-test("background selection activation tracks sequence transitions cleanly", () => {
-  assert.equal(isBackgroundSelectionActivation(undefined, undefined, null), false);
+test("background selection activation treats undefined origin and initial boot state as background", () => {
+  const initial = buildInitialState();
+  assert.equal(initial.selectionOrigin, "background");
+  assert.equal(initial.selectionSeq, 0);
+  assert.equal(isBackgroundSelectionActivation(initial.selectionOrigin, initial.selectionSeq, null), true);
+  assert.equal(isBackgroundSelectionActivation(undefined, undefined, null), true);
+  assert.equal(isBackgroundSelectionActivation(undefined, 0, null), true);
   assert.equal(isBackgroundSelectionActivation("user", 2, 1), false);
   assert.equal(isBackgroundSelectionActivation("background", undefined, null), true);
   assert.equal(isBackgroundSelectionActivation("background", 1, null), true);
   assert.equal(isBackgroundSelectionActivation("background", 2, 1), true);
   assert.equal(isBackgroundSelectionActivation("background", 1, 1), false);
+});
+
+test("activeFocusTabId picks the active workspace's focused or selected tab across docked and workspace switches", () => {
+  const tabs = { "tab-docked": {}, "tab-selected": {}, "tab-other-ws": {} };
+  const workspaces = [
+    { id: "ws-1", tabs: ["tab-docked", "tab-selected"], active_tab_id: "tab-selected" },
+    { id: "ws-2", tabs: ["tab-other-ws"], active_tab_id: "tab-other-ws" },
+  ];
+  assert.equal(activeFocusTabId({
+    workspaces, tabs, active_workspace_id: "ws-1", activeTabIds: { "ws-1": "tab-selected", "ws-2": "tab-other-ws" }, focused_tab_id: "tab-selected",
+  }), "tab-selected");
+  assert.equal(activeFocusTabId({
+    workspaces, tabs, active_workspace_id: "ws-1", activeTabIds: { "ws-1": "tab-selected", "ws-2": "tab-other-ws" }, focused_tab_id: "tab-docked",
+  }), "tab-docked");
+  assert.equal(activeFocusTabId({
+    workspaces, tabs, active_workspace_id: "ws-2", activeTabIds: { "ws-1": "tab-selected", "ws-2": "tab-other-ws" }, focused_tab_id: "tab-selected",
+  }), "tab-other-ws");
+  assert.equal(activeFocusTabId({
+    workspaces, tabs, active_workspace_id: "ws-1", activeTabIds: { "ws-1": "tab-selected" }, focused_tab_id: "tab-closed",
+  }), "tab-selected");
 });
 
 test("detects coarse pointer and no-hover media queries", () => {
@@ -186,6 +213,11 @@ test("multiplexer reducer distinguishes user tab switches from background snapsh
   assert.equal(backgroundSwitch.selectionOrigin, "background");
   assert.ok((backgroundSwitch.selectionSeq ?? 0) > userSeq);
 
-  const restoreSwitched = reducer(userSwitched, { type: "SET_ACTIVE_TAB", workspaceId: "ws-1", tabId: "tab-a", source: "restore" });
+  const restoreWs = reducer(initial, { type: "SET_ACTIVE_WORKSPACE", id: "ws-1", source: "restore" });
+  assert.equal(restoreWs.selectionOrigin, "background");
+  assert.equal(restoreWs.selectionNavigated, true);
+
+  const restoreSwitched = reducer(initial, { type: "SET_ACTIVE_TAB", workspaceId: "ws-1", tabId: "tab-a", source: "restore" });
   assert.equal(restoreSwitched.selectionOrigin, "background");
+  assert.equal(restoreSwitched.selectionNavigated, true);
 });
