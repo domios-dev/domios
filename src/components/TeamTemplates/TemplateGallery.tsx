@@ -10,7 +10,7 @@ import { nativeBridge } from "../../lib/nativeBridge";
 import { useTauriFileDrop } from "../../hooks/terminal/useTauriFileDrop";
 import { galleryEntries, templatePurpose, templateSource, templateTitle, type GalleryFilter, type TemplateSummary } from "../../lib/teamTemplates/startModel";
 import { folderEntryPath, storedZip } from "../../lib/teamTemplates/storedZip";
-import { TemplateDetail } from "./TemplateDetail";
+import { CurrentChip, TemplateDetail } from "./TemplateDetail";
 import { TemplateIcon } from "./TemplateIcon";
 import { TemplateTrust } from "./TemplateTrust";
 import { PinnedFooter } from "./PinnedFooter";
@@ -110,7 +110,7 @@ function TemplateCard({ summary, selected, current, status, confirming, choice, 
             <span className="flex min-w-0 items-center gap-1.5">
               {/* Narrow rows give the title two lines rather than cutting it after a word or two. */}
               <span className="truncate text-[13px] font-medium max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:break-words">{title}</span>
-              {current && <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--ct-accent)_14%,transparent)] px-1.5 text-[10.5px] font-medium leading-[16px] text-[var(--ct-accent)]" data-testid="template-card-current">Current</span>}
+              {current && <CurrentChip />}
               {showSource && <span className="flex min-w-0 max-w-[55%] shrink-0 text-[11px] text-[var(--ct-muted-fg)]" data-testid="template-card-source">
                 <TemplateTrust summary={summary} inline />
               </span>}
