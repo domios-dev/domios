@@ -128,6 +128,14 @@ export {
 export { ECHO_SKEW_MS, matchedOptimisticEchoes, collapseDuplicateUserMessages, type OptimisticEcho } from "./dedupe";
 export { presentedAttachmentSegments } from "./attachmentPresentation";
 export { mergeById } from "./merge";
+export {
+  liveRowHash,
+  liveRowHashHex,
+  resolveLiveRowAppends,
+  type LiveRowAppend,
+  type LiveRowAppendResult,
+  type LiveRowHashCache,
+} from "./liveRowAppend";
 export { timestampMs } from "./time";
 export { orderTimelineItems, type TimelineOrderItem } from "./timelineOrder";
 export {

@@ -197,7 +197,7 @@ Direct wallpaper setting and SVG application by a non-owner return 403 `wallpape
 | POST | `/api/stream-mux/{session}/channels` | `{channel, path}` | Attach a `relay-stream` or `/api/output/stream` path as a channel; its frames, cursor and refusal arrive on the session stream. Unknown session → `410`. |
 | DELETE | `/api/stream-mux/{session}/channels/{channel}` | — | Release one channel (idempotent). |
 | POST | `/api/stream-mux/{session}/credit` | `{received}` | Acknowledge the cumulative count of credited bulk frames so the session releases more bulk traffic. `204`; unknown session → `410`, another client → `403`. |
-| POST | `/api/stream-mux/{session}/requests/{id}` | raw body; headers `x-domios-mux-path`, `x-domios-mux-method`, `x-domios-mux-class: interactive\|bulk`, optional `x-domios-mux-cancellable: 1` | Run one REST call through the session: the server acknowledges at once and streams the response as frames for channel `{id}`. Bodies are size-capped (`413`); attachment uploads get the larger upload limit. |
+| POST | `/api/stream-mux/{session}/requests/{id}` | raw body; headers `x-domios-mux-path`, `x-domios-mux-method`, `x-domios-mux-class: interactive\|bulk`, optional `x-domios-mux-cancellable: 1` | Run one REST call through the session: the server acknowledges at once and streams the response as frames for channel `{id}`. Bodies are size-capped (`413`); attachment uploads get the larger upload limit. A valid single-line `application/json` response body that fits one text frame arrives as one `{channel, json}` frame holding the parsed value; other bodies arrive as `chunk` frames. For such a body a browser reads the parsed value as-is, so its raw text is a re-serialization: whitespace, number forms, escapes and key order may differ from the daemon's bytes. |
 | DELETE | `/api/stream-mux/{session}/requests/{id}` | — | Cancel a request started above; only requests admitted as cancellable are aborted (idempotent). |
 | GET | `/api/mesh/relay-asset/{peer}/{*path}` | `?token=<LOCAL>` | Read-only, `plugins/{id}/ui/*`-scoped byte proxy for a peer's plugin-UI iframe. |
 | GET | `/api/mesh/relay-media/{peer}/{tab}/{lease}` | — | Signed read-only proxy (GET/HEAD, single byte Range) to a paired peer's `/api/tabs/{tab}/media/{lease}`. |
@@ -251,4 +251,4 @@ Session changes retain caller and binding checks. Provider hook ingress methods:
 
 `POST /api/tabs` with `cmd` returns the created tab id and `command_submission`. `submitted` is backed by a shell command-start mark. Once bytes are queued, absent confirmation returns success with `submit_unconfirmed`, `bytes_written: true` and the exact PTY id; never replay it. Proven pre-write failure remains an error. Use `tab exec` for final completion and exit status.
 
-<!-- revision: 76 -->
+<!-- revision: 77 -->

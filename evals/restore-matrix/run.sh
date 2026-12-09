@@ -398,10 +398,13 @@ send_marker_and_wait() {
   local out evidence wait_result
 
   refresh_slot_pre "$provider" "$idx" || true
-  wait_result=$(PYTHONIOENCODING=utf-8 dev_run python3 - "$tab_id" "$marker" "$prompt" "$RM_MATERIALIZE_TIMEOUT" 2>&1 <<'PY'
+  wait_result=$(PYTHONIOENCODING=utf-8 dev_run python3 - "$tab_id" "$marker" "$prompt" "$RM_MATERIALIZE_TIMEOUT" "$REPO_ROOT/evals/_lib" 2>&1 <<'PY'
 import json, os, queue, sys, threading, time, urllib.request, uuid
 
-tab_id, marker, prompt, timeout_text = sys.argv[1:]
+tab_id, marker, prompt, timeout_text, lib = sys.argv[1:]
+sys.path.insert(0, lib)
+from chat_fold import ChatFold
+fold = ChatFold()
 timeout = int(timeout_text)
 deadline = time.monotonic() + timeout
 headers = {"Authorization": f"Bearer {os.environ['CODETERM_API_TOKEN']}"}
@@ -461,7 +464,7 @@ while True:
         raise SystemExit("provider store emitted no marker event before deadline")
     if event.get("event_type") == "overflow":
         raise SystemExit(f"event stream lost coverage: {event.get('data')}")
-    if event.get("event_type") == event_name and marker in json.dumps(event.get("data"), ensure_ascii=False):
+    if event.get("event_type") == event_name and marker in json.dumps(fold.ingest(event.get("data")), ensure_ascii=False):
         print("provider-store-event")
         raise SystemExit(0)
 PY

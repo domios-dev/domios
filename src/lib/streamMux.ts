@@ -1,6 +1,6 @@
 import { uid } from "./uid";
 import { browserFetch, createTransportClient, MAX_SSE_FRAME_BYTES, SseCapacityError, streamClientId, TransportError, type TransportClient, type TransportOptions, type Unsubscribe } from "./transportClient";
-import { bulkCreditDue, CARRIER_PROOF_MS, CREDIT_ATTEMPTS, decodeMuxFrame, isDirectDaemonPath, isMuxStreamPath, muxSessionRefused, normalizeMuxCarrier, toWebSocketOrigin, transitionCarrierLiveness, type CarrierLiveness, type CarrierLivenessEvent, type MuxCarrier, type MuxFrame, type MuxWebSocketFactory, type MuxWebSocketLike } from "./streamMuxModel";
+import { bulkCreditDue, CARRIER_PROOF_MS, CREDIT_ATTEMPTS, decodeMuxFrame, isDirectDaemonPath, MUX_JSON_BODY, isMuxStreamPath, muxSessionRefused, normalizeMuxCarrier, toWebSocketOrigin, transitionCarrierLiveness, type CarrierLiveness, type CarrierLivenessEvent, type MuxCarrier, type MuxFrame, type MuxWebSocketFactory, type MuxWebSocketLike } from "./streamMuxModel";
 import { createMuxReadCapacity, EMPTY_MUX_POSTS, initialMuxRequest, MUX_READ_CAPACITY, MUX_CAPACITY_WAIT, MUX_REQUEST_TIMEOUT, muxPostCancel, muxPostEnqueue, muxPostRemove, muxPostStart, muxPostTraffic, muxRequestAdmission, muxRequestOperation, muxRequestPolicy, muxRequestPriority, muxRequestWireLimit, requestWhenMuxCapacityAvailable, transitionMuxRequest, type MuxPostState, type MuxRequestInit, type MuxRequestPriority, type MuxRequestState, type MuxTraffic } from "./streamMuxRequestModel";
 import { restRequestTimeoutMs } from "./restTimeoutPolicy";
 import { RECONNECT_FIRST_MS, shouldResetReconnectBackoff } from "./webReconnectModel";
@@ -66,13 +66,44 @@ export class MuxDeadlineError extends RetryableMuxError {
 
 interface MuxOutcome { error: unknown }
 
+/** A JSON frame body: the frame parse discards its raw slice, so it is kept only as a value. */
+interface MuxJsonBody {
+  parsed: { value: unknown } | null;
+  /** Set until a raw reader pulls the body's re-serialized bytes. */
+  unread: boolean;
+  /** The parsed body once the request settles; `null` at a chunked body's first chunk or on failure. */
+  settled: Promise<{ value: unknown } | null>;
+  settle: (found: { value: unknown } | null) => void;
+}
+
+function muxJsonBody(): MuxJsonBody {
+  let settle: MuxJsonBody["settle"] = () => {};
+  const settled = new Promise<{ value: unknown } | null>(resolve => { settle = resolve; });
+  return { parsed: null, unread: false, settled, settle: found => settle(found) };
+}
+
+function serializedJsonBody(json: MuxJsonBody): Uint8Array {
+  json.unread = false;
+  return new TextEncoder().encode(JSON.stringify(json.parsed?.value));
+}
+
 // Body readers rethrow the typed carrier outcome; runtimes may wrap stream errors.
-// It holds only the outcome cell, so a retained Response never pins its request entry.
+// It holds only the outcome and JSON cells, so a retained Response never pins its request entry.
+// A JSON frame body reads as its parsed value; text()/arrayBuffer()/blob() see a re-serialization.
 class MuxResponse extends Response {
-  constructor(body: BodyInit | null, init: ResponseInit, private readonly outcome: MuxOutcome, private readonly markRead: () => void) { super(body, init); }
+  constructor(body: BodyInit | null, init: ResponseInit, private readonly outcome: MuxOutcome, private readonly markRead: () => void,
+    private readonly jsonBody: MuxJsonBody) { super(body, init); }
   private typed<T>(read: Promise<T>): Promise<T> { this.markRead(); return read.catch((error: unknown) => { throw this.outcome.error ?? error; }); }
+  /** Taking the parsed value consumes the body: it is cancelled, so its stream never stays open. */
+  private takeParsed(): Promise<{ value: unknown } | null> {
+    return this.jsonBody.settled.then(found => {
+      if (found && this.body && !this.bodyUsed) this.body.cancel().catch(() => {});
+      return found;
+    });
+  }
+  [MUX_JSON_BODY](): Promise<{ value: unknown } | null> { this.markRead(); return this.takeParsed(); }
   override text(): Promise<string> { return this.typed(super.text()); }
-  override json(): Promise<any> { return this.typed(super.json()); }
+  override json(): Promise<any> { return this.typed(this.takeParsed().then(found => found ? found.value : super.json())); }
   override arrayBuffer(): Promise<ArrayBuffer> { return this.typed(super.arrayBuffer()); }
   override blob(): Promise<Blob> { return this.typed(super.blob()); }
 }
@@ -97,6 +128,9 @@ interface Pending {
   resolved: boolean;
   ended: boolean;
   queue: Uint8Array[];
+  /** The body's framing once its first frame arrived; a JSON frame is the whole body. */
+  bodyKind: "chunk" | "json" | null;
+  json: MuxJsonBody;
   buffered: number;
   bufferLimit: number;
   tracked: boolean;
@@ -173,6 +207,9 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
 
   function cleanup(entry: Pending): void {
     entry.detach(); entry.unlinkBody();
+    // A failed request's JSON body reads as its error, like a chunked body.
+    if (entry.outcome.error !== undefined) { entry.json.parsed = null; entry.json.unread = false; }
+    entry.json.settle(entry.json.parsed);
     if (entry.tracked) { buffered -= entry.buffered; entry.tracked = false; }
     if (pending.delete(entry.id)) {
       if (entry.stream) pendingStreams--;
@@ -254,13 +291,18 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
 
   function drain(entry: Pending): void {
     if (!entry.acked || !entry.controller) return;
+    if (entry.demand && !entry.queue.length && entry.json.unread) {
+      const bytes = serializedJsonBody(entry.json);
+      entry.queue.push(bytes); entry.buffered += bytes.byteLength;
+      if (entry.tracked) buffered += bytes.byteLength;
+    }
     if (entry.demand && entry.queue.length) {
       const bytes = entry.queue.shift()!;
       if (entry.tracked) buffered -= bytes.byteLength;
       entry.buffered -= bytes.byteLength;
       entry.demand = false; entry.controller.enqueue(bytes);
     }
-    if (entry.ended && entry.queue.length === 0) {
+    if (entry.ended && entry.queue.length === 0 && !entry.json.unread) {
       try { entry.controller.close(); } catch {}
     }
   }
@@ -272,14 +314,19 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     // The body source reaches its entry only until the request settles, so an unread body never pins it.
     let owner: Pending | null = entry;
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const json = entry.json;
     const body = nullBody ? null : new ReadableStream<Uint8Array>({
       start(value) { controller = value; },
-      pull() { census.read(); if (owner) { owner.demand = true; drain(owner); } },
+      pull() {
+        census.read();
+        if (owner) { owner.demand = true; drain(owner); }
+        else if (json.unread && controller) { controller.enqueue(serializedJsonBody(json)); controller.close(); }
+      },
       cancel(reason) { census.read(); if (owner) cancel(owner, reason); },
     }, { highWaterMark: 0 });
     entry.controller = controller;
     entry.unlinkBody = () => { owner = null; };
-    const response = new MuxResponse(body, { status: entry.head.status, headers: entry.head.headers }, entry.outcome, census.read);
+    const response = new MuxResponse(body, { status: entry.head.status, headers: entry.head.headers }, entry.outcome, census.read, json);
     census.attach(response);
     entry.resolved = true;
     entry.resolve(response);
@@ -294,7 +341,8 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
     if (!controller) return;
     try {
       for (const bytes of queue) controller.enqueue(bytes);
-      controller.close();
+      // A JSON body stays open until a raw reader pulls its serialization or a JSON reader cancels it.
+      if (!entry.json.unread) controller.close();
     } catch {}
   }
 
@@ -321,8 +369,18 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
       entry.bufferLimit = responseBufferLimit(frame, entry.stream);
       entry.state = transitionMuxRequest(entry.state, { type: "frame", stage: "head" }).state;
       deliverHead(entry);
+    } else if (frame.kind === "json") {
+      if (!entry.head) { failure(entry, new Error("Mux body preceded response headers")); return; }
+      if (entry.bodyKind) { failure(entry, new Error("Mux JSON body after other body frames")); return; }
+      entry.bodyKind = "json";
+      entry.json.parsed = { value: frame.value }; entry.json.unread = true;
+      entry.state = transitionMuxRequest(entry.state, { type: "frame", stage: "body" }).state;
+      drain(entry);
     } else if (frame.kind === "chunk") {
       if (!entry.head) { failure(entry, new Error("Mux body preceded response headers")); return; }
+      if (entry.bodyKind === "json") { failure(entry, new Error("Mux body chunk after a JSON body")); return; }
+      // JSON readers stream a chunked body at once, so its chunks never pile up awaiting the end.
+      if (!entry.bodyKind) { entry.bodyKind = "chunk"; entry.json.settle(null); }
       let bytes: Uint8Array;
       try {
         bytes = frame.enc === "utf8" ? new TextEncoder().encode(frame.chunk)
@@ -350,7 +408,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
   let credit = { session: "", received: 0, posted: 0 };
 
   function countCredit(frame: MuxFrame): void {
-    if (frame.kind !== "chunk" || frame.credit === 0 || !live || credit.session !== live) return;
+    if ((frame.kind !== "chunk" && frame.kind !== "json") || frame.credit === 0 || !live || credit.session !== live) return;
     credit.received += frame.credit;
     const due = bulkCreditDue(credit.received, credit.posted);
     if (due === null) return;
@@ -688,7 +746,7 @@ export function createStreamMux(transport: () => TransportClient, fetcher: Fetch
             id: uid(), method, path, init: options, stream, traffic: policy.traffic,
             postTraffic, priority, onDispatched: options[CARRIER_PROBE_DISPATCH],
             state: initialMuxRequest(stream || policy.cancellable), session: null, acked: false, head: null,
-            outcome: { error: undefined }, resolved: false, ended: false, queue: [], buffered: 0, bufferLimit: REQUEST_BUFFER, tracked: true, demand: false, controller: null,
+            outcome: { error: undefined }, resolved: false, ended: false, queue: [], bodyKind: null, json: muxJsonBody(), buffered: 0, bufferLimit: REQUEST_BUFFER, tracked: true, demand: false, controller: null,
             aborter, post: null, detach: () => {}, unlinkBody: () => {}, resolve, reject,
           };
           const abort = () => cancel(entry, options.signal?.reason ?? new DOMException("Aborted", "AbortError"));

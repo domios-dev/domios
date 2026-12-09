@@ -33,6 +33,7 @@ function fixture() {
     next(): Promise<Posted> { const post = posted[cursor++]; return post ? Promise.resolve(post) : new Promise(resolve => waiting.push(resolve)); },
     head(post: Posted) { push({ channel: post.id, open: true, status: 200, headers: [["content-type", "application/json"]] }); },
     chunk(post: Posted, text: string) { push({ channel: post.id, chunk: text, enc: "utf8" }); },
+    json(post: Posted, value: unknown) { push({ channel: post.id, json: value }); },
     end(post: Posted) { push({ channel: post.id, end: { reason: "eof" } }); },
     reply(post: Posted, text: string) { this.head(post); this.chunk(post, text); this.end(post); },
   };
@@ -65,6 +66,42 @@ describe("mux request lifecycle", () => {
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toBe('{"large":"payload"}');
     expect((await reader.read()).done).toBe(true);
+  });
+
+  it("closes a JSON frame body once its value is taken and still serializes it for a later raw read", async () => {
+    const f = fixture();
+    const taken = f.client.request!("/api/json-taken");
+    const takenPost = await f.next();
+    f.head(takenPost); f.json(takenPost, { ok: true }); f.end(takenPost);
+    const response = await taken;
+    await expect(response.json()).resolves.toEqual({ ok: true });
+    const closed = await response.body!.getReader().read();
+    expect(closed.done).toBe(true);
+
+    const raw = f.client.request!("/api/json-raw");
+    const rawPost = await f.next();
+    f.head(rawPost); f.json(rawPost, { large: "payload" }); f.end(rawPost);
+    const unread = await raw;
+    await __streamMuxesIdleForTest();
+    await expect(unread.text()).resolves.toBe('{"large":"payload"}');
+  });
+
+  it("streams a chunked JSON body larger than the per-request buffer to JSON readers", async () => {
+    const f = fixture();
+    const value = { large: "x".repeat(600 * 1024) };
+    const text = JSON.stringify(value);
+    const send = async () => {
+      const post = await f.next();
+      f.head(post);
+      for (let at = 0; at < text.length; at += 60 * 1024) f.chunk(post, text.slice(at, at + 60 * 1024));
+      f.end(post);
+    };
+    const viaJson = f.client.json("GET", "/api/large-json");
+    await send();
+    await expect(viaJson).resolves.toEqual(value);
+    const viaRequest = f.client.request!("/api/large-raw").then(response => response.json());
+    await send();
+    await expect(viaRequest).resolves.toEqual(value);
   });
 
   it("keeps every byte in order when a partial read spans the end of the request", async () => {
