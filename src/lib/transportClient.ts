@@ -1,6 +1,7 @@
 import { SseAccumulator, SseCapacityError, parseSseFrame } from "./sseParser";
 export { MAX_SSE_FRAME_BYTES, SseCapacityError, parseSseFrame, type SseMessage } from "./sseParser";
 import { uid } from "./uid";
+import { recordFetchCensus } from "./fetchCensus";
 import { withRestRequestSignal } from "./restTimeoutPolicy";
 import { createStartupLoading, startingSubsystem } from "./startupLoading";
 import { createStartupMutations, startupMutationKey } from "./startupMutations";
@@ -10,6 +11,7 @@ import { parseRetryAfterMs } from "./peerStreamBackoff";
 
 export const streamClientId = uid();
 export const browserFetch: NonNullable<TransportOptions["fetch"]> = (input, init) => {
+  recordFetchCensus("native", init?.method ?? (input instanceof Request ? input.method : "GET"), input instanceof Request ? input.url : String(input));
   // biome-ignore lint/nursery/noJsRestrictedProperties: Real browser carrier seam, including its control traffic.
   return globalThis.fetch(input, init);
 };

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
+import { linkAbortSignals } from "../../lib/abortLink";
 import {
   TRANSCRIPT_PAGE_SIZE,
   type LiveTranscriptApi,
@@ -72,7 +73,8 @@ export function useLiveTranscriptPanel({
     }
     const request = new AbortController();
     refreshing.current = request;
-    const signal = AbortSignal.any([request.signal, lifetime.signal]);
+    const link = linkAbortSignals([request.signal, lifetime.signal]);
+    const signal = link.signal;
     const readReadiness = readinessPending.current;
     readinessPending.current = false;
     try {
@@ -106,6 +108,7 @@ export function useLiveTranscriptPanel({
     } catch (failure) {
       if (!signal.aborted) setError(errorText(failure));
     } finally {
+      link.release();
       if (refreshing.current === request) {
         refreshing.current = null;
         if (readReadiness && request.signal.aborted) readinessPending.current = true;
