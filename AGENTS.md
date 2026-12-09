@@ -126,6 +126,8 @@ Noncanonical dev requires explicit `CODETERM_DEV_INSTANCE` and `CODETERM_DEV_API
 
 Handle Windows, macOS, and Linux; report unverified platforms. Use portable PTY/Tauri facilities, forward slashes in code and native user-facing paths. Keyboard shortcuts use `e.code`; Ctrl maps to Cmd on macOS.
 
+- Windows background consoles stay invisible: Rust spawns use `process_util::no_window_std`; scheduled tasks run `%SystemRoot%\System32\conhost.exe --headless <program> ...`. `-WindowStyle Hidden` still opens a Windows Terminal window when Terminal is the default console host.
+
 ## Orchestration failure visibility
 
 Keep agents/utilities/crons in their Team. A failed dispatch, missing ACK/session/brief, vanished Worker, or lost assignment is a product incident: immediately tell the owner its impact, affected tasks, cleanup, and fallback. Never silently retry or claim success.
@@ -165,4 +167,4 @@ Read `essences/begin_here.md` before editing docs. Keep one authoritative home:
 
 Do not hardcode changing totals of files, tests, cases or runners in documentation; use discovery tools. Keep decisions/evidence in plan strides and owner rules in memory.
 
-<!-- revision: 49 -->
+<!-- revision: 50 -->
