@@ -68,7 +68,7 @@ export { ChatBlockFrame } from "./blocks/ChatBlockFrame";
 export type { ChatBlockAction, ChatBlockFrameProps, ChatBlockStatus, ChatBlockTone } from "./blocks/ChatBlockFrame";
 export { ChatBlockHostProvider, useChatBlockHost } from "./blocks/ChatBlockHost";
 export type { ChatCardMenuItem, ChatCardMenuSpec, MessageMenuKind } from "./blocks/ChatBlockHost";
-export type { AgentBlockHost, ChatBlockHost, ChatMentionValue, ChecklistBlockHost, ChoiceBlockHost, ConnectBlockHost, JobBlockHost, PluginBlockHost, SettingBlockHost, TasksBlockHost } from "./blocks/ChatBlockHost";
+export type { AgentBlockHost, ChatBlockHost, ChatMentionValue, ChecklistBlockHost, ChoiceBlockHost, ConnectBlockHost, EntityCardHost, JobBlockHost, PluginBlockHost, SettingBlockHost, TasksBlockHost } from "./blocks/ChatBlockHost";
 export { AppEmbedBlock, type AppEmbedBlockHost, type AppEmbedBlockProps } from "./blocks/AppEmbedBlock";
 export { EmbedActionChip } from "./blocks/EmbedActionChip";
 export {
@@ -154,6 +154,9 @@ export { SettingBlock } from "./blocks/SettingBlock";
 export { isSensitiveKey, parseSettingKey } from "./blocks/settingBlockModel";
 export type { SettingBlockState, SettingControl, SettingInfo, SettingOption, SettingValue } from "./blocks/settingBlockModel";
 export type { AgentBlockInfo, AgentBlockState, AgentRunState } from "./blocks/agentBlockModel";
+export type { EntityCardInfo, EntityCardState, EntityFact, EntityLifeState, EntityMember, EntityOpenTarget } from "./blocks/entityCardModel";
+export { decodeEntityKey, entityKey } from "./codeterm/entityMarkers";
+export type { EntityKind, EntityRef } from "./codeterm/entityMarkers";
 export type { ChecklistBlockState, ChecklistInfo, ChecklistItemAction, ChecklistItemInfo } from "./blocks/checklistBlockModel";
 export { normalizeAnswer } from "./blocks/choiceBlockModel";
 export type { ChoiceBlockState } from "./blocks/choiceBlockModel";
@@ -184,7 +187,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from ".
 
 export { DsRenderContext, type DsRenderScope } from "./blocks/DsRenderContext";
 export { CompactToolRowsProvider, useCompactCard } from "./useCompactToolRow";
-export { mergeMessageMenu, messageMenuGroup, MessageMenuBridgeProvider, type MessageMenuBridge } from "./messageMenu";
+export { createRowMenuOwner, mergeMessageMenu, messageMenuGroup, MessageMenuBridgeProvider, type MessageMenuBridge } from "./messageMenu";
 export { ChatBlockActivityProvider } from "./blocks/liveBinding";
 export {
   ChatRowUiScopeProvider,

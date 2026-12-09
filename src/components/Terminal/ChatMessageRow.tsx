@@ -1,5 +1,5 @@
-import { memo, useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useCompactCard, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
+import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { createRowMenuOwner, MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useCompactCard, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
 import { chatMessageAccessibleName } from "./chatMessageAccessibleName";
 import type { ClipMessage } from "@codeterm/chat-core";
 import { MessageActionsDot, messageMenuItems, type DotSide, type MessageMenuActions } from "./MessageActionsMenu";
@@ -84,25 +84,22 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
     fork: onForkFromHere,
     revert: onRevertToHere,
   }), [handlers, targetId, onDelete, onForkFromHere, onRevertToHere]);
-  // One menu per row: a tool card that speaks for this row hands its items to the dot on desktop,
-  // and on a compact touch surface its own ⋮ shows the merged list while the row draws no dot.
+  // One menu per row: a card that speaks for it hands its items to the desktop dot, or shows the merged list
+  // in its own ⋮ on compact touch. A claim changes only the owner store, which desktop rows never render from.
   const { compact } = useCompactCard();
-  const [cardOwner, setCardOwner] = useState<string | null>(null);
+  const [cardOwner] = useState(createRowMenuOwner);
   const cardItems = useRef<readonly ChatCardMenuItem[]>([]);
-  const claimCard = useCallback((key: string) => setCardOwner((owner) => owner ?? key), []);
-  const releaseCard = useCallback((key: string) => setCardOwner((owner) => owner === key ? null : owner), []);
   const publishCard = useCallback((_key: string, items: readonly ChatCardMenuItem[]) => { cardItems.current = items; }, []);
   const menuBridge = useMemo<MessageMenuBridge>(() => ({
     owner: cardOwner,
-    claim: claimCard,
-    release: releaseCard,
     publish: publishCard,
     messageItems: () => {
       const target = handlers.clipFor(targetId);
       return target ? messageMenuItems(target, actions, { touch: true }) : [];
     },
-  }), [cardOwner, claimCard, releaseCard, publishCard, handlers, targetId, actions]);
-  const readCardItems = useCallback(() => (cardOwner ? cardItems.current : []), [cardOwner]);
+  }), [cardOwner, publishCard, handlers, targetId, actions]);
+  const cardMenuShown = useSyncExternalStore(cardOwner.subscribe, () => compact && cardOwner.current() !== null);
+  const readCardItems = useCallback(() => (cardOwner.current() !== null ? cardItems.current : []), [cardOwner]);
   useMessageTouch(rowRef, {
     selecting,
     open: (id) => { setPartId(id); setTouchMenu(true); setMenuOpen(true); hint.opened(); },
@@ -126,8 +123,16 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
     if (!open) setHot(rowRef.current?.matches(":hover, :focus-within") ?? false);
   };
 
+  // Markdown parts read this context, so it changes only with what they draw; handlers renew on selection change.
+  const partsSource = fullClip?.role === "assistant" ? fullClip.source : null;
+  const selectingParts = selecting && parts.length > 1;
+  const preview = menuOpen && !whole && parts.length > 1 ? targetId : null;
+  const partsContext = useMemo(() => partsSource === null ? null : {
+    id: msg.id, source: partsSource, selecting: selectingParts,
+    selected: handlers.selectedFor, joinNext: handlers.joinNextFor, cursor: handlers.cursorFor, preview,
+  }, [msg.id, partsSource, selectingParts, handlers, preview]);
+
   const time = timestamp == null || (!hot && !menuOpen) ? null : messageTimeLabels(timestamp, { timeZone: TIME_ZONE, now: Date.now() });
-  const cardMenuShown = compact && cardOwner !== null;
   const dot = clip && !cardMenuShown && (!selecting || menuOpen) ? (
     <MessageActionsDot metadata={time ? { ...time, sender: fullClip?.author, deliveryState } : undefined} touch={touchMenu} whole={whole} hasParts={parts.length > 1} onScopeChange={setWhole} clip={clip} side={side} open={menuOpen} onOpenChange={onOpenChange} actions={actions} cardItems={readCardItems} hint={hint.hint} onHintEnd={hint.finish} />
   ) : null;
@@ -194,11 +199,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
         {selecting && parts.length <= 1 && <span aria-hidden="true" className="ct-msg-bead" data-selected={selected || undefined} />}
         {selecting && parts.length <= 1 && selected && joinNext && <span aria-hidden="true" className="ct-msg-thread" />}
       </Gutter>
-      <MessagePartsContext.Provider value={fullClip?.role === "assistant" ? {
-        id: msg.id, source: fullClip.source, selecting: selecting && parts.length > 1,
-        selected: handlers.selectedFor, joinNext: handlers.joinNextFor, cursor: handlers.cursorFor,
-        preview: menuOpen && !whole && parts.length > 1 ? targetId : null,
-      } : null}><MessageMenuBridgeProvider value={menuBridge}>{children}</MessageMenuBridgeProvider></MessagePartsContext.Provider>
+      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}>{children}</MessageMenuBridgeProvider></MessagePartsContext.Provider>
     </div>
   );
 });

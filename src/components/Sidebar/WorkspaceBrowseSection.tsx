@@ -19,8 +19,7 @@ import { selectRemoteTeamPlanProjection } from "./teamTaskStatus";
 import { partitionSleepingWorkers, partitionTeamMembers, type TeamTabMember } from "./workspaceTeamModel";
 import { groupAttention, tabAttention } from "./tabAttention";
 import { countWorkingTabs } from "./tabStatuses";
-import { planSidePanelStore } from "../Canvas/planSidePanelStore";
-import { openWorkspacePlanCanvas, resolveRemoteTeamEffortAction } from "../Canvas/workspacePlanEntry";
+import { openRemoteTeamEffort } from "../Canvas/openRemoteTeamEffort";
 import { browsedWorkspaceRows } from "./browsedWorkspaceRows";
 import { resolveObservedWorkspaceSelectedViewerId } from "./sidebarSelection";
 import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
@@ -301,23 +300,13 @@ export function WorkspaceBrowseSection({
           ) : undefined}
           appDropScope={team && !foreign && remoteOnline ? { kind: "team", team_id: team.id } : undefined}
           appDropPeerId={team && !foreign && remoteOnline ? peerId : undefined}
-          onOpenEffort={team ? ({ jump, planId }) => {
-            const action = resolveRemoteTeamEffortAction({
-              peerId: hostPeer,
-              teamId: team.id,
-              name: name ?? workspace.name,
-              planId,
-              jump,
-            });
-            if (action.kind === "canvas") {
-              planSidePanelStore.close();
-              onOpenCanvas?.();
-              openWorkspacePlanCanvas(action.target);
-            } else {
-              workspaceAppsSelectionStore.close();
-              planSidePanelStore.open(action.target);
-            }
-          } : undefined}
+          onOpenEffort={team ? ({ jump, planId }) => openRemoteTeamEffort({
+            peerId: hostPeer,
+            teamId: team.id,
+            name: name ?? workspace.name,
+            planId,
+            jump,
+          }, onOpenCanvas) : undefined}
           onRenameTeam={team && teamMenu.renameTeam.visible && !teamMenu.renameTeam.disabled && onRenameTeam
             ? (_displayId, nextName) => onRenameTeam(peerId, team.id, nextName)
             : undefined}

@@ -40,10 +40,10 @@ import { createDocumentInventory } from "./chatDocuments";
 import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
-import { memo, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { invoke } from "../../lib/bridge";
 import { chatDaySeparators, chatLocalDay, isUndatedTranscriptRow, messageRowTime, isSessionIntentOnlyMessage } from "@codeterm/chat-ui";
-import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider, extractPlanRefs } from "@codeterm/chat-ui";
+import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, PluginNameProvider } from "@codeterm/chat-ui";
 import type { InteractiveAnswerHandler } from "@codeterm/chat-ui";
 import { AgentIcon } from "../AgentIcon";
 import { useMultiplexer, useMuxSelector } from "../../store/multiplexer/hooks";
@@ -52,13 +52,13 @@ import {
   tabAgentTypesEqual,
   tabFieldsEqual,
   tabTitleMapEqual,
-  planNavContextEqual,
+  workspacesEqualExceptActiveTab,
   selectTab,
   selectTabAgentTypes,
   selectTabAsks,
   selectTabTitleMap,
   selectTabCommunicationNameMap,
-  selectPlanNavContext,
+  selectWorkspaces,
   tabAsksEqual,
 } from "../../store/multiplexer/selectors";
 import { useTabProvider, useShellSessionModel } from "../../lib/useTabProvider";
@@ -97,6 +97,7 @@ import { WatcherReadOnlyBar } from "./WatcherReadOnlyBar";
 import { ScrollToLatestButton } from "./ScrollToLatestButton";
 import { ChatSetupState, chatSetupView } from "./ChatSetupState";
 import { usePlanRefResolver } from "./usePlanRefResolver";
+import { createVisiblePlanRefs } from "./visiblePlanRefs";
 import { chatPlanRefView } from "./chatPlanRef";
 import { useChatLayoutInsets } from "./useChatLayoutInsets";
 import { ChatHighlightBudgetProvider, ownerStopEchoIds } from "@codeterm/chat-ui";
@@ -218,7 +219,7 @@ function TabSessionChatBody({
   const { workspaceId, cwd } = useChatWorkspace(tabId);
   const tabTitleMap = useMuxSelector(selectTabTitleMap, tabTitleMapEqual);
   const tabCommunicationNames = useMuxSelector(selectTabCommunicationNameMap, tabTitleMapEqual);
-  const planNav = useMuxSelector(selectPlanNavContext, planNavContextEqual);
+  const chatWorkspaces = useMuxSelector(selectWorkspaces, workspacesEqualExceptActiveTab);
   const tabAgentTypes = useMuxSelector(selectTabAgentTypes, tabAgentTypesEqual);
   const askSelector = useLatestCallback((s: Parameters<typeof selectTabAsks>[0]) => selectTabAsks(s, tabId), [tabId]);
   const asks = useMuxSelector(askSelector, tabAsksEqual);
@@ -663,7 +664,6 @@ function TabSessionChatBody({
     [agentSessionId, allMessages, asks, canBackfillOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
-  const deferredPlanRefMessages = useDeferredValue(enrichedMessages);
   // Record the visible tail after paint so diagnostics do not overstate progress
   // when React commits faster than the browser paints.
   useEffect(() => {
@@ -705,29 +705,9 @@ function TabSessionChatBody({
   const latestFailedToolCallId = useMemo(() => findLatestFailedToolCallId(renderedEnrichedMessages), [renderedEnrichedMessages]);
   const latestStopNoticeId = useMemo(() => latestTurnStopNoticeId(renderedEnrichedMessages), [renderedEnrichedMessages]);
 
-  // Keep the ref array stable when streaming changes no plan reference.
-  const visiblePlanRefsRef = useRef<{
-    key: string;
-    value: Array<{ planId: string; targetId?: string; targetKind: "plan" | "task" | "section" }>;
-  }>({ key: "", value: [] });
-  const visiblePlanRefs = useMemo(() => {
-    const refs: Array<{ planId: string; targetId?: string; targetKind: "plan" | "task" | "section" }> = [];
-    for (const { msg } of deferredPlanRefMessages) {
-      if (msg.type === "tool_result" || msg.type === "system" || msg.type === "local_command") continue;
-      for (const ref of extractPlanRefs(msg.content ?? "")) {
-        refs.push({
-          planId: ref.planId,
-          targetId: ref.targetId,
-          targetKind: ref.targetKind,
-        });
-      }
-    }
-    const key = refs.map((r) => `${r.targetKind}:${r.planId}:${r.targetId ?? ""}`).join("|");
-    const prev = visiblePlanRefsRef.current;
-    if (key === prev.key) return prev.value;
-    visiblePlanRefsRef.current = { key, value: refs };
-    return refs;
-  }, [deferredPlanRefMessages]);
+  // Read with the rows: a deferred copy rendered this whole body a second time after every transcript change.
+  const [readVisiblePlanRefs] = useState(createVisiblePlanRefs);
+  const visiblePlanRefs = useMemo(() => readVisiblePlanRefs(enrichedMessages), [readVisiblePlanRefs, enrichedMessages]);
   const resolvedPlanRefs = usePlanRefResolver(
     api ?? DISABLED_PLAN_API,
     visiblePlanRefs,
@@ -741,7 +721,7 @@ function TabSessionChatBody({
         return chatPlanRefView(
           found,
           planIndex,
-          planNav.workspaces,
+          chatWorkspaces,
           resolvedPlanRefs.unreachable,
         );
       }
@@ -770,18 +750,18 @@ function TabSessionChatBody({
   );
 
   const resolveFocusTab = useLatestCallback((ref: string) => {
-    const target = resolveTabNavigationTarget(ref, Object.keys(tabAgentTypes), planNav.workspaces);
+    const target = resolveTabNavigationTarget(ref, Object.keys(tabAgentTypes), chatWorkspaces);
     if (target) void selectTabByTab(target.workspaceId, target.tabId);
   }, [tabId]);
 
   // Preserve origin prop identities so streamed chunks do not re-render old bubbles.
   type OriginProps = { key: string; origin?: ChatOrigin; onOriginClick?: () => void; originAvatar?: ReactNode };
   const originPropsCacheRef = useRef<Map<string, OriginProps>>(new Map());
-  const originNavigationRef = useRef<{ selectTabByTab: typeof selectTabByTab; workspaces: typeof planNav.workspaces } | null>(null);
+  const originNavigationRef = useRef<{ selectTabByTab: typeof selectTabByTab; workspaces: typeof chatWorkspaces } | null>(null);
   const originPropsById = useMemo(() => {
     const navigation = originNavigationRef.current;
-    if (!navigation || navigation.selectTabByTab !== selectTabByTab || navigation.workspaces !== planNav.workspaces) {
-      originNavigationRef.current = { selectTabByTab, workspaces: planNav.workspaces };
+    if (!navigation || navigation.selectTabByTab !== selectTabByTab || navigation.workspaces !== chatWorkspaces) {
+      originNavigationRef.current = { selectTabByTab, workspaces: chatWorkspaces };
       originPropsCacheRef.current = new Map();
     }
     const cache = originPropsCacheRef.current;
@@ -821,7 +801,7 @@ function TabSessionChatBody({
             key,
             origin: resolvedOrigin,
             onOriginClick: () => {
-              const workspaceId = planNav.workspaces.find((workspace) => workspace.tabs.includes(fullId))?.id;
+              const workspaceId = chatWorkspaces.find((workspace) => workspace.tabs.includes(fullId))?.id;
               if (workspaceId) void selectTabByTab(workspaceId, fullId);
             },
             originAvatar: providerId ? <OriginProviderAvatar providerId={providerId} /> : undefined,
@@ -830,7 +810,7 @@ function TabSessionChatBody({
     }
     originPropsCacheRef.current = next;
     return next;
-  }, [pluginMetaVersion, renderedEnrichedMessages, resolvePluginName, tabAgentTypes, planNav.workspaces, selectTabByTab]);
+  }, [pluginMetaVersion, renderedEnrichedMessages, resolvePluginName, tabAgentTypes, chatWorkspaces, selectTabByTab]);
 
   const watcherModelBubble = useMemo(() => {
     if (!effectiveChatBackend || !chatBacking) return undefined;
@@ -909,8 +889,8 @@ function TabSessionChatBody({
   );
 
   const setupWorkspace = useMemo(
-    () => planNav.workspaces.find(workspace => workspace.id === workspaceId),
-    [planNav.workspaces, workspaceId],
+    () => chatWorkspaces.find(workspace => workspace.id === workspaceId),
+    [chatWorkspaces, workspaceId],
   );
   const setupState = (<ChatSetupState
           visible={isActive}

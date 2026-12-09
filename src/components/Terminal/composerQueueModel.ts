@@ -19,6 +19,18 @@ export interface ComposerSendQueue {
 }
 
 export const EMPTY_QUEUE: ComposerSendQueue = { items: [], claimed: [], edits: [] };
+
+const sameKey = (left: QueuedSendKey, right: QueuedSendKey) =>
+  left.sendId === right.sendId && left.correlationId === right.correlationId && left.version === right.version;
+
+/** A read that returns the queue already held changes nothing, so its subscribers need not render. */
+export function sameComposerQueue(left: ComposerSendQueue, right: ComposerSendQueue): boolean {
+  return left === right || (left.items.length === right.items.length && left.claimed.length === right.claimed.length
+    && left.edits.length === right.edits.length
+    && left.items.every((item, index) => sameKey(item, right.items[index]) && item.preview === right.items[index].preview)
+    && left.claimed.every((id, index) => id === right.claimed[index])
+    && left.edits.every((edit, index) => sameKey(edit, right.edits[index]) && edit.appended === right.edits[index].appended));
+}
 const EMPTY_QUEUE_ITEMS: QueuedSendItem[] = [];
 
 export function applyQueuedSendEdit(send: DeliverySend, edit: QueuedSendEdit): DeliverySend {

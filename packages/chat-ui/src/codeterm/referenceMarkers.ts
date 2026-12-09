@@ -1,4 +1,5 @@
-export type ReferenceKind = "plan" | "task" | "section" | "tab";
+export type ReferenceKind = "plan" | "task" | "section" | "tab" | "team" | "workspace" | "app";
+const REFERENCE_KINDS: readonly string[] = ["plan", "task", "section", "tab", "team", "workspace", "app"];
 export interface ReferenceMarker { start: number; end: number; text: string; kind: ReferenceKind; id: string; plan?: string; peer?: string }
 const MARKER = /<domios\s+([^<>]*?)\s*\/>/g;
 const ATTRIBUTE = /([a-z]+)="([^"<>]*)"/g;
@@ -6,16 +7,19 @@ const decode = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g,
 const encode = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const ALLOWED_ATTRS: Record<ReferenceKind, ReadonlySet<string>> = {
-  plan: new Set(["type", "id"]),
+  plan: new Set(["type", "id", "peer"]),
   task: new Set(["type", "id", "plan"]),
   section: new Set(["type", "id", "plan"]),
   tab: new Set(["type", "id", "peer"]),
+  team: new Set(["type", "id", "peer"]),
+  workspace: new Set(["type", "id", "peer"]),
+  app: new Set(["type", "id", "peer"]),
 };
 
 export function referenceMarkerText(kind: ReferenceKind, id: string, plan?: string, peer?: string): string {
-  const extra = kind === "tab"
+  const extra = ALLOWED_ATTRS[kind].has("peer")
     ? (peer ? ` peer="${encode(peer)}"` : "")
-    : (plan ? ` plan="${encode(plan)}"` : "");
+    : (plan && ALLOWED_ATTRS[kind].has("plan") ? ` plan="${encode(plan)}"` : "");
   return `<domios type="${kind}" id="${encode(id)}"${extra} />`;
 }
 
@@ -41,7 +45,7 @@ export function referenceMarkers(text: string): ReferenceMarker[] {
     const id = attrs.get("id");
     const plan = attrs.get("plan");
     const peer = attrs.get("peer");
-    if (!id || !["plan", "task", "section", "tab"].includes(kind ?? "")) continue;
+    if (!id || !REFERENCE_KINDS.includes(kind ?? "")) continue;
     const allowed = ALLOWED_ATTRS[kind as ReferenceKind];
     if ([...attrs.keys()].some((name) => !allowed.has(name))) continue;
     if (kind === "section" && !plan) continue;

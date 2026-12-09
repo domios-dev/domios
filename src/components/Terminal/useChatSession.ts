@@ -57,6 +57,7 @@ import {
   markTranscriptSnapshotReady,
   reconcileTranscriptWindow,
   resetTranscriptWindow,
+  resolveTranscriptAppends,
   forgetPendingEchoStamps,
   stampConfirmedTranscriptRow,
   transcriptWindowKey,
@@ -351,27 +352,27 @@ export function useChatSession({
 
   const commitLiveEvent = useCallback((payload: ChatMsgEvent): TranscriptOutcome => {
     if (payload.tab_id !== tabId) return "ignored_empty";
+    const authority = {
+      sourceSessionId: payload.source_session_id,
+      sessionBindingNonce: payload.session_binding_nonce,
+    };
+    // Appends resolve against the rows committed now, so queued events extend what precedes them.
+    const appended = payload.appends?.length
+      ? resolveTranscriptAppends(windowKeyRef.current, authority, payload.appends) : null;
     const batch: TranscriptBatch = {
       kind: "delta",
-      authority: {
-        sourceSessionId: payload.source_session_id,
-        sessionBindingNonce: payload.session_binding_nonce,
-      },
+      authority,
       range: batchRange(payload.start_offset, payload.offset, payload.offset_kind),
-      rows: payload.messages,
+      rows: appended ? [...payload.messages, ...appended.rows] : payload.messages,
     };
-    if (!snapshotOnNextLiveEventRef.current) {
-      const outcome = commitTranscriptBatch(windowKeyRef.current, batch);
-      rememberCursor(payload, outcome);
-      return outcome;
-    }
+    const snapshot = snapshotOnNextLiveEventRef.current;
     snapshotOnNextLiveEventRef.current = false;
-    const outcome = reconcileTranscriptWindow(
-      windowKeyRef.current,
-      { ...batch, kind: "snapshot" },
-    );
+    const outcome = snapshot
+      ? reconcileTranscriptWindow(windowKeyRef.current, { ...batch, kind: "snapshot" })
+      : commitTranscriptBatch(windowKeyRef.current, batch);
     rememberCursor(payload, outcome);
-    return outcome;
+    // A row whose base this window does not hold can only be restored by a full row.
+    return appended?.verdicts.includes("mismatch") ? "recover_gap" : outcome;
   }, [commitBatch, rememberCursor, tabId]);
 
   const requestRecoveryAttach = useCallback((cold = false, cause = "retry") => {
@@ -582,17 +583,22 @@ export function useChatSession({
             if (cancelled) return;
             const traceAuthority = { tab: ev.payload.tab_id, session: ev.payload.source_session_id, nonce: ev.payload.session_binding_nonce,
               epoch: (ev.payload as ChatMsgEvent & { diagnostic_epoch?: number }).diagnostic_epoch, generation: listenerGeneration };
+            const traceRows = DEV_BUILD && ev.payload.appends?.length
+              ? [...ev.payload.messages, ...resolveTranscriptAppends(windowKeyRef.current, {
+                sourceSessionId: ev.payload.source_session_id, sessionBindingNonce: ev.payload.session_binding_nonce,
+              }, ev.payload.appends, true).rows]
+              : ev.payload.messages;
             if (DEV_BUILD) {
               const current = ev.payload.tab_id === tabId && ev.payload.source_session_id === agentSessionIdRef.current
                 && ev.payload.session_binding_nonce === (sessionBindingNonceRef.current ?? null);
               const live = (ev.payload as ChatMsgEvent & { diagnostic_live?: { kind?: string; turn?: string } }).diagnostic_live;
-              chatResponsivenessTrace.arrival(traceAuthority, ev.payload.messages, current ? live : undefined);
+              chatResponsivenessTrace.arrival(traceAuthority, traceRows, current ? live : undefined);
             }
             const diagnosticBase = {
               tabId,
               sourceSessionId: ev.payload.source_session_id,
               sessionBindingNonce: ev.payload.session_binding_nonce,
-              messageIds: ev.payload.messages.map((message) => message.id),
+              messageIds: [...ev.payload.messages, ...(ev.payload.appends ?? [])].map((message) => message.id),
               tailSignature: tailSignatureOf(ev.payload.messages),
             };
             emitDiagnostic({ edge: "event_arrival", ...diagnosticBase });
@@ -617,7 +623,7 @@ export function useChatSession({
               if (ownStream && attachmentStateRef.current === "attached") requestRecoveryAttach(false, "authority_drop");
               return;
             }
-            if (DEV_BUILD) chatResponsivenessTrace.observe("authority_adopt", traceAuthority, ev.payload.messages);
+            if (DEV_BUILD) chatResponsivenessTrace.observe("authority_adopt", traceAuthority, traceRows);
             emitDiagnostic({ edge: "authority_adopt", ...diagnosticBase });
             adoptedAuthorityRef.current = {
               sourceSessionId: ev.payload.source_session_id,
@@ -815,8 +821,12 @@ export function useChatSession({
           snapshotOnNextLiveEventRef.current = true;
           const pending = pendingLiveEventsRef.current.splice(0);
           if (pending.length > 0) {
-            for (const event of pending) commitLiveEvent(event);
+            let recoverPending = false;
+            for (const event of pending) {
+              if (needsRecovery(commitLiveEvent(event))) recoverPending = true;
+            }
             markAttached();
+            if (recoverPending) requestRecoveryAttach(true, "pending_recover_gap");
           }
           return;
         }

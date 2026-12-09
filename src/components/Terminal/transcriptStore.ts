@@ -4,7 +4,12 @@ import {
   expandTranscriptGap,
   matchesMatchedRow,
   reduceTranscript,
+  resolveLiveRowAppends,
+  type LiveRowAppend,
+  type LiveRowAppendResult,
+  type LiveRowHashCache,
   type NormalizedChatMessage,
+  type TranscriptAuthority,
   type TranscriptBatch,
   type TranscriptOutcome,
   type TranscriptState,
@@ -26,6 +31,7 @@ const windows = new Map<string, TranscriptWindow>();
 const knownWindows = new Map<string, KnownChatWindow>();
 const listeners = new Map<string, Set<() => void>>();
 const pendingEchoStamps = new Map<string, PendingEchoStamps>();
+const liveRowHashes = new Map<string, LiveRowHashCache>();
 const MAX_TRANSCRIPT_WINDOWS = 8;
 const MAX_TRANSCRIPT_MEMOS = 256;
 const MAX_PENDING_STAMP_WINDOWS = 32;
@@ -78,6 +84,7 @@ function evictUnsubscribedWindows(protectedKey?: string): void {
     if (key === protectedKey || (listeners.get(key)?.size ?? 0) > 0) continue;
     windows.delete(key);
     pendingEchoStamps.delete(key);
+    liveRowHashes.delete(key);
     notifications.remove(key);
   }
 }
@@ -100,6 +107,30 @@ export function commitTranscriptBatch(key: string, batch: TranscriptBatch): Tran
     stampLandedEchoes(key, batch.rows, batch.authority.sourceSessionId);
   }
   return outcome;
+}
+
+/** Resolves live row appends against this window's stored rows. Rows held under another
+ *  authority never serve as a base, so their appends report `mismatch`. A `preview` leaves
+ *  the remembered hashes as they are for the commit that follows it. */
+export function resolveTranscriptAppends(
+  key: string,
+  authority: TranscriptAuthority,
+  appends: readonly LiveRowAppend[],
+  preview = false,
+): LiveRowAppendResult {
+  const { transcript } = readTranscriptWindow(key);
+  const owned = transcript.authority?.sourceSessionId === authority.sourceSessionId
+    && transcript.authority?.sessionBindingNonce === authority.sessionBindingNonce;
+  if (!owned) return resolveLiveRowAppends(() => undefined, appends);
+  let cache = liveRowHashes.get(key);
+  if (!cache) liveRowHashes.set(key, cache = new Map());
+  return resolveLiveRowAppends((id) => {
+    for (let segment = transcript.segments.length - 1; segment >= 0; segment--) {
+      const rows = transcript.segments[segment].rows;
+      for (let index = rows.length - 1; index >= 0; index--) if (rows[index].id === id) return rows[index];
+    }
+    return undefined;
+  }, appends, preview ? new Map(cache) : cache);
 }
 
 export function expandTranscriptWindowGap(
@@ -192,6 +223,7 @@ export function setTranscriptAnchor(key: string, anchorKey: string | null): void
 export function resetTranscriptWindow(key: string, preserveAnchor = false): void {
   knownWindows.delete(key);
   pendingEchoStamps.delete(key);
+  liveRowHashes.delete(key);
   if (!windows.has(key)) return;
   const current = readTranscriptWindow(key);
   publish(key, {
@@ -219,6 +251,7 @@ export function reconcileTranscriptWindow(
 export function clearTranscriptWindows(): void {
   knownWindows.clear();
   pendingEchoStamps.clear();
+  liveRowHashes.clear();
   notifications.clear();
   for (const key of [...windows.keys()]) {
     windows.delete(key);

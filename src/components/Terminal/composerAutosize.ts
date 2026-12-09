@@ -79,10 +79,11 @@ export function measureComposerAutosize(textarea: HTMLTextAreaElement, shell: HT
     textLength: textarea.value.length,
     priorScrollTop: textarea.scrollTop,
   };
+  const widthPx = textarea.clientWidth;
   const plan = planComposerMeasure({
     memo: measureMemos.get(textarea),
     value: textarea.value,
-    widthPx: textarea.clientWidth,
+    widthPx,
     maxPx,
     heightStyle: textarea.style.height,
     scrollPx: textarea.scrollHeight,
@@ -92,8 +93,9 @@ export function measureComposerAutosize(textarea: HTMLTextAreaElement, shell: HT
   const resolved = resolveComposerAutosize({ ...selection, contentPx, maxPx });
   const heightStyle = `${resolved.editorPx}px`;
   if (textarea.style.height !== heightStyle) textarea.style.height = heightStyle;
-  if (textarea.scrollTop !== resolved.scrollTop) textarea.scrollTop = resolved.scrollTop;
-  measureMemos.set(textarea, { value: textarea.value, widthPx: textarea.clientWidth, maxPx, heightStyle, contentPx });
+  // Reading or writing scrollTop after the height write forces a layout even when the value is unchanged.
+  if (resolved.scrollTop !== selection.priorScrollTop) textarea.scrollTop = resolved.scrollTop;
+  measureMemos.set(textarea, { value: textarea.value, widthPx, maxPx, heightStyle, contentPx });
   return { contentPx: resolved.contentPx, editorPx: resolved.editorPx };
 }
 

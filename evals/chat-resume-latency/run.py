@@ -5,8 +5,13 @@ import queue
 import random
 import threading
 import time
+import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_lib"))
+from chat_fold import ChatFold  # noqa: E402
 
 
 API = "http://127.0.0.1:7686"
@@ -27,10 +32,10 @@ def request(method, path, body=None, timeout=30):
     return json.loads(payload) if payload else None
 
 
-def message_contains_answer(event, tab_id, answer):
+def message_contains_answer(event, tab_id, answer, fold):
     if event.get("event_type") != f"tab-chat-msg-{tab_id}":
         return False
-    messages = event.get("data", {}).get("messages", [])
+    messages = fold.ingest(event.get("data", {}))
     return any(
         (msg.get("kind") or msg.get("type")) == "assistant"
         and answer in str(msg.get("content", ""))
@@ -118,6 +123,7 @@ def run(names, deadline, output):
         probe["send_return_ms"] = round((time.perf_counter() - probe["sent_at"]) * 1000, 1)
 
     pending = {probe["tab_id"]: probe for probe in probes}
+    folds = {tab_id: ChatFold() for tab_id in pending}
     stop_at = time.perf_counter() + deadline
     while pending:
         remaining = stop_at - time.perf_counter()
@@ -130,7 +136,7 @@ def run(names, deadline, output):
         for tab_id, probe in list(pending.items()):
             if "working_ms" not in probe and is_working(event, tab_id):
                 probe["working_ms"] = round((observed_at - probe["sent_at"]) * 1000, 1)
-            if message_contains_answer(event, tab_id, probe["answer"]):
+            if message_contains_answer(event, tab_id, probe["answer"], folds[tab_id]):
                 probe["reply_ms"] = round((observed_at - probe["sent_at"]) * 1000, 1)
                 pending.pop(tab_id)
 
@@ -150,12 +156,16 @@ def run(names, deadline, output):
 
 
 def self_test():
+    fold = ChatFold()
     event = {
         "event_type": "tab-chat-msg-p1",
-        "data": {"messages": [{"type": "assistant", "content": "9137"}]},
+        "data": {"messages": [{"id": "a", "type": "assistant", "content": "91"}]},
     }
-    assert message_contains_answer(event, "p1", "9137")
-    assert not message_contains_answer(event, "p1", "Compute 4000")
+    assert not message_contains_answer(event, "p1", "9137", fold)
+    append = {"id": "a", "field": "content", "base_len": 2, "append": "37"}
+    event = {"event_type": "tab-chat-msg-p1", "data": {"messages": [], "appends": [append]}}
+    assert message_contains_answer(event, "p1", "9137", fold)
+    assert not message_contains_answer(event, "p1", "Compute 4000", ChatFold())
     status = {"event_type": "tab-status-changed", "data": {"tab_id": "p1", "status": "Working"}}
     assert is_working(status, "p1")
     print("self-test passed")

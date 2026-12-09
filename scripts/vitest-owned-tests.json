@@ -21,6 +21,7 @@
   "packages/chat-core/src/airTranscript.test.ts",
   "src/components/Terminal/ChatComposer.images.test.tsx",
   "src/components/Terminal/useChatSession.air.test.tsx",
+  "src/components/Terminal/useChatSession.appends.test.tsx",
   "src/components/Terminal/useChatSession.oversized.test.tsx",
   "src/lib/daemonRequestCallers.test.tsx",
   "src/lib/clientJournal.test.ts",
@@ -604,6 +605,7 @@
   "packages/chat-ui/src/turnStopCopy.test.ts",
   "packages/chat-ui/src/runtimeFailureCollapse.test.ts",
   "packages/chat-ui/src/toolcard/LivePreview.test.tsx",
+  "packages/chat-ui/src/toolcard/streamingArgs.test.ts",
   "src/components/Terminal/chatStreamFanout.perf.test.tsx",
   "src/test/mountCycleLeak.test.tsx",
   "src/test/listenerCensus.perf.test.tsx",
@@ -615,5 +617,8 @@
   "src/components/Apps/appMountMembership.test.ts",
   "src/components/Apps/appEventReplayModel.test.ts",
   "src/lib/workspaceApps.inflight.test.ts",
-  "src/components/Apps/leaveSettlement.test.ts"
+  "src/components/Apps/leaveSettlement.test.ts",
+  "packages/chat-ui/src/messageMenu.test.tsx",
+  "src/components/Terminal/visiblePlanRefs.test.ts",
+  "src/components/Terminal/composerQueueModel.test.ts"
 ]

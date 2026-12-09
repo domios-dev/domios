@@ -30,9 +30,11 @@ import {
   enrichTimelineViewportFirst,
   priorityViewportRange,
   scheduleIdleWork,
+  sameViewportEnrichKeys,
   viewportNeedsProjection,
   type MountedEnrichRange,
   type ProjectedViewport,
+  type ViewportEnrichKeys,
 } from "./chatViewportEnrichment";
 import { getPersistedChatScrollState } from "./chatViewport";
 import { initialChatScrollAnchor } from "./chatScrollMemory";
@@ -184,8 +186,10 @@ export function useChatWindowView({
   const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd, transcriptIds);
   const visibleMessages = useVisibleChatTools(allMessages, liveToolsScope);
   const reducedTimelineRef = useRef<TimelineItem[] | undefined>(undefined);
-  const projectedViewportRef = useRef<ProjectedViewport | null>(null);
-  const viewportProjectionRef = useRef(0);
+  const committedProjectionRef = useRef<(ProjectedViewport & { windowKey: string }) | null>(null);
+  const [viewportProjection, setViewportProjection] = useState<{
+    revision: number; keys: ViewportEnrichKeys | null; basis: ProjectedViewport | null;
+  }>({ revision: 0, keys: null, basis: null });
   const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const anchorIdentityRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const startWindowKeyRef = useRef(windowKey);
@@ -194,7 +198,6 @@ export function useChatWindowView({
     committedStartRef.current = null;
     anchorIdentityRef.current = null;
     reducedTimelineRef.current = undefined;
-    projectedViewportRef.current = null;
   }
   const priorityMessageIds = useMemo(() => {
     const ids = new Set<string>();
@@ -216,14 +219,16 @@ export function useChatWindowView({
   const mountedAtTail = Boolean(mountedRange?.atTail);
   const includeTail = followTailNow || mountedAtTail;
   // Viewport reads move the mounted range often; the projection reads its keys live and re-runs for a move only
-  // when that move reaches a row it left deferred.
-  if (viewportNeedsProjection(
-    projectedViewportRef.current,
-    { startKey: mountedStartKey, endKey: mountedEndKey, atTail: mountedAtTail },
-    (items) => priorityViewportRange(items, {
-      anchorKey: requestedEndKey, startAnchorKey: requestedStartKey, mountedStartKey, mountedEndKey, includeTail, windowSize,
-    }),
-  )) viewportProjectionRef.current += 1;
+  // when that move reaches a row the committed projection left deferred. One request per keys and projection.
+  const viewportKeys: ViewportEnrichKeys = { startKey: mountedStartKey, endKey: mountedEndKey, atTail: mountedAtTail };
+  const committedProjection = committedProjectionRef.current?.windowKey === windowKey ? committedProjectionRef.current : null;
+  const projectionRequested = viewportProjection.basis === committedProjection
+    && viewportProjection.keys != null && sameViewportEnrichKeys(viewportProjection.keys, viewportKeys);
+  if (!projectionRequested && viewportNeedsProjection(committedProjection, viewportKeys, (items) => priorityViewportRange(items, {
+    anchorKey: requestedEndKey, startAnchorKey: requestedStartKey, mountedStartKey, mountedEndKey, includeTail, windowSize,
+  }))) {
+    setViewportProjection({ revision: viewportProjection.revision + 1, keys: viewportKeys, basis: committedProjection });
+  }
   const bounded = useMemo(() => {
     const result = projectBoundedChatWindow({
       messages: visibleMessages,
@@ -281,12 +286,7 @@ export function useChatWindowView({
       },
     });
     reducedTimelineRef.current = result.projection.reduced;
-    projectedViewportRef.current = {
-      keys: { startKey: mountedStartKey, endKey: mountedEndKey, atTail: mountedAtTail },
-      items: result.projection.reduced,
-      deferredIndices: result.projection.deferredIndices,
-    };
-    return result;
+    return { ...result, viewportKeys };
   }, [
     visibleMessages,
     windowSize,
@@ -294,7 +294,7 @@ export function useChatWindowView({
     anchorKey,
     requestedEndKey,
     requestedStartKey,
-    viewportProjectionRef.current,
+    viewportProjection.revision,
     cwd,
     liveToolsScope,
     priorityMessageIds,
@@ -305,6 +305,10 @@ export function useChatWindowView({
     gaps.project,
     windowKey,
   ]);
+  useLayoutEffect(() => {
+    committedProjectionRef.current = { windowKey, keys: bounded.viewportKeys, items: bounded.projection.reduced,
+      deferredIndices: bounded.projection.deferredIndices };
+  }, [bounded, windowKey]);
   const reducedTimeline = bounded.projection.reduced;
   const baseEntries = bounded.projection.baseEntries;
   const documentAttachmentNames = useMemo(() => new Map(

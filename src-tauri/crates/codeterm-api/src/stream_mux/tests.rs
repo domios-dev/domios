@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use tower::ServiceExt;
 
 mod cancellation;
+mod json_body;
 mod liveness;
 mod output;
 
@@ -270,6 +271,9 @@ async fn envelope_dispatch_reenters_auth_and_propagates_startup_and_inner_limits
             }
             if let Some(chunk) = frame["chunk"].as_str() {
                 payload.push_str(chunk);
+            }
+            if let Some(json) = frame.get("json") {
+                payload.push_str(&json.to_string());
             }
         }
         if expected == 503 {

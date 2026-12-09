@@ -71,10 +71,12 @@ function wrapsCodeElement(node: unknown): boolean {
   return children.some((child) => child.type === "element" && child.tagName === "code");
 }
 
-function hasYoutubeNode(node: unknown): boolean {
+/** YouTube posters and entity cards are blocks, so their paragraph renders as a div. */
+function hasBlockReferenceNode(node: unknown): boolean {
   const children = (node as { children?: Array<{ type?: string; properties?: Record<string, unknown>; children?: unknown[] }> } | undefined)?.children;
   if (!children) return false;
-  return children.some((child) => (child.type === "element" && child.properties?.["data-youtube"] !== undefined) || hasYoutubeNode(child));
+  return children.some((child) => (child.type === "element"
+    && (child.properties?.["data-youtube"] !== undefined || child.properties?.["data-entity-display"] === "card")) || hasBlockReferenceNode(child));
 }
 
 function isBlockCodeNode(node: unknown): boolean {
@@ -415,7 +417,7 @@ function MarkdownProse({
         ),
         p: ({ node, children, ...props }) => inlineParagraphs
           ? <span className={`whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</span>
-          : hasYoutubeNode(node)
+          : hasBlockReferenceNode(node)
             ? <div className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</div>
             : <p className={`my-1 whitespace-pre-wrap ${TEXT_WRAP_CLASS}`} {...props}>{children}</p>,
         ul: ({ node: _node, ...props }) => <ul className="my-1.5 list-disc pl-5 marker:text-[var(--ct-muted-fg)]" {...props} />,

@@ -200,6 +200,32 @@ export function selectPlanNavContext(state: ExtendedState): PlanNavContext {
   };
 }
 
+export function selectWorkspaces(state: ExtendedState): ExtendedState["workspaces"] {
+  return state.workspaces;
+}
+
+// For readers that resolve membership, paths or names: a tab switch only moves `active_tab_id`.
+export function workspacesEqualExceptActiveTab(
+  a: ExtendedState["workspaces"],
+  b: ExtendedState["workspaces"],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((workspace, index) => sameWorkspaceExceptActiveTab(workspace, b[index]));
+}
+
+function sameWorkspaceExceptActiveTab(a: ExtendedState["workspaces"][number], b: ExtendedState["workspaces"][number]): boolean {
+  if (a === b) return true;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    if (key === "active_tab_id" || left[key] === right[key]) continue;
+    const l = left[key], r = right[key];
+    if (Array.isArray(l) && Array.isArray(r) && l.length === r.length && l.every((value, i) => value === r[i])) continue;
+    return false;
+  }
+  return true;
+}
+
 export function tabsRecordEqual(
   a: Record<string, Tab>,
   b: Record<string, Tab>,
