@@ -339,6 +339,66 @@ async fn pty_start_and_completion_use_the_exact_bound_session_and_coalesced_edge
 }
 
 #[tokio::test]
+async fn pty_raw_idle_flap_inside_an_open_hook_turn_never_publishes_no_reply() {
+    let (fixture, metadata, friend, tab) = fixture(false).await;
+    let svc = &fixture.service;
+    svc.agent_registry.register_provider(Box::new(
+        codeterm_plugin::agent_claude::ClaudeProvider::new(),
+    ));
+    {
+        let mut mux = svc.mux.write();
+        assert!(mux.link_pty(&tab, "concierge-pty".into()).is_none());
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.agent_type = Some("claude".into());
+        target.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
+    }
+    let current_edge = || {
+        svc.neighbor_cell()
+            .handling
+            .edges
+            .lock()
+            .get(&tab)
+            .cloned()
+            .unwrap()
+    };
+    svc.neighbor_handling_delivery(
+        &metadata,
+        &friend,
+        &format!("{:032x}", 1),
+        State::DeliveredToConcierge,
+        None,
+        svc.neighbor_history_generation(),
+    )
+    .await
+    .unwrap();
+    assert!(crate::agent::state_verdict::apply(
+        &svc.mux,
+        &tab,
+        "own-session",
+        crate::agent::provider::ProviderStateVerdict::Working,
+    ));
+    assert!(svc.mark_agent_turn_started(&tab));
+    svc.apply_neighbor_pty_edge(&current_edge()).await.unwrap();
+    assert_eq!(state(&metadata, &friend, 1).await, State::Working);
+
+    assert!(svc.mark_agent_turn_complete(&tab));
+    let open = current_edge();
+    assert!(open.working && open.ended < open.started);
+    svc.apply_neighbor_pty_edge(&open).await.unwrap();
+    assert_eq!(state(&metadata, &friend, 1).await, State::Working);
+
+    assert!(crate::agent::state_verdict::apply(
+        &svc.mux,
+        &tab,
+        "own-session",
+        crate::agent::provider::ProviderStateVerdict::Idle,
+    ));
+    assert!(svc.mark_agent_turn_complete(&tab));
+    svc.apply_neighbor_pty_edge(&current_edge()).await.unwrap();
+    assert_eq!(state(&metadata, &friend, 1).await, State::NoReply);
+}
+
+#[tokio::test]
 async fn owner_stop_interrupts_only_the_bound_concierge_and_never_sends_a_refusal() {
     let (fixture, metadata, friend, tab) = fixture(false).await;
     let svc = &fixture.service;
