@@ -30,6 +30,10 @@ const EXEC_JOB_RETENTION: Duration = Duration::from_secs(5 * 60);
 const ASYNC_JOB_WAIT_BOUND: Duration = super::call_deadline::STANDARD;
 pub(super) mod child;
 mod control;
+#[cfg(test)]
+mod gated;
+#[cfg(test)]
+pub(in crate::js_runtime) use gated::{job_registered, start_gated_job, start_owned_gated_job};
 mod lifecycle;
 mod scoped;
 pub use lifecycle::disabled_plugin_ids;
@@ -1046,28 +1050,6 @@ where
     let job_id = start_exec_job(plugin_id, owner.as_deref().or(vm_instance))?;
     spawn_json_worker(job_id.clone(), work);
     Ok(job_id)
-}
-
-/// Test-only job whose completion is driven by `gate` instead of a subprocess,
-/// so a blocking plugin call can be released by an event the test controls.
-#[cfg(test)]
-pub(super) fn start_gated_job<F>(plugin_id: &str, gate: F) -> String
-where
-    F: FnOnce() + Send + 'static,
-{
-    let job_id = match start_exec_job(plugin_id, None) {
-        Ok(id) => id,
-        Err(e) => return err(&e),
-    };
-    let worker = job_id.clone();
-    std::thread::spawn(move || {
-        gate();
-        finish_exec_job(
-            &worker,
-            &serde_json::json!({ "code": 0, "stdout": "", "stderr": "" }),
-        );
-    });
-    job_id
 }
 
 /// Registers a job owned by `vm_instance`, the VM whose drop closes it.

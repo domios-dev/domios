@@ -44,7 +44,7 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
 
 /// The plugin refused a call before entering it (an install or the admission bound); the session lives on.
 pub(crate) fn is_admission_busy(reason: &str) -> bool {
-    reason.contains("AdmissionBusy")
+    crate::chatbackend::ChatBackendError::is_busy_reason(reason)
 }
 
 pub(crate) fn is_recoverable_chatbackend_error(reason: Option<&str>, plugin_id: &str) -> bool {

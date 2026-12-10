@@ -575,6 +575,11 @@ impl PluginVm {
         &self.runtime_identity
     }
 
+    /// Whether a call into this VM is admitted and not yet finished, including one awaiting host I/O.
+    pub(crate) fn has_active_operations(&self) -> bool {
+        self.admission.is_active()
+    }
+
     pub(super) fn dictation_generation(&self) -> u64 {
         self.dictation_generation
             .load(std::sync::atomic::Ordering::Acquire)

@@ -58,9 +58,7 @@ impl ChatBackendProvider for Generation {
 
     fn poll(&self, session: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
         if self.refusing.load(Ordering::SeqCst) {
-            return Err(ChatBackendError::Call(
-                "plugin poll failed: AdmissionBusy".into(),
-            ));
+            return Err(ChatBackendError::Busy("opaque refusal".into()));
         }
         let _ = self.polled.lock().send(session.to_owned());
         Ok(StructuredChat {
@@ -197,6 +195,19 @@ fn assert_not_failed(service: &ServiceContext, tab_id: &str) {
         tab.agent_state.as_ref().and_then(|live| live.subtype),
         Some(QuestionSubtype::Error)
     );
+}
+
+#[test]
+fn only_a_typed_refusal_counts_as_busy() {
+    assert!(is_admission_busy(
+        &ChatBackendError::Busy("opaque".into()).to_string()
+    ));
+    for reason in [
+        ChatBackendError::Call("Script(\"AdmissionBusy chat_backend_busy:\")".into()).to_string(),
+        "AdmissionBusy".to_owned(),
+    ] {
+        assert!(!is_admission_busy(&reason), "{reason}");
+    }
 }
 
 #[test]
