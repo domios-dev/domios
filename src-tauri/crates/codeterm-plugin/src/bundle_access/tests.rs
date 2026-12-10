@@ -22,6 +22,32 @@ fn independent_plugins_do_not_share_the_install_barrier() {
     let _reader = first.read();
     second.install(|| Ok(())).unwrap();
 }
+
+#[test]
+fn suspended_reader_waits_out_an_install_and_refuses_only_at_its_deadline() {
+    let access = BundleAccess::for_plugin("bundle-access-suspended");
+    let (started, waiting) = std::sync::mpsc::channel();
+    let mut waiter = None;
+    access
+        .install(|| {
+            let expired = access.clone();
+            std::thread::spawn(move || assert!(expired.read_until(Instant::now()).is_err()))
+                .join()
+                .unwrap();
+            let reader = access.clone();
+            waiter = Some(std::thread::spawn(move || {
+                started.send(()).unwrap();
+                reader
+                    .read_until(Instant::now() + Duration::from_secs(60))
+                    .map(|guard| guard.is_some())
+            }));
+            waiting.recv().unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(waiter.unwrap().join().unwrap(), Ok(true));
+}
+
 #[test]
 fn bounded_reader_refuses_an_installation_that_holds_the_bundle() {
     let access = super::BundleAccess::for_plugin("close-bundle-deadline");

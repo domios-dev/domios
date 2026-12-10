@@ -42,11 +42,16 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
     .to_string()
 }
 
+/// The plugin refused a call before entering it (an install or the admission bound); the session lives on.
+pub(crate) fn is_admission_busy(reason: &str) -> bool {
+    reason.contains("AdmissionBusy")
+}
+
 pub(crate) fn is_recoverable_chatbackend_error(reason: Option<&str>, plugin_id: &str) -> bool {
     let Some(reason) = reason else {
         return false;
     };
-    if reason.contains("AdmissionBusy") {
+    if is_admission_busy(reason) {
         return true;
     }
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(reason) else {

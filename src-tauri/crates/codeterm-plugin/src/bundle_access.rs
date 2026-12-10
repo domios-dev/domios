@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 
@@ -49,6 +49,21 @@ impl BundleAccess {
         } else {
             self.gate
                 .try_read()
+                .map(Some)
+                .ok_or("plugin bundle access busy")
+        }
+    }
+
+    /// Waits out an install until `deadline`, for a caller that cannot drop its work midway.
+    pub(crate) fn read_until(
+        &self,
+        deadline: Instant,
+    ) -> Result<Option<RwLockReadGuard<'_, ()>>, &'static str> {
+        if INSTALLING.with(|ids| ids.borrow().contains(&self.id)) {
+            Ok(None)
+        } else {
+            self.gate
+                .try_read_until(deadline)
                 .map(Some)
                 .ok_or("plugin bundle access busy")
         }

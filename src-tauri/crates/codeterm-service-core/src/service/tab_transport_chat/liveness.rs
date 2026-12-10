@@ -181,6 +181,9 @@ impl ServiceContext {
         bound: &BoundSession,
         reason: &str,
     ) {
+        if super::is_admission_busy(reason) {
+            return;
+        }
         let mut mux = self.mux.write();
         let Some(tab) = mux.get_tab_mut(&bound.tab_id) else {
             return;

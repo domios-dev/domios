@@ -50,8 +50,15 @@ impl HotReloadRegistry {
             let access = crate::bundle_access::BundleAccess::for_plugin(id);
             let path = destination.join("plugin.json");
             let mut prepared = None;
+            // Open chat tabs keep their turns' jobs, as in a watcher reload; the replaced VM's drop ends them.
+            let keep_turn_jobs = self.caps.chatbackend.contains(id)
+                && service
+                    .as_ref()
+                    .is_some_and(|service| !service.plugin_install_tabs(id).is_empty());
             let result = access.install(|| {
-                super::super::host_exec::drop_plugin_jobs(id);
+                if !keep_turn_jobs {
+                    super::super::host_exec::drop_plugin_jobs(id);
+                }
                 super::super::host_api::sqlite::drop_plugin_connections(id);
                 super::super::host_api::release_bundle_file_locks(destination);
                 operation(&mut || {
