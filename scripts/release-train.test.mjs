@@ -21,8 +21,11 @@ const merged = { ...prGreen, preflight: undefined, runners: undefined, pr: { ...
 const running = { ...merged, releaseRun: { id: 9, status: 'waiting', conclusion: null, approved: false } };
 const approved = { ...running, releaseRun: { ...running.releaseRun, status: 'in_progress', approved: true } };
 const published = { ...approved, releaseRun: { id: 9, status: 'completed', conclusion: 'success', approved: true },
-  release: { published: true }, verification: { ok: true, errors: [] }, issues: { closes: [788], open: [], publicClosure: 'success' } };
-const fleetPartial = { ...published, fleet: [{ name: 'local', version: '1.24.2' }, { name: 'air', version: '1.24.3' },
+  release: { published: true }, verification: { ok: true, errors: [] }, issues: { closes: [788], open: [], publicClosure: 'success' },
+  develop: { synced: false, pr: null } };
+const developOpen = { ...published, develop: { synced: false, pr: { number: 813, state: 'OPEN', headSha: mergeSha } } };
+const developSynced = { ...published, develop: { synced: true, pr: { number: 813, state: 'MERGED', headSha: mergeSha } } };
+const fleetPartial = { ...developSynced, fleet: [{ name: 'local', version: '1.24.2' }, { name: 'air', version: '1.24.3' },
   { name: 'eight', unreachable: true }] };
 const fleetDone = { ...fleetPartial, fleet: fleetPartial.fleet.map(peer => (peer.unreachable ? peer : { ...peer, version: '1.24.3' })) };
 
@@ -30,7 +33,8 @@ test('resume picks the first unfinished stage from observed state alone', () => 
   for (const [state, id, status] of [
     [fresh, 'bump', 'next'], [bumped, 'push', 'next'], [pushed, 'push-ci', 'waiting'], [pushGreen, 'pr', 'next'],
     [prOpen, 'checks', 'waiting'], [prGreen, 'merge', 'next'], [merged, 'release-run', 'waiting'],
-    [running, 'approve', 'next'], [approved, 'publish', 'waiting'], [published, 'fleet', 'next'],
+    [running, 'approve', 'next'], [approved, 'publish', 'waiting'], [published, 'develop', 'next'],
+    [developOpen, 'develop', 'next'], [developSynced, 'fleet', 'next'],
     [fleetPartial, 'fleet', 'next'], [fleetDone, 'report', 'next'],
   ]) {
     assert.deepEqual([nextStage(state).id, nextStage(state).status], [id, status], `${id} from ${JSON.stringify(state).slice(0, 80)}`);
@@ -40,8 +44,8 @@ test('resume picks the first unfinished stage from observed state alone', () => 
 
 test('a published step whose GitHub evidence exists is never offered again', () => {
   const published = STAGES.filter(stage => stage.published).map(stage => stage.id);
-  assert.deepEqual(published, ['push', 'pr', 'merge', 'approve']);
-  const after = { push: pushed, pr: prOpen, merge: merged, approve: approved };
+  assert.deepEqual(published, ['push', 'pr', 'merge', 'approve', 'develop']);
+  const after = { push: pushed, pr: prOpen, merge: merged, approve: approved, develop: developSynced };
   for (const id of published) {
     const plan = planStages(after[id]);
     assert.equal(plan.find(row => row.id === id).status, 'done', id);
@@ -64,6 +68,15 @@ test('without publication GO the train stops at a green release PR and never mer
     assert.match(next.detail, /--publish/);
   }
   assert.equal(nextStage(noGo(approved)).id, 'publish');
+  assert.deepEqual([nextStage(noGo(published)).id, nextStage(noGo(published)).status], ['develop', 'awaiting']);
+});
+
+test('develop sync follows verified publication and refuses a sync PR closed unmerged', () => {
+  const unverified = { ...published, verification: { ok: false, errors: ['served domios-latest.json reports 1.24.2'] } };
+  assert.equal(nextStage(unverified).id, 'verify');
+  const closed = { ...published, develop: { synced: false, pr: { number: 813, state: 'CLOSED', headSha: mergeSha } } };
+  assert.deepEqual([nextStage(closed).id, nextStage(closed).status], ['develop', 'blocked']);
+  assert.match(nextStage(closed).detail, /#813 was closed unmerged/);
 });
 
 test('refusals block with their reason instead of retrying', () => {

@@ -11,7 +11,7 @@ import { authorizeClosure } from './check-release-closure.mjs';
 import { pythonInterpreter } from './ci-runner-paths.mjs';
 import { assertPublicText } from './release-public-text.mjs';
 import { describeRunnerLoad, readRunnerLoad, sampleHost } from './release-runner-load.mjs';
-import { REQUIRED_CHECKS, describePlan, nextVersion, planStages, releasePrBody, releasePrTitle } from './release-train-stages.mjs';
+import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle } from './release-train-stages.mjs';
 import { sourceRepository } from './source-repository.mjs';
 
 const REPO = sourceRepository();
@@ -91,7 +91,10 @@ export function collect({ version: requested, dryRun, publish }) {
     state.preflight = { errors: preflightErrors({ status, version, head, published: publishedVersions }) };
     state.preflight.ok = state.preflight.errors.length === 0;
   }
-  if (state.verification?.ok) state.fleet = readFleet(version);
+  if (state.verification?.ok) {
+    state.develop = readDevelop(state);
+    state.fleet = readFleet(version);
+  }
   const report = reportPath(version);
   state.reportWritten = existsSync(report) && readFileSync(report, 'utf8').startsWith(`# Release train ${tag}: complete`);
   return state;
@@ -154,6 +157,16 @@ export function verifyRelease({ tag, version, candidate }, read = { ghJson, fetc
     }
   }
   return { ok: errors.length === 0, errors };
+}
+
+// Develop is synced once it contains the published master merge; the sync PR is found by its title.
+function readDevelop(state) {
+  git('fetch', '--no-tags', 'origin', 'develop');
+  const synced = spawnSync('git', ['merge-base', '--is-ancestor', state.pr.mergeSha, 'FETCH_HEAD']).status === 0;
+  const prs = ghJson('pr', 'list', '--repo', REPO, '--base', 'develop', '--head', 'master', '--state', 'all', '--limit', '20',
+    '--json', 'number,state,headRefOid,title').filter(row => row.title === developSyncTitle(state.version));
+  const pr = ['OPEN', 'MERGED', 'CLOSED'].map(name => prs.find(row => row.state === name)).find(Boolean);
+  return { synced, pr: pr ? { number: pr.number, state: pr.state, headSha: pr.headRefOid } : null };
 }
 
 function fetchJson(url) {
@@ -256,6 +269,20 @@ const ACTIONS = {
       log.push(`Closed #${number} after verified publication`);
     }
   },
+  develop(state, log) {
+    let number = state.develop.pr?.state === 'OPEN' ? state.develop.pr.number : null;
+    if (!number) {
+      const body = assertPublicText(`Synchronizes develop with the published Domios ${state.version} ` +
+        `(master merge \`${state.pr.mergeSha}\`, source \`${state.candidate.sha}\`).\n`, 'Develop sync PR body');
+      const url = withFile(body, file => gh('pr', 'create', '--repo', REPO, '--base', 'develop', '--head', 'master',
+        '--title', developSyncTitle(state.version), '--body-file', file));
+      number = Number(url.trim().split('/').pop());
+      log.push(`Opened develop sync PR #${number}`);
+    }
+    const head = ghJson('pr', 'view', String(number), '--repo', REPO, '--json', 'headRefOid').headRefOid;
+    gh('pr', 'merge', String(number), '--repo', REPO, '--merge', '--admin', '--match-head-commit', head);
+    log.push(`Merged develop sync PR #${number} at master ${head}`);
+  },
   fleet(state, log) {
     const started = state.fleet.filter(row => !row.current && !row.unreachable && !row.local);
     for (const peer of started) {
@@ -268,9 +295,17 @@ const ACTIONS = {
       waitFor(() => readFleet(state.version).filter(row => started.some(peer => peer.name === row.name)).every(row => row.current),
         { what: `${started.map(peer => peer.name).join(', ')} to report v${state.version}`, timeoutMs: 20 * 60_000 });
     }
-    if (state.fleet.some(row => row.local && !row.current)) {
-      writeReport(state, log, 'local update started last; rerun to confirm the fleet');
-      run('domios', ['update', 'install', '--auto'], { inherit: true });
+    // The local update restarts the host of this run, so it is the train's last action: report first, then install and exit.
+    const local = state.fleet.find(row => row.local && !row.current);
+    if (local) {
+      log.push(`Started the local domios update last (${local.version} -> ${state.version}); confirm with domios identify after its restart`);
+      writeReport(state, log, 'complete');
+      try { run('domios', ['update', 'install', '--auto'], { inherit: true }); } catch (error) {
+        log.push(`Local domios update failed: ${error.message.split('\n')[0]}`);
+        writeReport(state, log, 'local update failed');
+        throw error;
+      }
+      return 'final';
     }
   },
   report(state, log) { writeReport(state, log, 'complete'); },
@@ -339,7 +374,10 @@ export function main(argv) {
     if (repeats > (next.status === 'waiting' ? 3 : 0)) {
       throw new Error(`Stage ${next.id} made no observable progress; stopping instead of repeating it`);
     }
-    ACTIONS[next.id](state, log);
+    if (ACTIONS[next.id](state, log) === 'final') {
+      console.log(`\nv${state.version} is published and verified; the local update is the last step.`);
+      return 0;
+    }
     previous = next.id;
   }
 }

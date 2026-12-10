@@ -61,8 +61,12 @@ the required checks -> `gh pr merge --merge --admin --match-head-commit <head>` 
 push release run -> verify it is that push and approve the single `release-publish` deployment ->
 wait for publication -> verify the public release, `releases/latest`, served `domios-latest*.json` and
 the closure boundary (`check-release-closure.mjs` over the records `release-served-metadata.mjs` minted)
--> confirm fixed issues closed -> `domios update install --auto` on every reachable mesh peer (local
-last) -> report in `<git-common-dir>/release-train/vX.Y.Z.md`.
+-> confirm fixed issues closed -> sync develop through the master -> develop merge PR
+(`release: sync develop with the published Domios X.Y.Z`, `gh pr merge --merge --admin`) ->
+`domios update install --auto` on every reachable mesh peer -> report in
+`<git-common-dir>/release-train/vX.Y.Z.md`. The local machine updates last: the train writes the
+complete report first, starts the local install and exits, because that update restarts its host;
+confirm the local version with `domios identify` after the restart.
 
 Every run re-reads git, GitHub and the fleet, judges each stage from that state alone
 (`scripts/release-train-stages.mjs`) and executes only the first unfinished one, so a rerun after
@@ -942,4 +946,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 39 -->
+<!-- revision: 40 -->

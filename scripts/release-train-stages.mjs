@@ -54,6 +54,9 @@ export const STAGES = [
   { id: 'issues', title: 'Confirm fixed issues closed', writes: 'issue closure',
     done: s => s.issues?.open?.length === 0 && s.issues.publicClosure !== 'failure',
     blocked: s => s.issues?.publicClosure === 'failure' ? 'public issue closure step failed in the release run' : null },
+  { id: 'develop', title: 'Sync develop with the published master through an admin merge PR', published: true, ownerGo: true,
+    done: s => s.develop?.synced === true,
+    blocked: s => s.develop?.pr?.state === 'CLOSED' ? `develop sync PR #${s.develop.pr.number} was closed unmerged` : null },
   { id: 'fleet', title: 'Update every reachable mesh peer with domios update', writes: 'peer installs',
     done: s => Array.isArray(s.fleet) && s.fleet.every(peer => peer.version === s.version || peer.unreachable),
     blocked: s => s.fleet?.find(peer => peer.error)?.error ?? null },
@@ -105,6 +108,10 @@ export function releasePrBody({ version, candidate, closes, changelog }) {
     '## Candidate', '', `This release uses commit \`${candidate}\`.`, ''];
   if (closes.length) lines.push(...closes.map(number => `Closes #${number}`), '');
   return lines.join('\n');
+}
+
+export function developSyncTitle(version) {
+  return `release: sync develop with the published Domios ${version}`;
 }
 
 export function describePlan(rows) {
