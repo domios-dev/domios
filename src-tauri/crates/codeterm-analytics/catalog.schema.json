@@ -185,7 +185,6 @@
     ],
     "InstallKind": [
       "new",
-      "upgrade",
       "late_opt_in"
     ]
   },

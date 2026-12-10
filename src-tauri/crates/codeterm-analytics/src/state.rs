@@ -54,8 +54,9 @@ pub(crate) struct State {
     pub first_run_recorded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run_time: Option<u64>,
+    /// How this install began; None means the settings predate install tracking (an upgrade).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_run_install: Option<InstallKind>,
+    pub install: Option<InstallKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_agent: Option<Pending>,
     // Discard retired daily suppression without losing consent or the stable device identity.
@@ -89,7 +90,7 @@ impl State {
                 return Ok(Self {
                     consent: Consent::On,
                     device_id: Some(Uuid::new_v4()),
-                    first_run_install: Some(InstallKind::New),
+                    install: Some(InstallKind::New),
                     ..Self::default()
                 });
             }

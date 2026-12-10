@@ -21,7 +21,7 @@ Every row has source **desktop**.
 
 | Event | Trigger point (file · function) | Trigger | Properties | Funnel step |
 |---|---|---|---|---|
-| `app_first_run` | `codeterm-analytics/src/engine.rs · Engine::enqueue_on_day` | First consented startup; only once after successful delivery; preserves original first-run timestamp when opting in later. `install` is `new` for a new install that opts in before its next restart, `upgrade` for pre-existing consented settings, `late_opt_in` otherwise; filter the activation funnel on `install = new` | `version`: Version, `platform`: Platform, `install`: Option&lt;InstallKind&gt; | Activation |
+| `app_first_run` | `codeterm-analytics/src/engine.rs · Engine::enqueue_on_day` | New install's first consented startup; only once after successful delivery; preserves original first-run timestamp when opting in later. `install` is `new` for a new install that opts in before its next restart, otherwise `late_opt_in`. Upgrades (settings from an earlier version) never emit it and are marked recorded locally; updates are `update_installed` | `version`: Version, `platform`: Platform, `install`: Option&lt;InstallKind&gt; | Activation |
 | `app_opened` | `codeterm-analytics/src/engine.rs · Engine::enqueue_on_day` | Derived from app_started | None | Retention |
 | `plan_viewed` | `src/components/billing/usePlanViewed.ts · usePlanViewed` | Subscription plan cards requested or observed | None | Purchase intent |
 | `app_started` | `codeterm-service-core/src/service/analytics.rs · analytics_worker / app_started` | Daemon startup replayed when consent becomes on | `version`: Version, `platform`: Platform, `mesh_machines`: u32, `workspaces`: u32 | Activation |

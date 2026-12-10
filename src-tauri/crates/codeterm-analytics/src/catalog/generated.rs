@@ -617,8 +617,6 @@ impl CloudSleepReason {
 pub enum InstallKind {
     #[serde(rename = "new")]
     New,
-    #[serde(rename = "upgrade")]
-    Upgrade,
     #[serde(rename = "late_opt_in")]
     LateOptIn,
 }
@@ -626,7 +624,6 @@ impl InstallKind {
     pub fn from_catalog(value: &str) -> Option<Self> {
         match value {
             "new" => Some(Self::New),
-            "upgrade" => Some(Self::Upgrade),
             "late_opt_in" => Some(Self::LateOptIn),
             _ => None,
         }

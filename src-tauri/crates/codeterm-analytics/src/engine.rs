@@ -33,9 +33,17 @@ impl Engine {
         if state.consent == Consent::Off {
             state.clear();
             // A new install that stays opted out across a restart opts in late, not during onboarding.
-            if !state.first_run_recorded && state.first_run_install == Some(InstallKind::New) {
-                state.first_run_install = Some(InstallKind::LateOptIn);
+            if !state.first_run_recorded && state.install == Some(InstallKind::New) {
+                state.install = Some(InstallKind::LateOptIn);
             }
+        }
+        if state.install.is_none() && !state.first_run_recorded {
+            // Settings from before install tracking are an upgrade: updates report update_installed, never a first run.
+            state.first_run_recorded = true;
+            state.first_run_time = None;
+            state
+                .queue
+                .retain(|queued| !matches!(queued.event, Event::AppFirstRun { .. }));
         }
         if state.config.project != config.project
             || state.config.zone != config.zone
@@ -111,31 +119,18 @@ impl Engine {
     }
 
     pub fn remember_first_run_time(&mut self, time: u64) {
-        if self.state.first_run_recorded {
-            return;
-        }
-        let mut changed = false;
-        if self.state.first_run_time.is_none() {
+        if !self.state.first_run_recorded && self.state.first_run_time.is_none() {
             self.state.first_run_time = Some(time);
-            changed = true;
-        }
-        if self.state.first_run_install.is_none() {
-            // Settings that predate this install's first startup belong to an upgrade or a late opt-in.
-            self.state.first_run_install = Some(if self.state.consent == Consent::On {
-                InstallKind::Upgrade
-            } else {
-                InstallKind::LateOptIn
-            });
-            changed = true;
-        }
-        if changed {
             let _ = self.state.save(&self.path);
         }
     }
 
-    /// Queues the install's first General Agent start, or keeps it as a local marker until consent is On.
+    /// Queues a new install's first General Agent start, or keeps it as a local marker until consent is On.
+    /// An upgrade takes the normal event path.
     pub fn first_agent(&mut self, event: Event, now: u64) -> Result<bool, String> {
-        if self.state.consent == Consent::On && self.sink.enabled() {
+        if self.state.install.is_none()
+            || (self.state.consent == Consent::On && self.sink.enabled())
+        {
             return self.enqueue(event, now);
         }
         if self.state.first_agent.is_none() {
@@ -199,7 +194,7 @@ impl Engine {
                     Event::AppFirstRun {
                         version: *version,
                         platform: *platform,
-                        install: Some(next.first_run_install.unwrap_or(InstallKind::Upgrade)),
+                        install: next.install,
                     },
                     first_run_time,
                 ));
@@ -273,7 +268,6 @@ impl Engine {
                 {
                     next.first_run_recorded = true;
                     next.first_run_time = None;
-                    next.first_run_install = None;
                 }
             } else {
                 next.counters.dropped_payload += batch.len() as u64;

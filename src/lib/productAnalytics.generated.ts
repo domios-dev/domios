@@ -25,7 +25,7 @@ export type CloudPaywallMode = "free" | "wake" | "topup";
 export type CloudPackId = "pack_5" | "pack_10" | "pack_25" | "custom" | "other";
 export type CloudAmountBucket = "usd_under_10" | "usd_10_to_24" | "usd_25_to_49" | "usd_50_plus";
 export type CloudSleepReason = "idle" | "exhausted" | "manual";
-export type InstallKind = "new" | "upgrade" | "late_opt_in";
+export type InstallKind = "new" | "late_opt_in";
 export type ProviderId = "acp" | "claude" | "codex" | "cursor" | "opencode" | "other";
 export type Version = `${number}.${number}.${number}`;
 export type ProductEvent =
@@ -378,7 +378,6 @@ export const PRODUCT_EVENT_ENUMS = {
   ],
   "InstallKind": [
     "new",
-    "upgrade",
     "late_opt_in"
   ],
   "ProviderId": [
