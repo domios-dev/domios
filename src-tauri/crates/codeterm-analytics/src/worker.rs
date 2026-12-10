@@ -12,6 +12,7 @@ enum Command {
     Status(oneshot::Sender<Status>),
     Consent(Consent, oneshot::Sender<Result<Status, String>>),
     Event(Event, oneshot::Sender<Result<bool, String>>),
+    FirstAgent(Event),
     Activity(Event, chrono::NaiveDate),
     Identity(Option<String>, oneshot::Sender<Result<(), String>>),
     Flush(oneshot::Sender<Result<(), String>>),
@@ -95,6 +96,11 @@ impl Worker {
     pub fn record_nowait(&self, event: Event) -> Result<(), String> {
         let (sender, _receiver) = oneshot::channel();
         self.send(Command::Event(event, sender))
+    }
+
+    /// Records the install's first General Agent start; before consent it stays a local marker.
+    pub fn record_first_agent_nowait(&self, event: Event) -> Result<(), String> {
+        self.send(Command::FirstAgent(event))
     }
 
     pub fn set_mesh_machines(&self, machines: usize) {
@@ -208,6 +214,7 @@ fn run(
                                 engine.remember_first_run_time(observed_at);
                                 engine.enqueue(event, now)?;
                             }
+                            engine.replay_first_agent(now)?;
                         }
                     }
                     Ok(engine.status())
@@ -228,6 +235,13 @@ fn run(
                 }
                 activity.publish(engine.state.consent, engine.state.last_active_day);
                 let _ = reply.send(result);
+            }
+            Some(Command::FirstAgent(event)) => {
+                suspended = false;
+                if engine.first_agent(event, now_ms()).is_err() {
+                    log::debug!("[analytics] first agent unavailable");
+                }
+                activity.publish(engine.state.consent, engine.state.last_active_day);
             }
             Some(Command::Activity(event, day)) => {
                 suspended = false;

@@ -103,7 +103,7 @@ fn lifecycle_first_run_is_persisted_and_contains_only_version_and_platform() {
     assert_eq!(
         serde_json::to_value(&events[0].event).unwrap(),
         serde_json::json!({
-            "event_type": "app_first_run", "event_properties": {"version": "1.15.2", "platform": "windows"}
+            "event_type": "app_first_run", "event_properties": {"version": "1.15.2", "platform": "windows", "install": "new"}
         })
     );
 }
