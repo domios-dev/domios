@@ -126,6 +126,23 @@ export function verifyTestWaiver({ waiver, run, jobs, attempts, sha, repository,
     verified_jobs: effective.map(job => ({ id: job.id, name: job.name, conclusion: job.conclusion, run_attempt: job.run_attempt })) };
 }
 
+// The releases/tags endpoint hides drafts; only the authenticated releases list returns them.
+function* qualificationRelease(root, tag, runId) {
+  const releases = [];
+  for (let page = 1; ; page++) {
+    if (page > 10) throw new Error('Release inventory exceeds bound');
+    const batch = yield { route: `${root}/releases?per_page=100&page=${page}` };
+    releases.push(...batch);
+    if (batch.length < 100) break;
+  }
+  for (const name of [`qualification-${tag}-${runId}`, tag]) {
+    const matches = releases.filter(release => release.tag_name === name);
+    if (matches.length > 1) throw new Error(`Ambiguous qualification release ${name}`);
+    if (matches.length) return matches[0];
+  }
+  throw new Error('Missing complete own-run hidden draft');
+}
+
 export function* testWaiverEvidence(sha, waiver, repository, publicationRecovery = false) {
   validateTestWaiver(waiver);
   const root = `repos/${repository}`;
@@ -150,8 +167,7 @@ export function* testWaiverEvidence(sha, waiver, repository, publicationRecovery
   let warningLog = '';
   const warningJob = latestQualificationJobs(jobs, run, sha).find(job => job.name === 'rust-warnings / report');
   if (warningJob?.conclusion === 'failure') warningLog = yield { route: `${root}/actions/jobs/${warningJob.id}/logs`, raw: true };
-  let draft = yield { route: `${root}/releases/tags/qualification-${tag}-${run.id}`, optional: true };
-  if (!draft) draft = yield { route: `${root}/releases/tags/${tag}` };
+  const draft = yield* qualificationRelease(root, tag, run.id);
   const assets = [];
   for (let page = 1; ; page++) {
     if (page > 10) throw new Error('Draft asset inventory exceeds bound');

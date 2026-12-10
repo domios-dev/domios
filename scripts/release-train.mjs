@@ -1,0 +1,344 @@
+#!/usr/bin/env node
+// Caller: build.sh release-train; skill github-release
+// One resumable release from the owner's word: every run re-reads git, GitHub and fleet state, executes
+// only the first unfinished stage, and repeats. --dry-run prints the plan and writes nothing.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { authorizeClosure } from './check-release-closure.mjs';
+import { pythonInterpreter } from './ci-runner-paths.mjs';
+import { assertPublicText } from './release-public-text.mjs';
+import { describeRunnerLoad, readRunnerLoad, sampleHost } from './release-runner-load.mjs';
+import { REQUIRED_CHECKS, describePlan, nextVersion, planStages, releasePrBody, releasePrTitle } from './release-train-stages.mjs';
+import { sourceRepository } from './source-repository.mjs';
+
+const REPO = sourceRepository();
+const BRANCH = 'release/next';
+
+function run(command, args, { input, allowFail = false, inherit = false, env } = {}) {
+  if (process.env.RELEASE_TRAIN_TRACE === '1') console.error(`[release-train] ${command} ${args.join(' ')}`);
+  const result = spawnSync(command, args, { encoding: 'utf8', input, env: env ?? process.env, windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024, stdio: inherit ? ['ignore', 'inherit', 'inherit'] : ['pipe', 'pipe', 'pipe'] });
+  if (result.error) throw result.error;
+  if (result.status !== 0 && !allowFail) {
+    throw new Error(`${command} ${args.join(' ')} failed (${result.status}): ${(result.stderr || '').trim().split('\n')[0]}`);
+  }
+  return inherit ? '' : result.stdout.trim();
+}
+const git = (...args) => run('git', args);
+const gh = (...args) => run('gh', args);
+const ghJson = (...args) => JSON.parse(gh(...args) || 'null');
+const domiosJson = args => JSON.parse(run('domios', [...args, '--json'])).result;
+
+// External GitHub state has no push channel to this process; appearance waits poll with a hard deadline.
+function waitFor(read, { what, timeoutMs = 30 * 60_000, intervalMs = 30_000 }) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = read();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, intervalMs);
+  }
+}
+
+function changelogSection(version, text) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex(line => line.trim() === `## [${version}]` || line.startsWith(`## [${version}] `));
+  if (start < 0) return '';
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex(line => /^##\s/.test(line));
+  return (end < 0 ? rest : rest.slice(0, end)).join('\n').trim();
+}
+
+// Unknown (unfetched) ancestry is not divergence; the push stage fetches and decides before writing.
+function diverged(remote, head) {
+  if (spawnSync('git', ['cat-file', '-e', `${remote}^{commit}`]).status !== 0) return null;
+  return spawnSync('git', ['merge-base', '--is-ancestor', remote, head]).status !== 0;
+}
+
+export function collect({ version: requested, dryRun }) {
+  const head = git('rev-parse', 'HEAD');
+  const status = git('status', '--porcelain');
+  const packageVersion = JSON.parse(git('show', 'HEAD:package.json')).version;
+  const releases = ghJson('api', '--paginate', '--slurp', `repos/${REPO}/releases?per_page=100`).flat();
+  const publishedVersions = releases.filter(row => !row.draft && /^v\d+\.\d+\.\d+$/.test(row.tag_name)).map(row => row.tag_name.slice(1));
+  const version = requested ?? nextVersion(packageVersion, publishedVersions);
+  const tag = `v${version}`;
+  const state = { version, tag, candidate: { sha: head, version: packageVersion } };
+  const release = releases.find(row => row.tag_name === tag);
+  state.release = release ? { published: !release.draft, id: release.id } : null;
+  state.remoteNext = run('git', ['ls-remote', 'origin', `refs/heads/${BRANCH}`]).split(/\s/)[0] || null;
+  if (state.remoteNext && state.remoteNext !== head) state.remoteNextDiverged = diverged(state.remoteNext, head);
+  const prs = ghJson('pr', 'list', '--repo', REPO, '--base', 'master', '--head', BRANCH, '--state', 'all', '--limit', '20',
+    '--json', 'number,state,headRefOid,mergeCommit,title,body');
+  const pr = prs.find(row => row.title === releasePrTitle(version)) ?? prs.find(row => row.state === 'OPEN' && row.headRefOid === head);
+  if (pr) {
+    state.pr = { number: pr.number, state: pr.state, headSha: pr.headRefOid, mergeSha: pr.mergeCommit?.oid ?? null, body: pr.body };
+    if (pr.headRefOid !== head && pr.state === 'MERGED') state.candidate.sha = pr.headRefOid;
+    const checks = JSON.parse(run('gh', ['pr', 'checks', String(pr.number), '--repo', REPO, '--required', '--json', 'name,bucket'],
+      { allowFail: true }) || '[]');
+    const bucket = { pass: 'success', fail: 'failure', cancel: 'cancelled', pending: 'pending', skipping: 'failure' };
+    state.pr.checks = Object.fromEntries(checks.filter(row => REQUIRED_CHECKS.includes(row.name)).map(row => [row.name, bucket[row.bucket]]));
+  }
+  const pushRuns = ghJson('run', 'list', '--repo', REPO, '--workflow', 'tests.yml', '--branch', BRANCH, '--event', 'push',
+    '--commit', state.candidate.sha, '--limit', '5', '--json', 'databaseId,status,conclusion');
+  if (pushRuns[0]) state.pushRun = { id: pushRuns[0].databaseId, status: pushRuns[0].status, conclusion: pushRuns[0].conclusion };
+  if (state.pr?.mergeSha) Object.assign(state, readPublication(state));
+  if (!state.pr || state.pr.state !== 'MERGED') {
+    state.runners = readRunnerLoad({ repo: REPO, sample: host => sampleHost(host, { remote: !dryRun }) });
+    state.preflight = { errors: preflightErrors({ status, version, head, published: publishedVersions }) };
+    state.preflight.ok = state.preflight.errors.length === 0;
+  }
+  if (state.verification?.ok) state.fleet = readFleet(version);
+  const report = reportPath(version);
+  state.reportWritten = existsSync(report) && readFileSync(report, 'utf8').startsWith(`# Release train ${tag}: complete`);
+  return state;
+}
+
+function preflightErrors({ status, version, head, published }) {
+  const errors = [];
+  if (status) errors.push('working tree is not clean');
+  if (published.includes(version)) errors.push(`v${version} is already published`);
+  const login = run('gh', ['api', 'user', '--jq', '.login'], { allowFail: true });
+  if (login !== 'rollacode') errors.push(`gh is authenticated as ${login || 'nobody'}, not the release owner`);
+  const changelog = changelogSection(version, run('git', ['show', `${head}:CHANGELOG.md`], { allowFail: true }));
+  if (!changelog) errors.push(`CHANGELOG.md has no ## [${version}] section for the release notes`);
+  else {
+    try { assertPublicText(changelog, `CHANGELOG ${version}`); } catch (error) { errors.push(error.message); }
+  }
+  return errors;
+}
+
+function readPublication(state) {
+  const out = {};
+  const runs = ghJson('run', 'list', '--repo', REPO, '--workflow', 'release.yml', '--branch', 'master', '--event', 'push',
+    '--commit', state.pr.mergeSha, '--limit', '5', '--json', 'databaseId,status,conclusion');
+  if (runs[0]) {
+    const approvals = ghJson('api', `repos/${REPO}/actions/runs/${runs[0].databaseId}/approvals`);
+    out.releaseRun = { id: runs[0].databaseId, status: runs[0].status, conclusion: runs[0].conclusion,
+      approved: approvals.some(row => row.state === 'approved' && row.environments.some(env => env.name === 'release-publish')) };
+  }
+  if (state.release?.published) out.verification = verifyRelease(state);
+  const closes = [...(state.pr.body ?? '').matchAll(/^Closes #(\d+)$/gm)].map(match => Number(match[1]));
+  out.issues = { closes, open: closes.filter(number => ghJson('issue', 'view', String(number), '--repo', REPO, '--json', 'state').state === 'OPEN') };
+  if (out.releaseRun?.status === 'completed') {
+    const jobs = ghJson('api', `repos/${REPO}/actions/runs/${out.releaseRun.id}/jobs?filter=latest&per_page=100`).jobs;
+    const step = jobs.flatMap(job => job.steps ?? []).find(row => row.name === 'Close shipped public issues');
+    out.issues.publicClosure = step?.conclusion ?? 'missing';
+  }
+  return out;
+}
+
+// Publication already verified served bytes in CI and minted the closure boundary; re-read that evidence and the public release.
+export function verifyRelease({ tag, version, candidate }, read = { ghJson, fetchJson }) {
+  const errors = [];
+  const release = read.ghJson('api', `repos/${REPO}/releases/tags/${tag}`);
+  const latest = read.ghJson('api', `repos/${REPO}/releases/latest`);
+  if (release.draft || release.prerelease || release.name !== `Domios ${version}`) errors.push(`${tag} is not a public Domios ${version} release`);
+  if (latest.tag_name !== tag) errors.push(`releases/latest is ${latest.tag_name}, not ${tag}`);
+  const names = new Set(release.assets.map(asset => asset.name));
+  for (const name of ['domios-latest.json', 'domios-latest-deb.json', 'SHA256SUMS.txt', 'issue-closure-boundary.json']) {
+    if (!names.has(name)) errors.push(`${tag} lacks ${name}`);
+  }
+  if (!errors.length) {
+    const boundary = read.fetchJson(`https://github.com/${REPO}/releases/download/${tag}/issue-closure-boundary.json`);
+    try {
+      authorizeClosure(boundary.manifest_verification, boundary.deb_manifest_verification, version);
+      if (boundary.source_sha !== candidate.sha) errors.push('closure boundary names another source commit');
+    } catch (error) { errors.push(error.message); }
+    for (const name of ['domios-latest.json', 'domios-latest-deb.json']) {
+      const served = read.fetchJson(`https://github.com/${REPO}/releases/download/${tag}/${name}?cb=${Date.now()}`);
+      if (served.version !== version) errors.push(`served ${name} reports ${served.version}`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function fetchJson(url) {
+  return JSON.parse(run('curl', ['-fsSL', url]));
+}
+
+export function readFleet(version) {
+  const fleet = [{ name: 'local', local: true, version: domiosJson(['identify']).version }];
+  for (const peer of domiosJson(['mesh', 'peers']).installations.filter(row => row.online)) {
+    try {
+      const identity = domiosJson(['identify', '--mesh', peer.name]);
+      if (identity.answered_by?.instance_name !== peer.name) throw new Error(`answered by ${identity.answered_by?.instance_name ?? 'this machine'}`);
+      fleet.push({ name: peer.name, version: identity.version });
+    } catch (error) {
+      fleet.push({ name: peer.name, unreachable: true, reason: error.message.split('\n')[0] });
+    }
+  }
+  return fleet.map(peer => ({ ...peer, current: peer.version === version }));
+}
+
+function reportPath(version) {
+  return path.join(git('rev-parse', '--git-common-dir'), 'release-train', `v${version}.md`);
+}
+
+const ACTIONS = {
+  route(state, log) {
+    for (const row of state.runners.filter(item => item.status === 'loaded' || item.status === 'offline')) {
+      gh('variable', 'set', row.key, '--repo', REPO, '--body', JSON.stringify(row.fallback));
+      log.push(`Routed ${row.key} to hosted ${row.fallback} (${row.reasons.join('; ')}); restore: gh variable set ${row.key} --body '${JSON.stringify(row.value)}'`);
+    }
+  },
+  bump(state) {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+    pkg.version = state.version;
+    writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+    run('npm', ['run', 'sync:versions'], { inherit: true });
+    const lock = readFileSync('src-tauri/Cargo.lock', 'utf8');
+    writeFileSync('src-tauri/Cargo.lock', lock.replace(/(\[\[package\]\]\r?\nname = "(?:codeterm|codeterm-cli)"\r?\nversion = ")[^"]+"/g, `$1${state.version}"`));
+    run('npm', ['run', 'check:versions'], { inherit: true });
+    run('node', ['scripts/check-release-locks.mjs'], { inherit: true });
+    git('add', '--update');
+    git('commit', '-m', `release: bump version to ${state.version}`);
+  },
+  push(state) {
+    git('fetch', '--no-tags', 'origin', BRANCH);
+    if (state.remoteNext && diverged(state.remoteNext, state.candidate.sha) !== false) {
+      throw new Error(`origin ${BRANCH} is not an ancestor of the candidate; the owner recreates it`);
+    }
+    run('bash', ['build.sh', 'release-preflight'], { inherit: true });
+    git('diff', '--check', 'HEAD~1', 'HEAD');
+    git('push', 'origin', `HEAD:refs/heads/${BRANCH}`);
+  },
+  'push-ci'(state) {
+    const id = waitFor(() => ghJson('run', 'list', '--repo', REPO, '--workflow', 'tests.yml', '--branch', BRANCH, '--event', 'push',
+      '--commit', state.candidate.sha, '--limit', '1', '--json', 'databaseId')[0]?.databaseId, { what: 'the release push CI run' });
+    run('gh', ['run', 'watch', String(id), '--repo', REPO, '--exit-status', '--interval', '60'], { inherit: true, allowFail: true });
+  },
+  pr(state) {
+    git('fetch', '--no-tags', 'origin', 'master');
+    const commits = git('log', '--format=%H%x00%B%x1e', `origin/master..${state.candidate.sha}`).split('\x1e').map(row => row.trim())
+      .filter(Boolean).map(row => { const [sha, body] = row.split('\0'); return { sha, body, url: `https://github.com/${REPO}/commit/${sha}` }; });
+    const resolved = contractJson(['resolve', '--commits-file', '{commits}', '--prs-file', '{prs}'], { commits, prs: [] });
+    const closes = resolved.repository_issues.map(issue => Number(issue.reference.split('#')[1]));
+    const changelog = changelogSection(state.version, readFileSync('CHANGELOG.md', 'utf8'));
+    const body = assertPublicText(releasePrBody({ version: state.version, candidate: state.candidate.sha, closes, changelog }), 'Release PR body');
+    contractJson(['public-text', '--body-file', '{body}'], { body });
+    withFile(body, file => gh('pr', 'create', '--repo', REPO, '--base', 'master', '--head', BRANCH,
+      '--title', releasePrTitle(state.version), '--body-file', file));
+  },
+  checks(state) {
+    run('gh', ['pr', 'checks', String(state.pr.number), '--repo', REPO, '--required', '--watch', '--fail-fast', '--interval', '60'],
+      { inherit: true, allowFail: true });
+  },
+  merge(state) {
+    gh('pr', 'merge', String(state.pr.number), '--repo', REPO, '--merge', '--admin', '--match-head-commit', state.pr.headSha);
+  },
+  'release-run'(state) {
+    waitFor(() => ghJson('run', 'list', '--repo', REPO, '--workflow', 'release.yml', '--branch', 'master', '--event', 'push',
+      '--commit', state.pr.mergeSha, '--limit', '1', '--json', 'databaseId')[0], { what: 'the master push release run' });
+  },
+  approve(state) {
+    const id = state.releaseRun.id;
+    const pending = waitFor(() => ghJson('api', `repos/${REPO}/actions/runs/${id}/pending_deployments`)
+      .find(row => row.environment.name === 'release-publish'), { what: 'the release-publish deployment', timeoutMs: 90 * 60_000 });
+    const runRow = ghJson('api', `repos/${REPO}/actions/runs/${id}`);
+    if (runRow.event !== 'push' || runRow.head_branch !== 'master' || runRow.head_sha !== state.pr.mergeSha) {
+      throw new Error(`Run ${id} is not the master push of ${state.pr.mergeSha}`);
+    }
+    const env = { ...process.env, GH_TOKEN: run('gh', ['auth', 'token', '--user', 'rollacode']) };
+    run('gh', ['api', '--method', 'POST', `repos/${REPO}/actions/runs/${id}/pending_deployments`,
+      '-F', `environment_ids[]=${pending.environment.id}`, '-f', 'state=approved',
+      '-f', `comment=Owner GO publish ${state.tag} (${state.candidate.sha})`], { env });
+  },
+  publish(state) {
+    run('gh', ['run', 'watch', String(state.releaseRun.id), '--repo', REPO, '--exit-status', '--interval', '60'], { inherit: true, allowFail: true });
+  },
+  issues(state, log) {
+    for (const number of state.issues.open) {
+      gh('issue', 'close', String(number), '--repo', REPO, '--comment', `Released in ${state.tag}`);
+      log.push(`Closed #${number} after verified publication`);
+    }
+  },
+  fleet(state, log) {
+    const started = state.fleet.filter(row => !row.current && !row.unreachable && !row.local);
+    for (const peer of started) {
+      const result = domiosJson(['update', 'install', '--auto', '--mesh', peer.name]);
+      if (result.answered_by?.instance_name !== peer.name) throw new Error(`update for ${peer.name} answered by another machine`);
+      log.push(`Started domios update on ${peer.name}`);
+    }
+    // A peer restarts into the new version; wait for it to report back rather than starting the install again.
+    if (started.length) {
+      waitFor(() => readFleet(state.version).filter(row => started.some(peer => peer.name === row.name)).every(row => row.current),
+        { what: `${started.map(peer => peer.name).join(', ')} to report v${state.version}`, timeoutMs: 20 * 60_000 });
+    }
+    if (state.fleet.some(row => row.local && !row.current)) {
+      writeReport(state, log, 'local update started last; rerun to confirm the fleet');
+      run('domios', ['update', 'install', '--auto'], { inherit: true });
+    }
+  },
+  report(state, log) { writeReport(state, log, 'complete'); },
+};
+
+function withFile(text, use) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'release-train-'));
+  try {
+    const file = path.join(dir, 'body.md');
+    writeFileSync(file, text, 'utf8');
+    return use(file);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function contractJson(args, files) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'release-train-'));
+  try {
+    const argv = args.map(arg => {
+      const name = /^\{(\w+)\}$/.exec(arg)?.[1];
+      if (!name) return arg;
+      const file = path.join(dir, name);
+      writeFileSync(file, typeof files[name] === 'string' ? files[name] : JSON.stringify(files[name]), 'utf8');
+      return file;
+    });
+    return JSON.parse(run(pythonInterpreter(process.platform, process.env), ['scripts/release_issue_contract.py', ...argv]));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function writeReport(state, log, outcome) {
+  const file = reportPath(state.version);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const fleet = (state.fleet ?? []).map(peer => `- ${peer.name}: ${peer.unreachable ? `unreachable (${peer.reason})` : peer.version}`);
+  writeFileSync(file, [`# Release train ${state.tag}: ${outcome}`, '', `- Candidate: ${state.candidate.sha}`,
+    `- Release PR: #${state.pr?.number}`, `- Release run: ${state.releaseRun?.id}`, '', '## Actions', '', ...log.map(row => `- ${row}`),
+    '', '## Fleet', '', ...fleet, '', '## Stages', '', '```', describePlan(planStages(state)), '```', ''].join('\n'));
+}
+
+export function main(argv) {
+  const dryRun = argv.includes('--dry-run');
+  const versionIndex = argv.indexOf('--version');
+  const version = versionIndex >= 0 ? argv[versionIndex + 1] : undefined;
+  if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('--version takes X.Y.Z');
+  const log = [];
+  let previous = null;
+  let repeats = 0;
+  for (;;) {
+    const state = collect({ version, dryRun });
+    const plan = planStages(state);
+    const next = plan.find(row => row.status !== 'done');
+    console.log(`\nRelease train v${state.version}${dryRun ? ' (dry run: no writes)' : ''}: candidate ${state.candidate.sha}, ` +
+      `origin ${BRANCH} ${state.remoteNext ?? 'absent'}\n${describePlan(plan)}`);
+    if (dryRun) {
+      const routed = (state.runners ?? []).filter(row => row.status !== 'hosted');
+      if (routed.length) console.log(`\nRunner load:\n${describeRunnerLoad(routed).join('\n')}`);
+      return next?.status === 'blocked' ? 2 : 0;
+    }
+    if (!next) { console.log(`\nv${state.version} is published, verified and on the fleet.`); return 0; }
+    if (next.status === 'blocked') { console.error(`\nBlocked at ${next.id}: ${next.detail}`); return 2; }
+    // A watcher may return before GitHub settles; anything else that leaves its stage unfinished is a defect.
+    repeats = previous === next.id ? repeats + 1 : 0;
+    if (repeats > (next.status === 'waiting' ? 3 : 0)) {
+      throw new Error(`Stage ${next.id} made no observable progress; stopping instead of repeating it`);
+    }
+    ACTIONS[next.id](state, log);
+    previous = next.id;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try { process.exitCode = main(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 1; }
+}

@@ -439,7 +439,11 @@ function waiverRequest(input, route) {
     return { encoding: 'base64', content: Buffer.from(JSON.stringify({ version: input.tag.slice(1) })).toString('base64') };
   }
   if (route.includes('/jobs?')) return { jobs: input.jobs, total_count: input.jobs.length };
-  if (route.endsWith(`/releases/tags/qualification-${input.tag}-${input.run.id}`)) return input.draft;
+  // Like GitHub: the by-tag endpoint hides drafts, the authenticated list returns them.
+  if (route.includes('/releases/tags/')) throw Object.assign(new Error('Not Found'), { status: 404 });
+  if (route === `repos/${repository}/releases?per_page=100&page=1`) {
+    return [{ id: 7, draft: false, tag_name: 'v1.19.0' }, input.draft].filter(Boolean);
+  }
   if (route.includes('/releases/10/assets?')) return input.assets;
   const assetId = /\/releases\/assets\/(\d+)$/.exec(route);
   if (assetId) return JSON.stringify(input.receipts[Number(assetId[1])-100]);
@@ -458,6 +462,18 @@ test('CLI and hosted PR waiver readers verify direct run evidence without requir
   await assert.rejects(requireQualificationWithGithub(github, context, sha, { runId: 999, waiver: input.waiver }), /different run/);
 });
 
+test('waiver readers refuse when the releases list holds no own-run draft or holds it twice', () => {
+  for (const mutate of [input => { input.draft = null; }, input => { input.draft.tag_name = 'qualification-v1.20.0-999'; }]) {
+    const input = waivedFixture();
+    mutate(input);
+    assert.throws(() => requireQualification(sha, { repository, runId: run.id, waiver: input.waiver,
+      request: route => waiverRequest(input, route), retain: value => value }), /hidden draft/);
+  }
+  const input = waivedFixture();
+  const twice = route => route.endsWith('releases?per_page=100&page=1') ? [input.draft, input.draft] : waiverRequest(input, route);
+  assert.throws(() => requireQualification(sha, { repository, runId: run.id, waiver: input.waiver, request: twice }), /Ambiguous/);
+});
+
 test('owner PR field pins exact test names and release notes keep that decision visible and idempotent', async () => {
   const input = waivedFixture();
   const body = 'Release notes\nRelease-Test-Waiver: '+JSON.stringify(input.waiver);
@@ -474,6 +490,8 @@ test('owner PR field pins exact test names and release notes keep that decision 
     repos: { getBranch: async () => ({ data: { commit: { sha } } }) } }, paginate: async () => [input.run] };
   await requireReleasePrQualification(github, context, async (...args) => { selected = args[3]; });
   assert.deepEqual(selected, { runId: run.id, waiver: input.waiver });
+  github.rest.pulls.get = async () => ({ data: { ...context.payload.pull_request, body: body + '\nрелиз' } });
+  await assert.rejects(requireReleasePrQualification(github, context, async () => {}), /Release PR body has Cyrillic text/);
 });
 
 test('publication retries require an already recorded identical waiver; PR admission still requires a hidden draft', () => {
