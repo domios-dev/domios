@@ -14,7 +14,7 @@ fn startup() -> Event {
 
 fn general_agent() -> Event {
     Event::AgentSpawned {
-        provider_id: ProviderId::Codex,
+        provider_id: ProviderId::Other,
         role: Role::General,
     }
 }
@@ -182,7 +182,7 @@ fn opt_out_or_never_consent_delivers_nothing_and_keeps_only_a_local_marker() {
     assert!(!engine
         .first_agent(
             Event::AgentSpawned {
-                provider_id: ProviderId::Claude,
+                provider_id: ProviderId::Acp,
                 role: Role::General,
             },
             3,
