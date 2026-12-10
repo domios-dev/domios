@@ -2,6 +2,7 @@ use crate::client::{RpcClient, SocketCallError};
 
 pub struct MeshRpcClient {
     target: String,
+    answered_by: Option<super::AnsweringPeer>,
 }
 
 impl MeshRpcClient {
@@ -9,7 +10,17 @@ impl MeshRpcClient {
         crate::build_local_api().map_err(|e| format!("failed to connect to local API: {e}"))?;
         Ok(Self {
             target: target.to_owned(),
+            answered_by: None,
         })
+    }
+
+    pub(crate) fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// The peer that produced the latest relayed answer.
+    pub(crate) fn answered_by(&self) -> Option<&super::AnsweringPeer> {
+        self.answered_by.as_ref()
     }
 }
 
@@ -20,14 +31,15 @@ impl RpcClient for MeshRpcClient {
         params: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, SocketCallError> {
         let body = rpc_request_body(method, params);
-        let response = super::relay::mesh_relay_invoke_result(
+        let answer = super::relay::mesh_relay_invoke_answered(
             &self.target,
             "POST",
             "/api/mesh/rpc",
             Some(&body.to_string()),
         )
         .map_err(|failure| SocketCallError::Transport(failure.to_string()))?;
-        parse_rpc_data(response)
+        self.answered_by = answer.peer;
+        parse_rpc_data(answer.data)
     }
 
     fn is_remote(&self) -> bool {

@@ -107,6 +107,7 @@ fn method_allowed(method: &str) -> bool {
         return false;
     }
     method == "system.capabilities"
+        || method.starts_with("plugin:")
         || matches!(
             method.split('.').next().unwrap_or_default(),
             "plan" | "spec" | "effort" | "task" | "team"
@@ -368,6 +369,7 @@ fn sanitize_remote_context(params: &mut Option<serde_json::Value>) {
         return;
     };
     object.remove("caller_tab_id");
+    object.remove("sessionId");
     for key in ["owner", "from"] {
         if let Some(identity) = object
             .get_mut(key)

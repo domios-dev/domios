@@ -156,6 +156,84 @@ fn plugin_subcommands_parse() {
     ));
 }
 
+fn parse_with_lifted_mesh(argv: &[&str]) -> Result<Cli, String> {
+    let mut cli = Cli::try_parse_from(argv).expect("plugin verb parses");
+    let Commands::Plugin { action } = &mut cli.command else {
+        panic!("expected plugin command");
+    };
+    action.lift_mesh_target(&mut cli.mesh)?;
+    Ok(cli)
+}
+
+#[test]
+fn plugin_verb_mesh_target_is_relayed_wherever_it_is_written() {
+    for argv in [
+        &[
+            "domios", "plugin", "opaque", "verb", "--json", "--mesh", "peer",
+        ][..],
+        &[
+            "domios",
+            "plugin",
+            "opaque",
+            "verb",
+            "--mesh=peer",
+            "--json",
+        ][..],
+        &[
+            "domios", "plugin", "opaque", "--mesh", "peer", "verb", "--json",
+        ][..],
+        &[
+            "domios", "--mesh", "peer", "plugin", "opaque", "verb", "--json",
+        ][..],
+    ] {
+        let cli = parse_with_lifted_mesh(argv).unwrap();
+
+        assert_eq!(cli.mesh.as_deref(), Some("peer"), "{argv:?}");
+        assert!(!crate::transport::should_dispatch_direct_local(
+            &cli.command,
+            cli.mesh.as_deref()
+        ));
+        assert!(crate::mesh_cli::is_socket_relayed(&cli.command));
+        let Commands::Plugin {
+            action: PluginAction::Pass(parts),
+        } = cli.command
+        else {
+            panic!("expected plugin verb");
+        };
+        assert_eq!(parts, ["opaque", "verb", "--json"], "{argv:?}");
+    }
+}
+
+#[test]
+fn plugin_verb_refuses_an_unusable_mesh_target() {
+    for argv in [
+        &["domios", "plugin", "opaque", "verb", "--mesh"][..],
+        &["domios", "plugin", "opaque", "verb", "--mesh="][..],
+        &["domios", "plugin", "opaque", "verb", "--mesh", "--json"][..],
+        &[
+            "domios", "--mesh", "one", "plugin", "opaque", "verb", "--mesh", "two",
+        ][..],
+    ] {
+        assert!(parse_with_lifted_mesh(argv).is_err(), "{argv:?}");
+    }
+}
+
+#[test]
+fn mesh_after_the_separator_stays_a_plugin_argument() {
+    let cli =
+        parse_with_lifted_mesh(&["domios", "plugin", "opaque", "verb", "--", "--mesh", "kept"])
+            .unwrap();
+
+    assert!(cli.mesh.is_none());
+    let Commands::Plugin {
+        action: PluginAction::Pass(parts),
+    } = cli.command
+    else {
+        panic!("expected plugin verb");
+    };
+    assert_eq!(parts, ["opaque", "verb", "--", "--mesh", "kept"]);
+}
+
 #[test]
 fn pebble_receiver_target_cli_parses_set_and_clear_but_not_both() {
     assert!(matches!(
