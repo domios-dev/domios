@@ -248,7 +248,16 @@ export function ownedBrowserSelection(document,workspace,tab,action) {
   }
   const detail = unique(matching('[data-testid="workspace-detail"]','workspaceId',workspace),'workspace detail');
   const rows = [...detail.querySelectorAll('[data-testid="tab-item"]')].filter(node => node.dataset.tabId === tab && visible(node));
+  // A lazily restored Worker can sit in its Team's collapsed Sleeping disclosure; only that control is expanded.
+  if (action === 'tab-reveal' && rows.length === 0) {
+    const sleeping = [...detail.querySelectorAll('[role="group"][aria-label$=" sleeping workers"]')].filter(visible)
+      .flatMap(group => [...group.querySelectorAll('button[aria-expanded]')].filter(node => node.parentElement === group && visible(node)));
+    const disclosure = unique(sleeping.filter(node => node.getAttribute('aria-expanded') === 'false'),'collapsed sleeping workers control');
+    disclosure.click(); return true;
+  }
+  if (action === 'tab-ready' && rows.length === 0) return false;
   const row = unique(rows,'tab');
+  if (action === 'tab-reveal' || action === 'tab-ready') return true;
   const button = unique([...row.querySelectorAll('button[aria-label]')].filter(node => node.getAttribute('aria-label').startsWith('Open tab ') && visible(node)),'tab control');
   if (action === 'tab') { button.click(); return true; }
   if (action !== 'mounted') throw Error('Invalid owned selection action');
