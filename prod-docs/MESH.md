@@ -154,7 +154,7 @@ Keep `--role worker`: it selects Worker doctrine and exactly one `domios agent r
 
 Remote CLI refusals (`ok:false`) and RPC errors exit nonzero and print the peer's reason, including with `--json`. HTTP refusals preserve plain-text and JSON reasons through the relay.
 
-`domios update install --auto --mesh PEER` installs on a peer with Full access (or Custom Admin), subject to the target's updater capability and installation method. ReadOnly and AgentIsolated cannot install. Local installer files and caller continuation options stay local; remote installation does not continue the originating tab. Run continuation-bearing updates in a tab on the target machine.
+`domios update install --mesh PEER` installs on a peer with Full access (or Custom Admin), subject to the target's updater capability and installation method; a package-manager install answers with the command to run there. `domios identify --mesh PEER` reports the version it runs afterwards. ReadOnly and AgentIsolated cannot install. Local installer files and caller continuation options stay local; remote installation does not continue the originating tab. Run continuation-bearing updates in a tab on the target machine.
 
 Utility shell deadlines require an agent running locally on the target peer to own expiry reporting and cleanup. Remote `tab new --timeout`, `tab timeout`, and `tab restart --timeout` are refused. Ask an agent running on that peer to create or manage the shell with `--timeout`; do not omit a required QA/build deadline to bypass the refusal.
 
@@ -200,4 +200,4 @@ Idle sleep, lease renewal, and wake-on-use: after the idle window (`mesh.cloud_i
 
 Cost visibility: `domios mesh peers`, `domios tab list`, and cloud spawn/dispatch receipts surface `kind=cloud`, provider, size, rate per hour, state, uptime, and a cost notice.
 
-<!-- revision: 92 -->
+<!-- revision: 93 -->

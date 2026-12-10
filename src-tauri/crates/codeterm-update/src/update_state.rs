@@ -222,21 +222,36 @@ pub fn detect_install_method() -> InstallMethod {
 
     #[cfg(target_os = "linux")]
     {
-        if std::env::var("APPIMAGE").is_ok() {
-            return InstallMethod::AppImage;
-        }
-        if path.starts_with("/usr/") {
-            if std::path::Path::new("/usr/bin/dpkg").exists() {
-                return InstallMethod::Deb;
-            }
-            if std::path::Path::new("/usr/bin/rpm").exists() {
-                return InstallMethod::Rpm;
-            }
-        }
+        return linux_install_method(&path, std::env::var_os("APPIMAGE").is_some(), |tool| {
+            std::path::Path::new(tool).exists()
+        });
     }
 
     #[allow(unreachable_code)]
     InstallMethod::Unknown
+}
+
+/// The executable's location outranks `APPIMAGE`: any AppImage passes that variable on to
+/// everything it launches, while its own binaries run from its mount, never from `/usr`.
+#[cfg(any(test, target_os = "linux"))]
+fn linux_install_method(
+    executable: &str,
+    appimage_env: bool,
+    exists: impl Fn(&str) -> bool,
+) -> InstallMethod {
+    if executable.starts_with("/usr/") {
+        if exists("/usr/bin/dpkg") {
+            return InstallMethod::Deb;
+        }
+        if exists("/usr/bin/rpm") {
+            return InstallMethod::Rpm;
+        }
+    }
+    if appimage_env {
+        InstallMethod::AppImage
+    } else {
+        InstallMethod::Unknown
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

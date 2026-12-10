@@ -677,13 +677,9 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
             let resolved =
                 resolve_update_action(action.as_ref(), manifest_url.clone(), after_update.clone());
             match resolved {
-                UpdateAction::Check { force } => {
-                    let path = if force {
-                        "/api/update/check?force=true"
-                    } else {
-                        "/api/update/check"
-                    };
-                    ("GET".into(), path.into(), None)
+                // A typed check is explicit: the peer's cached answer may predate a release.
+                UpdateAction::Check { .. } => {
+                    ("GET".into(), "/api/update/check?force=true".into(), None)
                 }
                 UpdateAction::Install {
                     auto,
