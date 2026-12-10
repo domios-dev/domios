@@ -1,4 +1,4 @@
-use crate::{Config, Event};
+use crate::{Config, Event, InstallKind};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, io::Write, path::Path};
 use uuid::Uuid;
@@ -36,6 +36,14 @@ pub(crate) struct Queued {
     pub retry_at: u64,
 }
 
+/// A local marker for an event observed before consent; it is never delivered unless consent turns On.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pending {
+    pub time: u64,
+    pub event: Event,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct State {
@@ -46,6 +54,11 @@ pub(crate) struct State {
     pub first_run_recorded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run_time: Option<u64>,
+    /// How this install began; None means the settings predate install tracking (an upgrade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<InstallKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_agent: Option<Pending>,
     // Discard retired daily suppression without losing consent or the stable device identity.
     #[serde(default, skip_serializing, rename = "feature_days")]
     pub _retired_feature_days: serde::de::IgnoredAny,
@@ -77,6 +90,7 @@ impl State {
                 return Ok(Self {
                     consent: Consent::On,
                     device_id: Some(Uuid::new_v4()),
+                    install: Some(InstallKind::New),
                     ..Self::default()
                 });
             }

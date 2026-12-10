@@ -44,7 +44,7 @@ Prompts, messages, terminal output, paths, workspace or tab names, email address
 
 Managed app updates report only their kind after the requested app version is running. Frontend updates report only their kind after enrolled clients prove health and activation is saved. Plan creation follows successful persistence. Pairing and workspace creation carry the saved post-change counts. Checkout follows a successful browser open; subscription changes follow authoritative entitlement refresh, with unchanged plan/status and failed refreshes suppressed.
 
-`app_first_run` records the first consented startup with only version and platform; its saved marker is committed only after delivery and survives restarts and opt-out. An undelivered first-run event remains pending in the queue; if dropped, the next startup enqueues it again. `app_opened` accompanies each consented daemon startup. Enabling analytics during the current run records these startup events after consent, using the current signed-in UID when available. `plan_viewed` records a free-limit plans modal opening, an explicit subscription-plans request, or observed visibility of the plan cards, with no account or plan properties.
+`app_first_run` records a new install's first consented startup with version, platform and `install`: `new` when the install opts in before its next restart, otherwise `late_opt_in`. An upgrade never records `app_first_run`; settings from an earlier version mark the first run as recorded locally, and updates are reported by `update_installed`. A new install's first General Agent start is reported as `agent_spawned` with role `general` after `app_first_run`; before consent it stays a local marker holding only the provider and time, and nothing leaves the machine. An upgrade's agent starts follow the normal consent-gated path. Its saved first-run marker is committed only after delivery and survives restarts and opt-out. An undelivered first-run event remains pending in the queue; if dropped, the next startup enqueues it again. `app_opened` accompanies each consented daemon startup. Enabling analytics during the current run records these startup events after consent, using the current signed-in UID when available. `plan_viewed` records a free-limit plans modal opening, an explicit subscription-plans request, or observed visibility of the plan cards, with no account or plan properties.
 
 `active_day` records the first app start, user message admission, agent spawn or workspace switch in a local calendar day. `feature_used` records successful use of each listed feature at most once per local calendar day. Both gates persist alongside analytics settings, survive restarts, and use activity events without timers or polling. Opt-out clears the saved days together with identifiers and queued events. Machine counts include this machine plus paired peers; workspace counts include all workspaces.
 
@@ -71,7 +71,7 @@ Standard envelope fields (separate from event properties):
 
 | Event | Properties |
 |---|---|
-| `app_first_run` | `version`: Version, `platform`: Platform |
+| `app_first_run` | `version`: Version, `platform`: Platform, `install`: Option&lt;InstallKind&gt; |
 | `app_opened` | None |
 | `plan_viewed` | None |
 | `app_started` | `version`: Version, `platform`: Platform, `mesh_machines`: u32, `workspaces`: u32 |
@@ -144,6 +144,7 @@ Standard envelope fields (separate from event properties):
 - **CloudPackId:** `pack_5`, `pack_10`, `pack_25`, `custom`, `other`
 - **CloudAmountBucket:** `usd_under_10`, `usd_10_to_24`, `usd_25_to_49`, `usd_50_plus`
 - **CloudSleepReason:** `idle`, `exhausted`, `manual`
+- **InstallKind:** `new`, `late_opt_in`
 - **ProviderId:** `acp`, `claude`, `codex`, `cursor`, `opencode`, `other`
 <!-- analytics-catalog:end -->
 
@@ -187,4 +188,4 @@ Browser sign-in progress and completion arrive through the `account-sign-in` eve
 
 An owner installation enrolls a new cloud machine through its authenticated creation channel. The cloud machine generates its own keys. A server-signed membership lets its local command socket report the account without a browser sign-in or a Firebase refresh credential. On that machine, `domios account status --json` includes `signed_in` and `installation_id`. Expired membership makes `signed_in` false. The original creation binding stays consumed across restarts.
 
-<!-- revision: 35 -->
+<!-- revision: 36 -->

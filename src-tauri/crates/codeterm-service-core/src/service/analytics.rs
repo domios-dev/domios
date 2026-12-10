@@ -86,6 +86,33 @@ impl ServiceContext {
             self.record_product_activity();
         }
     }
+    /// Waits for analytics startup so the install's first General Agent start follows its first-run event.
+    pub(crate) fn record_product_first_general_agent(self: &Arc<Self>, provider: &str) {
+        let Some(event) = agent_spawned(
+            Some(provider),
+            Some(super::general_agent::GENERAL_AGENT_KIND),
+        ) else {
+            return;
+        };
+        fn record(service: &ServiceContext, worker: &Worker, event: Event) {
+            if worker.record_first_agent_nowait(event).is_ok() {
+                service.record_product_activity();
+            } else {
+                log::debug!("[analytics] first General Agent start unavailable");
+            }
+        }
+        if let Some(worker) = self.ext::<AnalyticsCell>().0.get() {
+            record(self, worker, event);
+            return;
+        }
+        let service = self.clone();
+        crate::async_runtime::spawn(async move {
+            match service.analytics_worker().await {
+                Ok(worker) => record(&service, worker, event),
+                Err(_) => log::debug!("[analytics] first General Agent start unavailable"),
+            }
+        });
+    }
     pub(crate) fn record_product_agent_spawned(&self, tab_id: &str) {
         let resolved = {
             let mux = self.mux.read();
