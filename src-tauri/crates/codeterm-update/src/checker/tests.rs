@@ -116,6 +116,40 @@ async fn an_automatic_check_inside_its_interval_stays_off_the_network_even_after
 }
 
 #[tokio::test]
+async fn an_explicit_check_sees_a_release_published_after_the_cached_one() {
+    let root = tempfile::tempdir().unwrap();
+    let check = |trigger: CheckTrigger, now: u64, served: &'static str| {
+        gated_manifest(
+            &InstallMethod::Deb,
+            super::super::Channel::Stable,
+            trigger,
+            root.path().to_path_buf(),
+            now,
+            move |_endpoint| std::future::ready(Ok(resolved(served).manifest)),
+        )
+    };
+    check(CheckTrigger::Automatic, THROTTLE_START_MS, "9.0.0")
+        .await
+        .unwrap();
+
+    // 9.0.1 is published right after; the background interval is still closed.
+    let background = check(CheckTrigger::Automatic, THROTTLE_START_MS + 60_000, "9.0.1")
+        .await
+        .unwrap();
+    assert_eq!(background.manifest.version, "9.0.0");
+
+    let explicit = check(CheckTrigger::Explicit, THROTTLE_START_MS + 61_000, "9.0.1")
+        .await
+        .unwrap();
+    assert_eq!(explicit.manifest.version, "9.0.1");
+
+    let after = check(CheckTrigger::Automatic, THROTTLE_START_MS + 62_000, "9.0.1")
+        .await
+        .unwrap();
+    assert_eq!(after.manifest.version, "9.0.1");
+}
+
+#[tokio::test]
 async fn a_failed_automatic_check_still_spends_its_slot_and_leaves_nothing_to_report() {
     let root = tempfile::tempdir().unwrap();
     let attempt = |now: u64| {

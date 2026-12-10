@@ -214,7 +214,7 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
 
     let (base, _) = super::read_api_config();
 
-    // `update install --auto` is a two-step flow: force-check then install.
+    // `update install` is a two-step flow: force-check then install, with or without `--auto`.
     if let Commands::Update {
         action,
         manifest_url,
@@ -227,7 +227,7 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
             after_update.clone(),
         );
         if let UpdateAction::Install {
-            auto: true,
+            auto: _,
             manifest_url,
             from_file: None,
             continue_prompt: None,

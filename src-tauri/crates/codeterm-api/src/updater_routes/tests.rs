@@ -146,6 +146,18 @@ async fn container_install_refuses_before_effects() {
 }
 
 #[test]
+fn a_bare_install_applies_natively_unless_the_app_cannot_replace_itself() {
+    use codeterm_update::InstallMethod::*;
+    for method in [Deb, Dmg, Nsis, Msi, AppImage] {
+        assert!(super::applies_natively(None, &method), "{method}");
+    }
+    for method in [Brew, Scoop, Rpm, Unknown] {
+        assert!(!super::applies_natively(None, &method), "{method}");
+        assert!(super::applies_natively(Some("auto"), &method), "{method}");
+    }
+}
+
+#[test]
 fn after_update_request_is_refused_when_resume_is_disabled() {
     assert_eq!(validate_after_update_enabled(true, false), Err("disabled"));
     assert!(validate_after_update_enabled(false, false).is_ok());

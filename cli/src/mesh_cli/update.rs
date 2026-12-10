@@ -1,13 +1,44 @@
-//! Two-step `update install --auto` over mesh: force-check, trigger install,
+//! Two-step `update install` over mesh: force-check, trigger install,
 //! and report the peer's real outcome instead of assuming HTTP 200 succeeded.
 
-use codeterm_types::native_update::apply::{InstallFailureCode, InstallHandoffFailure};
+use codeterm_types::native_update::apply::{
+    InstallFailureCode, InstallHandoffFailure, VERSION_CHECK_COMMAND,
+};
 
 use crate::UpdateAction;
 
 use super::relay::{mesh_relay_invoke_result, MeshSpawnFailure};
 
 const MAX_LEGACY_STATUS_STEPS: usize = 4;
+
+fn peer_recovery() -> String {
+    format!("Run `{VERSION_CHECK_COMMAND} --mesh <peer>` and relaunch the peer app if the new version is not running.")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MeshInstallStep {
+    UpToDate,
+    /// A package manager owns this install; the peer's updater cannot replace it.
+    RunCommand(String),
+    Install,
+}
+
+pub(crate) fn mesh_install_step(
+    check: &serde_json::Value,
+    has_manifest_override: bool,
+) -> MeshInstallStep {
+    // The check reads the default manifest, so it cannot veto an explicit override.
+    if has_manifest_override {
+        return MeshInstallStep::Install;
+    }
+    if check["update_available"].as_bool() != Some(true) {
+        return MeshInstallStep::UpToDate;
+    }
+    match check["update_command"].as_str() {
+        Some(command) => MeshInstallStep::RunCommand(command.to_owned()),
+        None => MeshInstallStep::Install,
+    }
+}
 
 /// Resolve update subcommands and top-level update options to a concrete UpdateAction.
 pub(crate) fn resolve_update_action(
@@ -112,9 +143,7 @@ pub(crate) fn classify_mesh_install_response(
         other => MeshInstallOutcome::Failed(InstallHandoffFailure {
             code: InstallFailureCode::InstallHandoffFailed,
             message: format!("Peer returned unexpected install status: '{other}'."),
-            recovery:
-                "Inspect `domios update status --mesh <peer>` and relaunch the peer app if needed."
-                    .into(),
+            recovery: peer_recovery(),
             detail: None,
         }),
     }
@@ -150,8 +179,7 @@ pub(crate) fn classify_mesh_status_response(
                     message:
                         "Peer updater became idle without installing or verifying the new version."
                             .into(),
-                    recovery: "Check `domios update status --mesh <peer>` and relaunch the peer app if needed."
-                        .into(),
+                    recovery: peer_recovery(),
                     detail: None,
                 })
             }
@@ -166,7 +194,7 @@ pub(crate) fn classify_mesh_status_response(
         other => MeshInstallOutcome::Failed(InstallHandoffFailure {
             code: InstallFailureCode::InstallHandoffFailed,
             message: format!("Peer reported unexpected update phase: '{other}'."),
-            recovery: "Check `domios update status --mesh <peer>`.".into(),
+            recovery: peer_recovery(),
             detail: None,
         }),
     }
@@ -261,8 +289,27 @@ pub(crate) fn run_update_apply_via_mesh(
         );
     }
 
-    if !available {
-        return;
+    match mesh_install_step(&info, manifest_url.is_some()) {
+        MeshInstallStep::UpToDate => return,
+        MeshInstallStep::RunCommand(command) => {
+            if json_mode {
+                println!(
+                    "{}",
+                    crate::cmd::output::encode(&serde_json::json!({
+                        "ok": true,
+                        "step": "install",
+                        "peer": target,
+                        "status": "command",
+                        "command": command,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("[{target}] a package manager owns this install; run on that machine: {command}");
+            }
+            return;
+        }
+        MeshInstallStep::Install => {}
     }
 
     let mut install_path = String::from("/api/update/install?method=auto");
@@ -333,8 +380,7 @@ pub(crate) fn run_update_apply_via_mesh(
             message,
         } => {
             let hint = format!(
-                "Run `domios update status --mesh {}` after restart to verify the new version.",
-                target
+                "Run `{VERSION_CHECK_COMMAND} --mesh {target}` after restart to verify the new version."
             );
             if json_mode {
                 println!(

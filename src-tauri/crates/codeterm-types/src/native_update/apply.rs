@@ -75,6 +75,8 @@ impl NativeUpdateAdmissionRefusal {
 
 pub const INSTALL_HANDOFF_FAILED_KIND: &str = "install_handoff_failed";
 pub const RELAUNCH_RECOVERY: &str = "Relaunch the Domios desktop app and retry the update.";
+/// The command every update hint names for reading the version that is actually running.
+pub const VERSION_CHECK_COMMAND: &str = "domios identify";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -223,7 +225,7 @@ impl InstallHandoffFailure {
             return Self {
                 code: InstallFailureCode::UpdateOutcomeUncertain,
                 message: trimmed.to_owned(),
-                recovery: "Check domios update status and relaunch Domios if the new version did not start.".into(),
+                recovery: format!("Run {VERSION_CHECK_COMMAND} and relaunch Domios if the new version did not start."),
                 detail: None,
             };
         }
