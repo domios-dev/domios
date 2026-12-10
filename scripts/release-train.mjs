@@ -217,9 +217,13 @@ const ACTIONS = {
     log.push(`release-preflight passed at ${state.candidate.sha}`);
   },
   route(state, log) {
-    for (const row of state.runners.filter(item => item.status === 'loaded' || item.status === 'offline')) {
-      gh('variable', 'set', row.key, '--repo', REPO, '--body', JSON.stringify(row.fallback));
-      log.push(`Routed ${row.key} to hosted ${row.fallback} (${row.reasons.join('; ')}); restore: gh variable set ${row.key} --body '${JSON.stringify(row.value)}'`);
+    for (const row of state.runners.filter(item => item.write)) {
+      gh('variable', 'set', row.key, '--repo', REPO, '--body', JSON.stringify(row.route));
+      const target = typeof row.route === 'string' ? `hosted ${row.route}` : `self-hosted ${JSON.stringify(row.route)}`;
+      const why = row.status === 'unverified' ? 'load unverified' : row.status;
+      log.push(`Routed ${row.key} to ${target} (${why}${row.reasons.length ? `: ${row.reasons.join('; ')}` : ''}); ` +
+        `restore: gh variable set ${row.key} --body '${JSON.stringify(row.value)}'`);
+      console.log(log.at(-1));
     }
   },
   bump(state) {

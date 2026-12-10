@@ -55,7 +55,7 @@ says it awaits the owner's publication GO; pass `--publish` only with that word.
 The version defaults to package.json, or its next patch when that is already published. Stages:
 preflight (clean tree, unpublished version, gh as `rollacode`, an English `## [X.Y.Z]` CHANGELOG
 section, runner load, then `build.sh release-preflight` once per candidate before any write; the bump
-commit inherits its parent's pass) -> route loaded/offline self-hosted selectors to their hosted images
+commit inherits its parent's pass) -> route each release selector to its self-hosted runner or hosted image
 -> version bump and sync (one commit) -> fast-forward push of `release/next`
 -> wait for its exact-SHA push CI -> open the release PR with its complete generated body -> wait for
 the required checks -> `gh pr merge --merge --admin --match-head-commit <head>` -> find the master
@@ -73,10 +73,15 @@ Every run re-reads git, GitHub and the fleet, judges each stage from that state 
 (`scripts/release-train-stages.mjs`) and executes only the first unfinished one, so a rerun after
 any failure resumes there; push, PR creation, merge and approval are never repeated once GitHub shows
 them. A refused stage stops with its reason: fix the cause and rerun, never hand-finish a stage.
-Runner load: each self-hosted selector needs an online, idle runner whose `host-<machine>` mesh peer
-has the free memory and CPU a release build needs; busy, loaded or unverifiable hosts route to the
-hosted image (`bash scripts/check-release-runners.sh` reports the same decision). Remote host samples
-open a one-shot probe tab and need an owner credential; without one the host counts as unverifiable.
+Runner routing: `scripts/release-runner-preferences.json` names each release selector's preferred
+self-hosted labels, so a selector routed hosted earlier returns to them. A selector stays or returns
+self-hosted when a matching runner is online and idle per the GitHub runners API and its
+`host-<machine>` mesh peer either has the free memory and CPU a release build needs or is online but
+cannot be probed by this caller ("load unverified": remote probe tabs need an owner credential). An
+offline or busy runner, a sampled host over the limit or a host missing from the mesh routes to the
+hosted image. The route stage writes only variables whose value differs and logs each restore command
+(`bash scripts/check-release-runners.sh` reports the same decision). Hosted is always a working
+fallback: packaging job timeouts fit a cold hosted build.
 
 - Never edit the release PR (title, body, base) after its checks are green: an edit reruns the
   body-reading Release qualification. Write the complete body at creation.
@@ -947,4 +952,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 41 -->
+<!-- revision: 42 -->

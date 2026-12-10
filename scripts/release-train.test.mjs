@@ -80,7 +80,7 @@ test('develop sync follows verified publication and refuses a sync PR closed unm
 });
 
 test('release-preflight guards pass before any repository variable write or bump commit', () => {
-  const unguarded = { ...fresh, guards: { passed: false }, runners: [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'loaded' }] };
+  const unguarded = { ...fresh, guards: { passed: false }, runners: [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'loaded', write: true }] };
   const plan = planStages(unguarded);
   assert.deepEqual([plan[0].id, plan[0].status], ['preflight', 'next']);
   for (const id of ['route', 'bump', 'push']) assert.equal(plan.find(row => row.id === id).status, 'pending', id);
@@ -107,9 +107,13 @@ test('refusals block with their reason instead of retrying', () => {
   }
 });
 
-test('loaded or offline self-hosted selectors are routed to hosted before anything is pushed', () => {
-  assert.equal(nextStage({ ...fresh, runners: [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'loaded' }] }).id, 'route');
-  assert.match(describePlan(planStages(fresh)), /route +Route loaded or offline .*\[writes repository variables\]/);
+test('selectors whose variable differs from their route are written before anything is pushed', () => {
+  assert.equal(nextStage({ ...fresh, runners: [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'loaded', write: true }] }).id, 'route');
+  // An unverified but idle self-hosted runner already selected, or a loaded one already routed hosted, needs no write.
+  const settled = [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'unverified', write: false },
+    { key: 'RELEASE_MACOS_ARM64_RUNNER', status: 'loaded', write: false }];
+  assert.equal(nextStage({ ...fresh, runners: settled }).id, 'bump');
+  assert.match(describePlan(planStages(fresh)), /route +Route release selectors: .*\[writes repository variables\]/);
 });
 
 test('the version defaults to package.json unless it is already published', () => {

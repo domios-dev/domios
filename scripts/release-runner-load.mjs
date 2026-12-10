@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Caller: scripts check-release-runners.sh, release-train.mjs; scripts release-runner-load.test.mjs; skill github-release
+// Data: scripts/release-runner-preferences.json
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,17 +25,27 @@ export const RUNNER_DEFAULTS = {
 };
 const HOSTED_IMAGE = /^(ubuntu-|macos-|windows-)[A-Za-z0-9.-]+$/;
 
+// The self-hosted labels each release selector returns to whenever its runner can take the job, even after a
+// release routed the variable to its hosted image.
+export const PREFERRED_SELF_HOSTED = JSON.parse(readFileSync(new URL('./release-runner-preferences.json', import.meta.url), 'utf8'));
+
+function selfHostedLabels(key, value) {
+  if (!Array.isArray(value) || value.length < 2 || !value.includes('self-hosted') ||
+    !value.every(label => typeof label === 'string' && label.length)) {
+    throw new Error(`Invalid ${key}: use a hosted image as a JSON string or a self-hosted label array`);
+  }
+  return value;
+}
+
 // Private arrays select self-hosted labels; a hosted image is a JSON string. Empty variables use hosted defaults.
-export function parseSelectors(variables) {
+export function parseSelectors(variables, preferences = PREFERRED_SELF_HOSTED) {
   return Object.entries(RUNNER_DEFAULTS).map(([key, fallback]) => {
     const raw = variables[key];
     const value = !raw || key === 'CI_LINUX_RUST_FULL_RUNNER' && raw === 'hosted' ? fallback : JSON.parse(raw);
-    if (typeof value === 'string' && HOSTED_IMAGE.test(value)) return { key, value, hosted: true, fallback };
-    if (!Array.isArray(value) || value.length < 2 || !value.includes('self-hosted') ||
-      !value.every(label => typeof label === 'string' && label.length)) {
-      throw new Error(`Invalid ${key}: use a hosted image as a JSON string or a self-hosted label array`);
-    }
-    return { key, value, hosted: false, fallback };
+    const hosted = typeof value === 'string' && HOSTED_IMAGE.test(value);
+    if (!hosted) selfHostedLabels(key, value);
+    const preferred = preferences[key] ? selfHostedLabels(`preferred ${key}`, preferences[key]) : null;
+    return { key, value, hosted, fallback, preferred };
   });
 }
 
@@ -57,29 +69,38 @@ export function foreignLoad(sample, limits = LOAD_LIMITS) {
   return loads;
 }
 
-// Before a release starts, a busy runner is running a foreign job. A selector stays self-hosted only
-// when one matching runner is online, idle and on a host with no foreign heavy load; otherwise hosted.
+// Before a release starts, a busy runner is running a foreign job. A selector uses its self-hosted labels when
+// one matching runner is online and idle and its host is either sampled without foreign heavy load or online but
+// unsampled by this caller (load unverified); an offline, busy, loaded or unreachable host routes hosted.
+// `write` marks a variable whose current value differs from that route.
 export function assessRunnerLoad({ selectors, runners, samples }) {
   return selectors.map(selector => {
-    if (selector.hosted) return { ...selector, status: 'hosted', route: selector.value, reasons: [] };
-    const matching = runners.filter(runner => selector.value.every(label =>
+    const routed = row => ({ ...selector, ...row, write: JSON.stringify(row.route) !== JSON.stringify(selector.value) });
+    const labels = selector.preferred ?? (selector.hosted ? null : selector.value);
+    if (!labels) return routed({ status: 'hosted', route: selector.value, reasons: [] });
+    const matching = runners.filter(runner => labels.every(label =>
       runner.labels.some(actual => actual.name.toLowerCase() === label.toLowerCase())));
     const online = matching.filter(runner => runner.status === 'online');
     if (!online.length) {
-      return { ...selector, status: 'offline', route: selector.fallback,
-        reasons: [`no online runner matches ${JSON.stringify(selector.value)}`] };
+      return routed({ status: 'offline', route: selector.fallback, reasons: [`no online runner matches ${JSON.stringify(labels)}`] });
     }
     const reasons = [];
+    const unverified = [];
     const healthy = online.filter(runner => {
       const host = runnerHost(runner);
+      const sample = host ? samples[host] : null;
+      if (!runner.busy && sample?.unsampled) {
+        unverified.push(`${runner.name}: load unverified (${sample.error})`);
+        return false;
+      }
       const loads = [...(runner.busy ? ['busy with a foreign job'] : []),
-        ...(host ? foreignLoad(samples[host]) : ['no host-<machine> label to sample'])];
+        ...(host ? foreignLoad(sample) : ['no host-<machine> label to sample'])];
       reasons.push(...loads.map(load => `${runner.name}: ${load}`));
       return !loads.length;
     });
-    return healthy.length
-      ? { ...selector, status: 'ok', route: selector.value, runners: healthy.map(runner => runner.name), reasons: [] }
-      : { ...selector, status: 'loaded', route: selector.fallback, reasons };
+    if (healthy.length) return routed({ status: 'ok', route: labels, runners: healthy.map(runner => runner.name), reasons: [] });
+    if (unverified.length) return routed({ status: 'unverified', route: labels, runners: unverified.map(row => row.split(':')[0]), reasons: unverified });
+    return routed({ status: 'loaded', route: selector.fallback, reasons });
   });
 }
 
@@ -105,7 +126,8 @@ export function parseProbeOutput(output) {
 }
 
 // Runner hosts are mesh peers named like their host-<machine> label. A remote probe tab needs an owner
-// credential; without one the host stays unverifiable and its selector routes hosted.
+// credential; an online peer this caller cannot probe is `unsampled` (load unverified), while a peer missing
+// from the mesh is unreachable.
 export function sampleHost(host, { remote = true } = {}) {
   let tab;
   let peer;
@@ -116,13 +138,13 @@ export function sampleHost(host, { remote = true } = {}) {
       .find(row => row.installation_id === mesh.local_installation_id);
     if (local?.name.toLowerCase() === host) return localSample();
     if (!peer?.online) return { reachable: false, error: `mesh peer ${host} is not online` };
-    if (!remote) return { reachable: false, error: 'remote probe tab not opened in a dry run' };
+    if (!remote) return { reachable: false, unsampled: true, error: 'remote probe tab not opened in a dry run' };
     tab = commandJson('domios', ['tab', 'new', '--mesh', peer.name, '--purpose', 'qa', '--no-team', '--eager', '--json',
       '--description', 'release-train: one-shot runner load probe']).result.tab_id;
     const run = commandJson('domios', ['tab', 'exec', PROBE, '--mesh', peer.name, '--tab', tab, '--timeout', '30000', '--json']).result;
     return parseProbeOutput(run.output);
   } catch (error) {
-    return { reachable: false, error: (error.stderr?.toString() || error.message).split('\n').find(Boolean) };
+    return { reachable: false, unsampled: peer?.online === true, error: (error.stderr?.toString() || error.message).split('\n').find(Boolean) };
   } finally {
     if (tab) execFileSync('domios', ['tab', 'close', '--tab', tab, '--mesh', peer.name], { stdio: 'ignore', windowsHide: true });
   }
@@ -133,7 +155,7 @@ export function readRunnerLoad({ repo = sourceRepository(), sample = sampleHost 
   const variables = Object.fromEntries(api(`repos/${repo}/actions/variables`)
     .flatMap(page => page.variables).map(row => [row.name, row.value]));
   const selectors = parseSelectors(variables);
-  const runners = selectors.some(row => !row.hosted)
+  const runners = selectors.some(row => !row.hosted || row.preferred)
     ? [...api(`repos/${repo}/actions/runners`), ...api(`orgs/${repo.split('/')[0]}/actions/runners`)].flatMap(page => page.runners)
     : [];
   const hosts = [...new Set(runners.map(runnerHost).filter(Boolean))];
@@ -144,8 +166,10 @@ export function readRunnerLoad({ repo = sourceRepository(), sample = sampleHost 
 export function describeRunnerLoad(rows) {
   return rows.map(row => {
     if (row.status === 'hosted') return `hosted   ${row.key}: ${row.value} (verify availability through Actions)`;
-    if (row.status === 'ok') return `online   ${row.key}: ${row.runners.join(', ')}`;
-    return `${row.status.toUpperCase().padEnd(8)} ${row.key}: ${row.reasons.join('; ')} -> route hosted ${row.fallback}`;
+    const write = row.write ? ' (variable write)' : '';
+    if (row.status === 'ok') return `online   ${row.key}: ${row.runners.join(', ')} -> self-hosted${write}`;
+    if (row.status === 'unverified') return `UNVERIFIED ${row.key}: ${row.reasons.join('; ')} -> keep self-hosted${write}`;
+    return `${row.status.toUpperCase().padEnd(8)} ${row.key}: ${row.reasons.join('; ')} -> route hosted ${row.fallback}${write}`;
   });
 }
 
