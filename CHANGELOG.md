@@ -38,6 +38,7 @@ lives in `git log` with no aggregated narrative.
 - Closing a tab no longer logs an error when its last input reaches an already closed terminal.
 - The apps panel attachment chip toggles its panel and announces its state to assistive technology.
 - A Neighbors concierge no longer reports "no reply" moments before its answer arrives.
+- A Claude Code Neighbors concierge on Windows can send its reply through the PowerShell tool as well as Bash (`provider-claude` 1.14.55).
 
 ### Known issues
 

@@ -8,7 +8,9 @@ const AUTO_MODEL: &str = "auto-model";
 fn capability(grants_commands: bool) -> LaunchPermissionCapability {
     LaunchPermissionCapability {
         unattended_mode_models: vec![AUTO_MODEL.into()],
-        command_rule_format: grants_commands.then(|| "Rule[{command}]".into()),
+        command_rule_formats: grants_commands
+            .then(|| vec!["Rule[{command}]".into()])
+            .unwrap_or_default(),
         allow_rule_args_format: vec!["--allow-rule".into(), "{rule}".into()],
         deny_tool_args_format: vec!["--deny-tool".into(), "{tool}".into()],
         native_subagent_tools: vec!["SubagentTool".into()],

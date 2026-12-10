@@ -12,8 +12,9 @@ pub struct LaunchPermissionCapability {
     /// Models whose default permission mode runs tool calls unattended without
     /// full access. Empty means the provider makes no claim about its models.
     pub unattended_mode_models: Vec<String>,
-    /// Allow-rule template for one shell command prefix; `{command}` is substituted.
-    pub command_rule_format: Option<String>,
+    /// Allow-rule templates for one command prefix, one per native command tool
+    /// that can run it; `{command}` is substituted into each.
+    pub command_rule_formats: Vec<String>,
     /// Launch args carrying one allow rule; `{rule}` is substituted.
     pub allow_rule_args_format: Vec<String>,
     /// Launch args denying one tool for the session; `{tool}` is substituted.
@@ -39,19 +40,20 @@ impl LaunchPermissionCapability {
         )
     }
 
-    /// Raw argv elements that allow each command prefix; empty when the
-    /// provider cannot grant command rules at launch.
+    /// Raw argv elements that allow each command prefix through every declared
+    /// command tool; empty when the provider cannot grant command rules at launch.
     pub fn allow_command_args(&self, commands: &[&str]) -> Vec<String> {
-        let Some(rule_format) = self.command_rule_format.as_deref() else {
-            return Vec::new();
-        };
         if self.allow_rule_args_format.is_empty() {
             return Vec::new();
         }
         commands
             .iter()
             .flat_map(|command| {
-                let rule = rule_format.replace("{command}", command);
+                self.command_rule_formats
+                    .iter()
+                    .map(move |format| format.replace("{command}", command))
+            })
+            .flat_map(|rule| {
                 self.allow_rule_args_format
                     .iter()
                     .map(move |arg| arg.replace("{rule}", &rule))
@@ -82,7 +84,7 @@ mod tests {
     fn capability() -> LaunchPermissionCapability {
         LaunchPermissionCapability {
             unattended_mode_models: vec!["alpha".into()],
-            command_rule_format: Some("Shell({command}:*)".into()),
+            command_rule_formats: vec!["Shell({command}:*)".into(), "Other({command} *)".into()],
             allow_rule_args_format: vec!["--allow".into(), "{rule}".into()],
             deny_tool_args_format: vec!["--deny".into(), "{tool}".into()],
             native_subagent_tools: vec!["Spawner".into()],
@@ -109,11 +111,15 @@ mod tests {
                 "--allow",
                 "Shell(tool one:*)",
                 "--allow",
-                "Shell(tool two:*)"
+                "Other(tool one *)",
+                "--allow",
+                "Shell(tool two:*)",
+                "--allow",
+                "Other(tool two *)"
             ]
         );
         let mut no_rule = capability();
-        no_rule.command_rule_format = None;
+        no_rule.command_rule_formats.clear();
         assert!(no_rule.allow_command_args(&["tool one"]).is_empty());
     }
 
