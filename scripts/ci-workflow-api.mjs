@@ -3,6 +3,7 @@ import {verifyQualification, selectQualificationArtifact, retainQualificationEvi
   selectReleasePushRun, assertCurrentQualificationRun} from './ci-qualification.mjs';
 import {readQualificationArchive} from './ci-qualification-archive.mjs';
 import {parseTestWaiver, testWaiverEvidence} from './release-test-waiver.mjs';
+import {assertPublicText} from './release-public-text.mjs';
 export {readQualificationArchive} from './ci-qualification-archive.mjs';
 
 export async function verifyIssueReferences(github, selection) {
@@ -78,6 +79,7 @@ export async function requireReleasePrQualification(github, context, verify = re
     throw new Error('Superseded release PR head');
   const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {...context.repo,
     workflow_id: 'tests.yml', event: 'push', head_sha: pr.head.sha, branch: pr.head.ref, per_page: 100});
+  assertPublicText(current.body ?? '', 'Release PR body');
   const waiver = parseTestWaiver(current.body ?? '');
   const run = selectReleasePushRun(runs, pr.head.sha, pr.head.ref, repository, waiver);
   return verify(github, context, pr.head.sha, {runId: run.id, ...(waiver ? {waiver} : {})});
