@@ -58,7 +58,7 @@ function diverged(remote, head) {
   return spawnSync('git', ['merge-base', '--is-ancestor', remote, head]).status !== 0;
 }
 
-export function collect({ version: requested, dryRun }) {
+export function collect({ version: requested, dryRun, publish }) {
   const head = git('rev-parse', 'HEAD');
   const status = git('status', '--porcelain');
   const packageVersion = JSON.parse(git('show', 'HEAD:package.json')).version;
@@ -66,7 +66,7 @@ export function collect({ version: requested, dryRun }) {
   const publishedVersions = releases.filter(row => !row.draft && /^v\d+\.\d+\.\d+$/.test(row.tag_name)).map(row => row.tag_name.slice(1));
   const version = requested ?? nextVersion(packageVersion, publishedVersions);
   const tag = `v${version}`;
-  const state = { version, tag, candidate: { sha: head, version: packageVersion } };
+  const state = { version, tag, publishGo: publish === true, candidate: { sha: head, version: packageVersion } };
   const release = releases.find(row => row.tag_name === tag);
   state.release = release ? { published: !release.draft, id: release.id } : null;
   state.remoteNext = run('git', ['ls-remote', 'origin', `refs/heads/${BRANCH}`]).split(/\s/)[0] || null;
@@ -310,6 +310,7 @@ function writeReport(state, log, outcome) {
 
 export function main(argv) {
   const dryRun = argv.includes('--dry-run');
+  const publish = argv.includes('--publish');
   const versionIndex = argv.indexOf('--version');
   const version = versionIndex >= 0 ? argv[versionIndex + 1] : undefined;
   if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('--version takes X.Y.Z');
@@ -317,11 +318,11 @@ export function main(argv) {
   let previous = null;
   let repeats = 0;
   for (;;) {
-    const state = collect({ version, dryRun });
+    const state = collect({ version, dryRun, publish });
     const plan = planStages(state);
     const next = plan.find(row => row.status !== 'done');
-    console.log(`\nRelease train v${state.version}${dryRun ? ' (dry run: no writes)' : ''}: candidate ${state.candidate.sha}, ` +
-      `origin ${BRANCH} ${state.remoteNext ?? 'absent'}\n${describePlan(plan)}`);
+    console.log(`\nRelease train v${state.version}${dryRun ? ' (dry run: no writes)' : ''}${publish ? ' with publication GO' : ''}: ` +
+      `candidate ${state.candidate.sha}, origin ${BRANCH} ${state.remoteNext ?? 'absent'}\n${describePlan(plan)}`);
     if (dryRun) {
       const routed = (state.runners ?? []).filter(row => row.status !== 'hosted');
       if (routed.length) console.log(`\nRunner load:\n${describeRunnerLoad(routed).join('\n')}`);
@@ -329,6 +330,10 @@ export function main(argv) {
     }
     if (!next) { console.log(`\nv${state.version} is published, verified and on the fleet.`); return 0; }
     if (next.status === 'blocked') { console.error(`\nBlocked at ${next.id}: ${next.detail}`); return 2; }
+    if (next.status === 'awaiting') {
+      console.log(`\nv${state.version} is ready at ${next.id}${state.pr ? ` (PR #${state.pr.number})` : ''}; ${next.detail}.`);
+      return 0;
+    }
     // A watcher may return before GitHub settles; anything else that leaves its stage unfinished is a defect.
     repeats = previous === next.id ? repeats + 1 : 0;
     if (repeats > (next.status === 'waiting' ? 3 : 0)) {

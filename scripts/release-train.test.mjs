@@ -9,7 +9,7 @@ const green = { 'Release qualification': 'success', 'PR result': 'success' };
 const hosted = [{ key: 'CI_WINDOWS_RUNNER', status: 'hosted' }];
 
 // Snapshots of what collect() reads from git, GitHub and the fleet at each point of a release.
-const fresh = { version: '1.24.3', candidate: { sha: 'b'.repeat(40), version: '1.24.2' }, remoteNext: 'a'.repeat(40),
+const fresh = { version: '1.24.3', publishGo: true, candidate: { sha: 'b'.repeat(40), version: '1.24.2' }, remoteNext: 'a'.repeat(40),
   runners: hosted, preflight: { ok: true, errors: [] }, release: null };
 const bumped = { ...fresh, candidate: { sha: candidate, version: '1.24.3' } };
 const pushed = { ...bumped, remoteNext: candidate, pushRun: { id: 1, status: 'in_progress', conclusion: null } };
@@ -53,6 +53,17 @@ test('a published step whose GitHub evidence exists is never offered again', () 
   const lateNoise = { ...prOpen, preflight: { ok: false, errors: ['working tree is not clean'] },
     runners: [{ key: 'CI_WINDOWS_RUNNER', status: 'loaded' }] };
   assert.equal(nextStage(lateNoise).id, 'checks');
+});
+
+test('without publication GO the train stops at a green release PR and never merges or approves', () => {
+  const noGo = state => ({ ...state, publishGo: false });
+  assert.deepEqual([nextStage(noGo(prOpen)).id, nextStage(noGo(prOpen)).status], ['checks', 'waiting']);
+  for (const [state, id] of [[prGreen, 'merge'], [running, 'approve']]) {
+    const next = nextStage(noGo(state));
+    assert.deepEqual([next.id, next.status], [id, 'awaiting']);
+    assert.match(next.detail, /--publish/);
+  }
+  assert.equal(nextStage(noGo(approved)).id, 'publish');
 });
 
 test('refusals block with their reason instead of retrying', () => {

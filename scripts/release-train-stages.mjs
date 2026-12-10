@@ -37,11 +37,11 @@ export const STAGES = [
   { id: 'checks', title: 'Wait for required checks without editing the PR', wait: true,
     done: s => merged(s) || checksState(s.pr) === 'success',
     blocked: s => checksState(s.pr) === 'failure' ? `PR #${s.pr.number} required checks failed` : null },
-  { id: 'merge', title: 'Merge with a merge commit through the documented path', published: true,
+  { id: 'merge', title: 'Merge with a merge commit through the documented path', published: true, ownerGo: true,
     done: s => merged(s) },
   { id: 'release-run', title: 'Find the master push release run', wait: true,
     done: s => published(s) || Boolean(s.releaseRun) },
-  { id: 'approve', title: 'Approve the single release-publish deployment', published: true,
+  { id: 'approve', title: 'Approve the single release-publish deployment', published: true, ownerGo: true,
     done: s => published(s) || s.releaseRun?.approved === true || s.releaseRun?.status === 'completed' },
   { id: 'publish', title: 'Wait for publication to finish', wait: true,
     done: s => s.releaseRun?.status === 'completed' && s.releaseRun.conclusion === 'success' ||
@@ -73,6 +73,11 @@ export function planStages(state) {
         next = stage.id;
         detail = stage.blocked?.(state) ?? null;
         status = detail ? 'blocked' : stage.wait ? 'waiting' : 'next';
+        // Everything up to a green release PR runs on release GO; merging and approving need the owner's publication word.
+        if (status === 'next' && stage.ownerGo && state.publishGo !== true) {
+          status = 'awaiting';
+          detail = 'owner publication GO: rerun with --publish on the owner\'s word';
+        }
       }
     }
     return { id: stage.id, title: stage.title, status, detail, published: Boolean(stage.published), writes: stage.writes ?? null };

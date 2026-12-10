@@ -43,9 +43,14 @@ version. It authorizes every `gh` write the release needs from then on; never se
 GitHub UI. The documented path is one command, run from the reviewed candidate checkout:
 
 ```bash
-bash build.sh release-train --dry-run          # stage plan and refusals, no writes
-bash build.sh release-train [--version X.Y.Z]  # run or resume
+bash build.sh release-train --dry-run                    # stage plan and refusals, no writes
+bash build.sh release-train [--version X.Y.Z]            # release GO: run or resume up to a green release PR
+bash build.sh release-train --publish [--version X.Y.Z]  # the owner's word: merge, approve, publish, verify, fleet
 ```
+
+Without `--publish` the train stops (exit 0) before the merge and the `release-publish` approval and
+says it awaits the owner's publication GO; pass `--publish` only with that word. A run started with
+`--publish` from the beginning goes straight through.
 
 The version defaults to package.json, or its next patch when that is already published. Stages:
 preflight (clean tree, unpublished version, gh as `rollacode`, an English `## [X.Y.Z]` CHANGELOG
@@ -937,4 +942,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 38 -->
+<!-- revision: 39 -->
