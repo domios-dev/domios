@@ -213,7 +213,7 @@ test("coarse pointer or no-hover device never auto-focuses on mount or tab switc
   }
 });
 
-test("never steals focus from another input, an open modal dialog, an unfocused window, pending secure input, or background activation", async () => {
+test("never steals focus from another input, an open modal dialog, an unfocused window, or background activation, and never defers to pending secure input", async () => {
   const restoreMedia = setMedia({});
   const handle = createHost();
   let restoreFocus = setDocumentHasFocus(true);
@@ -282,7 +282,7 @@ test("never steals focus from another input, an open modal dialog, an unfocused 
     await act(async () => handle.root.render(renderSingle(false)));
     state = { ...state, selectionOrigin: "user", selectionSeq: 6 };
     await act(async () => handle.root.render(renderSingle(true, { securePending: true })));
-    assert.ok(document.activeElement !== composer, "does not focus when secure input is pending");
+    assert.ok(document.activeElement === composer, "a pending secure input request never holds the composer's focus");
 
     await act(async () => handle.root.render(renderSingle(false)));
     const otherComposer = document.createElement("textarea");

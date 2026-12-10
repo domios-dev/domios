@@ -85,8 +85,8 @@ export function useRowMenu(key: string, items: readonly ChatCardMenuItem[], enab
   const bridge = useContext(MessageMenuBridgeContext);
   const active = enabled ? bridge : null;
   const owner = active?.owner;
-  const speaks = useSyncExternalStore(owner?.subscribe ?? NO_OWNER_SUBSCRIPTION,
-    () => owner ? speaksForRow(owner.current(), key) : false);
+  const readSpeaks = () => owner ? speaksForRow(owner.current(), key) : false;
+  const speaks = useSyncExternalStore(owner?.subscribe ?? NO_OWNER_SUBSCRIPTION, readSpeaks, readSpeaks);
   useLayoutEffect(() => {
     if (owner && speaks) owner.claim(key);
   }, [owner, speaks, key]);

@@ -276,6 +276,9 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/{app_id}/dock` | `{zone}` | Dock controlled app into `top`, `right`, `bottom`, or `bottom-right` (reopens collapsed zone; owner UI unrestricted). |
 | POST | `/api/apps/{app_id}/undock` | `{target}` | Undock controlled app to `tab` or `floating` without reload. |
 | POST | `/api/apps/{app_id}/focus` | — | Focus controlled app (reopening collapsed dock zone if hidden). |
+| POST | `/api/apps/placement-host` | `{host_id, action: upsert\|remove, stream_id?}` | Owner UI only (local owner or a Full-access Mesh viewer; others `403`). Register or remove a window that can carry out dock/undock placements, so those calls complete only after a host confirms them. Returns `{ok: true}`. |
+| POST | `/api/apps/{app_id}/placement-result` | `{request_id, host_id, ok, zone?, target?, mode?, reopened_collapsed?, error?}` | Owner UI only, from a registered placement host. Confirm or fail a pending dock/undock request for that app. Missing `request_id` or `host_id` → `400`; body capped at 16 KiB. Returns `{ok: true, delivered}`, where `delivered` is false when no matching request was waiting. |
+| POST | `/api/apps/resolve-cli` | `{slug, instance?}` | Resolve how `domios app run` invokes a saved app's shipped `cli.entry` against one running instance visible to the caller. Returns `{app_id, slug, scope, program, prefix_args?, entry_path, payload_dir, env, unset_env?}`. Unknown slug → `404`; not visible → `403`; no `cli.entry` → `400 cli_entry_missing`; no running instance → `404 app_not_running`; several candidates without `instance` → `409 ambiguous_instance` with `candidates`; declared backend down → `503 backend_not_running`. |
 | POST | `/api/apps/{app_id}/reveal-path` | `{path}` | Local owner only (refuses agents and Mesh). Validate and canonicalize a file path strictly inside the app instance's own roots for host-side OS reveal. |
 | POST | `/api/apps/{app_id}/drop-files` | `{paths, drop_id?, max_bytes?}` | Local owner only (refuses agents and Mesh). Copy dropped OS files off the async runtime into the app's import inbox with unique names, size-cap enforcement, and progress events. |
 | DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
@@ -331,4 +334,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 281 -->
+<!-- revision: 282 -->

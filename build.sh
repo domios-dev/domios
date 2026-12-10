@@ -3158,6 +3158,7 @@ EOF
     preflight_step provider-boundary node scripts/check-provider-boundary.mjs
     preflight_step tauri-reach bash scripts/check-tauri-reach.sh
     preflight_step crate-layering bash scripts/check-crate-layering.sh
+    preflight_step api-docs bash scripts/check-api-docs.sh
     preflight_step array-expansion bash scripts/check-empty-array-expansion.sh
     preflight_step plugin-versions node scripts/sync-plugin-versions.mjs --check
     preflight_step release-locks node scripts/check-release-locks.mjs
