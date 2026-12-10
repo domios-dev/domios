@@ -26,6 +26,12 @@ const WARNING_COLLECTIONS = new Map([
   ['Rust tests / rust embeddings', 'tests-embeddings-macOS-aarch64-apple-darwin'],
 ]);
 const baseName = name => [...TEST_STEPS.keys()].find(base => name === base || name.startsWith(base + ' ('));
+// A platform shard job "(macOS) (2/3)" reports under its own collection, "tests-platform-macOS-2of3-<target>".
+const warningCollection = name => {
+  const collection = WARNING_COLLECTIONS.get(baseName(name));
+  const shard = /^Rust tests \/ rust platform \((?:macOS|Windows)\) \((\d+)\/(\d+)\)$/.exec(name);
+  return shard ? collection.replace(/^(tests-platform-(?:macOS|Windows))-/, `$1-${shard[1]}of${shard[2]}-`) : collection;
+};
 
 export function parseTestWaiver(body = '') {
   const lines = body.split(/\r?\n/).filter(line => /^Release-Test-Waiver:/.test(line));
@@ -87,7 +93,7 @@ export function verifyTestWaiver({ waiver, run, jobs, attempts, sha, repository,
       onlyFailedSteps(job, [REPORT_STEPS.get(job.name)]);
       if (job.name === 'rust-warnings / report') {
         const incomplete = [...warningLog.matchAll(/(?:^|\n)(?:\S+ )?Rust warning evidence incomplete: ([^\r\n]+)/g)];
-        const allowed = named.map(job => WARNING_COLLECTIONS.get(baseName(job.name)));
+        const allowed = named.map(job => warningCollection(job.name));
         if (/Rust warning evidence missing:/.test(warningLog) || incomplete.length !== 1 ||
             incomplete[0][1].split(', ').some(collection => !allowed.includes(collection))) {
           throw new Error('Warning report has unrelated or unverifiable incomplete evidence');

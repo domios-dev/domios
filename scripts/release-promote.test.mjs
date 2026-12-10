@@ -105,7 +105,13 @@ const run = { id: 123, event: 'push', path: '.github/workflows/tests.yml', head_
   actor: { login: 'rollacode' }, triggering_actor: { login: 'rollacode' },
   status: 'completed', conclusion: 'success', run_attempt: 1, workflow_id: 42,
   run_started_at: '2026-11-15T00:00:00Z' };
-const qualifiedJobs = QUALIFICATION_JOBS.map((name, index) => ({ id: index + 1, name, run_id: run.id,
+// tests-rust.yml rust-platform splits each OS into shards k/n; every shard is its own job and receipt.
+const PLATFORM_SHARDS = { macOS: 3, Windows: 2 };
+const shardJobs = name => {
+  const os = /^Rust tests \/ rust platform \((\w+)\)$/.exec(name)?.[1];
+  return os ? Array.from({ length: PLATFORM_SHARDS[os] }, (_, i) => `${name} (${i + 1}/${PLATFORM_SHARDS[os]})`) : [name];
+};
+const qualifiedJobs = QUALIFICATION_JOBS.flatMap(shardJobs).map((name, index) => ({ id: index + 1, name, run_id: run.id,
   run_attempt: 1, head_sha: sha, status: 'completed', conclusion: 'success', runner_id: 1,
   runner_name: 'builder', labels: ['hosted'], started_at: '2026-11-15T00:00:01Z',
   completed_at: '2026-11-15T00:00:03Z', steps: [{ name: 'Execute', number: 1,
@@ -114,8 +120,9 @@ const fullSuite = qualifiedJobs.find(job => job.name === 'Rust tests / rust test
 fullSuite.steps.push({ ...fullSuite.steps[0], name: 'Clippy app release gate', number: 2 });
 const receipt = { version: 2, sha, run_id: run.id, run_attempt: 1, repository, workflow: run.path,
   results: { fast: 'success', rust: 'success', warnings: 'success' },
-  rust: [['full', 'Linux'], ['embeddings', 'macOS'], ['platform', 'macOS'], ['platform', 'Windows']]
-    .map(([mode, os]) => ({ mode, os, sha, run_id: run.id, run_attempt: 1, repository, runner: 'builder',
+  rust: [['full', 'Linux'], ['embeddings', 'macOS'], ...Object.entries(PLATFORM_SHARDS).flatMap(([os, total]) =>
+    Array.from({ length: total }, (_, i) => ['platform', os, { index: i + 1, total }]))]
+    .map(([mode, os, shard]) => ({ mode, os, ...(shard ? { shard } : {}), sha, run_id: run.id, run_attempt: 1, repository, runner: 'builder',
       producer: mode === 'full' ? 'rust-tests' : mode === 'platform' ? 'rust-platform' : 'rust-embeddings',
       executed: 1, exit: 0, seconds: 1 })) };
 const verify = (r = receipt, workflowRun = run, jobs = qualifiedJobs, attempts = [workflowRun]) =>
@@ -153,6 +160,13 @@ test('qualification preserves execution receipts, warnings, attempt and SHA guar
     { rust: receipt.rust.map(row => ({ ...row, executed: 0 })) },
     { rust: receipt.rust.map(row => ({ ...row, run_attempt: 2 })) }])
     assert.throws(() => verify({ ...receipt, ...changed }));
+  const macShard = index => row => row.mode === 'platform' && row.os === 'macOS' && row.shard.index === index;
+  for (const rust of [
+    receipt.rust.filter(row => !macShard(2)(row)),
+    [...receipt.rust, receipt.rust.find(macShard(1))],
+    receipt.rust.map(row => macShard(3)(row) ? { ...row, shard: { index: 3, total: 4 } } : row),
+    receipt.rust.map(({ shard, ...row }) => row),
+  ]) assert.throws(() => verify({ ...receipt, rust }), /Rust receipt provenance|platform shard receipt/);
   for (const changed of [{ run_id: 999 }, { run_attempt: 2 }, { head_sha: 'b'.repeat(40) }, { conclusion: 'failure' }])
     assert.throws(() => verify(receipt, run, qualifiedJobs.map((job, i) => i === 0 ? { ...job, ...changed } : job)));
   assert.throws(() => verify(receipt, { ...run, run_attempt: 2 }, qualifiedJobs, [run]), /Foreign or ambiguous qualification execution inventory/);
@@ -432,6 +446,25 @@ test('Rust waiver derives only dependency failures and the named tests incomplet
   }
   full.steps[0].name = 'Compile full Rust tests (Unix)';
   assert.throws(() => verifyTestWaiver(input), /Unrelated failure/);
+});
+
+test('a waived platform shard admits only its own shard warning collection', () => {
+  const input = waivedFixture();
+  const unit = input.jobs.find(job => job.name === testJob);
+  unit.conclusion = unit.steps[0].conclusion = 'success';
+  const shard = 'Rust tests / rust platform (macOS) (2/3)';
+  input.waiver.jobs = [shard];
+  for (const [name, step] of [[shard, 'Run platform Rust tests (Unix)'],
+    ['Rust tests / rust test receipts', 'Require every Rust test job'],
+    ['rust-warnings / report', 'Report advisory warnings and verify collection completeness']]) {
+    const job = input.jobs.find(job => job.name === name);
+    job.conclusion = job.steps[0].conclusion = 'failure';
+    job.steps[0].name = step;
+  }
+  input.warningLog = 'Rust warning evidence incomplete: tests-platform-macOS-2of3-aarch64-apple-darwin\n';
+  assert.equal(verifyTestWaiver(input).test_waiver.derived_jobs.length, 4);
+  for (const other of ['tests-platform-macOS-1of3-aarch64-apple-darwin', 'tests-platform-macOS-aarch64-apple-darwin'])
+    assert.throws(() => verifyTestWaiver({ ...input, warningLog: input.warningLog.replace(/tests-platform\S+/, other) }), /Warning report/);
 });
 
 function waiverRequest(input, route) {
