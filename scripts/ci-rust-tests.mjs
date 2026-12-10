@@ -293,9 +293,9 @@ async function run(mode, { compileOnly = false } = {}) {
   const timings = [];
   try {
     const narrowed = lanes.map((planned) => mode === 'platform' && !planned.whole ? narrowToPlatformPackages(planned) : planned);
-    const selected = shard ? shardLanes(narrowed, shard) : narrowed;
+    const sharded = shard ? shardLanes(narrowed, shard) : narrowed;
     for (const [at, planned] of lanes.entries()) {
-      const lane = selected[at];
+      const lane = sharded[at];
       if (!narrowed[at]) { console.log(`[platform] ${planned.lane}: no package holds cfg-gated tests; nothing to compile`); continue; }
       if (!lane) { console.log(`[platform] ${planned.lane}: no package in shard ${shard.index}/${shard.total}`); continue; }
       if (lane !== planned) console.log(`[platform] ${lane.lane}${shard ? ` shard ${shard.index}/${shard.total}` : ''}: compiling ${packagesOf(lane.targets).join(', ')}`);
