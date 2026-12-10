@@ -131,6 +131,8 @@ fn move_tab_refuses_when_final_remaining_team_member_leaves_source_workspace() {
 #[test]
 fn move_tab_allows_returning_stray_member_to_team_home_or_between_non_home_workspaces() {
     let (mut mux, anchor) = MultiplexerState::new();
+    // Three workspaces exceed the free plan; plan locks are not under test here.
+    mux.set_limit_gate(codeterm_entitlements::LimitGate::dormant());
     let home_ws = mux.find_workspace_for_tab(&anchor).unwrap();
     let _home_keep = mux.create_tab(&home_ws).unwrap();
     let stray = mux.create_tab(&home_ws).unwrap();
