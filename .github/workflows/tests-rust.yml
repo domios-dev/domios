@@ -1,6 +1,6 @@
 name: tests-rust
 
-# Rust tier: Clippy, the full suite, one platform subset per OS and embeddings, then their receipts.
+# Rust tier: Clippy, the full suite, a sharded platform subset per OS and embeddings, then their receipts.
 
 on:
   workflow_call:
@@ -210,7 +210,10 @@ jobs:
             *) echo "::error::unsupported runner $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
           esac
           echo "triple=$triple" >> "$GITHUB_OUTPUT"
-          echo "warnings=rust-warnings-tests-${{ matrix.suite }}-$RUNNER_OS-$triple" >> "$GITHUB_OUTPUT"
+          # Platform shards share suite and OS, so each reports under its own collection.
+          platform="tests-${{ matrix.suite }}-$RUNNER_OS${CI_RUST_SHARD:+-${CI_RUST_SHARD/\//of}}"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "warnings=rust-warnings-$platform-$triple" >> "$GITHUB_OUTPUT"
       - name: Link macOS test binaries without compact unwind
         if: runner.os == 'macOS'
         shell: bash
@@ -281,7 +284,7 @@ jobs:
         continue-on-error: true
         with:
           complete: ${{ job.status == 'success' }}
-          platform: tests-${{ matrix.suite }}-${{ runner.os }}
+          platform: ${{ steps.target.outputs.platform }}
           target: ${{ steps.target.outputs.triple }}
       - name: Upload artifacts spooled while the private store was unreachable
         if: always()
@@ -325,7 +328,7 @@ jobs:
         run: bash scripts/clippy-gate.sh
 
   rust-platform:
-    name: rust platform (${{ matrix.os }})
+    name: rust platform (${{ matrix.os }}) (${{ matrix.shard }})
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.triggering_actor == 'rollacode' && (!cancelled() && fromJSON(inputs.resolved_scope).heavy == 'true') }}
     runs-on: ${{ fromJSON(matrix.runner) }}
     permissions:
@@ -337,15 +340,32 @@ jobs:
     strategy:
       fail-fast: false
       # Include-only rows: added keys on one base combination would overwrite each other, leaving one OS.
+      # Linking one test binary per package dominates a platform job, so each OS splits its packages
+      # over shards (scripts/ci-rust-tests.mjs shardLanes); receipts require every shard of each OS.
       matrix:
         include:
           - suite: platform
             os: macOS
+            shard: '1/3'
+            runner: ${{ vars.CI_MACOS_RUST_RUNNER || '"macos-15"' }}
+          - suite: platform
+            os: macOS
+            shard: '2/3'
+            runner: ${{ vars.CI_MACOS_RUST_RUNNER || '"macos-15"' }}
+          - suite: platform
+            os: macOS
+            shard: '3/3'
             runner: ${{ vars.CI_MACOS_RUST_RUNNER || '"macos-15"' }}
           - suite: platform
             os: Windows
+            shard: '1/2'
+            runner: ${{ vars.CI_WINDOWS_RUNNER || '"windows-2025"' }}
+          - suite: platform
+            os: Windows
+            shard: '2/2'
             runner: ${{ vars.CI_WINDOWS_RUNNER || '"windows-2025"' }}
     env:
+      CI_RUST_SHARD: ${{ matrix.shard }}
       # GitHub withholds secrets from fork pull requests; our hosted jobs use the private store over its public edge.
       AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
@@ -480,7 +500,10 @@ jobs:
             *) echo "::error::unsupported runner $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
           esac
           echo "triple=$triple" >> "$GITHUB_OUTPUT"
-          echo "warnings=rust-warnings-tests-${{ matrix.suite }}-$RUNNER_OS-$triple" >> "$GITHUB_OUTPUT"
+          # Platform shards share suite and OS, so each reports under its own collection.
+          platform="tests-${{ matrix.suite }}-$RUNNER_OS${CI_RUST_SHARD:+-${CI_RUST_SHARD/\//of}}"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "warnings=rust-warnings-$platform-$triple" >> "$GITHUB_OUTPUT"
       - name: Link macOS test binaries without compact unwind
         if: runner.os == 'macOS'
         shell: bash
@@ -550,7 +573,7 @@ jobs:
         continue-on-error: true
         with:
           complete: ${{ job.status == 'success' }}
-          platform: tests-${{ matrix.suite }}-${{ runner.os }}
+          platform: ${{ steps.target.outputs.platform }}
           target: ${{ steps.target.outputs.triple }}
       - name: Upload artifacts spooled while the private store was unreachable
         if: always()
@@ -710,7 +733,10 @@ jobs:
             *) echo "::error::unsupported runner $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
           esac
           echo "triple=$triple" >> "$GITHUB_OUTPUT"
-          echo "warnings=rust-warnings-tests-${{ matrix.suite }}-$RUNNER_OS-$triple" >> "$GITHUB_OUTPUT"
+          # Platform shards share suite and OS, so each reports under its own collection.
+          platform="tests-${{ matrix.suite }}-$RUNNER_OS${CI_RUST_SHARD:+-${CI_RUST_SHARD/\//of}}"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "warnings=rust-warnings-$platform-$triple" >> "$GITHUB_OUTPUT"
       - name: Link macOS test binaries without compact unwind
         if: runner.os == 'macOS'
         shell: bash
@@ -780,7 +806,7 @@ jobs:
         continue-on-error: true
         with:
           complete: ${{ job.status == 'success' }}
-          platform: tests-${{ matrix.suite }}-${{ runner.os }}
+          platform: ${{ steps.target.outputs.platform }}
           target: ${{ steps.target.outputs.triple }}
       - name: Upload artifacts spooled while the private store was unreachable
         if: always()
@@ -871,7 +897,7 @@ jobs:
           EMBEDDINGS_RESULT: ${{ needs.rust-embeddings.result }}
           CLIPPY_RESULT: ${{ needs.rust-release-clippy.result }}
         run: node -e "if (['TESTS_RESULT', 'PLATFORM_RESULT', 'EMBEDDINGS_RESULT', 'CLIPPY_RESULT'].some(name => process.env[name] !== 'success')) process.exit(1)"
-      - name: One passing Linux full suite, native subsets and embeddings
+      - name: One passing Linux full suite, every native shard and embeddings
         id: ci-5
         continue-on-error: ${{ inputs.artifacts_optional }}
         run: node scripts/ci-rust-tests.mjs verify ci-rust-receipts

@@ -194,7 +194,9 @@ export function verifyQualification(receipt, run, jobs, sha, repository = source
   const rustJobs = { full: 'Rust tests / rust tests (full suite)', embeddings: 'Rust tests / rust embeddings',
     macOS: 'Rust tests / rust platform (macOS)', Windows: 'Rust tests / rust platform (Windows)' };
   for (const row of receipt.rust) {
-    const name = rustJobs[row.mode === 'platform' ? row.os : row.mode];
+    const base = rustJobs[row.mode === 'platform' ? row.os : row.mode];
+    // A sharded platform receipt names exactly its own matrix job, e.g. "(macOS) (2/3)".
+    const name = base && row.shard ? `${base} (${row.shard.index}/${row.shard.total})` : base;
     const producers = jobs.filter(job => job.name === name || job.name.startsWith(name + ' ('));
     const original = producers.length === 1 ? origins.get(producers[0].id) : undefined;
     if (!name || !original || row.run_attempt !== original.run_attempt

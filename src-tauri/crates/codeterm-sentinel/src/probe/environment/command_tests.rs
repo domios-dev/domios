@@ -116,10 +116,6 @@ fn blueprint_v2_runtime_package_cli_keeps_usr_bin() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "cold child starts on hosted windows-2025 exceed the probe deadline; fix in the next version"
-)]
 fn blueprint_v2_runtime_command_child_resolves_system_and_user_tools() {
     let root = tempfile::tempdir().unwrap();
     let tools = root.path().join("user-tools");
@@ -171,11 +167,16 @@ fn blueprint_v2_runtime_command_child_resolves_system_and_user_tools() {
     let owner = Arc::new(ProbeResourceOwner::new());
     let cancellation = Cancellation::default();
     let receipt = Receipt::start("command-path", &cancellation);
+    // This proves tool resolution, not the probe budget: four cold child starts on a
+    // fresh hosted Windows VM pass 10s, so the bound is the longest command step allowed.
+    let hang_bound = std::time::Duration::from_millis(
+        codeterm_blueprint_types::blueprint_pipeline::MAX_COMMAND_STEP_RUNTIME_MS,
+    );
     let result = crate::probe::run_enveloped(
         command,
         root.path(),
-        crate::probe::PROBE_RUNTIME,
-        crate::probe::PROBE_RUNTIME,
+        hang_bound,
+        hang_bound,
         &owner,
         &environment,
         &ExecutionEnvelope::from_text("opaque-input"),

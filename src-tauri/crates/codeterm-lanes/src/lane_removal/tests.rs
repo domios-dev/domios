@@ -534,18 +534,11 @@ fn lane_checkpoint_refs_are_deleted_when_lane_is_removed() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "hosted windows-2025 gives TEMP as an 8.3 path that git reports long; fix in the next version"
-)]
 fn lane_remove_prunes_a_registration_for_an_already_missing_worktree() {
     let root = tempfile::tempdir().unwrap();
-    // macOS temp dirs sit behind the /var symlink, and git records the resolved path.
-    let root_path = if cfg!(unix) {
-        root.path().canonicalize().unwrap()
-    } else {
-        root.path().to_path_buf()
-    };
+    // Kept unresolved on purpose: hosted Windows TEMP is an 8.3 short path and macOS
+    // TEMP sits behind /var, while git records the long, resolved path.
+    let root_path = root.path().to_path_buf();
     let project = fixture_project(&root_path);
     let lane = provision_lane_for_test(project.to_str().unwrap(), "missing-directory").unwrap();
     let lane_path = lane.cwd.clone();
