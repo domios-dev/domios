@@ -128,6 +128,15 @@ leaf's retained agent session ID. Verification checks both session fields and th
 chat backend provider, requires a loaded app-server without a PTY, and compares
 the replayed history with the captured shape.
 
+The export sanitizer masks strings it does not allowlist, including serde tags
+inside private subtrees. Import deserializes `snapshot` with no export-side round
+trip; the exporter already round-trips `plans` through `Vec<Plan>`. `prepare`
+restores a masked `SourceRecord` tag (`context_epochs[].visit.start_after/end_at.kind`)
+from its length, which must agree with the variant's fields: 5 is `jsonl`, 10 is
+`structured`. Any other length refuses. Every remaining fully masked snapshot string
+must sit in a field that is a Rust `String` or opaque runtime JSON (`masked.mjs`).
+Otherwise `prepare`, `check-desk` and `verify` refuse it.
+
 Claude PTY leaves resume `fake-claude.mjs` against a session file that `prepare`
 writes into the isolated `claude-config`. Each captured row becomes the Claude Code
 record that the product's parser and host chat rows restore as that same row kind:

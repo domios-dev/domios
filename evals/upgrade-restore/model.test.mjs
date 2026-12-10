@@ -8,6 +8,7 @@ import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
 import {claudeExpectedHistory, claudeRecord} from './claude.mjs';
+import {restoreMaskedSourceRecords} from './masked.mjs';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -570,3 +571,51 @@ test('fake provider binaries resolve through the runtime command or the PTY CLI 
     rmSync(directory, {recursive: true, force: true});
   }
 });
+
+test('masked SourceRecord tags restore by length and fields; other masked snapshot values must be text or opaque', () => {
+  const visit = end_at => ({id: 'xxxx', tab_id: 'xxxxxxxx', account_id: null, account_namespace: null, launch_profile: null,
+    model: 'xxxxx', session_name: null, last_used_ms: 1111, start_after: null, end_at, end_offset: null,
+    start_digest: null, end_digest: null, source_identity: 'xxxxxxx'});
+  const withVisit = end_at => {
+    const document = fixture();
+    leaves(document)[0].agent_identity.context_epochs = [{provider: 'codex', cwd: 'xxxx', session_id: 'xxxx', visit: visit(end_at)}];
+    return remeasured(document);
+  };
+  const record = document => leaves(document)[0].agent_identity.context_epochs[0].visit.end_at;
+  // The real 1.24.1 capture: a structured end_at whose tag and fields were all masked.
+  const structured = withVisit({kind: 'xxxxxxxxxx', thread_id: 'xxxxxxxxxxxx', item_id: 'xxxxxxxx'});
+  assert.throws(() => requireBackings(structured), /visit\.end_at\.kind: SourceRecord tag "xxxxxxxxxx" is not a restorable variant/);
+  assert.equal(restoreMaskedSourceRecords(structured), 1);
+  assert.deepEqual(record(structured), {kind: 'structured', thread_id: 'xxxxxxxxxxxx', item_id: 'xxxxxxxx'});
+  assert.equal(requireBackings(structured).length, 6);
+  const jsonl = withVisit({kind: 'xxxxx', incarnation: 'xxx', record_start: 1111, record_row: 11});
+  assert.equal(restoreMaskedSourceRecords(jsonl), 1);
+  assert.equal(record(jsonl).kind, 'jsonl');
+  assert.equal(restoreMaskedSourceRecords(withVisit({kind: 'structured', thread_id: 'xxxx', item_id: 'xxxx'})), 0);
+  for (const end_at of [{kind: 'xxxxxxx', thread_id: 'xxxx', item_id: 'xxxx'},
+    {kind: 'xxxxxxxxxx', record_start: 1, record_row: 1}, {kind: 'xxxxx', thread_id: 'xxxx', item_id: 'xxxx'},
+    {kind: 'xxxxxxxxxx', thread_id: 'xxxx', item_id: 'xxxx', record_start: 1}]) {
+    assert.throws(() => restoreMaskedSourceRecords(withVisit(end_at)), /masked SourceRecord tag of \d+ bytes matches no variant/);
+  }
+  assert.throws(() => requireBackings(withVisit({kind: 'other', thread_id: 'xxxx', item_id: 'xxxx'})), /not a restorable variant/);
+
+  // String fields and opaque runtime JSON accept same-length fillers; a masked typed field refuses.
+  const text = fixture();
+  Object.assign(leaves(text)[0].agent_identity, {lifecycle_operation_id: 'xxxxxxxx', role_label: 'xxxx',
+    agent_runtime_state: {state: 'loaded', zzzzz: {zzzz: 'xxxxxxx'}},
+    prior_session_bindings: [{session_id: 'xxxx', nonce: 'xxxxxxxx'}]});
+  assert.equal(requireBackings(remeasured(text)).length, 6);
+  for (const [field, value] of [['boot_stage', 'xxxxxxx'], ['agent_state', 'xxxx']]) {
+    const typed = fixture();
+    leaves(typed)[0].agent_identity[field] = value;
+    assert.throws(() => requireBackings(remeasured(typed)), new RegExp(`snapshot leaf\\.agent_identity\\.${field}: masked value lands in a non-text field`));
+  }
+  const purpose = fixture();
+  leaves(purpose)[0].purpose = 'xxxxx';
+  assert.throws(() => requireBackings(remeasured(purpose)), /snapshot leaf\.purpose: masked value lands in a non-text field/);
+});
+
+function remeasured(document) {
+  document.measurements = measurements(document.snapshot, document.histories);
+  return document;
+}
