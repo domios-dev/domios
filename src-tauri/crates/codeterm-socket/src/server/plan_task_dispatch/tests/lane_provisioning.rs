@@ -28,13 +28,14 @@ use super::super::{
 
 mod project_base;
 
+// `root` is last so the store closes plans.db before Windows deletes the directory.
 struct Fixture {
-    root: tempfile::TempDir,
     store: PlanStore,
     plan: Plan,
     project: PathBuf,
     mine: String,
     theirs: String,
+    root: tempfile::TempDir,
 }
 
 fn violation_id(error: &crate::server::JsonRpcError) -> String {
