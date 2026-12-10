@@ -52,5 +52,6 @@ export function devApi(dev, deadline, {fetch = globalThis.fetch, now = () => per
       return Array.isArray(rows) ? rows[0] : rows;
     },
     chat: tab => api(`/api/tabs/${encode(tab)}/chat?since=0`),
+    plan: id => api(`/api/plans/${encode(id)}`),
   };
 }

@@ -137,6 +137,17 @@ from its length, which must agree with the variant's fields: 5 is `jsonl`, 10 is
 must sit in a field that is a Rust `String` or opaque runtime JSON (`masked.mjs`).
 Otherwise `prepare`, `check-desk` and `verify` refuse it.
 
+An archived plan may keep the `team_id` of a Team that no longer exists. The
+product's startup reconcile archives only active plans without a live Team, and its
+Team-binding validation skips archived plans. Fixture import refuses that reference,
+so `prepare` clears the `team_id` of such a plan, which is the reconcile's own shape
+for a plan without a live Team. It records each detach in
+`replay_detached_team_plans`. A missing Team on a plan that is not archived, that is
+orphaned or records a closed Team, that has a live attempt, or that a restored tab
+binds is refused. Verification reads every plan with a Team binding or a recorded
+detach. It requires each to keep its exact `team_id` and status, or to have no
+`team_id` when the detach was recorded.
+
 Claude PTY leaves resume `fake-claude.mjs` against a session file that `prepare`
 writes into the isolated `claude-config`. Each captured row becomes the Claude Code
 record that the product's parser and host chat rows restore as that same row kind:
@@ -164,7 +175,10 @@ with session, cwd and PID. The captured launch profile is masked, and ACP refuse
 launch without one. `prepare` therefore binds each captured ACP leaf to the
 `upgrade-restore-fixture` profile and writes `acp-sessions.json` and `acp-profile.json`.
 `stage` registers that exact absolute command through `dc agent acp add` before
-import, so no PATH lookup can reach a real ACP agent. Verification checks the
+import, so no PATH lookup can reach a real ACP agent. An existing
+`upgrade-restore-fixture` registration with the identical binary and args is reused.
+A different registration under that name is refused, and nothing is imported. If the
+import fails, `stage` removes the profile it added. Verification checks the
 registered command, and that the same tab id, agent type, chat backend plugin and
 session were restored with a loaded runtime. A live fake process must have loaded
 that session from the restored cwd, and every replayed row must be present with its

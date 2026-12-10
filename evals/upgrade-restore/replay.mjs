@@ -5,7 +5,8 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch, fakeBinaryVerdict} from './model.mjs';
 import {unavailableVerdict, failedLaunchVerdict} from './unavailable.mjs';
-import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
+import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
+import {planTeamVerdict} from './plans.mjs';
 import {claudeExpectedHistory} from './claude.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {cliResult} from './cli-result.mjs';
@@ -60,13 +61,15 @@ for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(do
 }
 if (mode === 'stage') {
   await dc('config', 'set', 'general_agent.enabled', 'false', '--json');
-  const registered = acpProfile ? await dc('agent', 'acp', 'add', acpProfile.name, '--binary', acpProfile.binary,
-    ...acpProfile.args.flatMap(arg => ['--arg', arg]), '--json') : null;
-  const imported = await dc('sessions', 'backups', 'import', '--file', file, '--json');
-  if (imported.imported_tabs !== expected.length || imported.restart_required !== true) {
-    throw new Error('Import lost tabs or omitted the required restart acknowledgement');
-  }
-  if (!imported.boot_id) throw new Error('Import omitted the daemon boot identity');
+  const {registered, imported} = await stageAcpProfile(acpProfile,
+    providers.find(row => row.id === 'acp')?.agent_runtime?.launchProfiles, dc, async () => {
+      const imported = await dc('sessions', 'backups', 'import', '--file', file, '--json');
+      if (imported.imported_tabs !== expected.length || imported.restart_required !== true) {
+        throw new Error('Import lost tabs or omitted the required restart acknowledgement');
+      }
+      if (!imported.boot_id) throw new Error('Import omitted the daemon boot identity');
+      return imported;
+    });
   writeFileSync(join(root, 'stage-result.json'), JSON.stringify({...imported,
     fixture_sha256: fixtureDigest, build_sha: currentHealth.build_sha,
     ...(acpProfile ? {acp_profile: acpProfile, acp_profile_registered: registered} : {})}, null, 2));
@@ -76,7 +79,8 @@ if (mode === 'stage') {
 if (mode !== 'verify') throw new Error('Unknown replay mode');
 const staged = JSON.parse(readFileSync(join(root, 'stage-result.json'), 'utf8'));
 requireRestart(staged, currentHealth.boot_id, fixtureDigest);
-if (acpProfile && (!staged.acp_profile_registered || !isDeepStrictEqual(staged.acp_profile, acpProfile))) {
+if (acpProfile && (!staged.acp_profile_registered || !isDeepStrictEqual(staged.acp_profile, acpProfile)
+  || acpProfileRegistration(providers.find(row => row.id === 'acp')?.agent_runtime?.launchProfiles, acpProfile) !== 'reuse')) {
   throw new Error('Fake ACP profile was not registered when the fixture was staged');
 }
 const results = await Promise.all(active.map(async tab => {
@@ -195,11 +199,22 @@ const preservedFailedLaunches = await Promise.all(failedLaunches.map(async tab =
     return {tab_id: tab.tab_id, bucket: 'preserved-failed-launch', preserved: false, reason: failureReason(error)};
   }
 }));
+const restoredPlans = new Map();
+for (const plan of document.plans.filter(plan => plan.team_id
+  || document.replay_detached_team_plans?.some(row => row.plan_id === plan.id))) {
+  try {
+    restoredPlans.set(plan.id, await daemon.plan(plan.id));
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+}
+const planTeams = planTeamVerdict(document, restoredPlans);
 const record = {build: expectedBuild, boot_id: currentHealth.boot_id, fixture_sha256: fixtureDigest,
   deadline_seconds: deadlineSeconds, tabs: results, preserved_unavailable: preservedUnavailable,
   preserved_failed_launch: preservedFailedLaunches,
+  plan_team_bindings: {checked: restoredPlans.size, detached: document.replay_detached_team_plans ?? [], failures: planTeams},
   passed: results.every(row => row.ready) && preservedUnavailable.every(row => row.preserved)
-    && preservedFailedLaunches.every(row => row.preserved)};
+    && preservedFailedLaunches.every(row => row.preserved) && !planTeams.length};
 writeFileSync(join(root, 'replay-result.json'), JSON.stringify(record, null, 2));
 for (const row of results) {
   const hostOnly = row.acp_host_only ? ` (not staged, host transcript only: ${row.acp_host_only.host_rows} system/status rows, `
@@ -208,4 +223,8 @@ for (const row of results) {
 }
 for (const row of preservedUnavailable) console.log(`${row.preserved ? 'PRESERVED' : 'FAIL'} tab=${row.tab_id} [preserved-unavailable]: ${row.reason}`);
 for (const row of preservedFailedLaunches) console.log(`${row.preserved ? 'PRESERVED' : 'FAIL'} tab=${row.tab_id} [preserved-failed-launch]: ${row.reason}`);
+for (const failure of planTeams) console.log(`FAIL ${failure}`);
+for (const row of document.replay_detached_team_plans ?? []) {
+  console.log(`DETACHED plan=${row.plan_id}: archived plan of missing Team ${row.captured_team_id} staged without team_id`);
+}
 if (!record.passed) process.exitCode = 1;

@@ -1,5 +1,6 @@
 import {requireUtility, utilityVerdict} from './utility.mjs';
 import {requireTextMasks} from './masked.mjs';
+import {requirePlanTeams} from './plans.mjs';
 
 export function leaves(document) {
   const result = [];
@@ -130,6 +131,7 @@ export function capturedFailedLaunch(document, tab) {
 export function requireBackings(document) {
   const tabs = validateCapture(document);
   requireTextMasks(document);
+  requirePlanTeams(document);
   const ids = new Set(tabs.map(tab => tab.tab_id));
   for (const live of document.live_tab_metadata) {
     if (!ids.has(live.tab_id)) throw new Error(`tab=${live.tab_id}: hidden/live tab has no persisted replay backing`);

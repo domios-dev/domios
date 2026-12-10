@@ -75,3 +75,30 @@ export function acpAttachVerdict(tab, actual, trace, alive) {
   }
   return null;
 }
+
+// Stage registers the fixture profile once: an identical existing registration is reused, any other
+// registration under the fixture name is refused rather than replaced.
+export function acpProfileRegistration(launchProfiles, profile) {
+  const existing = launchProfiles?.[profile.name];
+  if (!existing) return 'register';
+  if (existing.binary === profile.binary && Array.isArray(existing.args)
+    && existing.args.length === profile.args.length && existing.args.every((arg, index) => arg === profile.args[index])) {
+    return 'reuse';
+  }
+  throw new Error(`ACP profile ${profile.name} is already registered with a different command`);
+}
+
+// Registers (or reuses) the fixture profile around the fixture import; a failed import removes only a
+// profile this stage added.
+export async function stageAcpProfile(profile, launchProfiles, dc, importFixture) {
+  const registration = profile ? acpProfileRegistration(launchProfiles, profile) : null;
+  const registered = registration === 'register'
+    ? await dc('agent', 'acp', 'add', profile.name, '--binary', profile.binary, ...profile.args.flatMap(arg => ['--arg', arg]), '--json')
+    : registration && {id: profile.name, reused: true};
+  try {
+    return {registered, imported: await importFixture()};
+  } catch (error) {
+    if (registration === 'register') await dc('agent', 'acp', 'remove', profile.name, '--json');
+    throw error;
+  }
+}

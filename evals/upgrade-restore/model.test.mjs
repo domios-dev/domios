@@ -6,7 +6,8 @@ import {leaves, validateCapture, requireBackings, verdict, failureReason, measur
   synthesizeHistory, fakeBinaryVerdict} from './model.mjs';
 import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
-import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly} from './acp.mjs';
+import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
+import {detachDanglingTeamPlans, planTeamVerdict} from './plans.mjs';
 import {claudeExpectedHistory, claudeRecord} from './claude.mjs';
 import {restoreMaskedSourceRecords} from './masked.mjs';
 import {execFileSync} from 'node:child_process';
@@ -619,3 +620,79 @@ function remeasured(document) {
   document.measurements = measurements(document.snapshot, document.histories);
   return document;
 }
+
+test('an archived plan of a missing Team is staged without its team_id and verify expects exactly that', () => {
+  const withDangling = (patch = {}) => {
+    const document = fixture();
+    const live = document.plans[0];
+    document.plans.push({...structuredClone(live), id: 'plan_dangling', team_id: 'team_gone', status: 'archived',
+      tasks: live.tasks.map(task => ({...structuredClone(task), status: 'done',
+        execution_attempts: task.execution_attempts.map(attempt => ({...attempt, closed_at: attempt.closed_at ?? 1}))})),
+      ...patch});
+    return document;
+  };
+  const document = withDangling();
+  assert.throws(() => requireBackings(document), /plan=plan_dangling: Team team_gone is missing; prepare records no detach for it/);
+  assert.deepEqual(detachDanglingTeamPlans(document), [{plan_id: 'plan_dangling', captured_team_id: 'team_gone'}]);
+  assert.equal(document.plans[1].team_id, null);
+  assert.equal(document.plans[0].team_id, 'team_fixture');
+  assert.equal(requireBackings(document).length, 6);
+  const tampered = structuredClone(document);
+  tampered.plans[1].status = 'active';
+  assert.throws(() => requireBackings(tampered), /plan=plan_dangling: recorded Team detach no longer matches the prepared plan/);
+
+  for (const [patch, reason] of [[{status: 'active'}, /is active, not archived/],
+    [{orphaned: {team_id: 'team_gone'}}, /already records a closed or orphaning Team/],
+    [{closed_team_id: 'team_gone'}, /already records a closed or orphaning Team/]]) {
+    assert.throws(() => detachDanglingTeamPlans(withDangling(patch)), reason);
+  }
+  const live = withDangling();
+  live.plans[1].tasks[0].execution_attempts[0].closed_at = null;
+  live.plans[1].tasks[0].execution_attempts[0].retired_at = null;
+  assert.throws(() => detachDanglingTeamPlans(live), /still has a live execution attempt/);
+  const boundDocument = withDangling();
+  const boundTab = leaves(boundDocument).find(tab => tab.agent_identity?.task_binding);
+  boundTab.agent_identity.task_binding.plan_id = 'plan_dangling';
+  assert.throws(() => detachDanglingTeamPlans(boundDocument), /is bound by a restored tab/);
+
+  const restored = new Map([['plan_fixture', {id: 'plan_fixture', team_id: 'team_fixture', status: 'active'}],
+    ['plan_dangling', {id: 'plan_dangling', status: 'archived'}]]);
+  assert.deepEqual(planTeamVerdict(document, restored), []);
+  const drift = (id, patch) => new Map([...restored, [id, {...restored.get(id), ...patch}]]);
+  assert.match(planTeamVerdict(document, drift('plan_dangling', {team_id: 'team_gone'}))[0], /Team team_gone restored, expected none \(recorded detach\)/);
+  assert.match(planTeamVerdict(document, drift('plan_fixture', {team_id: null}))[0], /plan=plan_fixture: Team none restored, expected team_fixture/);
+  assert.match(planTeamVerdict(document, drift('plan_dangling', {status: 'active'}))[0], /status active restored, expected archived/);
+  assert.match(planTeamVerdict(document, new Map([...restored].filter(([id]) => id !== 'plan_dangling')))[0], /plan=plan_dangling: not restored/);
+});
+
+test('stage reuses an identical fixture ACP profile, refuses a different one and removes only the profile it added', async () => {
+  const profile = {name: ACP_FIXTURE_PROFILE, binary: '/node', args: ['/fake-acp.mjs', '/sessions.json', '/trace.jsonl']};
+  assert.equal(acpProfileRegistration({}, profile), 'register');
+  assert.equal(acpProfileRegistration({[ACP_FIXTURE_PROFILE]: {binary: '/node', args: [...profile.args], icon: 'x'}}, profile), 'reuse');
+  for (const existing of [{binary: '/other', args: profile.args}, {binary: '/node', args: profile.args.slice(1)},
+    {binary: '/node', args: [...profile.args.slice(0, 2), '/other.jsonl']}]) {
+    assert.throws(() => acpProfileRegistration({[ACP_FIXTURE_PROFILE]: existing}, profile), /already registered with a different command/);
+  }
+  const run = async (launchProfiles, importFixture) => {
+    const calls = [];
+    const dc = async (...args) => (calls.push(args.slice(0, 3).join(' ')), {id: profile.name});
+    try {
+      return {calls, result: await stageAcpProfile(profile, launchProfiles, dc, importFixture)};
+    } catch (error) {
+      return {calls, error: error.message};
+    }
+  };
+  const imported = async () => ({imported_tabs: 6});
+  const refused = async () => { throw new Error('import refused'); };
+  const added = await run({}, imported);
+  assert.deepEqual([added.calls, added.result.registered, added.result.imported], [['agent acp add'], {id: profile.name}, {imported_tabs: 6}]);
+  const reused = await run({[ACP_FIXTURE_PROFILE]: {binary: '/node', args: profile.args}}, imported);
+  assert.deepEqual([reused.calls, reused.result.registered], [[], {id: profile.name, reused: true}]);
+  assert.deepEqual(await run({}, refused), {calls: ['agent acp add', 'agent acp remove'], error: 'import refused'});
+  assert.deepEqual(await run({[ACP_FIXTURE_PROFILE]: {binary: '/node', args: profile.args}}, refused), {calls: [], error: 'import refused'});
+  let importedDifferent = false;
+  const different = await run({[ACP_FIXTURE_PROFILE]: {binary: '/other', args: profile.args}}, async () => { importedDifferent = true; });
+  assert.deepEqual([different.calls, importedDifferent], [[], false]);
+  assert.match(different.error, /already registered with a different command/);
+  assert.deepEqual((await stageAcpProfile(null, {}, async () => assert.fail('no profile, no CLI call'), imported)).registered, null);
+});
