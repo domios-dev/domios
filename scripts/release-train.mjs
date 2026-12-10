@@ -94,6 +94,7 @@ export function collect({ version: requested, dryRun, publish }) {
     state.runners = readRunnerLoad({ repo: REPO, sample: host => sampleHost(host, { remote: !dryRun }) });
     state.preflight = { errors: preflightErrors({ status, version, head, published: publishedVersions }) };
     state.preflight.ok = state.preflight.errors.length === 0;
+    state.guards = { passed: guardsPassed(head, version, packageVersion) };
   }
   if (state.verification?.ok) {
     state.develop = readDevelop(state);
@@ -116,6 +117,18 @@ function preflightErrors({ status, version, head, published }) {
     try { assertPublicText(changelog, `CHANGELOG ${version}`); } catch (error) { errors.push(error.message); }
   }
   return errors;
+}
+
+function guardReceipt(sha) {
+  return path.join(git('rev-parse', '--git-common-dir'), 'release-train', 'preflight', sha);
+}
+
+// release-preflight passes once per candidate before any write; the bump commit inherits its parent's pass,
+// because the bump stage runs the version and lock checks itself.
+function guardsPassed(head, version, packageVersion) {
+  if (existsSync(guardReceipt(head))) return true;
+  if (packageVersion !== version || git('log', '-1', '--format=%s', head) !== `release: bump version to ${version}`) return false;
+  return existsSync(guardReceipt(git('rev-parse', `${head}^`)));
 }
 
 function readPublication(state) {
@@ -196,6 +209,13 @@ function reportPath(version) {
 }
 
 const ACTIONS = {
+  preflight(state, log) {
+    run('bash', ['build.sh', 'release-preflight'], { inherit: true });
+    const receipt = guardReceipt(state.candidate.sha);
+    mkdirSync(path.dirname(receipt), { recursive: true });
+    writeFileSync(receipt, `release-preflight passed for ${state.candidate.sha}\n`);
+    log.push(`release-preflight passed at ${state.candidate.sha}`);
+  },
   route(state, log) {
     for (const row of state.runners.filter(item => item.status === 'loaded' || item.status === 'offline')) {
       gh('variable', 'set', row.key, '--repo', REPO, '--body', JSON.stringify(row.fallback));
@@ -225,7 +245,6 @@ const ACTIONS = {
     if (state.remoteNext && diverged(state.remoteNext, state.candidate.sha) !== false) {
       throw new Error(`origin ${BRANCH} is not an ancestor of the candidate; the owner recreates it`);
     }
-    run('bash', ['build.sh', 'release-preflight'], { inherit: true });
     git('diff', '--check', 'HEAD~1', 'HEAD');
     git('push', 'origin', `HEAD:refs/heads/${BRANCH}`);
   },

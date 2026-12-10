@@ -54,8 +54,9 @@ says it awaits the owner's publication GO; pass `--publish` only with that word.
 
 The version defaults to package.json, or its next patch when that is already published. Stages:
 preflight (clean tree, unpublished version, gh as `rollacode`, an English `## [X.Y.Z]` CHANGELOG
-section, runner load) -> route loaded/offline self-hosted selectors to their hosted images -> version
-bump and sync (one commit) -> `build.sh release-preflight` and a fast-forward push of `release/next`
+section, runner load, then `build.sh release-preflight` once per candidate before any write; the bump
+commit inherits its parent's pass) -> route loaded/offline self-hosted selectors to their hosted images
+-> version bump and sync (one commit) -> fast-forward push of `release/next`
 -> wait for its exact-SHA push CI -> open the release PR with its complete generated body -> wait for
 the required checks -> `gh pr merge --merge --admin --match-head-commit <head>` -> find the master
 push release run -> verify it is that push and approve the single `release-publish` deployment ->
@@ -946,4 +947,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 40 -->
+<!-- revision: 41 -->

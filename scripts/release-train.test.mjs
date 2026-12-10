@@ -10,7 +10,7 @@ const hosted = [{ key: 'CI_WINDOWS_RUNNER', status: 'hosted' }];
 
 // Snapshots of what collect() reads from git, GitHub and the fleet at each point of a release.
 const fresh = { version: '1.24.3', publishGo: true, candidate: { sha: 'b'.repeat(40), version: '1.24.2' }, remoteNext: 'a'.repeat(40),
-  runners: hosted, preflight: { ok: true, errors: [] }, release: null };
+  runners: hosted, preflight: { ok: true, errors: [] }, guards: { passed: true }, release: null };
 const bumped = { ...fresh, candidate: { sha: candidate, version: '1.24.3' } };
 const pushed = { ...bumped, remoteNext: candidate, pushRun: { id: 1, status: 'in_progress', conclusion: null } };
 const pushGreen = { ...pushed, pushRun: { id: 1, status: 'completed', conclusion: 'success' } };
@@ -77,6 +77,18 @@ test('develop sync follows verified publication and refuses a sync PR closed unm
   const closed = { ...published, develop: { synced: false, pr: { number: 813, state: 'CLOSED', headSha: mergeSha } } };
   assert.deepEqual([nextStage(closed).id, nextStage(closed).status], ['develop', 'blocked']);
   assert.match(nextStage(closed).detail, /#813 was closed unmerged/);
+});
+
+test('release-preflight guards pass before any repository variable write or bump commit', () => {
+  const unguarded = { ...fresh, guards: { passed: false }, runners: [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'loaded' }] };
+  const plan = planStages(unguarded);
+  assert.deepEqual([plan[0].id, plan[0].status], ['preflight', 'next']);
+  for (const id of ['route', 'bump', 'push']) assert.equal(plan.find(row => row.id === id).status, 'pending', id);
+  // Preflight refusals still win over running the guards.
+  assert.equal(nextStage({ ...unguarded, preflight: { ok: false, errors: ['working tree is not clean'] } }).status, 'blocked');
+  // Once guarded, the train goes on to routing; a pushed candidate never reruns them.
+  assert.equal(nextStage({ ...unguarded, guards: { passed: true } }).id, 'route');
+  assert.equal(nextStage({ ...pushed, guards: { passed: false } }).id, 'push-ci');
 });
 
 test('refusals block with their reason instead of retrying', () => {
