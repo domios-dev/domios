@@ -7,7 +7,7 @@ import {leaves, validateCapture, requireBackings, verdict, failureReason, measur
 import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
-import {detachDanglingTeamPlans, planTeamVerdict} from './plans.mjs';
+import {detachDanglingTeamPlans, formatPath, planTeamVerdict, planTextVerdict, truncateArchivedPlanText} from './plans.mjs';
 import {claudeExpectedHistory, claudeRecord} from './claude.mjs';
 import {restoreMaskedSourceRecords} from './masked.mjs';
 import {execFileSync} from 'node:child_process';
@@ -695,4 +695,50 @@ test('stage reuses an identical fixture ACP profile, refuses a different one and
   assert.deepEqual([different.calls, importedDifferent], [[], false]);
   assert.match(different.error, /already registered with a different command/);
   assert.deepEqual((await stageAcpProfile(null, {}, async () => assert.fail('no profile, no CLI call'), imported)).registered, null);
+});
+
+test('over-bound archived plan text is staged at the bound and verify expects exactly that cut', () => {
+  const BOUND = 256 * 1024;
+  const withText = (status, patch) => {
+    const document = fixture();
+    const plan = {...structuredClone(document.plans[0]), id: 'plan_long', team_id: null, status};
+    plan.tasks = plan.tasks.map(task => ({...task, execution_attempts: task.execution_attempts.map(attempt => ({...attempt, closed_at: 1}))}));
+    patch(plan);
+    document.plans.push(plan);
+    return document;
+  };
+  const longText = plan => {
+    plan.tasks[0].interruption = {checkpoint: {diff_artifact: 'x'.repeat(BOUND + 5)}};
+    plan.tasks[1].milestones = [{id: 'ms_long', kind: 'note', text: '□'.repeat(90000), ts: 1}];
+  };
+  const document = withText('archived', longText);
+  assert.throws(() => requireBackings(document), /plan=plan_long \(archived\): tasks\{.+\}\.interruption\.checkpoint\.diff_artifact: plan text exceeds 262144 UTF-8 bytes/);
+  const cuts = truncateArchivedPlanText(document);
+  const task = id => document.plans[1].tasks.find(row => row.id === id);
+  assert.deepEqual(cuts.map(cut => [formatPath(cut.path), cut.captured_bytes, cut.staged_bytes]), [
+    [`tasks{${document.plans[1].tasks[0].id}}.interruption.checkpoint.diff_artifact`, BOUND + 5, BOUND],
+    [`tasks{${document.plans[1].tasks[1].id}}.milestones{ms_long}.text`, 270000, BOUND - 1],
+  ]);
+  assert.equal(task(document.plans[1].tasks[1].id).milestones[0].text, '□'.repeat(87381));
+  assert.equal(requireBackings(document).length, 6);
+  const tampered = structuredClone(document);
+  tampered.replay_truncated_plan_text[0].staged_bytes = BOUND - 1;
+  assert.throws(() => requireBackings(tampered), /recorded text truncation no longer matches/);
+
+  assert.throws(() => truncateArchivedPlanText(withText('active', longText)),
+    /plan=plan_long: active plan holds text over 262144 bytes at tasks\{.+\}\.interruption\.checkpoint\.diff_artifact/);
+  const body = withText('archived', plan => { plan.tasks[0].body = 'x'.repeat(BOUND + 1); });
+  assert.throws(() => truncateArchivedPlanText(body), /plan=plan_long \(archived\): tasks\{.+\}\.body: text exceeds 262144 UTF-8 bytes/);
+  assert.deepEqual(truncateArchivedPlanText(fixture()), []);
+
+  const restored = new Map([['plan_long', structuredClone(document.plans[1])]]);
+  assert.deepEqual(planTextVerdict(document, restored), []);
+  const full = structuredClone(document.plans[1]);
+  full.tasks[0].interruption.checkpoint.diff_artifact += 'xxxxx';
+  assert.match(planTextVerdict(document, new Map([['plan_long', full]]))[0],
+    /diff_artifact restored as 262149 bytes, expected the 262144-byte staged cut of 262149 bytes/);
+  const dropped = structuredClone(document.plans[1]);
+  dropped.tasks[1].milestones = [];
+  assert.match(planTextVerdict(document, new Map([['plan_long', dropped]]))[0], /milestones\{ms_long\}\.text restored as missing/);
+  assert.deepEqual(planTextVerdict(document, new Map()), ['plan=plan_long: not restored', 'plan=plan_long: not restored']);
 });

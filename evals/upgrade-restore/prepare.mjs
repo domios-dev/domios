@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {requireBackings, leaves, measurements, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
 import {claudeRecord} from './claude.mjs';
 import {restoreMaskedSourceRecords} from './masked.mjs';
-import {detachDanglingTeamPlans} from './plans.mjs';
+import {detachDanglingTeamPlans, truncateArchivedPlanText} from './plans.mjs';
 import {peer} from './fake-peer.mjs';
 import {utilityKind} from './utility.mjs';
 import {ACP_FIXTURE_PROFILE, acpSession} from './acp.mjs';
@@ -14,6 +14,7 @@ if (!input || !outputRoot) throw new Error('Usage: node prepare.mjs CAPTURE OUTP
 const document = JSON.parse(readFileSync(input, 'utf8'));
 restoreMaskedSourceRecords(document);
 detachDanglingTeamPlans(document);
+truncateArchivedPlanText(document);
 requireBackings(document);
 peer(document);
 const root = resolve(outputRoot);

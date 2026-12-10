@@ -148,6 +148,16 @@ binds is refused. Verification reads every plan with a Team binding or a recorde
 detach. It requires each to keep its exact `team_id` and status, or to have no
 `team_id` when the detach was recorded.
 
+Fixture import also runs the product's `validate_plan` text bounds on every plan.
+Stored rows can predate those bounds: a real upgrade never rewrites or revalidates
+them, and reads never validate. `plans.mjs` mirrors those bounds: labels, section
+and task text budgets, the per-string bound and row sizes. In an archived plan,
+`prepare` cuts each string over 262144 UTF-8 bytes to the bound at a character
+boundary and records the cut in `replay_truncated_plan_text`. Over-bound text in a
+non-archived plan, an over-bound key, or any violation left after the cut is
+refused. Verify reads those plans in full and requires each recorded path to hold
+exactly the staged cut.
+
 Claude PTY leaves resume `fake-claude.mjs` against a session file that `prepare`
 writes into the isolated `claude-config`. Each captured row becomes the Claude Code
 record that the product's parser and host chat rows restore as that same row kind:

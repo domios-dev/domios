@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch, fakeBinaryVerdict} from './model.mjs';
 import {unavailableVerdict, failedLaunchVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
-import {planTeamVerdict} from './plans.mjs';
+import {formatPath, planTeamVerdict, planTextVerdict} from './plans.mjs';
 import {claudeExpectedHistory} from './claude.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {cliResult} from './cli-result.mjs';
@@ -209,12 +209,22 @@ for (const plan of document.plans.filter(plan => plan.team_id
   }
 }
 const planTeams = planTeamVerdict(document, restoredPlans);
+const fullPlans = new Map();
+for (const id of new Set((document.replay_truncated_plan_text ?? []).map(row => row.plan_id))) {
+  try {
+    fullPlans.set(id, await daemon.plan(id, true));
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+}
+const planText = planTextVerdict(document, fullPlans);
 const record = {build: expectedBuild, boot_id: currentHealth.boot_id, fixture_sha256: fixtureDigest,
   deadline_seconds: deadlineSeconds, tabs: results, preserved_unavailable: preservedUnavailable,
   preserved_failed_launch: preservedFailedLaunches,
   plan_team_bindings: {checked: restoredPlans.size, detached: document.replay_detached_team_plans ?? [], failures: planTeams},
+  plan_text_truncations: {truncated: document.replay_truncated_plan_text ?? [], failures: planText},
   passed: results.every(row => row.ready) && preservedUnavailable.every(row => row.preserved)
-    && preservedFailedLaunches.every(row => row.preserved) && !planTeams.length};
+    && preservedFailedLaunches.every(row => row.preserved) && !planTeams.length && !planText.length};
 writeFileSync(join(root, 'replay-result.json'), JSON.stringify(record, null, 2));
 for (const row of results) {
   const hostOnly = row.acp_host_only ? ` (not staged, host transcript only: ${row.acp_host_only.host_rows} system/status rows, `
@@ -223,7 +233,10 @@ for (const row of results) {
 }
 for (const row of preservedUnavailable) console.log(`${row.preserved ? 'PRESERVED' : 'FAIL'} tab=${row.tab_id} [preserved-unavailable]: ${row.reason}`);
 for (const row of preservedFailedLaunches) console.log(`${row.preserved ? 'PRESERVED' : 'FAIL'} tab=${row.tab_id} [preserved-failed-launch]: ${row.reason}`);
-for (const failure of planTeams) console.log(`FAIL ${failure}`);
+for (const failure of [...planTeams, ...planText]) console.log(`FAIL ${failure}`);
+for (const row of document.replay_truncated_plan_text ?? []) {
+  console.log(`TRUNCATED plan=${row.plan_id} ${formatPath(row.path)}: archived text staged at ${row.staged_bytes} of ${row.captured_bytes} bytes`);
+}
 for (const row of document.replay_detached_team_plans ?? []) {
   console.log(`DETACHED plan=${row.plan_id}: archived plan of missing Team ${row.captured_team_id} staged without team_id`);
 }
