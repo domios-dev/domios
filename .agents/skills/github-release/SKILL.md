@@ -70,8 +70,10 @@ Release workflows split into two protected environments, provisioned and read ba
 CI pending with no jobs = an older run is waiting on `release-publish` approval; `release-queue.yml` cancels it on push; manual: `gh api -X POST repos/domios-dev/domios/actions/runs/<id>/force-cancel`.
 
 - **Publication** (the master merge of the release PR and its `release-publish` gate) requires the
-  owner's explicit GO for each release. After verifying the run's event (`push`), branch (`master`),
-  and exact head SHA, approve the single `release-publish` deployment and read it back:
+  owner's explicit GO for each release, given in the agent chat. With that GO the agent drives the
+  release to the end itself with `gh` commands (release PR merge, the `release-publish` approval,
+  readback); never send the owner to the GitHub UI. After verifying the run's event (`push`), branch
+  (`master`), and exact head SHA, approve the single `release-publish` deployment and read it back:
 
   ```bash
   gh api repos/domios-dev/domios/actions/runs/RUN_ID/pending_deployments
