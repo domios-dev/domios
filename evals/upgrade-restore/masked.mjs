@@ -25,14 +25,14 @@ const TEXT_FIELDS = new Set([
   'leaf.neighbor_authority.uid', 'leaf.neighbor_authority.friendship_id', 'leaf.neighbor_authority.root_tab_id',
   ...['lifecycle_operation_id', 'role_label', 'provisioned_cwd', 'boot_failure_reason',
     'context_epochs.provider', 'context_epochs.cwd', 'context_epochs.session_id',
-    ...['id', 'tab_id', 'account_id', 'account_namespace', 'launch_profile', 'model', 'session_name',
+    ...['id', 'tab_id', 'launch_profile', 'model', 'session_name',
       'start_digest', 'end_digest', 'source_identity'].map(field => `context_epochs.visit.${field}`),
     ...['start_after', 'end_at'].flatMap(record => ['incarnation', 'thread_id', 'item_id']
       .map(field => `context_epochs.visit.${record}.${field}`)),
     'prior_session_bindings.session_id', 'prior_session_bindings.resume_target_session_id', 'prior_session_bindings.nonce',
     'reasoning_effort.planned', 'reasoning_effort.requested', 'reasoning_effort.resolved',
     'turn_resume.session_id', 'turn_resume.start_epoch', 'turn_resume.prompt',
-    ...['account_id', 'account_namespace', 'execution_mode', 'failed_provider', 'structured_runtime_mode',
+    ...['execution_mode', 'failed_provider', 'structured_runtime_mode',
       'context_skills', 'requested_model', 'model', 'requested_reasoning_effort', 'resolved_reasoning_effort',
       'args', 'agent_name', 'identity_instructions', 'selected_session_mode'].map(field => `restorable_launch.${field}`),
     'restorable_launch.exited_chat_binding.provider_id', 'restorable_launch.exited_chat_binding.nonce',
@@ -90,6 +90,38 @@ export function restoreMaskedSourceRecords(document) {
     record.kind = variant.kind;
     restored++;
   }
+  return restored;
+}
+
+// Harness account ids are authority references, not text: `default` (IMPLICIT_ACCOUNT) or the
+// 36-char UUID of an isolated account (provider_accounts policy.rs). A masked 7-char id can only be
+// `default`, which needs no staged account; an isolated account or namespace refuses.
+const IMPLICIT_ACCOUNT = 'default';
+const ACCOUNT_FIELDS = ['restorable_launch', 'context_epochs.visit'].map(owner => `leaf.agent_identity.${owner}`);
+
+export function restoreMaskedAccounts(document) {
+  const restored = [];
+  for (const workspace of document.snapshot?.workspaces ?? []) {
+    for (const tab of workspace.tabs ?? []) {
+      (function walk(value, keys) {
+        if (Array.isArray(value)) return value.forEach(item => walk(item, keys));
+        if (!value || typeof value !== 'object') return;
+        const owner = fieldPath(['workspaces', 'tabs', ...keys]);
+        for (const [key, item] of Object.entries(value)) {
+          if (typeof item === 'string' && MASKED.test(item) && ACCOUNT_FIELDS.includes(owner)
+            && (key === 'account_id' || key === 'account_namespace')) {
+            if (key !== 'account_id' || item.length !== IMPLICIT_ACCOUNT.length) {
+              throw new Error(`tab=${tab.id} ${owner}.${key}: masked ${item.length}-byte harness account reference names an isolated account the bench cannot stage`);
+            }
+            value[key] = IMPLICIT_ACCOUNT;
+            restored.push({tab_id: tab.id, path: `${owner}.${key}`, masked_bytes: item.length, restored: IMPLICIT_ACCOUNT});
+          }
+          walk(item, [...keys, key]);
+        }
+      })(tab.split_tree, ['split_tree']);
+    }
+  }
+  document.replay_restored_accounts = restored;
   return restored;
 }
 

@@ -9,7 +9,7 @@ import {unavailableVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
 import {detachDanglingTeamPlans, formatPath, planTeamVerdict, planTextVerdict, truncateArchivedPlanText} from './plans.mjs';
 import {claudeExpectedHistory, claudeRecord} from './claude.mjs';
-import {restoreMaskedSourceRecords} from './masked.mjs';
+import {restoreMaskedAccounts, restoreMaskedSourceRecords} from './masked.mjs';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -741,4 +741,36 @@ test('over-bound archived plan text is staged at the bound and verify expects ex
   dropped.tasks[1].milestones = [];
   assert.match(planTextVerdict(document, new Map([['plan_long', dropped]]))[0], /milestones\{ms_long\}\.text restored as missing/);
   assert.deepEqual(planTextVerdict(document, new Map()), ['plan=plan_long: not restored', 'plan=plan_long: not restored']);
+});
+
+test('a masked harness account id restores only as the implicit account and is recorded', () => {
+  const withAccount = (launch, visit = null) => {
+    const document = fixture();
+    const identity = leaves(document)[0].agent_identity;
+    identity.restorable_launch = {...identity.restorable_launch, captured: true, ...launch};
+    if (visit) identity.context_epochs = [{provider: 'codex', cwd: 'xxxx', session_id: 'xxxx', visit: {id: 'xxxx', tab_id: 'xxxxxxxx',
+      launch_profile: null, model: null, session_name: null, last_used_ms: 1, start_after: null, end_at: null, end_offset: null,
+      start_digest: null, end_digest: null, source_identity: null, ...visit}}];
+    return remeasured(document);
+  };
+  // The real 1.24.1 capture: restorable_launch.account_id "default" masked to seven bytes.
+  const document = withAccount({account_id: 'xxxxxxx'}, {account_id: 'xxxxxxx', account_namespace: null});
+  assert.throws(() => requireBackings(document), /restorable_launch\.account_id: masked value lands in a non-text field/);
+  const restored = restoreMaskedAccounts(document);
+  assert.deepEqual(restored.map(row => [row.path, row.masked_bytes, row.restored]), [
+    ['leaf.agent_identity.restorable_launch.account_id', 7, 'default'],
+    ['leaf.agent_identity.context_epochs.visit.account_id', 7, 'default'],
+  ]);
+  assert.ok(restored.every(row => typeof row.tab_id === 'string' && row.tab_id.length));
+  assert.deepEqual(document.replay_restored_accounts, restored);
+  const identity = leaves(document)[0].agent_identity;
+  assert.equal(identity.restorable_launch.account_id, 'default');
+  assert.equal(identity.context_epochs[0].visit.account_id, 'default');
+  assert.equal(requireBackings(document).length, 6);
+  assert.deepEqual(restoreMaskedAccounts(withAccount({account_id: 'default'})), []);
+  assert.throws(() => restoreMaskedAccounts(withAccount({account_id: 'x'.repeat(36)})),
+    /restorable_launch\.account_id: masked 36-byte harness account reference names an isolated account/);
+  assert.throws(() => restoreMaskedAccounts(withAccount({account_id: 'xxxxxxx', account_namespace: 'xxxxxxxx'})),
+    /restorable_launch\.account_namespace: masked 8-byte harness account reference/);
+  assert.throws(() => requireBackings(withAccount({account_namespace: 'xxxxxxxx'})), /account_namespace: masked value lands in a non-text field/);
 });

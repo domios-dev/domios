@@ -222,6 +222,7 @@ const record = {build: expectedBuild, boot_id: currentHealth.boot_id, fixture_sh
   deadline_seconds: deadlineSeconds, tabs: results, preserved_unavailable: preservedUnavailable,
   preserved_failed_launch: preservedFailedLaunches,
   plan_team_bindings: {checked: restoredPlans.size, detached: document.replay_detached_team_plans ?? [], failures: planTeams},
+  restored_accounts: document.replay_restored_accounts ?? [],
   plan_text_truncations: {truncated: document.replay_truncated_plan_text ?? [], failures: planText},
   passed: results.every(row => row.ready) && preservedUnavailable.every(row => row.preserved)
     && preservedFailedLaunches.every(row => row.preserved) && !planTeams.length && !planText.length};
@@ -236,6 +237,9 @@ for (const row of preservedFailedLaunches) console.log(`${row.preserved ? 'PRESE
 for (const failure of [...planTeams, ...planText]) console.log(`FAIL ${failure}`);
 for (const row of document.replay_truncated_plan_text ?? []) {
   console.log(`TRUNCATED plan=${row.plan_id} ${formatPath(row.path)}: archived text staged at ${row.staged_bytes} of ${row.captured_bytes} bytes`);
+}
+for (const row of document.replay_restored_accounts ?? []) {
+  console.log(`ACCOUNT tab=${row.tab_id} ${row.path}: masked ${row.masked_bytes}-byte id restored as ${row.restored}`);
 }
 for (const row of document.replay_detached_team_plans ?? []) {
   console.log(`DETACHED plan=${row.plan_id}: archived plan of missing Team ${row.captured_team_id} staged without team_id`);
