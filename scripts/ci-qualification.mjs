@@ -63,6 +63,10 @@ function executionTime(value) {
   return Date.parse(value);
 }
 
+// GitHub stamps jobs on its service clock and steps on the runner's, both in whole seconds; a step may appear to
+// start a second before its job (push run 48658099032, macOS 1/3). Containment holds within this bound.
+export const STEP_CLOCK_SKEW_MS = 5000;
+
 function executionTrace(job) {
   const start = executionTime(job.started_at), end = executionTime(job.completed_at);
   if (job.status !== 'completed' || job.conclusion !== 'success' || start > end
@@ -75,7 +79,9 @@ function executionTrace(job) {
     const stepStart = executionTime(step.started_at), stepEnd = executionTime(step.completed_at);
     if (typeof step.name !== 'string' || !step.name || !Number.isSafeInteger(step.number) || step.number <= previousNumber
       || step.status !== 'completed' || typeof step.conclusion !== 'string' || !step.conclusion
-      || stepStart < start || stepEnd > end || stepStart > stepEnd) throw new Error('Incomplete ordered qualification steps');
+      || stepStart < start - STEP_CLOCK_SKEW_MS || stepEnd > end + STEP_CLOCK_SKEW_MS || stepStart > stepEnd) {
+      throw new Error('Incomplete ordered qualification steps');
+    }
     previousNumber = step.number;
     return [step.name, step.number, step.status, step.conclusion, step.started_at, step.completed_at];
   });

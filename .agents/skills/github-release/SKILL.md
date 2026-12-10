@@ -73,6 +73,11 @@ Every run re-reads git, GitHub and the fleet, judges each stage from that state 
 (`scripts/release-train-stages.mjs`) and executes only the first unfinished one, so a rerun after
 any failure resumes there; push, PR creation, merge and approval are never repeated once GitHub shows
 them. A refused stage stops with its reason: fix the cause and rerun, never hand-finish a stage.
+A fix after the release PR's checks failed is a new candidate: commit it on the release line and rerun.
+Before pushing, the train closes that PR (it never touches a green one) and opens a fresh PR with the
+new body once the new push CI passes. Closed PRs never count as the release's PR.
+A daemon restart loses the train's running command; Domios reports the loss to the tab owner. Re-issuing
+the same command on that report is a resume, not a manual step; any other rerun is logged as manual.
 Runner routing: `scripts/release-runner-preferences.json` names each release selector's preferred
 self-hosted labels, so a selector routed hosted earlier returns to them. A selector stays or returns
 self-hosted when a matching runner is online and idle per the GitHub runners API, which decides
@@ -952,4 +957,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 43 -->
+<!-- revision: 44 -->

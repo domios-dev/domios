@@ -15,6 +15,13 @@ function checksState(pr) {
   return 'pending';
 }
 
+// An open release PR left at an older candidate whose checks are not green: the push retires it so its checks never
+// run against a head whose push CI has not passed. A green one is never edited.
+const stalePr = s => s.pr?.state === 'OPEN' && s.pr.headSha !== s.candidate?.sha && s.remoteNext !== s.candidate?.sha;
+export function supersededPr(s) {
+  return stalePr(s) && checksState(s.pr) !== 'success' ? s.pr.number : null;
+}
+
 // Each stage: done(state) proves completion from state; blocked(state) names a refusal needing a fix, not a retry.
 export const STAGES = [
   { id: 'preflight', title: 'Preflight: clean tree, versions, credentials, runner load, release-preflight guards',
@@ -27,7 +34,9 @@ export const STAGES = [
     done: s => pastPush(s) || s.candidate?.version === s.version },
   { id: 'push', title: 'Fast-forward release/next to the candidate', published: true,
     done: s => pastPush(s),
-    blocked: s => s.remoteNextDiverged ? 'release/next is not an ancestor of the candidate; the owner recreates it' : null },
+    blocked: s => s.remoteNextDiverged ? 'release/next is not an ancestor of the candidate; the owner recreates it'
+      : stalePr(s) && checksState(s.pr) === 'success'
+        ? `PR #${s.pr.number} is green at another head; a green release PR is never edited, so the owner decides` : null },
   { id: 'push-ci', title: 'Wait for the exact-SHA release push CI', wait: true,
     done: s => merged(s) || (s.pushRun?.status === 'completed' && s.pushRun.conclusion === 'success'),
     blocked: s => s.pushRun?.status === 'completed' && s.pushRun.conclusion !== 'success'

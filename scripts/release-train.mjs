@@ -11,7 +11,7 @@ import { authorizeClosure } from './check-release-closure.mjs';
 import { pythonInterpreter } from './ci-runner-paths.mjs';
 import { assertPublicText } from './release-public-text.mjs';
 import { describeRunnerLoad, readRunnerLoad, sampleHost } from './release-runner-load.mjs';
-import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle } from './release-train-stages.mjs';
+import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle, supersededPr } from './release-train-stages.mjs';
 import { sourceRepository } from './source-repository.mjs';
 
 const REPO = sourceRepository();
@@ -77,7 +77,8 @@ export function collect({ version: requested, dryRun, publish }) {
   if (state.remoteNext && state.remoteNext !== head) state.remoteNextDiverged = diverged(state.remoteNext, head);
   const prs = ghJson('pr', 'list', '--repo', REPO, '--base', 'master', '--head', BRANCH, '--state', 'all', '--limit', '20',
     '--json', 'number,state,headRefOid,mergeCommit,title,body');
-  const pr = prs.find(row => row.title === releasePrTitle(version)) ?? prs.find(row => row.state === 'OPEN' && row.headRefOid === head);
+  const live = prs.filter(row => row.state !== 'CLOSED');
+  const pr = live.find(row => row.title === releasePrTitle(version)) ?? live.find(row => row.state === 'OPEN' && row.headRefOid === head);
   if (pr) {
     state.pr = { number: pr.number, state: pr.state, headSha: pr.headRefOid, mergeSha: pr.mergeCommit?.oid ?? null, body: pr.body };
     if (pr.headRefOid !== head && pr.state === 'MERGED') state.candidate.sha = pr.headRefOid;
@@ -244,12 +245,18 @@ const ACTIONS = {
       throw error;
     }
   },
-  push(state) {
+  push(state, log) {
     git('fetch', '--no-tags', 'origin', BRANCH);
     if (state.remoteNext && diverged(state.remoteNext, state.candidate.sha) !== false) {
       throw new Error(`origin ${BRANCH} is not an ancestor of the candidate; the owner recreates it`);
     }
     git('diff', '--check', 'HEAD~1', 'HEAD');
+    const superseded = supersededPr(state);
+    if (superseded) {
+      gh('pr', 'close', String(superseded), '--repo', REPO, '--comment',
+        `Superseded: the release train re-cuts ${state.tag} at ${state.candidate.sha} and opens a new PR after its push CI passes.`);
+      log.push(`Closed release PR #${superseded} (checks not green) before pushing candidate ${state.candidate.sha}`);
+    }
     git('push', 'origin', `HEAD:refs/heads/${BRANCH}`);
   },
   'push-ci'(state) {

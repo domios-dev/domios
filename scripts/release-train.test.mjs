@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describePlan, nextStage, nextVersion, planStages, releasePrBody, STAGES } from './release-train-stages.mjs';
+import { describePlan, nextStage, nextVersion, planStages, releasePrBody, STAGES, supersededPr } from './release-train-stages.mjs';
 import { verifyRelease } from './release-train.mjs';
 
 const candidate = 'c'.repeat(40);
@@ -114,6 +114,20 @@ test('selectors whose variable differs from their route are written before anyth
     { key: 'RELEASE_MACOS_ARM64_RUNNER', status: 'loaded', write: false }];
   assert.equal(nextStage({ ...fresh, runners: settled }).id, 'bump');
   assert.match(describePlan(planStages(fresh)), /route +Route release selectors: .*\[writes repository variables\]/);
+});
+
+test('a re-cut retires a failed release PR at the old head before pushing, but never a green one', () => {
+  const recut = { ...pushGreen, candidate: { sha: 'e'.repeat(40), version: '1.24.3' }, pushRun: undefined,
+    pr: { number: 812, state: 'OPEN', headSha: candidate, checks: { ...green, 'Release qualification': 'failure' } } };
+  assert.equal(nextStage(recut).id, 'push');
+  assert.equal(nextStage(recut).status, 'next');
+  assert.equal(supersededPr(recut), 812);
+  assert.equal(supersededPr({ ...recut, remoteNext: recut.candidate.sha }), null);
+  assert.equal(supersededPr(prOpen), null);
+  const greenStale = { ...recut, pr: { ...recut.pr, checks: green } };
+  assert.equal(supersededPr(greenStale), null);
+  assert.equal(nextStage(greenStale).status, 'blocked');
+  assert.match(nextStage(greenStale).detail, /never edited/);
 });
 
 test('the version defaults to package.json unless it is already published', () => {

@@ -148,6 +148,13 @@ test('selection fails closed on absent, failed, cancelled, pending or newer fail
   assert.throws(() => selectReleasePushRun([run, { ...run, id: 124, conclusion: 'failure' }], sha, branch, repository));
 });
 
+test('qualification tolerates a step stamped one clock second outside its job, but not more', () => {
+  const shifted = seconds => qualifiedJobs.map((job, index) => index ? job : {
+    ...job, steps: [{ ...job.steps[0], started_at: new Date(Date.parse(job.started_at) - seconds * 1000).toISOString() }] });
+  assert.equal(verify(receipt, run, shifted(1)).verified_run_attempt, 1);
+  assert.throws(() => verify(receipt, run, shifted(10)), /Incomplete ordered qualification steps/);
+});
+
 test('qualification preserves execution receipts, warnings, attempt and SHA guards on push', () => {
   assert.equal(verify().verified_run_attempt, 1);
   for (const changed of [{ event: 'pull_request' }, { event: 'workflow_dispatch' },
