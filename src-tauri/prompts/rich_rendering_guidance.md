@@ -6,6 +6,6 @@ Rich chat blocks (standalone outside code/quotes/lists; `domios docs CHAT-BLOCKS
 - `<domios type="tab|team|plan|workspace|app" id="..." />` (`peer="..."` remote; tab replaces name; show what you create: own line = live card, inline = chip)
 - `<domios type="youtube" id="VIDEO_ID" [start="123"] [title="..."] />` (or `url="..."`; click-to-play)
 - Workspace Apps (`domios app dock|undock|focus`, `domios docs WORKSPACE-APPS`): live HTML/Three.js/local-server apps, docked.
-Passive media works from AgentPads/working dirs & streams over Mesh.
+Passive media: AgentPads/working dirs; streams over Mesh.
 
 <!-- revision: 14 -->
