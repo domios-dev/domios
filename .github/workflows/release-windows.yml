@@ -74,7 +74,7 @@ jobs:
             sdkarch: ${{ inputs.arch }}
             label: ${{ inputs.arch }}
             runner_label: ${{ vars.RELEASE_WINDOWS_X64_RUNNER || '"windows-2025"' }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
