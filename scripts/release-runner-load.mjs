@@ -69,10 +69,10 @@ export function foreignLoad(sample, limits = LOAD_LIMITS) {
   return loads;
 }
 
-// Before a release starts, a busy runner is running a foreign job. A selector uses its self-hosted labels when
-// one matching runner is online and idle and its host is either sampled without foreign heavy load or online but
-// unsampled by this caller (load unverified); an offline, busy, loaded or unreachable host routes hosted.
-// `write` marks a variable whose current value differs from that route.
+// Before a release starts, a busy runner is running a foreign job. The GitHub runner decides whether a job can
+// run; the mesh only samples load. A selector uses its self-hosted labels when one matching runner is online and
+// idle and its host is sampled without foreign heavy load or could not be sampled (load unverified); an offline
+// or busy runner or a sampled overload routes hosted. `write` marks a variable whose value differs from the route.
 export function assessRunnerLoad({ selectors, runners, samples }) {
   return selectors.map(selector => {
     const routed = row => ({ ...selector, ...row, write: JSON.stringify(row.route) !== JSON.stringify(selector.value) });
@@ -89,7 +89,7 @@ export function assessRunnerLoad({ selectors, runners, samples }) {
     const healthy = online.filter(runner => {
       const host = runnerHost(runner);
       const sample = host ? samples[host] : null;
-      if (!runner.busy && sample?.unsampled) {
+      if (!runner.busy && sample && !sample.reachable) {
         unverified.push(`${runner.name}: load unverified (${sample.error})`);
         return false;
       }
@@ -126,8 +126,7 @@ export function parseProbeOutput(output) {
 }
 
 // Runner hosts are mesh peers named like their host-<machine> label. A remote probe tab needs an owner
-// credential; an online peer this caller cannot probe is `unsampled` (load unverified), while a peer missing
-// from the mesh is unreachable.
+// credential; a peer this caller cannot probe, or one missing from the mesh, yields no sample (load unverified).
 export function sampleHost(host, { remote = true } = {}) {
   let tab;
   let peer;
@@ -138,13 +137,13 @@ export function sampleHost(host, { remote = true } = {}) {
       .find(row => row.installation_id === mesh.local_installation_id);
     if (local?.name.toLowerCase() === host) return localSample();
     if (!peer?.online) return { reachable: false, error: `mesh peer ${host} is not online` };
-    if (!remote) return { reachable: false, unsampled: true, error: 'remote probe tab not opened in a dry run' };
+    if (!remote) return { reachable: false, error: 'remote probe tab not opened in a dry run' };
     tab = commandJson('domios', ['tab', 'new', '--mesh', peer.name, '--purpose', 'qa', '--no-team', '--eager', '--json',
       '--description', 'release-train: one-shot runner load probe']).result.tab_id;
     const run = commandJson('domios', ['tab', 'exec', PROBE, '--mesh', peer.name, '--tab', tab, '--timeout', '30000', '--json']).result;
     return parseProbeOutput(run.output);
   } catch (error) {
-    return { reachable: false, unsampled: peer?.online === true, error: (error.stderr?.toString() || error.message).split('\n').find(Boolean) };
+    return { reachable: false, error: (error.stderr?.toString() || error.message).split('\n').find(Boolean) };
   } finally {
     if (tab) execFileSync('domios', ['tab', 'close', '--tab', tab, '--mesh', peer.name], { stdio: 'ignore', windowsHide: true });
   }

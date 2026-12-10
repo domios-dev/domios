@@ -29,12 +29,11 @@ test('a runner host under foreign memory or cpu pressure is reported and routes 
   assert.match(busyCpu.reasons[0], /cpu pressure: load 15\.0 on 16 cpus/);
 });
 
-test('busy, offline, loaded or unreachable hosts never hold a release on a self-hosted runner', () => {
+test('busy or offline runners and sampled overload never hold a release on a self-hosted runner', () => {
   for (const [runners, samples, status, reason] of [
     [[runner({ busy: true })], { rog: idle }, 'loaded', /busy with a foreign job/],
-    [[runner({ busy: true })], { rog: { reachable: false, unsampled: true, error: 'HTTP 403' } }, 'loaded', /busy with a foreign job/],
+    [[runner({ busy: true })], { rog: { reachable: false, error: 'HTTP 403' } }, 'loaded', /busy with a foreign job/],
     [[runner({ status: 'offline' })], { rog: idle }, 'offline', /no online runner/],
-    [[runner()], { rog: { reachable: false, error: 'mesh peer rog is not online' } }, 'loaded', /load unverifiable \(mesh peer rog is not online\)/],
     [[runner()], {}, 'loaded', /host not sampled/],
     [[runner({ labels: windowsLabels.slice(0, 3).map(name => ({ name })) })], { rog: idle }, 'offline', /no online runner/],
   ]) {
@@ -45,15 +44,19 @@ test('busy, offline, loaded or unreachable hosts never hold a release on a self-
   }
 });
 
-test('an online idle runner whose host this caller cannot sample stays self-hosted with load unverified', () => {
+test('an online idle runner whose host cannot be sampled stays self-hosted with load unverified', () => {
   const row = windows(assessRunnerLoad({ selectors, runners: [runner()],
-    samples: { rog: { reachable: false, unsampled: true, error: 'HTTP 403' } } }));
+    samples: { rog: { reachable: false, error: 'HTTP 403' } } }));
   assert.deepEqual([row.status, row.route, row.write], ['unverified', windowsLabels, false]);
   assert.match(describeRunnerLoad([row])[0], /^UNVERIFIED CI_WINDOWS_RUNNER: rog-windows-x64: load unverified \(HTTP 403\) -> keep self-hosted$/);
+  // GitHub decides whether the runner can take the job; a host missing from the mesh only loses its load sample.
+  const offMesh = windows(assessRunnerLoad({ selectors, runners: [runner()],
+    samples: { rog: { reachable: false, error: 'mesh peer rog is not online' } } }));
+  assert.deepEqual([offMesh.status, offMesh.route], ['unverified', windowsLabels]);
   // A sampled healthy runner wins over an unverified one.
   const other = runner({ name: 'blackstar-windows-x64', labels: [...windowsLabels.slice(0, 3), 'host-blackstar'].map(name => ({ name })) });
   const both = windows(assessRunnerLoad({ selectors: parseSelectors({ CI_WINDOWS_RUNNER: JSON.stringify(windowsLabels.slice(0, 3)) }, {}),
-    runners: [runner(), other], samples: { rog: { reachable: false, unsampled: true, error: 'HTTP 403' }, blackstar: idle } }));
+    runners: [runner(), other], samples: { rog: { reachable: false, error: 'HTTP 403' }, blackstar: idle } }));
   assert.deepEqual([both.status, both.runners], ['ok', ['blackstar-windows-x64']]);
 });
 
@@ -65,13 +68,16 @@ test('a release selector routed hosted earlier returns to its preferred runner, 
   const runners = [runner({ labels: [...rog, 'windows-arm64-build'].map(name => ({ name })) }),
     runner({ name: 'codeterm-builder-2', labels: eight.map(name => ({ name })) })];
   const rows = assessRunnerLoad({ selectors: parseSelectors(variables, preferences), runners,
-    samples: { rog: { reachable: false, unsampled: true, error: 'HTTP 403' }, eight: { reachable: false, error: 'mesh peer eight is not online' } } });
+    samples: { rog: { reachable: false, error: 'HTTP 403' }, eight: { reachable: false, error: 'mesh peer eight is not online' } } });
   const byKey = Object.fromEntries(rows.map(row => [row.key, row]));
   assert.deepEqual([byKey.RELEASE_WINDOWS_X64_RUNNER.status, byKey.RELEASE_WINDOWS_X64_RUNNER.route, byKey.RELEASE_WINDOWS_X64_RUNNER.write],
     ['unverified', rog, true]);
   assert.deepEqual([byKey.RELEASE_MACOS_ARM64_RUNNER.status, byKey.RELEASE_MACOS_ARM64_RUNNER.route, byKey.RELEASE_MACOS_ARM64_RUNNER.write],
-    ['loaded', 'macos-15', false]);
-  assert.deepEqual(rows.filter(row => row.write).map(row => row.key), ['RELEASE_WINDOWS_X64_RUNNER']);
+    ['unverified', eight, true]);
+  // A busy preferred runner leaves an already hosted variable untouched.
+  const busy = assessRunnerLoad({ selectors: parseSelectors(variables, preferences), samples: {},
+    runners: runners.map(row => ({ ...row, busy: true })) });
+  assert.deepEqual(busy.filter(row => row.preferred).map(row => [row.status, row.write]), [['loaded', false], ['loaded', false]]);
   // The tracked preferences are valid self-hosted label arrays for release selectors only.
   for (const [key, labels] of Object.entries(PREFERRED_SELF_HOSTED)) {
     assert.match(key, /^RELEASE_/);
