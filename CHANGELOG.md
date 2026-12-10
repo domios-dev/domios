@@ -37,6 +37,7 @@ lives in `git log` with no aggregated narrative.
 - Windows scheduled and background consoles run headless instead of opening Terminal windows, and Windows credential recovery is more robust.
 - Closing a tab no longer logs an error when its last input reaches an already closed terminal.
 - The apps panel attachment chip toggles its panel and announces its state to assistive technology.
+- A Neighbors concierge no longer reports "no reply" moments before its answer arrives.
 
 ### Known issues
 
