@@ -48,12 +48,12 @@ impl ServiceContext {
                 .emit_state_changed_when_snapshot_readable(MuxEmitCause::TabStatus);
             return;
         };
-        let transitioned: Vec<String> = statuses
+        let transitioned: Vec<(String, TabStatus)> = statuses
             .iter()
-            .filter(|(tab_id, status)| {
-                status_transition(published.get(*tab_id).copied(), **status).is_some()
+            .filter_map(|(tab_id, status)| {
+                status_transition(published.get(tab_id).copied(), *status)
+                    .map(|status| (tab_id.clone(), status))
             })
-            .map(|(tab_id, _)| tab_id.clone())
             .collect();
         let clear_suggestion_tabs: Vec<String> = statuses
             .iter()
@@ -90,8 +90,12 @@ impl ServiceContext {
             self.clear_prompt_suggestion(&tab_id);
         }
         // A turn boundary follows its transcript write; re-read without waiting on FSEvents.
-        for tab_id in &transitioned {
+        for (tab_id, status) in &transitioned {
             self.chat_registry.wake(tab_id);
+            // Neighbors turn edges follow the authoritative status: a raw screen
+            // flap mid-turn would otherwise end the turn and publish a false no_reply.
+            self.neighbors()
+                .observe_neighbor_pty_handling(tab_id, *status);
         }
         for tab_id in idle_tabs {
             log::debug!("[agent-delivery] tab={tab_id} wake=authoritative_idle");
