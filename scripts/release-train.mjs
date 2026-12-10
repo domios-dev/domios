@@ -18,6 +18,7 @@ const REPO = sourceRepository();
 const BRANCH = 'release/next';
 
 function run(command, args, { input, allowFail = false, inherit = false, env } = {}) {
+  if (process.env.RELEASE_TRAIN_TRACE === '1') console.error(`[release-train] ${command} ${args.join(' ')}`);
   const result = spawnSync(command, args, { encoding: 'utf8', input, env: env ?? process.env, windowsHide: true,
     maxBuffer: 64 * 1024 * 1024, stdio: inherit ? ['ignore', 'inherit', 'inherit'] : ['pipe', 'pipe', 'pipe'] });
   if (result.error) throw result.error;
