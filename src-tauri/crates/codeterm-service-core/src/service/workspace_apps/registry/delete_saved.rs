@@ -88,6 +88,7 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+            self.release_app_site(id);
         }
 
         // Data goes before the manifest, so a failed removal leaves the app listed and retryable.

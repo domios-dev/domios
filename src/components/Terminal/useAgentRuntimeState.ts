@@ -1,5 +1,6 @@
 import {clearResetCreditsForTab} from "../Usage/resetCreditsModel";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { invoke, listen } from "../../lib/bridge";
 import {
   beginRuntimeRetry, runtimeRetryFailed, runtimeViewFromEvent, runtimeStateFromSnapshot,
@@ -86,7 +87,7 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
     return () => { disposed = true; generation.current++; revision.current++; unlisten?.(); };
   }, [key, tabId, nonce]);
 
-  const retry = async () => {
+  const retry = useLatestCallback(async () => {
     if (pending.current || current.current.key !== key) return;
     const state = beginRuntimeRetry(current.current.state);
     if (state === current.current.state) return;
@@ -108,7 +109,9 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
     } finally {
       if (ownsRequest()) pending.current = false;
     }
-  };
+  }, [tabId]);
 
-  return { questions: record.key === key ? record.questions : snapshotQuestions, state: record.key === key ? record.state : runtimeStateFromSnapshot(null, snapshot), retry };
+  const effectiveQuestions = record.key === key ? record.questions : snapshotQuestions;
+  const effectiveState = record.key === key ? record.state : runtimeStateFromSnapshot(null, snapshot);
+  return useMemo(() => ({ questions: effectiveQuestions, state: effectiveState, retry }), [effectiveQuestions, effectiveState, retry]);
 }

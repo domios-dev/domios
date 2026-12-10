@@ -5,6 +5,13 @@ mod macos;
 pub use macos::{build_macos_plist, MacosLaunchAgent};
 #[cfg(target_os = "macos")]
 pub use macos::{macos_bundle_identifier, refresh_macos_agent};
+mod windows;
+#[cfg(target_os = "windows")]
+pub use windows::refresh_windows_task;
+pub use windows::{
+    build_windows_task_command, parse_windows_task_targets, refreshed_windows_task_xml,
+    windows_task_text, windows_task_xml, WINDOWS_CONHOST,
+};
 
 pub const WINDOWS_TASK: &str = "Domios-Autostart";
 pub const MACOS_LABEL: &str = "com.domios.app";
@@ -201,8 +208,17 @@ fn execute(steps: Vec<Step>) -> Result<(), String> {
     failure.map_or(Ok(()), Err)
 }
 
+fn disabled_marker_path(data: &Path) -> PathBuf {
+    data.join("state/recovery/supervisor.disabled")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_disabled(data: &Path) -> bool {
+    disabled_marker_path(data).exists()
+}
+
 fn set_disabled(data: &Path, disabled: bool) -> Result<(), String> {
-    let path = data.join("state/recovery/supervisor.disabled");
+    let path = disabled_marker_path(data);
     if disabled {
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
         std::fs::write(path, b"disabled\n").map_err(|error| error.to_string())
@@ -215,6 +231,16 @@ fn set_disabled(data: &Path, disabled: bool) -> Result<(), String> {
 }
 
 static MACOS_OPERATIONS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+static WINDOWS_OPERATIONS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+#[cfg(target_os = "windows")]
+fn current_windows_user() -> Result<String, String> {
+    let name = std::env::var("USERNAME").map_err(|error| error.to_string())?;
+    Ok(match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.is_empty() => format!("{domain}\\{name}"),
+        _ => name,
+    })
+}
 
 pub fn enable(
     home: &Path,
@@ -223,16 +249,12 @@ pub fn enable(
     app: &Path,
     macos: Option<MacosLaunchAgent<'_>>,
 ) -> Result<(), String> {
-    let _operation = cfg!(target_os = "macos").then(|| MACOS_OPERATIONS.lock());
-    let user = if cfg!(windows) {
-        let name = std::env::var("USERNAME").map_err(|error| error.to_string())?;
-        match std::env::var("USERDOMAIN") {
-            Ok(domain) if !domain.is_empty() => format!("{domain}\\{name}"),
-            _ => name,
-        }
-    } else {
-        String::new()
-    };
+    let _macos_operation = cfg!(target_os = "macos").then(|| MACOS_OPERATIONS.lock());
+    let _windows_operation = cfg!(target_os = "windows").then(|| WINDOWS_OPERATIONS.lock());
+    #[cfg(target_os = "windows")]
+    let user = current_windows_user()?;
+    #[cfg(not(target_os = "windows"))]
+    let user = String::new();
     let task_file =
         std::env::temp_dir().join(format!("{WINDOWS_TASK}-{}.xml", uuid::Uuid::new_v4()));
     let steps = install_plan(
@@ -249,7 +271,8 @@ pub fn enable(
 }
 
 pub fn disable(home: &Path, data: &Path, macos_label: &str) -> Result<(), String> {
-    let _operation = cfg!(target_os = "macos").then(|| MACOS_OPERATIONS.lock());
+    let _macos_operation = cfg!(target_os = "macos").then(|| MACOS_OPERATIONS.lock());
+    let _windows_operation = cfg!(target_os = "windows").then(|| WINDOWS_OPERATIONS.lock());
     if cfg!(target_os = "macos") {
         macos::validate_identifier(macos_label)?;
     }
@@ -271,21 +294,6 @@ pub fn is_enabled(home: &Path, macos_label: &str) -> bool {
         }
         Platform::Linux => linux_path(home).exists(),
     }
-}
-
-fn windows_arguments(supervisor_path: &str, app_binary: &str) -> String {
-    format!(
-        "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; & '{}' system supervise --binary '{}'; exit $LASTEXITCODE\"",
-        supervisor_path.replace('\'', "''"),
-        app_binary.replace('\'', "''")
-    )
-}
-
-pub fn build_windows_task_command(supervisor_path: &str, app_binary: &str) -> String {
-    format!(
-        "powershell.exe {}",
-        windows_arguments(supervisor_path, app_binary)
-    )
 }
 
 fn xml_escape(value: &str) -> String {
@@ -321,15 +329,6 @@ pub fn build_linux_unit(supervisor_path: &str, binary_path: &str) -> String {
 
 fn systemd_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-pub fn windows_task_xml(user: &str, supervisor: &str, app: &str) -> String {
-    let arguments = windows_arguments(supervisor, app);
-    let user = xml_escape(user);
-    let arguments = xml_escape(&arguments);
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>\n<Principals><Principal id=\"Author\"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>\n<Actions Context=\"Author\"><Exec><Command>powershell.exe</Command><Arguments>{arguments}</Arguments></Exec></Actions>\n</Task>\n"
-    )
 }
 
 fn utf16le_with_bom(text: &str) -> Vec<u8> {

@@ -81,6 +81,17 @@ fn dock_undock_and_focus_use_local_socket_and_build_expected_requests() {
         human_lines(&focus, &json!({ "app_id": "app_1" })),
         vec!["Focused app_1"]
     );
+    assert_eq!(
+        human_lines(
+            &focus,
+            &json!({ "app_id": "app_1", "zone": "top", "mode": "docked" })
+        ),
+        vec!["Focused app_1 (docked in top)"]
+    );
+    assert_eq!(
+        human_lines(&focus, &json!({ "app_id": "app_1", "mode": "floating" })),
+        vec!["Focused app_1 (floating)"]
+    );
 
     let err = format_http_error(
         &dock_corner,
@@ -88,4 +99,18 @@ fn dock_undock_and_focus_use_local_socket_and_build_expected_requests() {
         r#"{"error":"app_controlled_by_another_tab","message":"Controlled by another tab"}"#,
     );
     assert!(err.message.contains("app_1"));
+
+    let full_err = format_http_error(
+        &dock_corner,
+        409,
+        r#"{"ok":false,"error":"zone_full","app_id":"app_1","action":"dock","message":"Dock zone 'bottom-right' already holds 2 apps"}"#,
+    );
+    assert!(full_err.message.contains("bottom-right"));
+
+    let host_err = format_http_error(
+        &dock_corner,
+        503,
+        r#"{"ok":false,"error":"placement_owner_unavailable","app_id":"app_1","action":"dock","message":"Cannot dock app 'app_1': no Domios UI placement host is connected"}"#,
+    );
+    assert!(host_err.message.contains("placement host"));
 }

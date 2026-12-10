@@ -1,38 +1,46 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::{
-    body::{to_bytes, Body, Bytes},
+    body::{Body, Bytes},
     extract::{Path as AxumPath, State},
-    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::{any, get},
+    routing::any,
     Router,
 };
 use parking_lot::Mutex;
-use url::Url;
 
 use super::builtin_apps;
 use super::canvas_boards;
 use super::core_apps;
-use super::types::{AppScope, WorkspaceAppError};
+use super::types::AppScope;
 use super::validation::{resolve_safe_file, PathResolveError};
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
 
+mod backend_proxy;
 mod bridge;
+mod frame_policy;
 mod mesh;
+pub mod origin;
+mod range;
+mod sites;
 
-pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
+use backend_proxy::note_proxy_agent_activity;
+pub use backend_proxy::proxy_managed_backend;
+pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_SCRIPT_PATH};
+pub use frame_policy::AppHostOrigins;
 pub use mesh::proxy_local_url_content;
+use range::{extract_range, range_not_satisfiable, ByteRange};
+pub use sites::{AppSitePool, OriginPortFallback, OriginPortStatus};
 
 const STREAM_CHUNK_BYTES: usize = 65536;
 pub(super) const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
-const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendProxyTarget {
@@ -77,6 +85,7 @@ pub(super) struct AppServerState {
     pub(super) lookup: AppTargetLookup,
     pub(super) mesh: MeshStateSlot,
     pub(super) svc: std::sync::Weak<ServiceContext>,
+    pub(super) gate: Arc<origin::SiteGate>,
 }
 
 pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -90,7 +99,7 @@ pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::n
 
 pub struct AppServerHandle {
     port: u16,
-    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    shutdown: Vec<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl AppServerHandle {
@@ -101,52 +110,15 @@ impl AppServerHandle {
 
 impl Drop for AppServerHandle {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
+        for tx in self.shutdown.drain(..) {
             let _ = tx.send(());
         }
     }
 }
 
-pub fn start_app_server(
-    rt: &tokio::runtime::Handle,
-    lookup: AppTargetLookup,
-    mesh: MeshStateSlot,
-    svc: std::sync::Weak<ServiceContext>,
-) -> Result<AppServerHandle, WorkspaceAppError> {
-    let std_listener = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .map_err(|e| WorkspaceAppError::Internal(format!("bind isolated app server: {e}")))?;
-    let port = std_listener
-        .local_addr()
-        .map_err(|e| WorkspaceAppError::Internal(format!("read app server port: {e}")))?
-        .port();
-    std_listener
-        .set_nonblocking(true)
-        .map_err(|e| WorkspaceAppError::Internal(format!("configure app server socket: {e}")))?;
-
-    let _guard = rt.enter();
-    let listener = tokio::net::TcpListener::from_std(std_listener)
-        .map_err(|e| WorkspaceAppError::Internal(format!("adopt app server listener: {e}")))?;
-
-    let router = build_router(AppServerState { lookup, mesh, svc });
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    rt.spawn(async move {
-        let server = axum::serve(listener, router).with_graceful_shutdown(async move {
-            let _ = shutdown_rx.await;
-        });
-        if let Err(error) = server.await {
-            log::warn!("[workspace-apps] isolated app server exited: {error}");
-        }
-    });
-
-    Ok(AppServerHandle {
-        port,
-        shutdown: Some(shutdown_tx),
-    })
-}
-
 fn build_router(state: AppServerState) -> Router {
     Router::new()
-        .route(BRIDGE_SCRIPT_PATH, get(bridge::serve_bridge_js))
+        .route(BRIDGE_SCRIPT_PATH, any(serve_bridge_asset))
         .route("/apps/{app_id}", any(serve_entry))
         .route("/apps/{app_id}/", any(serve_entry))
         .route("/apps/{app_id}/{*rel_path}", any(serve_asset))
@@ -159,6 +131,10 @@ fn build_router(state: AppServerState) -> Router {
             "/mesh-apps/{peer_id}/{app_id}/{*rel_path}",
             any(mesh::serve_mesh_asset),
         )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            frame_policy::add_frame_ancestors,
+        ))
         .with_state(state)
 }
 
@@ -174,6 +150,37 @@ pub fn matches_backend_mount(rel_path: &str, mount: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+async fn serve_bridge_asset(
+    State(state): State<AppServerState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    // Every method reaches the site check first, so a cross-site write is always the explicit 403.
+    if let Some(refused) = sites::refuse_foreign_asset(&state.gate, &method, &headers) {
+        return refused;
+    }
+    if method != Method::GET && method != Method::HEAD {
+        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+    }
+    bridge::serve_bridge_js(&frame_policy::host_origins(&state)).await
+}
+
+fn refuse_foreign_app(
+    state: &AppServerState,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    app_id: &str,
+) -> Option<Response> {
+    sites::refuse_foreign_site(
+        &state.gate,
+        method,
+        uri,
+        headers,
+        &origin::SiteKey::App(app_id.to_string()),
+    )
+}
+
 async fn serve_entry(
     State(state): State<AppServerState>,
     AxumPath(app_id): AxumPath<String>,
@@ -182,6 +189,9 @@ async fn serve_entry(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(refused) = refuse_foreign_app(&state, &method, &uri, &headers, &app_id) {
+        return refused;
+    }
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
@@ -216,6 +226,9 @@ async fn serve_asset(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    if let Some(refused) = refuse_foreign_app(&state, &method, &uri, &headers, &app_id) {
+        return refused;
+    }
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
@@ -508,87 +521,6 @@ pub fn content_type_for_path(path: &Path) -> &'static str {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ByteRange {
-    start: u64,
-    end: u64,
-    partial: bool,
-}
-
-fn parse_byte_range(value: Option<&str>, size: u64) -> Result<ByteRange, ()> {
-    let Some(value) = value else {
-        return Ok(ByteRange {
-            start: 0,
-            end: size.saturating_sub(1),
-            partial: false,
-        });
-    };
-    if size == 0 || value.len() > 128 {
-        return Err(());
-    }
-    let value = value.strip_prefix("bytes=").ok_or(())?;
-    if value.contains(',') {
-        return Err(());
-    }
-    let (start_str, end_str) = value.split_once('-').ok_or(())?;
-    let parse_num = |text: &str| {
-        if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
-            text.parse::<u64>().map_err(|_| ())
-        } else {
-            Err(())
-        }
-    };
-    let (start, end) = if start_str.is_empty() {
-        let suffix = parse_num(end_str)?;
-        if suffix == 0 {
-            return Err(());
-        }
-        (size.saturating_sub(suffix), size - 1)
-    } else {
-        let start = parse_num(start_str)?;
-        let end = if end_str.is_empty() {
-            size - 1
-        } else {
-            parse_num(end_str)?.min(size - 1)
-        };
-        (start, end)
-    };
-    if start > end || start >= size {
-        return Err(());
-    }
-    Ok(ByteRange {
-        start,
-        end,
-        partial: true,
-    })
-}
-
-fn extract_range(headers: &HeaderMap, size: u64) -> Result<ByteRange, ()> {
-    let ranges: Vec<_> = headers.get_all(header::RANGE).iter().collect();
-    if ranges.len() > 1 {
-        return Err(());
-    }
-    let header_str = ranges
-        .first()
-        .map(|val| val.to_str().map_err(|_| ()))
-        .transpose()?;
-    parse_byte_range(header_str, size)
-}
-
-fn range_not_satisfiable(size: u64) -> Response {
-    let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-    let headers = response.headers_mut();
-    if let Ok(val) = HeaderValue::from_str(&format!("bytes */{size}")) {
-        headers.insert(header::CONTENT_RANGE, val);
-    }
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    response
-}
-
 fn apply_standard_headers(
     response: &mut Response,
     content_type: &'static str,
@@ -811,228 +743,6 @@ pub(super) fn is_dot_segment(segment: &str) -> bool {
         segment.to_ascii_lowercase().replace("%2e", ".").as_str(),
         "." | ".."
     )
-}
-
-fn note_proxy_agent_activity(
-    state: &AppServerState,
-    app_id: &str,
-    rel_path: Option<&str>,
-    method: &Method,
-    headers: &HeaderMap,
-) {
-    let caller = headers
-        .get("x-codeterm-tab-id")
-        .or_else(|| headers.get("x-domios-tab-id"))
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let Some(caller) = caller else {
-        return;
-    };
-    let Some(svc) = state.svc.upgrade() else {
-        return;
-    };
-    let verb = rel_path
-        .and_then(|path| {
-            path.split('/')
-                .rev()
-                .find(|seg| !seg.is_empty() && !seg.eq_ignore_ascii_case("api"))
-        })
-        .unwrap_or_else(|| method.as_str());
-    svc.note_workspace_app_caller_activity(app_id, Some(caller), verb);
-}
-
-pub(super) fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {
-    if rel_path.contains(['\\', '\0', '@']) || rel_path.chars().any(char::is_control) {
-        return Err("Invalid workspace app path");
-    }
-    let lower = rel_path.to_ascii_lowercase();
-    for scheme in ["http://", "https://", "file://", "ftp://", "data:"] {
-        if lower.contains(scheme) {
-            return Err("Invalid workspace app path");
-        }
-    }
-    if rel_path.split('/').any(is_dot_segment) {
-        return Err("Path traversal is forbidden");
-    }
-    Ok(())
-}
-
-pub(super) fn encode_path_segment(segment: &str) -> String {
-    let mut out = String::with_capacity(segment.len());
-    for byte in segment.bytes() {
-        let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
-        if unreserved {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-pub(super) fn encode_rel_path(rel_path: &str) -> String {
-    rel_path
-        .trim_start_matches('/')
-        .split('/')
-        .map(encode_path_segment)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-fn is_hop_by_hop_header(name: &str) -> bool {
-    matches!(
-        name,
-        "connection"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "proxy-connection"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
-}
-
-fn is_stripped_backend_response_header(name: &str) -> bool {
-    name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("service-worker-allowed")
-}
-
-pub(super) fn map_proxy_method(method: &Method) -> Option<reqwest::Method> {
-    match *method {
-        Method::GET => Some(reqwest::Method::GET),
-        Method::HEAD => Some(reqwest::Method::HEAD),
-        Method::POST => Some(reqwest::Method::POST),
-        Method::PUT => Some(reqwest::Method::PUT),
-        Method::PATCH => Some(reqwest::Method::PATCH),
-        Method::DELETE => Some(reqwest::Method::DELETE),
-        Method::OPTIONS => Some(reqwest::Method::OPTIONS),
-        _ => None,
-    }
-}
-
-pub async fn proxy_managed_backend(
-    port: u16,
-    rel_path: Option<&str>,
-    query: Option<&str>,
-    method: Method,
-    headers: HeaderMap,
-    body: Body,
-    inject_bridge_on_html: bool,
-) -> Response {
-    let Some(upstream_method) = map_proxy_method(&method) else {
-        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
-    };
-    let Ok(mut target_url) = Url::parse(&format!("http://127.0.0.1:{port}/")) else {
-        return text_status(StatusCode::BAD_GATEWAY, "Invalid managed backend target");
-    };
-    if let Some(rel) = rel_path.filter(|path| !path.is_empty()) {
-        if let Err(msg) = validate_proxy_rel_path(rel) {
-            return text_status(StatusCode::FORBIDDEN, msg);
-        }
-        target_url.set_path(&format!("/{}", encode_rel_path(rel)));
-    }
-    target_url.set_query(query.filter(|q| !q.is_empty()));
-    target_url.set_fragment(None);
-
-    let mut req = LOOPBACK_PROXY_CLIENT.request(upstream_method, target_url);
-    for (name, value) in &headers {
-        let lower = name.as_str();
-        if is_hop_by_hop_header(lower)
-            || matches!(
-                lower,
-                "host" | "content-length" | "accept-encoding" | "x-codeterm-tab-id"
-            )
-        {
-            continue;
-        }
-        if let Ok(req_name) = reqwest::header::HeaderName::from_bytes(lower.as_bytes()) {
-            if let Ok(req_val) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) {
-                req = req.header(req_name, req_val);
-            }
-        }
-    }
-
-    if method != Method::GET && method != Method::HEAD {
-        match to_bytes(body, MAX_PROXY_BODY_BYTES).await {
-            Ok(bytes) if !bytes.is_empty() => req = req.body(bytes),
-            Ok(_) => {}
-            Err(_) => return text_status(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large"),
-        }
-    }
-
-    let upstream = match req.send().await {
-        Ok(resp) => resp,
-        Err(_) => {
-            return text_status(
-                StatusCode::BAD_GATEWAY,
-                "Failed to reach managed app backend",
-            );
-        }
-    };
-
-    let status =
-        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let is_html = upstream
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/html"));
-    let should_inject = inject_bridge_on_html && is_html && method != Method::HEAD;
-
-    let mut copied_headers = HeaderMap::new();
-    for (name, value) in upstream.headers() {
-        let lower = name.as_str();
-        if is_hop_by_hop_header(lower)
-            || is_stripped_backend_response_header(lower)
-            || (should_inject && matches!(lower, "content-length" | "content-encoding"))
-        {
-            continue;
-        }
-        if let (Ok(h_name), Ok(h_val)) = (
-            HeaderName::from_bytes(lower.as_bytes()),
-            HeaderValue::from_bytes(value.as_bytes()),
-        ) {
-            copied_headers.append(h_name, h_val);
-        }
-    }
-    copied_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    copied_headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-
-    if should_inject {
-        let Ok(raw) = upstream.bytes().await else {
-            return text_status(StatusCode::BAD_GATEWAY, "Failed reading backend HTML");
-        };
-        let payload = if raw.len() <= MAX_HTML_INJECT_BYTES {
-            match String::from_utf8(raw.to_vec()) {
-                Ok(text) => Bytes::from(inject_bridge_script(&text)),
-                Err(err) => Bytes::from(err.into_bytes()),
-            }
-        } else {
-            raw
-        };
-        if let Ok(len) = HeaderValue::from_str(&payload.len().to_string()) {
-            copied_headers.insert(header::CONTENT_LENGTH, len);
-        }
-        let mut out = Response::new(Body::from(payload));
-        *out.status_mut() = status;
-        *out.headers_mut() = copied_headers;
-        return out;
-    }
-
-    let resp_body = if method == Method::HEAD {
-        Body::empty()
-    } else {
-        Body::from_stream(upstream.bytes_stream())
-    };
-    let mut out = Response::new(resp_body);
-    *out.status_mut() = status;
-    *out.headers_mut() = copied_headers;
-    out
 }
 
 #[cfg(test)]

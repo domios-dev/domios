@@ -11,7 +11,7 @@ use super::format::{pack_domapp, read_domapp};
 use super::*;
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::team_template_payload::{AppSetupSpec, TeamBundledAppSpec};
-use crate::service::team_template_start::ConsentLedger;
+use crate::service::team_template_start::{ConsentActor, ConsentLedger};
 use crate::service::test_fixture::ServiceFixture;
 use crate::service::workspace_apps::core_apps;
 use crate::service::workspace_apps::store;
@@ -20,6 +20,7 @@ use crate::service::workspace_apps::types::{
     OpenWorkspaceAppRequest, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
     WORKSPACE_APP_PROTOCOL_VERSION,
 };
+use codeterm_types::plan::{ExecutionIntent, ExecutionSandboxPolicy};
 
 fn setup_fixture() -> (
     tempfile::TempDir,
@@ -141,6 +142,8 @@ fn sample_manifest(slug: &str) -> DomappManifest {
         when: vec!["inspect sample".to_string()],
         cli: Some(AppCliSpec {
             command: "sample-cli".to_string(),
+            entry: None,
+            runtime: None,
             help: Some("sample-cli --help".to_string()),
         }),
         skill: Some("sample-skill".to_string()),
@@ -246,6 +249,8 @@ fn round_trip_export_and_import_preserves_files_byte_equal_with_provenance_and_s
             when: vec!["run demo tool".into()],
             cli: Some(AppCliSpec {
                 command: "demo".into(),
+                entry: None,
+                runtime: None,
                 help: Some("demo --help".into()),
             }),
             skill: Some("demo-tool".into()),
@@ -500,9 +505,8 @@ fn hostile_packages_are_refused_for_zip_slip_symlink_absolute_oversize_version_a
 }
 
 #[test]
-fn agents_cannot_skip_consent_for_host_commands_while_owner_consent_runs_setup_with_codeterm_env_stripped(
-) {
-    let (_ws_dir, fixture, ws_id, _team_a, _team_b, tab_a, _tab_b) = setup_fixture();
+fn agent_and_owner_confirm_host_commands_while_confined_tab_is_refused() {
+    let (_ws_dir, fixture, ws_id, _team_a, _team_b, tab_a, tab_b) = setup_fixture();
     let apps = fixture.service.workspace_apps();
     let ledger = ConsentLedger::default();
 
@@ -529,14 +533,15 @@ fn agents_cannot_skip_consent_for_host_commands_while_owner_consent_runs_setup_w
         });
     }
 
-    let (_, bytes) = pack_domapp(
+    let (pkg, bytes) = pack_domapp(
         manifest,
         vec![("index.html".into(), b"<h1>Setup App</h1>".to_vec())],
         None,
     )
     .expect("pack");
+    let domapp_consent_id = format!("domapp:{}", pkg.manifest.content_hash);
 
-    // Agent preview must NOT issue a decision_id.
+    // Unconfined local agent preview DOES issue a decision_id.
     let agent_preview = apps
         .preview_domapp_import_with_ledger(
             &fixture.service,
@@ -548,9 +553,99 @@ fn agents_cannot_skip_consent_for_host_commands_while_owner_consent_runs_setup_w
         .expect("agent preview");
     assert!(agent_preview.consent.required);
     assert!(!agent_preview.consent.accepted);
-    assert!(agent_preview.consent.decision_id.is_none());
+    let agent_decision = agent_preview
+        .consent
+        .decision_id
+        .clone()
+        .expect("unconfined agent decision_id");
 
-    // Owner preview DOES issue a decision_id.
+    // Agent without decision_id is refused ConsentRequired.
+    let agent_no_consent = apps
+        .import_domapp_with_ledger(
+            &fixture.service,
+            Some(&tab_a),
+            &bytes,
+            DomappImportRequest {
+                workspace_id: Some(ws_id.clone()),
+                ..Default::default()
+            },
+            0,
+            &ledger,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(agent_no_consent, WorkspaceAppError::ConsentRequired { .. }),
+        "agent without confirmation must be refused ConsentRequired, got {agent_no_consent:?}"
+    );
+
+    // Agent WITH decision_id succeeds, runs setup with CODETERM_* stripped, and records actor = agent tab.
+    let agent_imported = apps
+        .import_domapp_with_ledger(
+            &fixture.service,
+            Some(&tab_a),
+            &bytes,
+            DomappImportRequest {
+                slug: Some("with-setup-agent".into()),
+                workspace_id: Some(ws_id.clone()),
+                decision_id: Some(agent_decision.clone()),
+                ..Default::default()
+            },
+            0,
+            &ledger,
+        )
+        .expect("unconfined agent import with decision_id succeeds");
+    assert!(Path::new(&agent_imported.dir)
+        .join("setup-ran.txt")
+        .is_file());
+    assert_eq!(
+        ledger.accepted_actor(&domapp_consent_id),
+        Some(ConsentActor::AgentTab {
+            tab_id: tab_a.clone(),
+        })
+    );
+
+    // Confined agent tab gets no decision_id and is refused Forbidden.
+    if let Some(tab) = fixture.service.mux.write().get_tab_mut(&tab_b) {
+        tab.restorable_launch.execution_sandbox = Some(ExecutionSandboxPolicy {
+            intent: ExecutionIntent::ReadOnly,
+            cwd: fixture.service.agent_pad_data_dir.display().to_string(),
+            launch_args: Vec::new(),
+            runtime_mode: None,
+            writable_roots: Vec::new(),
+            environment: Default::default(),
+        });
+    }
+    let confined_preview = apps
+        .preview_domapp_import_with_ledger(
+            &fixture.service,
+            Some(&tab_b),
+            &bytes,
+            &DomappImportRequest::default(),
+            &ledger,
+        )
+        .expect("confined preview");
+    assert!(confined_preview.consent.decision_id.is_none());
+    let confined_err = apps
+        .import_domapp_with_ledger(
+            &fixture.service,
+            Some(&tab_b),
+            &bytes,
+            DomappImportRequest {
+                slug: Some("with-setup-confined".into()),
+                workspace_id: Some(ws_id),
+                decision_id: Some(agent_decision),
+                ..Default::default()
+            },
+            0,
+            &ledger,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(confined_err, WorkspaceAppError::Forbidden(ref msg) if msg.contains("confined")),
+        "expected confined refusal, got {confined_err:?}"
+    );
+
+    // Owner preview still issues decision_id and owner without decision_id is still refused.
     let owner_preview = apps
         .preview_domapp_import_with_ledger(
             &fixture.service,
@@ -566,27 +661,6 @@ fn agents_cannot_skip_consent_for_host_commands_while_owner_consent_runs_setup_w
         .clone()
         .expect("owner decision_id");
 
-    // Agent cannot import even if it somehow passes the owner's decision_id.
-    let agent_err = apps
-        .import_domapp_with_ledger(
-            &fixture.service,
-            Some(&tab_a),
-            &bytes,
-            DomappImportRequest {
-                workspace_id: Some(ws_id.clone()),
-                decision_id: Some(owner_decision.clone()),
-                ..Default::default()
-            },
-            0,
-            &ledger,
-        )
-        .unwrap_err();
-    assert!(
-        matches!(agent_err, WorkspaceAppError::ConsentRequired { .. }),
-        "agent must be refused ConsentRequired, got {agent_err:?}"
-    );
-
-    // Owner without decision_id is also refused.
     let owner_no_consent = apps
         .import_domapp_with_ledger(
             &fixture.service,
@@ -602,7 +676,7 @@ fn agents_cannot_skip_consent_for_host_commands_while_owner_consent_runs_setup_w
         WorkspaceAppError::ConsentRequired { .. }
     ));
 
-    // Owner WITH decision_id succeeds and runs setup inside staging with CODETERM_* stripped.
+    // Owner WITH decision_id succeeds and records Owner actor.
     let imported = apps
         .import_domapp_with_ledger(
             &fixture.service,
@@ -617,6 +691,10 @@ fn agents_cannot_skip_consent_for_host_commands_while_owner_consent_runs_setup_w
         )
         .expect("owner import succeeds");
     assert!(Path::new(&imported.dir).join("setup-ran.txt").is_file());
+    assert_eq!(
+        ledger.accepted_actor(&domapp_consent_id),
+        Some(ConsentActor::Owner)
+    );
 }
 
 static TEST_CORE_ENTRIES: &[DirEntry<'static>] = &[

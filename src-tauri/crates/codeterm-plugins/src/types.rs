@@ -48,6 +48,11 @@ pub(crate) fn validate_identifier(value: &str, domain: &str) -> Result<(), Strin
     if bytes.len() > 64 {
         return Err(format!("{domain} must be at most 64 ASCII characters"));
     }
+    if value.ends_with('.') || value.ends_with(' ') || value.contains("..") {
+        return Err(format!(
+            "{domain} must not contain '..' or end with '.' or a space"
+        ));
+    }
     if !valid_chars || !valid_tail {
         return Err(format!("{domain} must match [a-z0-9][a-z0-9._-]{{0,63}} with no path separators or dot-only segments"));
     }
@@ -55,6 +60,21 @@ pub(crate) fn validate_identifier(value: &str, domain: &str) -> Result<(), Strin
         return Err(format!("{domain} must not be a Windows device name"));
     }
     Ok(())
+}
+
+/// Canonical identifier comparison for official/protected channel names and reserved system plugin ids.
+/// Strips Windows-normalized trailing dots/spaces defensively and compares ASCII case-insensitively.
+pub fn canonical_identifier_eq(left: &str, right: &str) -> bool {
+    fn normalize(value: &str) -> &str {
+        value.trim_end_matches(['.', ' '])
+    }
+    normalize(left).eq_ignore_ascii_case(normalize(right))
+}
+
+/// True when `name` canonically matches an official Domios channel (`codeterm-core`, `codeterm-plugins`).
+pub fn is_official_channel_name(name: &str) -> bool {
+    canonical_identifier_eq(name, SYSTEM_CHANNEL_NAME)
+        || canonical_identifier_eq(name, DEFAULT_PLUGIN_CHANNEL_NAME)
 }
 
 pub(super) const SYSTEM_CHANNEL_NAME: &str = "codeterm-core";
@@ -310,33 +330,53 @@ pub(super) struct PluginEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) error: Option<String>,
 }
-pub(super) fn is_reserved_system_id(id: &str) -> bool {
-    SYSTEM_PLUGIN_IDS.contains(&id)
-        || retired_system_plugin_ids()
-            .iter()
-            .any(|retired| retired == id)
+struct EmbeddedSystemIds {
+    plugins: Vec<String>,
+    retired: Vec<String>,
 }
 
-pub(super) fn retired_system_plugin_ids() -> &'static [String] {
-    static RETIRED_IDS: OnceLock<Vec<String>> = OnceLock::new();
-    RETIRED_IDS.get_or_init(|| {
+fn embedded_system_ids() -> &'static EmbeddedSystemIds {
+    static IDS: OnceLock<EmbeddedSystemIds> = OnceLock::new();
+    IDS.get_or_init(|| {
         let manifest: ChannelManifest = serde_json::from_str(EMBEDDED_SYSTEM_CHANNEL_MANIFEST)
             .expect("embedded system channel manifest must parse");
         assert_eq!(manifest.name, SYSTEM_CHANNEL_NAME);
 
-        let current_ids: BTreeSet<_> = manifest
-            .plugins
-            .iter()
-            .map(|plugin| plugin.id.as_str())
-            .collect();
-        let mut retired_ids = manifest.retired;
-        let unique_ids: BTreeSet<_> = retired_ids.iter().map(String::as_str).collect();
-        assert_eq!(unique_ids.len(), retired_ids.len());
-        for id in &retired_ids {
+        let mut plugins: Vec<String> = manifest.plugins.into_iter().map(|p| p.id).collect();
+        plugins.sort();
+        let current_ids: BTreeSet<_> = plugins.iter().map(String::as_str).collect();
+        assert_eq!(current_ids.len(), plugins.len());
+        for id in &plugins {
+            PluginId::parse(id.clone()).expect("system plugin ids must be valid");
+        }
+
+        let mut retired = manifest.retired;
+        let unique_ids: BTreeSet<_> = retired.iter().map(String::as_str).collect();
+        assert_eq!(unique_ids.len(), retired.len());
+        for id in &retired {
             PluginId::parse(id.clone()).expect("retired system plugin ids must be valid");
             assert!(!current_ids.contains(id.as_str()));
         }
-        retired_ids.sort();
-        retired_ids
+        retired.sort();
+        EmbeddedSystemIds { plugins, retired }
     })
+}
+
+pub fn is_reserved_system_id(id: &str) -> bool {
+    let embedded = embedded_system_ids();
+    SYSTEM_PLUGIN_IDS
+        .iter()
+        .any(|reserved| canonical_identifier_eq(id, reserved))
+        || embedded
+            .plugins
+            .iter()
+            .any(|plugin| canonical_identifier_eq(id, plugin))
+        || embedded
+            .retired
+            .iter()
+            .any(|retired| canonical_identifier_eq(id, retired))
+}
+
+pub(super) fn retired_system_plugin_ids() -> &'static [String] {
+    &embedded_system_ids().retired
 }

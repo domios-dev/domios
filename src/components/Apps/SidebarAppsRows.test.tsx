@@ -33,7 +33,7 @@ function makeActive(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstan
     icon: "sparkles",
     saved: true,
     source: { kind: "dir", path: "/apps/office" },
-    serve_url: "http://127.0.0.1:45000/index.html",
+    serve_url: "http://127.0.0.1:45000/index.html", frame_url: "http://127.0.0.1:45000/index.html",
     controller_tab_id: null,
     scope: teamScope,
     installed_scopes: [teamScope],
@@ -402,7 +402,7 @@ describe("Sidebar APPS rows spec behavior", () => {
       installed_scopes: [generalScope],
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "37f54881" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
     });
     const relaunchedBrowser = makeActive({
       app_id: "surface:99aabbcc",
@@ -414,7 +414,7 @@ describe("Sidebar APPS rows spec behavior", () => {
       installed_scopes: [generalScope],
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "99aabbcc" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
     });
 
     let serverActive: ActiveAppInstance[] = [runningBrowser];

@@ -36,6 +36,7 @@ import {
   DEFAULT_SPLIT_WIDTH,
   detachAppToOsWindow,
   dockApp,
+  MAIN_MIN_WIDTH,
   MAX_DOCKED_RIGHT_APPS,
   MIN_DOCKED_PANE_HEIGHT,
   MIN_FLOATING_HEIGHT,
@@ -46,6 +47,7 @@ import {
   resizeZoneDivider,
   setAppWindowMode,
   shouldSnapToRightDock,
+  SPLIT_DIVIDER_WIDTH,
   undockAppToTab,
 } from "./workspaceAppWindowModel";
 import {
@@ -66,7 +68,7 @@ function makeActiveApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppIns
     open_handles: ["alert"],
     saved: true,
     source: { kind: "dir", path: "/tmp/pc-monitor" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: "tab-dante",
     controller_tab_title: "Dante",
     revision: 1,
@@ -262,11 +264,12 @@ describe("workspaceAppWindowModel pure unit tests", () => {
     expect(shouldSnapToRightDock(100, 0)).toBe(false);
   });
 
-  it("clamps docked split width to 320..min(720, viewportWidth*0.6) with 440px default", () => {
+  it("clamps docked split width to its 320px minimum and the main area's minimum, with 440px default", () => {
     expect(clampSplitWidth(Number.NaN, 1280)).toBe(DEFAULT_SPLIT_WIDTH);
     expect(clampSplitWidth(180, 1280)).toBe(320);
-    expect(clampSplitWidth(900, 1400)).toBe(720);
-    expect(clampSplitWidth(650, 900)).toBe(540);
+    expect(clampSplitWidth(900, 1400)).toBe(900);
+    expect(clampSplitWidth(1300, 1400)).toBe(1400 - SPLIT_DIVIDER_WIDTH - MAIN_MIN_WIDTH);
+    expect(clampSplitWidth(650, 900)).toBe(900 - SPLIT_DIVIDER_WIDTH - MAIN_MIN_WIDTH);
     expect(clampSplitWidth(500, 480)).toBe(320);
   });
 
@@ -1090,7 +1093,7 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).toBeNull();
   });
 
-  it("keeps docked mode with aria-current on sidebar click, opens full apps full, and unsnaps docked header on drag past threshold", async () => {
+  it("keeps docked mode with aria-current when focused, opens full apps full, and unsnaps docked header on drag past threshold", async () => {
     const dockedApp = makeActiveApp({ app_id: "app-docked", title: "Docked App" });
     const fullApp = makeActiveApp({ app_id: "app-full", title: "Full App" });
     __seedAllAppsForTest({ active: [dockedApp, fullApp], saved: [] });
@@ -1108,7 +1111,8 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
       );
     };
     const host = await renderNode(<Harness />);
-    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Docked App"]')?.click(); });
+    // A docked panel's chip toggles it closed, so focus arrives through the selection store here.
+    await act(async () => { workspaceAppsSelectionStore.openApp("ws-1", dockedApp.app_id); });
     await renderNode(<Harness />);
     expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("docked");
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Docked App"]')?.getAttribute("aria-current")).toBe("page");

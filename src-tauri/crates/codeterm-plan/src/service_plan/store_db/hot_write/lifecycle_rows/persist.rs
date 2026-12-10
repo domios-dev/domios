@@ -21,6 +21,14 @@ pub(super) fn apply(
     set_changed(
         tx,
         id,
+        "$.closed_team_id",
+        &from.closed_team_id,
+        &to.closed_team_id,
+        receipt,
+    )?;
+    set_changed(
+        tx,
+        id,
         "$.planner_inbox",
         &from.planner_inbox,
         &to.planner_inbox,

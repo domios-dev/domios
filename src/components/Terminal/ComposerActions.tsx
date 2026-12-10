@@ -1,11 +1,10 @@
-import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ComposerActionButton } from "./ComposerActionButton";
 import { ComposerAttachButton } from "./ComposerAttachButton";
 import { ComposerInputShell } from "./ComposerInputShell";
 import { ComposerScheduleButton } from "./ComposerScheduleButton";
 import { ComposerDictateButton } from "./ComposerDictateButton";
-import { ComposerStopButton } from "./ComposerStopButton";
-import { ComposerToolbarContext } from "./composerToolbar";
+import { ComposerToolbarIdentity, ComposerToolbarStatus, ComposerToolbarStop } from "./composerToolbar";
 import { useAttachmentUploads } from "./useAttachmentUploads";
 import { useComposerVoice } from "./voice/useComposerVoice";
 import { DictationPresence } from "./voice/DictationStatus";
@@ -86,7 +85,6 @@ export function ComposerActions({
     onComposerHiddenChange?.(voiceUi.composerHidden);
   }, [voiceUi.composerHidden, onComposerHiddenChange]);
 
-  const { identity, onStop, queued, status } = useContext(ComposerToolbarContext);
   const attachButton = canAttach && !voiceUi.isPreview
     && <ComposerAttachButton uploading={uploads.busy} onClick={() => fileRef.current?.click()} />;
   const dictationActive = Boolean(dictation && dictation.phase !== "idle");
@@ -113,16 +111,16 @@ export function ComposerActions({
       <div className={expanded ? "ct-expanded-composer__actions relative flex w-full" : "relative flex w-full"}>
         <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
           toolbar={compact ? <div className="ct-composer-toolbar__end">
-            {onStop && <ComposerStopButton onStop={onStop} queued={queued} />}
+            <ComposerToolbarStop hidden={hasText} />
             {!hideActionButton && <Button variant="icon" size="compact" aria-label="Send" disabled={sendDisabled || Boolean(sendUnavailableReason)}
               onClick={onSend}><SendIcon size={16} /></Button>}
           </div> : <>
             <div className="ct-composer-toolbar__start">
               {attachButton}
-              {identity}
+              <ComposerToolbarIdentity />
             </div>
             <div className="ct-composer-toolbar__end">
-              {status && !dictationActive && <span className="ct-composer-toolbar-status">{status}</span>}
+              <ComposerToolbarStatus hidden={dictationActive} />
               {dictationActive && dictation
                 ? <DictationPresence dictation={dictation} />
                 : scheduleVisible && onSchedule && <ComposerScheduleButton onSchedule={onSchedule} />}
@@ -143,7 +141,8 @@ export function ComposerActions({
                   onSchedule={onSchedule}
                 />
               )}
-              {onStop && <ComposerStopButton onStop={onStop} queued={queued} />}
+              {/* A typed message takes Stop's place: Send is the one action that fits; Esc still stops. */}
+              <ComposerToolbarStop hidden={hasText} />
             </div>
           </>}>
           {children}

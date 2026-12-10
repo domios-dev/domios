@@ -5,7 +5,7 @@ import {
 import {
   blockerView, bringsSummary, buildStartRequest, decisionNotice, effortLabel, effortNote, exportFormats, galleryEntries, groupKeptState, humanizePackageName,
   lacksAuthority, payloadItemText, pickerSeed, skillScriptPath, roleTiming, scrubRows, startBlocker, startErrorView, startRefusalView, managerRoles, rowDecisionNotice,
-  consentOrigin, templateSource, templateTitle, templateUpdateFact,
+  consentOrigin, templatePurpose, templateSource, templateTitle, templateUpdateFact,
   visiblePayload, withKept,
 } from "./startModel";
 
@@ -54,6 +54,13 @@ describe("template start model", () => {
     expect(templateTitle({ name: "me/release_train", title: "Release train" })).toBe("Release train");
     expect(humanizePackageName("me/qa-desk")).toBe("QA desk");
     expect(effortLabel("medium")).toBe("Medium");
+  });
+
+  it("reads a team's purpose as its description's first sentence, cut before a colon of details", () => {
+    expect(templatePurpose("Orchestrator and Planner; every built-in worker available on demand.")).toBe("Orchestrator and Planner; every built-in worker available on demand.");
+    expect(templatePurpose("Composes original music in Audio Studio. Works without git: every edit runs through aus.")).toBe("Composes original music in Audio Studio.");
+    expect(templatePurpose("Designs a screen on the design system: a spec, drafts and a live review. The owner approves.")).toBe("Designs a screen on the design system");
+    expect(templatePurpose("Runs the release v1.2.0 train")).toBe("Runs the release v1.2.0 train");
   });
 
   it("keeps the icon out of Brings and reads documents by their description", () => {

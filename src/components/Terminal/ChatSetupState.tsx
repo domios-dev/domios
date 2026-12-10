@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import { RestoreStatePanel } from "./RestoreStatePanel";
 import { restoreStageView, transcriptLoadingStageView, type RestoreStageView } from "../../lib/restoreStageView";
 import { DeferredPresence } from "../shared/DeferredPresence";
@@ -17,7 +17,7 @@ import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
 import { paneStateModel } from "../shared/paneStateModel";
 import { effectiveRestoreState, formatStoreMismatchDetails, runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
-import { tabFailure, tabLaunched } from "../../lib/tabFailure";
+import { activeBootFailureReason, tabFailure, tabLaunched } from "../../lib/tabFailure";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { chatLaunchFailureDescription } from "./chatSetupModel";
@@ -60,7 +60,7 @@ interface ChatSetupStateProps {
   inLog?: boolean;
 }
 
-export function ChatSetupState({
+export const ChatSetupState = memo(function ChatSetupState({
   visible = true,
   frozenRestore,
   waitingMessages = 0,
@@ -196,7 +196,7 @@ export function ChatSetupState({
       detail={tab.agent_runtime_state.reason} />;
   }
   const accessReason = [
-    tab?.boot_stage === "spawn_failed" ? tab.boot_failure_reason : null,
+    tab?.boot_stage === "spawn_failed" ? activeBootFailureReason(tab) : null,
     view.kind === "attach_failed" || view.kind === "launch_failed" ? view.reason : null,
   ].find(reason => reason?.startsWith("neighbor_restore_grant_required:"));
   const runtimeAccessRequired = tab?.agent_runtime_state?.state === "degraded"
@@ -233,15 +233,19 @@ export function ChatSetupState({
     if (notInstalled) return <ProviderNotInstalledNotice key={tab?.id} tabId={tab?.id} info={notInstalled} rawReason={view.reason ?? ""} inline
       onRetry={isReadOnlyTab(tab) || legacyChat ? undefined : () => recovery.restart()} />;
     const description = chatLaunchFailureDescription(tab, view.reason) ?? describeError(view.reason, { operation: "starting this tab", cwd: tab?.cwd });
-    const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: waiting ?? description.cause, details: view.reason }, recovery, fresh);
+    const awaitsTerminal = description.actions.includes("open-terminal");
+    const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: awaitsTerminal ? (description.cause || waiting) : (waiting ?? description.cause), details: view.reason }, recovery, fresh);
     const kind = isReadOnlyTab(tab) ? null : tabFailure({ bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend", runtimeDeclared }).recovery;
-    const primary = kind === "restart" ? launch.primary : kind === "start_new_session" ? launch.secondary : undefined;
+    const recoveryAction = kind === "restart" ? launch.primary : kind === "start_new_session" ? launch.secondary : undefined;
     if (tab && workspace && !isReadOnlyTab(tab) && paneStateModel(view.reason).actions.includes("choose-folder")) {
-      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={view.reason} restart={primary} />;
+      return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={view.reason} restart={recoveryAction} />;
     }
     const terminal = onOpenTerminal && tab?.backing?.kind !== "chat_backend" ? { label: "Open terminal", ariaLabel: "Open terminal", run: onOpenTerminal } : undefined;
+    const openTerminalFirst = Boolean(terminal && !launch.busy && awaitsTerminal);
+    const primary = openTerminalFirst ? terminal : recoveryAction;
+    const secondary = openTerminalFirst ? recoveryAction : (terminal ?? (kind === "restart" ? launch.secondary : undefined));
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-launch-failed" {...launch}
-      primary={primary} secondary={terminal ?? (kind === "restart" ? launch.secondary : undefined)} />;
+      primary={primary} secondary={secondary} />;
   }
   if (view.kind === "failed") {
     return <RecoveryNotice cause="transcript" severity="red" testId="chat-transcript-unavailable" title="Chat transcript unavailable" detail={UNAVAILABLE_COPY[view.reason]} />;
@@ -252,8 +256,8 @@ export function ChatSetupState({
     <div className="h-full" data-testid="chat-setup-state" onKeyDown={handleKeyDown}>
       <RestoreStatePanel view={frozenRestore ?? (view.kind === "starting" ? transcriptLoadingStageView(tab ?? {}) : restoreStageView(tab ?? {}))} />
       {tab?.boot_stage === "launch_binding_unconfirmed" && !tab.agent_booting && <RecoveryNotice cause="runtime" severity="red" testId="chat-binding-unconfirmed"
-        {...restartRecovery("Restart", { title: "The agent hasn't connected yet", detail: "Restart it to continue.", details: tab.boot_failure_reason }, recovery, fresh)} />}
+        {...restartRecovery("Restart", { title: "The agent hasn't connected yet", detail: "Restart it to continue.", details: activeBootFailureReason(tab) }, recovery, fresh)} />}
     </div>
     </DeferredPresence>
   );
-}
+});

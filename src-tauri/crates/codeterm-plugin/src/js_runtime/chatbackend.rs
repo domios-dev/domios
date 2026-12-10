@@ -13,15 +13,34 @@ use serde_json::json;
 
 pub(super) mod session;
 
+use super::host_api::PluginSandbox;
 use super::vm::{call_json, PluginVm, VmError};
 use super::PluginManifest;
-use crate::chatbackend_provider::inbound::{MAX_INBOUND_BYTES, MAX_INBOUND_CLAIMS};
+use crate::chatbackend_provider::history_page::{self, HistoryPage};
+use crate::chatbackend_provider::inbound::{
+    attachment_data_bytes, MAX_INBOUND_ATTACHMENTS, MAX_INBOUND_ATTACHMENT_BYTES,
+    MAX_INBOUND_BYTES, MAX_INBOUND_CLAIMS,
+};
 use crate::chatbackend_provider::{
-    ChatBackendError, ChatBackendProvider, ChatSessionInfo, HostTurn, PresetInfo,
-    CONTEXT_OWNER_UNSUPPORTED,
+    ChatBackendCompactReceipt, ChatBackendError, ChatBackendProvider, ChatSessionInfo, HostTurn,
+    PresetInfo, CONTEXT_OWNER_UNSUPPORTED,
 };
 use crate::provider::{ContextOwner, ModelCatalogueCapability, ModelInfo};
-use codeterm_types::agent::chat_types::{ChatMsg, StructuredChat};
+use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg, StructuredChat};
+
+const MAX_CLOSE_REPLY_PREVIEW_BYTES: usize = 256;
+
+fn raw_reply_preview(value: &serde_json::Value) -> String {
+    let serialized = serde_json::to_string(value).unwrap_or_else(|_| "<unserializable>".into());
+    if serialized.len() <= MAX_CLOSE_REPLY_PREVIEW_BYTES {
+        return serialized;
+    }
+    let mut end = MAX_CLOSE_REPLY_PREVIEW_BYTES;
+    while end > 0 && !serialized.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &serialized[..end])
+}
 
 fn inbound_boundary_ports(vm: &Arc<PluginVm>) -> bool {
     [
@@ -46,6 +65,9 @@ pub struct JsChatBackend {
     inbound_boundary: bool,
     context_owner: ContextOwner,
     agent_tasks: bool,
+    compact: bool,
+    history_page: bool,
+    attachments: crate::provider::AttachmentCapabilities,
     general_agent_offer_when_absent: bool,
     remote_task: Option<crate::remote_tasks::RemoteTaskCapability>,
     agent_runtime: Option<crate::agent_runtime::AgentRuntimeCapability>,
@@ -87,7 +109,7 @@ impl JsChatBackend {
                 _scope: None,
             };
         };
-        let owner = vm.as_ref().map(|vm| vm.runtime_identity().to_owned());
+        let owner = vm.as_ref().map(|vm| vm.session_owner());
         SessionCall {
             vm: vm.unwrap_or_else(|| self.vm.clone()),
             _env: env,
@@ -133,6 +155,9 @@ impl JsChatBackend {
             inbound_boundary,
             context_owner: ContextOwner::Plugin,
             agent_tasks: false,
+            compact: false,
+            history_page: false,
+            attachments: crate::provider::AttachmentCapabilities::default(),
             general_agent_offer_when_absent: false,
             remote_task: None,
             agent_runtime: None,
@@ -162,6 +187,9 @@ impl JsChatBackend {
             inbound_boundary,
             context_owner: manifest.capabilities.chat_backend.context_owner(),
             agent_tasks: manifest.capabilities.chat_backend.agent_tasks,
+            compact: manifest.capabilities.chat_backend.compact,
+            history_page: manifest.capabilities.chat_backend.history_page,
+            attachments: manifest.capabilities.attachments,
             general_agent_offer_when_absent: manifest.general_agent_offer_when_absent,
             remote_task: manifest.capabilities.remote_task.clone(),
             agent_runtime: manifest.capabilities.agent_runtime.clone(),
@@ -201,10 +229,21 @@ impl JsChatBackend {
         self.vm.grant_tab_workspace(pad);
     }
 
+    /// Re-grant the session's cwd and pad before each call, since other sessions can
+    /// evict them from the sandbox's bounded root list; the filesystem is read once.
     fn refresh_session_workspace(&self, session_id: &str) {
+        let Some(roots) = self
+            .sessions
+            .lock()
+            .get(session_id)
+            .map(|runtime| runtime.workspace_roots.clone())
+        else {
+            return;
+        };
         let cwd = self.session_cwd.lock().get(session_id).cloned();
-        if let Some(cwd) = cwd {
-            self.vm.grant_tab_workspace(&cwd);
+        if let Some(root) = cwd.and_then(|cwd| roots.root(&cwd, PluginSandbox::tab_workspace_root))
+        {
+            self.vm.grant_tab_workspace_root(root);
         }
         let pad = self
             .session_exec_env
@@ -213,8 +252,14 @@ impl JsChatBackend {
             .and_then(|env| env.get("CODETERM_PAD_DIR"))
             .filter(|pad| !pad.is_empty())
             .map(PathBuf::from);
-        if let Some(pad) = pad {
-            self.grant_session_pad(&pad);
+        let pad_root = pad.and_then(|pad| {
+            roots.root(&pad, |pad| {
+                let _ = std::fs::create_dir_all(pad);
+                PluginSandbox::tab_workspace_root(pad)
+            })
+        });
+        if let Some(root) = pad_root {
+            self.vm.grant_tab_workspace_root(root);
         }
     }
 
@@ -367,6 +412,10 @@ impl ChatBackendProvider for JsChatBackend {
         self.general_agent_offer_when_absent
     }
 
+    fn attachment_capabilities(&self) -> crate::provider::AttachmentCapabilities {
+        self.attachments
+    }
+
     fn agent_runtime(&self) -> Option<crate::agent_runtime::AgentRuntimeCapability> {
         self.agent_runtime.clone()
     }
@@ -512,9 +561,7 @@ impl ChatBackendProvider for JsChatBackend {
         let wake = Arc::new(tokio::sync::Notify::new());
         let vm = session_vm.clone().unwrap_or_else(|| self.vm.clone());
         let _guard = super::host_exec::host_env_scope(exec_env.clone());
-        let owner = session_vm
-            .as_ref()
-            .map(|vm| vm.runtime_identity().to_owned());
+        let owner = session_vm.as_ref().map(|vm| vm.session_owner());
         let _scope = session::enter(owner, wake.clone());
         let out: OpenOut =
             call_json(&vm, "openSession", &[ctx]).map_err(|e| map_err("openSession", e))?;
@@ -536,6 +583,7 @@ impl ChatBackendProvider for JsChatBackend {
             let runtime = session::SessionRuntime {
                 vm: session_vm,
                 wake,
+                workspace_roots: Arc::default(),
             };
             sessions.insert(session_id.clone(), runtime);
         }
@@ -560,6 +608,73 @@ impl ChatBackendProvider for JsChatBackend {
             .map_err(|e| map_err("sendMessage", e))?;
         self.wake_session(session_id);
         Ok(())
+    }
+
+    fn send_message_with_attachments(
+        &self,
+        session_id: &str,
+        text: &str,
+        attachments: &[ChatAttachment],
+    ) -> Result<(), ChatBackendError> {
+        if attachments.is_empty() {
+            return self.send_message(session_id, text);
+        }
+        if attachments.len() > MAX_INBOUND_ATTACHMENTS
+            || attachment_data_bytes(attachments) > MAX_INBOUND_ATTACHMENT_BYTES
+        {
+            return Err(ChatBackendError::Call(
+                "sendMessage attachment limit exceeded".into(),
+            ));
+        }
+        self.refresh_session_workspace(session_id);
+        let call = self.session_call(session_id);
+        call_json::<serde_json::Value>(
+            &call.vm,
+            "sendMessage",
+            &[json!(session_id), json!(text), json!(attachments)],
+        )
+        .map_err(|e| map_err("sendMessage", e))?;
+        self.wake_session(session_id);
+        Ok(())
+    }
+
+    fn supports_compact(&self) -> bool {
+        self.compact && super::vm::has_method(&self.vm, "compactSession")
+    }
+
+    fn compact_session(
+        &self,
+        session_id: &str,
+        instructions: Option<&str>,
+    ) -> Result<ChatBackendCompactReceipt, ChatBackendError> {
+        if !self.supports_compact() {
+            return Err(ChatBackendError::Call(
+                "this chatBackend does not support manual context compaction".into(),
+            ));
+        }
+        self.refresh_session_workspace(session_id);
+        let call = self.session_call(session_id);
+        let args = match instructions {
+            Some(instructions) => vec![json!(session_id), json!(instructions)],
+            None => vec![json!(session_id)],
+        };
+        let (cancellation, deadline) = super::call_deadline::LongCall::Compaction.interrupt();
+        let receipt: ChatBackendCompactReceipt = super::vm::call_json_interruptible(
+            &call.vm,
+            "compactSession",
+            &args,
+            cancellation,
+            deadline,
+        )
+        .map_err(|error| map_err("compactSession", error))?;
+        if receipt.session_id != session_id {
+            return Err(ChatBackendError::Call(
+                "compactSession returned a foreign session receipt".into(),
+            ));
+        }
+        drop(call);
+        self.wake_session(session_id);
+        Ok(receipt)
     }
 
     fn supports_inbound_boundary(&self) -> bool {
@@ -601,11 +716,22 @@ impl ChatBackendProvider for JsChatBackend {
                 .map(|claim| claim.text.len())
                 .sum::<usize>()
                 > MAX_INBOUND_BYTES
+            || request
+                .claims
+                .iter()
+                .any(|claim| claim.attachments.len() > MAX_INBOUND_ATTACHMENTS)
+            || request
+                .claims
+                .iter()
+                .map(|claim| attachment_data_bytes(&claim.attachments))
+                .fold(0usize, usize::saturating_add)
+                > MAX_INBOUND_ATTACHMENT_BYTES
         {
             return Err(ChatBackendError::Call(
                 "inbound claim limit exceeded".into(),
             ));
         }
+        self.refresh_session_workspace(session_id);
         let call = self.session_call(session_id);
         let receipt: crate::chatbackend_provider::inbound::InboundBoundaryReceipt = call_json(
             &call.vm,
@@ -743,6 +869,36 @@ impl ChatBackendProvider for JsChatBackend {
         })
     }
 
+    fn supports_history_page(&self) -> bool {
+        self.history_page && super::vm::has_method(&self.vm, "historyPage")
+    }
+
+    fn history_page(
+        &self,
+        session_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<HistoryPage, ChatBackendError> {
+        if !self.supports_history_page() {
+            return Err(ChatBackendError::Call(
+                "this chatBackend does not page older history".into(),
+            ));
+        }
+        let limit = history_page::clamp_limit(limit);
+        self.refresh_session_workspace(session_id);
+        let call = self.session_call(session_id);
+        let page: HistoryPage = call_json(
+            &call.vm,
+            "historyPage",
+            &[json!(session_id), json!(cursor), json!(limit)],
+        )
+        .map_err(|error| map_err("historyPage", error))?;
+        drop(call);
+        let mut page = page.bounded(limit).map_err(ChatBackendError::Call)?;
+        self.normalize_plugin_origins(&mut page.messages);
+        Ok(page)
+    }
+
     fn supports_completed_usage(&self) -> bool {
         super::vm::has_method(&self.vm, "completedUsage")
     }
@@ -778,9 +934,7 @@ impl ChatBackendProvider for JsChatBackend {
         deadline: std::time::Instant,
     ) -> Result<(), ChatBackendError> {
         let call = self.session_call(session_id);
-        let receipt = super::vm::call_json_interruptible::<
-            crate::chatbackend_provider::ChatBackendCloseReceipt,
-        >(
+        let raw = super::vm::call_json_interruptible::<serde_json::Value>(
             &call.vm,
             "closeSession",
             &[json!(session_id)],
@@ -788,14 +942,25 @@ impl ChatBackendProvider for JsChatBackend {
             deadline,
         )
         .map_err(|error| map_err("closeSession", error))?;
+        let preview = raw_reply_preview(&raw);
+        let receipt: crate::chatbackend_provider::ChatBackendCloseReceipt =
+            serde_json::from_value(raw).map_err(|error| {
+                ChatBackendError::Call(format!(
+                    "invalid closeSession reply (raw: {preview}): {error}"
+                ))
+            })?;
         if receipt.session_id != session_id || !receipt.process_exited {
-            return Err(ChatBackendError::Call(
-                "closeSession did not confirm the owned session process exit".into(),
-            ));
+            return Err(ChatBackendError::Call(format!(
+                "closeSession did not confirm the owned session process exit (raw: {preview})"
+            )));
         }
         drop(call);
         self.forget_session(session_id);
         Ok(())
+    }
+
+    fn retire_session(&self, session_id: &str) {
+        self.forget_session(session_id);
     }
 
     fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError> {
@@ -917,6 +1082,8 @@ impl ChatBackendProvider for JsChatBackend {
     }
 }
 
+#[cfg(test)]
+mod history_page_tests;
 #[cfg(test)]
 mod tests;
 

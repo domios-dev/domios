@@ -7,6 +7,8 @@ export type CoreAppAudience = "managers" | "all";
 
 export interface AppCliSpec {
   command: string;
+  entry?: string | null;
+  runtime?: string | null;
   help?: string | null;
 }
 
@@ -301,7 +303,10 @@ export interface ActiveAppInstance {
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
   backend_runtime?: AppBackendRuntimeInfo | null;
+  /** App URL for processes (CLIs, agents); never framed. */
   serve_url: string;
+  /** The same app on its own browser site, issued by the daemon; the only URL a frame loads. */
+  frame_url: string;
   controller_tab_id: string | null;
   controller_tab_title?: string | null;
   scope?: AppScope;
@@ -433,16 +438,43 @@ export type WorkspaceAppDockZone = "top" | "right" | "bottom" | "bottom-right";
 export type WorkspaceAppUndockTarget = "tab" | "floating";
 
 export interface WorkspaceAppPlacementEvent {
+  request_id?: string;
+  target_host_id?: string | null;
+  applied?: boolean;
   action: "dock" | "undock" | "focus";
   app_id: string;
   workspace_id: string;
   zone?: WorkspaceAppDockZone | null;
   target?: WorkspaceAppUndockTarget | null;
+  mode?: string | null;
   actor: "agent" | "owner";
   caller_tab_id?: string | null;
   reopen_collapsed?: boolean;
   ts?: number;
   peerId?: string | null;
+}
+
+export interface WorkspaceAppPlacementHostPayload {
+  host_id: string;
+  action: "upsert" | "remove";
+  stream_id?: string | null;
+}
+
+export interface WorkspaceAppPlacementResultPayload {
+  request_id: string;
+  host_id: string;
+  ok: boolean;
+  zone?: WorkspaceAppDockZone | null;
+  target?: WorkspaceAppUndockTarget | null;
+  mode?: string | null;
+  reopened_collapsed?: boolean;
+  error?: string | null;
+  message?: string | null;
+}
+
+export interface WorkspaceAppPlacementResultResponse {
+  ok: boolean;
+  delivered: boolean;
 }
 
 export interface WorkspaceAppOpenLinkEvent {
@@ -451,6 +483,7 @@ export interface WorkspaceAppOpenLinkEvent {
   workspace_id: string;
   slug: string;
   reused: boolean;
+  focus?: boolean;
   handle: string;
   object: string;
   sender_tab_id?: string | null;
@@ -625,7 +658,17 @@ export interface WorkspaceAppsClient {
   ): Promise<DropWorkspaceAppFilesResult>;
   updateInspectFrame?(appId: string, payload: WorkspaceAppInspectFramePayload): Promise<void>;
   submitInspectResult?(appId: string, payload: WorkspaceAppInspectResultPayload): Promise<void>;
-  localOrigin(): Promise<string>;
+  updatePlacementHost?(payload: WorkspaceAppPlacementHostPayload): Promise<void>;
+  submitPlacementResult?(
+    appId: string,
+    payload: WorkspaceAppPlacementResultPayload,
+  ): Promise<WorkspaceAppPlacementResultResponse | void>;
+  /**
+   * Local origin (issued by the daemon) under which `peerId`'s remote app `appId` is shown.
+   * With `frameId`, the daemon keeps that site up until {@link releaseLocalOrigin}.
+   */
+  localOrigin(peerId: string, appId: string, frameId?: string): Promise<string>;
+  releaseLocalOrigin?(peerId: string, appId: string, frameId: string): Promise<void>;
 }
 
 export type WorkspaceAppsClientOverride =

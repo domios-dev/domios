@@ -21,7 +21,14 @@ pub(crate) mod dictation;
 pub(crate) mod live_transcript;
 pub(crate) mod live_transcript_capture;
 mod plugin_view;
-pub use plugin_view::{plugin_view_call, recording_setup, recording_suggestion, remote_task_call};
+pub use plugin_view::{
+    plugin_action, plugin_view_call, recording_setup, recording_suggestion, remote_task_call,
+};
+mod chat_raw;
+pub use chat_raw::{
+    chat_raw_backfill, chat_raw_resume, chat_raw_start, chat_raw_stop, ChatBackfillBody,
+    ChatResumeBody, ChatSubscriptionBody,
+};
 mod session_transcript;
 pub use session_transcript::session_transcript;
 
@@ -36,7 +43,21 @@ pub async fn mux_state(
         .ensure_storage_available()
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
 
-    let (generation, json) = state.svc.published_mux_state_versioned();
+    let (generation, json) = match state.svc.published_mux_state_encoded() {
+        Some(published) => published,
+        None => {
+            // A status delta deferred the O(state) encode; keep it off the async runtime.
+            let svc = state.svc.clone();
+            tokio::task::spawn_blocking(move || svc.published_mux_state_versioned())
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Mux state encoding worker failed".to_string(),
+                    )
+                })?
+        }
+    };
     Ok(generation_response(&headers, generation, || {
         (
             [(axum::http::header::CONTENT_TYPE, "application/json")],
@@ -356,6 +377,11 @@ pub async fn events_stream(
     let caller = caller.map(|caller| caller.0);
     peer_events::validate_scope(&state, &q, caller.as_ref())?;
     let stream_scope = crate::stream_census::stream_scope_for_caller(caller.as_ref());
+    let placement_stream = crate::workspace_app_routes::placement::open_stream_for_events(
+        &state,
+        caller.as_ref(),
+        q.tab_id.as_deref(),
+    );
     let events = state.events.clone();
     let scope = q.scope;
     let tab = q.tab_id.clone();
@@ -364,6 +390,7 @@ pub async fn events_stream(
         q,
         &STREAMS,
         stream_scope,
+        placement_stream,
         move |event| peer_events::visible(&state, caller.as_ref(), scope, tab.as_deref(), event),
     ))
 }
@@ -378,6 +405,7 @@ pub(crate) fn events_sse(
         q,
         census,
         crate::stream_census::StreamScope::Local,
+        None,
         |_| true,
     )
 }
@@ -394,8 +422,22 @@ fn events_sse_filtered(
         q,
         census,
         crate::stream_census::StreamScope::Local,
+        None,
         visible,
     )
+}
+
+/// DEV: when an app event leaves the bus for this client's stream (see `[mux-timing]`).
+fn trace_app_event(se: &crate::events::SeqEvent) {
+    if let crate::events::SystemEvent::Generic { event_type, .. } = &se.event {
+        if event_type.starts_with("workspace-app-") {
+            log::debug!(
+                "[mux-timing] events-yield seq={} type={event_type} at_us={}",
+                se.seq,
+                crate::stream_mux::unix_micros()
+            );
+        }
+    }
 }
 
 fn events_sse_filtered_with_scope(
@@ -403,6 +445,7 @@ fn events_sse_filtered_with_scope(
     q: EventsStreamQuery,
     census: &StreamCensus,
     stream_scope: crate::stream_census::StreamScope,
+    placement_stream: Option<codeterm_service_core::service::workspace_apps::PlacementStreamGuard>,
     visible: impl Fn(&crate::events::SystemEvent) -> bool + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
     use crate::events::ReplayPlan;
@@ -421,6 +464,15 @@ fn events_sse_filtered_with_scope(
     let peer_scope = matches!(q.scope, Some(PeerEventScope::Peer));
 
     let stream = async_stream::stream! {
+        let placement_stream = placement_stream;
+        if !peer_scope {
+            if let Some(ref stream_guard) = placement_stream {
+                yield Ok(Event::default().data(serde_json::json!({
+                    "event_type": "placement-stream-ready",
+                    "data": { "stream_id": stream_guard.stream_id() },
+                }).to_string()));
+            }
+        }
         let (mut replayed_max, mut previous, replay) = match plan {
             ReplayPlan::FromNow => {
                 (0, None, Vec::new())
@@ -448,9 +500,13 @@ fn events_sse_filtered_with_scope(
         if peer_scope {
             replayed_max = replayed_max.max(watermark);
             previous = Some(replayed_max);
-            yield Ok(Event::default().data(serde_json::json!({
+            let mut frame = serde_json::json!({
                 "event_type": "peer-replay-complete", "data": null, "boot": boot, "seq": replayed_max,
-            }).to_string()));
+            });
+            if let Some(ref stream_guard) = placement_stream {
+                frame["stream_id"] = serde_json::json!(stream_guard.stream_id());
+            }
+            yield Ok(Event::default().data(frame.to_string()));
         }
         loop {
             match rx.recv().await {
@@ -460,6 +516,7 @@ fn events_sse_filtered_with_scope(
                     }
                     replayed_max = se.seq;
                     if !se.public || !event_matches_tab(&se.event, tab_id.as_deref()) || !visible(&se.event) { continue; }
+                    trace_app_event(&se);
                     yield Ok(event_frame(&se, previous, peer_scope.then_some(boot.as_str())));
                     previous = Some(previous.map_or(se.seq, |seq| seq.max(se.seq)));
                 }
@@ -723,54 +780,6 @@ pub async fn copy_image_to_clipboard(
 #[cfg(test)]
 mod tests;
 
-// ── chat-raw — the chat view's JSONL window + tailer, web edition ──
-
-/// Same semantics and result shape as the Tauri `chat_start`: returns the
-/// recent raw-JSONL window and installs the per-tab tailer whose deltas
-/// arrive as `tab-chat-msg-{id}` over the SSE stream.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatSubscriptionBody {
-    subscription_id: String,
-    known_window: Option<codeterm_service_core::service::tab_chat::results::KnownChatWindow>,
-}
-
-pub async fn chat_raw_start(
-    AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
-    Path(tab_id): Path<String>,
-    Json(body): Json<ChatSubscriptionBody>,
-) -> Result<axum::response::Response, (StatusCode, String)> {
-    use axum::response::IntoResponse;
-    let slot =
-        crate::request_bound::RequestSlot::acquire_when_available(format!("chat-start:{tab_id}"))
-            .await
-            .map_err(|(status, error)| (status, error.0.to_string()))?;
-    let svc = state.svc.clone();
-    let queued = std::time::Instant::now();
-    let payload = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        let queue_us = queued.elapsed().as_micros();
-        let result =
-            commands::chat_start_core(&svc, tab_id, body.subscription_id, body.known_window);
-        log::debug!(
-            "[chat_start.route] queue_us={} total_us={} ok={}",
-            queue_us,
-            queued.elapsed().as_micros(),
-            result.is_ok()
-        );
-        result.and_then(|result| serde_json::to_vec(&result).map_err(|error| error.to_string()))
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| (StatusCode::CONFLICT, e))?;
-    Ok((
-        [(axum::http::header::CONTENT_TYPE, "application/json")],
-        payload,
-    )
-        .into_response())
-}
-
 #[derive(serde::Deserialize)]
 pub struct TranscribeVoiceBody {
     pub path: String,
@@ -817,61 +826,6 @@ pub async fn plugin_snapshot(
     })
     .await
     .map(Json)
-}
-
-/// Web-mirror twin of the `plugin_manager_action` Tauri command.
-pub async fn plugin_action(
-    AxumState(state): AxumState<AppState>,
-    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
-    Json(action): Json<commands::plugins::PluginManagerAction>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if action.kind == "permission"
-        && action.permission.as_deref() == Some("local_recording")
-        && !matches!(
-            caller,
-            Some(axum::Extension(crate::auth::CallerIdentity::Local))
-        )
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "Recording permissions require the local owner".into(),
-        ));
-    }
-    let is_agent_tab = matches!(
-        caller,
-        Some(axum::Extension(crate::auth::CallerIdentity::Tab(_)))
-    );
-    // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
-    let svc = state.svc.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        if is_agent_tab && action.kind == "install" {
-            codeterm_service_core::service::workspace_apps::channel_apps::with_agent_plugin_install_guard(
-                || commands::plugins::run_action(action, svc.as_ref()),
-            )
-        } else {
-            commands::plugins::run_action(action, svc.as_ref())
-        }
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| {
-        if let Some(message) =
-            codeterm_service_core::service::workspace_apps::channel_apps::strip_consent_required_error(&e)
-        {
-            (
-                StatusCode::FORBIDDEN,
-                serde_json::json!({
-                    "error": "consent_required",
-                    "message": message,
-                })
-                .to_string(),
-            )
-        } else {
-            (StatusCode::INTERNAL_SERVER_ERROR, e)
-        }
-    })?;
-    commands::plugins::invalidate_plugin_snapshot();
-    Ok(Json(result))
 }
 
 #[derive(serde::Deserialize)]
@@ -1100,63 +1054,6 @@ pub async fn open_chat_backend_tab(
         (status, e)
     })?;
     Ok(Json(serde_json::json!({ "tab_id": handle.tab_id })))
-}
-
-pub async fn chat_raw_stop(
-    AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
-    Path(tab_id): Path<String>,
-    Json(body): Json<ChatSubscriptionBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    state.svc.chat_registry.stop(&tab_id, &body.subscription_id);
-    Ok(Json(serde_json::json!({"ok": true})))
-}
-
-#[derive(Deserialize)]
-pub struct ChatBackfillBody {
-    before_offset: u64,
-    offset_kind: Option<codeterm_service_core::service::tab_chat::results::ChatOffsetKind>,
-}
-
-#[derive(Deserialize)]
-pub struct ChatResumeBody {
-    cursor: String,
-}
-
-pub async fn chat_raw_resume(
-    AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
-    Path(tab_id): Path<String>,
-    Json(body): Json<ChatResumeBody>,
-) -> Result<
-    Json<codeterm_service_core::service::tab_chat::resume::ChatResumeResult>,
-    (StatusCode, String),
-> {
-    let svc = state.svc.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab_chat::resume::resume(&svc, &tab_id, &body.cursor)
-    })
-    .await
-    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-    .map_err(|error| (StatusCode::CONFLICT, error))?;
-    Ok(Json(result))
-}
-
-pub async fn chat_raw_backfill(
-    AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
-    Path(tab_id): Path<String>,
-    Json(body): Json<ChatBackfillBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let svc = state.svc.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        commands::chat_backfill_core(&svc, tab_id, body.before_offset, body.offset_kind)
-            .map(|result| serde_json::to_value(result).unwrap_or_default())
-    })
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| (StatusCode::CONFLICT, e))?;
-    Ok(Json(result))
 }
 
 pub async fn agent_runtime_retry(

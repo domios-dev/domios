@@ -133,6 +133,29 @@ fn selected(session: &Session) -> bool {
         .is_some_and(|capability| enabled(&capability))
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) {
+    if row.tool_status.as_deref() != Some("running") {
+        return (row, false);
+    }
+    row.tool_status = Some("interrupted".into());
+    row.tool_interrupted = Some(true);
+    row.tool_completed_at_ms = row.tool_completed_at_ms.or(Some(at));
+    (row, true)
+}
+
+pub(super) fn settle_restored_rows(rows: Vec<ChatMsg>, at: u64) -> Vec<ChatMsg> {
+    rows.into_iter()
+        .map(|row| settle_restored_row(row, at).0)
+        .collect()
+}
+
 pub(crate) fn persisted(
     provider: &str,
     thread: &str,
@@ -142,7 +165,10 @@ pub(crate) fn persisted(
         return Ok(None);
     }
     match chatbackend_history::read_tail(&chatbackend_history::runtime_path(provider, thread)) {
-        Ok(window) => Ok(Some(window.keep_last(REREADABLE_CACHE_ROWS).messages)),
+        Ok(window) => Ok(Some(settle_restored_rows(
+            window.keep_last(REREADABLE_CACHE_ROWS).messages,
+            now_ms(),
+        ))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -185,7 +211,8 @@ pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Opt
         provider, thread,
     )) {
         Ok(window) => {
-            let rows = window.keep_last(REREADABLE_CACHE_ROWS).messages;
+            let rows =
+                settle_restored_rows(window.keep_last(REREADABLE_CACHE_ROWS).messages, now_ms());
             Ok((!rows.is_empty()).then_some(rows))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -264,6 +291,7 @@ pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Optio
         chatbackend_history::runtime_path(provider, thread),
         chatbackend_history::archive_path(provider, thread),
     ])
+    .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
 }
 
 fn merged_logs(paths: &[PathBuf]) -> std::io::Result<Option<Vec<ChatMsg>>> {
@@ -337,11 +365,8 @@ fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
 
 /// Mid-turn append, off the event loop and rate-limited before any other work.
 pub(crate) fn archive_tick(session: &Arc<Session>) {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
-    if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms) || !selected(session)
+    if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms())
+        || !selected(session)
     {
         return;
     }
@@ -399,6 +424,17 @@ pub(super) fn apply_restored_rows(
     rows: Vec<ChatMsg>,
     is_current: impl Fn() -> bool,
 ) -> Result<u64, RuntimeFailure> {
+    apply_restored_rows_at(cache, maps, context, rows, now_ms(), is_current)
+}
+
+pub(super) fn apply_restored_rows_at(
+    cache: &Mutex<ItemCache>,
+    maps: &Mutex<events::RuntimeMaps>,
+    context: &RuntimeContext,
+    rows: Vec<ChatMsg>,
+    at: u64,
+    is_current: impl Fn() -> bool,
+) -> Result<u64, RuntimeFailure> {
     let thread = context
         .thread_id
         .as_deref()
@@ -406,9 +442,23 @@ pub(super) fn apply_restored_rows(
     if !is_current() {
         return Err(RuntimeFailure::Superseded);
     }
+    let mut settled = Vec::new();
+    let rows: Vec<ChatMsg> = rows
+        .into_iter()
+        .map(|row| {
+            let (row, changed) = settle_restored_row(row, at);
+            if changed {
+                settled.push(row.clone());
+            }
+            row
+        })
+        .collect();
     let ordinal = {
         let mut cache = cache.lock();
         cache.restore_transcript(rows.clone());
+        if !settled.is_empty() {
+            cache.mark_archive_rows(&settled);
+        }
         cache.next_ordinal()
     };
     for row in rows {

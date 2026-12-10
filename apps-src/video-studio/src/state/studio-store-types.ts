@@ -159,6 +159,8 @@ export interface StudioStoreState {
   // Lifecycle & Networking
   initializeStudio: (initialSlug?: string | null) => Promise<void>;
   refreshProjects: () => Promise<void>;
+  /** Settings moved the projects folder: list it again and leave a project that is no longer there. */
+  reopenProjectsFolder: () => Promise<void>;
   loadProject: (slug: string) => Promise<void>;
   refreshActiveProjectSilently: (slug?: string, followClipIds?: string[]) => Promise<void>;
   createProject: (req: CreateProjectRequest) => Promise<ProjectState | null>;

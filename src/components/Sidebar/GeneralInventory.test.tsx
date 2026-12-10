@@ -211,7 +211,7 @@ test("General inventory places APPS first before JOBS, SERVICES, and UTILITIES a
     icon: "music",
     saved: true,
     source: { kind: "dir" as const, path: "/tmp/music-pad" },
-    serve_url: "http://127.0.0.1:45123/index.html",
+    serve_url: "http://127.0.0.1:45123/index.html", frame_url: "http://127.0.0.1:45123/index.html",
     controller_tab_id: null,
     scope: { kind: "general" as const },
     revision: 1,
@@ -260,6 +260,32 @@ test("General inventory places APPS first before JOBS, SERVICES, and UTILITIES a
     assert.equal(rows[1].getAttribute("data-running"), "true");
     assert.ok(rows[1].querySelector('[data-testid="scoped-app-running"]'));
   } finally {
+    await view.close();
+  }
+});
+
+test("a paired machine's General shows that machine's jobs and services, and its jobs open on that machine", async () => {
+  localStorage.clear();
+  const requested: unknown[] = [];
+  const onRequest = (event: Event) => requested.push((event as CustomEvent).detail);
+  window.addEventListener("codeterm:open-job", onRequest);
+  const view = await mount(<GeneralInventorySections folded peer={{ peerId: "remote", name: "Remote machine" }}
+    generalWorkspaceId="peer-general" workspaces={workspaces} teams={teams} tabs={tabs}
+    inventory={{ services: [daemon, remoteDaemon, schedule], peers: [], thisMachine: { name: "Local", ip: "" }, loading: false, error: null, loaded: true, refresh: () => {} }}
+    jobs={mergeJobs(NO_JOBS_FILTER, [{ ...teamCron, id: "peer-cron", name: "Nightly sync", workspace_id: "peer-general" }], [])}
+    onCloseTab={() => {}} onRenameTab={() => {}} onNavigate={() => {}} />);
+  try {
+    const tiles = view.host.querySelector('[role="group"][aria-label="Remote machine"]');
+    assert.ok(tiles, "tiles name the paired machine, not this one");
+    assert.equal(view.host.querySelector('[data-testid="general-tile-jobs"]')?.getAttribute("aria-label"), "Jobs, 1");
+    assert.equal(view.host.querySelector('[data-testid="general-tile-services"]')?.getAttribute("aria-label"), "Services, 1");
+    assert.equal(view.host.querySelector('[data-testid="general-inventory-fold"]'), null, "this machine's utility shells never show under another machine");
+    const job = view.host.querySelector<HTMLButtonElement>('button[aria-label="Open job Nightly sync on Remote machine"]');
+    assert.ok(job);
+    await act(async () => job.click());
+    assert.deepEqual(requested, [{ workspaceId: "peer-general", target: { teamId: null, cronId: "peer-cron" }, peerId: "remote", peerName: "Remote machine" }]);
+  } finally {
+    window.removeEventListener("codeterm:open-job", onRequest);
     await view.close();
   }
 });

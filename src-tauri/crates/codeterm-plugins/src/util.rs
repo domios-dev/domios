@@ -80,10 +80,15 @@ pub(super) fn local_path_from_url(value: &str) -> Option<PathBuf> {
     }
 }
 
+/// Short random suffix for scratch dirs: full UUIDs nested twice overflowed Windows MAX_PATH.
+pub(crate) fn short_scratch_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
+}
+
 pub(super) fn clone_git_channel(source: &ChannelSource, cache_path: &Path) -> Result<(), String> {
     // Unique scratch dir per clone: a fixed "<cache>.git-clone" let racing clones of one
     // channel share a working tree and corrupt each other's git metadata.
-    let tmp = cache_path.with_extension(format!("git-clone-{}", uuid::Uuid::new_v4()));
+    let tmp = cache_path.with_extension(format!("clone-{}", short_scratch_id()));
     if tmp.exists() {
         fs::remove_dir_all(&tmp).map_err(|e| format!("clear {}: {e}", tmp.display()))?;
     }
@@ -120,30 +125,6 @@ fn clone_git_channel_into(
         fs::rename(tmp, cache_path).map_err(|e| format!("rename channel cache: {e}"))?;
     }
     Ok(())
-}
-
-pub(super) fn safe_channel_name(value: &str) -> String {
-    let leaf = Path::new(value)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(value);
-    let out = leaf
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>()
-        .trim_matches('-')
-        .to_string();
-    if out.is_empty() {
-        "channel".to_string()
-    } else {
-        out
-    }
 }
 
 pub(super) fn validate_relative_path(path: &str) -> Result<(), String> {

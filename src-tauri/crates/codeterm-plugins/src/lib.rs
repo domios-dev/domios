@@ -26,8 +26,8 @@ mod agent_surface;
 mod archive_channel;
 mod channel;
 pub use channel::{
-    channel_kind, fetch_channel, materialize_channel, refresh_fetched_channel,
-    refresh_materialized_channel, validate_channel_name,
+    channel_kind, fetch_channel, materialize_channel, official_channel_url,
+    refresh_fetched_channel, refresh_materialized_channel, validate_channel_name,
 };
 mod channel_failure;
 pub use channel_failure::{ChannelFailure, ChannelFailureKind};
@@ -39,7 +39,7 @@ mod install_swap;
 mod lifecycle;
 pub use lifecycle::{
     with_install_lifecycle, with_install_verifier, InstallLifecycle, InstallOperation,
-    InstallVerifier, Reload,
+    InstallVerifier, Reload, StagedInstallProvenance,
 };
 mod list;
 mod provenance;
@@ -49,6 +49,7 @@ mod staging;
 mod state;
 mod types;
 pub use types::{
+    canonical_identifier_eq, is_official_channel_name, is_reserved_system_id,
     CachedChannelSnapshot, ChannelAppEntry, ChannelDiffRow, ChannelKind, ChannelListRow,
     ChannelManifest, ChannelPlugin, InstallSource, InstalledPluginRow,
     OFFICIAL_PLUGIN_CHANNEL_NAME,
@@ -325,7 +326,13 @@ pub fn retire_unshipped_system_plugins(ctx: PluginCtx) -> Result<Vec<String>, St
 
 pub fn cleanup_stale_staging(ctx: PluginCtx) -> Result<(), String> {
     let _guard = enter_ctx(ctx);
-    staging::cleanup_stale(&plugins_root())
+    let plugin_result = staging::cleanup_stale(&plugins_root());
+    let channel_result = staging::cleanup_stale_channels(&channels_root());
+    match (plugin_result, channel_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(plugins_err), Err(channels_err)) => Err(format!("{plugins_err}; {channels_err}")),
+    }
 }
 
 /// Checks whether `id` may be installed as a third-party local `.dompl` package:
@@ -371,6 +378,16 @@ pub fn read_cached_channel_snapshot(data_root: &Path, channel_name: &str) -> Cac
         version: None,
     });
     channel::read_cached_channel_snapshot_in_ctx(channel_name)
+}
+
+/// True only when `channel_name` is an official channel (`codeterm-core`, `codeterm-plugins`)
+/// resolving to its official URL; never decided from a plugin id.
+pub fn is_registered_official_channel(data_root: &Path, channel_name: &str) -> bool {
+    let _guard = enter_ctx(PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: None,
+    });
+    channel::is_registered_official_channel_in_ctx(channel_name)
 }
 
 /// Resolves a channel plugin's validated relative path string (rejecting path traversal).

@@ -655,3 +655,145 @@ fn chatbackend_sink_does_not_publish_a_failed_persistence() {
     sink.emit("tab", vec![msg("id", "not persisted")], None);
     assert_eq!(inner.emits.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
+
+/// A chat backend bound to its tab, publishing through the production sink chain.
+struct BackendStream {
+    fixture: crate::service::test_fixture::ServiceFixture,
+    tab_id: String,
+    sink: ChatBackendStructuredSink,
+    _dir: tempfile::TempDir,
+}
+
+impl BackendStream {
+    fn new() -> Self {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        {
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.agent_session_id = Some("backend-session".into());
+            tab.session_binding_nonce = Some("backend-nonce".into());
+        }
+        let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        let dir = tempfile::tempdir().unwrap();
+        let sink = ChatBackendStructuredSink {
+            inner: make_sink(
+                fixture.service.lifecycle_journal.clone(),
+                &fixture.service,
+                fixture.service.mux.clone(),
+                Some("backend-session".into()),
+                Some("backend-nonce".into()),
+                None,
+            ),
+            history: Arc::new(parking_lot::Mutex::new(
+                chatbackend_history::ChatBackendHistory::open_at(dir.path().join("s.jsonl")),
+            )),
+        };
+        Self {
+            fixture,
+            tab_id,
+            sink,
+            _dir: dir,
+        }
+    }
+
+    fn poll(&self, rows: Vec<ChatMsg>) -> serde_json::Value {
+        self.sink.emit(&self.tab_id, rows, None);
+        let event = format!("tab-chat-msg-{}", self.tab_id);
+        let events = self.fixture.ui.0.lock();
+        let (_, payload) = events
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == event)
+            .unwrap();
+        payload.clone()
+    }
+}
+
+fn contents(event: &serde_json::Value) -> Vec<&str> {
+    let rows = event["messages"].as_array().unwrap();
+    rows.iter()
+        .map(|row| row["content"].as_str().unwrap())
+        .collect()
+}
+
+fn appended(event: &serde_json::Value) -> Vec<(&str, u64, &str)> {
+    let Some(appends) = event.get("appends") else {
+        return Vec::new();
+    };
+    let appends = appends.as_array().unwrap();
+    appends
+        .iter()
+        .map(|append| {
+            assert_eq!(append["field"], "content");
+            (
+                append["id"].as_str().unwrap(),
+                append["base_len"].as_u64().unwrap(),
+                append["append"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn chatbackend_rows_that_grow_go_out_as_appends_after_one_full_row() {
+    let backend = BackendStream::new();
+    let thinking = |content: &str| ChatMsg {
+        id: "think".into(),
+        kind: "thinking".into(),
+        ..msg("", content)
+    };
+    let first = backend.poll(vec![msg("answer", "Hel")]);
+    assert_eq!((contents(&first), appended(&first)), (vec!["Hel"], vec![]));
+    let grown = backend.poll(vec![msg("answer", "Hello")]);
+    assert_eq!(
+        (contents(&grown), appended(&grown)),
+        (vec![], vec![("answer", 3, "lo")])
+    );
+    let mixed = backend.poll(vec![thinking("plan"), msg("answer", "Hello!")]);
+    assert_eq!(
+        (contents(&mixed), appended(&mixed)),
+        (vec!["plan"], vec![("answer", 5, "!")])
+    );
+    let repeated = backend.poll(vec![msg("answer", "Hello!"), msg("answer", "Hello!!")]);
+    assert_eq!(
+        (contents(&repeated), appended(&repeated)),
+        (vec!["Hello!", "Hello!!"], vec![]),
+        "an append never resolves against a row of its own event"
+    );
+    let after_repeat = backend.poll(vec![msg("answer", "Hello!!?")]);
+    assert_eq!(contents(&after_repeat), vec!["Hello!!?"]);
+    let resumed = backend.poll(vec![msg("answer", "Hello!!?!"), thinking("plan more")]);
+    assert_eq!(
+        appended(&resumed),
+        vec![("answer", 8, "!"), ("think", 4, " more")]
+    );
+    let rewritten = backend.poll(vec![msg("answer", "rewritten")]);
+    assert_eq!(contents(&rewritten), vec!["rewritten"]);
+}
+
+#[test]
+fn a_chatbackend_transcript_batch_tracks_only_its_newest_rows() {
+    let backend = BackendStream::new();
+    let transcript: Vec<_> = (0..append::ROWS_PER_STREAM + 2)
+        .map(|index| msg(&format!("row-{index}"), "x"))
+        .collect();
+    let first = backend.poll(transcript);
+    assert_eq!(
+        first["messages"].as_array().unwrap().len(),
+        append::ROWS_PER_STREAM + 2
+    );
+    let newest = format!("row-{}", append::ROWS_PER_STREAM + 1);
+    let older = backend.poll(vec![msg("row-0", "xy"), msg(&newest, "xy")]);
+    assert_eq!(contents(&older), vec!["xy"], "an untracked row is full");
+    assert_eq!(appended(&older), vec![(newest.as_str(), 1, "y")]);
+    crate::service::tab_chat::structured_sink::seed_snapshot(
+        &backend.tab_id,
+        Some("backend-session"),
+        Some("backend-nonce"),
+        &[],
+    );
+    let after_snapshot = backend.poll(vec![msg(&newest, "xyz")]);
+    assert_eq!(
+        (contents(&after_snapshot), appended(&after_snapshot)),
+        (vec!["xyz"], vec![])
+    );
+}

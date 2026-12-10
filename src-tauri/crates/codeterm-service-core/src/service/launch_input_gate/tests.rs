@@ -952,6 +952,35 @@ fn composer_evidence_wins_at_the_deadline_without_elapsed_success() {
 }
 
 #[test]
+fn directory_trust_and_pending_prompt_surface_structured_refusal_at_deadline() {
+    let mut trust = input_observation();
+    trust.directory_trust_prompt = true;
+    trust.composer_ready = false;
+    assert_eq!(
+        decide_launch_input_at_deadline(trust, LaunchInputMode::Standard, true, true, true),
+        Err(LaunchInputRefusal::DirectoryTrustPrompt)
+    );
+    assert_eq!(
+        LaunchInputRefusal::DirectoryTrustPrompt.reason(),
+        "active directory-trust prompt"
+    );
+
+    let mut pending = input_observation();
+    pending.pending_prompt = true;
+    pending.composer_ready = false;
+    assert_eq!(
+        decide_launch_input_at_deadline(
+            pending,
+            LaunchInputMode::LazySessionStart,
+            true,
+            true,
+            true
+        ),
+        Err(LaunchInputRefusal::PendingPrompt)
+    );
+}
+
+#[test]
 fn prompt_line_composer_is_ready_on_the_last_nonblank_row() {
     let ready = codeterm_pty::pty::screen_state::ComposerInputState {
         alternate_screen: false,

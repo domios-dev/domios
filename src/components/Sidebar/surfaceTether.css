@@ -179,9 +179,11 @@
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment > div {
   display: contents;
 }
+/* Chips keep their natural width and wrap to the next line; only a chip wider than the row truncates. */
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
+  max-width: 100%;
   min-height: 22px;
   padding: 2px 9px 2px 7px !important;
   border-radius: 999px;
@@ -224,10 +226,9 @@
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:hover [data-testid="tab-title"] {
   color: var(--ct-fg);
 }
-/* One line of chips: they share the row and their names truncate rather than wrap onto a second line. */
+/* Chips keep their natural width and wrap onto additional lines instead of squeezing into one row. */
 .sidebar-surface-attachments.sidebar-surface-attachments:not([data-touch-mode="true"] *) {
-  flex-wrap: nowrap;
-  overflow: hidden;
+  flex-wrap: wrap;
 }
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
   padding: 2px 8px 2px 6px !important;
@@ -249,11 +250,11 @@
   padding: 5px 12px 9px;
 }
 /* Sortable wrappers keep a real box (a display: contents wrapper has no rect, so a drag would lift from the top
-   of the window); they are shrink-to-fit flex items, and the chip inside sizes by its content. */
+   of the window); they keep their natural width and wrap instead of shrinking, capped at the row width. */
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment,
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-surface-attachment > div {
   display: block;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
 }

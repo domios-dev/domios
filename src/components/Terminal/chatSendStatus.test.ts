@@ -3,13 +3,13 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, test, vi } from "vitest";
 
-import { applyDeliveryStatus, canDeleteChatSend, deliveryError, deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canDeleteChatSend, deliveryError, deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { encodeChatSend } from "./chatSendDurableModel";
 import { __setInvokeForTest } from "../../lib/bridge";
 import { readRemoteChatStatus, resetRemoteChatStatus, updateRemoteChatPeers } from "../../lib/remoteChatStatus";
 import { createPeerEventRail, peerEventRail } from "../../lib/peerEventRail";
 import type { TransportClient } from "../../lib/transportClient";
-import { deleteTrackedChatMessage, isProvenAdmissionRefusal, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
+import { deleteTrackedChatMessage, holdChatSendAdmission, isProvenAdmissionRefusal, reconcileTrackedChatMessages, sendTrackedChatMessage, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
 import { addChatSend, beginChatSendRetry, forgetChatSendsInMemory, observeDeliveryStatus, readChatSends,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
@@ -400,6 +400,9 @@ test("only proven pre-admission refusal allows Retry", () => {
   assert.equal(isProvenAdmissionRefusal(new Error("user send capacity: 32 unsettled admissions")), true);
   assert.equal(isProvenAdmissionRefusal(new Error("The message recipient changed while preparing the message.")), true);
   assert.equal(isProvenAdmissionRefusal(new Error("Context compaction must use the runtime compact control action")), true);
+  assert.equal(isProvenAdmissionRefusal(new Error("chat_backend_inbound_plain_text_required_before_admission")), true);
+  assert.equal(isProvenAdmissionRefusal(new Error("Image was not sent: file missing")), true);
+  assert.equal(isProvenAdmissionRefusal(new Error("Attachment was not sent: file missing")), true);
   assert.equal(isProvenAdmissionRefusal(new Error("admission_unknown: recipient response lost")), false);
   assert.equal(isProvenAdmissionRefusal(new Error("admission_unknown: durability could not be qualified")), false);
   assert.equal(isProvenAdmissionRefusal(new TypeError("Failed to fetch")), false);
@@ -628,4 +631,92 @@ test("remote composite tab normalizes raw-tab receipts and reconciles delivered 
   } finally {
     __setInvokeForTest(null);
   }
+});
+
+test("an overflow resync on a still-open stream reads the send ledger exactly once", async () => {
+  const { fireResync } = await import("../../lib/resync");
+  const tabId = "resync-tab";
+  await ensureChatSendTabHydrated(tabId);
+  let reads = 0;
+  __setInvokeForTest(async <T,>(command: string) => {
+    if (command === "chat_send_status") reads++;
+    return (command === "chat_send_queue" ? { items: [], claimed: [], edits: [] } : []) as T;
+  });
+  const refreshes: Promise<ChatSendStatus[]>[] = [];
+  function Chat() {
+    useChatSendStatusSubscription(tabId, observeDeliveryStatus, () => { refreshes.push(reconcileTrackedChatMessages(tabId)); });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await act(async () => root.render(createElement(Chat)));
+    await act(async () => { await Promise.all(refreshes); });
+    const settled = reads;
+    await act(async () => {
+      fireResync("overflow");
+      await Promise.all(refreshes);
+    });
+    assert.equal(reads, settled + 1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a bubble still being prepared stays sending through a reconcile until its own request settles it", async () => {
+  const tabId = "preparing-admission";
+  addChatSend(tabId, { id: "prep-bubble", correlationId: "prep-token", content: "opaque", sentAtMs: 1 });
+  addChatSend(tabId, { id: "lost-bubble", correlationId: "lost-token", content: "opaque", sentAtMs: 2 });
+  const release = holdChatSendAdmission(tabId, "prep-token");
+  const releaseLost = holdChatSendAdmission(tabId, "lost-token");
+  const written: ChatSendStatus = { tab_id: tabId, send_id: "prep-tx", correlationId: "prep-token", state: "written",
+    sequence: 1, ledger_id: "ledger", retained_from: 1, error: null };
+  let statuses: ChatSendStatus[] = [];
+  const queried: unknown[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_admissions") {
+      queried.push(args?.clientTokens);
+      return (args?.clientTokens as string[]).map(correlationId => ({ correlationId, evidence: "absent" })) as T;
+    }
+    if (command === "chat_send_text") return written as T;
+    if (command === "chat_send_status") return statuses as T;
+    return [] as T;
+  });
+  const state = (id: string) => deliveryPresentation(readChatSends(tabId).find(send => send.id === id)!);
+  try {
+    await reconcileTrackedChatMessages(tabId);
+    assert.deepEqual(queried, []);
+    assert.equal(state("prep-bubble"), "sending");
+    await sendTrackedChatMessage(tabId, "prep-token", "opaque");
+    assert.equal(state("prep-bubble"), "written");
+    releaseLost();
+    statuses = [{ ...written, state: "delivered", sequence: 2 }];
+    await reconcileTrackedChatMessages(tabId);
+    assert.equal(state("prep-bubble"), "delivered");
+    assert.deepEqual(queried, [["lost-token"]]);
+    assert.equal(state("lost-bubble"), "uncertain");
+  } finally { release(); releaseLost(); }
+});
+
+test("a retried bubble stays sending through a reconcile while its retry is prepared", async () => {
+  const tabId = "preparing-retry";
+  addChatSend(tabId, { id: "retry-bubble", correlationId: "failed-token", content: "opaque", sentAtMs: 1,
+    requestFailed: true, requestError: "opaque refusal" });
+  const retried = beginChatSendRetry(tabId, "retry-bubble")!;
+  const release = holdChatSendAdmission(tabId, retried.correlationId!);
+  const queried: unknown[] = [];
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_admissions") { queried.push(args?.clientTokens); return [] as T; }
+    if (command === "chat_send_text") return { tab_id: tabId, send_id: "retry-tx", correlationId: retried.correlationId,
+      state: "written", sequence: 1, ledger_id: "ledger", retained_from: 1, error: null } as T;
+    return [] as T;
+  });
+  try {
+    await reconcileTrackedChatMessages(tabId);
+    assert.deepEqual(queried, []);
+    assert.equal(deliveryPresentation(readChatSends(tabId)[0]), "sending");
+    await sendTrackedChatMessage(tabId, retried.correlationId!, "opaque");
+    assert.equal(deliveryPresentation(readChatSends(tabId)[0]), "written");
+  } finally { release(); }
 });

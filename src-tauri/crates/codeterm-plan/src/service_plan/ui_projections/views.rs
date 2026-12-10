@@ -19,6 +19,10 @@ pub struct PlanHeaderView {
     pub mode: PlanMode,
     pub planning_state: crate::plan::planning_state::PlanningState,
     pub team_id: Option<String>,
+    /// The Team that closed while this plan was bound to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub closed_team_id: Option<String>,
     pub canvas: PlanCanvas,
 }
 

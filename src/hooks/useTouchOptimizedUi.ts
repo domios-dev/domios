@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { IS_WEB } from "../lib/webApi";
 
 export function shouldUseTouchOptimizedUi(isWeb: boolean, pointerCoarse: boolean, hoverNone: boolean): boolean {
@@ -15,24 +15,42 @@ function detectTouchOptimizedUi(): boolean {
   );
 }
 
+// One media-query and resize subscription shared by every consumer, instead of three listeners per mounted control.
+const subscribers = new Set<() => void>();
+let current = false;
+let stopWatching: (() => void) | null = null;
+
+function update() {
+  const next = detectTouchOptimizedUi();
+  if (next === current) return;
+  current = next;
+  for (const notify of subscribers) notify();
+}
+
+function startWatching(): () => void {
+  const queries = [window.matchMedia("(pointer: coarse)"), window.matchMedia("(hover: none)")];
+  for (const query of queries) query.addEventListener("change", update);
+  window.addEventListener("resize", update);
+  return () => {
+    for (const query of queries) query.removeEventListener("change", update);
+    window.removeEventListener("resize", update);
+  };
+}
+
+function subscribe(notify: () => void): () => void {
+  subscribers.add(notify);
+  if (!stopWatching && typeof window !== "undefined") {
+    current = detectTouchOptimizedUi();
+    stopWatching = startWatching();
+  }
+  return () => {
+    subscribers.delete(notify);
+    if (subscribers.size === 0) { stopWatching?.(); stopWatching = null; }
+  };
+}
+
+const snapshot = () => (stopWatching ? current : detectTouchOptimizedUi());
+
 export function useTouchOptimizedUi(): boolean {
-  const [enabled, setEnabled] = useState(detectTouchOptimizedUi);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const queries = [
-      window.matchMedia("(pointer: coarse)"),
-      window.matchMedia("(hover: none)"),
-    ];
-    const update = () => setEnabled(detectTouchOptimizedUi());
-    update();
-    for (const query of queries) query.addEventListener("change", update);
-    window.addEventListener("resize", update);
-    return () => {
-      for (const query of queries) query.removeEventListener("change", update);
-      window.removeEventListener("resize", update);
-    };
-  }, []);
-
-  return enabled;
+  return useSyncExternalStore(subscribe, snapshot, () => false);
 }

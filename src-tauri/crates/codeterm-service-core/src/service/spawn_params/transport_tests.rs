@@ -364,13 +364,10 @@ fn runtime_routing_refuses_a_spec_without_original_parameters() {
 fn single_binary_runtime_preflights_declared_install_dirs_and_recovers_without_restart() {
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
 
+    let install_temp = tempfile::tempdir().unwrap();
+    let install_dir = install_temp.path().to_path_buf();
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    let install_dir = std::env::temp_dir().join(format!(
-        "domios_runtime_install_dir_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&install_dir).unwrap();
     let binary = format!("domios_rt_cli_{}", uuid::Uuid::new_v4().simple());
     #[cfg(windows)]
     let binary_path = install_dir.join(format!("{binary}.cmd"));
@@ -443,7 +440,6 @@ fn single_binary_runtime_preflights_declared_install_dirs_and_recovers_without_r
             .classify_spawn_target_for_params(provider_id, &params),
         Ok(true)
     );
-    let _ = std::fs::remove_dir_all(&install_dir);
 }
 
 #[test]

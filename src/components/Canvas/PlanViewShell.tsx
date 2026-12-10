@@ -5,6 +5,7 @@ import { PlanViewModeSwitch, type TemporaryModeTab } from "./PlanViewModeSwitch"
 import type { PlanViewSurfaceProps } from "./planViewSurfaceProps";
 import type { CanvasWorkspaceTarget } from "./canvasFocusStore";
 import { MissionControlPlanSurface } from "./missionControl/MissionControlPlanSurface";
+import { resolveBoardTeam } from "./missionControl/boardTeamResolution";
 import { TeamAppsView } from "./missionControl/TeamAppsView";
 import { JobsView } from "../Jobs/JobsView";
 import {
@@ -109,7 +110,12 @@ export function PlanViewShell(props: PlanViewSurfaceProps) {
     && selected !== "jobs"
     && selected !== TASK_SEGMENT_VALUE,
   );
-  const effectiveTeamId = props.teamId ?? props.plans.find((plan) => plan.team_id)?.team_id ?? null;
+  const effectiveTeamId = resolveBoardTeam({
+    requestedTeamId: props.teamId,
+    listedPlanTeamId: props.plans.find((plan) => plan.team_id)?.team_id,
+    workspaceId: props.workspaceId,
+    teams: props.teams,
+  }).teamId;
   const fullPlans = fullQuery?.plans ?? props.plans;
   const fullProps: PlanViewSurfaceProps = {
     ...props,

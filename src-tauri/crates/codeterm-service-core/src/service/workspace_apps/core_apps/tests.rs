@@ -122,6 +122,8 @@ fn core_apps_parse_defaults_metadata_and_serve_embedded_assets() {
         descs[0].cli,
         Some(AppCliSpec {
             command: "domios canvas".into(),
+            entry: None,
+            runtime: None,
             help: Some("domios canvas --help".into()),
         })
     );

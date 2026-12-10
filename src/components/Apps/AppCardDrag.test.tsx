@@ -32,7 +32,7 @@ const running: ActiveAppInstance = {
   title: "Canvas",
   saved: false,
   source: { kind: "url", url: "https://example.test" },
-  serve_url: "https://example.test",
+  serve_url: "https://example.test", frame_url: "https://example.test",
   controller_tab_id: null,
   revision: 1,
   created_at: 1,

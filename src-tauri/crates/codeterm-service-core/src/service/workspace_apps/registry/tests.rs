@@ -394,7 +394,11 @@ fn crashed_backend_emits_updated_event_serves_502_and_recovers_after_stop() {
         registry.attach_backend_exit_listener(&fixture.service, &inst.app_id, &backend);
     }
 
-    let port = registry.server_port().expect("app server port");
+    let app_base = inst
+        .serve_url
+        .split_once("/apps/")
+        .map(|(origin, _)| origin.to_string())
+        .expect("app serve URL");
     let client = reqwest::blocking::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
@@ -402,7 +406,7 @@ fn crashed_backend_emits_updated_event_serves_502_and_recovers_after_stop() {
         .unwrap();
 
     // Trigger unexpected backend crash.
-    let crash_url = format!("http://127.0.0.1:{port}/apps/{}/api/crash", inst.app_id);
+    let crash_url = format!("{app_base}/apps/{}/api/crash", inst.app_id);
     let _ = client.get(&crash_url).send();
 
     // Exit waiter should emit workspace-app-updated with Exited status automatically.
@@ -420,7 +424,7 @@ fn crashed_backend_emits_updated_event_serves_502_and_recovers_after_stop() {
     );
 
     // Mount route must return 502 Bad Gateway with stderr summary, not 404.
-    let ping_url = format!("http://127.0.0.1:{port}/apps/{}/api/health", inst.app_id);
+    let ping_url = format!("{app_base}/apps/{}/api/health", inst.app_id);
     let resp = client.get(&ping_url).send().expect("request after crash");
     assert_eq!(resp.status(), reqwest::StatusCode::BAD_GATEWAY);
     let body = resp.text().unwrap();

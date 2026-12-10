@@ -2,7 +2,7 @@ import { resolveWorkspaceDir } from '../workspace.mjs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { HttpError, ProjectStore, resolveContainedPath } from '../projects.mjs';
+import { HttpError, ProjectStore, projectsDirFromConfig, resolveContainedPath } from '../projects.mjs';
 import { SseHub } from '../events.mjs';
 import { applyOpsBatch } from '../ops.mjs';
 import { generateThumbnail, guessMimeType, isImageFilename } from '../media.mjs';
@@ -19,11 +19,9 @@ import { registerOutputRoutes } from './output-routes.mjs';
 export function createStudioApp(options = {}, entryModuleUrl) {
   const workspaceDir = resolveWorkspaceDir(options.workspaceDir, process.env, process.cwd());
   setCaptureWorkspaceDir(workspaceDir);
-  const projectsDir = path.resolve(
-    options.projectsDir ||
-      process.env.VIDEO_STUDIO_PROJECTS_DIR ||
-      path.join(workspaceDir, 'projects'),
-  );
+  // A launch flag or env var pins the projects folder; otherwise Settings' "Projects folder" (project.root) picks it.
+  const pinnedProjectsDir = options.projectsDir || process.env.VIDEO_STUDIO_PROJECTS_DIR || null;
+  const projectsDir = path.resolve(pinnedProjectsDir || path.join(workspaceDir, 'projects'));
   const appId = options.appId ?? process.env.DOMIOS_APP_ID ?? null;
   const keepaliveMs = options.keepaliveMs ?? 15_000;
 
@@ -33,11 +31,16 @@ export function createStudioApp(options = {}, entryModuleUrl) {
     boundOrigin = origin;
   };
 
-  const projectStore = new ProjectStore({ workspaceDir, projectsDir });
   const configStore = new StudioConfigStore({
     workspaceDir,
     configPath: options.configPath,
     nodeProbeFn: options.nodeProbeFn,
+  });
+  const projectStore = new ProjectStore({
+    workspaceDir,
+    projectsDir,
+    resolveProjectsDir: pinnedProjectsDir ? undefined : async () =>
+      projectsDirFromConfig(workspaceDir, await configStore.getConfig().catch(() => null)),
   });
   projectStore.configStore = configStore;
   const engineRegistry = new EngineAdapterRegistry({

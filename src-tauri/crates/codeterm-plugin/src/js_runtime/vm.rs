@@ -486,6 +486,11 @@ impl PluginVm {
         self.sandbox.grant_tab_workspace(cwd);
     }
 
+    /// Grant a root resolved once by `tab_workspace_root`, skipping the filesystem.
+    pub(super) fn grant_tab_workspace_root(&self, root: std::path::PathBuf) {
+        self.sandbox.grant_tab_workspace_root(root);
+    }
+
     /// Re-stamp the plugin's settings into the existing sandbox without rebuilding the
     /// VM, so a config-only reload preserves in-memory state (open chatBackend sessions).
     pub fn reload_settings(&self, settings_json: String) {
@@ -800,6 +805,7 @@ fn call_prepared_blocking<R: serde::de::DeserializeOwned>(
 }
 
 mod awaits;
+mod json_text;
 use awaits::parse_await;
 
 fn call_json_inner_interruptible<R: serde::de::DeserializeOwned>(
@@ -860,8 +866,7 @@ fn call_json_inner_interruptible<R: serde::de::DeserializeOwned>(
         timing.enter("decode");
     }
     operation.finish_check()?;
-    let decoded = serde_json::from_str(&result_json)
-        .map_err(|e| VmError::InvalidJson(method.to_string(), e.to_string()));
+    let decoded = json_text::decode_result(&vm.plugin_id, method, &result_json);
     operation.finish_check()?;
     decoded
 }

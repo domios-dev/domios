@@ -13,6 +13,16 @@ export interface ChatTranscriptActivityProjection {
   supported: boolean;
   liveToolId: string | null;
   label?: string;
+  /** The running call itself, when the agent already wrote below it and its card has scrolled out of the tail. */
+  buriedTool?: NormalizedChatMessage;
+}
+
+/** A reply written after a still-running call (a timer, a background wait) leaves that call's live card off-screen. */
+function buriedBelow(rows: readonly ChatTranscriptActivityRow[], index: number, message: unknown): NormalizedChatMessage | undefined {
+  for (let later = index + 1; later < rows.length; later += 1) {
+    if (rows[later].msg.type === "assistant") return message as NormalizedChatMessage;
+  }
+  return undefined;
 }
 
 export function supportsChatTranscriptActivity(
@@ -49,10 +59,12 @@ export function projectChatTranscriptActivity(
         if (member.status !== "pending" || member.message.toolStatus !== "running") continue;
         const label = member.kind === "edit" || member.kind === "read" ? chatLiveOperationLabel(member.message)
           : `Running ${chatLiveOperationFullLabel(member.message)}`;
-        return { supported, liveToolId: msg.id, label };
+        const buriedTool = buriedBelow(rows, index, member.message);
+        return { supported, liveToolId: msg.id, label, ...(buriedTool ? { buriedTool } : {}) };
       }
     } else if (msg.type === "tool_call" && msg.toolStatus === "running") {
-      return { supported, liveToolId: msg.id };
+      const buriedTool = buriedBelow(rows, index, msg);
+      return { supported, liveToolId: msg.id, ...(buriedTool ? { buriedTool } : {}) };
     }
   }
 
@@ -115,7 +127,11 @@ export function composerRunningTool<Message extends Pick<NormalizedChatMessage, 
   runtimeState: AgentRuntimeState["state"] | null | undefined,
 ): Message | undefined {
   if (runtimeState === "degraded" || runtimeState === "unloaded") return undefined;
-  return messages.find((message) => message.type === "tool_call" && message.toolStatus === "running");
+  // The newest: an older row can stay "running" after a restart cut its turn short.
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].type === "tool_call" && messages[index].toolStatus === "running") return messages[index];
+  }
+  return undefined;
 }
 
 export function chatLiveOperationLabel(message: NormalizedChatMessage): string {

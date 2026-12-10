@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
 
 test("reorder failures retain their reason through transport and notification serialization", () => {
@@ -151,4 +151,97 @@ test("provider switch binding refusals preserve the reason without suggesting a 
   const missing = describeError("provider_switch_binding_missing: opaque", { operation: "switching providers" });
   assert.equal(missing.title, "The conversation binding is unavailable");
   assert.deepEqual(missing.actions, []);
+});
+
+test("authored causes keep optional backend raw details and chat-backend refusals classify clearly", () => {
+  const plain = describeError(authoredCause("Friendly message only."));
+  assert.equal(plain.title, "Friendly message only.");
+  assert.equal(plain.cause, "");
+  assert.equal(plain.raw, "");
+
+  const withRaw = describeError(authoredCause("Image could not be sent.", "HTTP 409: Image was not sent: missing file"));
+  assert.equal(withRaw.title, "Image could not be sent.");
+  assert.equal(withRaw.cause, "");
+  assert.equal(withRaw.raw, "HTTP 409: Image was not sent: missing file");
+
+  const plainTextOnly = describeError(
+    '/api/tabs/t1/chat-send → HTTP 409: {"ok":false,"error":{"code":"tab_busy_refused","message":"chat_backend_inbound_plain_text_required_before_admission"}}',
+  );
+  assert.equal(plainTextOnly.title, "This harness accepts plain text only");
+  assert.ok(plainTextOnly.raw.includes("chat_backend_inbound_plain_text_required_before_admission"));
+
+  const removed = describeError({ code: "chat_backend_plugin_removed", message: "Plugin removed." });
+  assert.equal(removed.title, "This chat's plugin was removed");
+});
+
+test("classifies stalled interactive-prompt startups by structured kind, state, and recovery capability", () => {
+  const question = "opaque-provider-question-42";
+  const withQuestion = describeError({
+    kind: "agent_startup_failed",
+    tab_state: "alive_awaiting_inspection",
+    failure_reason: "opaque-failure-reason-1",
+    prompt_question: question,
+  });
+  assert.equal(withQuestion.title, "Waiting for an answer in the terminal");
+  assert.equal(withQuestion.cause, question);
+  assert.deepEqual(withQuestion.actions, ["open-terminal", "retry"]);
+  assert.equal(withQuestion.pending, undefined);
+
+  const aliveNoPrompt = describeError(JSON.stringify({
+    kind: "agent_startup_failed",
+    tab_state: "alive_awaiting_inspection",
+    recovery: { capability: "interactive_child_pty" },
+  }));
+  assert.equal(aliveNoPrompt.title, "Waiting for an answer in the terminal");
+  assert.equal(aliveNoPrompt.cause, "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+  assert.deepEqual(aliveNoPrompt.actions, ["open-terminal", "retry"]);
+
+  const capabilityOnly = describeError({
+    kind: "worker_ack_startup_failed",
+    recovery: { capability: "interactive_child_pty" },
+  });
+  assert.equal(capabilityOnly.title, "Waiting for an answer in the terminal");
+  assert.equal(capabilityOnly.cause, "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+  assert.deepEqual(capabilityOnly.actions, ["open-terminal", "retry"]);
+
+  const bareAlive = describeError({ tab_state: "alive_awaiting_inspection" });
+  assert.equal(bareAlive.title, "Waiting for an answer in the terminal");
+  assert.equal(bareAlive.cause, "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+  assert.deepEqual(bareAlive.actions, ["open-terminal", "retry"]);
+
+  const structuredKind = describeError({ code: "startup_awaiting_prompt", question });
+  assert.equal(structuredKind.title, "Waiting for an answer in the terminal");
+  assert.equal(structuredKind.cause, question);
+  assert.deepEqual(structuredKind.actions, ["open-terminal", "retry"]);
+
+  const authKind = describeError({ code: "startup_awaiting_auth", raw: "opaque-auth-deadline" });
+  assert.equal(authKind.title, "Sign-in needed in the terminal");
+  assert.equal(authKind.cause, "The agent is waiting for sign-in in its terminal. Open the terminal to continue.");
+  assert.deepEqual(authKind.actions, ["open-terminal", "retry"]);
+  assert.equal(isPendingRuntimeDeadline({ code: "startup_awaiting_auth", raw: "deadline" }), false);
+
+  const authPromptKind = describeError({
+    kind: "agent_startup_failed",
+    tab_state: "alive_awaiting_inspection",
+    prompt_kind: "auth",
+    prompt_question: question,
+  });
+  assert.equal(authPromptKind.title, "Sign-in needed in the terminal");
+  assert.equal(authPromptKind.cause, question);
+  assert.deepEqual(authPromptKind.actions, ["open-terminal", "retry"]);
+
+  const rateLimited = describeError(
+    { kind: "agent_startup_failed", tab_state: "alive_awaiting_inspection", prompt_kind: "rate_limit", raw: "opaque-rate-limit" },
+    { operation: "starting this tab" },
+  );
+  assert.notEqual(rateLimited.title, "Waiting for an answer in the terminal");
+  assert.equal(rateLimited.actions.includes("open-terminal"), false);
+
+  // Genuine launch failures keep their specific causes and never classify as awaiting terminal input.
+  for (const genuine of ["PtyEof", "spawn shell: ENOENT", "ProcessExited: runtime exited"]) {
+    const view = describeError(genuine, { operation: "starting this tab" });
+    assert.notEqual(view.title, "Waiting for an answer in the terminal");
+    assert.notEqual(view.title, "Sign-in needed in the terminal");
+    assert.equal(view.actions.includes("open-terminal"), false);
+  }
 });

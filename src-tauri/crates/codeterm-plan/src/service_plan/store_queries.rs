@@ -50,6 +50,14 @@ impl PlanStore {
         std::mem::take(&mut *self.plan_touches.lock())
     }
 
+    /// `None` when the plan is unknown; an empty path means the plan has no project folder.
+    pub fn plan_project_path(&self, id: &str) -> Option<String> {
+        self.index
+            .read()
+            .get(id)
+            .map(|row| row.project_path.clone())
+    }
+
     /// `None` when the plan is unknown; the inner value is the plan's Team binding.
     pub fn plan_team_id(&self, id: &str) -> Option<Option<String>> {
         self.index.read().get(id).map(|row| row.team_id.clone())

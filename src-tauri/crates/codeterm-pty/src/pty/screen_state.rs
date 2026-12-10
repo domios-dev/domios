@@ -247,17 +247,17 @@ impl PtyScreen {
         self.parser.as_ref().map(|p| p.screen().contents())
     }
 
+    /// Whether a parser exists, i.e. whether screen-derived evidence is available.
+    pub fn has_screen(&self) -> bool {
+        self.parser.is_some()
+    }
+
     pub fn get_screen_rows(&self) -> Option<Vec<String>> {
         let screen = self.parser.as_ref()?.screen();
-        let (rows, cols) = screen.size();
         Some(
-            (0..rows)
-                .map(|row| {
-                    screen
-                        .contents_between(row, 0, row, cols)
-                        .trim_end()
-                        .to_string()
-                })
+            visible_row_texts(screen)
+                .into_iter()
+                .map(|row| row.trim_end().to_string())
                 .collect(),
         )
     }
@@ -357,15 +357,13 @@ impl PtyScreen {
     /// (`tail`). `tail_rows` anchors the tail to the last non-blank row.
     pub fn lines_and_tail(&self, tail_rows: usize) -> Option<(Vec<String>, String)> {
         let parser = self.parser.as_ref()?;
-        let screen = parser.screen();
-        let (rows, cols) = screen.size();
-        let mut lines = Vec::with_capacity(rows as usize);
+        let texts = visible_row_texts(parser.screen());
+        let mut lines = Vec::with_capacity(texts.len());
         let mut last_nonblank: Option<usize> = None;
-        for row in 0..rows {
-            let text = screen.contents_between(row, 0, row, cols);
+        for (row, text) in texts.into_iter().enumerate() {
             let trimmed = text.trim_end().to_string();
             if !trimmed.is_empty() {
-                last_nonblank = Some(row as usize);
+                last_nonblank = Some(row);
             }
             lines.push(trimmed);
         }
@@ -380,17 +378,15 @@ impl PtyScreen {
     /// the top and bottom rows are blank, this still returns the content.
     pub fn tail_text(&self, max_rows: usize) -> Option<String> {
         let parser = self.parser.as_ref()?;
-        let screen = parser.screen();
-        let (rows, cols) = screen.size();
-        let last_nonblank: Option<u16> = (0..rows)
-            .rev()
-            .find(|&r| !screen.contents_between(r, 0, r, cols).trim().is_empty());
-        let end_row_excl = last_nonblank.map(|r| r + 1).unwrap_or(rows);
-        let start_row = end_row_excl.saturating_sub(max_rows as u16);
+        let texts = visible_row_texts(parser.screen());
+        let end_row_excl = texts
+            .iter()
+            .rposition(|row| !row.trim().is_empty())
+            .map_or(texts.len(), |row| row + 1);
+        let start_row = end_row_excl.saturating_sub(max_rows);
         let mut out = String::new();
-        for row in start_row..end_row_excl {
-            let row_text = screen.contents_between(row, 0, row, cols);
-            out.push_str(&row_text);
+        for row_text in &texts[start_row..end_row_excl] {
+            out.push_str(row_text);
             out.push('\n');
         }
         Some(out)
@@ -533,6 +529,16 @@ impl PtyScreen {
         }
         *self = Self::default();
     }
+}
+
+/// Full-width text of every visible row in one pass. A single-row
+/// `contents_between` renders every row above it, so per-row calls are quadratic.
+fn visible_row_texts(screen: &vt100::Screen) -> Vec<String> {
+    let (rows, cols) = screen.size();
+    if cols == 0 {
+        return vec![String::new(); usize::from(rows)];
+    }
+    screen.rows(0, cols).collect()
 }
 
 fn nonblank_inverse_cells(screen: &vt100::Screen) -> Vec<(u16, u16)> {

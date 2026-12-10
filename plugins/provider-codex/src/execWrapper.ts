@@ -1,3 +1,5 @@
+import { headUnits } from "../../provider-shared/textCut";
+
 export interface ShellCommand {
   command: string;
   workdir?: string;
@@ -161,7 +163,7 @@ function compactCommand(command: string): string {
 
 function clipSummary(value: string, limit = MAX_SUMMARY_CHARS): string {
   if (value.length <= limit) return value;
-  return value.substring(0, Math.max(1, limit - 3)).trimEnd() + "...";
+  return headUnits(value, Math.max(1, limit - 3)).trimEnd() + "...";
 }
 
 function commandSummary(commands: string[]): ExecScriptSummary {

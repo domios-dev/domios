@@ -252,7 +252,8 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | Method | Path | Body / Query | Description |
 |--------|------|--------------|-------------|
 | GET | `/api/apps` | `?workspace_id=&scope=&team_id=&tab_id=` | List running Workspace App instances and saved catalog entries. |
-| GET | `/api/apps/local-origin` | — | Local owner only. Ensure and return the isolated loopback app-content origin. |
+| GET | `/api/apps/local-origin?peer=<peer_id>&app=<app_id>[&frame=<frame_id>]` | — | Local owner only. Ensure and return the local origin under which that remote (Mesh) app is shown; each remote app is its own origin. With `frame`, that frame holds the site so it is not evicted while shown. |
+| DELETE | `/api/apps/local-origin?peer=<peer_id>&app=<app_id>&frame=<frame_id>` | — | Local owner only. The frame no longer shows the remote app; its site may be evicted again. `400` without a valid `frame`. |
 | POST | `/api/apps/open` | `OpenWorkspaceAppRequest` | Open an ephemeral or saved Workspace App (static dir, loopback URL, or managed backend). |
 | POST | `/api/apps/launch` | `LaunchWorkspaceAppRequest` | Launch a new independent instance of a saved Workspace App slug in a scope. |
 | POST | `/api/apps/open-link` | `OpenAppLinkRequest` | Reuse or launch an installed Workspace App in the caller's scope and deliver `{object, payload?}` to its `open` (or explicit) handle (`404 app_not_available` with `install_hint` if unavailable). |
@@ -260,8 +261,8 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/unfork` | `{slug}` | Owner only. Delete the fork of a bundled app; every surface falls back to the bundled app and the slug's app data is kept. |
 | POST | `/api/apps/export` | `DomappExportRequest` | Export a saved, core, or bundled Workspace App as a `.domapp` (`domios.package/1`) package to disk or inline base64. |
 | GET | `/api/apps/saved/{slug}/export` | `?workspace_id=` | Download a saved, core, or bundled Workspace App as a binary `.domapp` (`domios.package/1`) archive. |
-| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` (`domios.package/1`) archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue owner `new_grants` consent `decision_id` when host commands are present. |
-| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` (`domios.package/1`) package with staging-then-swap and owner `new_grants` consent for host commands. |
+| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` (`domios.package/1`) archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue a `new_grants` consent `decision_id` when host commands are present (omitted for confined tabs). |
+| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` (`domios.package/1`) package with staging-then-swap and `new_grants` confirmation for host commands (recording the actor in the consent ledger; confined tabs and non-Full peers refused). |
 | POST | `/api/apps/install` | `InstallWorkspaceAppRequest` | Install an existing saved Workspace App slug into a target scope. |
 | POST | `/api/apps/uninstall` | `UninstallWorkspaceAppRequest` | Uninstall a saved Workspace App slug from a scope (refuses bundled team/plugin apps). |
 | POST | `/api/apps/{app_id}/save` | `SaveWorkspaceAppRequest` | Save or hot-upgrade a running app into the global Apps catalog under a slug. |
@@ -275,6 +276,9 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/{app_id}/dock` | `{zone}` | Dock controlled app into `top`, `right`, `bottom`, or `bottom-right` (reopens collapsed zone; owner UI unrestricted). |
 | POST | `/api/apps/{app_id}/undock` | `{target}` | Undock controlled app to `tab` or `floating` without reload. |
 | POST | `/api/apps/{app_id}/focus` | — | Focus controlled app (reopening collapsed dock zone if hidden). |
+| POST | `/api/apps/placement-host` | `{host_id, action: upsert\|remove, stream_id?}` | Owner UI only (local owner or a Full-access Mesh viewer; others `403`). Register or remove a window that can carry out dock/undock placements, so those calls complete only after a host confirms them. Returns `{ok: true}`. |
+| POST | `/api/apps/{app_id}/placement-result` | `{request_id, host_id, ok, zone?, target?, mode?, reopened_collapsed?, error?}` | Owner UI only, from a registered placement host. Confirm or fail a pending dock/undock request for that app. Missing `request_id` or `host_id` → `400`; body capped at 16 KiB. Returns `{ok: true, delivered}`, where `delivered` is false when no matching request was waiting. |
+| POST | `/api/apps/resolve-cli` | `{slug, instance?}` | Resolve how `domios app run` invokes a saved app's shipped `cli.entry` against one running instance visible to the caller. Returns `{app_id, slug, scope, program, prefix_args?, entry_path, payload_dir, env, unset_env?}`. Unknown slug → `404`; not visible → `403`; no `cli.entry` → `400 cli_entry_missing`; no running instance → `404 app_not_running`; several candidates without `instance` → `409 ambiguous_instance` with `candidates`; declared backend down → `503 backend_not_running`. |
 | POST | `/api/apps/{app_id}/reveal-path` | `{path}` | Local owner only (refuses agents and Mesh). Validate and canonicalize a file path strictly inside the app instance's own roots for host-side OS reveal. |
 | POST | `/api/apps/{app_id}/drop-files` | `{paths, drop_id?, max_bytes?}` | Local owner only (refuses agents and Mesh). Copy dropped OS files off the async runtime into the app's import inbox with unique names, size-cap enforcement, and progress events. |
 | DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
@@ -330,4 +334,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 278 -->
+<!-- revision: 282 -->

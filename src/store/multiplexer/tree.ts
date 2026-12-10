@@ -25,6 +25,8 @@ export interface ExtendedState extends MultiplexerState {
   selectionNavigated?: boolean;
   /** Counts restore seeds applied, so a context binding can tell a restore from a user change. */
   selectionSeeds?: number;
+  selectionOrigin?: "user" | "background";
+  selectionSeq?: number;
 }
 
 export function reconcileBackendWorkspaceTabs(

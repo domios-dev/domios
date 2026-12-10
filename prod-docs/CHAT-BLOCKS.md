@@ -14,6 +14,33 @@ code. The @ menu inserts markers. Embed a YouTube video inline with
 `<domios type="youtube" id="VIDEO_ID" [start="123"] [title="..."] />` (or `url="https://youtu.be/..."`;
 renders a lightweight click-to-play poster until clicked).
 
+## Cards for what you created
+
+After you create a Team, plan, workspace or Workspace App, show it to the user
+with its marker alone on its own line. It renders a live card: a Team shows its
+name, goal, members with role, model and state, its workspace and active plan
+with progress, and Open team / Open board. A plan shows its goal and task
+progress, a workspace its folder and size, an app its purpose and whether it is
+running. The same marker inside a sentence renders a chip.
+
+```text
+Here is the Team I created for you:
+
+<domios type="team" id="team_xxx" />
+```
+
+Use `<domios type="plan" id="pl_xxx" />`, `<domios type="workspace" id="WORKSPACE_ID" />`
+or `<domios type="app" id="APP_ID" />` the same way. Post the app id that
+`domios app` printed, not its slug: a slug shared by apps in several workspaces
+or Teams shows as ambiguous. When you run on a
+mesh peer, a bare id resolves on your machine, so the owner sees the same live
+card from theirs. To show something on another paired machine, add
+`peer="PEER"` (its id or machine name). If that machine is offline or
+unreachable, the card says so and names it.
+A missing or closed one shows that plainly, so post the card right after
+creating it, with the id the CLI printed. A marker in a list item, quote or
+table stays a chip.
+
 A chat block is a live card for a Domios object. Use a complete typed tag at a
 Markdown block boundary, outside code, quotes, lists and context/handoff excerpts.
 Several complete tags on separate lines render as stacked cards. Incomplete,
@@ -437,4 +464,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 26 -->
+<!-- revision: 29 -->

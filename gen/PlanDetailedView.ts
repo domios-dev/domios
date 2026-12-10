@@ -15,4 +15,8 @@ import type { TagFacet } from "./TagFacet";
 import type { TaskCounts } from "./TaskCounts";
 import type { TaskGroup } from "./TaskGroup";
 
-export type PlanDetailedView = { sections: Array<PlanSectionView>, tasks: Array<PlanTaskMetadata>, task_window?: ListWindowView, task_counts: TaskCounts, revision: string, id: string, title: string, status: PlanStatus, project_path: string, canonical_project_path: string, created_at: number, updated_at: number, owner: OrchestratorRef, planner: PlannerRef | null, mode: PlanMode, planning_state: PlanningState, team_id: string | null, canvas: PlanCanvas, goal: GoalView | null, spec_links: Array<SpecLink>, primary_spec_id: string | null, spec_refs: Array<string>, task_groups: Array<TaskGroup>, tag_facets: Array<TagFacet>, milestone_kinds: Array<MilestoneKind>, };
+export type PlanDetailedView = { sections: Array<PlanSectionView>, tasks: Array<PlanTaskMetadata>, task_window?: ListWindowView, task_counts: TaskCounts, revision: string, id: string, title: string, status: PlanStatus, project_path: string, canonical_project_path: string, created_at: number, updated_at: number, owner: OrchestratorRef, planner: PlannerRef | null, mode: PlanMode, planning_state: PlanningState, team_id: string | null,
+/**
+ * The Team that closed while this plan was bound to it.
+ */
+closed_team_id?: string, canvas: PlanCanvas, goal: GoalView | null, spec_links: Array<SpecLink>, primary_spec_id: string | null, spec_refs: Array<string>, task_groups: Array<TaskGroup>, tag_facets: Array<TagFacet>, milestone_kinds: Array<MilestoneKind>, };

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   applyPlacementRequest,
   appSurface,
@@ -32,6 +32,7 @@ import {
   undockSurfaceToFull,
   unsnapDockedSurfaceToFloating,
   updateSurfaceFloatingRect,
+  zoneHasRoomFor,
   type AgentPlacementRequest,
   type AgentPlacementResult,
   type DetachedAppBounds,
@@ -69,6 +70,13 @@ import {
   type RestoreGeometry,
 } from "./placementMemoryModel";
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
+import {
+  OPEN_SURFACES_UNKNOWN,
+  isLiveDockKey,
+  pruneClosedDockKeys,
+  type OpenSurfaces,
+} from "./dockLiveness";
+import { traceDockZones } from "./dockZoneTrace";
 
 export const DOCK_LAYOUT_STORAGE_KEY = "codeterm.dockLayout.v3";
 
@@ -139,15 +147,19 @@ const initial = hydrateState();
 let state: SurfaceWindowState = initial.hydrated;
 let restoredAppIds: Set<string> = initial.restoredAppIds;
 let restoredTabIds: Set<string> = initial.restoredTabIds;
+let openSurfaces: OpenSurfaces = OPEN_SURFACES_UNKNOWN;
+const isLiveKey = (key: string): boolean => isLiveDockKey(state, openSurfaces, key);
 const listeners = new Set<() => void>();
+const placementRestoreListeners = new Set<(appId: string) => void>();
 
 function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function commit(next: SurfaceWindowState, options: { persist?: boolean } = {}): void {
+function commit(next: SurfaceWindowState, options: { persist?: boolean; cause?: string } = {}): void {
   if (next === state) return;
   const shouldPersist = options.persist ?? true;
+  traceDockZones(options.cause ?? "placement", state, next);
   state = next;
   if (shouldPersist) {
     persistDockLayout(next);
@@ -186,13 +198,14 @@ export const workspaceAppWindowStore = {
     activeWorkspaceId = state.activeWorkspaceId,
   ): void {
     const next = hydrateState(viewport, shellRect, activeWorkspaceId);
+    traceDockZones("rehydrate", state, next.hydrated);
     state = next.hydrated;
     restoredAppIds = next.restoredAppIds;
     restoredTabIds = next.restoredTabIds;
     emit();
   },
   setActiveWorkspace(workspaceId: string): void {
-    commit(setActiveWorkspace(state, workspaceId), { persist: false });
+    commit(setActiveWorkspace(state, workspaceId), { persist: false, cause: "switch" });
   },
   setSurfaceMode(
     surface: SurfaceRef,
@@ -201,9 +214,11 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
     dockZone: DockZone = "right",
   ): void {
-    commit(setSurfaceWindowMode(state, surface, workspaceId, mode, viewport, dockZone), {
-      persist: true,
-    });
+    const next =
+      mode === "docked"
+        ? dockSurface(state, surface, workspaceId, dockZone, { viewport, isLiveKey })
+        : setSurfaceWindowMode(state, surface, workspaceId, mode, viewport, dockZone);
+    commit(next, { persist: true });
   },
   setMode(
     appId: string,
@@ -212,9 +227,7 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
     dockZone: DockZone = "right",
   ): void {
-    commit(setSurfaceWindowMode(state, appSurface(appId), workspaceId, mode, viewport, dockZone), {
-      persist: true,
-    });
+    workspaceAppWindowStore.setSurfaceMode(appSurface(appId), workspaceId, mode, viewport, dockZone);
   },
   dockSurface(
     surface: SurfaceRef,
@@ -225,6 +238,7 @@ export const workspaceAppWindowStore = {
     commit(
       dockSurface(state, surface, workspaceId, zone, {
         viewport: currentViewport(),
+        isLiveKey,
         ...options,
       }),
       { persist: true },
@@ -335,6 +349,7 @@ export const workspaceAppWindowStore = {
   applyPlacement(request: AgentPlacementRequest): AgentPlacementResult {
     const result = applyPlacementRequest(state, {
       viewport: currentViewport(),
+      isLiveKey,
       ...request,
     });
     if (result.ok) {
@@ -504,10 +519,10 @@ export const workspaceAppWindowStore = {
   setAppWorkspace(appId: string, workspaceId: string): void {
     commit(setSurfaceWorkspace(state, appSurface(appId), workspaceId), { persist: true });
   },
-  removeSurface(surface: SurfaceRef): void {
+  removeSurface(surface: SurfaceRef, cause?: string): void {
     if (surface.kind === "tab") restoredTabIds.delete(surface.id);
     else restoredAppIds.delete(surface.id);
-    commit(rememberRemoved(state, removeSurfaceWindow(state, surface)), { persist: true });
+    commit(rememberRemoved(state, removeSurfaceWindow(state, surface)), { persist: true, cause });
   },
   rememberIdentity(surface: SurfaceRef, identity: string): void {
     // Saved with the next layout write: syncing must never persist an in-progress drag.
@@ -526,6 +541,15 @@ export const workspaceAppWindowStore = {
     if (result) commit(result.state, { persist: true });
     return result;
   },
+  requestPlacementRestore(appId: string): void {
+    for (const listener of placementRestoreListeners) listener(appId);
+  },
+  subscribePlacementRestore(listener: (appId: string) => void): () => void {
+    placementRestoreListeners.add(listener);
+    return () => {
+      placementRestoreListeners.delete(listener);
+    };
+  },
   resetLayout(workspaceId: string): void {
     const result = resetWorkspaceLayout(state, workspaceId);
     // The per-app placement default must agree, or the next open would dock the app again.
@@ -534,8 +558,23 @@ export const workspaceAppWindowStore = {
     }
     commit(result.state, { persist: true });
   },
-  removeApp(appId: string): void {
-    workspaceAppWindowStore.removeSurface(appSurface(appId));
+  removeApp(appId: string, cause?: string): void {
+    workspaceAppWindowStore.removeSurface(appSurface(appId), cause);
+  },
+  /** Whether a dock zone can take this surface, counting only open docked surfaces. */
+  zoneHasRoomFor(zone: DockZone, surface: SurfaceRef): boolean {
+    return zoneHasRoomFor(zone, state.zones[zone].order, surfaceKey(surface), isLiveKey);
+  },
+  /** Records which surfaces of a kind are open; with prune, drops closed ones' keys from every zone. */
+  syncOpenSurfaces(
+    kind: SurfaceKind,
+    ids: ReadonlySet<string> | null,
+    options: { prune: boolean },
+  ): void {
+    openSurfaces = kind === "tab" ? { ...openSurfaces, tabs: ids } : { ...openSurfaces, apps: ids };
+    if (!options.prune || ids === null) return;
+    const known: OpenSurfaces = kind === "tab" ? { apps: null, tabs: ids } : { apps: ids, tabs: null };
+    commit(rememberRemoved(state, pruneClosedDockKeys(state, known)), { persist: true, cause: `prune-closed-${kind}` });
   },
   pruneWorkspaceSurfaces(
     kind: SurfaceKind,
@@ -544,6 +583,7 @@ export const workspaceAppWindowStore = {
   ): void {
     commit(rememberRemoved(state, pruneClosedSurfaceWindows(state, kind, workspaceId, activeSurfaceIds)), {
       persist: true,
+      cause: `prune-workspace-${kind}:${workspaceId}`,
     });
   },
   pruneWorkspaceApps(workspaceId: string, activeAppIds: readonly string[]): void {
@@ -562,6 +602,7 @@ export const workspaceAppWindowStore = {
     }
     restoredAppIds = new Set();
     restoredTabIds = new Set();
+    openSurfaces = OPEN_SURFACES_UNKNOWN;
     state = createInitialWindowState(null);
     emit();
   },
@@ -591,32 +632,43 @@ export function useWorkspaceAppWindowMode(appId: string): WorkspaceAppWindowMode
 
 export interface TabItemWindowSummary {
   mode: SurfaceWindowMode;
+  focused: boolean;
   focusedWindowed: boolean;
   dockedZone: DockZone | null;
   dockedIndex: number;
   dockedCount: number;
 }
 
-export function useTabItemWindowSummary(
-  tabId: string,
-  focusedTabId: string | null | undefined,
-): TabItemWindowSummary {
+/** The focused tab id with its change notifications; `subscribe` must keep its identity across renders. */
+export interface FocusedTabSource {
+  subscribe(listener: () => void): () => void;
+  read(): string | null;
+}
+
+/** A row reads focus as "is it me" and "is the focused tab windowed", so moving focus between two other rows skips it. */
+export function useTabItemWindowSummary(tabId: string, focus: FocusedTabSource): TabItemWindowSummary {
   const key = `tab:${tabId}`;
-  const focusedKey = focusedTabId ? `tab:${focusedTabId}` : "";
+  const subscribe = useCallback((listener: () => void) => {
+    const releaseWindows = workspaceAppWindowStore.subscribe(listener);
+    const releaseFocus = focus.subscribe(listener);
+    return () => { releaseWindows(); releaseFocus(); };
+  }, [focus]);
   const readEncoded = (): string => {
+    const focusedTabId = focus.read();
     const mode = state.entries[key]?.mode ?? "full";
-    const focusedMode = focusedKey ? state.entries[focusedKey]?.mode : undefined;
+    const focusedMode = focusedTabId ? state.entries[`tab:${focusedTabId}`]?.mode : undefined;
     const focusedWindowed = focusedMode === "floating" || focusedMode === "docked" ? 1 : 0;
     const zone = mode === "docked" ? findSurfaceZone(state.zones, key) : null;
     const dockedIndex = zone ? state.zones[zone].order.indexOf(key) : -1;
     const dockedCount = zone ? state.zones[zone].order.length : 0;
-    return `${mode}|${focusedWindowed}|${zone ?? ""}|${dockedIndex}|${dockedCount}`;
+    return `${mode}|${focusedWindowed}|${focusedTabId === tabId ? 1 : 0}|${zone ?? ""}|${dockedIndex}|${dockedCount}`;
   };
-  const encoded = useSyncExternalStore(workspaceAppWindowStore.subscribe, readEncoded, readEncoded);
-  const [mode, focusedFlag, zoneStr, dockedIndexStr, dockedCountStr] = encoded.split("|");
+  const encoded = useSyncExternalStore(subscribe, readEncoded, readEncoded);
+  const [mode, focusedWindowedFlag, focusedFlag, zoneStr, dockedIndexStr, dockedCountStr] = encoded.split("|");
   return {
     mode: mode as SurfaceWindowMode,
-    focusedWindowed: focusedFlag === "1",
+    focused: focusedFlag === "1",
+    focusedWindowed: focusedWindowedFlag === "1",
     dockedZone: zoneStr ? (zoneStr as DockZone) : null,
     dockedIndex: Number(dockedIndexStr),
     dockedCount: Number(dockedCountStr),

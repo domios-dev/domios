@@ -14,6 +14,8 @@ mod server_signals;
 mod start_recovery;
 mod surfaces;
 use main_thread::run_on_main_thread;
+#[cfg(any(not(windows), test))]
+use navigation_guard::app_surface_navigation_decision;
 use navigation_guard::{
     evaluate_main_navigation, guarded_shell_document, mark_frontend_active, navigate_main_guarded,
     GuardedShellDocument, ShellNavigationGuard,
@@ -205,12 +207,22 @@ struct WindowEpoch {
     available: bool,
 }
 
+pub(crate) const fn host_mux_carrier() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        Some("ws")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct ShellBootstrap {
     origin: String,
     token: String,
     #[serde(rename = "frontendOrigin", skip_serializing_if = "Option::is_none")]
     frontend_origin: Option<String>,
+    #[serde(rename = "muxCarrier", skip_serializing_if = "Option::is_none")]
+    mux_carrier: Option<&'static str>,
 }
 
 fn bootstrap_attachment(attachment: &ServerApiAttachment) -> Result<ShellBootstrap, String> {
@@ -221,6 +233,7 @@ fn bootstrap_attachment(attachment: &ServerApiAttachment) -> Result<ShellBootstr
         origin: attachment.api_origin(),
         token: attachment.token().to_owned(),
         frontend_origin: None,
+        mux_carrier: host_mux_carrier(),
     })
 }
 
@@ -527,6 +540,7 @@ pub fn create_window(
                 navigation_identity(payload.url())
             );
             if payload.event() == tauri::webview::PageLoadEvent::Started {
+                crate::app_surfaces::host_document_replaced(window.app_handle());
                 observe_navigation(
                     window,
                     payload.url().clone(),
@@ -578,6 +592,7 @@ pub fn create_window(
         .build()
     {
         Ok(window) => {
+            crate::main_view::remember(&window);
             initial_document::supervise(app.clone(), view_generation);
             Ok(window)
         }
@@ -641,7 +656,7 @@ static ON_RECOVERY_SURFACE: AtomicBool = AtomicBool::new(false);
 static ON_START_FAILURE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn rebind_active_view(app: &codeterm_client_shell::app_runtime::AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = crate::main_view::main_view(app) else {
         return;
     };
     let Ok(url) = window.url() else {
@@ -670,7 +685,7 @@ pub(crate) fn server_disconnected(
 ) {
     if let Some(window) = app
         .get_webview_window("starting")
-        .or_else(|| app.get_webview_window("main"))
+        .or_else(|| crate::main_view::main_view(&app))
     {
         show_unavailable(
             &window,
@@ -700,8 +715,7 @@ pub(super) fn run_shell_action(app: &codeterm_client_shell::app_runtime::AppHand
         return;
     };
     // Retry and Quit act on the application, so no window lookup can swallow the click.
-    let window = app
-        .get_webview_window("main")
+    let window = crate::main_view::main_view(app)
         .filter(|window| window.is_visible().unwrap_or(false))
         .or_else(|| app.get_webview_window("starting"));
     let outcome = match (action, window) {
@@ -738,6 +752,63 @@ fn next_generation(generation: &AtomicU64) -> Option<u64> {
         })
         .ok()?
         .checked_add(1)
+}
+
+/// Navigation guard of a child app-surface webview showing the embed document `embed`.
+#[cfg(not(windows))]
+pub(crate) fn app_surface_navigation_allowed(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    url: &Url,
+    embed: &Url,
+) -> bool {
+    let app_frame = app
+        .try_state::<ShellSupervisor>()
+        .is_some_and(|supervisor| supervisor.navigation_guard.is_app_frame(url));
+    let api_origin = current_api_origin(app);
+    let decision = app_surface_navigation_decision(url, embed, api_origin.as_deref(), app_frame);
+    log::debug!(
+        "[app-surfaces] navigation allowed={} external={}: {}",
+        decision.allowed,
+        decision.open_externally,
+        navigation_identity(url)
+    );
+    if decision.open_externally {
+        open_external_link(
+            url,
+            Some(&embed.origin().ascii_serialization()),
+            api_origin.as_deref(),
+        );
+    }
+    decision.allowed
+}
+
+/// A popup or `target=_blank` link from an app surface opens in the OS browser, never in-app.
+#[cfg(not(windows))]
+pub(crate) fn open_app_surface_link(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    url: &Url,
+    embed: &Url,
+) {
+    let api_origin = current_api_origin(app);
+    open_external_link(
+        url,
+        Some(&embed.origin().ascii_serialization()),
+        api_origin.as_deref(),
+    );
+}
+
+/// Lets the main view frame the Workspace App site `origin`; false when it is not one.
+pub(crate) fn admit_app_frame_origin(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    origin: &str,
+    url_source: bool,
+) -> bool {
+    app.try_state::<ShellSupervisor>()
+        .is_some_and(|supervisor| {
+            supervisor
+                .navigation_guard
+                .admit_app_frame_origin(origin, url_source)
+        })
 }
 
 pub(crate) fn active_view_matches(
@@ -894,6 +965,7 @@ fn observe_navigation(
                         crate::host_ports::native_client::startup_reached(
                             crate::host_ports::native_client::ClientStartupStage::DeskInteractive,
                         );
+                        crate::app_surfaces::host_interactive(&handle);
                         reconnect::root_ready(&handle, generation);
                     }
                     Ok(())
@@ -1007,7 +1079,7 @@ pub fn start(app: codeterm_client_shell::app_runtime::AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let epoch = *windows.borrow_and_update();
-            if let Some(window) = app.get_webview_window("main").filter(|_| epoch.available) {
+            if let Some(window) = crate::main_view::main_view(&app).filter(|_| epoch.available) {
                 let attachment = app
                     .try_state::<ServerApiAttachmentSlot>()
                     .and_then(|slot| slot.current());
@@ -1081,6 +1153,8 @@ fn same_server_attachment(
         .is_some_and(|current| current.identity() == identity && current.epoch() == epoch)
 }
 
+#[cfg(test)]
+mod app_frame_tests;
 #[cfg(test)]
 mod tests;
 

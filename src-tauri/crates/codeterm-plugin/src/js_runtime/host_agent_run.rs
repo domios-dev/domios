@@ -50,6 +50,7 @@ fn start(sandbox: &PluginSandbox, opts: &str) -> String {
     let operation = scope.request.context.operation.clone();
     let job = super::host_exec::start_scoped_json_job(
         &plugin,
+        sandbox.vm_instance(),
         &operation,
         deadline,
         Arc::new(move || {
@@ -111,6 +112,7 @@ fn wait(sandbox: &PluginSandbox, run: &str) -> String {
     let operation = scope.request.context.operation.clone();
     match super::host_exec::start_scoped_json_job(
         &plugin,
+        sandbox.vm_instance(),
         &scope.request.context.operation,
         scope.deadline,
         Arc::new(|| {}),
@@ -157,6 +159,7 @@ pub(super) fn install(host: &Object<'_>, sandbox: &Arc<PluginSandbox>) -> Result
             let operation = scope.request.context.operation.clone();
             match super::host_exec::start_scoped_json_job(
                 &plugin,
+                sb.vm_instance(),
                 &scope.request.context.operation,
                 scope.deadline,
                 Arc::new(|| {}),

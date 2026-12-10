@@ -11,7 +11,7 @@ const rules = [
   ['tailnet-ip', /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:\d{1,3})\.(?:\d{1,3})\b/g],
   ['tailnet-dns', /\b[\w.-]+\.ts\.net\b/gi],
   ['tailnet-ipv6', /\bfd7a:115c:a1e0(?::[a-f\d]{0,4}){1,5}/gi],
-  ['personal-path', /(?:[A-Z]:[\\/]+Users[\\/]+|(?<![\w/])\/(?:Users|home)\/)[\w.-]+(?:'[\w.-]+)*/gi],
+  ['personal-path', /(?:[A-Z]:[\\/]+Users[\\/]+|(?<![\w/])\/(?:Users|home)\/)[\w.-]+(?:'{1,2}[\w.-]+)*/gi],
   ['store-endpoint', /https?:\/\/[^\s"'<>`]+/gi],
   ['email', /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi],
   ['machine-id', /\b(?:[a-f\d]{2}:){5}[a-f\d]{2}\b/gi],
@@ -23,7 +23,8 @@ export const fingerprint = value => createHash('sha256').update(value).digest('h
 
 function candidate(rule, value) {
   if (rule === 'personal-path') {
-    const principal = value.split(/[\\/]+/).at(-1).toLowerCase();
+    // A PowerShell single-quoted literal doubles the quote: O''Neil is the O'Neil fixture.
+    const principal = value.split(/[\\/]+/).at(-1).toLowerCase().replaceAll("''", "'");
     return !/^(?:user\d*|test|alice|bob|runner|dev|ci|example|me|u|owner|a|b|foo|bar|shared|capture|fixture|probe|sample-user|source-user|peer-user|ann|anna|o'neil|o'neill|o'neil-.*)$/.test(principal);
   }
   if (rule === 'store-endpoint') {
@@ -86,7 +87,7 @@ export function scanRepository(root, allowances) {
     const stat = lstatSync(absolute);
     if (!stat.isFile()) throw new Error('nonregular tracked entry');
     bytes += stat.size;
-    if (bytes > 512 * 1024 * 1024) throw new Error('tracked tree exceeds scan bound');
+    if (bytes > 640 * 1024 * 1024) throw new Error('tracked tree exceeds scan bound');
     findings.push(...scanText(path, path, allowances), ...scanFile(absolute, path, stat.size, allowances));
   }
   return { files: files.length, bytes, findings };
@@ -104,5 +105,5 @@ function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(); } catch { console.error('public-privacy: scan failed; coverage incomplete'); process.exitCode = 2; }
+  try { main(); } catch (error) { console.error(`public-privacy: scan failed; coverage incomplete: ${error.message}`); process.exitCode = 2; }
 }

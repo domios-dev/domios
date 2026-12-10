@@ -10,7 +10,7 @@ use codeterm_plugin::agent_runtime::*;
 use serde_json::Value;
 use std::sync::Arc;
 
-mod image_input;
+pub(in crate::service) mod image_input;
 use image_input::prepare_image_input;
 
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
@@ -185,27 +185,10 @@ fn turn_input(text: &str) -> TurnInput {
                     {
                         continue;
                     }
-                    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-                    let mime_type = if kind == "voice" {
-                        match extension.as_str() {
-                            "mp3" => "audio/mpeg",
-                            "wav" => "audio/wav",
-                            "ogg" | "oga" => "audio/ogg",
-                            "m4a" | "mp4" => "audio/mp4",
-                            "flac" => "audio/flac",
-                            _ => "audio/webm",
-                        }
-                    } else {
-                        match extension.as_str() {
-                            "jpg" | "jpeg" => "image/jpeg",
-                            "gif" => "image/gif",
-                            "webp" => "image/webp",
-                            "bmp" => "image/bmp",
-                            "avif" => "image/avif",
-                            "svg" => "image/svg+xml",
-                            _ => "image/png",
-                        }
-                    };
+                    let mime_type =
+                        crate::service::tab_transport_chat::attachments::attachment_mime_type(
+                            &kind, &path,
+                        );
                     attachments.push(ChatAttachment {
                         id: format!("attachment:{path}"),
                         mime_type: mime_type.into(),

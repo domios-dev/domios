@@ -1,12 +1,33 @@
 import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
-import { ComposerCapsuleField, capsuleMirrorBox } from "./ComposerCapsuleField";
+import { ComposerCapsuleField } from "./ComposerCapsuleField";
+import { capsuleMirrorBox, mirrorScrollWrite } from "./composerMirror";
 import { ComposerMentionHighlight } from "./ComposerMentionHighlight";
 import { capsuleToken } from "./composerCapsules";
 import type { ComposerUpload } from "./composerUploadModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A ResizeObserver the test delivers by hand, the way the engine delivers it after layout. */
+function stubResizeObserver() {
+  const observers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    private readonly targets = new Set<Element>();
+    constructor(callback: ResizeObserverCallback) { observers.push({ callback, targets: this.targets }); }
+    observe(target: Element) { this.targets.add(target); }
+    unobserve(target: Element) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  });
+  return {
+    observed: () => observers.filter(({ targets }) => targets.size > 0).length,
+    deliver: (contentRect: DOMRectReadOnly) => {
+      for (const { callback, targets } of observers) {
+        if (targets.size) callback([...targets].map((target) => ({ target, contentRect }) as ResizeObserverEntry), {} as ResizeObserver);
+      }
+    },
+  };
+}
 
 test.each(["file", "image", "video"] as const)("paints the %s filename instead of the kind", async (kind) => {
   const host = document.createElement("div");
@@ -123,12 +144,14 @@ test("with two image capsules the mirror wraps inside the textarea's hidden inne
   const registry = { image1: { label: "image1", kind: "image" as const, path: "/tmp/a.png" }, image2: { label: "image2", kind: "image" as const, path: "/tmp/b.png" } };
   // An engine that pads the textarea's inner editor shows that padding as overflow of an empty, zero-width probe.
   const scrollWidth = vi.spyOn(HTMLTextAreaElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLTextAreaElement) { return this.wrap === "off" && this.value === "" ? 6 : 0; });
+  const resize = stubResizeObserver();
   try {
     await act(async () => root.render(
       <ComposerCapsuleField tabId="opaque" value={value} active registry={registry} textareaRef={textareaRef} marginPx={0} onRemove={() => {}}>
         <textarea ref={textareaRef} aria-label="Message" defaultValue={value} style={{ fontFamily: "OpaqueFace", fontSize: "16px", lineHeight: "23px", letterSpacing: "0.5px", paddingLeft: "0px", paddingRight: "4px" }} />
       </ComposerCapsuleField>,
     ));
+    resize.deliver(new DOMRectReadOnly(0, 0, 240, 46));
     const mirror = host.querySelector<HTMLElement>('[data-testid="composer-capsule-mirror"]')!;
     expect(mirror.querySelectorAll("[data-capsule-start]")).toHaveLength(2);
     expect(mirror.textContent).toBe(value);
@@ -146,16 +169,12 @@ test("with two image capsules the mirror wraps inside the textarea's hidden inne
     scrollWidth.mockRestore();
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
   }
 });
 
 test("both mirrors follow the fractional visible text box and scroll position", async () => {
-  const observers: ResizeObserverCallback[] = [];
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: ResizeObserverCallback) { observers.push(callback); }
-    observe() {}
-    disconnect() {}
-  });
+  const resize = stubResizeObserver();
   const inset = vi.spyOn(HTMLTextAreaElement.prototype, "scrollWidth", "get").mockReturnValue(4);
   const host = document.createElement("div");
   document.body.append(host);
@@ -171,9 +190,9 @@ test("both mirrors follow the fractional visible text box and scroll position", 
         <ComposerMentionHighlight draft={{ text, canonical: text, tokens: [] }} textarea={textarea} marginPx={0} />
       </ComposerCapsuleField>,
     ));
-    expect(observers).toHaveLength(2);
-    const contentRect = new DOMRectReadOnly(0, 0, 182.75, 74);
-    for (const callback of observers) callback([{ contentRect } as ResizeObserverEntry], {} as ResizeObserver);
+    // Both mirrors of one editor share one delivery, so every read lands before any mirror write.
+    expect(resize.observed()).toBe(1);
+    resize.deliver(new DOMRectReadOnly(0, 0, 182.75, 74));
     const editor = textarea.current!;
     editor.scrollTop = 21;
     editor.scrollLeft = 6;
@@ -196,4 +215,46 @@ test("both mirrors follow the fractional visible text box and scroll position", 
     inset.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+test("typing does not read the editor's layout to keep the mirrors aligned", async () => {
+  const resize = stubResizeObserver();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const textarea = createRef<HTMLTextAreaElement>();
+  const render = (text: string) => root.render(
+    <ComposerCapsuleField tabId="opaque" value={text} active registry={{}} textareaRef={textarea} marginPx={0} onRemove={() => {}}>
+      <textarea ref={textarea} value={text} onChange={() => {}} />
+      <ComposerMentionHighlight draft={{ text, canonical: text, tokens: [] }} textarea={textarea} marginPx={0} />
+    </ComposerCapsuleField>,
+  );
+  const first = `${capsuleToken("image1")} first`;
+  try {
+    await act(async () => render(first));
+    resize.deliver(new DOMRectReadOnly(0, 0, 182.75, 74));
+    const scrollTop = vi.spyOn(HTMLTextAreaElement.prototype, "scrollTop", "get");
+    const clientWidth = vi.spyOn(HTMLTextAreaElement.prototype, "clientWidth", "get");
+    for (const text of [`${first} s`, `${first} se`, `${first} sec`]) await act(async () => render(text));
+    expect(scrollTop).not.toHaveBeenCalled();
+    expect(clientWidth).not.toHaveBeenCalled();
+    scrollTop.mockRestore();
+    clientWidth.mockRestore();
+    const editor = textarea.current!;
+    editor.scrollTop = 13;
+    editor.dispatchEvent(new Event("scroll"));
+    for (const layer of host.querySelectorAll<HTMLElement>('[data-testid="composer-capsule-mirror"], [data-testid="composer-mention-highlight"]')) {
+      expect(layer.scrollTop).toBe(13);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a mirror scroll is written only when it differs from the editor's", () => {
+  expect(mirrorScrollWrite({ top: 40, left: 0 }, { top: 40, left: 0 })).toBeNull();
+  expect(mirrorScrollWrite({ top: 0, left: 0 }, { top: 40, left: 0 })).toEqual({ top: 40, left: 0 });
+  expect(mirrorScrollWrite({ top: 40, left: 3 }, { top: 40, left: 0 })).toEqual({ top: 40, left: 0 });
 });

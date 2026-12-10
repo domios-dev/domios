@@ -617,21 +617,67 @@ async fn owner_mesh_relay_and_content_routes_succeed_while_remote_agents_and_res
     let (status, local_origin) = send_json(
         &h.state,
         Method::GET,
-        "/api/apps/local-origin",
+        "/api/apps/local-origin?peer=remote-peer&app=app_r",
         Some(OWNER_TOKEN),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "local-origin: {local_origin}");
+    let mesh_port = h
+        .state
+        .svc
+        .workspace_apps()
+        .mesh_app_site_port("remote-peer", "app_r")
+        .expect("the remote app has its own site");
     assert!(local_origin["origin"]
         .as_str()
         .unwrap()
-        .starts_with("http://127.0.0.1:"));
+        .ends_with(&format!(":{mesh_port}")));
+    // Only a paired peer gets a site, and the target is validated before anything starts.
+    for (uri, expected) in [
+        (
+            "/api/apps/local-origin?peer=peer-unpaired&app=app_r",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/apps/local-origin?peer=..&app=app_r",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/apps/local-origin?peer=remote-peer&app=a%2Fb",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/apps/local-origin?peer=remote-peer&app=app_r&frame=a%20b",
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, body) = send_json(&h.state, Method::GET, uri, Some(OWNER_TOKEN), None).await;
+        assert_eq!(status, expected, "{uri}: {body}");
+    }
+    // A frame holds its remote-app site while shown and releases it when it goes away.
+    let held = "/api/apps/local-origin?peer=remote-peer&app=app_r&frame=frame_1";
+    for (method, expected) in [
+        (Method::GET, StatusCode::OK),
+        (Method::DELETE, StatusCode::OK),
+    ] {
+        let (status, body) = send_json(&h.state, method, held, Some(OWNER_TOKEN), None).await;
+        assert_eq!(status, expected, "{held}: {body}");
+    }
+    let (status, _) = send_json(
+        &h.state,
+        Method::DELETE,
+        "/api/apps/local-origin?peer=remote-peer&app=app_r",
+        Some(OWNER_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a release names its frame");
 
     let (status, _) = send_json(
         &h.state,
         Method::GET,
-        "/api/apps/local-origin",
+        "/api/apps/local-origin?peer=remote-peer&app=app_r",
         Some(&owner_mesh_token()),
         None,
     )
@@ -641,7 +687,7 @@ async fn owner_mesh_relay_and_content_routes_succeed_while_remote_agents_and_res
     let (status, _) = send_json(
         &h.state,
         Method::GET,
-        "/api/apps/local-origin",
+        "/api/apps/local-origin?peer=remote-peer&app=app_r",
         Some(&h.tab_a_token),
         None,
     )

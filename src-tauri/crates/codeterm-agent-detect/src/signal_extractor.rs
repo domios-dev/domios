@@ -170,8 +170,14 @@ impl SignalExtractor {
         let mut lines: Vec<String> = Vec::with_capacity(rows as usize);
         let mut row_hashes: Vec<u64> = Vec::with_capacity(rows as usize);
         let mut last_nonblank: Option<u16> = None;
+        // One pass: a single-row `contents_between` renders every row above it.
+        let mut texts = screen.rows(0, cols);
         for row in 0..rows {
-            let text = screen.contents_between(row, 0, row, cols);
+            let text = if cols == 0 {
+                String::new()
+            } else {
+                texts.next().unwrap_or_default()
+            };
             let trimmed = text.trim_end().to_string();
             if !trimmed.is_empty() {
                 last_nonblank = Some(row);

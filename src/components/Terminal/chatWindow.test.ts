@@ -134,3 +134,46 @@ console.log("chat window checks passed");
   assert(pinnedWithStale.endAnchorKey === null && pinnedWithStale.startAnchorKey === null, "a pinned view ignores any stale reading anchor");
   assert(chatWindowProjection(arrival, pinnedWithStale.endAnchorKey, 100, pinnedWithStale.startAnchorKey).newerCount === 0, "a pinned view follows arrivals");
 }
+
+// --- absorbed failure rows keep detached window anchors pinned to the collapsed card ---
+{
+  const beforeCollapse: TimelineItem[] = [
+    ...items(250),
+    { kind: "message", message: { id: "fail-1", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
+    ...items(40, 300),
+  ];
+  const anchorIdentity = chatWindowAnchorIdentity(beforeCollapse, "fail-1");
+  assert(anchorIdentity?.sourceId === "fail-1", "initial failure row anchors by its own id");
+
+  const afterCollapse: TimelineItem[] = [
+    ...items(250),
+    {
+      kind: "message",
+      message: {
+        id: "fail-2",
+        type: "system",
+        systemSubtype: "turn_stop_reason",
+        content: "connection refused",
+        repeatCount: 2,
+        collapsedSourceIds: ["fail-1", "fail-2"],
+      },
+    },
+    ...items(40, 300),
+  ];
+  const resolved = resolveChatWindowAnchors({
+    items: afterCollapse,
+    anchorKey: "fail-1",
+    followTail: false,
+    startIdentity: null,
+    endIdentity: anchorIdentity,
+  });
+  assert(resolved.endAnchorKey === "fail-2", "absorbed failure row resolves to its collapsed card instead of pulling to the tail");
+  const resolvedStart = resolveChatWindowAnchors({
+    items: afterCollapse,
+    anchorKey: null,
+    followTail: false,
+    startIdentity: anchorIdentity,
+    endIdentity: null,
+  });
+  assert(resolvedStart.startAnchorKey === "fail-2", "detached start anchor also resolves through collapsedSourceIds");
+}

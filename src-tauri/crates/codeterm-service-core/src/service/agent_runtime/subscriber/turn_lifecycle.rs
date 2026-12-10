@@ -114,11 +114,20 @@ pub(super) fn prepare(
         if let Some(previous) = current.filter(|previous| Some(*previous) != turn_id.as_deref()) {
             engine::record_completed_turn(session, thread_id, Some(previous));
             if root {
-                settle_tools(svc, session, Some(previous), "abandoned", at);
+                settle_tools(svc, session, Some(previous), true, "abandoned", at);
             }
         }
     } else if root {
-        settle_tools(svc, session, turn_id.as_deref(), "interrupted", at);
+        let include_unscoped =
+            super::super::model::accepts_turn_transition(current, turn_id.as_deref(), state);
+        settle_tools(
+            svc,
+            session,
+            turn_id.as_deref(),
+            include_unscoped,
+            "interrupted",
+            at,
+        );
         // Only a turn seen running: a replayed past outcome must not mark the tail.
         let running = current.is_some() && current == turn_id.as_deref();
         if running && matches!(detail, Some(RuntimeTurnDetail::Interrupted)) {
@@ -137,13 +146,27 @@ pub(in crate::service::agent_runtime) fn settle_replaced_session(
     session: &Session,
 ) {
     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    settle_tools(svc, session, None, "interrupted", at);
+    settle_tools(svc, session, None, true, "interrupted", at);
+}
+
+pub(super) fn should_settle_tool(
+    row: &ChatMsg,
+    turn: Option<&str>,
+    include_unscoped: bool,
+) -> bool {
+    row.tool_status.as_deref() == Some("running")
+        && match (turn, row.tool_flow_id.as_deref()) {
+            (None, _) => true,
+            (Some(ended), Some(flow)) => flow == ended,
+            (Some(_), None) => include_unscoped,
+        }
 }
 
 pub(super) fn settle_tools(
     svc: &ServiceContext,
     session: &Session,
     turn: Option<&str>,
+    include_unscoped: bool,
     status: &str,
     at: u64,
 ) {
@@ -156,10 +179,7 @@ pub(super) fn settle_tools(
         cache
             .snapshot()
             .into_iter()
-            .filter(|row| {
-                row.tool_status.as_deref() == Some("running")
-                    && turn.is_none_or(|turn| row.tool_flow_id.as_deref() == Some(turn))
-            })
+            .filter(|row| should_settle_tool(row, turn, include_unscoped))
             .map(|mut row| {
                 row.tool_status = Some(status.into());
                 row.tool_interrupted = Some(true);

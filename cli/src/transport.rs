@@ -255,6 +255,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Dock { .. }
         | AppAction::Undock { .. }
         | AppAction::Focus { .. }
+        | AppAction::Run { .. }
         | AppAction::Logs { .. }
         | AppAction::Docs { .. }
         | AppAction::Embeds { .. }
@@ -278,6 +279,7 @@ fn team_transport(action: &TeamAction) -> Transport {
         TeamAction::List
         | TeamAction::Show { .. }
         | TeamAction::Rename { .. }
+        | TeamAction::Move { .. }
         | TeamAction::Close { .. }
         | TeamAction::AdoptPlan { .. }
         | TeamAction::AdoptAgent { .. }

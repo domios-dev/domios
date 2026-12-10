@@ -152,7 +152,7 @@ fn frontend_shell_contract_confines_navigation_and_remote_capabilities() {
         capability["remote"]["urls"],
         serde_json::json!(["http://127.0.0.1:7686/*"])
     );
-    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    assert_eq!(capability["webviews"], serde_json::json!(["main"]));
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn frontend_shell_contract_limits_native_permissions_to_the_exact_frontend_origi
         let capability: serde_json::Value =
             serde_json::from_str(&daemon_capability(origin).unwrap()).unwrap();
         assert_eq!(capability["local"], false);
-        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+        assert_eq!(capability["webviews"], serde_json::json!(["main"]));
         assert_eq!(
             capability["remote"]["urls"],
             serde_json::json!([format!("{origin}/*")])
@@ -365,6 +365,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
     let active = ShellNavigationState {
         frontend_active: true,
         permit: None,
+        app_frame: false,
     };
 
     let starting_back = decide(&starting, active);
@@ -385,6 +386,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
         ShellNavigationState {
             frontend_active: false,
             permit: None,
+            app_frame: false,
         },
     );
     assert!(startup_starting.allowed && !startup_starting.open_externally);
@@ -399,6 +401,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit: Some(permit),
+                app_frame: false,
             },
         );
         assert!(
@@ -413,6 +416,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit,
+                app_frame: false,
             },
         );
         assert!(same_origin.allowed && !same_origin.open_externally);
@@ -1035,6 +1039,7 @@ fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
             ShellNavigationState {
                 frontend_active: true,
                 permit: None,
+                app_frame: false,
             },
         );
         assert!(
@@ -1085,4 +1090,20 @@ fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
     let external_decision = guard.decide(&external, origin, None, &unavailable, &fallback);
     assert!(!external_decision.allowed);
     assert!(external_decision.open_externally);
+}
+
+#[test]
+fn shell_bootstrap_reports_ws_mux_carrier_capability_on_linux_only() {
+    let bootstrap = ShellBootstrap {
+        origin: "http://127.0.0.1:7686".into(),
+        token: "test-token".into(),
+        frontend_origin: None,
+        mux_carrier: host_mux_carrier(),
+    };
+    let value = serde_json::to_value(&bootstrap).unwrap();
+    if cfg!(target_os = "linux") {
+        assert_eq!(value["muxCarrier"], "ws");
+    } else {
+        assert!(value.get("muxCarrier").is_none());
+    }
 }

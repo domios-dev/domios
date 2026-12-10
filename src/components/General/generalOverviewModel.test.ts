@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generalInventorySections, generalWorkspaceJobs, projectUtilityShells } from "./generalOverviewModel";
+import { generalInventorySections, generalWorkspaceJobs, peerInventorySections, projectUtilityShells } from "./generalOverviewModel";
 import { daemon, owner, schedule, shell, tabs, teams, workspaces } from "./generalOverview.testdata";
 
 const localDaemon = { ...daemon, source_peer_id: undefined, source_peer: undefined };
@@ -10,6 +10,10 @@ assert.deepEqual(generalInventorySections({ resources: [] }, "Local").services.r
 assert.equal(sections.services.rows[0].freshness, "offline");
 assert.equal(sections.services.rows[0].resource.capabilities?.delete?.unavailable_reason, "offline");
 console.log("General includes local daemon registry only, preserving availability");
+const peerRows = peerInventorySections({ resources: [localDaemon, daemon, schedule, { ...daemon, id: "other", source_peer_id: "other", machine_id: "other" }] }, "remote", "Remote machine").services.rows;
+assert.deepEqual(peerRows.map((row) => row.resource.id), ["daemon"]);
+assert.equal(peerRows[0].machineName, "Remote machine");
+console.log("A remote General lists only that machine's daemons");
 
 const before = structuredClone({ workspaces, tabs, teams });
 const [row] = projectUtilityShells(workspaces, tabs, teams);

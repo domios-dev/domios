@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import type { Workspace } from "../../lib/types";
 import type { JobsOpenScope } from "../Jobs/jobsLayout";
 import type { JobsTarget } from "../Jobs/JobsView";
-import { GeneralInventory } from "./GeneralInventory";
+import { GeneralInventory, RemoteGeneralInventory } from "./GeneralInventory";
 import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
 import { GeneralWorkspaceTabs } from "./GeneralWorkspaceTabs";
 import {
@@ -149,8 +149,14 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
         generalCwd={generalCwd}
         observedRows={viewers.map(({ peer, session, attached }, index) => {
           const isSelectedPeer = peer.peerId === selectedPeerId;
-          // General shows this machine's agent only; another machine's General appears when that machine is selected.
-          const rowHidden = !(typeof machineFilter === "object" && isSelectedPeer);
+          const isActive = isWorkspaceTabActive(
+            isActiveVisual,
+            data.workspaceCanvasActive,
+            session.viewerId,
+            data.activeTabIds[workspaceId],
+          );
+          const displayTab = attached ?? { ...session.tab, id: session.viewerId };
+          const rowHidden = typeof machineFilter === "object" ? !isSelectedPeer : !isActive;
           const boundApps = isSelectedPeer ? selectedPeerBoundByViewer.get(session.viewerId) ?? [] : [];
           const renderOwner = () => (
             <SortableRow
@@ -168,9 +174,9 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
               }}
             >
               <TabItem
-                tab={attached ?? { ...session.tab, id: session.viewerId }}
+                tab={displayTab}
                 index={index}
-                isActive={isWorkspaceTabActive(isActiveVisual, data.workspaceCanvasActive, session.viewerId, data.activeTabIds[workspaceId])}
+                isActive={isActive}
                 onClick={() => activateTab(session.viewerId)}
                 onClose={() => (attached ? actions.closeTab : closeObserved)(
                   workspaceId,
@@ -182,7 +188,7 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
                 canClose={!session.tab.protected}
                 readOnly={!attached}
                 workspaceId={workspaceId}
-                hasAgent={Boolean(session.tab.agent_type)}
+                hasAgent={Boolean(displayTab.agent_type)}
                 status={data.tabStatuses[session.viewerId] ?? session.status ?? null}
                 attention={attached ? data.attention[session.viewerId] : null}
                 observedMachine={{ peerId: peer.peerId, name: peer.name, availability: peer.availability, cached: peer.cached && !attached }}
@@ -286,6 +292,21 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
         onRenameTab={actions.renameTab}
         onNavigate={actions.activateTab}
       /></div>
+      {selectedPeer && <RemoteGeneralInventory
+        key={selectedPeer.peerId}
+        folded
+        peerId={selectedPeer.peerId}
+        name={selectedPeer.name}
+        online={selectedPeerReachable}
+        generalWorkspaceId={selectedPeerGeneralWorkspaceId}
+        workspaces={workspaces}
+        teams={data.teams}
+        tabs={data.tabs}
+        touchMode={data.touchMode}
+        onCloseTab={actions.closeTab}
+        onRenameTab={actions.renameTab}
+        onNavigate={actions.activateTab}
+      />}
       </div>
     </section>
   );

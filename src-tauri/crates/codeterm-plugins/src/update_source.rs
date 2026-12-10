@@ -181,7 +181,59 @@ impl UpdateDiscoverySource for FixtureUpdateSource {
     }
 }
 
+#[cfg(test)]
+static TEST_DISCOVERY_SOURCE: std::sync::Mutex<Option<std::sync::Arc<dyn UpdateDiscoverySource>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+struct ArcDiscoverySource(std::sync::Arc<dyn UpdateDiscoverySource>);
+
+#[cfg(test)]
+impl UpdateDiscoverySource for ArcDiscoverySource {
+    fn fetch(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+        self.0.fetch(url, limit)
+    }
+
+    fn materialize_channel(
+        &self,
+        name: &str,
+        url: &str,
+        dest: &Path,
+    ) -> Result<(), super::ChannelFailure> {
+        self.0.materialize_channel(name, url, dest)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_discovery_source<T>(
+    source: std::sync::Arc<dyn UpdateDiscoverySource>,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct RestoreGuard(Option<std::sync::Arc<dyn UpdateDiscoverySource>>);
+    impl Drop for RestoreGuard {
+        fn drop(&mut self) {
+            *TEST_DISCOVERY_SOURCE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = self.0.take();
+        }
+    }
+    let previous = TEST_DISCOVERY_SOURCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(source);
+    let _guard = RestoreGuard(previous);
+    operation()
+}
+
 pub fn discovery_source() -> Box<dyn UpdateDiscoverySource> {
+    #[cfg(test)]
+    if let Some(source) = TEST_DISCOVERY_SOURCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return Box::new(ArcDiscoverySource(source));
+    }
     #[cfg(debug_assertions)]
     if let Some(root) = fixture_root() {
         return Box::new(FixtureUpdateSource { root });

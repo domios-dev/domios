@@ -204,6 +204,7 @@ impl<'a> ReadinessScope<'a> {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
 pub fn enrich_ready_report(
     task_scope: Option<&crate::cmd::report_lane::TaskReadinessScope>,
@@ -214,8 +215,38 @@ pub fn enrich_ready_report(
     changed_files: Option<Vec<String>>,
     acknowledge_dirty: bool,
 ) -> Result<(Option<String>, Option<String>, Option<Vec<String>>), ReportRefusal> {
+    let (branch, sha, changed_files, _resolved_base) = enrich_ready_report_with_base(
+        task_scope,
+        status,
+        branch,
+        sha,
+        base,
+        changed_files,
+        acknowledge_dirty,
+    )?;
+    Ok((branch, sha, changed_files))
+}
+
+#[allow(clippy::type_complexity)]
+pub fn enrich_ready_report_with_base(
+    task_scope: Option<&crate::cmd::report_lane::TaskReadinessScope>,
+    status: Option<ReportStatusArg>,
+    branch: Option<String>,
+    sha: Option<String>,
+    base: crate::cmd::report_attribution::ReportBase,
+    changed_files: Option<Vec<String>>,
+    acknowledge_dirty: bool,
+) -> Result<
+    (
+        Option<String>,
+        Option<String>,
+        Option<Vec<String>>,
+        Option<String>,
+    ),
+    ReportRefusal,
+> {
     if task_scope.is_some_and(|scope| !scope.requires_repository || scope.shared) {
-        return Ok((branch, sha, changed_files));
+        return Ok((branch, sha, changed_files, None));
     }
     let canonical_writer = task_scope.is_some_and(|scope| scope.canonical_writer);
     let validation_worktree = task_scope.and_then(|scope| {
@@ -250,28 +281,35 @@ pub fn enrich_ready_report(
                         "a recorded folder without Git history has no commit, branch or declared edit paths to report".into(),
                     ));
                 }
-                return Ok((branch, sha, changed_files));
+                return Ok((branch, sha, changed_files, None));
             }
             if let Some(metadata) =
                 canonical_continuation::inspect(scope, sha.as_deref(), branch.as_deref())?
             {
-                return Ok((metadata.branch, metadata.sha, metadata.changed_files));
+                return Ok((metadata.branch, metadata.sha, metadata.changed_files, None));
             }
         }
     }
-    let (base, acknowledge_dirty) =
-        readiness_validation_options(task_scope, base, acknowledge_dirty);
-    enrich_ready_report_in_scope(
+    let (candidate, acknowledge_dirty) =
+        readiness_validation_candidate(task_scope, &base, acknowledge_dirty);
+    let canonical_repo = task_scope.and_then(|scope| {
+        scope
+            .canonical_checkout_path
+            .as_deref()
+            .or(scope.canonical_continuation_path.as_deref())
+    });
+    enrich_ready_report_in_scope_with_candidate(
         ReadinessScope {
             pane_cwd: Path::new("."),
             lane_worktree: validation_worktree,
             canonical_writer,
             recorded_checkout: task_scope.is_some_and(|scope| scope.recorded_checkout),
         },
+        canonical_repo,
         status,
         branch,
         sha,
-        base,
+        candidate,
         changed_files,
         acknowledge_dirty,
     )
@@ -303,19 +341,35 @@ fn validate_plain_checkout(checkout: &Path) -> Result<(), ReportRefusal> {
     Ok(())
 }
 
-fn readiness_validation_options(
+fn readiness_validation_candidate(
     task_scope: Option<&crate::cmd::report_lane::TaskReadinessScope>,
-    base: crate::cmd::report_attribution::ReportBase,
+    base: &crate::cmd::report_attribution::ReportBase,
     acknowledge_dirty: bool,
-) -> (Option<String>, bool) {
+) -> (
+    Option<crate::cmd::report_attribution::ReportBaseCandidate>,
+    bool,
+) {
     if task_scope.is_some_and(|scope| scope.canonical_writer) {
         (None, false)
     } else if let Some(scope) = task_scope.filter(|scope| scope.recorded_checkout) {
         // A bound checkout's changes are everything since it was bound.
-        (scope.start_sha.clone(), false)
+        let candidate = scope
+            .start_sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|sha| !sha.is_empty())
+            .map(|sha| {
+                crate::cmd::report_attribution::ReportBaseCandidate::Inherited(
+                    vec![sha.to_string()],
+                )
+            });
+        (candidate, false)
     } else {
         (
-            base.resolve(task_scope.and_then(|scope| scope.base.clone())),
+            base.candidate(
+                task_scope.and_then(|scope| scope.base.clone()),
+                task_scope.and_then(|scope| scope.start_sha.clone()),
+            ),
             acknowledge_dirty,
         )
     }
@@ -343,6 +397,7 @@ fn enrich_ready_report_in(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
 fn enrich_ready_report_in_scope(
     scope: ReadinessScope<'_>,
@@ -353,12 +408,45 @@ fn enrich_ready_report_in_scope(
     changed_files: Option<Vec<String>>,
     acknowledge_dirty: bool,
 ) -> Result<(Option<String>, Option<String>, Option<Vec<String>>), ReportRefusal> {
+    let (branch, sha, changed_files, _resolved_base) = enrich_ready_report_in_scope_with_candidate(
+        scope,
+        None,
+        status,
+        branch,
+        sha,
+        base.map(crate::cmd::report_attribution::ReportBaseCandidate::Explicit),
+        changed_files,
+        acknowledge_dirty,
+    )?;
+    Ok((branch, sha, changed_files))
+}
+
+#[allow(clippy::type_complexity)]
+fn enrich_ready_report_in_scope_with_candidate(
+    scope: ReadinessScope<'_>,
+    canonical_repo: Option<&Path>,
+    status: Option<ReportStatusArg>,
+    branch: Option<String>,
+    sha: Option<String>,
+    base: Option<crate::cmd::report_attribution::ReportBaseCandidate>,
+    changed_files: Option<Vec<String>>,
+    acknowledge_dirty: bool,
+) -> Result<
+    (
+        Option<String>,
+        Option<String>,
+        Option<Vec<String>>,
+        Option<String>,
+    ),
+    ReportRefusal,
+> {
     if !is_readiness_status(status) {
-        return Ok((branch, sha, changed_files));
+        return Ok((branch, sha, changed_files, None));
     }
     let cwd = scope.repo()?;
-    let Some(inspection) = inspect_git_worktree_with_base(cwd, base.as_deref())? else {
-        return Ok((branch, sha, changed_files));
+    let Some(inspection) = inspect_git_worktree_with_candidate(cwd, canonical_repo, base.as_ref())?
+    else {
+        return Ok((branch, sha, changed_files, None));
     };
     let metadata = inspection.metadata;
     if let (Some(given), Some(head)) = (sha.as_deref(), metadata.sha.as_deref()) {
@@ -393,6 +481,7 @@ fn enrich_ready_report_in_scope(
         branch.or(metadata.branch),
         sha.or(metadata.sha),
         changed_files.or(metadata.changed_files),
+        inspection.base,
     ))
 }
 
@@ -451,18 +540,24 @@ fn inspect_git_worktree(
     cwd: &Path,
     base: Option<&str>,
 ) -> Result<Option<ReportGitMetadata>, ReportRefusal> {
-    Ok(inspect_git_worktree_with_base(cwd, base)?.map(|inspection| inspection.metadata))
+    let candidate =
+        base.map(|b| crate::cmd::report_attribution::ReportBaseCandidate::Explicit(b.to_string()));
+    Ok(
+        inspect_git_worktree_with_candidate(cwd, None, candidate.as_ref())?
+            .map(|inspection| inspection.metadata),
+    )
 }
 
-fn inspect_git_worktree_with_base(
+fn inspect_git_worktree_with_candidate(
     cwd: &Path,
-    base: Option<&str>,
+    canonical_repo: Option<&Path>,
+    base: Option<&crate::cmd::report_attribution::ReportBaseCandidate>,
 ) -> Result<Option<GitWorktreeInspection>, ReportRefusal> {
     if !git_success(cwd, &["rev-parse", "--is-inside-work-tree"]) {
         return Ok(None);
     }
-    let base = resolve_base_commit(cwd, base).map_err(git_refusal)?;
     let sha = git_one(cwd, &["rev-parse", "HEAD"]).map_err(git_refusal)?;
+    let base = resolve_base_candidate(cwd, canonical_repo, &sha, base).map_err(git_refusal)?;
     let branch = git_one(cwd, &["branch", "--show-current"]).ok();
     let changed = load_changed_files(cwd, base.as_deref()).map_err(git_refusal)?;
     Ok(Some(GitWorktreeInspection {
@@ -485,24 +580,168 @@ fn load_changed_files(cwd: &Path, base: Option<&str>) -> Result<Vec<String>, Str
     Ok(changed.into_iter().collect())
 }
 
-fn resolve_base_commit(cwd: &Path, base: Option<&str>) -> Result<Option<String>, String> {
-    let Some(base) = base.map(str::trim).filter(|s| !s.is_empty()) else {
+fn resolve_base_candidate(
+    cwd: &Path,
+    canonical_repo: Option<&Path>,
+    head: &str,
+    candidate: Option<&crate::cmd::report_attribution::ReportBaseCandidate>,
+) -> Result<Option<String>, String> {
+    let Some(candidate) = candidate else {
         return Ok(None);
     };
+    match candidate {
+        crate::cmd::report_attribution::ReportBaseCandidate::Explicit(base) => {
+            resolve_explicit_base_commit(cwd, base)
+        }
+        crate::cmd::report_attribution::ReportBaseCandidate::Inherited(candidates) => {
+            let mut first_missing: Option<String> = None;
+            for raw in candidates {
+                let base = raw.trim();
+                if base.is_empty() {
+                    continue;
+                }
+                if base.starts_with('-') {
+                    return Err("invalid report base: refs starting with '-' are rejected".into());
+                }
+                if let Some(sha) = resolve_commit(cwd, base) {
+                    return Ok(Some(sha));
+                }
+                if first_missing.is_none() {
+                    first_missing = Some(base.to_string());
+                }
+            }
+            let Some(missing) = first_missing else {
+                return Ok(None);
+            };
+            if canonical_repo.is_some_and(|canonical| is_same_git_repository(cwd, canonical)) {
+                return Err(format!(
+                    "invalid report base: '{missing}' is not a commit in this worktree; \
+                     pass --base <sha> with a commit from this repository"
+                ));
+            }
+            if let Some((own_base, source_ref)) = resolve_repo_own_base(cwd, head) {
+                eprintln!(
+                    "report base fallback: '{missing}' is not in this repository; \
+                     attributing against {own_base} ({source_ref})"
+                );
+                return Ok(Some(own_base));
+            }
+            Err(format!(
+                "invalid report base: '{missing}' is not a commit in this worktree, \
+                 and no upstream or default branch base could be resolved; \
+                 pass --base <sha> with a commit from this repository"
+            ))
+        }
+    }
+}
+
+fn resolve_explicit_base_commit(cwd: &Path, base: &str) -> Result<Option<String>, String> {
+    let base = base.trim();
+    if base.is_empty() {
+        return Ok(None);
+    }
     if base.starts_with('-') {
         return Err("invalid report base: refs starting with '-' are rejected".into());
     }
-    git_one(
+    resolve_commit(cwd, base).map(Some).ok_or_else(|| {
+        format!(
+            "invalid report base: '{base}' is not a commit in this worktree; \
+             pass --base <sha> with a commit from this repository"
+        )
+    })
+}
+
+fn is_same_git_repository(repo: &Path, canonical: &Path) -> bool {
+    let common_dir = |dir: &Path| {
+        let raw = git_one(dir, &["rev-parse", "--git-common-dir"]).ok()?;
+        let path = Path::new(&raw);
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            dir.join(path)
+        };
+        std::fs::canonicalize(full).ok()
+    };
+    if let (Some(a), Some(b)) = (common_dir(repo), common_dir(canonical)) {
+        if codeterm_paths::paths_equal(&a.to_string_lossy(), &b.to_string_lossy()) {
+            return true;
+        }
+    }
+    let roots = |dir: &Path| -> BTreeSet<String> {
+        git_lines(dir, &["rev-list", "--max-parents=0", "HEAD"])
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    };
+    let repo_roots = roots(repo);
+    let canonical_roots = roots(canonical);
+    !repo_roots.is_empty() && repo_roots.iter().any(|root| canonical_roots.contains(root))
+}
+
+fn upstream_branch_name(full_ref: &str) -> Option<&str> {
+    if let Some(rest) = full_ref.strip_prefix("refs/remotes/") {
+        rest.split_once('/').map(|(_, branch)| branch)
+    } else {
+        full_ref.strip_prefix("refs/heads/")
+    }
+}
+
+fn resolve_repo_own_base(cwd: &Path, head: &str) -> Option<(String, String)> {
+    let current_head_ref = git_one(cwd, &["symbolic-ref", "--quiet", "HEAD"]).ok();
+    let current_branch = current_head_ref
+        .as_deref()
+        .and_then(|r| r.strip_prefix("refs/heads/"));
+    let mut refs = Vec::new();
+    let mut push_ref = |candidate: String| {
+        if current_head_ref.as_deref() != Some(candidate.as_str()) && !refs.contains(&candidate) {
+            refs.push(candidate);
+        }
+    };
+    if let Ok(origin_head) = git_one(
+        cwd,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    ) {
+        push_ref(origin_head);
+    }
+    for fallback in [
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",
+        "refs/heads/main",
+        "refs/heads/master",
+    ] {
+        push_ref(fallback.to_string());
+    }
+    if let Ok(upstream) = git_one(
         cwd,
         &[
             "rev-parse",
             "--verify",
-            "--end-of-options",
-            &format!("{base}^{{commit}}"),
+            "--quiet",
+            "--symbolic-full-name",
+            "@{upstream}",
         ],
-    )
-    .map(Some)
-    .map_err(|_| format!("invalid report base: '{base}' is not a commit in this worktree"))
+    ) {
+        let same_branch_name =
+            current_branch.is_some_and(|cur| upstream_branch_name(&upstream) == Some(cur));
+        if !same_branch_name {
+            push_ref(upstream);
+        }
+    }
+    let mut same_as_head = None;
+    for candidate in refs {
+        if resolve_commit(cwd, &candidate).is_none() {
+            continue;
+        }
+        if let Ok(merge_base) = git_one(cwd, &["merge-base", "HEAD", &candidate]) {
+            if merge_base != head {
+                return Some((merge_base, candidate));
+            }
+            if same_as_head.is_none() {
+                same_as_head = Some((merge_base, candidate));
+            }
+        }
+    }
+    same_as_head
 }
 
 fn resolve_commit(cwd: &Path, value: &str) -> Option<String> {
@@ -599,6 +838,7 @@ fn is_tool_owned_path(path: &str) -> bool {
 fn git_command(cwd: &Path) -> Command {
     let mut command = Command::new("git");
     command.current_dir(cwd);
+    codeterm_util::process_util::no_window_std(&mut command);
     sanitize_git_environment(&mut command);
     command
 }

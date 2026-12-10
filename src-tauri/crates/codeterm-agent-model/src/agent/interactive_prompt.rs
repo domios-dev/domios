@@ -14,14 +14,14 @@ pub fn parse_live_prompt(
         screen_text: screen.to_string(),
     };
     let classification = provider.classify_tab_state(&snapshot);
-    let parsed = provider
+    let directory_trust = provider
         .parse_directory_trust_prompt(screen)
-        .map(|prompt| (prompt, PromptKind::DirectoryTrust))
-        .or_else(|| {
-            provider
-                .parse_prompt(screen)
-                .map(|prompt| (prompt, PromptKind::Provider))
-        });
+        .map(|prompt| (prompt, PromptKind::DirectoryTrust));
+    let parsed = live_prompt_candidate(directory_trust, classification.as_ref(), || {
+        provider
+            .parse_prompt(screen)
+            .map(|prompt| (prompt, PromptKind::Provider))
+    });
     let resolved = resolve_live_prompt(parsed, classification.as_ref());
     log::trace!(
         "[live-prompt] provider={} classification={:?} interactive={}",
@@ -32,6 +32,32 @@ pub fn parse_live_prompt(
     resolved
 }
 
+/// The parsed candidate `resolve_live_prompt` sees. A classification that vetoes
+/// provider prompts discards any `parse_prompt` result, so the parse is skipped.
+fn live_prompt_candidate(
+    directory_trust: Option<(PendingPrompt, PromptKind)>,
+    classification: Option<&TabStateClassification>,
+    parse_prompt: impl FnOnce() -> Option<(PendingPrompt, PromptKind)>,
+) -> Option<(PendingPrompt, PromptKind)> {
+    if directory_trust.is_some() || !admits_provider_prompt(classification) {
+        return directory_trust;
+    }
+    parse_prompt()
+}
+
+fn admits_provider_prompt(classification: Option<&TabStateClassification>) -> bool {
+    classification.is_none_or(|value| {
+        value.confidence >= 0.8
+            && matches!(
+                value.state,
+                TabState::WaitingOnAuth
+                    | TabState::UpdatePrompt
+                    | TabState::RateLimited
+                    | TabState::ClarifyingQuestion
+            )
+    })
+}
+
 fn resolve_live_prompt(
     parsed: Option<(PendingPrompt, PromptKind)>,
     classification: Option<&TabStateClassification>,
@@ -39,18 +65,7 @@ fn resolve_live_prompt(
     let directory_trust = parsed
         .as_ref()
         .is_some_and(|(_, kind)| *kind == PromptKind::DirectoryTrust);
-    let active = directory_trust
-        || classification.is_none_or(|value| {
-            value.confidence >= 0.8
-                && matches!(
-                    value.state,
-                    TabState::WaitingOnAuth
-                        | TabState::UpdatePrompt
-                        | TabState::RateLimited
-                        | TabState::ClarifyingQuestion
-                )
-        });
-    if !active {
+    if !directory_trust && !admits_provider_prompt(classification) {
         return None;
     }
     parsed.or_else(|| {

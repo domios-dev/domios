@@ -40,9 +40,11 @@ const ROWS: SelectableRow[] = [
   asRow(message("a2", "assistant", "plain reply")),
 ];
 
+// The composer's tab is the user-selected active tab, so its mount takes focus as on a real tab switch.
 const muxState = (tabId: string): ExtendedState => ({
-  workspaces: [], tabs: { [tabId]: { id: tabId, pty_id: null, tab_type: "Terminal", title: "Composer", cwd: null } }, teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [],
-  tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [],
+  workspaces: [{ id: "ws-1", name: "Workspace", tabs: [tabId], active_tab_id: tabId, cwd: null }],
+  tabs: { [tabId]: { id: tabId, pty_id: null, tab_type: "Terminal", title: "Composer", cwd: null } }, teams: [], active_workspace_id: "ws-1", focused_tab_id: tabId, notifications: [],
+  tabStatuses: {}, toasts: [], activeTabIds: { "ws-1": tabId }, generation: 1, pendingCloses: [], selectionOrigin: "user", selectionSeq: 1,
 });
 
 function Harness({ tabId, rows, onCopyError }: { tabId: string; rows: SelectableRow[]; onCopyError: (message: string) => void }) {

@@ -346,7 +346,7 @@ async function mountWorkspaceHarness() {
         open_handles: [LIVE_TRANSCRIPT_HANDLE],
         saved: true,
         source: { kind: "builtin", id: LIVE_TRANSCRIPT_SLUG },
-        serve_url: `http://127.0.0.1:49999/apps/app_lt_${seq - 1}/index.html`,
+        serve_url: `http://127.0.0.1:49999/apps/app_lt_${seq - 1}/index.html`, frame_url: `http://127.0.0.1:49999/apps/app_lt_${seq - 1}/index.html`,
         controller_tab_id: tabId,
         controller_tab_title: tabId === "tab-a" ? "Shell" : "Agent",
         scope,
@@ -629,6 +629,7 @@ describe("Live Transcript built-in Workspace App", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameWindow,
+          origin: "http://127.0.0.1:49999",
           data: { protocol: DOMIOS_APP_PROTOCOL, type: "domios:ready" },
         }),
       );
@@ -639,6 +640,7 @@ describe("Live Transcript built-in Workspace App", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameWindow,
+          origin: "http://127.0.0.1:49999",
           data: {
             protocol: DOMIOS_APP_PROTOCOL,
             type: "domios:action",
@@ -650,6 +652,7 @@ describe("Live Transcript built-in Workspace App", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameWindow,
+          origin: "http://127.0.0.1:49999",
           data: {
             protocol: DOMIOS_APP_PROTOCOL,
             type: "domios:action",
@@ -753,7 +756,7 @@ describe("Live Transcript built-in Workspace App", () => {
               open_handles: [LIVE_TRANSCRIPT_HANDLE],
               saved: true,
               source: { kind: "builtin", id: LIVE_TRANSCRIPT_SLUG },
-              serve_url: `http://127.0.0.1:49999/apps/app_lt_composer_${pointerType}/index.html`,
+              serve_url: `http://127.0.0.1:49999/apps/app_lt_composer_${pointerType}/index.html`, frame_url: `http://127.0.0.1:49999/apps/app_lt_composer_${pointerType}/index.html`,
               controller_tab_id: tabId,
               controller_tab_title: "Shell",
               scope,

@@ -54,17 +54,12 @@ async fn attributed_body_async<T: DeserializeOwned + Send + 'static>(
         })?
 }
 
-fn rename_caller_and_body(
+fn owner_or_tab_caller_and_body<T: DeserializeOwned>(
     state: &AppState,
     headers: HeaderMap,
     mut body: Value,
-) -> Result<
-    (
-        codeterm_service_core::service::TeamMutationCaller,
-        crate::team_routes::RenameTeamBody,
-    ),
-    RouteError,
-> {
+    action: &str,
+) -> Result<(codeterm_service_core::service::TeamMutationCaller, T), RouteError> {
     let (identity, origin) = crate::auth::authenticated_request(state, &headers)?;
     if let crate::auth::CallerIdentity::Peer {
         instance_id,
@@ -91,7 +86,7 @@ fn rename_caller_and_body(
         {
             return Err((
                 axum::http::StatusCode::FORBIDDEN,
-                "Peer Team rename cannot claim a local tab".into(),
+                format!("Peer Team {action} cannot claim a local tab"),
             ));
         }
         if let Some(object) = body.as_object_mut() {
@@ -117,7 +112,7 @@ pub(super) async fn rename(
     Json(body): Json<Value>,
 ) -> Result<Json<codeterm_types::team::Team>, RouteError> {
     let team = tokio::task::spawn_blocking(move || {
-        let (caller, body) = rename_caller_and_body(&state, headers, body)?;
+        let (caller, body) = owner_or_tab_caller_and_body(&state, headers, body, "rename")?;
         crate::team_routes::rename_team_with_caller(&state, id, caller, body)
     })
     .await
@@ -128,6 +123,26 @@ pub(super) async fn rename(
         )
     })??;
     Ok(Json(team))
+}
+
+pub(super) async fn move_team(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<codeterm_orchestration::MoveTeamResult>, RouteError> {
+    let result = tokio::task::spawn_blocking(move || {
+        let (caller, body) = owner_or_tab_caller_and_body(&state, headers, body, "move")?;
+        crate::team_routes::move_team_with_caller(&state, id, caller, body)
+    })
+    .await
+    .map_err(|error| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            error.to_string(),
+        )
+    })??;
+    Ok(Json(result))
 }
 
 pub(super) async fn close(

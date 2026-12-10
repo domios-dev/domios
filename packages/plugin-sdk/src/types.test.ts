@@ -409,13 +409,39 @@ void commandBodyConformance;
 
 const boundaryBackend: import("./index").ChatBackend = {
   ...backend,
+  sendMessage: (_sessionId, _text, _attachments) => {},
+  compactSession: (sessionId, _instructions) => ({ sessionId, compacted: true, summaryTokens: 120 }),
   inboundBoundary: sessionId => ({sessionId,bindingNonce:"opaque-nonce",boundaryId:"opaque-boundary",run:1,round:0,kind:"idle",state:"ready"}),
   consumeInboundBoundary: (sessionId, request) => {
     const {claims,...identity} = request;
+    void claims.map(claim => claim.attachments?.[0]?.mimeType);
     return {sessionId,...identity,sendIds:claims.map(claim=>claim.sendId),state:"consumed"};
   },
   inboundBoundaryStatus: (sessionId, boundaryId) => ({sessionId,bindingNonce:"opaque-nonce",boundaryId,run:1,round:0,kind:"idle",sendIds:[],state:"unknown"}),
 };
+const pagedBackend: import("./index").ChatBackend = {
+  ...backend,
+  historyPage: (_sessionId, cursor, limit) => ({ messages: [], cursor: cursor === null && limit > 0 ? "opaque-cursor" : null }),
+};
+void pagedBackend;
+
+function* appendLogConformance(fs: import("./index").HostIoFs) {
+  if (typeof fs.appendFile === "function") {
+    const written: boolean = yield* fs.appendFile("opaque-path", "opaque-line\n");
+    void written;
+  }
+  if (typeof fs.readFileRange === "function") {
+    const range = yield* fs.readFileRange("opaque-path", 0, 4096);
+    if (range) {
+      const next: number = range.offset + range.bytes;
+      void [next, range.text, range.size, range.eof];
+    }
+  }
+  // @ts-expect-error Older hosts lack appendFile, so plugins detect it first.
+  yield* fs.appendFile("opaque-path", "opaque-line\n");
+}
+void appendLogConformance;
+
 void boundaryBackend.openSession({tabId:"opaque-tab",bindingNonce:"opaque-nonce",config:{},systemPrompt:"opaque-host",customPrompt:"opaque-custom",promptMode:"normal"});
 
 import type { SessionIdentity, SessionSpecialization } from "./specializations";

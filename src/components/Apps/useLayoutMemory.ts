@@ -20,11 +20,27 @@ export function useLayoutMemory(input: {
   getViewport: () => ViewportSize;
 }): void {
   const { ready, windowState, apps, layout, liveKeys, shell, sidebarWidth, getViewport } = input;
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<Array<{ appId: string; focus: boolean }>>([]);
 
   useEffect(
     () =>
-      workspaceAppsSelectionStore.subscribeActivation(({ appId, peerId }) => setPending(peerId ? null : appId)),
+      workspaceAppsSelectionStore.subscribeActivation(({ appId, peerId }) => {
+        if (peerId) {
+          setPending([]);
+          return;
+        }
+        setPending((prev) => [...prev.filter((item) => item.appId !== appId), { appId, focus: true }]);
+      }),
+    [],
+  );
+
+  useEffect(
+    () =>
+      workspaceAppWindowStore.subscribePlacementRestore((appId) => {
+        setPending((prev) =>
+          prev.some((item) => item.appId === appId) ? prev : [...prev, { appId, focus: false }],
+        );
+      }),
     [],
   );
 
@@ -37,24 +53,29 @@ export function useLayoutMemory(input: {
   }, [apps, windowState.entries]);
 
   useEffect(() => {
-    if (!pending) return;
-    // An app that already has a window is only focused, never moved.
-    if (windowState.entries[pending]) {
-      setPending(null);
-      return;
+    if (pending.length === 0) return;
+    const remaining: Array<{ appId: string; focus: boolean }> = [];
+    for (const item of pending) {
+      // An app that already has a window is only focused, never moved.
+      if (windowState.entries[item.appId]) continue;
+      const app = apps.get(item.appId);
+      if (!ready || !app || (app.workspace_id && app.workspace_id !== windowState.activeWorkspaceId)) {
+        remaining.push(item);
+        continue;
+      }
+      const result = workspaceAppWindowStore.restoreLastPlacement(
+        appSurface(app.app_id),
+        app.workspace_id,
+        appIdentity(app),
+        { shell, sidebarWidth, liveKeys, viewport: getViewport() },
+      );
+      if (!result || result.placed === "main" || !item.focus) continue;
+      workspaceAppsSelectionStore.closeApp(app.app_id);
+      workspaceAppsSelectionStore.focusApp(app.workspace_id, app.app_id);
     }
-    const app = apps.get(pending);
-    if (!ready || !app || (app.workspace_id && app.workspace_id !== windowState.activeWorkspaceId)) return;
-    setPending(null);
-    const result = workspaceAppWindowStore.restoreLastPlacement(
-      appSurface(app.app_id),
-      app.workspace_id,
-      appIdentity(app),
-      { shell, sidebarWidth, liveKeys, viewport: getViewport() },
-    );
-    if (!result || result.placed === "main") return;
-    workspaceAppsSelectionStore.closeApp(app.app_id);
-    workspaceAppsSelectionStore.focusApp(app.workspace_id, app.app_id);
+    if (remaining.length !== pending.length) {
+      setPending(remaining);
+    }
   }, [pending, ready, windowState, apps, shell, sidebarWidth, liveKeys, getViewport]);
 
   useEffect(() => {

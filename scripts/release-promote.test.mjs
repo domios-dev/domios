@@ -399,7 +399,7 @@ test('unnamed failures, incomplete builds, cancellation, foreign authority and m
     input => { input.run.updated_at = '2000-01-01T00:00:00Z'; },
     input => { input.draft = null; },
     input => { input.draft.draft = false; },
-    input => { input.draft.body = input.draft.body.replace('qualification-complete', 'partial'); },
+    input => { input.draft.body = input.draft.body.replace(String(run.id), '999'); },
     input => { input.assets.splice(0, 1); },
     input => { input.assets[0].digest = 'sha256:'+'d'.repeat(64); },
     input => { input.receipts.pop(); },

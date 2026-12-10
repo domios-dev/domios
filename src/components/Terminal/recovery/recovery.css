@@ -24,6 +24,25 @@
 .ct-recovery__close { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--ct-muted-fg); }
 .ct-recovery__close:hover { color: var(--ct-fg); background: var(--ct-hover); }
 .ct-recovery__body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ct-border); font-size: 12px; }
+.ct-recovery__raw {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 12rem;
+  overflow: auto;
+  border-radius: var(--ct-radius-sm, 6px);
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 8%, transparent);
+  background: color-mix(in srgb, var(--ct-bg) 75%, transparent);
+  color: var(--ct-muted-fg);
+  font-family: var(--ct-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ct-recovery__details-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.ct-recovery__copy-status { margin: 0; font-size: 11px; color: var(--ct-muted-fg); }
 @container ct-chat (max-width: 480px) {
   .ct-recovery__head { flex-wrap: wrap; }
   .ct-recovery__actions { order: 3; }

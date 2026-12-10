@@ -22,11 +22,11 @@ as the source. When no identity resolves, it exits 1 with empty stdout.
 
 **Planning?** Read `domios docs ORCHESTRATION` first (GOAL ⟶ Spec ⊥ Plan ⟶ Tasks ⟶ Strides; author GOAL-first, Spec=WHAT, Plan=HOW built from the spec, M:N section links). Don't cram requirements into plan sections; the Spec holds WHAT.
 
-The Team verbs are `domios team list|show|rename|close|adopt-plan|adopt-agent|pair`. `domios team pair --orchestrator <provider[:model]> --planner <provider[:model]>` creates an Orchestrator + Planner Team in one action and leaves the Plan unbound until the first goal. A caller tab holding a Manager or Worker role (a Team leaf, the General Agent excepted) is refused unless it also passes `--acknowledge-leaf` — a declared, deliberate creation attributed to that calling tab, never to some other intermediary tab it might otherwise spawn to route around the refusal. `domios team close <team_id>` is the only user operation that removes a Team; it cascade-closes the Team's members, archives/detaches its plans, records owner retirement, and clears owner/planner routing to the destroyed tabs. The one automatic removal is Domios's own startup lease: the Team a `team pair` minted for its two reserved launch attempts is reaped when that launch fails, and only while it is still forming, empty, and free of any member the pair did not reserve. Every other Team - normal, active, adopted, manually created, or nonempty - survives tab and workspace closure exactly as before. Agent callers may mutate only their own `team_id` when they are the Team's Orchestrator or planner Manager; rename and close retain their authenticated direct-user path. A newly minted Team is returned with `domios team rename <team_id> <name>` and `domios docs ORCHESTRATION` guidance.
+The Team verbs are `domios team list|show|rename|move|close|adopt-plan|adopt-agent|pair`. `domios team pair --orchestrator <provider[:model]> --planner <provider[:model]>` creates an Orchestrator + Planner Team in one action and leaves the Plan unbound until the first goal. A caller tab holding a Manager or Worker role (a Team leaf, the General Agent excepted) is refused unless it also passes `--acknowledge-leaf` — a declared, deliberate creation attributed to that calling tab, never to some other intermediary tab it might otherwise spawn to route around the refusal. `domios team move <team_id> <workspace_id>` relocates a Team and everything bound to it to another workspace in one action: every member tab (including sleeping Workers and utility tabs), the Team record/card, bound plan project paths and task lane workspace fields, and Team/Curator crons (workspace and cwd). `domios workspace move-tab` refuses to move the last member tab of a Team out of its workspace and directs callers to `domios team move <team_id> <workspace_id>`. `domios team close <team_id>` is the only user operation that removes a Team; it cascade-closes the Team's members, archives/detaches its plans, records owner retirement, and clears owner/planner routing to the destroyed tabs. The one automatic removal is Domios's own startup lease: the Team a `team pair` minted for its two reserved launch attempts is reaped when that launch fails, and only while it is still forming, empty, and free of any member the pair did not reserve. Every other Team - normal, active, adopted, manually created, or nonempty - survives tab and workspace closure exactly as before. Agent callers may mutate only their own `team_id` when they are the Team's Orchestrator or planner Manager; rename, move, and close retain their authenticated direct-user path (and the General Agent may move a local Team). A newly minted Team is returned with `domios team rename <team_id> <name>` and `domios docs ORCHESTRATION` guidance.
 
 `domios team adopt-plan <team_id> <plan_id>` requires `CODETERM_TAB_ID` for the destination Team's Orchestrator or planner Manager. It activates an archived/teamless plan only when the Team has exactly one live Orchestrator and no other active plan. Adoption atomically binds the Team, replaces the old owner with that Orchestrator, records owner history, clears stale planner routing, and relinks live task hierarchy. `domios plan unarchive|resume` require an existing live Team binding; they never recreate a Team.
 
-Agents join a Team two ways, both authorized against the caller's own membership (`CODETERM_TAB_ID` must already belong to that Team; a non-member is refused before any tab is created or mutated). `domios agent spawn <provider> --team <team_id>` attaches a fresh roleless agent at spawn time, mirroring `domios tab new --team`; it is rejected together with `--plan-task`, because a plan-bound agent already derives its Team from that binding. `domios team adopt-agent <team_id> <tab_id>` attaches an already-running roleless agent tab; adopting a tab that already belongs to a Team, holds a role, or does not exist fails with a specific error. Both bind the tab under the Team's live Orchestrator, and `domios team show <team_id>` lists the Team's member tabs.
+Roleless agents spawned from a live Team member (`domios agent spawn <provider>`) inherit that Team by default, mirroring `domios tab new` and `domios cron create`; pass `--no-team` to leave the agent outside the Team. Explicit `domios agent spawn <provider> --team <team_id>` cross-checks membership and is rejected together with `--no-team` or `--plan-task`, because a plan-bound agent already derives its Team from that binding. `domios team adopt-agent <team_id> <tab_id>` attaches an already-running roleless agent tab; adopting a tab that already belongs to a Team, holds a role, or does not exist fails with a specific error. All Team attachments authorize `CODETERM_TAB_ID` before any tab is created or mutated, bind the tab under the Team's live Orchestrator, and appear in `domios team show <team_id>`.
 
 A Team whose Orchestrator is gone is not stranded. Removing its final Orchestrator retires that owner but retains the discoverable Team and its active Plan identity/history. `domios agent spawn <provider> --team <team_id> --role orchestrator` hands it a new one and is the only `--role` that combines with `--team`: it needs no `--workspace` (the Team names one), carries no other spawn flag, and lands on the same daemon staffing verb as the sidebar's add-member action and `POST /api/teams/{team_id}/members`. The new Orchestrator takes the Team's active plan over through the tab-gone owner rebind — owner and owner history move — so the plan heartbeat follows to the new tab; descendant role bindings follow ordinary unlink rules. If takeover fails, staffing fails and removes the spawned replacement/lane without changing the retained Team or Plan owner/history. A Team is allowed at most one **live** Orchestrator, counted as live anchoring tabs: a removed tab is gone and a dead agent's identity is cleared on exit, so neither counts, while a second live one is refused by the `team_orchestrator_already_live` error code and logged with the Team, the role, and the cause.
 
@@ -436,6 +436,7 @@ Spawn a new agent; roleless unless --role is provided.
 - `--location` — Execution location declared by the provider. Remote tasks are one-shot tabs
 - `--max-actions` — Max watcher actions per tick
 - `--model` — Model selector (e.g. "github-copilot/claude-haiku-4.5", "gpt-5"). The provider knows whether to emit `-m X` or `--model X` — caller passes the model string opaque. Run `domios agent models <provider>` to see what's available
+- `--no-team` — Keep this agent outside the calling tab's Team
 - `--non-user-facing` — Declare the tab non-user-facing (bench/probe): its prompts and exits never notify the user; they are reported to its parent instead
 - `--nudge-cooldown` — Watcher nudge cooldown, e.g. 10m
 - `--parent-tab` — Parent tab ID. Required for Workers; for a Planner, resolved from --plan (its Orchestrator) when omitted
@@ -455,7 +456,7 @@ Spawn a new agent; roleless unless --role is provided.
 - `--task` — Task to send after agent starts
 - `--task-file` — Read the task body from a file (or `-` for stdin) instead of --task. Local relative paths resolve from --cwd; mesh paths resolve on the caller. Content remains byte-exact. Mutually exclusive with --task
 - `--task-id` — Bound task id
-- `--team` — Attach this roleless agent to an existing Team, mirroring `tab new --team`. The calling tab (CODETERM_TAB_ID) must already belong to that Team. Rejected together with --plan-task, and with every --role but Orchestrator: a plan-bound agent takes its Team from that binding. `--team <id> --role orchestrator` is the recovery add for a Team whose Orchestrator is gone and carries no other spawn flag
+- `--team` — Explicit Team membership cross-check for a roleless agent; spawns from a Team member already inherit that Team by default. The calling tab (CODETERM_TAB_ID) must already belong to that Team. Rejected together with --plan-task, and with every --role but Orchestrator: a plan-bound agent takes its Team from that binding. `--team <id> --role orchestrator` is the recovery add for a Team whose Orchestrator is gone and carries no other spawn flag
 - `--title` — Tab title
 - `--unplanned` — Create and dispatch a visible exceptional task for this Worker
 - `--workspace` — Target workspace ID. Defaults to the parent tab's workspace, then your own — never the workspace selected in the UI. Pass this only to place the agent in a different workspace on purpose
@@ -613,7 +614,7 @@ Preview or import a portable .domapp Workspace App package
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
 - `--workspace` — Optional workspace ID
-- `--yes` — Confirm and install the package (agents cannot use --yes when host commands require owner consent)
+- `--yes` — Confirm and install the package (including packages with setup or backend host commands)
 
 #### `domios app inspect`
 
@@ -632,7 +633,7 @@ Install an official channel app in one step, or add a saved Workspace App into a
 - `<slug>` — Workspace App slug (installed catalog slug or official channel app slug)
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
-- `--yes` — Approve owner consent when installing an official channel app that runs a backend (owner only; agents cannot bypass consent)
+- `--yes` — Approve consent when installing an official channel app that runs a backend or requests host permissions from an owner shell
 
 #### `domios app launch`
 
@@ -673,7 +674,9 @@ Open or focus a registered app in its scope, or create an app from a directory o
 - `--backend-mount` — URL path prefix proxied to the managed backend in --dir mode (default: /api; requires --backend-cmd)
 - `--bundled-by-team` — Team ID or template slug when this app ships bundled with a team
 - `--cli` — CLI command agents use to drive this app (e.g. vs)
+- `--cli-entry` — Relative path inside the app directory to the runnable CLI script (e.g. cli/stroika.mjs; requires --cli)
 - `--cli-help` — Help command for the app CLI (e.g. "vs --help"; requires --cli)
+- `--cli-runtime` — Optional runtime for --cli-entry (node, python, python3, bun, bash, sh, pwsh; inferred from extension if omitted)
 - `--description` — Required short description of the app (1..=240 chars)
 - `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
 - `--entry` — HTML entry file inside the app directory (default: index.html)
@@ -740,13 +743,23 @@ Safely move saved apps, app data, and runtime apps to a new folder (owner or loc
 
 Show the current Workspace Apps folder and its subdirectories
 
+#### `domios app run`
+
+Run a Workspace App's declared CLI entry script bound to its running instance
+
+- `<args>` — Arguments forwarded unchanged to the app's CLI entry script
+- `--instance` — Explicit running instance ID (e.g. app_1a2b3c4d) consumed right after <SLUG> when multiple instances match
+- `<slug>` — Saved or installed Workspace App slug (e.g. stroika)
+
 #### `domios app save`
 
 Save a running ephemeral Workspace App into the persistent global Apps catalog
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 - `--cli` — CLI command agents use to drive this app (e.g. vs; omitted keeps existing)
+- `--cli-entry` — Relative path inside the app directory to the runnable CLI script (e.g. cli/stroika.mjs; requires --cli)
 - `--cli-help` — Help command for the app CLI (e.g. "vs --help"; requires --cli)
+- `--cli-runtime` — Optional runtime for --cli-entry (node, python, python3, bun, bash, sh, pwsh; inferred from extension if omitted)
 - `--description` — Optional description override
 - `--icon` — Optional icon override
 - `--open-handle` — Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
@@ -3994,9 +4007,9 @@ Show a plugin's agent-facing config and guidance: its config.yaml, settings sche
 
 #### `domios plugin import`
 
-Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)
+Preview or install a portable `.dompl` plugin package (confirm with `--accept`)
 
-- `--accept` — Confirm and install the validated plugin (owner-only; agents can preview but never accept)
+- `--accept` — Confirm and install the validated plugin
 - `<file>` — Path to the `.dompl` package file
 
 #### `domios plugin install`
@@ -4956,6 +4969,13 @@ Import a template package into My templates
 #### `domios team list`
 
 List registered Teams
+
+#### `domios team move`
+
+Move a Team and everything bound to it (member tabs, Team record, plan binding, crons) to another workspace
+
+- `<team_id>` — Team ID
+- `<workspace_id>` — Destination workspace ID or name
 
 #### `domios team pair`
 

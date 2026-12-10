@@ -39,14 +39,25 @@ export function splitExactSendTexts(content: string, payloads: readonly ExactSen
 
 const cachedParts = new WeakMap<NormalizedChatMessage, { key: string; payloads: readonly ExactSendText[]; row: NormalizedChatMessage }>();
 
+function samePayloads(left: readonly ExactSendText[], right: readonly ExactSendText[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index];
+    const b = right[index];
+    if (a === b) continue;
+    if (a.correlationId !== b.correlationId || a.content !== b.content || a.segments !== b.segments) return false;
+  }
+  return true;
+}
+
 export function projectMessageParts(
   rows: readonly NormalizedChatMessage[], payloads: readonly ExactSendText[], key: string,
 ): NormalizedChatMessage[] {
   return rows.map((row) => {
     if (row.type !== "user") return row;
     const cached = cachedParts.get(row);
-    if (cached?.key === key && cached.payloads.length === payloads.length
-      && cached.payloads.every((payload, index) => payload.segments === payloads[index].segments)) return cached.row;
+    if (cached?.key === key && samePayloads(cached.payloads, payloads)) return cached.row;
     const anchor = row.correlationId == null ? -1 : payloads.findIndex((payload) => payload.correlationId === row.correlationId);
     if (anchor < 0) return row;
     const ownPayloads = payloads.slice(anchor);
@@ -62,7 +73,6 @@ export function projectMessageParts(
 
 const ledgerTexts = new WeakMap<readonly ChatSend[], {
   texts: ChatSend[];
-  key: string;
   routedSends: Map<string, ChatSend>;
   routedClaims: Map<string, ChatSend>;
 }>();
@@ -90,10 +100,10 @@ export function projectTranscriptParts(
         routedClaims.set(structuredRouteKey(source.source_session_id, source.record.item_id), send);
       }
     }
-    ledger = { texts, routedSends, routedClaims, key: JSON.stringify(texts.map((send) => [send.correlationId, send.content])) };
+    ledger = { texts, routedSends, routedClaims };
     ledgerTexts.set(sends, ledger);
   }
-  const projected = projectMessageParts(rows, ledger.texts, ledger.key);
+  const projected = projectMessageParts(rows, ledger.texts, "");
   const { routedSends, routedClaims } = ledger;
   if (routedSends.size === 0 && routedClaims.size === 0) return projected;
   return projected.map(row => {

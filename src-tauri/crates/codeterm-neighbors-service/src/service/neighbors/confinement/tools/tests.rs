@@ -6,7 +6,7 @@ use crate::{
 use std::sync::Arc;
 
 fn register(svc: &ServiceContext) {
-    let permissions = json!({"allowRuleArgsFormat":["opaque-allow","{rule}"],"commandRuleFormat":"OpaqueShell({command}:*)",
+    let permissions = json!({"allowRuleArgsFormat":["opaque-allow","{rule}"],"commandRuleFormats":["OpaqueShell({command}:*)","OpaqueTerm({command} *)"],
         "scopedFilesystem":{"noPromptArgs":["opaque-mode","opaque-no-prompt"],"readAllRules":["OpaqueRead","OpaqueGlob","OpaqueGrep"],
             "readRootRule":"OpaqueRead({path}/**)","writeRootRule":"OpaqueEdit({path}/**)","additionalDirectoryArgs":["opaque-dir","{path}"]}});
     let manifest = codeterm_plugin::js_runtime::PluginManifest::from_json_str(&json!({
@@ -52,7 +52,9 @@ fn assert_policy(args: &[String], access: MachineAccess) {
         |arg| ["OpaqueWrite", "OpaqueEdit", "opaque-accept-all-edits"].contains(&arg.as_str())
     ));
     if access != MachineAccess::Full {
-        assert!(args.iter().any(|arg| arg == "OpaqueShell(domios:*)"));
+        for rule in ["OpaqueShell(domios:*)", "OpaqueTerm(domios *)"] {
+            assert!(args.iter().any(|arg| arg == rule), "{rule}: {args:?}");
+        }
     }
 }
 

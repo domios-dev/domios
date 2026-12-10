@@ -54,7 +54,34 @@ function orderTimestampRun<T extends TimelineOrderItem>(items: IndexedItem<T>[])
 
 /** Sort timestamped runs independently so untimed rows keep their source boundary. */
 export function orderTimelineItems<T extends TimelineOrderItem>(items: readonly T[]): T[] {
-  const ordered = items.map((item, index) => ({ item, index, at: timestampMs(item.timestamp) }));
+  const len = items.length;
+  if (len <= 1) return [...items];
+  const times = new Array<number | null>(len);
+  let needsSort = false;
+  let prevAt: number | null = null;
+  for (let index = 0; index < len; index += 1) {
+    const at = timestampMs(items[index].timestamp);
+    times[index] = at;
+    if (at != null && prevAt != null) {
+      if (at < prevAt) {
+        needsSort = true;
+      } else if (at === prevAt) {
+        const prev = items[index - 1];
+        const curr = items[index];
+        if (
+          hasComparableSequence(prev)
+          && hasComparableSequence(curr)
+          && prev.sourceSessionId === curr.sourceSessionId
+          && curr.seq! < prev.seq!
+        ) {
+          needsSort = true;
+        }
+      }
+    }
+    prevAt = at;
+  }
+  if (!needsSort) return [...items];
+  const ordered = items.map((item, index) => ({ item, index, at: times[index] }));
   const result = [...items];
   let start = 0;
   while (start < ordered.length) {

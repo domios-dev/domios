@@ -4,7 +4,18 @@ pub fn open_url(url: String) -> Result<(), String> {
     cmd.args(args);
     #[cfg(target_os = "windows")]
     crate::process_util::no_window_std(&mut cmd);
-    cmd.spawn().map(|_| ()).map_err(|error| error.to_string())
+    let mut child = cmd.spawn().map_err(|error| error.to_string())?;
+    // The opener may stay until the browser it started exits (xdg-open with some browsers), so it
+    // is reaped on its own thread: no caller blocks and no exited opener lingers as a zombie.
+    let reaper = std::thread::Builder::new()
+        .name("url-opener-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    if let Err(error) = reaper {
+        log::debug!("url opener not reaped: {error}");
+    }
+    Ok(())
 }
 
 /// `cmd /C start` splits a URL at `&`, dropping every query parameter after the first.

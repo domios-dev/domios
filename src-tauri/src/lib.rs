@@ -1,6 +1,9 @@
+mod app_surface_faults;
+mod app_surfaces;
 mod app_windows;
 mod command_registration;
 mod host_ports;
+mod main_view;
 mod run;
 mod startup;
 
@@ -34,6 +37,9 @@ mod native_resize;
 mod team_files;
 mod webview_watchdog;
 mod window_capture;
+
+#[cfg(test)]
+mod test_support;
 
 const LOCAL_WEBVIEW_DIAGNOSTICS_ARGUMENT: &str = "--local-webview-diagnostics-port";
 

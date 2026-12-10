@@ -57,6 +57,8 @@ import { TabContentPortal } from "./TabContentPortal";
 import { TransientTabChatContext, type TransientChatMount } from "./transientTabChat";
 import { TabWindowContext, type TabWindowChromeState } from "./TabWindowChrome";
 import { resolveTabLayerVisibility } from "./tabWindowModel";
+import { EmptyMainPane } from "./EmptyMainPane";
+import { resolveEmptyMainPane } from "./emptyMainPaneModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
 import { useTabWindowDrag } from "./useTabWindowDrag";
 
@@ -492,6 +494,8 @@ export interface WorkspaceTabLayerProps {
   coveredByOverlay: boolean;
   onFocusTab: (tabId: string) => void;
   onReturnTabToFull?: (workspaceId: string, tabId: string) => void;
+  /** Opens a new tab in the active workspace; offered when the main pane is empty. */
+  onNewTab?: () => void;
   onTabPty: (tabId: string, ptyId: string) => void;
   theme: ThemeConfig;
   fontConfig: FontConfig;
@@ -523,6 +527,7 @@ export function WorkspaceTabLayer({
   coveredByOverlay,
   onFocusTab,
   onReturnTabToFull,
+  onNewTab,
   onTabPty,
   theme,
   fontConfig,
@@ -559,6 +564,18 @@ export function WorkspaceTabLayer({
       });
     });
   }, [requestSurfaceFocus]);
+  const modeOf = useCallback(
+    (tabId: string): SurfaceWindowMode => {
+      const mode = getSurfaceEntry(windowState, tabSurface(tabId))?.mode;
+      return mode === "floating" || mode === "docked" ? mode : "full";
+    },
+    [windowState],
+  );
+  const placeTab = useCallback((workspaceId: string, tabId: string) => {
+    if (onReturnTabToFullRef.current) onReturnTabToFullRef.current(workspaceId, tabId);
+    else onFocusTabRef.current(tabId);
+  }, []);
+
   const handlePtySpawned = useCallback(
     (tabId: string, ptyId: string) => {
       invoke("mux_link_pty", { tabId, ptyId }).catch(() => {});
@@ -627,6 +644,20 @@ export function WorkspaceTabLayer({
               />
             );
           })}
+          {ws.id === activeWorkspaceId && onNewTab
+            ? (() => {
+                const empty = resolveEmptyMainPane({
+                  workspaceId: ws.id,
+                  tabIds: ws.tabs.filter((tabId) => tabs[tabId]),
+                  activeTabId: activeTabIds[ws.id],
+                  modeOf,
+                  visible: workspaceViewActive && !workspaceCanvasVisible && !coveredByOverlay,
+                });
+                return empty ? (
+                  <EmptyMainPane candidates={empty.candidates} tabs={tabs} onOpenTab={onNewTab} onPlaceTab={placeTab} />
+                ) : null;
+              })()
+            : null}
         </WorkspacePaneState>
       ))}
     </>

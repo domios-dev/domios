@@ -38,37 +38,45 @@ pub(super) fn installed_ids() -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-pub(super) fn read_channel_registry() -> Result<ChannelRegistry, String> {
+pub(super) fn read_raw_channel_registry() -> Result<ChannelRegistry, String> {
     let path = channel_registry_path();
     if !path.exists() {
         return Ok(ChannelRegistry::default());
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let mut registry: ChannelRegistry =
-        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+}
+
+pub(super) fn read_channel_registry() -> Result<ChannelRegistry, String> {
+    let mut registry = read_raw_channel_registry()?;
     // A relocated data root keeps its registry, so a stored absolute cache path would recreate the old root.
-    for record in registry.channels.values_mut() {
-        record.path = channels_root().join(&record.name).display().to_string();
+    for (key, record) in &mut registry.channels {
+        if key == &record.name && validate_channel_name(&record.name).is_ok() {
+            record.path = channels_root().join(&record.name).display().to_string();
+        }
     }
     migrate_system_channel(&mut registry, &system_channel_url());
     Ok(registry)
 }
 
+const LEGACY_SYSTEM_CHANNEL_URL: &str = "https://github.com/rollacode/codeterm.git#master:plugins";
+
 fn migrate_system_channel(registry: &mut ChannelRegistry, url: &str) -> bool {
     let Some(record) = registry.channels.get_mut(SYSTEM_CHANNEL_NAME) else {
         return false;
     };
-    if record.url == url {
+    if record.name != SYSTEM_CHANNEL_NAME || record.url == url {
+        return false;
+    }
+    // Migrate only the exact legacy URL (or shipped default when an explicit developer override
+    // is configured); never rewrite an arbitrary or shadowed URL.
+    let migratable = record.url == LEGACY_SYSTEM_CHANNEL_URL
+        || (record.url == DEFAULT_SYSTEM_CHANNEL_URL && url != DEFAULT_SYSTEM_CHANNEL_URL);
+    if !migratable {
         return false;
     }
     record.url = url.to_string();
-    record.kind = if looks_like_local_path(&parse_channel_source(url).base) {
-        ChannelKind::Local
-    } else if archive_channel::is_archive_url(url) {
-        ChannelKind::Archive
-    } else {
-        ChannelKind::Git
-    };
+    record.kind = channel_kind(url);
     true
 }
 
@@ -77,19 +85,77 @@ static CHANNEL_REGISTRY_MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new((
 pub(super) fn mutate_channel_registry<T>(
     mutate: impl FnOnce(&mut ChannelRegistry) -> Result<T, String>,
 ) -> Result<T, String> {
-    mutate_channel_registry_with(mutate, persist_channel_registry)
+    mutate_channel_registry_inner(true, mutate, persist_channel_registry)
 }
 
+pub(super) fn mutate_channel_registry_for_replaced_cache<T>(
+    replaced_channel: &str,
+    mutate: impl FnOnce(&mut ChannelRegistry) -> Result<T, String>,
+) -> Result<T, String> {
+    let invalidate_core_cache = !canonical_identifier_eq(replaced_channel, SYSTEM_CHANNEL_NAME);
+    mutate_channel_registry_inner(invalidate_core_cache, mutate, persist_channel_registry)
+}
+
+#[cfg(test)]
 fn mutate_channel_registry_with<T>(
+    mutate: impl FnOnce(&mut ChannelRegistry) -> Result<T, String>,
+    persist: impl FnOnce(&ChannelRegistry) -> Result<(), String>,
+) -> Result<T, String> {
+    mutate_channel_registry_inner(true, mutate, persist)
+}
+
+fn mutate_channel_registry_inner<T>(
+    invalidate_core_cache_on_url_change: bool,
     mutate: impl FnOnce(&mut ChannelRegistry) -> Result<T, String>,
     persist: impl FnOnce(&ChannelRegistry) -> Result<(), String>,
 ) -> Result<T, String> {
     let _guard = CHANNEL_REGISTRY_MUTATION
         .lock()
         .map_err(|_| "Plugin channel registry lock poisoned")?;
-    let mut registry = read_channel_registry()?;
+    let mut registry = read_raw_channel_registry()?;
+    let previous_core_url = registry
+        .channels
+        .get(SYSTEM_CHANNEL_NAME)
+        .map(|ch| ch.url.clone());
+    migrate_system_channel(&mut registry, &system_channel_url());
     let result = mutate(&mut registry)?;
-    persist(&registry)?;
+    let next_core_url = registry
+        .channels
+        .get(SYSTEM_CHANNEL_NAME)
+        .map(|ch| ch.url.clone());
+    let core_url_changed = previous_core_url != next_core_url;
+    let core_cache = channels_root().join(SYSTEM_CHANNEL_NAME);
+    let stashed_core_cache = if invalidate_core_cache_on_url_change
+        && core_url_changed
+        && core_cache
+            .try_exists()
+            .map_err(|e| format!("inspect {}: {e}", core_cache.display()))?
+    {
+        let backup = core_cache.with_file_name(format!(
+            ".{}-old-{}",
+            SYSTEM_CHANNEL_NAME,
+            uuid::Uuid::new_v4()
+        ));
+        install_swap::rename_dir_with_retry(&core_cache, &backup)
+            .map_err(|e| format!("invalidate stale {SYSTEM_CHANNEL_NAME} cache: {e}"))?;
+        Some(backup)
+    } else {
+        None
+    };
+    if let Err(error) = persist(&registry) {
+        if let Some(backup) = stashed_core_cache.as_deref() {
+            let _ = install_swap::rename_dir_with_retry(backup, &core_cache);
+        }
+        return Err(error);
+    }
+    if let Some(backup) = stashed_core_cache.as_deref() {
+        if let Err(error) = fs::remove_dir_all(backup) {
+            log::warn!(
+                "[plugin-channel] remove invalidated {SYSTEM_CHANNEL_NAME} cache {}: {error}; startup will clean it",
+                backup.display()
+            );
+        }
+    }
     Ok(result)
 }
 
@@ -102,13 +168,11 @@ pub(super) fn write_channel_registry(registry: &ChannelRegistry) -> Result<(), S
 }
 
 fn persist_channel_registry(registry: &ChannelRegistry) -> Result<(), String> {
-    let mut registry = registry.clone();
-    migrate_system_channel(&mut registry, &system_channel_url());
     let path = channel_registry_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let text = serde_json::to_string_pretty(&registry).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(registry).map_err(|e| e.to_string())?;
     codeterm_util::atomic_write::write_atomic(&path, text)
         .map_err(|e| format!("write {}: {e}", path.display()))
 }

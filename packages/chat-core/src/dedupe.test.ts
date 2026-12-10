@@ -1,5 +1,6 @@
 import { matchedOptimisticEchoes, collapseDuplicateUserMessages, type OptimisticEcho } from "./dedupe";
 import { markTab, markVoice } from "./markers";
+import { formatAttachmentMarker } from "./attachmentMarker";
 import type { NormalizedChatMessage } from "./types";
 
 let passed = 0;
@@ -127,6 +128,21 @@ const T0 = 1_700_000_000_000;
   );
   eq(matchedIds, ["opt-voice"], "voice marker clears by file identity");
   eq(pendingIds, [], "voice marker leaves no duplicate pending bubble");
+}
+
+{
+  // The runtime staged the image into the agent's pad inbox: new path, original kept in the id.
+  const original = "C:\\Users\\u\\AppData\\Local\\Temp\\codeterm-chat\\20abc-image.png";
+  const staged = "C:\\Users\\u\\.domios\\runtime\\agent-pads\\4c25e56b\\inbox\\image-ad12-20abc-image.png";
+  const text = " mismatch between the tab and the main agent";
+  const { matchedIds, pendingIds } = matchedOptimisticEchoes(
+    [echo("opt-image", `${formatAttachmentMarker(original, "image", "image1")}${text}`, T0)],
+    [{ ...user("image-0", `${formatAttachmentMarker(staged, "image", "image1")}${text}`, T0 + 500),
+      attachments: [{ id: `attachment:${original}`, mimeType: "image/png", path: staged }],
+      segments: [{ type: "attachment", kind: "image", path: staged, label: "image1", body: null, status: null }, { type: "text", text }] }],
+  );
+  eq(matchedIds, ["opt-image"], "an image staged into the pad inbox still clears its bubble");
+  eq(pendingIds, [], "a staged image leaves no duplicate pending bubble");
 }
 
 // 2. Real echo with equal content AND timestamp >= sentAt → matched (bubble cleared).

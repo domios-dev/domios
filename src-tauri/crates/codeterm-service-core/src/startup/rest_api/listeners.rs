@@ -197,6 +197,7 @@ pub async fn serve_listener(
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let mut first_accept = true;
     let listener = listener.tap_io(move |stream| {
+        let _ = stream.set_nodelay(true);
         if first_accept {
             first_accept = false;
             log::debug!(

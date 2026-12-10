@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -7,7 +8,10 @@ import {
   type ReactNode,
 } from "react";
 import type { Tab, Workspace } from "../../lib/types";
+import type { Notification } from "../../lib/notificationTypes";
+import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 import {
+  appSelectionLeftBehind,
   useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
@@ -17,6 +21,18 @@ import {
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
+import { traceDockEvent, useMountMembershipTrace } from "./dockZoneTrace";
+import {
+  ALL_APPS_FEED,
+  FeedListings,
+  mountedSurfaceAppIds,
+  unlistedAppEvidence,
+  unlistedAppFate,
+} from "./appMountMembership";
+import { disarmEarlyAppEventCapture } from "./appEarlyEventCapture";
+import { nativeSurfaceKey } from "./nativeSurface/nativeSurfaceModel";
+import { useWorkspaceAppPrunes } from "./useWorkspaceAppPrunes";
+import { appSurfaceVisible } from "./appSurfaceVisibility";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
@@ -52,7 +68,6 @@ import {
 } from "./workspaceAppNativeWindows";
 import {
   appSurface,
-  canPruneWorkspaceApps,
   canPruneWorkspaceSurfaces,
   DEFAULT_VIEWPORT,
   DOCK_DIVIDER_SIZE,
@@ -82,6 +97,7 @@ import {
   type ExtraWorkspaceSnapshot,
 } from "./workspaceAppHostFeeds";
 import "./workspaceApps.css";
+import "./scopedAppsSidebar.css";
 
 export { WorkspaceAppSurface, useWorkspaceAppWindowState, type WorkspaceAppSurfaceProps };
 
@@ -132,6 +148,7 @@ export function WorkspaceAppHostLayer({
   const sidebarSlotRef = useRef<HTMLDivElement | null>(null);
   const lastSelectionKeyRef = useRef<string | null>(null);
   const lastKnownAppsRef = useRef<Map<string, ActiveAppInstance>>(new Map());
+  const feedListingsRef = useRef(new FeedListings());
   const dividerCleanupRef = useRef<(() => void) | null>(null);
   const didAutoRestoreRef = useRef(false);
   const mountedRef = useRef(true);
@@ -175,6 +192,19 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (activeWorkspaceId) {
       workspaceAppWindowStore.setActiveWorkspace(activeWorkspaceId);
+    }
+  }, [activeWorkspaceId]);
+
+  const settledWorkspaceIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    const previous = settledWorkspaceIdRef.current;
+    settledWorkspaceIdRef.current = activeWorkspaceId;
+    // Read from the store: a ref assigned during render may hold a render that never committed.
+    const current = workspaceAppsSelectionStore.get();
+    if (appSelectionLeftBehind(current, previous, activeWorkspaceId)) {
+      traceDockEvent({ cause: "app-tab-left-behind", app: current.activeAppId, from: previous, to: activeWorkspaceId });
+      workspaceAppsSelectionStore.close();
     }
   }, [activeWorkspaceId]);
 
@@ -239,11 +269,12 @@ export function WorkspaceAppHostLayer({
     return Array.from(ids).sort();
   }, [windowState.entries, selectedPeerId]);
 
-  const handleExtraSnapshot = useCallback((workspaceId: string, snapshot: ExtraWorkspaceSnapshot) => {
-    setExtraFeeds((prev) => updateExtraFeedRecord(prev, workspaceId, snapshot));
+  const handleExtraSnapshot = useCallback((workspaceId: string, snapshot: ExtraWorkspaceSnapshot | null) => {
+    const received = snapshot && { ...snapshot, receivedAt: Date.now() };
+    setExtraFeeds((prev) => updateExtraFeedRecord(prev, workspaceId, received));
   }, []);
 
-  const handleExtraPeerSnapshot = useCallback((peerId: string, snapshot: ExtraWorkspaceSnapshot) => {
+  const handleExtraPeerSnapshot = useCallback((peerId: string, snapshot: ExtraWorkspaceSnapshot | null) => {
     setExtraPeerFeeds((prev) => updateExtraFeedRecord(prev, peerId, snapshot));
   }, []);
 
@@ -264,86 +295,35 @@ export function WorkspaceAppHostLayer({
     onEnsureWorkspaceView: () => onClearOverlaysRef.current(),
   });
 
-  useEffect(() => {
-    if (!primaryWorkspaceId || primaryPeerId || !primaryFeed.loaded || primaryFeed.loading) return;
-    const activeIds = new Set(primaryFeed.active.map((item) => item.app_id));
-    const gate = canPruneWorkspaceApps({
-      loaded: primaryFeed.loaded,
-      loading: primaryFeed.loading,
-      activeAppIds: Array.from(activeIds),
-      restoredAppIds: workspaceAppWindowStore.getRestoredAppIds(),
-      hasPruneGateOpened: pruneGateOpenRef.current,
-    });
-    pruneGateOpenRef.current = gate.nextGateOpen;
-    if (!gate.allowed) return;
-    const currentEntries = workspaceAppWindowStore.get().entries;
-    for (const entry of Object.values(currentEntries)) {
-      if (
-        entry.surfaceKind === "app" &&
-        !workspaceAppsSelectionStore.getAppPeer(entry.surfaceId) &&
-        entry.mode === "detached" &&
-        entry.workspaceId === primaryWorkspaceId &&
-        !activeIds.has(entry.surfaceId) &&
-        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.surfaceId)
-      ) {
-        flushDetachedBounds(entry.surfaceId);
-        markRememberedDetachedState(entry.surfaceId, false);
-        void closeWorkspaceAppWindow(entry.surfaceId);
-      }
-    }
-    workspaceAppWindowStore.pruneWorkspaceApps(primaryWorkspaceId, Array.from(activeIds));
-  }, [primaryWorkspaceId, primaryPeerId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, flushDetachedBounds]);
+  useWorkspaceAppPrunes({
+    primaryWorkspaceId,
+    primaryPeerId,
+    primaryFeed,
+    allAppsFeed,
+    extraWorkspaceIds,
+    extraFeeds,
+    feedListingsRef,
+    pruneGateOpenRef,
+    flushDetachedBounds,
+  });
 
+  const prevLocalActiveIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!allAppsFeed.loaded || allAppsFeed.loading) return;
-    const allLiveIds = new Set(allAppsFeed.active.map((item) => item.app_id));
-    const gate = canPruneWorkspaceApps({
-      loaded: allAppsFeed.loaded,
-      loading: allAppsFeed.loading,
-      activeAppIds: Array.from(allLiveIds),
-      restoredAppIds: workspaceAppWindowStore.getRestoredAppIds(),
-      hasPruneGateOpened: pruneGateOpenRef.current,
-    });
-    pruneGateOpenRef.current = gate.nextGateOpen;
-    if (!gate.allowed) return;
-    const primaryLiveIds = primaryPeerId ? new Set<string>() : new Set(primaryFeed.active.map((item) => item.app_id));
-    const currentEntries = workspaceAppWindowStore.get().entries;
-    for (const entry of Object.values(currentEntries)) {
-      if (entry.surfaceKind !== "app") continue;
-      if (workspaceAppsSelectionStore.getAppPeer(entry.surfaceId)) continue;
-      if (allLiveIds.has(entry.surfaceId)) continue;
-      if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.surfaceId)) continue;
-      if (entry.mode === "detached") {
-        flushDetachedBounds(entry.surfaceId);
-        markRememberedDetachedState(entry.surfaceId, false);
-        workspaceAppWindowStore.removeApp(entry.surfaceId);
-        void closeWorkspaceAppWindow(entry.surfaceId);
-      } else if (entry.mode === "docked" && !entry.workspaceId) {
-        workspaceAppWindowStore.removeApp(entry.surfaceId);
-      }
+    const next = new Set(allAppsFeed.active.map((app) => app.app_id));
+    for (const appId of prevLocalActiveIdsRef.current) {
+      if (!next.has(appId)) disarmEarlyAppEventCapture(nativeSurfaceKey(appId, null));
     }
-  }, [
-    allAppsFeed.active,
-    allAppsFeed.loaded,
-    allAppsFeed.loading,
-    primaryFeed.active,
-    primaryPeerId,
-    primaryWorkspaceId,
-    flushDetachedBounds,
-  ]);
+    prevLocalActiveIdsRef.current = next;
+  }, [allAppsFeed.active, allAppsFeed.loaded, allAppsFeed.loading]);
 
   useEffect(() => {
-    if (!pruneGateOpenRef.current) return;
-    for (const wsId of extraWorkspaceIds) {
-      const feed = extraFeeds[wsId];
-      if (feed && feed.loaded && !feed.loading) {
-        workspaceAppWindowStore.pruneWorkspaceApps(
-          wsId,
-          feed.active.map((item) => item.app_id),
-        );
+    for (const entry of Object.values(windowState.entries)) {
+      if (entry.surfaceKind === "app" && entry.mode === "detached") {
+        disarmEarlyAppEventCapture(nativeSurfaceKey(entry.surfaceId, null));
       }
     }
-  }, [extraWorkspaceIds, extraFeeds]);
+  }, [windowState.entries]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -373,10 +353,17 @@ export function WorkspaceAppHostLayer({
     return Array.from(set).sort().join(",");
   }, [extraPeerIds, selectedPeerId]);
 
+  const muxActions = useContext(MultiplexerActionsContext);
+  const handlePlacementRefused = useCallback(
+    (notice: Omit<Notification, "timestamp" | "read">) => muxActions?.upsertToast(notice),
+    [muxActions],
+  );
   useWorkspaceAppPlacementSync({
     subscribedPeersKey,
     activeWorkspaceIdRef,
     getViewport: currentViewport,
+    hostReady: allAppsFeed.loaded,
+    onRefused: handlePlacementRefused,
   });
 
   const targetWorkspaceId = selection.activeAppWorkspaceId;
@@ -516,8 +503,11 @@ export function WorkspaceAppHostLayer({
     };
   }, []);
 
-  const { activeAppsById, appPeerById } = useMemo(() => {
+  const { activeAppsById, appPeerById, keptFromEntry, dropped, closedWithEntry } = useMemo(() => {
     const map = new Map<string, ActiveAppInstance>();
+    const keptFromEntry: string[] = [];
+    const dropped: string[] = [];
+    const closedWithEntry: string[] = [];
     const peers = new Map<string, string>();
     const authoritativeWorkspaces = new Set<string>();
     const mergeApp = (app: ActiveAppInstance, ownerPeer: string | null = null) => {
@@ -530,15 +520,23 @@ export function WorkspaceAppHostLayer({
       }
     };
     for (const app of allAppsFeed.active) mergeApp(app);
+    const allAppsLoaded = allAppsFeed.loaded && !allAppsFeed.loading;
+    if (allAppsLoaded) feedListingsRef.current.record(ALL_APPS_FEED, allAppsFeed.active.map((app) => app.app_id));
     if (primaryWorkspaceId && !primaryPeerId) {
       for (const app of primaryFeed.active) mergeApp(app);
-      if (primaryFeed.loaded && !primaryFeed.loading) authoritativeWorkspaces.add(primaryWorkspaceId);
+      if (primaryFeed.loaded && !primaryFeed.loading) {
+        authoritativeWorkspaces.add(primaryWorkspaceId);
+        feedListingsRef.current.record(primaryWorkspaceId, primaryFeed.active.map((app) => app.app_id));
+      }
     }
     for (const wsId of extraWorkspaceIds) {
       const feed = extraFeeds[wsId];
       if (!feed) continue;
       for (const app of feed.active) mergeApp(app);
-      if (feed.loaded && !feed.loading) authoritativeWorkspaces.add(wsId);
+      if (feed.loaded && !feed.loading) {
+        authoritativeWorkspaces.add(wsId);
+        feedListingsRef.current.record(wsId, feed.active.map((app) => app.app_id));
+      }
     }
     for (const peerId of extraPeerIds) {
       const feed = extraPeerFeeds[peerId];
@@ -554,18 +552,32 @@ export function WorkspaceAppHostLayer({
     for (const [appId, cached] of lastKnownAppsRef.current.entries()) {
       if (map.has(appId)) continue;
       const rememberedPeer = workspaceAppsSelectionStore.getAppPeer(appId);
-      if (!rememberedPeer && authoritativeWorkspaces.has(cached.workspace_id)) {
-        lastKnownAppsRef.current.delete(appId);
-      } else if (windowState.entries[appId]) {
-        map.set(appId, cached);
-        if (rememberedPeer) peers.set(appId, rememberedPeer);
-      } else {
-        lastKnownAppsRef.current.delete(appId);
+      const entryMode = windowState.entries[appId]?.mode ?? null;
+      const fate = unlistedAppFate({
+        entryMode,
+        remotePeer: Boolean(rememberedPeer),
+        ...unlistedAppEvidence(
+          feedListingsRef.current,
+          appId,
+          cached.workspace_id,
+          authoritativeWorkspaces.has(cached.workspace_id),
+          allAppsLoaded,
+        ),
+      });
+      if (!fate.keep) {
+        dropped.push(appId);
+        if (entryMode === "docked" || entryMode === "floating") closedWithEntry.push(appId);
+        continue;
       }
+      map.set(appId, cached);
+      if (rememberedPeer) peers.set(appId, rememberedPeer);
+      if (fate.fromEntry) keptFromEntry.push(appId);
     }
-    return { activeAppsById: map, appPeerById: peers };
+    return { activeAppsById: map, appPeerById: peers, keptFromEntry, dropped, closedWithEntry };
   }, [
     allAppsFeed.active,
+    allAppsFeed.loaded,
+    allAppsFeed.loading,
     primaryWorkspaceId,
     primaryPeerId,
     primaryFeed.active,
@@ -579,6 +591,13 @@ export function WorkspaceAppHostLayer({
     extraPeerFeeds,
     windowState.entries,
   ]);
+
+  useMountMembershipTrace(primaryWorkspaceId, windowState.entries, activeAppsById, keptFromEntry);
+  // A feed saw these apps close: they are forgotten, and their entries go whether or not the restore gate opened.
+  useEffect(() => {
+    for (const appId of dropped) lastKnownAppsRef.current.delete(appId);
+    for (const appId of closedWithEntry) workspaceAppWindowStore.removeApp(appId, "closed-in-feed");
+  }, [dropped, closedWithEntry]);
 
   const appPeerByIdRef = useRef(appPeerById);
   appPeerByIdRef.current = appPeerById;
@@ -703,24 +722,11 @@ export function WorkspaceAppHostLayer({
 
   // Flat sorted order keeps React from reparenting iframes across zone, mode, hide, and order transitions.
   const mountedSurfaces = useMemo(() => {
-    const ids = new Set<string>();
-    for (const entry of Object.values(windowState.entries)) {
-      if (
-        entry.surfaceKind === "app" &&
-        (entry.mode === "docked" || entry.mode === "floating") &&
-        activeAppsById.has(entry.surfaceId)
-      ) {
-        ids.add(entry.surfaceId);
-      }
-    }
-    if (
-      navigationReady &&
-      mainView === "workspace" &&
-      fullSelectedApp &&
-      windowState.entries[fullSelectedApp.app_id]?.mode !== "detached"
-    ) {
-      ids.add(fullSelectedApp.app_id);
-    }
+    const ids = mountedSurfaceAppIds({
+      entries: windowState.entries,
+      activeAppIds: activeAppsById,
+      selectedAppId: fullSelectedApp?.app_id ?? null,
+    });
 
     const items: Array<{
       app: ActiveAppInstance;
@@ -731,7 +737,7 @@ export function WorkspaceAppHostLayer({
       visible: boolean;
     }> = [];
 
-    for (const appId of Array.from(ids).sort()) {
+    for (const appId of ids) {
       const app = activeAppsById.get(appId);
       if (!app) continue;
       const entry = windowState.entries[appId];
@@ -746,12 +752,13 @@ export function WorkspaceAppHostLayer({
         zIndex: 45,
       };
       const edgeAnchor: StickyEdgeAnchor | null = entry?.edgeAnchor ?? null;
-      const visible =
-        mode === "floating"
-          ? true
-          : mode === "docked"
-            ? navigationReady && mainView === "workspace" && dockLayout.slotsByKey.has(appId)
-            : navigationReady && mainView === "workspace" && selection.activeAppId === app.app_id;
+      const visible = appSurfaceVisible({
+        mode,
+        navigationReady,
+        workspaceViewShown: mainView === "workspace",
+        hasDockSlot: dockLayout.slotsByKey.has(appId),
+        selected: selection.activeAppId === app.app_id,
+      });
       items.push({ app, mode, dockZone, floating, edgeAnchor, visible });
     }
     return items;
@@ -859,6 +866,37 @@ export function WorkspaceAppHostLayer({
 
   const activeAppsByIdRef = useRef(activeAppsById);
   activeAppsByIdRef.current = activeAppsById;
+
+  // Re-run on feed changes only, so layout edits never prune against a feed that predates them.
+  useEffect(() => {
+    if (!allAppsFeed.loaded) {
+      workspaceAppWindowStore.syncOpenSurfaces("app", null, { prune: false });
+      return;
+    }
+    const openApps = new Set(activeAppsByIdRef.current.keys());
+    for (const entry of Object.values(workspaceAppWindowStore.get().entries)) {
+      if (entry.surfaceKind === "app" && workspaceAppsSelectionStore.getAppPeer(entry.surfaceId)) {
+        openApps.add(entry.surfaceId);
+      }
+    }
+    workspaceAppWindowStore.syncOpenSurfaces("app", openApps, {
+      prune: pruneGateOpenRef.current && !allAppsFeed.loading,
+    });
+  }, [
+    allAppsFeed.active,
+    allAppsFeed.loaded,
+    allAppsFeed.loading,
+    primaryFeed.active,
+    extraFeeds,
+    extraPeerFeeds,
+    selectedPeerAllAppsFeed.active,
+  ]);
+
+  useEffect(() => {
+    workspaceAppWindowStore.syncOpenSurfaces("tab", navigationReady ? new Set(Object.keys(tabs)) : null, {
+      prune: navigationReady && tabPruneGateOpenRef.current,
+    });
+  }, [navigationReady, tabs]);
 
   useEffect(() => {
     return surfaceDragOverlayStore.registerAppTearOffHandler((appId, bounds, dragHandoff) => {

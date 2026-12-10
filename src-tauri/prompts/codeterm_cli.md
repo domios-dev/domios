@@ -11,7 +11,7 @@ Env: `$CODETERM=1`, `$CODETERM_TAB_ID`, `$CODETERM_SOCKET_PATH`, `$CODETERM_API_
 - ORIENTATION: use plain `domios tab list` (`--verbose` / `--workspace <id>`) and `domios tab inspect <id>` (`--lifecycle` for telemetry); never dump whole-list JSON just to orient.
 - ROUTING: follow `<tip>…</tip>` (agent: hinted command; shell: own chat; reports/system: never reply; `ROUTING`).
 - WORKSPACE INHERITANCE: `tab new`, `agent spawn`, and `cron create` inherit your project workspace; pass `--workspace <id>` for another — spawning an agent from General (or into General) requires a project `--workspace <id>`.
-- TEAM CONTAINMENT: from a live Team tab, `tab new` and `cron create` automatically inherit that Team; pass `--no-team` only to outlive Team cleanup.
+- TEAM CONTAINMENT: from a live Team tab, roleless `agent spawn`, `tab new`, and `cron create` automatically inherit that Team; pass `--no-team` only to outlive Team cleanup.
 - UTILITY SHELLS: run builds, servers, watchers, and heavy tests in `domios tab new --purpose build|qa|dev --description "..."` (`--timeout 60m` builds/QA, none servers; `--backend-cmd` for app backends), not hidden background shells (`TAB-LIFECYCLE`).
 - NO SHELL ON `chat_backend`: check `backing.kind` via `domios tab inspect <id> --json` before sending shell commands; send chat text instead.
 - NEVER REPLAY UNCERTAIN SENDS: immediate `send` exits non-zero when `ok:false` or `bytes_written:false` (including held input). Inspect with `domios tab send-status <id>` or cancel never-written input with `domios tab send-cancel <id>`; never replay held, written, or `submit_unconfirmed` input (`API-CHAT`).
@@ -31,12 +31,12 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Tabs, reading, send, todos | `tab list\|inspect\|get-text\|search\|chat\|respond\|todo`, `send`, `todo write` | `ROUTING`, `ORCHESTRATION-TASKS` |
 | Stale/wrong agent binding | `tab rebind`, `tab repair --from-evidence`, `tab adopt-agent` | `API-REPAIR` |
 | Utility shells, servers, WSL | `tab new --purpose dev\|qa\|build`, `tab restart\|timeout`, `--shell wsl:<distro>` | `TAB-LIFECYCLE` |
-| Workspace Apps & surfaces | `app search\|--help` (`--backend-cmd`), `surface list\|open\|close` (no `send`) | `APP-AUTHORING`, `WORKSPACE-APPS`, `SURFACES` |
+| Workspace Apps & surfaces | `app search\|run\|--help` (`--backend-cmd`), `surface list\|open\|close` (no `send`) | `APP-AUTHORING`, `WORKSPACE-APPS`, `SURFACES` |
 | Agents: spawn, switch, sleep, login, report | `agent spawn\|restart\|sleep\|switch-provider\|login\|report\|providers\|models\|acp` | `API-SPAWN`, `PROVIDER-SWITCH` |
 | Usage, credits, child history | `agent usage read\|reset`, `agent child-history`, `agent turns` | `API-CLI` |
 | Becoming an Orchestrator | `agent set-orchestrator`, `agent spawn --role orchestrator` | `AGENT-CONTROL` |
 | Plans, specs, tasks, Curator | `plan --help`, `spec --help`, `task --help`, `plan control-loop show\|run` | `PLAN-EDITING`, `ORCHESTRATION-TASKS` |
-| Teams, channels, role sync | `team --help`, `team channel`, `role list\|show\|sync` | `TEAMS` |
+| Teams, channels, role sync | `team --help`, `team move`, `team channel`, `role list\|show\|sync` | `TEAMS` |
 | Delayed/repeated messages, cron | `send --delay\|--at\|--every`, `delayed --help`, `cron create\|edit\|complete` | `API-CHAT`, `API-INTEGRATIONS` |
 | Blueprints (CI/files/tabs/webhooks) | `blueprint new --intent`, `check`, `apply`, `keep`, `input`, `webhook` | `BLUEPRINTS`, `domios docs BLUEPRINT-AUTHORING` |
 | Telegram and bridges | `bridge send --to ID --service telegram` | `TELEGRAM-SETUP` |
@@ -51,7 +51,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Encrypted Neighbors | `account neighbors list\|grant\|receive-here\|flag` | `NEIGHBORS` |
 | Updates and cold quit | `update check\|install\|status`, `app quit --exact` | `API-STATE`, `API-LIFECYCLE` |
 | Voice notes and live mic | `live-transcript status\|read\|ack` | `TRANSCRIBE` |
-| Relocation, essence map, keepawake | `workspace set-cwd`, `plan set-project`, `essence-map`, `integration sweep-profiles`, `keepawake` | `API-TABS`, `ESSENCE-MAP` |
+| Relocation, essence map, keepawake | `team move`, `workspace set-cwd`, `plan set-project`, `essence-map`, `integration sweep-profiles`, `keepawake` | `API-TABS`, `ESSENCE-MAP` |
 
 Checklist conflicts apply no changes: use `domios todo list` for current ids/titles and `domios todo write --help` for whole-list JSON examples, ID-only updates and locked-item preservation. `domios plan task show --help` shows its plan/task positional syntax.
 

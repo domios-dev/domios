@@ -179,21 +179,34 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Pause animations inside hidden mounted layers or when the window is hidden. */
+/* Pause animations inside hidden mounted layers or when the window is hidden. A hidden layer
+   pauses even if it was not also marked data-motion, and the host's own pseudo-elements count. */
 [data-motion="paused"],
+[data-motion="paused"]::before,
+[data-motion="paused"]::after,
 [data-motion="paused"] *,
 [data-motion="paused"] *::before,
-[data-motion="paused"] *::after {
-  animation-play-state: paused !important;
-}
-
-/* Keep hidden mounted layers from allocating GPU backdrop-filter passes. */
+[data-motion="paused"] *::after,
 [data-layer-hidden="true"],
+[data-layer-hidden="true"]::before,
+[data-layer-hidden="true"]::after,
 [data-layer-hidden="true"] *,
 [data-layer-hidden="true"] *::before,
 [data-layer-hidden="true"] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Keep hidden mounted layers from allocating GPU backdrop-filter passes, including the
+   hidden host's own ::before/::after (descendant selectors alone miss those). */
+[data-layer-hidden="true"],
+[data-layer-hidden="true"]::before,
+[data-layer-hidden="true"]::after,
+[data-layer-hidden="true"] *,
+[data-layer-hidden="true"] *::before,
+[data-layer-hidden="true"] *::after {
+  /* Unprefixed only: LightningCSS 1.33 keeps just the -webkit- copy when both are
+     written with !important, which let the unprefixed blur win. It adds the prefix itself. */
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 /* Suspend live backdrop-filter readbacks while dragging the window frame. */
@@ -205,5 +218,4 @@ body {
 :root[data-window-resizing="true"] .bp-canvas-notices > .bp-notice,
 :root[data-window-resizing="true"] .neighbors-privacy {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }

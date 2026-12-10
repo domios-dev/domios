@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ComposerActions } from "./ComposerActions";
+import { ComposerToolbarContext } from "./composerToolbar";
 const upload = vi.hoisted(() => vi.fn());
 const voiceConfig = vi.hoisted(() => ({ persistBlob: null as null | ((blob: Blob, name: string) => Promise<string>) }));
 vi.mock("./voice/audio", async (original) => ({ ...(await original<typeof import("./voice/audio")>()), storeBlob: upload }));
@@ -66,4 +67,19 @@ it("phones keep the direct file picker beside the input and scheduling inside it
     expect(picker).toHaveBeenCalledTimes(1);
     expect(row.querySelector('button[aria-label="Schedule send"]')).not.toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
+it("while the agent works, a typed message swaps Stop for Send; an empty composer keeps Stop", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const render = (hasText: boolean) => root.render(<ComposerToolbarContext.Provider value={{ onStop: () => {} }}>
+    <ComposerActions onAttach={() => {}} onError={() => {}} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText={hasText}><textarea /></ComposerActions>
+  </ComposerToolbarContext.Provider>);
+  try {
+    await act(async () => render(true));
+    expect(host.querySelector('[data-testid="agent-stop"]')).toBeNull();
+    expect(host.querySelector('[data-testid="composer-send-button"]')).not.toBeNull();
+    await act(async () => render(false));
+    expect(host.querySelector('[data-testid="agent-stop"]')).not.toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

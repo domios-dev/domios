@@ -75,7 +75,8 @@ export function chatWindowAnchorIdentity(
   anchorKey: string | null,
 ): ChatWindowAnchorIdentity | null {
   if (anchorKey == null) return null;
-  const item = items.find((candidate) => timelineItemKey(candidate) === anchorKey);
+  const item = items.find((candidate) => timelineItemKey(candidate) === anchorKey
+    || itemMessage(candidate).collapsedSourceIds?.includes(anchorKey));
   if (!item) return null;
   const message = itemMessage(item);
   return { sourceId: message.sourceMessageId ?? message.id, correlationId: message.correlationId };
@@ -91,6 +92,7 @@ export function rekeyedChatWindowAnchor(
     const message = itemMessage(items[index]);
     if (
       (message.sourceMessageId ?? message.id) === identity.sourceId
+      || message.collapsedSourceIds?.includes(identity.sourceId)
       || (identity.correlationId != null && message.correlationId === identity.correlationId)
     ) {
       return timelineItemKey(items[index]);
@@ -130,9 +132,8 @@ export function resolveChatWindowAnchors({
   if (anchorKey != null) {
     const endAnchorKey = items.some((item) => timelineItemKey(item) === anchorKey)
       ? anchorKey
-      : endIdentity
-        ? rekeyedChatWindowAnchor(items, endIdentity)
-        : null;
+      : (endIdentity && rekeyedChatWindowAnchor(items, endIdentity))
+        ?? rekeyedChatWindowAnchor(items, { sourceId: anchorKey });
     return { endAnchorKey, startAnchorKey: null };
   }
   const startAnchorKey = startIdentity ? rekeyedChatWindowAnchor(items, startIdentity) : null;

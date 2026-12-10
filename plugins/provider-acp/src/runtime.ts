@@ -4,11 +4,12 @@ import type {
 } from "@codeterm/plugin-sdk";
 import {decodeAuthMethods, agentAuthMethod, type AuthMethod} from "./auth";
 import { methods, protocolVersion } from "./runtimeProtocol";
-import { clientRequest, reduceStream, sessionUpdate, settleStream, streamTurnUsage, type StreamCursor } from "./runtimeReduce";
+import { clientRequest, reduceStream, sessionUpdate, settleResumedStream, settleStream, streamTurnUsage, type StreamCursor } from "./runtimeReduce";
 import { pathToFileUri } from "./runtimeReduceTools";
 import { usageFromReply } from "./runtimeReducePlan";
 import { fitTextReduction } from "./runtimeReduceBudget";
 import { imageAdmission } from "./runtimeOutput";
+import { headUnits } from "../../provider-shared/textCut";
 import { runtimePrompt, runtimeAnswer } from "./runtimePrompts";
 import { authentication, sessionSettings, modelOption, effortOption, label, sessionModel, selectedSessionModel, configOptions } from "./runtimeControls";
 import { launchSelection } from "./launchSelection";
@@ -33,7 +34,7 @@ interface Negotiation {
   inFlight:boolean;
   nativeCompaction?:boolean;
   promptOrdinal?:number;
-  queued?:{prompt:number;sendId:string;completed?:{stopReason:string;usage?:TokenUsage}}[];
+  queued?:{prompt:number;sendId:string;completed?:{stopReason:string;detail?:string;usage?:TokenUsage}}[];
   mcpUnavailable?:string;
   projection?:JsonValue;
   promptSend?:{sendId:string};
@@ -76,6 +77,48 @@ function remember(ctx:RuntimeContext, state:Negotiation):void {
 function request(method:string, params:JsonValue):RuntimePlan {
   return {action:{kind:"request", call:{method, params}}, state:{method}};
 }
+const GENERIC_RPC_ERROR=/^(?:internal error|unknown error|server error|error)$/i;
+const MAX_RPC_ERROR_REASON_CHARS=300;
+function firstLineBounded(value:string, maxChars=MAX_RPC_ERROR_REASON_CHARS):string {
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed=line.trim();
+    if (trimmed) return headUnits(trimmed,maxChars);
+  }
+  return "";
+}
+function extractDetailText(value:unknown, depth=0):string | undefined {
+  if (depth > 3 || value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    if (depth === 0) return undefined;
+    const line=firstLineBounded(value);
+    return line || undefined;
+  }
+  if (!record(value)) return undefined;
+  for (const key of ["details","detail","message","errorMessage","reason","description"] as const) {
+    const found=extractDetailText(value[key],depth+1);
+    if (found) return found;
+  }
+  if (value.error !== undefined) return extractDetailText(value.error,depth+1);
+  return undefined;
+}
+function rpcErrorReason(error:Extract<RpcReply,{kind:"error"}>["error"]):string {
+  const message=typeof error.message === "string" ? firstLineBounded(error.message) : "";
+  const detail=extractDetailText(error.data);
+  if (!message) return detail ?? "";
+  if (detail && !message.includes(detail)) {
+    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`,MAX_RPC_ERROR_REASON_CHARS);
+  }
+  return message;
+}
+function promptStopDetail(value:Record<string,JsonValue>):string | undefined {
+  for (const key of ["reason","detail","details","message"] as const) {
+    const found=extractDetailText(value[key],1);
+    if (found) return found;
+  }
+  if (value.error !== undefined) return extractDetailText(value.error,1);
+  return undefined;
+}
+
 function ownSession(ctx:RuntimeContext, state:Negotiation):string {
   if (!ctx.threadId || state.sessionId !== ctx.threadId) fail("binding_mismatch", "ACP session is not bound to this tab");
   return ctx.threadId;
@@ -148,27 +191,33 @@ function modeAttempt(raw:JsonValue):boolean {
   return Array.isArray(attempted) && attempted[attempted.length-1] === "mode";
 }
 
-function loadedThread(ctx:RuntimeContext, op:Extract<Operation,{kind:"openThread"|"resumeThread"}>, state:Negotiation, sessionId:string, attempted:string[]=[], confirmAuthentication=true):RuntimeStep {
+function loadedThread(ctx:RuntimeContext, op:Extract<Operation,{kind:"openThread"|"resumeThread"}>, state:Negotiation, sessionId:string, attempted:string[]=[], confirmAuthentication=true, settleResumed=false):RuntimeStep {
   const selection=launchSelection(op.settings,state.settings,attempted);
   if (selection.kind === "refused") return refuseThread(op,state,"provider_refused",selection.message);
   if (selection.kind === "set") {
     const plan=optionRequest(state,sessionId,selection.id,selection.value);
-    plan.state={...object(plan.state),attempted:[...attempted,selection.category],confirmAuthentication};
+    plan.state={...object(plan.state),attempted:[...attempted,selection.category],confirmAuthentication,settleResumed};
     return {kind:"continue",plan};
   }
   const entry=attempted.includes("mode") ? undefined : launchMode(ctx,state);
   if (entry?.optionId) {
     const plan=optionRequest(state,sessionId,entry.optionId,entry.mode);
-    plan.state={...object(plan.state),attempted:[...attempted,"mode"],confirmAuthentication};
+    plan.state={...object(plan.state),attempted:[...attempted,"mode"],confirmAuthentication,settleResumed};
     return {kind:"continue",plan};
   }
   if (entry) {
     const plan=request("session/set_mode",{sessionId,modeId:entry.mode});
-    plan.state={method:"session/set_mode",modeId:entry.mode,attempted:[...attempted,"mode"],confirmAuthentication};
+    plan.state={method:"session/set_mode",modeId:entry.mode,attempted:[...attempted,"mode"],confirmAuthentication,settleResumed};
     return {kind:"continue",plan};
   }
+  const events=confirmAuthentication ? sessionAuthentication(state) : [];
+  if (settleResumed && ctx.threadId === sessionId && state.projection !== undefined) {
+    const settled=settleResumedStream(ctx,state.projection);
+    state.projection=settled.state;
+    events.push(...settled.events);
+  }
   return {kind:"complete",result:{kind:"threadLoaded",threadId:sessionId,settings:state.settings ?? {}},
-    ...threadNotices(state,sessionId,confirmAuthentication ? sessionAuthentication(state) : [])};
+    ...threadNotices(state,sessionId,events)};
 }
 
 // A refused mode leaves the session as it was: the host still answers its permission requests.
@@ -180,7 +229,7 @@ function modeContinuation(ctx:RuntimeContext, op:Extract<Operation,{kind:"openTh
     || !attempted.every(value=>value === "model" || value === "thought_level" || value === "mode"))
     return refused("protocol_error","Invalid session selection continuation");
   if (mode) applySettings(state,{mode});
-  return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true);
+  return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true,object(raw).settleResumed === true);
 }
 
 function refuseThread(op:Operation, state:Negotiation, code:RuntimeFailure["code"], message:string):RuntimeStep {
@@ -242,7 +291,7 @@ function decodeListedSessions(raw:unknown):{sessionId:string;cwd:string;title?:s
     const cwd=typeof item.cwd === "string" ? normalizeSessionCwd(item.cwd) : "";
     if (!sessionId || sessionId.length > 4096 || !cwd || cwd.length > 4096 || seen.has(sessionId)) continue;
     seen.add(sessionId);
-    const title=typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0,256) : undefined;
+    const title=typeof item.title === "string" && item.title.trim() ? headUnits(item.title.trim(),256) : undefined;
     const updatedAt=typeof item.updatedAt === "string" && item.updatedAt.trim() ? item.updatedAt.trim().slice(0,64) : undefined;
     sessions.push({sessionId,cwd,...(title ? {title} : {}),...(updatedAt ? {updatedAt} : {})});
   }
@@ -499,7 +548,7 @@ function promoteQueued(ctx:RuntimeContext, state:Negotiation):import("@codeterm/
     state.projection={...object(next.state),started:true};
     events.push({kind:"turnState",threadId:sessionId,turnId:`${sessionId}:turn:${queued.prompt}`,state:"working"});
     if (!queued.completed) break;
-    const settledQueued=settleStream(ctx,state.projection,queued.completed.stopReason);
+    const settledQueued=settleStream(ctx,state.projection,queued.completed.stopReason,undefined,undefined,queued.completed.detail);
     state.projection=settledQueued.state;
     state.inFlight=false;
     if (queued.completed.usage) events.push({kind:"usage",threadId:sessionId,usage:accountedUsage(queued.completed.usage,queued.sendId)});
@@ -546,6 +595,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     if (state && op.kind === "submitTurn" && method === methods.prompt) {
       const turn=object(raw).prompt;
       state.queued=state.queued?.filter(queued=>queued.prompt !== turn || queued.sendId !== op.sendId);
+      const errorReason=rpcErrorReason(reply.error);
       if (state.cursor.prompt === turn && state.promptSend?.sendId === op.sendId) {
         const quotaSignal=classifyPromptQuotaError(reply.error);
         state.inFlight=false;
@@ -555,7 +605,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
           const turnId=`${sessionId}:turn:${turn}`;
           const projected=reduceStream(ctx,state.projection ?? null,[],state.cursor);
           const settled=settleStream(ctx,projected.state,"failed",{
-            content:reply.error.message || "Rate limit reached",
+            content:errorReason || "Rate limit reached",
             toolInput:quotaSignal as unknown as JsonValue,
           });
           state.projection=settled.state;
@@ -600,9 +650,9 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     if (reply.error.code === -32000) {
       const state=negotiated(ctx);
       if (state) {state.authenticated=false;state.required=true;}
-      return refused("authentication_required",reply.error.message);
+      return refused("authentication_required",firstLineBounded(typeof reply.error.message === "string" ? reply.error.message : ""));
     }
-    return refused("provider_refused", reply.error.message);
+    return refused("provider_refused", rpcErrorReason(reply.error));
   }
   const value = object(reply.value);
   if (op.kind === "control" && op.action === "login" && method === "authenticate") {
@@ -651,7 +701,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     const attempted=object(raw).attempted;
     if (!Array.isArray(attempted) || attempted.length > 3 || !attempted.every(value=>value === "model" || value === "thought_level" || value === "mode"))
       return refused("protocol_error","Invalid session selection continuation");
-    return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true);
+    return loadedThread(ctx,op,state,state.sessionId,attempted as string[],object(raw).confirmAuthentication === true,object(raw).settleResumed === true);
   }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && method === "session/set_mode") {
     if (typeof object(raw).modeId !== "string") return refused("protocol_error","Invalid session mode continuation");
@@ -659,7 +709,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
   }
   if (op.kind === "resumeThread" && method === "boundSession") {
     if (!state.sessionActive || state.sessionId !== op.threadId) return refused("binding_mismatch", "ACP session is not active in this runtime");
-    return loadedThread(ctx,op,state,ownSession(ctx,state),[],false);
+    return loadedThread(ctx,op,state,ownSession(ctx,state),[],false,false);
   }
   if (op.kind === "openThread" || op.kind === "resumeThread") {
     if (op.kind === "resumeThread") {
@@ -678,7 +728,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     state.cursor.loading=op.kind === "resumeThread";
     state.settings={commands:[],configOptions:[],modes:[],...sessionSettings(value)};
     state.modelStateId=sessionModel(value.models,configOptions(value.configOptions))?.id;
-    return loadedThread(ctx,op,state,sessionId);
+    return loadedThread(ctx,op,state,sessionId,[],true,op.kind === "resumeThread");
   }
   if (op.kind === "control" && ["config","mode","settings"].includes(op.action)) {
     const sessionId=ownSession(ctx,state);
@@ -724,16 +774,17 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     const sessionId = ownSession(ctx, state);
     if (typeof value.stopReason !== "string") return refused("protocol_error", "ACP prompt response is missing stopReason");
     const turn=typeof object(raw).prompt === "number" ? object(raw).prompt : object(state.projection).turn;
+    const stopDetail=promptStopDetail(value);
     if (turn !== state.cursor.prompt || !state.inFlight) {
       const queued=state.queued?.find(queued=>queued.prompt === turn);
-      if (queued && !queued.completed) queued.completed={stopReason:value.stopReason,usage:usageFromReply(value)};
+      if (queued && !queued.completed) queued.completed={stopReason:value.stopReason,...(stopDetail ? {detail:stopDetail} : {}),usage:usageFromReply(value)};
       return {kind:"complete",result:{kind:"turnAccepted",threadId:sessionId,sendId:op.sendId,turnId:`${sessionId}:turn:${turn}`},events:queued ? sessionAuthentication(state) : []};
     }
     state.inFlight=false;
     state.instructions = undefined;
     const projected=reduceStream(ctx,state.projection ?? null,[],state.cursor,{sendId:op.sendId,input:op.input},true);
     const streamed=streamTurnUsage(projected.state);
-    const settled=settleStream(ctx,projected.state,value.stopReason);
+    const settled=settleStream(ctx,projected.state,value.stopReason,undefined,undefined,stopDetail);
     state.projection=settled.state;
     const mapped=usageFromReply(value) ?? streamed;
     const events:import("@codeterm/plugin-sdk").AgentEvent[]=[...sessionAuthentication(state),...(mapped ? [{kind:"usage" as const,threadId:sessionId,usage:accountedUsage(mapped,op.sendId)}] : []),...projected.events,...settled.events];
@@ -773,8 +824,9 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
       && !liveCompaction
       && ["user_message_chunk","agent_message_chunk","agent_thought_chunk","tool_call","tool_call_update","plan",
         "compaction_update","compaction_summary_chunk"].includes(String(updateKind))) continue;
-    const cursor=attributable ? state.cursor : {...state.cursor,prompt:Number(object(projection).prompt) || 0,
-      loading:state.cursor.loading || object(projection).loading === true,unattributed:true};
+    const sameBinding=object(projection).epoch === ctx.epoch && object(projection).nonce === ctx.bindingNonce && object(projection).sessionId === ctx.threadId;
+    const cursor=attributable ? state.cursor : {...state.cursor,prompt:sameBinding ? Number(object(projection).prompt) || 0 : 0,
+      loading:state.cursor.loading || (sameBinding && object(projection).loading === true),unattributed:true};
     if (liveCompaction) cursor.loading=false;
     if (!attributable && projection === null)
       projection={...object(reduceStream(ctx,null,[],cursor).state),turn:0};

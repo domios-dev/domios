@@ -199,6 +199,8 @@ fn preflight_refuses_non_empty_file_and_unwritable_targets() {
 
 #[test]
 fn workspace_apps_and_running_instance_survive_move_and_move_back() {
+    let source_app = tempfile::tempdir().expect("source app dir");
+    let target_parent = tempfile::tempdir().expect("target parent");
     let mut mux = MultiplexerState::empty();
     let ws = mux.create_workspace("Main".into(), None);
     let _tab = mux.create_tab(&ws.id).expect("tab");
@@ -208,7 +210,6 @@ fn workspace_apps_and_running_instance_survive_move_and_move_back() {
     fs::write(&config_path, "").unwrap();
     let apps = fixture.service.workspace_apps();
 
-    let source_app = tempfile::tempdir().expect("source app dir");
     fs::write(source_app.path().join("index.html"), "<h1>Office</h1>").unwrap();
     apps.open(
         &fixture.service,
@@ -277,7 +278,6 @@ fn workspace_apps_and_running_instance_survive_move_and_move_back() {
         assert!(expected.join("index.html").is_file());
     };
 
-    let target_parent = tempfile::tempdir().expect("target parent");
     let new_root = target_parent.path().join("moved-apps");
     let move_to = |target: Option<&Path>| {
         let raw = target.map(|p| p.to_string_lossy().into_owned());
@@ -333,6 +333,8 @@ fn verify_copied_tree_detects_missing_or_corrupted_file() {
 
 #[test]
 fn move_apps_root_copies_verifies_switches_updates_reveal_and_keeps_old_folder() {
+    let source_app = tempfile::tempdir().expect("source app dir");
+    let target_parent = tempfile::tempdir().expect("target parent");
     let mut mux = MultiplexerState::empty();
     let ws = mux.create_workspace("Main".into(), None);
     let _tab = mux.create_tab(&ws.id).expect("tab");
@@ -342,7 +344,6 @@ fn move_apps_root_copies_verifies_switches_updates_reveal_and_keeps_old_folder()
     let config_path = default_root.join("config.toml");
     fs::write(&config_path, "").unwrap();
 
-    let source_app = tempfile::tempdir().expect("source app dir");
     fs::write(source_app.path().join("index.html"), "<h1>Demo App</h1>").unwrap();
     fs::write(source_app.path().join("asset.txt"), "payload-bytes").unwrap();
 
@@ -383,7 +384,6 @@ fn move_apps_root_copies_verifies_switches_updates_reveal_and_keeps_old_folder()
         br#"{"demo-app":{"kind":"dir","path":"/checkout","entry":"index.html"}}"#;
     fs::write(&overrides, source_selection).unwrap();
 
-    let target_parent = tempfile::tempdir().expect("target parent");
     let new_root = target_parent.path().join("moved-apps");
 
     let moved = apps
@@ -537,6 +537,7 @@ fn move_apps_root_copies_verifies_switches_updates_reveal_and_keeps_old_folder()
 
 #[test]
 fn move_apps_root_refusals_leave_active_root_unchanged() {
+    let unrelated = tempfile::tempdir().expect("unrelated");
     let fixture = ServiceFixture::new(MultiplexerState::empty());
     let default_root = fixture.service.agent_pad_data_dir.clone();
     let config_path = default_root.join("config.toml");
@@ -553,7 +554,6 @@ fn move_apps_root_refusals_leave_active_root_unchanged() {
         .unwrap_err();
     assert_eq!(err.code(), "target_inside_source");
 
-    let unrelated = tempfile::tempdir().expect("unrelated");
     fs::write(unrelated.path().join("other.txt"), "keep").unwrap();
     let err = apps
         .move_apps_root_at(

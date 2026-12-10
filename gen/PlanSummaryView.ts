@@ -10,4 +10,8 @@ import type { PlannerRef } from "./PlannerRef";
 import type { PlanningState } from "./PlanningState";
 import type { TaskCounts } from "./TaskCounts";
 
-export type PlanSummaryView = { sections: Array<PlanSectionView>, tasks: Array<PlanTaskMetadata>, task_window?: ListWindowView, task_counts: TaskCounts, revision: string, id: string, title: string, status: PlanStatus, project_path: string, canonical_project_path: string, created_at: number, updated_at: number, owner: OrchestratorRef, planner: PlannerRef | null, mode: PlanMode, planning_state: PlanningState, team_id: string | null, canvas: PlanCanvas, };
+export type PlanSummaryView = { sections: Array<PlanSectionView>, tasks: Array<PlanTaskMetadata>, task_window?: ListWindowView, task_counts: TaskCounts, revision: string, id: string, title: string, status: PlanStatus, project_path: string, canonical_project_path: string, created_at: number, updated_at: number, owner: OrchestratorRef, planner: PlannerRef | null, mode: PlanMode, planning_state: PlanningState, team_id: string | null,
+/**
+ * The Team that closed while this plan was bound to it.
+ */
+closed_team_id?: string, canvas: PlanCanvas, };

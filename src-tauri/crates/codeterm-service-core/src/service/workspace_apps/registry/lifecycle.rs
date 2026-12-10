@@ -93,7 +93,8 @@ impl WorkspaceAppsRegistry {
             managed_backend,
             backend_base_dir,
         } = publication;
-        scope::with_app_lifecycle_commit(
+        let app_id = instance.app_id.clone();
+        let committed = scope::with_app_lifecycle_commit(
             svc,
             identities,
             caller_tab_id,
@@ -180,7 +181,9 @@ impl WorkspaceAppsRegistry {
                 self.persist_app(svc, &instance.app_id);
                 Ok(None)
             },
-        )
+        );
+        self.publish_app_site(&app_id);
+        committed
     }
 
     pub fn resolve_content_scope(&self, app_id: &str) -> Option<AppScope> {
@@ -241,6 +244,7 @@ impl WorkspaceAppsRegistry {
             drop(guard);
             drop(mux);
             self.persist_delete(svc, &current.app_id);
+            self.release_app_site(&current.app_id);
             Ok(removed)
         })
     }
@@ -261,7 +265,8 @@ impl WorkspaceAppsRegistry {
             managed_backend,
             backend_base_dir,
         } = publication;
-        scope::with_app_lifecycle_commit(
+        let app_id = instance.app_id.clone();
+        let committed = scope::with_app_lifecycle_commit(
             svc,
             identities,
             caller_tab_id,
@@ -328,7 +333,9 @@ impl WorkspaceAppsRegistry {
                 self.persist_app(svc, &instance.app_id);
                 Ok(())
             },
-        )
+        );
+        self.publish_app_site(&app_id);
+        committed
     }
 
     pub(crate) fn stop_backends_for_saved_dir(
@@ -511,6 +518,7 @@ impl WorkspaceAppsRegistry {
                 app_dir.as_deref(),
                 fallback_base.as_deref(),
                 apps_paths.root(),
+                Some(&snapshot.serve_url),
             ) {
                 Ok((new_backend, resolved_base)) => {
                     let runtime = new_backend.runtime_info();
@@ -637,6 +645,7 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+            self.release_app_site(id);
         }
 
         let mut cleared_bundle_slugs: Vec<String> = Vec::new();
@@ -886,6 +895,7 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+            self.release_app_site(id);
         }
         emit_apps_changed(svc, "");
         crate::service::workspace_apps::mem_index::refresh(svc);

@@ -3,11 +3,13 @@ import { readUsageOnEvent } from "../lib/usageEventReads";
 import { DEV_BUILD } from "../lib/devBuild";
 import { invoke } from "../lib/bridge";
 import { scopedUsageArgs, subscribeUsageUpdates, useUsageMachine } from "./usageMachine";
+import { createUsageReadings, sameJson, type UsageReading } from "./usageReadings";
 import type { UsageSnapshot, UsageSnapshotEvent, UsageLatestView } from "../types/usage";
 import { nextResetAt, zeroExpiredResets } from "../components/Usage/cycle";
 
 // reset still fires without depending on one giant timer surviving that long.
 const MAX_RESET_DELAY_MS = 6 * 60 * 60 * 1000;
+const snapshotReadings = createUsageReadings<UsageLatestView | null>(sameJson);
 
 export interface UseUsageSnapshotOptions {
   /** Provider id (e.g. "claude", "codex"). Required — no implicit default
@@ -19,7 +21,6 @@ export interface UseUsageSnapshotOptions {
 
 export interface UseUsageSnapshotResult {
   snapshot: UsageLatestView | null;
-  loading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -29,21 +30,19 @@ export function useUsageSnapshot(opts: UseUsageSnapshotOptions): UseUsageSnapsho
   const { provider, accountId = null, enabled = true } = opts;
   const peerId = useUsageMachine();
   const scope = JSON.stringify([peerId, provider, accountId]);
-  const [reading, setReading] = useState<{ scope: string; snapshot: UsageLatestView | null } | null>(null);
-  const [loadingScope, setLoadingScope] = useState<string | null>(null);
+  const [reading, setReading] = useState<UsageReading<UsageLatestView | null> | null>(() => snapshotReadings.initial(scope));
   const [readError, setReadError] = useState<{ scope: string; message: string } | null>(null);
   // Held apart from read errors: the read that follows a failed refresh must not erase its cause.
   const [refreshError, setRefreshError] = useState<{ scope: string; message: string } | null>(null);
   const [resetTick, setResetTick] = useState(0);
   const cancelledRef = useRef(false);
   const readSequence = useRef(0);
-  const snapshot = enabled && reading?.scope === scope ? reading.snapshot : null;
+  const snapshot = enabled && reading?.scope === scope ? reading.value : null;
   const snapshotKey = snapshot ? JSON.stringify(snapshot) : null;
 
   const refetch = useCallback(async (event?: UsageSnapshotEvent) => {
     if (!enabled) return;
     const read = ++readSequence.current;
-    setLoadingScope(scope);
     setReadError(null);
     try {
       const row = await readUsageOnEvent<UsageLatestView | null>(event, "usage_latest", {
@@ -51,15 +50,16 @@ export function useUsageSnapshot(opts: UseUsageSnapshotOptions): UseUsageSnapsho
         accountId: accountId ?? undefined,
         ...scopedUsageArgs(peerId),
       }, invoke);
-      if (!cancelledRef.current && read === readSequence.current) setReading({ scope, snapshot: row ?? null });
+      if (!cancelledRef.current && read === readSequence.current) setReading(snapshotReadings.remember(scope, row ?? null));
     } catch (e) {
       if (DEV_BUILD) console.debug("Background usage snapshot read failed", e);
       if (!cancelledRef.current && read === readSequence.current) {
-        if (peerId) setReading(null);
+        if (peerId) {
+          snapshotReadings.forget(scope);
+          setReading(null);
+        }
         setReadError({ scope, message: String(e) });
       }
-    } finally {
-      if (!cancelledRef.current && read === readSequence.current) setLoadingScope(null);
     }
   }, [provider, accountId, enabled, peerId, scope]);
 
@@ -83,8 +83,8 @@ export function useUsageSnapshot(opts: UseUsageSnapshotOptions): UseUsageSnapsho
       if (active) void refetch(event);
     }, () => {
       ++readSequence.current;
+      snapshotReadings.forget(scope);
       setReading(null);
-      setLoadingScope(null);
     }).then((fn) => {
       if (!active) fn();
       else {
@@ -109,7 +109,7 @@ export function useUsageSnapshot(opts: UseUsageSnapshotOptions): UseUsageSnapsho
       if (cancelledRef.current) return;
       const rolled = zeroExpiredResets(snapshot, Date.now());
       if (rolled !== snapshot) {
-        setReading({ scope, snapshot: rolled });
+        setReading(snapshotReadings.remember(scope, rolled));
         refresh();
       }
       setResetTick((v) => v + 1);
@@ -118,7 +118,7 @@ export function useUsageSnapshot(opts: UseUsageSnapshotOptions): UseUsageSnapsho
   }, [snapshotKey, enabled, peerId, refresh, resetTick, scope]);
 
   const error = [readError, refreshError].find(entry => entry?.scope === scope)?.message ?? null;
-  return { snapshot, loading: enabled && loadingScope === scope, error: enabled ? error : null, refetch, refresh };
+  return { snapshot, error: enabled ? error : null, refetch, refresh };
 }
 
 export interface UseUsageHistoryOptions {

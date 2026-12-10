@@ -7,9 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 
-use super::app_server::{
-    start_app_server, AppServerHandle, AppServerTarget, BackendProxyTarget, MeshStateSlot,
-};
+use super::app_server::{AppSitePool, BackendProxyTarget, MeshStateSlot};
 use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
@@ -28,7 +26,6 @@ use super::validation::{
     validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
-use crate::MeshStateHandle;
 
 pub(super) struct ActiveEntry {
     pub(super) instance: ActiveAppInstance,
@@ -53,16 +50,17 @@ pub struct WorkspaceAppsRegistry {
     launch_reservations: Mutex<HashSet<String>>,
     launch_ready: Condvar,
     ended_tab_scopes: Mutex<Vec<String>>,
-    server: Mutex<Option<AppServerHandle>>,
+    sites: AppSitePool,
     mesh: MeshStateSlot,
     watchers: Mutex<Option<watch::AppWatchManager>>,
     pub(super) inspect: Arc<super::inspect::InspectRelayHub>,
+    pub(super) placement: Arc<super::placement::PlacementRelayHub>,
     pub(super) restored: std::sync::atomic::AtomicBool,
     pub(super) move_in_progress: std::sync::atomic::AtomicBool,
 }
 
-impl Drop for WorkspaceAppsRegistry {
-    fn drop(&mut self) {
+impl WorkspaceAppsRegistry {
+    fn stop_watchers_and_backends(&self) {
         self.watchers.lock().take();
         let backends: Vec<Arc<ManagedBackend>> = {
             let mut guard = self.inner.lock();
@@ -75,6 +73,17 @@ impl Drop for WorkspaceAppsRegistry {
         for backend in backends {
             backend.stop();
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn shutdown_for_test(&self) {
+        self.stop_watchers_and_backends();
+    }
+}
+
+impl Drop for WorkspaceAppsRegistry {
+    fn drop(&mut self) {
+        self.stop_watchers_and_backends();
     }
 }
 
@@ -123,6 +132,10 @@ pub(super) fn emit_app_message(
     sender_tab_title: Option<&str>,
     payload: Value,
 ) {
+    log::debug!(
+        "[mux-timing] emit type=workspace-app-message app={app_id} at_us={}",
+        crate::startup::boot_timing::timestamp_us()
+    );
     svc.ui.emit(
         "workspace-app-message",
         json!({
@@ -206,22 +219,6 @@ impl WorkspaceAppsRegistry {
         Self::default()
     }
 
-    pub fn server_port(&self) -> Option<u16> {
-        self.server.lock().as_ref().map(AppServerHandle::port)
-    }
-
-    pub fn ensure_server_origin(
-        &self,
-        svc: &ServiceContext,
-        mesh: Option<MeshStateHandle>,
-    ) -> Result<String, WorkspaceAppError> {
-        if let Some(handle) = mesh {
-            *self.mesh.lock() = Some(handle);
-        }
-        let port = self.ensure_server_port(svc)?;
-        Ok(format!("http://127.0.0.1:{port}"))
-    }
-
     pub(crate) fn controller_tab_id(&self, app_id: &str) -> Option<String> {
         let guard = self.inner.lock();
         guard
@@ -273,75 +270,6 @@ impl WorkspaceAppsRegistry {
 
     pub fn forbidden_ports(&self, svc: &ServiceContext, api_port: u16) -> Vec<u16> {
         forbidden_ports(svc, api_port)
-    }
-
-    pub(super) fn ensure_server_port(
-        &self,
-        svc: &ServiceContext,
-    ) -> Result<u16, WorkspaceAppError> {
-        {
-            let mut mesh_slot = self.mesh.lock();
-            if mesh_slot.is_none() {
-                *mesh_slot = svc.try_ext::<MeshStateHandle>().cloned();
-            }
-        }
-        let mut slot = self.server.lock();
-        if let Some(handle) = slot.as_ref() {
-            return Ok(handle.port());
-        }
-        let inner = Arc::clone(&self.inner);
-        let lookup = Arc::new(move |app_id: &str| {
-            let (source, scope, backend, spec_mount, runtime_err, core_backend) = {
-                let guard = inner.lock();
-                let entry = guard.active.get(app_id)?;
-                (
-                    entry.instance.source.clone(),
-                    entry.instance.scope.clone(),
-                    entry.backend.clone(),
-                    entry.instance.backend.as_ref().map(|b| b.mount.clone()),
-                    entry
-                        .instance
-                        .backend_runtime
-                        .as_ref()
-                        .and_then(|r| r.error.clone()),
-                    core_apps::instance_core_backend(&entry.instance),
-                )
-            };
-            let proxy_target = match backend {
-                Some(b) => Some(b.proxy_target()),
-                None => spec_mount.map(|mount| BackendProxyTarget::Unavailable {
-                    mount,
-                    error: runtime_err,
-                }),
-            };
-            match source {
-                WorkspaceAppSource::Dir { path, entry } => Some(AppServerTarget::Dir {
-                    root: PathBuf::from(path),
-                    entry,
-                    backend: proxy_target,
-                    core_backend,
-                    scope,
-                }),
-                WorkspaceAppSource::Backend => Some(AppServerTarget::Backend {
-                    backend: proxy_target.unwrap_or_else(|| BackendProxyTarget::Unavailable {
-                        mount: "/".to_string(),
-                        error: None,
-                    }),
-                }),
-                WorkspaceAppSource::Builtin { id } => Some(AppServerTarget::Builtin { id }),
-                WorkspaceAppSource::Core { slug, entry } => Some(AppServerTarget::Core {
-                    slug,
-                    entry,
-                    scope,
-                    backend: proxy_target,
-                }),
-                WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Surface { .. } => None,
-            }
-        });
-        let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh), svc.weak_self())?;
-        let port = handle.port();
-        *slot = Some(handle);
-        Ok(port)
     }
 
     pub fn list(
@@ -467,6 +395,7 @@ impl WorkspaceAppsRegistry {
         }
 
         let app_id = new_app_id();
+        let _site_lease = self.app_site_lease(&app_id);
         let apps_paths = AppsPaths::from_service(svc);
         let apps_root = apps_paths.root();
         let pad_data_dir = &svc.agent_pad_data_dir;
@@ -593,12 +522,11 @@ impl WorkspaceAppsRegistry {
                             return Err(err);
                         }
                     }
-                    let port = self.ensure_server_port(svc).inspect_err(|_| {
+                    let serve_url = self.app_serve_url(svc, &app_id, "").inspect_err(|_| {
                         if let Some(dir) = &ephemeral {
                             store::cleanup_ephemeral_dir(apps_root, dir);
                         }
                     })?;
-                    let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/");
                     let backend_app_dir = if spec
                         .cwd
                         .as_deref()
@@ -639,8 +567,7 @@ impl WorkspaceAppsRegistry {
                             allowed_saved_dir.as_deref(),
                         )?;
                     }
-                    let port = self.ensure_server_port(svc)?;
-                    let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
+                    let serve_url = self.app_serve_url(svc, &app_id, &entry)?;
                     (
                         WorkspaceAppSource::Dir {
                             path: clean_display_path(&canonical_dir),
@@ -688,10 +615,9 @@ impl WorkspaceAppsRegistry {
                             WorkspaceAppError::Internal(format!("write initial app HTML: {e}"))
                         })?;
                     }
-                    let port = self.ensure_server_port(svc).inspect_err(|_| {
+                    let serve_url = self.app_serve_url(svc, &app_id, &entry).inspect_err(|_| {
                         store::cleanup_ephemeral_dir(apps_root, &ephemeral);
                     })?;
-                    let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
                     let canonical = ephemeral
                         .canonicalize()
                         .unwrap_or_else(|_| ephemeral.clone());
@@ -780,6 +706,7 @@ impl WorkspaceAppsRegistry {
                 app_dir_opt.as_deref(),
                 None,
                 apps_root,
+                Some(&serve_url),
             ) {
                 Ok((b, base)) => (Some(b), Some(base)),
                 Err(err) => {
@@ -817,6 +744,7 @@ impl WorkspaceAppsRegistry {
             source,
             backend: backend_spec,
             backend_runtime,
+            frame_url: self.app_frame_url(&app_id, &serve_url),
             serve_url,
             controller_tab_id: target.controller_tab_id,
             controller_tab_title: target.controller_tab_title,
@@ -952,6 +880,7 @@ impl WorkspaceAppsRegistry {
             .transpose()?;
 
         let app_id = new_app_id();
+        let _site_lease = self.app_site_lease(&app_id);
         let (source, serve_url, app_dir_opt) = match saved.source {
             WorkspaceAppSource::Dir { path, entry } => {
                 let entry = validate_entry(&entry)?;
@@ -961,8 +890,7 @@ impl WorkspaceAppsRegistry {
                         "Saved app directory is missing on disk".into(),
                     ));
                 }
-                let port = self.ensure_server_port(svc)?;
-                let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
+                let serve_url = self.app_serve_url(svc, &app_id, &entry)?;
                 (
                     WorkspaceAppSource::Dir { path, entry },
                     serve_url,
@@ -992,13 +920,11 @@ impl WorkspaceAppsRegistry {
                         "Saved backend app is missing its backend specification".into(),
                     ));
                 }
-                let port = self.ensure_server_port(svc)?;
-                let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/");
+                let serve_url = self.app_serve_url(svc, &app_id, "")?;
                 (WorkspaceAppSource::Backend, serve_url, Some(saved_dir))
             }
             WorkspaceAppSource::Builtin { id } => {
-                let port = self.ensure_server_port(svc)?;
-                let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/index.html");
+                let serve_url = self.app_serve_url(svc, &app_id, "index.html")?;
                 (WorkspaceAppSource::Builtin { id }, serve_url, None)
             }
             WorkspaceAppSource::Core { slug, entry } => core_apps::core_launch_source(
@@ -1006,7 +932,7 @@ impl WorkspaceAppsRegistry {
                 slug,
                 entry,
                 &app_id,
-                self.ensure_server_port(svc)?,
+                &self.ensure_app_origin(svc, &app_id)?,
                 &svc.agent_pad_data_dir,
                 backend_spec.is_some(),
             )?,
@@ -1031,6 +957,7 @@ impl WorkspaceAppsRegistry {
                 &saved.slug,
                 app_dir_opt,
                 apps_paths.root(),
+                &serve_url,
             )?;
 
         let instance = ActiveAppInstance {
@@ -1057,6 +984,7 @@ impl WorkspaceAppsRegistry {
             source,
             backend: backend_spec,
             backend_runtime,
+            frame_url: self.app_frame_url(&app_id, &serve_url),
             serve_url,
             controller_tab_id: target.controller_tab_id,
             controller_tab_title: target.controller_tab_title,
@@ -1120,12 +1048,12 @@ impl WorkspaceAppsRegistry {
             guard
                 .active
                 .iter()
-                .filter_map(|(id, entry)| {
+                .filter(|(_, entry)| {
                     scope_should_close(&entry.instance.scope, &ended, |id| {
                         mux.get_tab(id).is_some()
                     })
-                    .then(|| id.clone())
                 })
+                .map(|(id, _)| id.clone())
                 .collect()
         };
         for id in ids {
@@ -1172,6 +1100,7 @@ impl WorkspaceAppsRegistry {
     }
 }
 
+mod app_sites;
 mod authorize;
 mod delete_saved;
 mod launch_reservation;

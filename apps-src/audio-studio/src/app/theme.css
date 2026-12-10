@@ -253,8 +253,22 @@ summary:focus-visible,
   background: var(--ct-bg-hover, var(--ct-hover, #171e29));
 }
 
+.aus-btn-danger {
+  background: transparent;
+  color: var(--ct-err, var(--ct-danger, #ff7b72));
+  border: 1px solid color-mix(in srgb, var(--ct-err, var(--ct-danger, #ff7b72)) 55%, var(--ct-border, #c9d1d914));
+}
+
+.aus-btn-danger:hover:not(:disabled),
+.aus-btn-danger:focus-visible {
+  background: color-mix(in srgb, var(--ct-err, var(--ct-danger, #ff7b72)) 14%, transparent);
+  border-color: var(--ct-err, var(--ct-danger, #ff7b72));
+  color: var(--ct-err, var(--ct-danger, #ff7b72));
+}
+
 .aus-btn-primary:disabled,
-.aus-btn-quiet:disabled {
+.aus-btn-quiet:disabled,
+.aus-btn-danger:disabled {
   opacity: 0.42;
   cursor: not-allowed;
 }
@@ -403,6 +417,14 @@ summary:focus-visible,
   background: var(--ct-bg-selected, #1e324a);
 }
 
+.aus-popover-row.is-danger {
+  color: var(--ct-err, var(--ct-danger, #ff7b72));
+}
+
+.aus-popover-row.is-danger:hover {
+  background: color-mix(in srgb, var(--ct-err, var(--ct-danger, #ff7b72)) 12%, transparent);
+}
+
 /* Project switcher: what the trigger names, and each project's row with its ⋯ menu. */
 .aus-switcher-caption { color: var(--ct-muted-fg, #89919a); font-weight: 500; }
 .aus-project-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
@@ -429,6 +451,22 @@ summary:focus-visible,
   font-size: 10.5px; color: var(--ct-muted-fg, #89919a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
 }
 .aus-project-note { padding: 2px 8px 4px; font-size: 11px; color: var(--ct-muted-fg, #89919a); }
+.aus-project-confirm {
+  display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, #c9d1d914));
+  background: var(--ct-surface, #141b24);
+}
+.aus-project-confirm-text { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ct-fg, #c9d1d9); }
+.aus-project-confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.aus-project-error { margin: 0; font-size: 11px; line-height: 1.4; color: var(--ct-err, var(--ct-danger, #ff7b72)); }
+
+.aus-settings-field { display: flex; flex-direction: column; gap: 6px; }
+.aus-settings-input {
+  width: 100%; border-radius: 6px; border: 1px solid var(--ct-border, #c9d1d914);
+  background: var(--ct-surface, #141b24); color: var(--ct-fg, #c9d1d9);
+  padding: 6px 10px; font-size: 12px; line-height: 1.4;
+}
+.aus-settings-input:disabled { opacity: 0.65; cursor: not-allowed; }
 
 /* Shared 5px resizable panel dividers */
 .aus-separator {

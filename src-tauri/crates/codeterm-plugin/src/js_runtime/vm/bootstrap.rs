@@ -121,13 +121,14 @@ pub(super) const PLUGIN_PREAMBLE: &str = r#"
       return yield {op:"surfaceCall", verb:String(verb || ""), args:args};
     },
   };
-  ["readFile", "fileExists", "isSymlink", "canonicalPath", "lockFile", "removeFile", "makeDirs", "readDir", "listChildDirs"].forEach(function (op) {
+  ["readFile", "fileExists", "isSymlink", "canonicalPath", "lockFile", "removeFile", "makeDirs", "readDir", "listChildDirs", "fileSize"].forEach(function (op) {
     host.io.fs[op] = function (path) { return ioRequest({ op: op, path: path }); };
   });
   ["readFileHead", "readFileTail"].forEach(function (op) {
     host.io.fs[op] = function (path, maxBytes) { return ioRequest({ op: op, path: path, maxBytes: maxBytes }); };
   });
-  ["writeFile", "writeFileAtomic"].forEach(function (op) {
+  host.io.fs.readFileRange = function (path, offset, maxBytes) { return ioRequest({ op: "readFileRange", path: path, offset: offset, maxBytes: maxBytes }); };
+  ["writeFile", "writeFileAtomic", "appendFile"].forEach(function (op) {
     host.io.fs[op] = function (path, contents) { return ioRequest({ op: op, path: path, contents: contents }); };
   });
   host.io.fs.unlockFile = function (id) { return ioRequest({ op: "unlockFile", id: id }); };

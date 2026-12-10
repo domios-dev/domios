@@ -17,7 +17,7 @@ export function latestTurnStopNoticeId(entries: readonly EnrichedChatEntry[]): s
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const msg = entries[i]?.msg;
     if (!msg) continue;
-    if (msg.type === "system") {
+    if (msg.type === "system" || msg.type === "status") {
       if (msg.systemSubtype === "model_unavailable") return null;
       if (msg.systemSubtype === "turn_stop_reason" || msg.systemSubtype === "recovery_stopped") stopNotice ??= msg.id;
       if (msg.systemSubtype === "api_error" && hasRetryableProviderErrorRemediation(msg.toolInput)) {

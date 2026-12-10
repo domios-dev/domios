@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from "react";
-import { useComposerMirror } from "./ComposerCapsuleField";
+import { useComposerMirror } from "./composerMirror";
 import type { MentionDraft } from "./composerMentionTokens";
 import { useChatBlockHost } from "../../../packages/chat-ui/src/blocks/ChatBlockHost";
 import { useLiveBinding } from "../../../packages/chat-ui/src/blocks/liveBinding";
@@ -14,7 +14,7 @@ function DraftTaskChip({ id, tabId }: { id: string; tabId: string }) {
 
 export function ComposerMentionHighlight({ draft, textarea, marginPx, tabId = "" }: { draft: MentionDraft; textarea: RefObject<HTMLTextAreaElement | null>; marginPx: number; tabId?: string }) {
   const mirror = useRef<HTMLDivElement>(null);
-  useComposerMirror(textarea, mirror, draft.text);
+  useComposerMirror(textarea, mirror);
   let cursor = 0;
   const content = draft.tokens.flatMap(token => {
     const text = draft.text.slice(cursor, token.start);

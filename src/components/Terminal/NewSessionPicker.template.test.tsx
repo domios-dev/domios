@@ -127,10 +127,15 @@ async function renderPicker() {
   });
 }
 
+/** A gallery row shows its team in the detail pane; Use takes it into the form. */
+async function pickCard(title: string) {
+  await click(buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes(title)));
+  await click(button(`Use ${title}`));
+}
+
 async function chooseResearchDesk() {
-  await click(button("Change template"));
-  const card = buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"));
-  await click(card);
+  await click(button("Change team"));
+  await pickCard("Research desk");
 }
 
 describe("Team template start in the session dialog", () => {
@@ -144,7 +149,7 @@ describe("Team template start in the session dialog", () => {
 
   it("puts the best recalled template first and keeps the default when recall is unavailable", async () => {
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const titles = () => Array.from(dialog().querySelectorAll('[aria-label="Templates"] button[aria-pressed]')).map((candidate) => candidate.textContent ?? "");
     expect(titles()[0]).toContain("Video studio");
     expect(titles()[1]).toContain("Default team");
@@ -152,7 +157,7 @@ describe("Team template start in the session dialog", () => {
     fixture.templates.recall.mockRejectedValue(new Error("template_unavailable: template recall is not available in this Domios build yet"));
     root = createRoot(host);
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     expect(titles()[0]).toContain("Default team");
     expect(fixture.templates.preview).toHaveBeenCalledWith({ name: "dev.domios/default", version: null }, expect.anything());
   });
@@ -268,7 +273,7 @@ describe("Team template start in the session dialog", () => {
     await chooseResearchDesk();
     const icon = dialog().querySelector<HTMLImageElement>('[data-testid="template-header"] [data-template-icon] img, [data-testid="template-header"] img[data-template-icon]')!;
     expect(icon.getAttribute("src")).toBe(templatePreviewFixture.form.template.icon?.data_url);
-    expect(dialog().querySelector('[data-testid="template-header"] svg')).toBeNull();
+    expect(dialog().querySelector('[data-testid="template-header"] [data-template-icon] svg')).toBeNull();
   });
 
   it("shows only real asks and the missing harness that blocks a local start", async () => {
@@ -494,9 +499,49 @@ describe("Team template start in the session dialog", () => {
     expect(review.querySelector('section[aria-label="Workers on demand"] [data-authority]')).toBeNull();
   });
 
+  it("names the Team field, keeps the current team without a new preview and returns focus to Change team", async () => {
+    await renderPicker();
+    const field = dialog().querySelector('[data-testid="template-header"]')!;
+    expect(field.getAttribute("role")).toBe("group");
+    expect(document.getElementById(field.getAttribute("aria-labelledby")!)?.textContent).toBe("Team");
+    await click(button("Change team"));
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Default team");
+    const previews = fixture.templates.preview.mock.calls.length;
+    await click(button("Keep Default team"));
+    expect(dialog().querySelector('[data-testid="template-gallery"]')).toBeNull();
+    expect(fixture.templates.preview.mock.calls).toHaveLength(previews);
+    expect(document.activeElement).toBe(dialog().querySelector('[data-testid="template-change"]'));
+  });
+
+  it("steps back from Choose a team to the form on Escape before Escape closes the dialog", async () => {
+    await renderPicker();
+    await click(button("Change team"));
+    const escape = () => act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })); });
+    await escape();
+    expect(dialog().querySelector('[data-testid="template-gallery"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(dialog().querySelector('[data-testid="template-change"]'));
+    await escape();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("shows the first visible team when a search hides the selected one, so Use never acts on a hidden team", async () => {
+    await renderPicker();
+    await click(button("Change team"));
+    await click(buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk")));
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Research desk");
+    await type(dialog().querySelector<HTMLInputElement>('input[type="search"]')!, "Video");
+    const pressed = Array.from(dialog().querySelectorAll('[aria-label="Templates"] button[aria-pressed="true"]'));
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0].textContent).toContain("Video studio");
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Video studio");
+    expect(button("Use Research desk")).toBeUndefined();
+    expect(button("Use Video studio")).toBeDefined();
+  });
+
   it("keeps card identity concise and its full description available on hover", async () => {
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const card = buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"))!;
     expect(card.textContent).not.toContain("2.1.0");
     expect(card.textContent).not.toContain("unverified");
@@ -514,7 +559,7 @@ describe("Team template start in the session dialog", () => {
       return Promise.resolve(startablePreview);
     });
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const row = buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"))!;
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.title).toBe("Checking…");
@@ -526,12 +571,12 @@ describe("Team template start in the session dialog", () => {
     await act(async () => clearResearch!());
     expect(row.getAttribute("aria-disabled")).toBe("false");
     await click(button("Back to the Team form"));
-    await click(button("Change template"));
+    await click(button("Change team"));
     const research = () => buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"))!;
     expect(research().getAttribute("aria-disabled")).toBe("true");
     const abandonedClearance = clearResearch;
     await click(button("Back to the Team form"));
-    await click(button("Change template"));
+    await click(button("Change team"));
     await act(async () => abandonedClearance!());
     expect(research().getAttribute("aria-disabled")).toBe("true");
     await act(async () => clearResearch!());
@@ -541,7 +586,7 @@ describe("Team template start in the session dialog", () => {
   it("keeps an unavailable card inert and exposes its reason", async () => {
     fixture.templates.preview.mockRejectedValue(new Error("template_unavailable: offline package"));
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const card = buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"))!;
     expect(card.getAttribute("aria-disabled")).toBe("true");
     expect(card.title).toContain("offline package");
@@ -561,7 +606,7 @@ describe("Team template start in the session dialog", () => {
       throw new Error(`/api/templates/preview → HTTP 422: ${JSON.stringify(refused)}`);
     });
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     expect(button("Use Research desk")).toBeUndefined();
     const refusedCard = buttons().find((candidate) => candidate.getAttribute("aria-pressed") === "false" && candidate.textContent?.includes("Research desk"));
     expect(refusedCard?.closest("li")?.textContent).toContain("Can't start");
@@ -571,7 +616,7 @@ describe("Team template start in the session dialog", () => {
     expect(descriptionId).toBeTruthy();
     expect(document.getElementById(descriptionId!)?.textContent).toContain("Security lead");
     await click(button("Back to the Team form"));
-    await click(button("Change template"));
+    await click(button("Change team"));
     expect(button("Use Research desk")).toBeUndefined();
     const row = buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"));
     const scroll = vi.spyOn(window.HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
@@ -591,7 +636,8 @@ describe("Team template start in the session dialog", () => {
     expect(row?.closest("li")?.getAttribute("data-selected")).toBe("false");
     await click(row);
     expect(dialog().querySelector('[data-testid="template-start-form"]')).toBeNull();
-    expect(button("Use Research desk")).toBeUndefined();
+    // A refused team can be read in the detail pane but never used.
+    expect(button("Use Research desk")?.hasAttribute("disabled")).toBe(true);
     const card = buttons().find((candidate) => candidate.getAttribute("aria-pressed") === "true" && candidate.textContent?.includes("Research desk"));
     expect(card?.closest("li")?.hasAttribute("data-blocked")).toBe(true);
     expect(button("Use template")).toBeUndefined();
@@ -602,11 +648,14 @@ describe("Team template start in the session dialog", () => {
     expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
   });
 
-  it("uses a gallery card in one action and reads role instructions in the About modal", async () => {
+  it("shows a gallery card's team before Use and reads role instructions in the About modal", async () => {
     fixture.templates.file.mockResolvedValue({ path: "managers/lead.md", text: "# Lead\n\nPlan the research." });
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     await click(buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk")));
+    expect(dialog().querySelector('[data-testid="template-detail"] h3')?.textContent).toBe("Research desk");
+    expect(dialog().querySelector('[data-testid="template-review-consent"]')).toBeNull();
+    await click(button("Use Research desk"));
     expect(dialog().querySelector('[data-testid="template-review-consent"]')).not.toBeNull();
     const read = buttons().find((candidate) => candidate.textContent?.startsWith("Read the instructions for"));
     await click(read);
@@ -754,21 +803,24 @@ describe("Team template start in the session dialog", () => {
     await chooseResearchDesk();
     expect(dialog().querySelector('[data-testid="picker-mode-orchestration"]')?.textContent).toContain("Research desk");
     fixture.templates.preview.mockResolvedValue({ ...startablePreview, form: { ...startablePreview.form, template: nextSummary } });
-    await click(button("Change template"));
-    await click(buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Review next")));
+    await click(button("Change team"));
+    await pickCard("Review next");
     expect(dialog().querySelector('[data-testid="template-review-consent"]')).not.toBeNull();
     const card = dialog().querySelector('[data-testid="picker-mode-orchestration"]')!;
     expect(card.textContent).toContain("Review next · 2 workers");
     expect(card.textContent).not.toContain("Research desk");
   });
 
-  it.each(["Enter", "Space"])("takes a Built-in with permissions straight to its form on %s without a decision", async (code) => {
+  it("shows a Built-in with permissions on Space, then takes it straight to its form on Enter without a decision", async () => {
     const builtin = { ...startablePreview.form.template, provenance: "builtin" as const, verified: true };
     fixture.templates.preview.mockResolvedValue({ ...startablePreview, form: { ...startablePreview.form, template: builtin }, consent: null });
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const card = buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk"))!;
-    await act(async () => card.dispatchEvent(new window.KeyboardEvent("keydown", { code, bubbles: true })));
+    await act(async () => card.dispatchEvent(new window.KeyboardEvent("keydown", { code: "Space", bubbles: true })));
+    expect(card.getAttribute("aria-pressed")).toBe("true");
+    expect(dialog().querySelector('[data-testid="template-start-form"]')).toBeNull();
+    await act(async () => card.dispatchEvent(new window.KeyboardEvent("keydown", { code: "Enter", bubbles: true })));
     expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
     expect(dialog().querySelector('[data-testid="template-review-consent"]')).toBeNull();
     expect(dialog().querySelector('[data-testid="template-start-form"]')).not.toBeNull();
@@ -798,14 +850,14 @@ describe("Team template start in the session dialog", () => {
     fixture.templates.list.mockResolvedValue(asListed(community));
     fixture.templates.preview.mockResolvedValue({ ...startablePreview, form: { ...startablePreview.form, template: community } });
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     expect(dialog().querySelector('[data-testid="template-card-source"] [data-unverified]')).not.toBeNull();
     const kebab = button("More actions for Research desk");
     await act(async () => { kebab!.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, cancelable: true })); });
     const items = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).map((item) => item.textContent?.trim());
     expect(items).toEqual(["Export…"]);
     await act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })); });
-    await click(buttons().find((candidate) => candidate.getAttribute("aria-pressed") !== null && candidate.textContent?.includes("Research desk")));
+    await pickCard("Research desk");
     expect(dialog().querySelector('[data-testid="template-review-consent"]')).not.toBeNull();
     expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
   });
@@ -826,7 +878,7 @@ describe("Team template start in the session dialog", () => {
     window.addEventListener("codeterm:open-panel", onOpen);
     try {
       await renderPicker();
-      await click(button("Change template"));
+      await click(button("Change team"));
       await click(dialog().querySelector<HTMLButtonElement>('[data-testid="template-more-teams"]')!);
       expect(panels).toEqual(["settings:team-channels"]);
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -837,7 +889,7 @@ describe("Team template start in the session dialog", () => {
 
   it("keeps package actions without a second Details view", async () => {
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const kebab = button("More actions for Research desk");
     await act(async () => { kebab!.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, cancelable: true })); });
     const items = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).map((item) => item.textContent?.trim());
@@ -850,7 +902,7 @@ describe("Team template start in the session dialog", () => {
   it("deletes a template from My templates only after an inline confirm", async () => {
     fixture.templates.delete.mockResolvedValue(exchange.delete_result);
     await renderPicker();
-    await click(button("Change template"));
+    await click(button("Change team"));
     const kebab = button("More actions for Research desk");
     expect(kebab).toBeDefined();
     await act(async () => { kebab!.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, cancelable: true })); });

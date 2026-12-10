@@ -81,12 +81,15 @@ def registered_routes(root):
                 path = path[1:-1]
             else:
                 parts = path.split('::')
-                owner = source_dir.joinpath(*parts[:-1]).with_suffix('.rs')
                 if parts[0].startswith('codeterm_'):
-                    owner = source_dir.parent.parent / parts[0].replace('_', '-') / 'src'
-                    owner = owner.joinpath(*parts[1:-1]).with_suffix('.rs')
-                if not owner.exists():
-                    owner = owner.with_suffix('') / 'mod.rs'
+                    crate_src = source_dir.parent.parent / parts[0].replace('_', '-') / 'src'
+                    bases = [crate_src.joinpath(*parts[1:-1])]
+                else:
+                    # A relative path names a crate-root module or a child of the registering module.
+                    module_dir = source.parent if source.name in ('mod.rs', 'lib.rs', 'main.rs') else source.with_suffix('')
+                    bases = [source_dir.joinpath(*parts[:-1]), module_dir.joinpath(*parts[:-1])]
+                candidates = [c for base in bases for c in (base.with_suffix('.rs'), base / 'mod.rs')]
+                owner = next((c for c in candidates if c.exists()), candidates[0])
                 constant = re.search(r'const\s+' + re.escape(parts[-1]) + r'\s*:\s*&str\s*=\s*"([^"]+)"', owner.read_text(encoding='utf-8'))
                 if not constant:
                     raise ValueError(f'Cannot resolve route constant {path}')

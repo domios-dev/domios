@@ -147,6 +147,7 @@ const plugin = {
   authStatusProbe,
   accountIdentity,
   tracksBackgroundWork: () => true,
+  pureScreenParsers: () => true,
   parseBackgroundWork,
   parseBackgroundToolCalls,
   reasoningEffortLaunchArgsForModel,

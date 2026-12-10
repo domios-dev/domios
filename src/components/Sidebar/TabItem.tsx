@@ -32,6 +32,7 @@ import { anchorsTeam, isGeneralAgent as isGeneralAgentTab } from "../../lib/role
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
+import { activeBootFailureReason } from "../../lib/tabFailure";
 import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation";
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { RoleBadge } from "./RoleBadge";
@@ -54,10 +55,8 @@ import { ptyPromptStatusBadge } from "../../lib/ptyStartupPromptState";
 import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 import { sameRowTab } from "./tabRowEquality";
 import { useLiveRowTab } from "./useLiveRowTab";
-import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
 import { MultiplexerActionsContext, MuxStateStoreContext } from "../../store/multiplexer/context";
-import type { ExtendedState } from "../../store/multiplexer/tree";
-import { useTabItemWindowSummary } from "../Apps/workspaceAppWindowStore";
+import { useTabItemWindowSummary, type FocusedTabSource } from "../Apps/workspaceAppWindowStore";
 import {
   dockWorkspaceTabRight,
   floatWorkspaceTab,
@@ -251,18 +250,13 @@ function TabDescriptionSubtitle({ description }: { description: string | null })
   );
 }
 
-const detachedMuxSubscribe = () => () => {};
-const detachedMuxState = () => null;
-const selectFocusedTab = (state: ExtendedState | null) => state?.focused_tab_id ?? null;
+const DETACHED_FOCUS: FocusedTabSource = { subscribe: () => () => {}, read: () => null };
 
-function useOptionalFocusedTabId(): string | null {
+function useFocusedTabSource(): FocusedTabSource {
   const store = useContext(MuxStateStoreContext);
-  return useSyncExternalStoreWithSelector(
-    store?.subscribe ?? detachedMuxSubscribe,
-    store?.getState ?? detachedMuxState,
-    store?.getState ?? detachedMuxState,
-    selectFocusedTab,
-  );
+  return useMemo(() => store
+    ? { subscribe: store.subscribe, read: () => store.getState()?.focused_tab_id ?? null }
+    : DETACHED_FOCUS, [store]);
 }
 
 function TabItemInner({
@@ -299,12 +293,12 @@ function TabItemInner({
   accounts,
 }: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
   const tab = useLiveRowTab(rowTab);
-  const focusedTabId = useOptionalFocusedTabId();
+  const focusSource = useFocusedTabSource();
   const muxActions = useContext(MultiplexerActionsContext);
-  const tabWindowSummary = useTabItemWindowSummary(tab.id, focusedTabId);
+  const tabWindowSummary = useTabItemWindowSummary(tab.id, focusSource);
   const tabWindowMode = tabWindowSummary.mode;
   const isActive = tabWindowSummary.focusedWindowed
-    ? focusedTabId === tab.id
+    ? tabWindowSummary.focused
     : tabWindowMode === "floating" || tabWindowMode === "docked"
       ? false
       : propIsActive;
@@ -334,7 +328,7 @@ function TabItemInner({
       agentType: tab.agent_type,
       protectedTab: tab.protected === true,
     },
-    tab.boot_failure_reason,
+    activeBootFailureReason(tab),
     false,
   );
   // The first-run marker lives in the description field; it is an internal flag, not text to show.
@@ -504,6 +498,7 @@ function TabItemInner({
               iconHint={provider.iconHint}
               className={`leading-none ${touchMode ? "text-[15px]" : isSubTab ? "text-[10px]" : "text-[12px]"}`}
               title={remote ? undefined : iconStatusLabel ? `${providerName} · ${iconStatusLabel}` : providerName}
+              ariaLabel={remote ? providerName : undefined}
             />
           ) : surfaceBacking(tab) ? (
             ownerBadgeTab ? (
@@ -525,10 +520,12 @@ function TabItemInner({
       ? "sidebar-tab-appear"
       : "";
 
+  const keepActiveRemoteGeneral = inGeneralList && !wholeTeam && Boolean(remote) && isActive && typeof machineFilter !== "object";
+
   return (
     <div
       ref={selectedRowRef}
-      hidden={!wholeWorkspace && !wholeTeam && !matchesSidebarMachine(machineFilter, remote?.peerId)}
+      hidden={!wholeWorkspace && !wholeTeam && !keepActiveRemoteGeneral && !matchesSidebarMachine(machineFilter, remote?.peerId)}
       role="group"
       aria-label={accessibleRowLabel}
       data-testid="tab-item"
@@ -789,7 +786,7 @@ function AccountTabItem({ providerName, ...props }: TabItemProps & { providerNam
 
 export const TabItem = memo(function TabItem(props: TabItemProps) {
   const descriptor = useAgentDescriptor(props.tab.agent_type);
-  return descriptor?.accounts && !props.tab.remote_peer_id
+  return descriptor?.accounts && !props.tab.remote_peer_id && !props.observedMachine
     ? <AccountTabItem {...props} providerName={descriptor.display_name} />
     : <TabItemInner {...props} />;
 }, tabItemPropsEqual);

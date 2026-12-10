@@ -225,6 +225,7 @@ fn current_visit_rows_handles_null_end_at_and_cursorless_live_runtime_rows() {
                 source: ChatHistorySource::ChatBackend,
                 session_id: "visit:current-visit-1:session".into(),
                 before_offset: 120,
+                cursor: None,
             }),
             ..Default::default()
         },
@@ -362,6 +363,7 @@ fn reentered_visit_suppresses_history_gap_when_window_covers_visit_start() {
             source: ChatHistorySource::ChatBackend,
             session_id: "visit:current-visit-0:session".into(),
             before_offset: 105_900_000,
+            cursor: None,
         }),
         ..Default::default()
     }];
@@ -409,6 +411,7 @@ fn reentered_visit_suppresses_history_gap_when_window_covers_visit_start() {
             source: ChatHistorySource::ChatBackend,
             session_id: "visit:current-visit-0:session".into(),
             before_offset: 106_500_000,
+            cursor: None,
         }),
         ..Default::default()
     }];

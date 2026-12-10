@@ -15,6 +15,13 @@ never edit generated bundles or downgrade a newer installed channel release.
 Legacy synchronous APIs remain explicitly non-cancellable for external plugins
 in 1.19; their separate migration precedes removal.
 
+Chat backends with append-only transcripts use the optional `host.io.fs.appendFile`,
+`readFileRange` and `fileSize` (feature-detect each; fallbacks stay for older hosts)
+and page older rows through `historyPage` behind `capabilities.chatBackend.historyPage`.
+The SDK README sections *Append-only logs* and *ChatBackend history paging* hold the
+contract. Prove a new host primitive with sandbox refusals and UTF-8 range boundaries,
+and the verb with native/JS parity (`js_runtime/chatbackend/history_page_tests.rs`).
+
 `agentRuntime.localImagePaths: true` lets a native runtime read host image paths.
 The host checks complete files within the chat attachment byte budget without
 base64-inlining them into runtime claims and hook arguments. Omission keeps
@@ -232,6 +239,10 @@ flag, the provider's automatic compaction policy remains authoritative.
 `spawn.forkSessionArgs` declares session forking. Core opens a separate tab,
 resumes the source with those arguments, and accepts only a distinct session
 proved by the new launch's nonce. No session id is prebound for a fork.
+`pureScreenParsers()` returning true promises that `parsePrompt` and
+`parseDirectoryTrustPrompt` read only their screen argument (no module state, host
+calls or clock); the host then reuses results for identical screens. Omit it when
+any later export depends on what a parse saw.
 `tracksBackgroundWork()` plus `parseBackgroundWork(record)` declare structured
 background task observations. A structural compaction, summary, resume or harness
 initialization emits `{id:"",state:"session_boundary"}` to invalidate prior live
@@ -421,7 +432,7 @@ When a `spawn` block is present, `readinessStrategy`, `taskDelivery`, and
 | `supportsStructuredPrompts` | bool | false | Provider exposes a structured prompt source; host builds `pending_prompt` from it instead of scraping the PTY. **JS-only providers cannot serve this** — see caveats. |
 | `structuredPromptServer` | bool | false | The structured handle is a local server the provider must bind; host allocates `127.0.0.1:port` and passes it as `structuredPromptServer` at launch. Pull-handle providers leave this false. |
 | `usageProbeCommand` | string? | absent | TUI command that prints the usage screen (e.g. `/usage`, `/status`). Pairs with the `parseUsage` export; the usage poller skips providers without both. |
-| `launchPermissions` | object? | absent | Launch-scoped grants applied through launch args, never global settings files. `unattendedModeModels`: models whose default mode runs tools unattended without full access (empty ⇒ no claim). `commandRuleFormat` (`{command}`) + `allowRuleArgsFormat` (`{rule}`): how one Domios command prefix is allowed. `denyToolArgsFormat` (`{tool}`) + `nativeSubagentTools`: how managing roles lose native subagent tools. Without full access, a model outside `unattendedModeModels` gets the role's Domios command rules, and a managing role (Orchestrator, Planner) on such a model is refused before spawn. |
+| `launchPermissions` | object? | absent | Launch-scoped grants applied through launch args, never global settings files. `unattendedModeModels`: models whose default mode runs tools unattended without full access (empty ⇒ no claim). `commandRuleFormats` (`{command}`, one per native command tool the agent may pick, e.g. each shell tool) + `allowRuleArgsFormat` (`{rule}`): how one Domios command prefix is allowed; the host emits every format. `denyToolArgsFormat` (`{tool}`) + `nativeSubagentTools`: how managing roles lose native subagent tools. Without full access, a model outside `unattendedModeModels` gets the role's Domios command rules, and a managing role (Orchestrator, Planner) on such a model is refused before spawn. |
 
 ### `sessions`
 

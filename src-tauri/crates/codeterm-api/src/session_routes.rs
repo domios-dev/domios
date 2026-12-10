@@ -535,6 +535,26 @@ pub async fn resume_session_api(
                 .iter()
                 .find_map(|w| w.tabs.contains(&tab_id).then(|| w.id.clone()))
                 .unwrap_or_default();
+            if let Some(requested_ws) = body
+                .workspace_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                let same_workspace = !ws_id.is_empty()
+                    && (ws_id.eq_ignore_ascii_case(requested_ws)
+                        || ws_id.starts_with(requested_ws));
+                if !same_workspace {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        format!(
+                            "Session {} is already open in live Tab {} (workspace {}); cannot resume it into workspace {}. \
+                             Close Tab {} first, or move it with `domios workspace move-tab {} {} {}` (or `domios team move` if it belongs to a Team).",
+                            meta.session_id, tab_id, ws_id, requested_ws, tab_id, tab_id, ws_id, requested_ws
+                        ),
+                    ));
+                }
+            }
             let live_identity = mux
                 .get_tab(&tab_id)
                 .and_then(|tab| {
@@ -668,7 +688,9 @@ pub async fn resume_session_api(
         spawned_by_tab_id: None,
         team_id: None,
         creator_tab_id: None,
+        detach_from_team: false,
         ownership: None,
+        remote_origin_peer_id: None,
         model: body.model.clone(),
         speed: None,
         planned_model: None,

@@ -493,3 +493,164 @@ fn eviction_logs_each_victim_at_entry_and_byte_bounds() {
         );
     });
 }
+
+#[test]
+fn extend_trims_accumulated_rows_to_snapshot_row_limit_on_record_boundaries() {
+    let cache = RowCache::default();
+    let initial_count = 100usize;
+    let initial_messages: Vec<ChatMsg> = (0..initial_count)
+        .map(|i| ChatMsg {
+            id: format!("init-{i}"),
+            content: format!("init-{i}"),
+            ..Default::default()
+        })
+        .collect();
+    let initial_starts: Vec<u64> = (0..initial_count).map(|i| (i as u64) * 10).collect();
+    let initial_end = (initial_count as u64) * 10;
+    let cursor = ResumeCursor::Bytes {
+        epoch: epoch(),
+        incarnation: "file".into(),
+        offset: initial_end,
+    }
+    .encode()
+    .unwrap();
+    cache.insert(
+        "tab",
+        &epoch(),
+        cursor,
+        &SessionSnapshot {
+            row_record_starts: initial_starts,
+            messages: initial_messages,
+            start_offset: 0,
+            end_offset: initial_end,
+            total: initial_end,
+            bytes_read: initial_end,
+            ..Default::default()
+        },
+    );
+    let append_count = 120usize;
+    let append_messages: Vec<ChatMsg> = (0..append_count)
+        .map(|i| ChatMsg {
+            id: format!("add-{i}"),
+            content: format!("add-{i}"),
+            ..Default::default()
+        })
+        .collect();
+    let append_starts: Vec<u64> = (0..append_count)
+        .map(|i| initial_end + (i as u64) * 10)
+        .collect();
+    let next_end = initial_end + (append_count as u64) * 10;
+    let entry = cache.get("tab", &epoch(), "file", next_end).unwrap();
+    let extended = entry
+        .resume(&epoch(), "file", next_end, |_| {
+            Some(SessionSnapshot {
+                row_record_starts: append_starts.clone(),
+                messages: append_messages.clone(),
+                start_offset: initial_end,
+                end_offset: next_end,
+                total: next_end,
+                bytes_read: next_end - initial_end,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        extended.messages.len(),
+        super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT
+    );
+    let dropped = initial_count + append_count - super::super::snapshot_rows::SNAPSHOT_ROW_LIMIT;
+    assert_eq!(extended.start_offset, (dropped as u64) * 10);
+    assert_eq!(extended.messages[0].id, format!("init-{dropped}"));
+    assert_eq!(
+        extended.messages.last().unwrap().id,
+        format!("add-{}", append_count - 1)
+    );
+}
+
+#[test]
+fn extend_with_anchorless_and_non_monotonic_starts_never_regresses_start_offset() {
+    let cache = RowCache::default();
+    let initial_count = 100usize;
+    let initial_messages: Vec<ChatMsg> = (0..initial_count)
+        .map(|i| ChatMsg {
+            id: format!("init-{i}"),
+            content: format!("init-{i}"),
+            seq: i as i64,
+            ..Default::default()
+        })
+        .collect();
+    let initial_starts: Vec<u64> = (0..initial_count).map(|i| 100 + (i as u64) * 10).collect();
+    let initial_end = 100 + (initial_count as u64) * 10;
+    let cursor = ResumeCursor::Bytes {
+        epoch: epoch(),
+        incarnation: "file".into(),
+        offset: initial_end,
+    }
+    .encode()
+    .unwrap();
+    cache.insert(
+        "tab",
+        &epoch(),
+        cursor,
+        &SessionSnapshot {
+            row_record_starts: initial_starts,
+            messages: initial_messages,
+            start_offset: 100,
+            end_offset: initial_end,
+            total: initial_end,
+            bytes_read: initial_end - 100,
+            ..Default::default()
+        },
+    );
+    let append_count = 100usize;
+    let append_messages: Vec<ChatMsg> = (0..append_count)
+        .map(|i| ChatMsg {
+            id: format!("add-{i}"),
+            content: format!("add-{i}"),
+            seq: i as i64,
+            ..Default::default()
+        })
+        .collect();
+    // Simulate trailing anchorless/regressed record_starts (e.g. falling back to initial_end or 0).
+    let mut regressed_starts: Vec<u64> = (0..append_count)
+        .map(|i| initial_end + (i as u64) * 10)
+        .collect();
+    *regressed_starts.last_mut().unwrap() = 0;
+    let next_end = initial_end + (append_count as u64) * 10;
+    let entry = cache.get("tab", &epoch(), "file", next_end).unwrap();
+    let extended = entry
+        .resume(&epoch(), "file", next_end, |_| {
+            Some(SessionSnapshot {
+                row_record_starts: regressed_starts.clone(),
+                messages: append_messages.clone(),
+                start_offset: initial_end,
+                end_offset: next_end,
+                total: next_end,
+                bytes_read: next_end - initial_end,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    assert!(extended.start_offset > 100);
+    assert!(extended.row_record_starts.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(
+        extended.row_record_starts.first().copied().unwrap(),
+        extended.start_offset
+    );
+}
+
+#[test]
+fn attach_direct_snapshot_bypass_reports_cache_miss() {
+    let cache = RowCache::default();
+    put(&cache, "tab", "retained");
+    let attached = cache
+        .attach("tab", &epoch(), "file", 500, None, |_| {
+            Some((ChatStartKind::Snapshot, snapshot("fresh-tail", 400, 500)))
+        })
+        .unwrap();
+    assert_eq!(attached.kind, ChatStartKind::Snapshot);
+    assert!(!attached.cache_hit);
+    assert!(attached.cache_refresh);
+    assert_eq!(attached.snapshot.start_offset, 400);
+    assert_eq!(attached.snapshot.messages[0].content, "fresh-tail");
+}

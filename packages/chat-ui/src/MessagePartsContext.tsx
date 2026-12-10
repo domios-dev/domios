@@ -1,28 +1,42 @@
 import { createContext, useContext, type ComponentProps } from "react";
 
-export const MessagePartsContext = createContext<{
-  id: string;
-  source: string;
+export interface MessagePartsSelection {
   selected?: (id: string) => boolean;
   cursor?: (id: string) => boolean;
   selecting?: boolean;
   joinNext?: (id: string) => boolean;
   preview?: string | null;
-} | null>(null);
+}
+
+export type MessagePartsContextValue = {
+  id: string;
+  source: string;
+} & MessagePartsSelection;
+
+export const MessagePartsContext = createContext<MessagePartsContextValue | null>(null);
+
+const UNSET_SELECTION = Symbol("unset-message-parts-selection");
+export const IDLE_MESSAGE_PARTS_SELECTION: MessagePartsSelection = {};
+
+// Separate selection-only channel so streamed source updates never re-render completed MessagePartView blocks.
+export const MessagePartsSelectionContext = createContext<MessagePartsSelection | null | typeof UNSET_SELECTION>(UNSET_SELECTION);
+const IDLE_FALLBACK_CONTEXT = createContext<MessagePartsContextValue | null>(null);
 
 export function MessagePartView({ node: _node, ...props }: ComponentProps<"div"> & { node?: unknown }) {
-  const context = useContext(MessagePartsContext);
+  const selectionCtx = useContext(MessagePartsSelectionContext);
+  const fullContext = useContext(selectionCtx === UNSET_SELECTION ? MessagePartsContext : IDLE_FALLBACK_CONTEXT);
+  const selection = selectionCtx === UNSET_SELECTION ? fullContext : selectionCtx;
   const id = (props as Record<string, unknown>)["data-message-part-id"];
-  const part = typeof id === "string" && context ? { context, id } : null;
-  const selected = part?.context.selected?.(part.id);
+  const part = typeof id === "string" && selection ? { selection, id } : null;
+  const selected = part?.selection.selected?.(part.id);
   const attributes = part ? {
-    role: "group", "aria-label": "Message part", tabIndex: part.context.cursor?.(part.id) ? 0 : -1,
-    "data-selected": selected || undefined, "data-preview": part.context.preview === part.id || undefined,
+    role: "group", "aria-label": "Message part", tabIndex: part.selection.cursor?.(part.id) ? 0 : -1,
+    "data-selected": selected || undefined, "data-preview": part.selection.preview === part.id || undefined,
   } : {};
   return <div {...props} {...attributes}>
-    {part?.context.selecting && <span className="ct-part-gutter" data-message-gutter="" aria-hidden="true">
+    {part?.selection.selecting && <span className="ct-part-gutter" data-message-gutter="" aria-hidden="true">
       <span className="ct-msg-bead" data-selected={selected || undefined} />
-      {part.context.joinNext?.(part.id) && <span className="ct-part-thread" />}
+      {part.selection.joinNext?.(part.id) && <span className="ct-part-thread" />}
     </span>}
     {props.children}
   </div>;

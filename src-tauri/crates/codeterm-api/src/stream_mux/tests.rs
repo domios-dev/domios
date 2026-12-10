@@ -14,14 +14,18 @@ use tokio::sync::Notify;
 use tower::ServiceExt;
 
 mod cancellation;
+mod json_body;
 mod liveness;
 mod output;
 
-fn app(domains: Router<crate::routes::AppState>, state: crate::routes::AppState) -> Router {
+pub(super) fn app(
+    domains: Router<crate::routes::AppState>,
+    state: crate::routes::AppState,
+) -> Router {
     crate::routes::apply_middleware(domains.merge(super::router()), state)
 }
 
-fn fixture() -> (ServiceFixture, crate::routes::AppState) {
+pub(super) fn fixture() -> (ServiceFixture, crate::routes::AppState) {
     let (mux, _) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
     let state = crate::test_support::app_state(&fixture);
@@ -29,7 +33,7 @@ fn fixture() -> (ServiceFixture, crate::routes::AppState) {
     (fixture, state)
 }
 
-fn headers() -> HeaderMap {
+pub(super) fn headers() -> HeaderMap {
     HeaderMap::from_iter([
         (
             "authorization".parse().unwrap(),
@@ -42,7 +46,7 @@ fn headers() -> HeaderMap {
     ])
 }
 
-fn request(session: &str, id: &str, method: &str, path: &str, body: Body) -> Request {
+pub(super) fn request(session: &str, id: &str, method: &str, path: &str, body: Body) -> Request {
     let mut request = Request::builder()
         .method(Method::POST)
         .uri(format!("/api/stream-mux/{session}/requests/{id}"))
@@ -57,10 +61,31 @@ fn request(session: &str, id: &str, method: &str, path: &str, body: Body) -> Req
     request
 }
 
-async fn open() -> (
-    String,
-    impl futures_core::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
-) {
+#[derive(Clone, Copy, Debug)]
+enum Carrier {
+    Sse,
+    Ws,
+}
+
+const CARRIERS: [Carrier; 2] = [Carrier::Sse, Carrier::Ws];
+
+enum CarrierStream {
+    Sse(axum::body::BodyDataStream),
+    Ws {
+        socket: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        server: tokio::task::JoinHandle<()>,
+    },
+}
+
+impl Drop for CarrierStream {
+    fn drop(&mut self) {
+        if let Self::Ws { server, .. } = self {
+            server.abort();
+        }
+    }
+}
+
+async fn open() -> (String, CarrierStream) {
     let id = format!("test-{}", uuid::Uuid::new_v4().simple());
     let response = stream_mux_open(
         headers(),
@@ -72,78 +97,133 @@ async fn open() -> (
     .unwrap();
     let mut body = response.into_body().into_data_stream();
     assert_eq!(body.next().await.unwrap().unwrap(), ": mux\n\n");
-    (id, body)
+    (id, CarrierStream::Sse(body))
 }
 
-async fn frame(
-    body: &mut (impl futures_core::Stream<Item = Result<Bytes, axum::Error>> + Unpin),
-) -> Value {
-    let bytes = tokio::time::timeout(Duration::from_secs(2), body.next())
-        .await
-        .expect("frame deadline")
-        .unwrap()
-        .unwrap();
-    assert!(bytes.len() <= scheduler::model::FRAME_CAP);
-    serde_json::from_slice(&bytes[6..bytes.len() - 2]).unwrap()
+async fn open_carrier(carrier: Carrier, router: &Router) -> (String, CarrierStream) {
+    match carrier {
+        Carrier::Sse => open().await,
+        Carrier::Ws => {
+            let id = format!("test-{}", uuid::Uuid::new_v4().simple());
+            let mut ticket_req = Request::builder()
+                .method(Method::POST)
+                .uri(ws::WS_TICKET_PATH)
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "session": id }).to_string()))
+                .unwrap();
+            ticket_req.headers_mut().extend(headers());
+            let ticket_resp = router.clone().oneshot(ticket_req).await.unwrap();
+            assert_eq!(ticket_resp.status(), StatusCode::OK);
+            let ticket_bytes = axum::body::to_bytes(ticket_resp.into_body(), 16 * 1024)
+                .await
+                .unwrap();
+            let ticket_json: Value = serde_json::from_slice(&ticket_bytes).unwrap();
+            let ticket = ticket_json["ticket"].as_str().unwrap();
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let serve_router = router.clone();
+            let server = tokio::spawn(async move {
+                let _ = axum::serve(listener, serve_router).await;
+            });
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let url = format!("ws://{addr}{}?session={id}&ticket={ticket}", ws::WS_PATH);
+            let (socket, resp) = tokio_tungstenite::client_async(url, tcp).await.unwrap();
+            assert_eq!(resp.status().as_u16(), 101);
+            (id, CarrierStream::Ws { socket, server })
+        }
+    }
+}
+
+async fn frame(body: &mut CarrierStream) -> Value {
+    match body {
+        CarrierStream::Sse(stream) => {
+            let bytes = tokio::time::timeout(Duration::from_secs(2), stream.next())
+                .await
+                .expect("frame deadline")
+                .unwrap()
+                .unwrap();
+            assert!(bytes.len() <= scheduler::model::FRAME_CAP);
+            serde_json::from_slice(&bytes[6..bytes.len() - 2]).unwrap()
+        }
+        CarrierStream::Ws { socket, .. } => {
+            let message = tokio::time::timeout(Duration::from_secs(2), socket.next())
+                .await
+                .expect("frame deadline")
+                .unwrap()
+                .unwrap();
+            let tokio_tungstenite::tungstenite::Message::Text(text) = message else {
+                panic!("expected text frame on ws carrier, got {message:?}");
+            };
+            assert!(text.len() <= scheduler::model::FRAME_CAP);
+            serde_json::from_str(&text).unwrap()
+        }
+    }
 }
 
 #[tokio::test]
 async fn ack_precedes_domain_completion_and_status_headers_and_body_use_mux() {
-    let (_fixture, state) = fixture();
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let router = app(
-        Router::new().route(
-            "/api/fixture",
-            post({
-                let entered = entered.clone();
-                let release = release.clone();
-                move || {
+    for carrier in CARRIERS {
+        let (_fixture, state) = fixture();
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let router = app(
+            Router::new().route(
+                "/api/fixture",
+                post({
                     let entered = entered.clone();
                     let release = release.clone();
-                    async move {
-                        entered.notify_one();
-                        release.notified().await;
-                        (
-                            StatusCode::CREATED,
-                            [("x-fixture", "retained"), ("set-cookie", "never-on-wire")],
-                            "hello 雪",
-                        )
+                    move || {
+                        let entered = entered.clone();
+                        let release = release.clone();
+                        async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            (
+                                StatusCode::CREATED,
+                                [("x-fixture", "retained"), ("set-cookie", "never-on-wire")],
+                                "hello 雪",
+                            )
+                        }
                     }
-                }
-            }),
-        ),
-        state,
-    );
-    let (session, mut body) = open().await;
-    let ack = tokio::time::timeout(
-        Duration::from_secs(2),
-        router.oneshot(request(
-            &session,
-            "r",
-            "POST",
-            "/api/fixture",
-            Body::empty(),
-        )),
-    )
-    .await
-    .expect("ack must not await handler")
-    .unwrap();
-    assert_eq!(ack.status(), StatusCode::ACCEPTED);
-    entered.notified().await;
-    release.notify_one();
-    let head = frame(&mut body).await;
-    assert_eq!(head["status"], 201);
-    assert!(head["headers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|pair| pair[0] == "x-fixture" && pair[1] == "retained"));
-    assert!(!head.to_string().contains("never-on-wire"));
-    let chunk = frame(&mut body).await;
-    assert_eq!(chunk["chunk"], "hello 雪");
-    assert_eq!(chunk["enc"], "utf8");
-    assert_eq!(frame(&mut body).await["end"]["reason"], "eof");
+                }),
+            ),
+            state,
+        );
+        let (session, mut body) = open_carrier(carrier, &router).await;
+        let ack = tokio::time::timeout(
+            Duration::from_secs(2),
+            router.oneshot(request(
+                &session,
+                "r",
+                "POST",
+                "/api/fixture",
+                Body::empty(),
+            )),
+        )
+        .await
+        .expect("ack must not await handler")
+        .unwrap();
+        assert_eq!(ack.status(), StatusCode::ACCEPTED, "{carrier:?}");
+        entered.notified().await;
+        release.notify_one();
+        let head = frame(&mut body).await;
+        assert_eq!(head["status"], 201, "{carrier:?}");
+        assert!(head["headers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pair| pair[0] == "x-fixture" && pair[1] == "retained"));
+        assert!(!head.to_string().contains("never-on-wire"));
+        let chunk = frame(&mut body).await;
+        assert_eq!(chunk["chunk"], "hello 雪", "{carrier:?}");
+        assert_eq!(chunk["enc"], "utf8", "{carrier:?}");
+        assert_eq!(
+            frame(&mut body).await["end"]["reason"],
+            "eof",
+            "{carrier:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -191,6 +271,9 @@ async fn envelope_dispatch_reenters_auth_and_propagates_startup_and_inner_limits
             }
             if let Some(chunk) = frame["chunk"].as_str() {
                 payload.push_str(chunk);
+            }
+            if let Some(json) = frame.get("json") {
+                payload.push_str(&json.to_string());
             }
         }
         if expected == 503 {

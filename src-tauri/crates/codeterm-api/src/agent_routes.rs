@@ -82,6 +82,8 @@ pub struct SpawnAgentBody {
     /// service authorizes as an existing member of that Team.
     team_id: Option<String>,
     creator_tab_id: Option<String>,
+    #[serde(default)]
+    detach_from_team: bool,
     /// Authenticated control ownership injected by the origin relay-out from its
     /// local caller tab; the target relay boundary re-stamps `peer_id`/`peer_name`.
     ownership: Option<codeterm_types::pty::RemoteOwnership>,
@@ -330,13 +332,18 @@ async fn spawn_agent_recorded(
         .inherit_neighbor_agent_spawn(&mut params)
         .await
         .map_err(SpawnRejection::from)?;
+    let header_caller = local_actor
+        .as_ref()
+        .and_then(crate::tab_routes::caller_tab_header);
+    codeterm_service_core::service::inherit_remote_origin_agent_spawn(
+        &state.svc,
+        &mut params,
+        header_caller.as_deref(),
+    );
     codeterm_service_core::service::execution_sandbox_enforce_delegation_ceiling(
         &state.svc,
         &params,
-        local_actor
-            .as_ref()
-            .and_then(crate::tab_routes::caller_tab_header)
-            .as_deref(),
+        header_caller.as_deref(),
     )
     .map_err(|message| SpawnRejection::new(StatusCode::FORBIDDEN, "sandbox_ceiling", message))?;
     state

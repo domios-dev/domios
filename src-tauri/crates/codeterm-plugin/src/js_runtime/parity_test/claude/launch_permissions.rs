@@ -20,7 +20,23 @@ fn launch_permission_capability_matches_native_and_js() {
             model.id
         );
     }
-    assert!(!declared.allow_command_args(&["opaque command"]).is_empty());
+    // Every native command tool the agent may pick needs its own allow rule.
+    assert!(declared.command_rule_formats.len() > 1);
+    let allowed = js
+        .launch_permission_capability()
+        .unwrap()
+        .allow_command_args(&["opaque command"]);
+    assert_eq!(
+        native
+            .launch_permission_capability()
+            .unwrap()
+            .allow_command_args(&["opaque command"]),
+        allowed
+    );
+    assert_eq!(
+        allowed.len(),
+        declared.command_rule_formats.len() * declared.allow_rule_args_format.len()
+    );
     assert!(!declared.deny_native_subagent_args().is_empty());
 }
 

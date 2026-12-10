@@ -1,5 +1,6 @@
 use super::super::engine::test_support::runtime_fixture_turn_scoped;
 use super::*;
+use crate::service::parked_user_delivery::test_support::await_owner_idle;
 use crate::service::parked_user_delivery::UserDrain;
 use serde_json::{json, Value};
 use std::{
@@ -274,6 +275,8 @@ fn a_claim_whose_text_never_reached_the_tool_server_returns_to_the_queue_in_orde
         [first.send_id.clone(), second.send_id.clone()]
     );
     assert_eq!(state(svc, &first), ChatSendState::Pending);
+    // The release wakes the user owner, whose drain holds the queue until it settles.
+    await_owner_idle(&fixture, &tab);
 
     let again = svc
         .claim_inbound_tool_messages(&tab, &nonce, "next")

@@ -140,8 +140,10 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
     const editGeneration = new Map<string, number>();
     const lastSavedByProject = new Map<string, number>();
     const jobs = new Map<string, RenderJobState>();
+    const scopedKey = (projectsRoot: string, slug: string) => `${projectsRoot}:${slug}`;
     let activeJob: {
       project: string;
+      projectsRoot: string;
       revision: number;
       autosave: boolean;
       stems: boolean;
@@ -158,13 +160,17 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
     const getKernelRunner = (): MixKernelRunner | undefined =>
       options.kernelRunner ?? (useWorkerThreads ? runMixKernelInWorker : undefined);
 
-    const laneCache = (slug: string) => ({
-      read: (laneId: string, key: string) => readLaneBuffer(ctx.store.dir(slug), laneId, key),
-      prepare: () => prepareLaneCache(ctx.store.dir(slug)),
-      commit: (stage:string, entries:Array<{laneId:string;key:string}>, signal?:AbortSignal) =>
-        commitLaneCache(ctx.config.projectsRoot, ctx.store.dir(slug), stage, entries, ctx.config.cache.laneBytes, signal),
-      discard: discardLaneCache,
-    });
+    const laneCache = (slug: string, pinned?: { projectsRoot: string; projectDir: string }) => {
+      const projectsRoot = pinned?.projectsRoot ?? ctx.config.projectsRoot;
+      const projectDir = pinned?.projectDir ?? ctx.store.dir(slug);
+      return {
+        read: (laneId: string, key: string) => readLaneBuffer(projectDir, laneId, key),
+        prepare: () => prepareLaneCache(projectDir),
+        commit: (stage: string, entries: Array<{ laneId: string; key: string }>, signal?: AbortSignal) =>
+          commitLaneCache(projectsRoot, projectDir, stage, entries, ctx.config.cache.laneBytes, signal),
+        discard: discardLaneCache,
+      };
+    };
 
     const verifyWam = async (pin: import('../../shared/contract').PluginPin) => {
       const { descriptor } = await loadPluginResources(ctx.config.workspaceDir, pin);
@@ -176,12 +182,16 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       signal?.throwIfAborted();
       return renderPluginLane({ descriptor: plugin.descriptor, resources: plugin.resources, sampleRate, input, events, automation, seed, state: state ?? plugin.descriptor.state }, 30_000, signal);
     };
-    const renderDocDirect = async (doc: ProjectDoc, opts: RenderOptions): Promise<RenderOutput> => {
+    const renderDocDirect = async (
+      doc: ProjectDoc,
+      opts: RenderOptions,
+      pinned?: { projectsRoot: string; projectDir: string },
+    ): Promise<RenderOutput> => {
       return renderProject(doc, opts, {
         createVoice: getVoiceFactory(),
         loadPcm: ctx.services['library.pcm'],
         runKernel: getKernelRunner(),
-        laneCache: laneCache(doc.slug),
+        laneCache: laneCache(doc.slug, pinned),
         verifyWam, runWam,
       });
     };
@@ -194,7 +204,14 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       try { return await run(dir); } finally { await fs.rm(dir,{recursive:true,force:true}); }
     };
 
-    const renderDocForContract = async (doc: ProjectDoc, stems: boolean, signal?: AbortSignal, stemStageDir?:string, onProgress?: (p: RenderProgress) => void): Promise<RenderOutput> => {
+    const renderDocForContract = async (
+      doc: ProjectDoc,
+      stems: boolean,
+      signal?: AbortSignal,
+      stemStageDir?: string,
+      onProgress?: (p: RenderProgress) => void,
+      pinned?: { projectsRoot: string; projectDir: string },
+    ): Promise<RenderOutput> => {
       return renderProject(
         doc,
         { stems, bits: 24, signal, captureTelemetry: true, stemStageDir, onProgress },
@@ -202,19 +219,20 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
           createVoice: getVoiceFactory(),
           loadPcm: ctx.services['library.pcm'],
           runKernel: getKernelRunner(),
-          laneCache: laneCache(doc.slug),
-        verifyWam, runWam,
+          laneCache: laneCache(doc.slug, pinned),
+          verifyWam, runWam,
         },
       );
     };
 
     const stemJobs = new Map<string, Promise<RenderManifestV11>>();
     const ensureStems = (slug: string, revision: number): Promise<RenderManifestV11> => {
-      const key = `${slug}:${revision}`;
+      const projectsRoot = ctx.config.projectsRoot;
+      const projectDir = ctx.store.dir(slug);
+      const key = `${projectsRoot}:${slug}:${revision}`;
       const pending = stemJobs.get(key);
       if (pending) return pending;
       const job = (async () => {
-        const projectDir = ctx.store.dir(slug);
         const leaseId = `stems-${process.pid}-${revision}-${Math.random().toString(36).slice(2)}`;
         await registerRenderLease(projectDir, revision, leaseId, { slug });
         try {
@@ -223,8 +241,8 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
           if (manifest.stems.length) return manifest;
           const snapshot = await readSavedSnapshot(projectDir, revision);
           if (!snapshot) throw new Error(`Snapshot for revision ${revision} is unavailable`);
-          return await withStemStage(slug,true,async stage => {
-            const output = await renderDocForContract(snapshot,true,undefined,stage);
+          return await withStemStage(slug, true, async stage => {
+            const output = await renderDocForContract(snapshot, true, undefined, stage, undefined, { projectsRoot, projectDir });
             return writeContractStems({ renderRoot:ctx.config.renderRoot,projectDir,slug,revision,output });
           });
         } finally { await releaseRenderLease(projectDir, leaseId, { slug }); }
@@ -242,9 +260,13 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       if (!firstEntry) return;
       const [slug, job] = firstEntry;
       pendingByProject.delete(slug);
+      const projectsRoot = ctx.config.projectsRoot;
+      const projectDir = ctx.store.dir(job.project);
+      const jobMapKey = scopedKey(projectsRoot, slug);
 
       activeJob = {
         project: job.project,
+        projectsRoot,
         revision: job.revision,
         autosave: job.autosave,
         stems: job.stems,
@@ -253,11 +275,10 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
         abortController: new AbortController(),
         waiters: [...job.waiters],
       };
-      jobs.set(slug, { state: 'rendering', stage: 'prepare', progress: 0, etaSec: null, level: null });
+      jobs.set(jobMapKey, { state: 'rendering', stage: 'prepare', progress: 0, etaSec: null, level: null });
 
       void (async () => {
         const current = activeJob!;
-        const projectDir = ctx.store.dir(current.project);
         const leaseId = `${process.pid}-${current.revision}-${timers.now()}-${Math.random().toString(36).slice(2, 8)}`;
         let leaseRegistered = false;
         try {
@@ -265,7 +286,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
           if (existingLatest && current.revision < existingLatest.revision) {
             // Never render an older revision after a newer one
             current.acceptingWaiters = false;
-            jobs.set(slug, { state: 'done', stage: 'encode', progress: 1, etaSec: 0, level: null, result: jobResult(existingLatest) });
+            jobs.set(jobMapKey, { state: 'done', stage: 'encode', progress: 1, etaSec: 0, level: null, result: jobResult(existingLatest) });
             ctx.events.emit({ type: 'render_done', project: slug, revision: existingLatest.revision, latest: existingLatest });
             for (const w of current.waiters) w.resolve(existingLatest);
             return;
@@ -303,17 +324,17 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
               const output = await renderDocForContract(snapshot,current.stems,current.abortController.signal,stage, (p) => {
                 const now = timers.now();
                 if (renderStartedAt === null) renderStartedAt = now;
-                const previous = jobs.get(slug)!;
+                const previous = jobs.get(jobMapKey)!;
                 const progress = Math.max(previous.progress, p.totalFrames > 0 ? Math.min(1, p.renderedFrames / p.totalFrames) : 0);
                 const elapsed = Math.max(0, (now - renderStartedAt) / 1000);
                 const etaSec = p.stage === 'render' && progress > 0 && elapsed > 0 ? elapsed * (1 - progress) / progress : null;
                 const next: RenderJobState = { state: 'rendering', stage: p.stage, progress, etaSec, level: { peakDb: p.peakDb, rmsDb: p.rmsDb } };
-                jobs.set(slug, next);
+                jobs.set(jobMapKey, next);
                 if (now - lastEventAt >= 500) {
                   lastEventAt = now;
                   ctx.events.emit({ type: 'render_progress', project: slug, revision: current.revision, job: next });
                 }
-              });
+              }, { projectsRoot, projectDir });
               if (current.autosave && current.superseded) throw new RenderSupersededError('Autosave render superseded by newer edits');
               return writeContractRender({
                 renderRoot:ctx.config.renderRoot, projectDir, slug:current.project, revision:current.revision,
@@ -338,7 +359,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
 
           if (current.stems && manifest.stems.length === 0) manifest = await ensureStems(current.project, current.revision);
           current.acceptingWaiters = false;
-          jobs.set(slug, { state: 'done', stage: 'encode', progress: 1, etaSec: 0, level: null, result: jobResult(manifest) });
+          jobs.set(jobMapKey, { state: 'done', stage: 'encode', progress: 1, etaSec: 0, level: null, result: jobResult(manifest) });
           ctx.events.emit({
             type: 'render_done',
             project: current.project,
@@ -353,12 +374,12 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
           current.acceptingWaiters = false;
           const errorObj = err instanceof Error ? err : new Error(String(err));
           if (errorObj instanceof RenderSupersededError) {
-            jobs.delete(slug);
+            jobs.delete(jobMapKey);
             for (const w of current.waiters) w.reject(errorObj);
             return;
           }
-          const previous = jobs.get(slug)!;
-          jobs.set(slug, { ...previous, state: 'failed', etaSec: null, error: errorObj.message });
+          const previous = jobs.get(jobMapKey)!;
+          jobs.set(jobMapKey, { ...previous, state: 'failed', etaSec: null, error: errorObj.message });
           ctx.events.emit({
             type: 'render_failed',
             project: current.project,
@@ -383,10 +404,12 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
 
     const enqueueRender = (slug: string, revision: number, autosave = false, stems = !autosave): Promise<RenderManifestV11> => {
       return new Promise<RenderManifestV11>((resolve, reject) => {
+        const currentRoot = ctx.config.projectsRoot;
         // If this exact revision is currently rendering and nothing newer is pending, attach waiter
         if (
           activeJob &&
           activeJob.project === slug &&
+          activeJob.projectsRoot === currentRoot &&
           activeJob.revision === revision &&
           activeJob.acceptingWaiters &&
           !activeJob.superseded &&
@@ -427,11 +450,11 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       const existingSnap = await readSavedSnapshot(projectDir, doc.revision);
       if (lastSaved === null || doc.revision > lastSaved || !existingSnap) {
         await writeSavedSnapshot(projectDir, doc, by, timers.now());
-        lastSavedByProject.set(slug, Math.max(lastSavedByProject.get(slug) ?? -1, doc.revision));
+        lastSavedByProject.set(projectDir, Math.max(lastSavedByProject.get(projectDir) ?? -1, doc.revision));
         ctx.events.emit({ type: 'project_saved', project: slug, revision: doc.revision });
         return { revision: doc.revision, saved: true };
       }
-      lastSavedByProject.set(slug, Math.max(lastSavedByProject.get(slug) ?? -1, lastSaved));
+      lastSavedByProject.set(projectDir, Math.max(lastSavedByProject.get(projectDir) ?? -1, lastSaved));
       return { revision: doc.revision, saved: false };
     };
 
@@ -439,7 +462,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       const doc = await ctx.store.get(slug);
       const projectDir = ctx.store.dir(slug);
       const entry = await writeSavedSnapshot(projectDir, doc, by, timers.now());
-      lastSavedByProject.set(slug, Math.max(lastSavedByProject.get(slug) ?? -1, doc.revision));
+      lastSavedByProject.set(projectDir, Math.max(lastSavedByProject.get(projectDir) ?? -1, doc.revision));
 
       ctx.events.emit({
         type: 'project_saved',
@@ -488,10 +511,10 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
           try {
             const doc = await ctx.store.get(ev.project);
             const projectDir = ctx.store.dir(ev.project);
-            let lastSaved = lastSavedByProject.get(ev.project);
+            let lastSaved = lastSavedByProject.get(projectDir);
             if (lastSaved === undefined) {
               lastSaved = (await getLastSavedRevision(projectDir)) ?? -1;
-              lastSavedByProject.set(ev.project, lastSaved);
+              lastSavedByProject.set(projectDir, lastSaved);
             }
             if (doc.revision > lastSaved) {
               await saveProject(ev.project, 'autosave', generation);
@@ -516,6 +539,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       barsKey: string;
       fromBeat?: number;
       toBeat?: number;
+      projectsRoot: string;
       projectDir: string;
       cacheKey: string;
       cacheFile: string;
@@ -531,6 +555,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
     let activePreview: {
       flightKey: string;
       slug: string;
+      projectsRoot: string;
       revision: number;
       superseded: boolean;
       abortController: AbortController;
@@ -567,6 +592,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       activePreview = {
         flightKey: job.flightKey,
         slug: job.slug,
+        projectsRoot: job.projectsRoot,
         revision: job.doc.revision,
         superseded: false,
         abortController: new AbortController(),
@@ -583,20 +609,23 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
             return;
           }
 
-          const out = await ctx.services['render.renderProject']!(job.doc, {
+          const renderOpts = {
             fromBeat: job.fromBeat,
             toBeat: job.toBeat,
             stems: false,
-            bits: 24,
+            bits: 24 as const,
             signal: current.abortController.signal,
-          });
+          };
+          const out = ctx.services['render.renderProject'] === defaultRenderService
+            ? await renderDocDirect(job.doc, renderOpts, { projectsRoot: job.projectsRoot, projectDir: job.projectDir })
+            : await ctx.services['render.renderProject']!(job.doc, renderOpts);
           current.abortController.signal.throwIfAborted();
           const wavBytes = out.mix;
 
           // Best-effort cache write (still serve bytes even if cache write fails)
           await writePreviewCache({
             projectDir: job.projectDir,
-            projectsRoot: ctx.config.projectsRoot,
+            projectsRoot: job.projectsRoot,
             requireProject: true,
             revision: job.doc.revision,
             key: job.cacheKey,
@@ -639,6 +668,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
     const getOrRenderPreview = async (req: PreviewRenderRequest): Promise<Uint8Array> => {
       const { slug, doc, barsKey, fromBeat, toBeat } = req;
       const fullSong = barsKey === 'all';
+      const projectsRoot = ctx.config.projectsRoot;
       const projectDir = ctx.store.dir(slug);
       const cacheKey = `rev-${doc.revision}-bars-${barsKey}.wav`;
       const cacheFile = path.join(projectDir, 'cache', 'preview', cacheKey);
@@ -650,19 +680,20 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       const existing = await readExistingPreviewOrContract(contractMixFile, cacheFile);
       if (existing) return existing;
 
-      // 2. Single-flight dedup: concurrent requests for the exact same (slug, rev, barsKey) share 1 render
-      const flightKey = `${slug}:${doc.revision}:${barsKey}`;
+      // 2. Single-flight dedup: concurrent requests for the exact same (projectsRoot, slug, rev, barsKey) share 1 render
+      const flightKey = `${projectsRoot}:${slug}:${doc.revision}:${barsKey}`;
       const existingFlight = inFlightPreviews.get(flightKey);
       if (existingFlight) {
         return existingFlight;
       }
 
-      // 3. If a contract render is already running for this exact (slug, rev) full song, passively await it
+      // 3. If a contract render is already running for this exact (projectsRoot, slug, rev) full song, passively await it
       if (
         fullSong &&
         contractMixFile &&
         activeJob &&
         activeJob.project === slug &&
+        activeJob.projectsRoot === projectsRoot &&
         activeJob.revision === doc.revision
       ) {
         const piggyback = new Promise<RenderManifestV11>((resolve, reject) => {
@@ -693,7 +724,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       }
 
       // 4. Latest-wins per project: supersede any stale queued preview for this project,
-      //    and mark a lower-revision active preview for this project as superseded.
+      //    and mark a lower-revision or stale-root active preview for this project as superseded.
       const prevQueued = pendingPreviewsBySlug.get(slug);
       if (prevQueued && prevQueued.flightKey !== flightKey) {
         pendingPreviewsBySlug.delete(slug);
@@ -701,7 +732,11 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
         const err = new PreviewSupersededError();
         for (const w of prevQueued.waiters) w.reject(err);
       }
-      if (activePreview && activePreview.slug === slug && activePreview.revision < doc.revision) {
+      if (
+        activePreview &&
+        activePreview.slug === slug &&
+        (activePreview.projectsRoot !== projectsRoot || activePreview.revision < doc.revision)
+      ) {
         activePreview.superseded = true;
         activePreview.abortController.abort(new PreviewSupersededError());
       }
@@ -715,6 +750,7 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
           barsKey,
           fromBeat,
           toBeat,
+          projectsRoot,
           projectDir,
           cacheKey,
           cacheFile,
@@ -729,9 +765,10 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
     };
 
     // Register cross-domain render service
-    ctx.services['render.renderProject'] = async (doc, opts) => {
+    const defaultRenderService: NonNullable<ServerContext['services']['render.renderProject']> = async (doc, opts) => {
       return renderDocDirect(doc, opts);
     };
+    ctx.services['render.renderProject'] = defaultRenderService;
 
     controller = {
       saveProject,
@@ -744,9 +781,10 @@ export function createRenderDomain(options: RenderDomainOptions = {}): DomainMod
       getPendingRevisions: () =>
         new Map(Array.from(pendingByProject.entries()).map(([k, v]) => [k, v.revision])),
       getJob: async (slug) => {
+        const jobMapKey = scopedKey(ctx.config.projectsRoot, slug);
         await ctx.store.get(slug);
-        const latest = jobs.has(slug) ? null : await readLatestManifest(ctx.config.renderRoot, slug);
-        const current = jobs.get(slug) ?? (latest
+        const latest = jobs.has(jobMapKey) ? null : await readLatestManifest(ctx.config.renderRoot, slug);
+        const current = jobs.get(jobMapKey) ?? (latest
           ? { state: 'done', stage: 'encode', progress: 1, etaSec: 0, level: null, result: jobResult(latest) }
           : { state: 'idle', stage: 'prepare', progress: 0, etaSec: null, level: null }) as RenderJobState;
         const hostRoot = process.env.DOMIOS_APP_DATA_DIR;

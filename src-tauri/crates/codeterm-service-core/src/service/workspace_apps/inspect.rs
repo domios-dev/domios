@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -95,7 +95,20 @@ struct PendingInspect {
 #[derive(Default)]
 struct InspectHubInner {
     frames: HashMap<String, HashMap<String, InspectFrameRegistration>>,
+    /// Frames that missed an inspect deadline, per app; cleared when the frame registers again.
+    stale: HashMap<String, HashSet<String>>,
     pending: HashMap<String, PendingInspect>,
+}
+
+impl InspectHubInner {
+    fn clear_stale(&mut self, app_id: &str, frame_id: &str) {
+        if let Some(stale) = self.stale.get_mut(app_id) {
+            stale.remove(frame_id);
+            if stale.is_empty() {
+                self.stale.remove(app_id);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -140,10 +153,34 @@ impl InspectRelayHub {
                 .map(|item| item.frame_id.clone())
             {
                 app_frames.remove(&oldest_id);
+                guard.clear_stale(app_id, &oldest_id);
             }
         }
-        app_frames.insert(reg.frame_id.clone(), reg);
+        let frame_id = reg.frame_id.clone();
+        guard
+            .frames
+            .entry(app_id.to_owned())
+            .or_default()
+            .insert(frame_id.clone(), reg);
+        guard.clear_stale(app_id, &frame_id);
         Ok(())
+    }
+
+    /// A frame that missed an inspect deadline stays registered: a slow page answers the next
+    /// request, but any frame that did not miss one is asked first.
+    pub fn mark_stale(&self, app_id: &str, frame_id: &str) {
+        let mut guard = self.inner.lock();
+        let registered = guard
+            .frames
+            .get(app_id)
+            .is_some_and(|frames| frames.contains_key(frame_id));
+        if registered {
+            guard
+                .stale
+                .entry(app_id.to_owned())
+                .or_default()
+                .insert(frame_id.to_owned());
+        }
     }
 
     pub fn remove_frame(&self, app_id: &str, frame_id: &str) {
@@ -158,19 +195,30 @@ impl InspectRelayHub {
                 guard.frames.remove(app_id);
             }
         }
+        guard.clear_stale(app_id, trimmed);
     }
 
     pub fn clear_app(&self, app_id: &str) {
         let mut guard = self.inner.lock();
         guard.frames.remove(app_id);
+        guard.stale.remove(app_id);
         guard.pending.retain(|_, entry| entry.app_id != app_id);
     }
 
     pub fn select_frame(&self, app_id: &str) -> Option<InspectFrameRegistration> {
         let guard = self.inner.lock();
         let app_frames = guard.frames.get(app_id)?;
-        let list: Vec<InspectFrameRegistration> = app_frames.values().cloned().collect();
-        select_target_frame(&list).cloned()
+        let stale = guard.stale.get(app_id);
+        let fresh: Vec<InspectFrameRegistration> = app_frames
+            .values()
+            .filter(|frame| stale.is_none_or(|stale| !stale.contains(&frame.frame_id)))
+            .cloned()
+            .collect();
+        if let Some(frame) = select_target_frame(&fresh) {
+            return Some(frame.clone());
+        }
+        let all: Vec<InspectFrameRegistration> = app_frames.values().cloned().collect();
+        select_target_frame(&all).cloned()
     }
 
     pub fn begin_request(
@@ -580,6 +628,11 @@ impl WorkspaceAppsRegistry {
             .inspect
             .begin_request(&instance.app_id, &target.frame_id);
 
+        log::debug!(
+            "[mux-timing] emit type=workspace-app-inspect-request app={} request={request_id} at_us={}",
+            instance.app_id,
+            crate::startup::boot_timing::timestamp_us()
+        );
         svc.ui.emit(
             "workspace-app-inspect-request",
             json!({
@@ -643,8 +696,7 @@ impl WorkspaceAppsRegistry {
             )),
             Ok(Err(_)) | Err(_) => {
                 self.inspect.cancel_request(&request_id);
-                self.inspect
-                    .remove_frame(&instance.app_id, &target.frame_id);
+                self.inspect.mark_stale(&instance.app_id, &target.frame_id);
                 Ok(no_live_frame_response(
                     &instance,
                     "timeout",

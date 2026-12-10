@@ -45,8 +45,7 @@ fn show_or_create_with(
     match action {
         Activation::Wait => Ok(()),
         Activation::Raise => {
-            let window = app
-                .get_webview_window("main")
+            let window = crate::main_view::main_view(app)
                 .ok_or("Main frontend is awaiting its destruction event")?;
             raise(&window)
         }
@@ -83,6 +82,7 @@ fn create(
         return Err(error);
     }
     crate::webview_watchdog::spawn(window.clone());
+    crate::app_surface_faults::install(&window);
     log::debug!("[desktop] main frontend created");
     Ok(window)
 }

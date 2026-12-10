@@ -61,5 +61,8 @@ function extractCanonicalEdits(input: Record<string, unknown>): Array<{ path: st
 function cleanToolText(value: string, fallback: string): string {
   const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
   if (!text) return fallback;
-  return text.length > 120 ? text.slice(0, 117) + "..." : text;
+  // Code points, as the native parser counts: a UTF-16 cut can strand a lone surrogate
+  // that the host's JSON decoder refuses, failing the whole transcript window.
+  const chars = [...text];
+  return chars.length > 120 ? chars.slice(0, 117).join("") + "..." : text;
 }

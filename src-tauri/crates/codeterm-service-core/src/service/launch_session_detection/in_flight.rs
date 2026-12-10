@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Live unbound-launch detections of one service; each keeps writing after its binding is visible.
 #[derive(Default)]
@@ -20,7 +19,8 @@ impl LaunchDetections {
     }
 
     /// True once no detection task is alive; false when `deadline` passes first.
-    pub(crate) fn wait_idle(&self, deadline: Duration) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn wait_idle(&self, deadline: std::time::Duration) -> bool {
         let mut live = self.0.live.lock();
         !self
             .0

@@ -1164,6 +1164,15 @@ console.log("\n--- buildPromptResponse (horizontal ←/→ nav, NOT down) ---\n"
   eq(p.buildPromptResponse(0, screen), ["DQ=="], "index 0 → Enter only");
   // value=3 → optionIndex 2 → right, right, Enter (NOT down×2).
   eq(p.buildPromptResponse(2, screen), ["G1tD", "G1tD", "DQ=="], "index 2 → right ×2 + Enter (ESC[C, not ESC[B)");
+
+  // The host may answer from a memoized parse, so the shape must follow the given screen.
+  const vertical = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "question-picker.txt"),
+    "utf8",
+  );
+  p.parsePrompt(screen);
+  p.parsePrompt(vertical);
+  eq(p.buildPromptResponse(2, screen), ["G1tD", "G1tD", "DQ=="], "horizontal screen after a vertical parse → right ×2 + Enter");
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -9,6 +9,7 @@ mod domapp;
 mod guide;
 mod human;
 mod requests;
+mod run;
 
 use human::human_lines;
 #[cfg(test)]
@@ -31,6 +32,16 @@ enum Outcome {
 
 pub fn handle(client: SocketClient, json: bool, action: AppAction) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    if let AppAction::Run {
+        ref slug,
+        ref instance,
+        ref args,
+    } = action
+    {
+        let http = LocalApiClient::from_rpc(client);
+        run::handle(&http, &action, slug, instance.as_deref(), args, &cwd);
+        return;
+    }
     if matches!(action, AppAction::Import { yes: true, .. }) {
         let http = LocalApiClient::from_rpc(client);
         domapp::handle_import_yes(&http, &action, &cwd, json);
@@ -267,6 +278,15 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                     | "move_in_progress"
                     | "verification_failed"
                     | "apps_root_forbidden"
+                    | "app_not_running"
+                    | "backend_not_running"
+                    | "ambiguous_instance"
+                    | "cli_entry_missing"
+                    | "invalid_manifest"
+                    | "zone_full"
+                    | "zone_unavailable"
+                    | "placement_owner_unavailable"
+                    | "placement_timeout"
             )
         ) {
             let message = data
@@ -274,7 +294,10 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .unwrap_or_else(|| {
-                    format!("Apps folder operation failed ({})", code.unwrap_or("error"))
+                    format!(
+                        "Workspace app operation failed ({})",
+                        code.unwrap_or("error")
+                    )
                 });
             data["http_status"] = json!(status);
             return CliError {
@@ -305,6 +328,8 @@ mod open_link_tests;
 mod placement_tests;
 #[cfg(test)]
 mod root_tests;
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]

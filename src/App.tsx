@@ -903,11 +903,12 @@ function AppInner() {
         {larkCapture.setupPluginId && <LocalRecordingSetup pluginId={larkCapture.setupPluginId} onClose={larkCapture.closeSetup} />}
         <NewSessionPickerHost firstRunActive={locked} agentsConfig={config.agents} />
 
+        {/* The first-run gate shows its own workspace; apps keep the owner's layout and stay out of it. */}
         <WorkspaceAppHostLayer
           mainView={mainView}
-          navigationReady={navigationReady}
+          navigationReady={navigationReady && !locked}
           workspaces={state.workspaces}
-          activeWorkspaceId={state.active_workspace_id}
+          activeWorkspaceId={locked ? null : state.active_workspace_id}
           tabs={state.tabs}
           onActivateWorkspace={setActiveWorkspace}
           onClearOverlays={clearOverlaysForApps}
@@ -1137,6 +1138,7 @@ function AppInner() {
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
               onFocusTab={setFocusedTab}
               onReturnTabToFull={(workspaceId, tabId) => { setActiveTab(workspaceId, tabId); handleNavigateToTab(); }}
+              onNewTab={handleNewTab}
               onTabPty={setTabPty}
               theme={stableTheme}
               fontConfig={stableFontConfig}

@@ -150,5 +150,168 @@ async fn recording_setup_write<T: serde::Serialize>(
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PluginActionAccess {
+    Owner,
+    LocalAgent { tab_id: String },
+    Refused(&'static str),
+}
+
+pub(crate) fn classify_plugin_action_caller(
+    caller: Option<&crate::auth::CallerIdentity>,
+    origin: Option<&crate::auth::AuthenticatedOrigin>,
+    headers: &HeaderMap,
+) -> PluginActionAccess {
+    let header_tab_id = headers
+        .get("x-codeterm-tab-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match (caller, origin) {
+        (
+            Some(crate::auth::CallerIdentity::Local),
+            Some(crate::auth::AuthenticatedOrigin::Owner),
+        ) => match header_tab_id {
+            Some(tab_id) => PluginActionAccess::LocalAgent {
+                tab_id: tab_id.to_string(),
+            },
+            None => PluginActionAccess::Owner,
+        },
+        (
+            Some(crate::auth::CallerIdentity::Peer {
+                access_level: codeterm_service_core::mesh::types::AccessLevel::Full,
+                ..
+            }),
+            Some(crate::auth::AuthenticatedOrigin::Owner),
+        ) if header_tab_id.is_none() => PluginActionAccess::Owner,
+        (
+            Some(crate::auth::CallerIdentity::Tab(tab)),
+            Some(crate::auth::AuthenticatedOrigin::Agent),
+        ) => PluginActionAccess::LocalAgent {
+            tab_id: tab.tab_id.clone(),
+        },
+        (Some(crate::auth::CallerIdentity::Peer { access_level, .. }), _)
+            if *access_level != codeterm_service_core::mesh::types::AccessLevel::Full =>
+        {
+            PluginActionAccess::Refused(
+                "Mesh peers below Full access cannot install or manage plugins",
+            )
+        }
+        _ => PluginActionAccess::Refused(
+            "Plugin actions require a local caller or a paired Full-access owner Mesh session",
+        ),
+    }
+}
+
+/// Web-mirror twin of the `plugin_manager_action` Tauri command.
+pub async fn plugin_action(
+    AxumState(state): AxumState<AppState>,
+    headers: HeaderMap,
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
+    origin: Option<axum::Extension<crate::auth::AuthenticatedOrigin>>,
+    Json(action): Json<commands::plugins::PluginManagerAction>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let caller_ref = caller.as_ref().map(|axum::Extension(identity)| identity);
+    let origin_ref = origin.as_ref().map(|axum::Extension(origin)| origin);
+    if action.kind == "permission"
+        && action.permission.as_deref() == Some("local_recording")
+        && (headers.contains_key("x-codeterm-tab-id")
+            || !matches!(
+                (caller_ref, origin_ref),
+                (
+                    Some(crate::auth::CallerIdentity::Local),
+                    Some(crate::auth::AuthenticatedOrigin::Owner)
+                )
+            ))
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Recording permissions require the local owner".into(),
+        ));
+    }
+    let agent_tab_id = match classify_plugin_action_caller(caller_ref, origin_ref, &headers) {
+        PluginActionAccess::Owner => None,
+        PluginActionAccess::LocalAgent { tab_id } => {
+            codeterm_service_core::service::execution_sandbox_refuse_confined_install(
+                &state.svc, &tab_id,
+            )
+            .map_err(|message| {
+                (
+                    StatusCode::FORBIDDEN,
+                    serde_json::json!({ "error": "forbidden", "message": message }).to_string(),
+                )
+            })?;
+            crate::auth::refuse_non_full_controller_tab(&state, &tab_id).map_err(|message| {
+                (
+                    StatusCode::FORBIDDEN,
+                    serde_json::json!({ "error": "forbidden", "message": message }).to_string(),
+                )
+            })?;
+            Some(tab_id)
+        }
+        PluginActionAccess::Refused(message) => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                serde_json::json!({ "error": "forbidden", "message": message }).to_string(),
+            ));
+        }
+    };
+    // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
+    let svc = state.svc.clone();
+    let result = tokio::task::spawn_blocking(move || match agent_tab_id {
+        Some(tab_id) => {
+            codeterm_service_core::service::workspace_apps::channel_apps::with_agent_plugin_install_guard_for_tab(
+                svc.data_dir(),
+                &tab_id,
+                || commands::plugins::run_action(action, svc.as_ref()),
+            )
+        }
+        None => commands::plugins::run_action(action, svc.as_ref()),
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| {
+        if let Some(message) =
+            codeterm_service_core::service::workspace_apps::channel_apps::strip_consent_required_error(&e)
+        {
+            (
+                StatusCode::FORBIDDEN,
+                serde_json::json!({
+                    "error": "consent_required",
+                    "message": message,
+                })
+                .to_string(),
+            )
+        } else if e.contains("reserved") {
+            (
+                StatusCode::FORBIDDEN,
+                serde_json::json!({
+                    "error": "forbidden",
+                    "message": e,
+                })
+                .to_string(),
+            )
+        } else if e.contains("manifest is invalid")
+            || e.contains("parse plugin.json")
+            || e.contains("has no plugin.json")
+        {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({
+                    "error": "invalid_package",
+                    "message": e,
+                })
+                .to_string(),
+            )
+        } else {
+            (StatusCode::INTERNAL_SERVER_ERROR, e)
+        }
+    })?;
+    commands::plugins::invalidate_plugin_snapshot();
+    Ok(Json(result))
+}
+
+#[cfg(test)]
+mod origin_tests;
 #[cfg(test)]
 mod tests;

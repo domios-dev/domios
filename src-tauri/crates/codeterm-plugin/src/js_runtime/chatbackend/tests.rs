@@ -1,5 +1,7 @@
 use super::*;
 
+mod controls;
+
 #[test]
 fn inbound_ports_negotiate_together_and_share_exact_native_js_receipt_identity() {
     use crate::chatbackend_provider::inbound::*;
@@ -823,6 +825,59 @@ fn open_session_grants_host_workspace_read_and_conditional_write() {
         );
         assert_eq!(output.exists(), write_grant);
     }
+}
+
+#[test]
+fn session_calls_regrant_an_evicted_workspace_root() {
+    use crate::js_runtime::host_api::PluginSandbox;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("project-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let note = ws.join("note.txt");
+    std::fs::write(&note, "workspace-content").unwrap();
+
+    let src = r#"let notePath = "";
+    module.exports.default = {
+        openSession(ctx) { notePath = ctx.config.note; return { sessionId: "s1" }; },
+        poll() {
+            return host.io.run((function* () {
+                const read = yield { op: "readFile", path: notePath };
+                return { messages: [], cursor: String(read) };
+            }).call(this));
+        }
+    };"#;
+    let sandbox = Arc::new(
+        PluginSandbox::restricted(Vec::new(), Vec::new())
+            .with_identity("workspace-regrant")
+            .with_project_roots(Vec::new(), Vec::new(), tmp.path().join("grants.yaml")),
+    );
+    let vm = Arc::new(
+        PluginVm::from_source_sandboxed("workspace-regrant", src.to_string(), None, sandbox)
+            .unwrap(),
+    );
+    let backend = JsChatBackend::new(vm.clone(), "workspace-regrant");
+    backend
+        .open_session(json!({
+            "identity": { "tabId": "tab-1", "cwd": ws.to_string_lossy() },
+            "config": { "note": note.to_string_lossy() }
+        }))
+        .unwrap();
+    assert_eq!(
+        backend.poll("s1", None).unwrap().cursor.as_deref(),
+        Some("workspace-content")
+    );
+
+    for index in 0..40 {
+        let other = tmp.path().join(format!("other-{index}"));
+        std::fs::create_dir_all(&other).unwrap();
+        vm.grant_tab_workspace(&other);
+    }
+    assert_eq!(
+        backend.poll("s1", None).unwrap().cursor.as_deref(),
+        Some("workspace-content"),
+        "a session call must re-grant its cwd after other tabs evicted it"
+    );
 }
 
 fn woken(wake: &tokio::sync::Notify) -> bool {

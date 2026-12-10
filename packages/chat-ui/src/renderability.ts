@@ -6,7 +6,11 @@ export function isRenderableChatRow(message: NormalizedChatMessage): boolean {
   const marker = normalizedTimelineMarker(message);
   if (marker && marker.kind !== "queued") return true;
 
-  if (message.type === "assistant" || message.type === "thinking" || message.type === "status") {
+  if (message.type === "status") {
+    return message.systemSubtype === "turn_stop_reason" || message.content.trim().length > 0;
+  }
+
+  if (message.type === "assistant" || message.type === "thinking") {
     return message.content.trim().length > 0;
   }
 

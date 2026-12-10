@@ -159,7 +159,13 @@ impl TauriShell {
     }
 
     pub(crate) fn window_exists_native(&self, label: String) -> Result<bool, NativeShellFailure> {
-        self.on_main_native(move |app| Ok(app.get_webview_window(&label).is_some()))
+        self.on_main_native(move |app| {
+            Ok(if label == crate::main_view::MAIN_VIEW_LABEL {
+                crate::main_view::main_view(&app).is_some()
+            } else {
+                app.get_webview_window(&label).is_some()
+            })
+        })
     }
 
     pub(crate) fn open_webview_native(

@@ -185,14 +185,7 @@ pub fn apply_boot_stage(tab: &mut Tab, stage: BootStage, reason: Option<&str>) {
     } else if stage.carries_reason() {
         tab.agent_booting = false;
     }
-    tab.boot_stage = Some(stage);
-    tab.boot_failure_reason = stage
-        .carries_reason()
-        .then(|| reason.map(str::to_string))
-        .flatten();
-    if !stage.is_provisional() {
-        tab.provisional_launch = None;
-    }
+    tab.set_boot_stage(Some(stage), reason);
 }
 
 /// The launch a provisional stage describes, captured while the tab still owns
@@ -377,7 +370,11 @@ impl ServiceContext {
             {
                 return false;
             }
-            tab.boot_failure_reason = Some(reason.to_string());
+            let stage = tab
+                .boot_stage
+                .filter(|stage| stage.carries_reason())
+                .unwrap_or(BootStage::LaunchDeadlineElapsed);
+            apply_boot_stage(tab, stage, Some(reason));
         }
         self.emit_state_changed(MuxEmitCause::BootStage);
         true

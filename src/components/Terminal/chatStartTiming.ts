@@ -3,10 +3,32 @@ import { recordClientHealth } from "../../lib/clientJournal";
 
 type Timing = { id: string; tabId: string; adopted: boolean; received: boolean; started: number; responseAt?: number; adoptedAt?: number; cancelPaint?: () => void };
 const pending = new Map<string, Timing>();
+const EDGES = ["request", "response", "adopted", "painted"] as const;
+const MEASURE_NAMES = ["chat_start:response", "chat_start:adopted", "chat_start:painted", "chat_start:total"] as const;
+const MAX_CHAT_START_MEASURES = 64;
 let sequence = 0;
+let measureCount = 0;
+
+function clearTimingMarks(id: string): void {
+  if (!DEV_BUILD) return;
+  for (const edge of EDGES) performance.clearMarks(`chat_start:${id}:${edge}`);
+}
+
+function recordMeasure(name: string, options: PerformanceMeasureOptions): void {
+  if (measureCount >= MAX_CHAT_START_MEASURES) {
+    for (const measureName of MEASURE_NAMES) performance.clearMeasures(measureName);
+    measureCount = 0;
+  }
+  performance.measure(name, options);
+  measureCount++;
+}
 
 export function beginChatStartTiming(tabId: string): Timing | undefined {
-  pending.get(tabId)?.cancelPaint?.();
+  const prev = pending.get(tabId);
+  if (prev) {
+    prev.cancelPaint?.();
+    clearTimingMarks(prev.id);
+  }
   const timing: Timing = { id: `${tabId}:${++sequence}`, tabId, adopted: false, received: false, started: performance.now() };
   pending.set(tabId, timing);
   if (DEV_BUILD) performance.mark(`chat_start:${timing.id}:request`);
@@ -24,11 +46,13 @@ export function chatStartTimingEdge(timing: Timing | undefined, edge: "response"
   if (DEV_BUILD) {
     performance.mark(`chat_start:${timing.id}:${edge}`);
     const previous = edge === "response" ? "request" : "response";
-    performance.measure(`chat_start:${edge}`, {
+    const rowCount = edge === "response" && response && typeof response === "object" && "messages" in response && Array.isArray((response as { messages?: unknown[] }).messages)
+      ? (response as { messages: unknown[] }).messages.length
+      : undefined;
+    recordMeasure(`chat_start:${edge}`, {
       start: `chat_start:${timing.id}:${previous}`,
       end: `chat_start:${timing.id}:${edge}`,
-      detail: { tabId: timing.tabId, requestId: timing.id,
-        ...(edge === "response" ? { responseBytes: new TextEncoder().encode(JSON.stringify(response)).byteLength } : {}) },
+      detail: { tabId: timing.tabId, requestId: timing.id, ...(rowCount !== undefined ? { rowCount } : {}) },
     });
   }
   if (edge === "adopted") timing.adopted = true;
@@ -56,12 +80,12 @@ export function paintChatStartTiming(tabId: string): void {
       if (DEV_BUILD) {
         performance.mark(`chat_start:${timing.id}:painted`);
         for (const [name, start] of [["painted", "adopted"], ["total", "request"]]) {
-          performance.measure(`chat_start:${name}`, {
+          recordMeasure(`chat_start:${name}`, {
             start: `chat_start:${timing.id}:${start}`, end: `chat_start:${timing.id}:painted`,
             detail: { tabId, requestId: timing.id },
           });
         }
-        for (const edge of ["request", "response", "adopted", "painted"]) performance.clearMarks(`chat_start:${timing.id}:${edge}`);
+        clearTimingMarks(timing.id);
       }
       pending.delete(tabId);
     });
@@ -74,6 +98,9 @@ export function paintChatStartTiming(tabId: string): void {
 }
 
 export function cancelChatStartPaintTiming(tabId: string): void {
-  pending.get(tabId)?.cancelPaint?.();
+  const timing = pending.get(tabId);
+  if (!timing) return;
+  timing.cancelPaint?.();
+  clearTimingMarks(timing.id);
   pending.delete(tabId);
 }

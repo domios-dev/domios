@@ -853,3 +853,245 @@ assert.equal(replayedRows.size,1200);
 assert.ok([...replayedRows.values()].every(row=>row.content === "ask" || row.content === "answer"));
 assert.ok(Buffer.byteLength(JSON.stringify(replayed))<65536);
 console.log("✓ ACP long session replay keeps real rows for every turn within the identity budget");
+
+{
+  const sessionId="cut-turn-session";
+  const update=(body:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"session/update",params:{sessionId,update:body},
+  });
+  const launchAgent=(id:string, status:string)=>update({
+    sessionUpdate:"tool_call",toolCallId:id,name:"Agent",title:`Agent ${id}`,kind:"think",status,
+    rawInput:{description:`Task ${id}`},_meta:{claudeCode:{toolName:"Agent"}},
+  });
+  const agentStep=(id:string, parent:string)=>update({
+    sessionUpdate:"tool_call",toolCallId:id,title:"Read file",kind:"read",status:"in_progress",
+    _meta:{claudeCode:{toolName:"Read",parentToolUseId:parent}},
+  });
+
+  const loadRuntime=loadHooks();
+  const loadCtx:RuntimeContext={...ctx,tabId:"resume-cut-load",threadId:sessionId,restoredRowOrdinal:0};
+  const loadInit=loadRuntime.runtimePlan(loadCtx,init);
+  loadRuntime.runtimeResponse(loadCtx,init,loadInit.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:true},authMethods:[]},
+  });
+  const resumeOp:Operation={kind:"resumeThread",threadId:sessionId,instructions:"",settings:{}};
+  const loadPlan=loadRuntime.runtimePlan(loadCtx,resumeOp);
+  const rows=new Map<string,ChatMsg>();
+  const allEvents:AgentEvent[]=[];
+  const collect=(events:readonly AgentEvent[]|undefined)=>{
+    for (const event of events ?? []) {allEvents.push(event);foldRow(rows,event);}
+  };
+  const replayOut=loadRuntime.runtimeReduce(loadCtx,null,[
+    update({sessionUpdate:"user_message_chunk",content:{type:"text",text:"run tools"}}),
+    update({sessionUpdate:"tool_call",toolCallId:"call-done",title:"Done cmd",kind:"execute",status:"in_progress"}),
+    update({sessionUpdate:"tool_call_update",toolCallId:"call-done",status:"completed",rawOutput:"ok"}),
+    launchAgent("agent-done","completed"),
+    update({sessionUpdate:"tool_call",toolCallId:"call-cut",title:"Cut cmd",kind:"execute",status:"in_progress"}),
+    launchAgent("agent-cut","in_progress"),
+    agentStep("step-cut","agent-cut"),
+  ]);
+  collect(replayOut.events);
+  const loadedStep=loadRuntime.runtimeResponse(loadCtx,resumeOp,loadPlan.state,{kind:"success",value:{}});
+  assert.equal(loadedStep.kind,"complete");
+  if (loadedStep.kind === "complete") {
+    assert.equal((loadedStep.events ?? []).some(event=>event.kind === "turnState"),false,"resumeThread settles cut tools without fabricating turnState");
+    collect(loadedStep.events);
+  }
+  assert.equal(rows.get("call-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("call-cut")?.toolInterrupted,true);
+  assert.equal(rows.get("call-cut")?.toolTitle,"Cut cmd");
+  assert.equal(rows.get("agent-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("agent-cut")?.toolInterrupted,true);
+  assert.equal((rows.get("agent-cut")?.toolInput as Record<string,unknown>)?.agent_state,"interrupted");
+  assert.equal(rows.get("call-done")?.toolStatus,"completed");
+  assert.equal(rows.get("call-done")?.toolInterrupted,undefined);
+  assert.equal(rows.get("agent-done")?.toolStatus,"completed");
+  assert.equal((rows.get("agent-done")?.toolInput as Record<string,unknown>)?.agent_state,"completed");
+
+  const repeatPlan=loadRuntime.runtimePlan(loadCtx,resumeOp);
+  const repeatStep=loadRuntime.runtimeResponse(loadCtx,resumeOp,repeatPlan.state,{kind:"success",value:null});
+  assert.equal(repeatStep.kind,"complete");
+  if (repeatStep.kind === "complete") collect(repeatStep.events);
+
+  const resumePrompt:Operation={
+    kind:"submitTurn",threadId:sessionId,sendId:"turn-resume-1",input:{text:"continue",attachments:[]},settings:{},
+  };
+  const promptPlan=loadRuntime.runtimePlan(loadCtx,resumePrompt);
+  const promptCtx:RuntimeContext={
+    ...loadCtx,claimedSends:[{sendId:"turn-resume-1",threadId:sessionId,input:resumePrompt.input}],
+  };
+  const midNew=loadRuntime.runtimeReduce(promptCtx,replayOut.state,[
+    update({sessionUpdate:"tool_call",toolCallId:"call-new",title:"New cmd",kind:"execute",status:"in_progress"}),
+  ]);
+  collect(midNew.events);
+  assert.deepEqual([...rows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["call-new"]);
+  const midReattachPlan=loadRuntime.runtimePlan(loadCtx,resumeOp);
+  const midReattachStep=loadRuntime.runtimeResponse(loadCtx,resumeOp,midReattachPlan.state,{kind:"success",value:null});
+  assert.equal(midReattachStep.kind,"complete");
+  if (midReattachStep.kind === "complete") collect(midReattachStep.events);
+  assert.deepEqual([...rows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["call-new"]);
+  const doneNew=loadRuntime.runtimeReduce(promptCtx,midNew.state,[
+    update({sessionUpdate:"tool_call_update",toolCallId:"call-new",status:"completed",rawOutput:"done"}),
+    update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"continued"}}),
+  ]);
+  collect(doneNew.events);
+  const promptDone=loadRuntime.runtimeResponse(promptCtx,resumePrompt,promptPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  assert.equal(promptDone.kind,"complete");
+  if (promptDone.kind === "complete") collect(promptDone.events);
+  assert.equal(rows.get("call-done")?.toolStatus,"completed");
+  assert.equal(rows.get("call-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("call-cut")?.toolInterrupted,true);
+  assert.equal(rows.get("call-new")?.toolStatus,"completed");
+  assert.equal(allEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "call-cut" && event.item.toolStatus === "interrupted").length,1);
+  assert.equal(allEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "agent-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const bufferedRuntime=loadHooks();
+  const bufCtx:RuntimeContext={...ctx,tabId:"resume-cut-buffered",threadId:sessionId,restoredRowOrdinal:0};
+  const bufInit=bufferedRuntime.runtimePlan(bufCtx,init);
+  bufferedRuntime.runtimeResponse(bufCtx,init,bufInit.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:true},authMethods:[]},
+  });
+  const bufResume=bufferedRuntime.runtimePlan(bufCtx,resumeOp);
+  bufferedRuntime.runtimeResponse(bufCtx,resumeOp,bufResume.state,{kind:"success",value:{}});
+  const bufRows=new Map<string,ChatMsg>();
+  const bufEvents:AgentEvent[]=[];
+  const bufCollect=(events:readonly AgentEvent[]|undefined)=>{
+    for (const event of events ?? []) {bufEvents.push(event);foldRow(bufRows,event);}
+  };
+  const bufferedReplay=bufferedRuntime.runtimeReduce(
+    {...bufCtx,streamWindow:{frameSequences:[1,2],turnRequests:[]}},
+    null,
+    [
+      update({sessionUpdate:"tool_call",toolCallId:"buf-done",title:"Done",kind:"read",status:"completed"}),
+      update({sessionUpdate:"tool_call",toolCallId:"buf-cut",title:"Cut",kind:"execute",status:"in_progress"}),
+    ],
+  );
+  bufCollect(bufferedReplay.events);
+  const bufPrompt:Operation={
+    kind:"submitTurn",threadId:sessionId,sendId:"buf-continue",input:{text:"continue",attachments:[]},settings:{},
+  };
+  const bufPromptPlan=bufferedRuntime.runtimePlan(bufCtx,bufPrompt);
+  const bufTurnId=bufPromptPlan.action.kind === "request" ? bufPromptPlan.action.call.target!.turnId! : "";
+  const bufLiveCtx:RuntimeContext={
+    ...bufCtx,
+    claimedSends:[{sendId:"buf-continue",threadId:sessionId,input:bufPrompt.input}],
+    streamWindow:{frameSequences:[3,4],turnRequests:[{sendId:"buf-continue",turnId:bufTurnId,afterSequence:2,written:true}]},
+  };
+  const bufLive=bufferedRuntime.runtimeReduce(bufLiveCtx,bufferedReplay.state,[
+    update({sessionUpdate:"tool_call",toolCallId:"buf-new",title:"Fresh",kind:"execute",status:"in_progress"}),
+    update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"resumed"}}),
+  ]);
+  bufCollect(bufLive.events);
+  assert.equal(bufRows.get("buf-done")?.toolStatus,"completed");
+  assert.equal(bufRows.get("buf-cut")?.toolStatus,"interrupted");
+  assert.equal(bufRows.get("buf-cut")?.toolInterrupted,true);
+  assert.deepEqual([...bufRows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["buf-new"]);
+  const bufNewDone=bufferedRuntime.runtimeReduce(
+    {...bufLiveCtx,streamWindow:{frameSequences:[5],turnRequests:[{sendId:"buf-continue",turnId:bufTurnId,afterSequence:2,written:true}]}},
+    bufLive.state,
+    [update({sessionUpdate:"tool_call_update",toolCallId:"buf-new",status:"completed"})],
+  );
+  bufCollect(bufNewDone.events);
+  const bufEnd=bufferedRuntime.runtimeResponse(bufLiveCtx,bufPrompt,bufPromptPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  if (bufEnd.kind === "complete") bufCollect(bufEnd.events);
+  assert.equal(bufRows.get("buf-new")?.toolStatus,"completed");
+  assert.equal(bufEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "buf-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const staleRuntime=loadHooks();
+  const epoch1:RuntimeContext={...ctx,tabId:"resume-cut-stale",epoch:1,bindingNonce:"nonce-1",threadId:undefined};
+  const init1=staleRuntime.runtimePlan(epoch1,init);
+  staleRuntime.runtimeResponse(epoch1,init,init1.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]},
+  });
+  const open1=staleRuntime.runtimePlan(epoch1,fresh);
+  staleRuntime.runtimeResponse(epoch1,fresh,open1.state,{kind:"success",value:{sessionId}});
+  const bound1:RuntimeContext={...epoch1,threadId:sessionId};
+  staleRuntime.runtimePlan(bound1,{kind:"submitTurn",threadId:sessionId,sendId:"cut-send",input:{text:"work",attachments:[]},settings:{}});
+  const staleRows=new Map<string,ChatMsg>();
+  const staleEvents:AgentEvent[]=[];
+  const staleCollect=(events:readonly AgentEvent[]|undefined)=>{
+    for (const event of events ?? []) {staleEvents.push(event);foldRow(staleRows,event);}
+  };
+  const cutEpoch1=staleRuntime.runtimeReduce(bound1,null,[
+    update({sessionUpdate:"tool_call",toolCallId:"stale-done",title:"Finished",kind:"read",status:"completed"}),
+    update({sessionUpdate:"tool_call",toolCallId:"stale-cut",title:"Hanging",kind:"execute",status:"in_progress"}),
+    launchAgent("stale-agent-cut","in_progress"),
+  ]);
+  staleCollect(cutEpoch1.events);
+  const persistedStale=plain(cutEpoch1.state);
+
+  const epoch2:RuntimeContext={...ctx,tabId:"resume-cut-stale",epoch:2,bindingNonce:"nonce-2",threadId:sessionId};
+  const init2=staleRuntime.runtimePlan(epoch2,init);
+  staleRuntime.runtimeResponse(epoch2,init,init2.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]},
+  });
+  const resume2=staleRuntime.runtimePlan(epoch2,resumeOp);
+  staleRuntime.runtimeResponse(epoch2,resumeOp,resume2.state,{kind:"success",value:{}});
+  const turnResume2:Operation={
+    kind:"submitTurn",threadId:sessionId,sendId:"continue-2",input:{text:"continue",attachments:[]},settings:{},
+  };
+  const prompt2=staleRuntime.runtimePlan(epoch2,turnResume2);
+  const turn2Id=prompt2.action.kind === "request" ? prompt2.action.call.target!.turnId! : "";
+  const preWrite=staleRuntime.runtimeReduce(
+    {...epoch2,streamWindow:{frameSequences:[1],turnRequests:[{sendId:"continue-2",turnId:turn2Id,afterSequence:1,written:false}]}},
+    persistedStale,
+    [update({sessionUpdate:"available_commands_update",availableCommands:[{name:"inspect",description:"Inspect"}]})],
+  );
+  staleCollect(preWrite.events);
+  const live2Ctx:RuntimeContext={
+    ...epoch2,
+    claimedSends:[{sendId:"continue-2",threadId:sessionId,input:turnResume2.input}],
+    streamWindow:{frameSequences:[2,3],turnRequests:[{sendId:"continue-2",turnId:turn2Id,afterSequence:1,written:true}]},
+  };
+  const live2=staleRuntime.runtimeReduce(live2Ctx,preWrite.state,[
+    update({sessionUpdate:"tool_call",toolCallId:"stale-new",title:"Fresh",kind:"execute",status:"in_progress"}),
+    update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"after restart"}}),
+  ]);
+  staleCollect(live2.events);
+  assert.equal(staleRows.get("stale-done")?.toolStatus,"completed");
+  assert.equal(staleRows.get("stale-cut")?.toolStatus,"interrupted");
+  assert.equal(staleRows.get("stale-cut")?.toolInterrupted,true);
+  assert.equal(staleRows.get("stale-agent-cut")?.toolStatus,"interrupted");
+  assert.equal((staleRows.get("stale-agent-cut")?.toolInput as Record<string,unknown>)?.agent_state,"interrupted");
+  assert.deepEqual([...staleRows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["stale-new"]);
+  const finish2=staleRuntime.runtimeReduce(
+    {...live2Ctx,streamWindow:{frameSequences:[4],turnRequests:[{sendId:"continue-2",turnId:turn2Id,afterSequence:1,written:true}]}},
+    live2.state,
+    [update({sessionUpdate:"tool_call_update",toolCallId:"stale-new",status:"completed"})],
+  );
+  staleCollect(finish2.events);
+  const end2=staleRuntime.runtimeResponse(live2Ctx,turnResume2,prompt2.state,{kind:"success",value:{stopReason:"end_turn"}});
+  if (end2.kind === "complete") staleCollect(end2.events);
+  assert.equal(staleRows.get("stale-new")?.toolStatus,"completed");
+  assert.equal(staleEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "stale-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const epoch3:RuntimeContext={...ctx,tabId:"resume-cut-stale",epoch:3,bindingNonce:"nonce-3",threadId:sessionId};
+  const init3=staleRuntime.runtimePlan(epoch3,init);
+  staleRuntime.runtimeResponse(epoch3,init,init3.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]},
+  });
+  const resume3=staleRuntime.runtimePlan(epoch3,resumeOp);
+  const loaded3=staleRuntime.runtimeResponse(epoch3,resumeOp,resume3.state,{kind:"success",value:{}});
+  if (loaded3.kind === "complete") staleCollect(loaded3.events);
+  const prompt3=staleRuntime.runtimePlan(epoch3,{
+    kind:"submitTurn",threadId:sessionId,sendId:"continue-3",input:{text:"again",attachments:[]},settings:{},
+  });
+  const live3=staleRuntime.runtimeReduce(epoch3,finish2.state,[update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"third"}})]);
+  staleCollect(live3.events);
+  const end3=staleRuntime.runtimeResponse(epoch3,{kind:"submitTurn",threadId:sessionId,sendId:"continue-3",input:{text:"again",attachments:[]},settings:{}},prompt3.state,{kind:"success",value:{stopReason:"end_turn"}});
+  if (end3.kind === "complete") staleCollect(end3.events);
+  assert.equal(staleEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "stale-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const beforeDirect=JSON.stringify(persistedStale);
+  const directFirst=settleStream(epoch2,persistedStale,"cancelled");
+  assert.equal(JSON.stringify(persistedStale),beforeDirect,"stale settleStream must not mutate input");
+  assert.ok(directFirst.events.some(event=>event.kind === "chatItemPatch" && event.item.id === "stale-cut" && event.item.toolStatus === "interrupted" && event.item.toolInterrupted === true));
+  assert.ok(directFirst.events.some(event=>event.kind === "chatItemPatch" && event.item.id === "stale-agent-cut" && event.item.toolStatus === "interrupted" && event.item.toolInterrupted === true));
+  assert.equal(directFirst.events.some(event=>event.kind === "chatItemPatch" && event.item.id === "stale-done"),false);
+  assert.ok(directFirst.events.some(event=>event.kind === "turnState" && event.state === "idle" && event.detail === "interrupted"));
+  const directSecond=settleStream(epoch2,directFirst.state,"cancelled");
+  assert.equal(directSecond.events.some(event=>event.kind === "chatItemPatch"),false,"repeated stale settle emits no duplicate patches");
+  const foreignSettle=settleStream({...epoch2,threadId:"foreign-session"},persistedStale,"cancelled");
+  assert.equal(foreignSettle.events.some(event=>event.kind === "chatItemPatch"),false,"foreign session never settles another session's tools");
+  console.log("✓ ACP cut turns settle running tools once on resume/turn-resume across replay, buffered replay, and stale epoch/nonce");
+}

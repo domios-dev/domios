@@ -31,7 +31,7 @@ pub use team::{
     inspect_team_specializations, resume_team_plan, revise_team_role_specialization,
     team_member_brief, transfer_team_plan, unarchive_team_plan, validate_active_team_plan_bindings,
     validate_plan_team_binding, AddTeamMemberParams, AddTeamMemberResult, CartographerAttachLocks,
-    OrchestratorAttachLocks, TeamCloseResult, TeamExt,
+    MoveTeamResult, OrchestratorAttachLocks, TeamCloseResult, TeamExt,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use team::{close_team_with_state_change, rename_team_core, rename_team_with_state_change};

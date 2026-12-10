@@ -20,11 +20,11 @@ impl ServiceContext {
             .filter(|output| !output.trim().is_empty())
     }
 
-    pub(super) fn startup_prompt_failure_reason(
+    pub(super) fn startup_prompt_failure(
         &self,
         tab_id: &str,
         attempt_id: &str,
-    ) -> Option<String> {
+    ) -> Option<(String, Option<String>)> {
         let (agent_type, cwd, trust_provenance) = {
             let mux = self.mux.read();
             let tab = mux.get_tab(tab_id)?;
@@ -52,9 +52,14 @@ impl ServiceContext {
         };
         self.agent_registry
             .with_provider(&agent_type, |provider| {
-                if provider.parse_directory_trust_prompt(&screen_text).is_some() {
-                    return Some(format!(
-                        "blocked on provider directory-trust prompt; {trust_provenance}; no session binding"
+                if let Some(prompt) = provider.parse_directory_trust_prompt(&screen_text) {
+                    let question = Some(prompt.question.trim().to_string())
+                        .filter(|question| !question.is_empty());
+                    return Some((
+                        format!(
+                            "blocked on provider directory-trust prompt; {trust_provenance}; no session binding"
+                        ),
+                        question,
                     ));
                 }
                 if let Some(classification) = provider.classify_tab_state(&snapshot) {
@@ -75,13 +80,21 @@ impl ServiceContext {
                             _ => None,
                         };
                         if let Some(prompt) = prompt {
-                            return Some(format!("blocked on {prompt}; no session binding"));
+                            return Some((
+                                format!("blocked on {prompt}; no session binding"),
+                                None,
+                            ));
                         }
                     }
                 }
-                provider
-                    .parse_prompt(&screen_text)
-                    .map(|_| "blocked on provider permission prompt; no session binding".into())
+                provider.parse_prompt(&screen_text).map(|prompt| {
+                    let question = Some(prompt.question.trim().to_string())
+                        .filter(|question| !question.is_empty());
+                    (
+                        "blocked on provider permission prompt; no session binding".into(),
+                        question,
+                    )
+                })
             })
             .flatten()
     }
@@ -95,24 +108,32 @@ impl ServiceContext {
         if !self.startup_attempt_is_current(authority) {
             return None;
         }
-        let failure_reason = self
-            .startup_prompt_failure_reason(&authority.child_tab_id, &authority.attempt_id)
-            .filter(|reason| self.record_startup_failure_reason(authority, reason));
-        if let Some(reason) = failure_reason.as_deref() {
+        let prompt_failure = self
+            .startup_prompt_failure(&authority.child_tab_id, &authority.attempt_id)
+            .filter(|(reason, _)| self.record_startup_failure_reason(authority, reason));
+        let failure_reason = prompt_failure.as_ref().map(|(reason, _)| reason.as_str());
+        let prompt_question = prompt_failure
+            .as_ref()
+            .and_then(|(_, question)| question.as_deref());
+        if let Some(reason) = failure_reason {
             log::warn!(
                 "[startup-supervision] Tab {} startup deadline failed: {reason}",
                 authority.child_tab_id
             );
         }
         let provider_output = self.startup_provider_output(&authority.attempt_id);
-        Some(agent_startup_failed_event(
+        let mut payload = agent_startup_failed_event(
             &authority.child_tab_id,
             agent_title,
             &authority.attempt_id,
             exit_code,
             provider_output.as_deref(),
-            failure_reason.as_deref(),
-        ))
+            failure_reason,
+        );
+        if let Some(question) = prompt_question {
+            payload["prompt_question"] = Value::String(question.to_string());
+        }
+        Some(payload)
     }
 
     pub fn register_agent_startup_supervision(

@@ -163,6 +163,7 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         app_dir: tmp.path(),
         cwd: tmp.path(),
         data_dir: &host_data_dir,
+        app_url: Some("http://127.0.0.1:17685/apps/app_12345678/"),
     };
 
     let cmd = build_backend_command(&spec, &ctx, 45678);
@@ -222,6 +223,11 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         Some(expected_slug_dir.as_str())
     );
     assert_eq!(set_vars.get("APP_MODE").map(String::as_str), Some("demo"));
+    assert_eq!(
+        set_vars.get("DOMIOS_APP_URL").map(String::as_str),
+        Some("http://127.0.0.1:17685/apps/app_12345678/"),
+        "the backend learns its process-facing app URL"
+    );
 
     assert!(!expected_slug_root.exists());
     let created = ensure_app_data_dir(&host_data_dir, "app_12345678", Some("demo-app"))
@@ -236,6 +242,7 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         app_dir: tmp.path(),
         cwd: tmp.path(),
         data_dir: &host_data_dir,
+        app_url: None,
     };
     let unsaved_cmd = build_backend_command(&spec, &unsaved_ctx, 45678);
     let mut unsaved_set = BTreeMap::new();
@@ -258,6 +265,7 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         Some(expected_id_dir.as_str())
     );
     assert!(!unsaved_set.contains_key("CODETERM_DATA_DIR"));
+    assert!(!unsaved_set.contains_key("DOMIOS_APP_URL"));
 
     #[cfg(windows)]
     {
@@ -268,6 +276,7 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
             app_dir: tmp.path(),
             cwd: tmp.path(),
             data_dir: verbatim_data_dir,
+            app_url: None,
         };
         let verbatim_cmd = build_backend_command(&spec, &verbatim_ctx, 45678);
         let verbatim_val = verbatim_cmd

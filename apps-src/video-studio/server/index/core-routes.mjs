@@ -37,15 +37,22 @@ export function registerCoreRoutes({ app, workspaceDir, appId, projectStore, con
   // Studio Config (studio.config.json) & Engine Adapter Manifests
   // --------------------------------------------------------------------------
 
+  // The projects folder in use, and whether a launch flag pinned it (then Settings cannot move it).
+  const projectsFolder = async () => ({
+    projectsDir: await projectStore.currentProjectsDir(),
+    projectsDirPinned: !projectStore.resolveProjectsDir,
+  });
+
   app.get('/api/config', async (c) => {
     const config = await configStore.getConfig();
-    return c.json({ ok: true, config, configPath: configStore.configPath });
+    return c.json({ ok: true, config, configPath: configStore.configPath, ...(await projectsFolder()) });
   });
 
   app.patch('/api/config', async (c) => {
     const body = await readJsonBody(c);
     const config = await configStore.patchConfig(body);
-    return c.json({ ok: true, config, configPath: configStore.configPath });
+    projectStore.invalidateRoot();
+    return c.json({ ok: true, config, configPath: configStore.configPath, ...(await projectsFolder()) });
   });
 
   app.post('/api/config/nodes/:id/test', async (c) => {

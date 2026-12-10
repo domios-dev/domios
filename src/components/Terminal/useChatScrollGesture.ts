@@ -1,7 +1,8 @@
 import { DEV_BUILD } from "../../lib/devBuild";
 import { chatTraceEdge, startChatGestureTrace } from "./chatGestureTraceRuntime";
 import { packGesture } from "./chatGestureTrace";
-import { useCallback, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
+import { useHeldState } from "../../hooks/useHeldState";
 import { chatInnerScrollConsumesWheel, chatUserScrollChanged } from "./chatScrollDecisions";
 import { isChatViewportAtBottom, type ChatViewportGeometry } from "./chatViewport";
 import {
@@ -52,7 +53,8 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
   onEnd: MutableRefObject<() => void>, onStart: MutableRefObject<() => void>, sharedUserScrolling?: MutableRefObject<boolean>,
   onInstantKey?: MutableRefObject<(target: "top" | "bottom") => boolean>) {
   const gesture = useRef(idleChatScrollGesture());
-  const [owned, setOwned] = useState(false);
+  // Every scroll event re-sets this; a no-op useState dispatch can still render once on a stale fiber lane.
+  const [owned, setOwned] = useHeldState(false);
   const ownUserScrolling = useRef(false);
   const userScrolling = sharedUserScrolling ?? ownUserScrolling;
   const supportsScrollEnd = useRef(true);

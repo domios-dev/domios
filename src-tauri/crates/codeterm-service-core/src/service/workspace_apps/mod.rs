@@ -15,13 +15,14 @@ pub mod inspect;
 pub mod mem_index;
 pub mod node_runtime;
 pub mod paths;
-mod placement;
+pub mod placement;
 mod plugin_apps;
 pub mod registry;
 mod registry_control;
 mod registry_ops;
 pub mod reveal;
 pub mod root_move;
+pub mod run_cli;
 pub mod runtime_install;
 pub mod scope;
 pub mod scope_visibility;
@@ -53,6 +54,11 @@ pub use inspect::{
     MAX_INSPECT_RESULT_BODY_BYTES,
 };
 pub use paths::AppsPaths;
+pub use placement::{
+    PlacementHostAction, PlacementHostKind, PlacementStreamGuard, PlacementStreamOwner,
+    PreparedPlacement, SubmitPlacementResultRequest, UpdatePlacementHostRequest,
+    DEFAULT_PLACEMENT_TIMEOUT_MS, MAX_PLACEMENT_RESULT_BODY_BYTES,
+};
 pub use registry::WorkspaceAppsRegistry;
 pub use reveal::{admit_reveal_path, AppRevealRoots, RevealPathError};
 pub use root_move::{
@@ -61,18 +67,19 @@ pub use root_move::{
     APPS_ROOT_MOVE_PROGRESS_EVENT,
 };
 pub use types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus,
-    AppChannelCatalogState, AppChannelCatalogStatus, AppCliSpec, AppDockZone, AppEmbedHeightSpec,
-    AppEmbedSpec, AppForkProvenance, AppImportProvenance, AppScope, AppUndockTarget,
-    AvailableChannelApp, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
-    DockWorkspaceAppRequest, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
+    ActiveAppInstance, AmbiguousInstanceCandidate, AppBackendRuntimeInfo, AppBackendSpec,
+    AppBackendStatus, AppChannelCatalogState, AppChannelCatalogStatus, AppCliSpec, AppDockZone,
+    AppEmbedHeightSpec, AppEmbedSpec, AppForkProvenance, AppImportProvenance, AppScope,
+    AppUndockTarget, AvailableChannelApp, BindWorkspaceAppRequest, CapabilityAppEntry,
+    CoreAppAudience, DockWorkspaceAppRequest, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
     InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest,
-    OpenAppLinkResponse, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
-    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
-    UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest,
-    UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
-    WorkspaceAppPlacementResponse, WorkspaceAppSource, WorkspaceAppStateResponse,
-    WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE, WORKSPACE_APP_PROTOCOL_VERSION,
+    OpenAppLinkResponse, OpenWorkspaceAppRequest, PostWorkspaceAppBody, ResolveAppCliRequest,
+    ResolvedAppCliPlan, SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
+    SetWorkspaceAppOpenHandlesRequest, UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest,
+    UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse,
+    WorkspaceAppError, WorkspaceAppPlacementResponse, WorkspaceAppSource,
+    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE,
+    WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {
@@ -81,6 +88,8 @@ impl super::ServiceContext {
     }
 }
 
+#[cfg(test)]
+mod backend_site_tests;
 #[cfg(test)]
 mod backend_tests;
 #[cfg(test)]

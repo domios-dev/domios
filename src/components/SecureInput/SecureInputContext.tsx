@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Lock } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { selectedDaemonTransport } from "../../lib/daemonRuntime";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
@@ -28,7 +29,6 @@ const CHANGED_EVENT = "secure-input-requests-changed";
 export interface SecureInputContextValue {
   requests: readonly SecureInputRequestView[];
   dismissedIds: ReadonlySet<string>;
-  dockedTabIds: ReadonlySet<string>;
   submit: (
     requestId: string,
     value: string,
@@ -44,7 +44,6 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 const DEFAULT_CONTEXT: SecureInputContextValue = {
   requests: [],
   dismissedIds: EMPTY_SET,
-  dockedTabIds: EMPTY_SET,
   submit: async () => {
     throw new Error("SecureInputProvider is not mounted");
   },
@@ -56,8 +55,15 @@ const DEFAULT_CONTEXT: SecureInputContextValue = {
 export const SecureInputContext =
   createContext<SecureInputContextValue>(DEFAULT_CONTEXT);
 
+/** Docking changes on every tab switch; only the floating host reads it, so composers never re-render for it. */
+export const SecureInputDockedTabsContext = createContext<ReadonlySet<string>>(EMPTY_SET);
+
 export function useSecureInputContext(): SecureInputContextValue {
   return useContext(SecureInputContext);
+}
+
+export function useSecureInputDockedTabIds(): ReadonlySet<string> {
+  return useContext(SecureInputDockedTabsContext);
 }
 
 export function SecureInputProvider({ children }: { children: ReactNode }) {
@@ -151,23 +157,28 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     () => ({
       requests,
       dismissedIds,
-      dockedTabIds,
       submit,
       refuse,
       dismiss,
       setTabDocked,
     }),
-    [requests, dismissedIds, dockedTabIds, submit, refuse, dismiss, setTabDocked],
+    [requests, dismissedIds, submit, refuse, dismiss, setTabDocked],
   );
 
   return (
     <SecureInputContext.Provider value={value}>
-      {children}
+      <SecureInputDockedTabsContext.Provider value={dockedTabIds}>
+        {children}
+      </SecureInputDockedTabsContext.Provider>
     </SecureInputContext.Provider>
   );
 }
 
-export function useTabSecureInput(tabId: string, isActive: boolean) {
+export function useTabSecureInput(
+  tabId: string,
+  isActive: boolean,
+  returnFocusToComposer?: () => void,
+) {
   const ctx = useSecureInputContext();
   const [plainChatHintRequestId, setPlainChatHintRequestId] = useState<string | null>(
     null,
@@ -219,20 +230,21 @@ export function useTabSecureInput(tabId: string, isActive: boolean) {
           <p
             role="note"
             data-testid="secure-input-plain-chat-hint"
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200"
+            className="ct-card ct-card--quiet flex w-fit max-w-full items-center gap-2 px-3 py-1.5 text-xs"
+            style={{ color: "var(--ct-muted-fg)" }}
           >
-            {PLAIN_CHAT_CODE_HINT}
+            <Lock size={13} aria-hidden="true" className="shrink-0" />
+            <span>{PLAIN_CHAT_CODE_HINT}</span>
           </p>
         )}
         {tabRequests.map((req) => (
           <SecureInputRequestCard
             key={req.requestId}
             request={req}
-            prominent
-            autoFocus={isActive && req.requestId === primaryPending?.requestId}
             onSubmit={ctx.submit}
             onRefuse={ctx.refuse}
             onDismiss={ctx.dismiss}
+            onReturnFocus={returnFocusToComposer}
           />
         ))}
       </div>

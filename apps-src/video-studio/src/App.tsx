@@ -124,6 +124,7 @@ export const App: React.FC = () => {
   const duplicateProject = useStudioStore((s) => s.duplicateProject);
   const renameProject = useStudioStore((s) => s.renameProject);
   const deleteProject = useStudioStore((s) => s.deleteProject);
+  const reopenProjectsFolder = useStudioStore((s) => s.reopenProjectsFolder);
   const clearProjectAttention = useStudioStore((s) => s.clearProjectAttention);
   const setExportDialogOpen = useStudioStore((s) => s.setExportDialogOpen);
   const startExport = useStudioStore((s) => s.startExport);
@@ -975,6 +976,7 @@ export const App: React.FC = () => {
         <SettingsView
           initialSection={settingsInitialSection}
           onClose={() => setSettingsOpen(false)}
+          onProjectsFolderChanged={reopenProjectsFolder}
         />
       )}
 

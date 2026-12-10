@@ -117,7 +117,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     )
     : state.requiredSecrets?.length ? `Add ${state.requiredSecrets.join(", ")} in Settings › Secrets, then check again.`
     : "Choose how to sign in. The conversation starts once you are signed in.");
-  const askGeneral = () => helper.launch(() => spawnAiHelper({ title: "Sign in", description: `Sign in to ${provider}`,
+  const askGeneral = () => helper.launch(() => spawnAiHelper({ title: "SignIn", description: `Sign in to ${provider}`,
     task: withAiHelperContext(`Help me sign in to ${provider} for a Domios agent tab that is waiting for it. Check what it needs, guide me through it here, then confirm the tab can start. Reply in my language.`) }));
 
   const actions = !keyEntry && <div className={`flex flex-wrap items-center gap-2 ${center ? "justify-center" : ""}`}>

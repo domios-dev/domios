@@ -147,9 +147,18 @@ fn render_apps(value: &Value) -> String {
             .and_then(|c| c.get("command"))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
+        let cli_entry = app
+            .get("cli")
+            .and_then(|c| c.get("entry"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
         let cli_help = app
             .get("cli")
             .and_then(|c| c.get("help"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let cli_run = app
+            .get("run")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
         let skill = app
@@ -169,20 +178,17 @@ fn render_apps(value: &Value) -> String {
                 .get("sensitive_permissions")
                 .and_then(Value::as_array)
                 .is_some_and(|items| !items.is_empty());
-            let default_install = if has_backend || has_sensitive_permissions {
-                format!("domios app install {slug} --yes")
-            } else {
-                format!("domios app install {slug}")
-            };
+            let default_install = format!("domios app install {slug}");
             let install = app
                 .get("install")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
+                .map(|s| s.strip_suffix(" --yes").unwrap_or(s))
                 .unwrap_or(&default_install);
             let note = if has_backend {
-                "official channel, backend requires owner consent"
+                "official channel, runs backend"
             } else if has_sensitive_permissions {
-                "official channel, requires owner consent"
+                "official channel, host permissions"
             } else {
                 "official channel"
             };
@@ -262,7 +268,14 @@ fn render_apps(value: &Value) -> String {
             running.join(", ")
         };
         line.push_str(&format!("  running: {running_text}"));
-        if let Some(cmd) = cli_cmd {
+        if cli_entry.is_some() || cli_run.is_some() {
+            let run_help = cli_run
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("domios app run {slug} --help"));
+            line.push_str(&format!(
+                "  cli: `domios app run {slug}` (help: `{run_help}`)"
+            ));
+        } else if let Some(cmd) = cli_cmd {
             match cli_help {
                 Some(help) => line.push_str(&format!("  cli: `{cmd}` (help: `{help}`)")),
                 None => line.push_str(&format!("  cli: `{cmd}`")),
@@ -465,7 +478,7 @@ mod tests {
                     "installed_scopes": [],
                     "running": [],
                     "editable": false,
-                    "install": "domios app install studio-fixture --yes",
+                    "install": "domios app install studio-fixture",
                     "launch": ""
                 }
             ],
@@ -479,14 +492,45 @@ mod tests {
             .lines()
             .find(|l| l.starts_with("app studio-fixture (Studio Fixture)"))
             .expect("uninstalled official app line");
-        assert!(line.contains("not installed (official channel, backend requires owner consent)"));
+        assert!(line.contains("not installed (official channel, runs backend)"));
         assert!(line.contains("when: edit media"));
         assert!(line.contains("opens: media-project"));
-        assert!(line.contains("[install: `domios app install studio-fixture --yes`]"));
+        assert!(line.contains("[install: `domios app install studio-fixture`]"));
+        assert!(!line.contains("--yes"));
+        assert!(!line.contains("owner consent"));
         assert_eq!(
             out.lines().filter(|l| l.contains("studio-fixture")).count(),
             1
         );
         assert!(out.contains("apps channel (offline): Offline — showing cached official apps."));
+    }
+
+    #[test]
+    fn capabilities_render_runnable_domios_app_run_form_for_cli_entry_apps() {
+        let out = render(&json!({
+            "methods": ["system.identify"],
+            "plugins": [],
+            "apps": [
+                {
+                    "slug": "stroika",
+                    "title": "Stroika",
+                    "description": "Town builder",
+                    "when": ["play stroika"],
+                    "installed_scopes": ["team:team_1"],
+                    "running": ["app_3e323abf"],
+                    "cli": {"command": "stroika", "entry": "cli/stroika.mjs", "help": "stroika --help"},
+                    "run": "domios app run stroika --help",
+                    "editable": true,
+                    "launch": "domios app launch stroika --scope team|general|tab"
+                }
+            ]
+        }));
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("app stroika (Stroika)"))
+            .expect("stroika line");
+        assert!(
+            line.contains("cli: `domios app run stroika` (help: `domios app run stroika --help`)")
+        );
     }
 }

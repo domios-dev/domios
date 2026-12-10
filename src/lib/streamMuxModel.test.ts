@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BULK_CREDIT_STEP, bulkCreditDue, decodeMuxFrame, isDirectDaemonPath, isMuxStreamPath, muxSessionRefused, transitionCarrierLiveness } from "./streamMuxModel";
+import { BULK_CREDIT_STEP, bulkCreditDue, decodeMuxFrame, isDirectDaemonPath, isMuxStreamPath, muxSessionRefused, normalizeMuxCarrier, toWebSocketOrigin, transitionCarrierLiveness } from "./streamMuxModel";
 
 describe("carrier liveness after a wake", () => {
   it("distinguishes a locally queued unsent probe from a dispatched proof deadline", () => {
@@ -64,5 +64,15 @@ describe("mux flow control and refusal", () => {
   it("treats only credential refusals of the session as final", () => {
     for (const status of [401, 403]) expect(muxSessionRefused(status)).toBe(true);
     for (const status of [undefined, 0, 404, 410, 429, 500, 503]) expect(muxSessionRefused(status)).toBe(false);
+  });
+
+  it("normalizes host carrier capability and derives websocket origins safely", () => {
+    expect(normalizeMuxCarrier("ws")).toBe("ws");
+    for (const value of [undefined, null, "sse", "other", 1]) expect(normalizeMuxCarrier(value)).toBe("sse");
+    expect(toWebSocketOrigin("http://127.0.0.1:7686")).toBe("ws://127.0.0.1:7686");
+    expect(toWebSocketOrigin("https://gateway.example:8443")).toBe("wss://gateway.example:8443");
+    for (const invalid of ["tauri://localhost", "ws://127.0.0.1:7686", "http://127.0.0.1:7686/path"]) {
+      expect(() => toWebSocketOrigin(invalid)).toThrow();
+    }
   });
 });

@@ -8,6 +8,9 @@ fn two_workspaces() -> (MultiplexerState, String, String, String) {
     let (mut mux, first_tab) = MultiplexerState::new();
     let other = mux.create_workspace("other".into(), None).id;
     let other_tab = mux.create_tab(&other).unwrap();
+    // Pre-open PTYs isolate selection tests from detached lazy-wake tasks racing fixture teardown.
+    mux.get_tab_mut(&first_tab).unwrap().pty_id = Some("first-open-pty".into());
+    mux.get_tab_mut(&other_tab).unwrap().pty_id = Some("other-open-pty".into());
     (mux, first_tab, other, other_tab)
 }
 
@@ -58,8 +61,7 @@ fn highlighted(fixture: &ServiceFixture, tab_id: &str) -> bool {
 
 #[test]
 fn a_client_selection_is_recorded_without_reaching_any_other_client() {
-    let (mut mux, _, other, other_tab) = two_workspaces();
-    mux.get_tab_mut(&other_tab).unwrap().pty_id = Some("already-open-pty".into());
+    let (mux, _, other, other_tab) = two_workspaces();
     let fixture = ServiceFixture::new(mux);
     let before = snapshot_requests(&fixture);
 

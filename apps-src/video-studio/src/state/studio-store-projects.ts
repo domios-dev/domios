@@ -43,6 +43,7 @@ export function createProjectsActions(
   | 'clearMediaError'
   | 'initializeStudio'
   | 'refreshProjects'
+  | 'reopenProjectsFolder'
   | 'loadProject'
   | 'refreshActiveProjectSilently'
   | 'createProject'
@@ -53,6 +54,26 @@ export function createProjectsActions(
   | 'saveProjectNow'
   | 'connectSse'
 > {
+  // The open project is gone: open the first one left, or show the empty studio.
+  async function openFirstProjectOrNone() {
+    const remaining = get().projects;
+    if (remaining.length > 0) {
+      await get().loadProject(remaining[0].slug);
+      return;
+    }
+    revokeLocalBlobUrls();
+    syncProjectSlugInUrl(null);
+    set({
+      activeProject: null,
+      selectedClipId: null,
+      selectedLibraryItemIds: [],
+      libraryItems: [],
+      changeLog: [],
+      activeLease: null,
+      comments: [],
+    });
+  }
+
   return {
     showToast(msg: string) {
       if (toastTimer) clearTimeout(toastTimer);
@@ -206,6 +227,14 @@ export function createProjectsActions(
       } catch {
         // ignore
       }
+    },
+
+    async reopenProjectsFolder() {
+      await get().refreshProjects();
+      const active = get().activeProject;
+      if (!active || get().projects.some((p) => p.slug === active.metadata.slug)) return;
+      revokeLocalBlobUrls((active.mediaBin ?? []).map((m) => m.id));
+      await openFirstProjectOrNone();
     },
 
     async loadProject(slug: string) {
@@ -539,24 +568,7 @@ export function createProjectsActions(
           };
         });
         await get().refreshProjects();
-        if (wasActive) {
-          const remaining = get().projects;
-          if (remaining.length > 0) {
-            await get().loadProject(remaining[0].slug);
-          } else {
-            revokeLocalBlobUrls();
-            syncProjectSlugInUrl(null);
-            set({
-              activeProject: null,
-              selectedClipId: null,
-              selectedLibraryItemIds: [],
-              libraryItems: [],
-              changeLog: [],
-              activeLease: null,
-              comments: [],
-            });
-          }
-        }
+        if (wasActive) await openFirstProjectOrNone();
         return true;
       } catch {
         return false;

@@ -20,6 +20,16 @@ pub(crate) struct CaptureRegion {
     pub viewport_height: f64,
 }
 
+impl CaptureRegion {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn covers_viewport(&self) -> bool {
+        self.x == 0.0
+            && self.y == 0.0
+            && self.width == self.viewport_width
+            && self.height == self.viewport_height
+    }
+}
+
 fn validate_region(region: CaptureRegion) -> Result<CaptureRegion, String> {
     let values = [
         region.x,
@@ -163,7 +173,48 @@ pub(crate) async fn capture_window_region(
         viewport_height,
     })?;
     let scale = webview.window().scale_factor().unwrap_or(1.0);
-    capture_platform_region(webview, region, scale).await
+    capture_platform_region(webview, region, scale, CAPTURE_TIMEOUT).await
+}
+
+/// PNG of a whole webview, for a native app surface's stand-in image while host UI covers it.
+#[cfg(not(windows))]
+pub(crate) async fn capture_webview_viewport(
+    webview: tauri::Webview<Runtime>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    // WebKitGTK snapshots the view's visible area itself; tauri's size of an app webview placed
+    // by the GTK overlay layer is not its allocation.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        capture_gtk_visible(webview, timeout).await
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        capture_sized_viewport(webview, timeout).await
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_sized_viewport(
+    webview: tauri::Webview<Runtime>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let scale = webview.window().scale_factor().unwrap_or(1.0);
+    let size = webview
+        .size()
+        .map_err(|err| format!("capture_webview_viewport: size unavailable: {err}"))?
+        .to_logical::<f64>(scale);
+    let region = validate_region(CaptureRegion {
+        x: 0.0,
+        y: 0.0,
+        width: size.width,
+        height: size.height,
+        viewport_width: size.width,
+        viewport_height: size.height,
+    })?;
+    // A covered app's webview is hidden right after this request, so its snapshot cannot wait
+    // for a screen update that a hidden view never gets.
+    capture_macos_region(webview, region, timeout, false).await
 }
 
 #[cfg(windows)]
@@ -171,6 +222,7 @@ async fn capture_platform_region(
     webview: tauri::Webview<Runtime>,
     region: CaptureRegion,
     scale: f64,
+    timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
@@ -265,7 +317,7 @@ async fn capture_platform_region(
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    let full_png = tokio::time::timeout(CAPTURE_TIMEOUT, rx)
+    let full_png = tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview capture".to_string())?
         .map_err(|_| "capture_window_region: capture channel closed".to_string())??;
@@ -280,6 +332,17 @@ async fn capture_platform_region(
     webview: tauri::Webview<Runtime>,
     region: CaptureRegion,
     _scale: f64,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    capture_macos_region(webview, region, timeout, true).await
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_macos_region(
+    webview: tauri::Webview<Runtime>,
+    region: CaptureRegion,
+    timeout: Duration,
+    after_screen_updates: bool,
 ) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
@@ -318,6 +381,7 @@ async fn capture_platform_region(
             let wk: &WKWebView = unsafe { &*wk_ptr };
             let config = unsafe { WKSnapshotConfiguration::new(mtm) };
             unsafe {
+                config.setAfterScreenUpdates(after_screen_updates);
                 config.setRect(CGRect {
                     origin: CGPoint {
                         x: region.x,
@@ -371,13 +435,19 @@ async fn capture_platform_region(
                     let _ = sender.send(outcome);
                 }
             });
-            unsafe {
+            // A WebKit exception must not cross into Rust: it would abort the whole client.
+            let requested = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
                 wk.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
+            }));
+            if let Err(exception) = requested {
+                finish(Err(format!(
+                    "capture_window_region: WKWebView snapshot raised {exception:?}"
+                )));
             }
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    tokio::time::timeout(CAPTURE_TIMEOUT, rx)
+    tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview snapshot".to_string())?
         .map_err(|_| "capture_window_region: snapshot channel closed".to_string())?
@@ -388,6 +458,22 @@ async fn capture_platform_region(
     webview: tauri::Webview<Runtime>,
     region: CaptureRegion,
     scale: f64,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let full_png = capture_gtk_visible(webview, timeout).await?;
+    if region.covers_viewport() {
+        return Ok(full_png);
+    }
+
+    tokio::task::spawn_blocking(move || crop_png_region(&full_png, region, scale))
+        .await
+        .map_err(|err| format!("capture_window_region: crop task failed: {err}"))?
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+async fn capture_gtk_visible(
+    webview: tauri::Webview<Runtime>,
+    timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     use std::sync::Arc;
 
@@ -432,14 +518,10 @@ async fn capture_platform_region(
         })
         .map_err(|err| format!("capture_window_region: webview dispatch failed: {err}"))?;
 
-    let full_png = tokio::time::timeout(CAPTURE_TIMEOUT, rx)
+    tokio::time::timeout(timeout, rx)
         .await
         .map_err(|_| "capture_window_region: timed out waiting for webview snapshot".to_string())?
-        .map_err(|_| "capture_window_region: snapshot channel closed".to_string())??;
-
-    tokio::task::spawn_blocking(move || crop_png_region(&full_png, region, scale))
-        .await
-        .map_err(|err| format!("capture_window_region: crop task failed: {err}"))?
+        .map_err(|_| "capture_window_region: snapshot channel closed".to_string())?
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -447,6 +529,7 @@ async fn capture_platform_region(
     _webview: tauri::Webview<Runtime>,
     _region: CaptureRegion,
     _scale: f64,
+    _timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     Err("capture_window_region: unsupported platform".into())
 }

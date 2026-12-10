@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "Declared native shell capabilities for the packaged main window",
-  "windows": [
+  "webviews": [
     "main"
   ],
   "permissions": [

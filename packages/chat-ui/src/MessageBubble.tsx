@@ -65,6 +65,7 @@ import { WatcherVerdictCard } from "./WatcherVerdictCard";
 import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
+import { hasEntityMarkers } from "./codeterm/entityMarkers";
 import { parseCoordinationReport } from "./codeterm/coordinationReport";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
@@ -494,7 +495,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       if (effectiveOrigin?.kind === "neighbor") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "command") return <CommandBody commands={effectiveOrigin.commands} body={message.content} />;
-      const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text) || hasYoutubeMarkers(text)
+      const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text) || hasYoutubeMarkers(text) || hasEntityMarkers(text)
         ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : text;
       if (message.segments) return renderUserContent(content, false, renderText);
       const userAttachments = userMessageAttachments(content, attachments);
@@ -563,7 +564,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "assistant" && !streaming && isBareTurnError(message.content)) {
-    return <TurnStopNotice content={message.content} onContinueTurn={onContinueTurn} />;
+    return <TurnStopNotice content={message.content} repeatCount={message.repeatCount} onContinueTurn={onContinueTurn} />;
   }
 
   if (message.type === "assistant") {
@@ -589,23 +590,42 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.systemSubtype === "api_error") {
       const remediation = parseProviderErrorRemediation(message.toolInput);
       if (remediation) {
-        return <ProviderErrorNotice remediation={remediation} onRetry={remediation.retry ? onContinueTurn : undefined} onRunCommand={onRunCommand} />;
+        return <ProviderErrorNotice remediation={remediation} repeatCount={message.repeatCount} onRetry={remediation.retry ? onContinueTurn : undefined} onRunCommand={onRunCommand} />;
       }
-      return <div role="alert" aria-label="Provider API error" className="mb-2 w-full rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}><BoundedNoticeText text={message.content} /></div>;
+      return (
+        <div role="alert" aria-label="Provider API error" data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined} className="mb-2 flex w-full items-start gap-2 rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}>
+          <div className="min-w-0 flex-1"><BoundedNoticeText text={message.content} /></div>
+          {message.repeatCount && message.repeatCount > 1 && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>}
+        </div>
+      );
     }
     if (message.systemSubtype === "turn_stop_reason") {
-      const rawReason = message.toolInput && typeof message.toolInput === "object" && "stopReason" in message.toolInput
-        ? (message.toolInput as { stopReason?: unknown }).stopReason
+      const toolInput = message.toolInput && typeof message.toolInput === "object"
+        ? message.toolInput as { stopReason?: unknown; reason?: unknown; sentQueued?: unknown }
         : undefined;
-      const sentQueued = (message.toolInput as { sentQueued?: unknown } | undefined)?.sentQueued;
-      return <TurnStopNotice reason={typeof rawReason === "string" ? rawReason : undefined} content={message.content} onContinueTurn={onContinueTurn}
-        sentQueued={typeof sentQueued === "number" ? sentQueued : undefined} />;
+      return <TurnStopNotice
+        reason={typeof toolInput?.stopReason === "string" ? toolInput.stopReason : undefined}
+        structuredReason={typeof toolInput?.reason === "string" ? toolInput.reason : undefined}
+        content={message.content}
+        repeatCount={message.repeatCount}
+        onContinueTurn={onContinueTurn}
+        sentQueued={typeof toolInput?.sentQueued === "number" ? toolInput.sentQueued : undefined}
+      />;
+    }
+    if (message.systemSubtype === "runtime_warning" || message.systemSubtype === "provider_retry") {
+      return <TurnStopNotice
+        reason={message.systemSubtype}
+        content={message.content}
+        repeatCount={message.repeatCount}
+        toneOverride="warning"
+      />;
     }
     if (message.systemSubtype === "recovery_stopped") {
       return (
         <div
           role="status"
           data-testid="chat-recovery-stopped"
+          data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined}
           className="mb-2 flex w-full min-w-0 items-center gap-2 text-xs"
           style={{ color: "var(--ct-muted-fg)" }}
         >
@@ -615,6 +635,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             style={{ background: "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" }}
           />
           <span className="min-w-0 flex-1 break-words">{message.content}</span>
+          {message.repeatCount && message.repeatCount > 1 && (
+            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+          )}
           {onContinueTurn && (
             <button type="button" className="ct-btn ct-btn-ghost ct-btn-compact" onClick={onContinueTurn}>
               Retry
@@ -862,8 +885,21 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "status") {
+    if (message.systemSubtype === "turn_stop_reason") {
+      const toolInput = message.toolInput && typeof message.toolInput === "object"
+        ? message.toolInput as { stopReason?: unknown; reason?: unknown; sentQueued?: unknown }
+        : undefined;
+      return <TurnStopNotice
+        reason={typeof toolInput?.stopReason === "string" ? toolInput.stopReason : undefined}
+        structuredReason={typeof toolInput?.reason === "string" ? toolInput.reason : undefined}
+        content={message.content}
+        repeatCount={message.repeatCount}
+        onContinueTurn={onContinueTurn}
+        sentQueued={typeof toolInput?.sentQueued === "number" ? toolInput.sentQueued : undefined}
+      />;
+    }
     return (
-      <div className="flex w-full min-w-0 justify-center mb-2">
+      <div className="flex w-full min-w-0 items-center justify-center gap-1.5 mb-2" data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined}>
         <BoundedNoticeText
           text={message.content}
           className="max-w-full items-center text-[10px]"
@@ -873,6 +909,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             background: "var(--ct-surface)",
           }}
         />
+        {message.repeatCount && message.repeatCount > 1 && (
+          <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+        )}
       </div>
     );
   }
@@ -901,9 +940,16 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
 
 /** Why a turn stopped: a calm callout with a plain title, what to do next, Continue when it can, and the raw
  *  runtime reason folded under Details. Shared by stop-reason rows and older plugins' bare "Error: …" prose. */
-export function TurnStopNotice({ reason, content, onContinueTurn, sentQueued = 0 }: { reason?: string; content?: string; onContinueTurn?: () => void;
+export function TurnStopNotice({ reason, structuredReason, content, repeatCount, toneOverride, onContinueTurn, sentQueued = 0 }: {
+  reason?: string;
+  structuredReason?: string;
+  content?: string;
+  repeatCount?: number;
+  toneOverride?: "warning" | "error";
+  onContinueTurn?: () => void;
   /** Queued messages the Stop let through to the agent: the press moved on to them rather than only stopping. */
-  sentQueued?: number }) {
+  sentQueued?: number;
+}) {
   if (isOwnerTurnStop(content, reason)) {
     // The person pressed Stop: their own action, so a quiet note on their side of the chat, not a warning.
     return <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "owner"} data-tone="owner"
@@ -914,13 +960,17 @@ export function TurnStopNotice({ reason, content, onContinueTurn, sentQueued = 0
       <span>{sentQueued > 0 ? `Stopped by you, sent ${sentQueued === 1 ? "the queued message" : `${sentQueued} queued messages`}` : "Stopped by you"}</span>
     </div>;
   }
-  const copy = describeTurnStop(content, reason);
-  const tone = reason === "refusal" ? "error" : "warning";
+  const copy = describeTurnStop(content, reason, structuredReason);
+  const count = repeatCount && repeatCount > 1 ? repeatCount : undefined;
+  const tone = toneOverride ?? (reason === "refusal" || reason === "provider_refused" || reason === "error" || reason === "failed" ? "error" : "warning");
   return (
-    <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "unknown"} data-tone={tone} className="ct-turn-stop">
+    <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "unknown"} data-tone={tone} data-repeat-count={count} className="ct-turn-stop">
       <span className="ct-turn-stop__mark" aria-hidden="true"><CircleAlert size={14} strokeWidth={2} /></span>
       <div className="ct-turn-stop__body">
-        <div className="ct-turn-stop__title">{copy.title}</div>
+        <div className="ct-turn-stop__header">
+          <div className="ct-turn-stop__title">{copy.title}</div>
+          {count && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${count} times`}>×{count}</span>}
+        </div>
         {copy.hint && <div className="ct-turn-stop__hint">{copy.hint}</div>}
         {copy.detail && <details className="ct-turn-stop__details"><summary>Details</summary><code>{copy.detail}</code></details>}
       </div>

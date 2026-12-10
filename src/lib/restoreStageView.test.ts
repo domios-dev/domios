@@ -105,4 +105,12 @@ const failedRecovery: Partial<Tab> = { backing: { kind: "pty" } as Tab["backing"
 assert.equal(chatSessionId(failedRecovery), "kept");
 assert.equal(dockedTabFailure(failedRecovery)?.recovery, "restart");
 assert.equal(restorePanelOwnsBody(failedRecovery, {}, restoreStageView(failedRecovery)), false);
+const laterRuntimeFailure = restoreStageView({
+  ...awake,
+  boot_stage: "agent_ready",
+  boot_failure_reason: "stale-old-boot-failure",
+  agent_runtime_state: { state: "degraded", reason: "current-runtime-error", epoch: 4 },
+});
+assert.equal(laterRuntimeFailure.phase, "failed");
+assert.equal(laterRuntimeFailure.detail, "current-runtime-error");
 console.log("restore stages: sleeping, requested, backend, session, connection, readiness, prompt and failure passed");

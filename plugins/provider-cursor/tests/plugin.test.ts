@@ -549,6 +549,16 @@ console.log("\n--- canonical tool fields ---\n");
   eq(data[0].tool_edits, [{ path: "src/demo.ts", old: "old", new: "new" }], "Edit emits canonical edit pair");
   eq(data[1].tool_kind, "generic", "unknown tool degrades to generic");
   assert(typeof data[1].tool_summary === "string" && !(data[1].tool_summary as string).includes("{"), "unknown summary is not JSON");
+  const command = `echo ${"😀🎉📋🗺💬".repeat(40)}`;
+  const shell = p.parseSessionDelta(JSON.stringify({ role: "assistant", message: { content: [
+    { type: "tool_use", name: "Shell", input: { command } },
+    { type: "tool_use", name: "Shell", input: { command: `x${command}` } },
+  ] } })) as { messages: Array<{ blocks: Array<{ data: Record<string, unknown> }> }> };
+  for (const block of shell.messages[0].blocks) {
+    const summary = block.data.tool_summary as string;
+    assert(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(summary), "emoji command summary keeps surrogate pairs whole");
+    eq([...summary].length, 120, "summary is bounded by code points");
+  }
 }
 
 console.log("\n--- detectSessionModel (store.db JSON blob scan) ---\n");

@@ -67,6 +67,31 @@ impl CachedRows {
             record_starts.drain(..first);
             append.start_offset = record_starts.first().copied().unwrap_or(append.end_offset);
         }
+        if append.messages.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT {
+            let mut group_starts: Vec<usize> = Vec::new();
+            let mut group_counts: Vec<usize> = Vec::new();
+            for (index, start) in record_starts.iter().enumerate() {
+                if index == 0 || *start != record_starts[index - 1] {
+                    group_starts.push(index);
+                    group_counts.push(1);
+                } else if let Some(last) = group_counts.last_mut() {
+                    *last += 1;
+                }
+            }
+            let first_group = super::snapshot_rows::retained_group_start(
+                &group_counts,
+                super::snapshot_rows::SNAPSHOT_ROW_LIMIT,
+            );
+            let first = group_starts
+                .get(first_group)
+                .copied()
+                .unwrap_or(append.messages.len());
+            if first > 0 {
+                append.messages.drain(..first);
+                record_starts.drain(..first);
+                append.start_offset = record_starts.first().copied().unwrap_or(append.end_offset);
+            }
+        }
         append.row_record_starts = record_starts;
         if append.context_usage.is_none() {
             append.context_usage = self.snapshot.context_usage.clone();
@@ -76,18 +101,29 @@ impl CachedRows {
 }
 
 fn row_record_starts(snapshot: &SessionSnapshot) -> Vec<u64> {
+    let mut last = snapshot.start_offset;
     if snapshot.row_record_starts.len() == snapshot.messages.len() {
-        return snapshot.row_record_starts.clone();
+        return snapshot
+            .row_record_starts
+            .iter()
+            .map(|&start| {
+                last = last.max(start);
+                last
+            })
+            .collect();
     }
     snapshot
         .messages
         .iter()
         .map(|message| {
-            usize::try_from(message.seq)
+            let start = usize::try_from(message.seq)
                 .ok()
                 .and_then(|index| snapshot.runtime_observations.get(index))
                 .and_then(|row| row.record_start)
-                .unwrap_or(snapshot.start_offset)
+                .map(|offset| last.max(offset))
+                .unwrap_or(last);
+            last = start;
+            start
         })
         .collect()
 }
@@ -156,13 +192,27 @@ impl RowCache {
         }
         let entry = self.get(tab_id, epoch, incarnation, total)?;
         let cache_refresh = entry.file_length() != total;
-        let snapshot = entry.resume(epoch, incarnation, total, |known| {
-            read(known).map(|(_, snapshot)| snapshot)
-        })?;
+        let mut direct_snapshot: Option<SessionSnapshot> = None;
+        let resumed = entry.resume(epoch, incarnation, total, |known| {
+            let (kind, mut snapshot) = read(known)?;
+            if kind == ChatStartKind::Snapshot {
+                if snapshot.context_usage.is_none() {
+                    snapshot.context_usage = entry.snapshot.context_usage.clone();
+                }
+                direct_snapshot = Some(snapshot);
+                return None;
+            }
+            Some(snapshot)
+        });
+        let (snapshot, cache_hit) = match (resumed, direct_snapshot) {
+            (Some(snapshot), _) => (snapshot, true),
+            (None, Some(snapshot)) => (snapshot, false),
+            (None, None) => return None,
+        };
         Some(CacheAttach {
             kind: ChatStartKind::Snapshot,
             snapshot,
-            cache_hit: true,
+            cache_hit,
             cache_refresh,
         })
     }

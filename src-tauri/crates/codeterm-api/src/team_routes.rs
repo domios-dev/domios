@@ -16,6 +16,12 @@ pub struct RenameTeamBody {
 }
 
 #[derive(Deserialize)]
+pub struct MoveTeamBody {
+    #[serde(alias = "to_workspace_id")]
+    workspace_id: String,
+}
+
+#[derive(Deserialize)]
 pub struct AddTeamMemberBody {
     provider: String,
     role: String,
@@ -118,6 +124,25 @@ pub(crate) fn rename_team_with_caller(
     state
         .svc
         .rename_team(&team_id, body.name, caller)
+        .map_err(map_rename_error)
+}
+
+pub(crate) fn move_team_with_caller(
+    state: &AppState,
+    team_id: String,
+    caller: codeterm_service_core::service::TeamMutationCaller,
+    body: MoveTeamBody,
+) -> Result<codeterm_orchestration::MoveTeamResult, (StatusCode, String)> {
+    let workspace_id = body.workspace_id.trim();
+    if workspace_id.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Destination workspace_id must not be empty".into(),
+        ));
+    }
+    state
+        .svc
+        .move_team(&team_id, workspace_id, caller)
         .map_err(map_rename_error)
 }
 

@@ -157,10 +157,15 @@ impl SpawnAgentParams {
             spawned_by_tab_id: json_str(params, "spawned_by_tab_id"),
             team_id: json_str(params, "team_id"),
             creator_tab_id: json_str(params, "creator_tab_id"),
+            detach_from_team: params
+                .get("detach_from_team")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             ownership: params
                 .get("ownership")
                 .cloned()
                 .and_then(|value| serde_json::from_value(value).ok()),
+            remote_origin_peer_id: None,
             model: json_str(params, "model"),
             speed: json_str(params, "speed"),
             planned_model: json_str(params, "planned_model"),

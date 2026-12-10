@@ -30,7 +30,7 @@ export type Action =
   | { type: "UPDATE_SHELL_STATE"; tabId: string; ptyId: string; state: ShellCommandState }
   | { type: "SET_STATE"; state: MultiplexerState; force?: boolean; pageOwnedSelection?: boolean; initialSelection?: PageSelection }
   | { type: "ADD_WORKSPACE"; workspace: Workspace; tab: Tab }
-  | { type: "SET_ACTIVE_WORKSPACE"; id: string; source: "user" | "program" }
+  | { type: "SET_ACTIVE_WORKSPACE"; id: string; source: "user" | "program" | "restore" }
   | { type: "CLOSE_WORKSPACE"; id: string }
   | { type: "RENAME_WORKSPACE"; id: string; name: string }
   | { type: "MOVE_TAB"; tabId: string; fromWorkspaceId: string; toWorkspaceId: string }
@@ -39,7 +39,7 @@ export type Action =
   | { type: "REORDER_WORKSPACES"; orderedWorkspaceIds: string[] }
   | { type: "ADD_TAB"; workspaceId: string; tab: Tab }
   | { type: "CLOSE_TAB"; workspaceId: string; tabId: string; removedTabIds: string[] }
-  | { type: "SET_ACTIVE_TAB"; workspaceId: string; tabId: string; source: "user" | "program" }
+  | { type: "SET_ACTIVE_TAB"; workspaceId: string; tabId: string; source: "user" | "program" | "restore" }
   | { type: "SET_FOCUSED_TAB"; tabId: string | null }
   | { type: "SET_TAB_PTY"; tabId: string; ptyId: string }
   | { type: "ADD_NOTIFICATION"; notification: Notification }
@@ -83,10 +83,16 @@ export type Action =
 function reconcileTabStatuses(
   prev: Record<string, TabStatus>,
   incoming: Record<string, TabStatus> | undefined,
+  prevTabs: Record<string, Tab>,
   tabs: Record<string, Tab>,
 ): Record<string, TabStatus> {
   const merged = incoming ? { ...prev, ...incoming } : { ...prev };
+  const snapshotCarriesTabs = Object.keys(tabs).length > 0;
   for (const id of Object.keys(merged)) {
+    if (!tabs[id] && !incoming?.[id] && (Boolean(prevTabs[id]) || snapshotCarriesTabs)) {
+      delete merged[id];
+      continue;
+    }
     if (
       merged[id] === "Waiting" &&
       !tabs[id]?.pending_prompt &&
@@ -290,6 +296,11 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         active_workspace_id: action.state.active_workspace_id,
         activeTabIds,
       }, attached.workspaces, action.pageOwnedSelection === true);
+      const prevActiveTab = state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? null : null;
+      const nextActiveTab = selection.active_workspace_id ? selection.activeTabIds[selection.active_workspace_id] ?? null : null;
+      const selectionChanged = Boolean(seed)
+        || state.active_workspace_id !== selection.active_workspace_id
+        || prevActiveTab !== nextActiveTab;
       // Snapshots arrive many times a second while agents stream; unchanged parts keep their identity so subscribers skip them.
       return shareSnapshotState(state, {
         ...state,
@@ -298,13 +309,15 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         teams: action.state.teams ?? [],
         ...selection,
         ...(seed ? { selectionSeeds: (state.selectionSeeds ?? 0) + 1 } : {}),
+        ...(selectionChanged ? { selectionOrigin: "background" as const, selectionSeq: (state.selectionSeq ?? 0) + 1 } : {}),
         // Prefer the authoritative recently closed list when it is present.
         recently_closed: action.state.recently_closed ?? state.recently_closed,
         closed_structures: action.state.closed_structures ?? [],
-        // Keep newer live status events when a snapshot omits them.
+        // Keep newer live status events when a snapshot omits them, while pruning tabs gone from the snapshot.
         tabStatuses: reconcileTabStatuses(
           state.tabStatuses,
           action.state.tab_statuses,
+          state.tabs,
           mergedTabs,
         ),
         generation:
@@ -321,11 +334,19 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         workspaces: [...state.workspaces, action.workspace],
         tabs: { ...state.tabs, [action.tab.id]: action.tab },
         active_workspace_id: action.workspace.id,
+        selectionOrigin: "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
     }
 
     case "SET_ACTIVE_WORKSPACE":
-      return { ...state, active_workspace_id: action.id, selectionNavigated: state.selectionNavigated || action.source === "user" };
+      return {
+        ...state,
+        active_workspace_id: action.id,
+        selectionNavigated: state.selectionNavigated || action.source === "user" || action.source === "restore",
+        selectionOrigin: action.source === "restore" ? "background" : "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
+      };
 
     case "CLOSE_WORKSPACE": {
       const ws = state.workspaces.find((w) => w.id === action.id);
@@ -351,6 +372,8 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
           state.active_workspace_id === action.id
             ? (remaining[0]?.id ?? null)
             : state.active_workspace_id,
+        selectionOrigin: "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
     }
 
@@ -405,6 +428,8 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         }),
         activeTabIds: newActiveTabIds,
         active_workspace_id: action.toWorkspaceId,
+        selectionOrigin: "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
     }
 
@@ -455,6 +480,8 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         ),
         tabs: { ...state.tabs, [action.tab.id]: action.tab },
         activeTabIds: { ...state.activeTabIds, [action.workspaceId]: action.tab.id },
+        selectionOrigin: "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
     }
 
@@ -499,6 +526,8 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
         tabStatuses: newStatuses,
         activeTabIds: newActiveTabIds,
         pendingCloses: addPendingCloses(state.pendingCloses, action.removedTabIds),
+        selectionOrigin: "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
     }
 
@@ -506,7 +535,9 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
       return {
         ...state,
         activeTabIds: { ...state.activeTabIds, [action.workspaceId]: action.tabId },
-        selectionNavigated: state.selectionNavigated || action.source === "user",
+        selectionNavigated: state.selectionNavigated || action.source === "user" || action.source === "restore",
+        selectionOrigin: action.source === "restore" ? "background" : "user",
+        selectionSeq: (state.selectionSeq ?? 0) + 1,
       };
 
     case "REMOVE_PENDING_CLOSE": {
@@ -520,7 +551,8 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
 
     case "SET_FOCUSED_TAB":
       // Ignore focus updates for unknown tabs while state merge is in flight.
-      if (action.tabId && !state.tabs[action.tabId]) return state;
+      // The daemon echoes our own selection back; an unchanged focus keeps the state for every subscriber.
+      if ((action.tabId && !state.tabs[action.tabId]) || state.focused_tab_id === action.tabId) return state;
       return { ...state, focused_tab_id: action.tabId };
 
     case "UPDATE_SHELL_STATE": {

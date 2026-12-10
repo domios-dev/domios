@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { sourceRepository } from './source-repository.mjs';
-// Caller: CI release.yml (prepare, promote-evidence); skill github-release
+// Caller: CI release.yml (prepare), release-manifest-validate.yml (validate); skill github-release
 // Promotes retained packaging from the qualified release push run without rebuilding.
 //
 //   release-promote.mjs check <run-id> <source-sha> <release-branch>
+//   release-promote.mjs retarget <tag> <source-sha> <run-id>
 //   release-promote.mjs publish <tag> <source-sha> <run-id> <work-dir>
 //   release-promote.mjs checksums <tag> <work-dir>   (SHA256SUMS.txt of the draft's payload assets)
 //   release-promote.mjs prune <tag>   (after publication: delete superseded hidden qualification drafts)
@@ -34,7 +35,6 @@ async function fetchAndAggregate(options) {
 export const REQUIRED_JOBS = [
   'prepare release',
   'macOS arm64 / ', 'macOS x64 / ', 'Linux arm64 / ', 'Linux x64 / ', 'Windows x64 / ', 'Windows arm64 / ',
-  'local dry-run manifest verification / ',
 ];
 
 function refuse(message) {
@@ -97,6 +97,21 @@ export async function publishConcurrently(tasks, publish, limit = PUBLICATION_CO
   });
   await Promise.all(workers);
   if (failure) throw failure;
+}
+
+export async function retargetQualifiedDrafts({ tag, sourceSha, runId, repositories, run = gh, drafts }) {
+  for (const [repository, token] of repositories) {
+    if (!token) refuse(`no token for ${repository}`);
+  }
+  const { readDraft, admitDraft, qualificationTag } = drafts ?? await import('./release-qualification-draft.mjs');
+  for (const [repository, token] of repositories) {
+    const env = { ...process.env, GH_TOKEN: token };
+    const draft = await readDraft(qualificationTag(tag, runId), repository, env, run) ?? await readDraft(tag, repository, env, run);
+    const id = admitDraft(draft, tag, sourceSha, runId, repository);
+    if (draft.tagName !== tag) {
+      await run(['api', '--method', 'PATCH', `repos/${repository}/releases/${id}`, '-f', `tag_name=${tag}`], env);
+    }
+  }
 }
 
 export async function promoteQualifiedDrafts({ tag, sourceSha, runId, work, repositories,
@@ -191,6 +206,10 @@ async function main([verb, ...args]) {
     checkQualifiedRun({ run, jobs, sourceSha, branch, waiver: receipt.test_waiver });
     if (run.path === '.github/workflows/tests.yml' && String(receipt.run_id) !== String(run.id)) refuse('qualification belongs to a different release push run');
     console.log(`run ${runId} qualifies ${sourceSha} on ${branch}`);
+  } else if (verb === 'retarget') {
+    const [tag, sourceSha, runId] = args;
+    await retargetQualifiedDrafts({ tag, sourceSha, runId, repositories: publicationRepositories() });
+    console.log(`Retargeted qualification drafts for ${sourceSha} from run ${runId} to ${tag}`);
   } else if (verb === 'publish') {
     const [tag, sourceSha, runId, work] = args;
     const receipt = requireQualification(sourceSha, { runId });

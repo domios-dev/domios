@@ -6,7 +6,15 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DomainModule, ServerContext, Services, StudioConfig } from '../src/shared/contract';
-import { defaultConfig, loadConfig, type LoadedConfig } from './config';
+import {
+  ConfigValidationError,
+  DEFAULT_PROJECTS_ROOT,
+  defaultConfig,
+  loadConfig,
+  normalizeProjectsRootInput,
+  saveProjectsRootConfig,
+  type LoadedConfig,
+} from './config';
 import { validateWorkspaceHistory } from './changelog';
 import { isFresh } from './http-cache';
 import { mountDomains } from './domains';
@@ -55,11 +63,19 @@ const snapshotBodySchema = z.object({
   url: z.string().url().optional(),
 });
 
+const patchConfigBodySchema = z
+  .object({
+    projectsRoot: z.union([z.string(), z.null()]),
+  })
+  .strict();
+
 export interface CreateServerAppOptions {
   instanceId?: string;
   workspaceDir?: string;
   config?: StudioConfig;
   loadedConfig?: LoadedConfig;
+  /** Optional launch-time projects folder override that cannot be changed via PATCH /api/config. */
+  pinnedProjectsRoot?: string;
   modules?: DomainModule[];
   staticDir?: string;
   getBaseUrl?: () => string | undefined;
@@ -103,6 +119,17 @@ export async function createServerApp(opts: CreateServerAppOptions = {}): Promis
       : await loadConfig(opts.workspaceDir ?? process.cwd());
 
   const config = loadedConfig.config ?? defaultConfig(opts.workspaceDir ?? process.cwd());
+  const defaultProjectsDir = path.join(config.workspaceDir, 'projects');
+  let rawProjectsRoot =
+    loadedConfig.rawProjectsRoot ??
+    (config.projectsRoot === defaultProjectsDir ? DEFAULT_PROJECTS_ROOT : config.projectsRoot);
+  const pinnedProjectsDir = opts.pinnedProjectsRoot?.trim()
+    ? path.resolve(config.workspaceDir, opts.pinnedProjectsRoot.trim())
+    : null;
+  if (pinnedProjectsDir) {
+    config.projectsRoot = pinnedProjectsDir;
+  }
+  const projectsDirPinned = pinnedProjectsDir !== null;
   if (loadedConfig.configValid) {
     await validateWorkspaceHistory(config.projectsRoot);
     await cleanupWorkspace(config);
@@ -170,6 +197,70 @@ export async function createServerApp(opts: CreateServerAppOptions = {}): Promis
       },
       exportCapabilities: exports,
     });
+  });
+
+  const configResponse = () => ({
+    ok: true as const,
+    configPath: loadedConfig.configPath,
+    workspaceDir: config.workspaceDir,
+    projectsRoot: rawProjectsRoot,
+    projectsDir: config.projectsRoot,
+    projectsDirPinned,
+  });
+
+  api.get('/config', (c) => c.json(configResponse()));
+
+  let configWriteQueue: Promise<unknown> = Promise.resolve();
+  api.patch('/config', async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      throw new BadRequestError('invalid_json', 'Request body must be valid JSON.');
+    }
+    const parsed = patchConfigBodySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestError(
+        'invalid_request',
+        parsed.error.issues[0]?.message ?? 'Invalid configuration update.',
+      );
+    }
+    let normalizedRoot: string;
+    try {
+      normalizedRoot = normalizeProjectsRootInput(parsed.data.projectsRoot);
+    } catch (err) {
+      if (err instanceof ConfigValidationError) throw new BadRequestError(err.code, err.message);
+      throw err;
+    }
+
+    const applyUpdate = async () => {
+      if (!loadedConfig.configValid) {
+        throw new BadRequestError(
+          'invalid_config',
+          loadedConfig.configError ?? 'Cannot update an invalid workspace configuration.',
+        );
+      }
+      if (projectsDirPinned) {
+        return configResponse();
+      }
+      try {
+        await saveProjectsRootConfig(loadedConfig.configPath, normalizedRoot);
+      } catch (err) {
+        if (err instanceof ConfigValidationError) throw new BadRequestError(err.code, err.message);
+        throw err;
+      }
+      rawProjectsRoot = normalizedRoot;
+      loadedConfig.rawProjectsRoot = normalizedRoot;
+      loadedConfig.configExists = true;
+      config.projectsRoot = path.resolve(config.workspaceDir, normalizedRoot);
+      store.invalidateRoot();
+      eventRelay.resetProjectsRoot();
+      return configResponse();
+    };
+
+    const next = configWriteQueue.then(applyUpdate, applyUpdate);
+    configWriteQueue = next.catch(() => {});
+    return c.json(await next);
   });
 
   api.get('/storage', async (c) => c.json(await storageReport(config)));
@@ -254,7 +345,7 @@ export async function createServerApp(opts: CreateServerAppOptions = {}): Promis
 
   api.get('/projects/:slug', async (c) => {
     const { doc, signature } = await store.getVersioned(c.req.param('slug'));
-    const tag = etag(`${doc.slug}:${doc.revision}:${signature}`, { weak: true });
+    const tag = etag(`${store.dir(doc.slug)}:${doc.revision}:${signature}`, { weak: true });
     if (isFresh(c.req.raw, tag)) return c.body(null, 304, { ETag: tag });
     return c.json(doc, 200, { ETag: tag });
   });

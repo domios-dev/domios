@@ -1,4 +1,5 @@
 import { defineProviderIo, ioValue, type Host, type HostIoSteps } from "@codeterm/plugin-sdk";
+import { headUnits } from "../../provider-shared/textCut";
 type MemHit = { id?: unknown; text?: unknown; score?: unknown };
 type PresetKind = "mem-recall" | "template";
 
@@ -60,7 +61,7 @@ function asPosition(value: unknown): "prepend" | "append" {
 function compactSnippet(text: string, maxChars: number): string {
   const oneLine = text.replace(/\s+/g, " ").trim();
   if (oneLine.length <= maxChars) return oneLine;
-  return `${oneLine.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
+  return `${headUnits(oneLine, maxChars - 1).trimEnd()}…`;
 }
 
 function formatMemBlock(text: string, settings: Settings, overrides?: Record<string, unknown>, hits: MemHit[] = []): string {

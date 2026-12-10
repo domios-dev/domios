@@ -497,4 +497,12 @@ export class EngineRegistry {
     }
     projMap.set(engine.kind, engine);
   }
+
+  clearProject(project: string): void {
+    this.customByProject.delete(project);
+  }
+
+  clearAllProjects(): void {
+    this.customByProject.clear();
+  }
 }

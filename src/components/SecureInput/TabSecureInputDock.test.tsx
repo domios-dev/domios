@@ -1,8 +1,16 @@
-import { act, useCallback, useState } from "react";
+import { act, memo, useCallback, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../../lib/daemonRuntime", () => ({
+  selectedDaemonTransport: { localJson: vi.fn(async () => ({ requests: [] })) },
+}));
+vi.mock("../../lib/bridge", () => ({ listen: vi.fn(async () => () => {}) }));
+
 import {
   SecureInputContext,
+  SecureInputDockedTabsContext,
+  SecureInputProvider,
   useTabSecureInput,
   type SecureInputContextValue,
 } from "./SecureInputContext";
@@ -40,7 +48,9 @@ function ComposerHarness({
   isActive?: boolean;
   onPlainSend: (text: string) => void;
 }) {
-  const secureInput = useTabSecureInput(tabId, isActive);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const returnFocus = useCallback(() => composerRef.current?.focus(), []);
+  const secureInput = useTabSecureInput(tabId, isActive, returnFocus);
   const [draft, setDraft] = useState("");
   return (
     <div>
@@ -54,6 +64,7 @@ function ComposerHarness({
         }}
       >
         <textarea
+          ref={composerRef}
           aria-label="Chat composer"
           placeholder={secureInput.composerPlaceholder ?? "Ask anything"}
           value={draft}
@@ -85,7 +96,6 @@ function ProviderHarness({
   const ctx: SecureInputContextValue = {
     requests,
     dismissedIds: new Set(),
-    dockedTabIds,
     submit: vi.fn(async () => sampleRequest({ status: "delivered" })),
     refuse: vi.fn(async () => {}),
     dismiss: vi.fn(),
@@ -93,14 +103,48 @@ function ProviderHarness({
   };
   return (
     <SecureInputContext.Provider value={ctx}>
-      {children}
-      <SecureInputRequestHost />
+      <SecureInputDockedTabsContext.Provider value={dockedTabIds}>
+        {children}
+        <SecureInputRequestHost />
+      </SecureInputDockedTabsContext.Provider>
     </SecureInputContext.Provider>
   );
 }
 
+const composerRenders = new Map<string, number>();
+const CountingComposer = memo(function CountingComposer({ tabId, isActive }: { tabId: string; isActive: boolean }) {
+  composerRenders.set(tabId, (composerRenders.get(tabId) ?? 0) + 1);
+  useTabSecureInput(tabId, isActive);
+  return null;
+});
+
+describe("SecureInputProvider render fan-out", () => {
+  it("a tab switch re-renders only the composers whose activity changed", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const tabs = ["tab-a", "tab-b", "tab-c"];
+    const render = (active: string) => root.render(
+      <SecureInputProvider>
+        {tabs.map((tabId) => <CountingComposer key={tabId} tabId={tabId} isActive={tabId === active} />)}
+      </SecureInputProvider>,
+    );
+    try {
+      await act(async () => render("tab-a"));
+      composerRenders.clear();
+      await act(async () => render("tab-b"));
+      expect(composerRenders.get("tab-c") ?? 0).toBe(0);
+      expect(composerRenders.get("tab-a")).toBeGreaterThan(0);
+      expect(composerRenders.get("tab-b")).toBeGreaterThan(0);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+});
+
 describe("TabSecureInputDock and composer wiring", () => {
-  it("docks the card prominently above the composer, focuses the masked input, updates composer placeholder, and deduplicates the global host", async () => {
+  it("docks the card above the composer without taking focus, updates composer placeholder, deduplicates the global host, and returns focus on settle", async () => {
     const onPlainSend = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -132,14 +176,13 @@ describe("TabSecureInputDock and composer wiring", () => {
       const dockedCards = dock!.querySelectorAll("section[data-request-id]");
       expect(dockedCards).toHaveLength(1);
       expect(dockedCards[0].getAttribute("data-request-id")).toBe("sir_active_code");
-      expect(dockedCards[0].getAttribute("data-prominent")).toBe("true");
 
-      // Masked input receives focus when the card appears.
+      // The masked input never takes focus when the card appears; the composer keeps it.
       const maskedInput = dock!.querySelector(
-        'input[aria-label="Secret value"]',
+        'input[type="password"]',
       ) as HTMLInputElement;
       expect(maskedInput).not.toBeNull();
-      expect(document.activeElement).toBe(maskedInput);
+      expect(document.activeElement).not.toBe(maskedInput);
 
       // Composer placeholder reflects the pending request kind.
       const composer = host.querySelector(
@@ -169,7 +212,10 @@ describe("TabSecureInputDock and composer wiring", () => {
       expect(hint).not.toBeNull();
       expect(hint!.textContent).toMatch(/secure field/i);
 
-      // Settling the request clears both placeholder override and plain-chat code hint.
+      // Settling the request clears both placeholder override and plain-chat code hint,
+      // and focus that was inside the card goes back to the composer.
+      await act(async () => maskedInput.focus());
+      expect(document.activeElement).toBe(maskedInput);
       await act(async () => {
         root.render(
           <ProviderHarness
@@ -180,6 +226,7 @@ describe("TabSecureInputDock and composer wiring", () => {
         );
       });
       expect(composer.placeholder).toBe("Ask anything");
+      expect(document.activeElement).toBe(composer);
       expect(host.querySelector('[data-testid="secure-input-plain-chat-hint"]')).toBeNull();
     } finally {
       await act(async () => root.unmount());

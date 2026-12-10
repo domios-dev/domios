@@ -529,6 +529,8 @@ fn chat_backend_round_trips_symmetrically() {
         session_config: false,
         context_owner: ContextOwner::Plugin,
         agent_tasks: false,
+        compact: false,
+        history_page: false,
     };
     let v = serde_json::to_value(&spawnable).unwrap();
     assert_eq!(v, serde_json::json!({ "spawnable": true }));
@@ -542,6 +544,8 @@ fn chat_backend_round_trips_symmetrically() {
         session_config: false,
         context_owner: ContextOwner::Plugin,
         agent_tasks: false,
+        compact: false,
+        history_page: false,
     };
     let v = serde_json::to_value(&watcher).unwrap();
     assert_eq!(v, serde_json::json!({ "watcher": true }));
@@ -555,6 +559,8 @@ fn chat_backend_round_trips_symmetrically() {
         session_config: true,
         context_owner: ContextOwner::Plugin,
         agent_tasks: false,
+        compact: false,
+        history_page: false,
     };
     let v = serde_json::to_value(&session_config).unwrap();
     assert_eq!(v, serde_json::json!({ "sessionConfig": true }));
@@ -568,6 +574,8 @@ fn chat_backend_round_trips_symmetrically() {
         session_config: false,
         context_owner: ContextOwner::Host,
         agent_tasks: false,
+        compact: false,
+        history_page: false,
     };
     let v = serde_json::to_value(&host_context).unwrap();
     assert_eq!(v, serde_json::json!({ "contextOwner": "host" }));
@@ -1124,4 +1132,38 @@ fn launch_profile_icons_load_only_sanitized_bundle_assets() {
         .unwrap()["selected"]
         .icon_svg
         .is_none());
+}
+
+#[test]
+fn chat_backend_compact_capability_parses_and_round_trips() {
+    let declared = super::PluginManifest::from_json_str(
+        r#"{
+            "id": "compact-backend",
+            "version": "0.1.0",
+            "hostIoJobs": true,
+            "displayName": "Compact Backend",
+            "capabilities": {
+                "chatBackend": { "spawnable": true, "compact": true }
+            }
+        }"#,
+    )
+    .unwrap();
+    assert!(declared.capabilities.chat_backend.enabled());
+    assert!(declared.capabilities.chat_backend.spawnable());
+    assert!(declared.capabilities.chat_backend.compact());
+    let serialized = serde_json::to_value(&declared.capabilities.chat_backend).unwrap();
+    assert_eq!(
+        serialized,
+        serde_json::json!({ "spawnable": true, "compact": true })
+    );
+    let round_trip: ChatBackendCap = serde_json::from_value(serialized).unwrap();
+    assert!(round_trip.compact());
+
+    for raw in [
+        r#"{"chatBackend": true}"#,
+        r#"{"chatBackend": { "spawnable": true }}"#,
+    ] {
+        let caps: Capabilities = serde_json::from_str(raw).unwrap();
+        assert!(!caps.chat_backend.compact(), "{raw}");
+    }
 }

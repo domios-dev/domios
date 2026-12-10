@@ -30,8 +30,10 @@ export { askWorkspaceApp, createWorkspaceAppsClient, normalizeAppPeerId } from "
 export {
   dockWorkspaceApp,
   focusWorkspaceApp,
+  submitWorkspaceAppPlacementResult,
   subscribeWorkspaceAppPlacement,
   undockWorkspaceApp,
+  updateWorkspaceAppPlacementHost,
 } from "./workspaceAppsPlacement";
 export {
   applyWorkspaceAppOrder,
@@ -79,6 +81,7 @@ export {
   type PartitionedWorkspaceApps,
 } from "./workspaceAppsScope";
 export {
+  appSelectionLeftBehind,
   resolveAppPeerKey,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
@@ -104,35 +107,88 @@ const EMPTY_SNAPSHOT: WorkspaceAppsSnapshot = {
   error: null,
 };
 
-let cachedLocalOrigin: string | null = null;
-let localOriginInFlight: Promise<string> | null = null;
+const cachedLocalOrigins = new Map<string, string>();
+const localOriginsInFlight = new Map<string, Promise<string>>();
 
 export function __setWorkspaceAppsClientForTest(override: WorkspaceAppsClientOverride | null): void {
   setWorkspaceAppsClientOverride(override);
-  cachedLocalOrigin = null;
-  localOriginInFlight = null;
+  cachedLocalOrigins.clear();
+  localOriginsInFlight.clear();
 }
 
-export function peekLocalWorkspaceAppOrigin(): string | null {
-  return cachedLocalOrigin;
+function remoteAppKey(peerId: string, appId: string): string {
+  return `${peerId}\u0000${appId}`;
 }
 
-export function getLocalWorkspaceAppOrigin(): Promise<string> {
-  if (cachedLocalOrigin) return Promise.resolve(cachedLocalOrigin);
-  if (localOriginInFlight) return localOriginInFlight;
+let meshOriginInvalidation: Promise<UnlistenFn | null> | null = null;
+
+/** Pairing changes can move remote-app sites (re-pair, eviction); forget every cached origin. */
+function watchMeshForOriginChanges(): void {
+  if (meshOriginInvalidation) return;
+  meshOriginInvalidation = listen("mesh-state-changed", () => invalidateLocalWorkspaceAppOrigins()).catch(
+    () => null,
+  );
+}
+
+/** Forgets cached remote-app origins (all, or one peer's), e.g. after a frame failed to load. */
+export function invalidateLocalWorkspaceAppOrigins(peerId?: string): void {
+  if (!peerId) {
+    cachedLocalOrigins.clear();
+    return;
+  }
+  const prefix = remoteAppKey(peerId, "");
+  for (const key of [...cachedLocalOrigins.keys()]) {
+    if (key.startsWith(prefix)) cachedLocalOrigins.delete(key);
+  }
+}
+
+/** Last known local origin of a remote (Mesh) app: a first-paint hint only, never authoritative. */
+export function peekLocalWorkspaceAppOrigin(peerId: string, appId: string): string | null {
+  return cachedLocalOrigins.get(remoteAppKey(peerId, appId)) ?? null;
+}
+
+/**
+ * Asks the daemon for the remote app's current local origin on every call (cheap; it refreshes
+ * the site's recency). With `frameId` the site stays up until {@link releaseLocalWorkspaceAppOrigin}.
+ */
+export function getLocalWorkspaceAppOrigin(peerId: string, appId: string, frameId?: string): Promise<string> {
+  watchMeshForOriginChanges();
+  const key = remoteAppKey(peerId, appId);
+  const flightKey = frameId ? `${key}|frame:${frameId}` : key;
+  const inFlight = localOriginsInFlight.get(flightKey);
+  if (inFlight) return inFlight;
   const epoch = storeEpoch;
   const pending = resolveWorkspaceAppsClient()
-    .localOrigin()
+    .localOrigin(peerId, appId, frameId)
     .then((origin) => {
       const normalized = origin.replace(/\/+$/, "");
-      if (epoch === storeEpoch) cachedLocalOrigin = normalized;
+      if (epoch === storeEpoch) cachedLocalOrigins.set(key, normalized);
       return normalized;
     })
+    .catch((err: unknown) => {
+      cachedLocalOrigins.delete(key);
+      throw err;
+    })
     .finally(() => {
-      if (localOriginInFlight === pending) localOriginInFlight = null;
+      if (localOriginsInFlight.get(flightKey) === pending) localOriginsInFlight.delete(flightKey);
     });
-  localOriginInFlight = pending;
+  localOriginsInFlight.set(flightKey, pending);
   return pending;
+}
+
+let remoteFrameSeq = 0;
+
+/** A fresh id for one showing of a remote app; a new id per showing keeps a late release from dropping a new hold. */
+export function nextRemoteFrameId(): string {
+  remoteFrameSeq += 1;
+  return `frame_${Date.now().toString(36)}_${remoteFrameSeq}`;
+}
+
+/** The frame no longer shows the remote app; the daemon may retire its site again. */
+export function releaseLocalWorkspaceAppOrigin(peerId: string, appId: string, frameId: string): void {
+  void resolveWorkspaceAppsClient()
+    .releaseLocalOrigin?.(peerId, appId, frameId)
+    .catch(() => undefined);
 }
 
 function errorMessage(error: unknown): string {
@@ -409,6 +465,16 @@ export function refreshWorkspaceApps(workspaceId: string, peerId?: string | null
   return refreshEntry(workspaceId, peerId);
 }
 
+/**
+ * A cache edit outdates a list() already in flight: that response predates the edit, so it is
+ * dropped and fetched again instead of landing as a loaded feed without the edited app.
+ */
+function supersedeInFlight(entry: WorkspaceStoreEntry): void {
+  if (!entry.inFlight) return;
+  entry.generation += 1;
+  entry.needsRefresh = true;
+}
+
 function upsertActiveIntoEntry(
   entryId: string,
   instance: ActiveAppInstance,
@@ -417,6 +483,7 @@ function upsertActiveIntoEntry(
 ): void {
   const entry = entries.get(entryKey(entryId, peerKey));
   if (!entry) return;
+  supersedeInFlight(entry);
   const exists = entry.snapshot.active.some((item) => item.app_id === instance.app_id);
   const active = exists
     ? entry.snapshot.active.map((item) => (item.app_id === instance.app_id ? instance : item))
@@ -441,6 +508,7 @@ function upsertActiveInCache(instance: ActiveAppInstance, peerId?: string | null
       entry.entryId !== instance.workspace_id &&
       entry.snapshot.active.some((item) => item.app_id === instance.app_id)
     ) {
+      supersedeInFlight(entry);
       updateEntry(
         entry.entryId,
         {
@@ -461,6 +529,7 @@ function removeActiveFromCache(appId: string, peerId?: string | null): string[] 
   const touched: string[] = [];
   for (const entry of entries.values()) {
     if (entry.peerKey === targetPeer && entry.snapshot.active.some((item) => item.app_id === appId)) {
+      supersedeInFlight(entry);
       const active = entry.snapshot.active.filter((item) => item.app_id !== appId);
       updateEntry(entry.entryId, { ...entry.snapshot, active, error: null }, targetPeer, explicitPeerId);
       touched.push(entry.entryId);
@@ -753,11 +822,15 @@ export function __seedWorkspaceAppsForTest(
   }, peerKey, explicitPeerId);
 }
 
+export function __readWorkspaceAppsForTest(workspaceId: string): WorkspaceAppsSnapshot {
+  return readEntrySnapshot(workspaceId, currentPeerKey(), true);
+}
+
 export function __resetWorkspaceAppsStoreForTest(): void {
   storeEpoch += 1;
   setWorkspaceAppsClientOverride(null);
-  cachedLocalOrigin = null;
-  localOriginInFlight = null;
+  cachedLocalOrigins.clear();
+  localOriginsInFlight.clear();
   entries.clear();
   for (const sub of peerRailSubscriptions.values()) sub.stop();
   peerRailSubscriptions.clear();
@@ -815,6 +888,20 @@ function readEntrySnapshot(
 ): WorkspaceAppsSnapshot {
   if (!entryId || !enabled) return EMPTY_SNAPSHOT;
   return entries.get(entryKey(entryId, peerKey))?.snapshot ?? EMPTY_SNAPSHOT;
+}
+
+/** The all-apps snapshot outside React, for chat cards, of this machine or a paired one; the first subscriber loads it. */
+export function subscribeAllAppsSnapshot(listener: () => void, peerId?: string | null): () => void {
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const peerKey = explicitPeerId ?? currentPeerKey();
+  const stop = subscribeEntry(GLOBAL_ENTRY_ID, peerKey, explicitPeerId, true, listener);
+  const entry = entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey));
+  if (!entry || (!entry.snapshot.loaded && !entry.inFlight)) void refreshAllApps(explicitPeerId);
+  return stop;
+}
+
+export function readAllAppsSnapshot(peerId?: string | null): WorkspaceAppsSnapshot {
+  return readEntrySnapshot(GLOBAL_ENTRY_ID, normalizeAppPeerId(peerId) ?? currentPeerKey(), true);
 }
 
 export function useAllApps(enabled = true, peerId?: string | null) {

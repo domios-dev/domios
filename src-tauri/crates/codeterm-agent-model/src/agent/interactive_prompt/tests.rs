@@ -100,3 +100,46 @@ fn directory_trust_capability_is_authoritative_over_generic_classification() {
         assert!(resolve_live_prompt(None, Some(&classification(state, 0.1))).is_none());
     }
 }
+
+#[test]
+fn vetoed_classification_skips_provider_parse_with_identical_result() {
+    let mut classifications = vec![None];
+    for state in [
+        TabState::Working,
+        TabState::Unknown,
+        TabState::IdleStuck,
+        TabState::ClarifyingQuestion,
+        TabState::UpdatePrompt,
+        TabState::WaitingOnAuth,
+        TabState::RateLimited,
+    ] {
+        for confidence in [0.0, 0.79, 0.8, 1.0] {
+            classifications.push(Some(classification(state, confidence)));
+        }
+    }
+    let trust = Some((prompt(), PromptKind::DirectoryTrust));
+    let provider = Some((prompt(), PromptKind::Provider));
+    for classification in &classifications {
+        for directory_trust in [None, trust.clone()] {
+            for parsed in [None, provider.clone()] {
+                let unconditional = resolve_live_prompt(
+                    directory_trust.clone().or_else(|| parsed.clone()),
+                    classification.as_ref(),
+                );
+                let mut parse_called = false;
+                let candidate =
+                    live_prompt_candidate(directory_trust.clone(), classification.as_ref(), || {
+                        parse_called = true;
+                        parsed.clone()
+                    });
+                assert_eq!(
+                    resolve_live_prompt(candidate, classification.as_ref()),
+                    unconditional
+                );
+                let needed =
+                    directory_trust.is_none() && admits_provider_prompt(classification.as_ref());
+                assert_eq!(parse_called, needed);
+            }
+        }
+    }
+}

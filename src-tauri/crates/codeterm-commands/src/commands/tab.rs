@@ -56,8 +56,24 @@ pub fn chat_start_core(
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
 ) -> Result<ChatStartResult, String> {
+    chat_start_core_with_follow(svc, tab_id, subscription_id, known_window, true)
+}
+
+pub fn chat_start_core_with_follow(
+    svc: &ServiceState,
+    tab_id: String,
+    subscription_id: String,
+    known_window: Option<KnownChatWindow>,
+    follow_tail: bool,
+) -> Result<ChatStartResult, String> {
     let started = std::time::Instant::now();
-    let mut result = chat_start_inner(svc, tab_id.clone(), subscription_id, known_window)?;
+    let mut result = chat_start_inner(
+        svc,
+        tab_id.clone(),
+        subscription_id,
+        known_window,
+        follow_tail,
+    )?;
     if result.kind == ChatStartKind::Unchanged {
         return Ok(result);
     }
@@ -150,6 +166,7 @@ fn chat_start_inner(
     tab_id: String,
     subscription_id: String,
     known_window: Option<KnownChatWindow>,
+    follow_tail: bool,
 ) -> Result<ChatStartResult, String> {
     let attached_at = std::time::Instant::now();
     let runtime_requested =
@@ -536,6 +553,8 @@ fn chat_start_inner(
         None,
     );
     let read_started = std::time::Instant::now();
+    // Detached readers keep their backfilled window unless no known window exists yet.
+    let cap_to_tail = follow_tail || known_window.is_none();
     let attached = incarnation.as_ref().and_then(|held| {
         let total = std::fs::metadata(&path).ok()?.len();
         svc.chat_registry.row_cache.attach(
@@ -545,13 +564,14 @@ fn chat_start_inner(
             total,
             known_window.as_ref(),
             |known| {
-                codeterm_service_core::service::tab_chat::session_window::resume_window(
+                codeterm_service_core::service::tab_chat::session_window::resume_window_with_cap(
                     &svc.agent_registry,
                     &provider_id,
                     &source,
                     &path,
                     &resume_epoch,
                     known,
+                    cap_to_tail,
                 )
             },
         )

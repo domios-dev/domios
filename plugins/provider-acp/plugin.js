@@ -541,6 +541,15 @@ function usageFromReply(value) {
   return usage(raw.usage) ?? usage(object(raw._meta).usage) ?? usage(object(raw._meta).tokenUsage);
 }
 
+// plugins/provider-shared/textCut.ts
+var isHigh = (unit) => unit >= 55296 && unit <= 56319;
+var isLow = (unit) => unit >= 56320 && unit <= 57343;
+function headUnits(text2, units) {
+  if (units >= text2.length) return text2;
+  const end = Math.max(0, units);
+  return end > 0 && isHigh(text2.charCodeAt(end - 1)) && isLow(text2.charCodeAt(end)) ? text2.slice(0, end - 1) : text2.slice(0, end);
+}
+
 // plugins/provider-acp/src/limits.ts
 var decimal = /^-?\d{1,15}(?:\.\d{1,8})?$/;
 var currency = /^[A-Z]{3}$/;
@@ -1217,8 +1226,8 @@ function commands(value) {
     const hint = object2(command.input).hint;
     return [{
       name: command.name,
-      description: typeof command.description === "string" ? command.description.slice(0, 4096) : "",
-      ...typeof hint === "string" ? { argumentHint: hint.slice(0, 4096) } : {}
+      description: typeof command.description === "string" ? headUnits(command.description, 4096) : "",
+      ...typeof hint === "string" ? { argumentHint: headUnits(hint, 4096) } : {}
     }];
   });
 }
@@ -1263,7 +1272,7 @@ function configOptions(value) {
     if (config.type !== "select" || !label(config.currentValue)) return [{
       id: config.id,
       name: config.name,
-      currentValue: String(config.currentValue).slice(0, 256) || "Unknown",
+      currentValue: headUnits(String(config.currentValue), 256) || "Unknown",
       options: [],
       ...optionDescription ? { description: optionDescription } : {}
     }];
@@ -1455,11 +1464,26 @@ function sanitizeSessionTitle(value) {
   const trimmed = out.trim();
   return trimmed.length ? trimmed : void 0;
 }
-function stopReasonNotice(reason) {
-  if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit" };
-  if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit" };
-  if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request" };
-  return void 0;
+var EXPLICIT_ERROR_STOP_REASONS = /* @__PURE__ */ new Set([
+  "error",
+  "failed",
+  "interrupted",
+  "provider_refused",
+  "rate_limit",
+  "rate_limited",
+  "context_length_exceeded",
+  "content_filter",
+  "timeout",
+  "deadline_exceeded"
+]);
+function stopReasonNotice(reason, detail) {
+  const cleanDetail = typeof detail === "string" && detail.trim() ? boundedText(detail.trim(), 1024).value : void 0;
+  if (!reason || reason === "end_turn" || reason === "cancelled") return void 0;
+  if (reason === "max_tokens") return { reason: "max_tokens", label: "Stopped at output limit", ...cleanDetail ? { detail: cleanDetail } : {} };
+  if (reason === "max_turn_requests") return { reason: "max_turn_requests", label: "Stopped at turn limit", ...cleanDetail ? { detail: cleanDetail } : {} };
+  if (reason === "refusal") return { reason: "refusal", label: "Agent refused this request", ...cleanDetail ? { detail: cleanDetail } : {} };
+  if (!EXPLICIT_ERROR_STOP_REASONS.has(reason)) return void 0;
+  return { reason, label: cleanDetail ?? "", ...cleanDetail ? { detail: cleanDetail } : {} };
 }
 var json = (value) => value;
 function boundedText(value, maxBytes) {
@@ -1567,10 +1591,50 @@ function toolPatch(row, previous) {
   }
   return patch;
 }
+function hasRunningTool(items) {
+  if (!items) return false;
+  for (const row of Object.values(items)) if (row?.toolStatus === "running") return true;
+  return false;
+}
+function cloneStreamState(source) {
+  const state = source;
+  const next = {
+    ...state,
+    items: Object.assign(/* @__PURE__ */ Object.create(null), object(source.items)),
+    offsetById: Object.assign(/* @__PURE__ */ Object.create(null), object(source.offsetById)),
+    warnings: Object.assign(/* @__PURE__ */ Object.create(null), object(source.warnings)),
+    controls: { ...object(source.controls) },
+    evidenced: Array.isArray(state.evidenced) ? [...state.evidenced] : [],
+    compacted: Array.isArray(state.compacted) ? [...state.compacted] : [],
+    seenItems: Array.isArray(state.seenItems) ? [...state.seenItems] : [],
+    ...state.compactionStatuses ? { compactionStatuses: Object.assign(/* @__PURE__ */ Object.create(null), state.compactionStatuses) } : {},
+    ...state.agents ? { agents: Object.assign(/* @__PURE__ */ Object.create(null), state.agents) } : {},
+    ...state.chunk ? { chunk: { ...state.chunk } } : {},
+    ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
+  };
+  if (mapKeys.every((key) => state[key] && typeof state[key] === "object")) copyAccounting(state, next);
+  return next;
+}
+function interruptRunningTools(state, events) {
+  for (const row of Object.values(state.items)) if (row.toolStatus === "running") {
+    const agent = state.agents?.[row.id] && settledAgent(state.agents[row.id]);
+    if (agent) state.agents[row.id] = agent;
+    emit(state, events, {
+      id: row.id,
+      seq: row.seq,
+      type: row.type,
+      content: "",
+      ...row.toolId ? { toolId: row.toolId } : {},
+      toolStatus: "interrupted",
+      toolInterrupted: true,
+      ...agent ? agentFields(row.id, agent) : {}
+    }, true);
+  }
+}
 function initial(ctx, raw, cursor) {
   const previous = object(raw);
-  if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId)
-    return {
+  if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId) {
+    const fresh = {
       epoch: ctx.epoch,
       nonce: ctx.bindingNonce,
       sessionId: ctx.threadId,
@@ -1590,22 +1654,23 @@ function initial(ctx, raw, cursor) {
       settled: false,
       started: false
     };
-  const state = previous;
-  const copy = {
-    ...state,
-    items: Object.assign(/* @__PURE__ */ Object.create(null), state.items),
-    offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById),
-    warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings),
-    controls: { ...state.controls },
-    evidenced: [...state.evidenced],
-    compacted: [...state.compacted],
-    seenItems: [...state.seenItems],
-    ...state.compactionStatuses ? { compactionStatuses: Object.assign(/* @__PURE__ */ Object.create(null), state.compactionStatuses) } : {},
-    ...state.agents ? { agents: Object.assign(/* @__PURE__ */ Object.create(null), state.agents) } : {},
-    ...state.chunk ? { chunk: { ...state.chunk } } : {},
-    ...state.turnUsage ? { turnUsage: { ...state.turnUsage } } : {}
-  };
-  copyAccounting(state, copy);
+    if (previous.sessionId === ctx.threadId) {
+      const priorItems = object(previous.items);
+      const priorAgents = object(previous.agents);
+      for (const [id, entry] of Object.entries(priorItems)) {
+        if (object(entry).toolStatus !== "running") continue;
+        putEntry(fresh, "items", id, { ...entry });
+        const agent = priorAgents[id];
+        if (agent && typeof agent === "object" && !Array.isArray(agent)) {
+          const record2 = agent;
+          (fresh.agents ?? (fresh.agents = /* @__PURE__ */ Object.create(null)))[id] = { ...record2, actions: Array.isArray(record2.actions) ? [...record2.actions] : [] };
+        }
+        fresh.unsettledPrior = true;
+      }
+    }
+    return fresh;
+  }
+  const copy = cloneStreamState(previous);
   if (copy.replay !== cursor.replay) {
     copy.replay = cursor.replay;
     copy.turn = 1;
@@ -1618,6 +1683,7 @@ function initial(ctx, raw, cursor) {
     delete copy.finalAssistant;
     copy.settled = false;
     copy.started = false;
+    if (hasRunningTool(copy.items)) copy.unsettledPrior = true;
   } else if (copy.prompt !== cursor.prompt) {
     copy.turn = Math.max(copy.turn + 1, cursor.prompt);
     copy.ordinal = 0;
@@ -1629,6 +1695,9 @@ function initial(ctx, raw, cursor) {
     delete copy.finalAssistant;
     copy.settled = false;
     copy.started = false;
+    if (!cursor.loading && hasRunningTool(copy.items)) copy.unsettledPrior = true;
+  } else if (copy.loading && !cursor.loading && hasRunningTool(copy.items)) {
+    copy.unsettledPrior = true;
   }
   copy.prompt = cursor.prompt;
   copy.loading = cursor.loading;
@@ -1729,7 +1798,7 @@ function warnInvalidToolCallId(state, events) {
   if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: "Refused ACP tool update with invalid or oversized toolCallId" });
 }
 function warn(state, events, rawKind) {
-  const kind = rawKind.slice(0, 128);
+  const kind = headUnits(rawKind, 128);
   if (!Object.prototype.hasOwnProperty.call(state.warnings, kind) && Object.keys(state.warnings).length >= 32) return;
   const count2 = state.warnings[kind] ?? 0;
   putEntry(state, "warnings", kind, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
@@ -1752,34 +1821,36 @@ function streamTurnUsage(raw) {
   const value = object(object(raw).turnUsage);
   return typeof value.input_tokens === "number" && typeof value.output_tokens === "number" ? value : void 0;
 }
-function settleStream(ctx, raw, reason, apiError, nowMs) {
+function settleResumedStream(ctx, raw) {
+  const source = object(raw);
+  if (!ctx.threadId || source.sessionId !== ctx.threadId) return { state: raw, events: [] };
+  if (!hasRunningTool(object(source.items))) return { state: raw, events: [] };
+  const next = cloneStreamState(source);
+  delete next.unsettledPrior;
+  const events = [];
+  interruptRunningTools(next, events);
+  boundState(next);
+  return { state: json(next), events };
+}
+function settleStream(ctx, raw, reason, apiError, nowMs, stopDetail) {
   const source = object(raw);
   if (!ctx.threadId) return { state: raw, events: [] };
-  let detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" ? { detail: "failed" } : {};
-  if (source.sessionId !== ctx.threadId || source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce)
+  let detail = reason === "cancelled" ? { detail: "interrupted" } : reason === "failed" || reason === "error" ? { detail: "failed" } : {};
+  if (source.sessionId !== ctx.threadId)
     return { state: raw, events: [{ kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
+  if (source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce) {
+    const settled = settleResumedStream(ctx, raw);
+    return { state: settled.state, events: [...settled.events, { kind: "turnState", threadId: ctx.threadId, state: "idle", ...detail }] };
+  }
   const state = source;
   if (state.settled) return { state: raw, events: [] };
-  const next = { ...state, items: Object.assign(/* @__PURE__ */ Object.create(null), state.items), offsetById: Object.assign(/* @__PURE__ */ Object.create(null), state.offsetById), controls: { ...state.controls }, warnings: Object.assign(/* @__PURE__ */ Object.create(null), state.warnings), evidenced: [...state.evidenced], settled: true };
+  const next = cloneStreamState(source);
+  next.settled = true;
   delete next.turnUsage;
-  copyAccounting(state, next);
+  delete next.unsettledPrior;
   const events = [];
   closeChunk(ctx, next, events);
-  if (state.agents) next.agents = Object.assign(/* @__PURE__ */ Object.create(null), state.agents);
-  for (const row of Object.values(next.items)) if (row.toolStatus === "running") {
-    const agent = next.agents?.[row.id] && settledAgent(next.agents[row.id]);
-    if (agent) next.agents[row.id] = agent;
-    emit(next, events, {
-      id: row.id,
-      seq: row.seq,
-      type: row.type,
-      content: "",
-      ...row.toolId ? { toolId: row.toolId } : {},
-      toolStatus: "interrupted",
-      toolInterrupted: true,
-      ...agent ? agentFields(row.id, agent) : {}
-    }, true);
-  }
+  interruptRunningTools(next, events);
   const turnId = `${state.sessionId}:turn:${state.turn}`;
   const contract = object(ctx.providerSettings).limitMessage;
   const signal = reason === "end_turn" && typeof next.finalAssistant === "string" ? classifyLimitMessage(next.finalAssistant, contract, nowMs) : null;
@@ -1799,7 +1870,7 @@ function settleStream(ctx, raw, reason, apiError, nowMs) {
       toolInput: apiError.toolInput
     });
   } else {
-    const stopNotice = stopReasonNotice(reason);
+    const stopNotice = stopReasonNotice(reason, stopDetail);
     if (stopNotice) {
       emit(next, events, {
         id: `${turnId}:stop_reason`,
@@ -1807,7 +1878,7 @@ function settleStream(ctx, raw, reason, apiError, nowMs) {
         type: "system",
         systemSubtype: "turn_stop_reason",
         toolFlowId: turnId,
-        toolInput: { stopReason: stopNotice.reason },
+        toolInput: { stopReason: stopNotice.reason, ...stopNotice.detail ? { reason: stopNotice.detail } : {} },
         content: stopNotice.label
       });
     }
@@ -1882,6 +1953,10 @@ function reduceStream(ctx, raw, frames, cursor, submitted, retainSubmitted = fal
   if (!ctx.threadId) return { state: raw, events: [] };
   const state = initial(ctx, raw, cursor);
   const events = [];
+  if (state.unsettledPrior && !state.loading && !cursor.unattributed) {
+    delete state.unsettledPrior;
+    interruptRunningTools(state, events);
+  }
   const ownSubmitted = submitted && ctx.claimedSends.some((claim) => claim.sendId === submitted.sendId && claim.threadId === state.sessionId) ? submitted : void 0;
   if (retainSubmitted && ownSubmitted && !state.loading && !state.settled) submittedRow(state, events, ownSubmitted, false);
   let bounded = false;
@@ -2023,6 +2098,7 @@ ${body2}`;
         const imageNotices = [];
         let row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
         if (row && (previous || kind === "tool_call")) {
+          if (previous?.toolInterrupted && row.toolStatus && row.toolStatus !== "interrupted") row.toolInterrupted = false;
           if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
             const record2 = withLaunch(state.agents?.[id], row, update);
             rememberAgent(state.agents ?? (state.agents = /* @__PURE__ */ Object.create(null)), id, record2);
@@ -2083,7 +2159,7 @@ ${body2}`;
         continue;
       } else if (kind === "agent_notice") {
         if (typeof update.message === "string" && update.message.length)
-          events.push({ kind: "notice", threadId: ctx.threadId, message: update.message.slice(0, 4096) });
+          events.push({ kind: "notice", threadId: ctx.threadId, message: headUnits(update.message, 4096) });
       } else warn(state, events, kind);
     } finally {
       boundState(state);
@@ -2613,6 +2689,47 @@ function remember(ctx, state) {
 function request(method, params) {
   return { action: { kind: "request", call: { method, params } }, state: { method } };
 }
+var GENERIC_RPC_ERROR = /^(?:internal error|unknown error|server error|error)$/i;
+var MAX_RPC_ERROR_REASON_CHARS = 300;
+function firstLineBounded(value, maxChars = MAX_RPC_ERROR_REASON_CHARS) {
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) return headUnits(trimmed, maxChars);
+  }
+  return "";
+}
+function extractDetailText(value, depth = 0) {
+  if (depth > 3 || value === null || value === void 0) return void 0;
+  if (typeof value === "string") {
+    if (depth === 0) return void 0;
+    const line = firstLineBounded(value);
+    return line || void 0;
+  }
+  if (!record(value)) return void 0;
+  for (const key of ["details", "detail", "message", "errorMessage", "reason", "description"]) {
+    const found = extractDetailText(value[key], depth + 1);
+    if (found) return found;
+  }
+  if (value.error !== void 0) return extractDetailText(value.error, depth + 1);
+  return void 0;
+}
+function rpcErrorReason(error) {
+  const message = typeof error.message === "string" ? firstLineBounded(error.message) : "";
+  const detail = extractDetailText(error.data);
+  if (!message) return detail ?? "";
+  if (detail && !message.includes(detail)) {
+    return GENERIC_RPC_ERROR.test(message) ? detail : headUnits(`${message}: ${detail}`, MAX_RPC_ERROR_REASON_CHARS);
+  }
+  return message;
+}
+function promptStopDetail(value) {
+  for (const key of ["reason", "detail", "details", "message"]) {
+    const found = extractDetailText(value[key], 1);
+    if (found) return found;
+  }
+  if (value.error !== void 0) return extractDetailText(value.error, 1);
+  return void 0;
+}
 function ownSession(ctx, state) {
   if (!ctx.threadId || state.sessionId !== ctx.threadId) fail2("binding_mismatch", "ACP session is not bound to this tab");
   return ctx.threadId;
@@ -2673,29 +2790,35 @@ function modeAttempt(raw) {
   const attempted = object4(raw).attempted;
   return Array.isArray(attempted) && attempted[attempted.length - 1] === "mode";
 }
-function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthentication = true) {
+function loadedThread(ctx, op, state, sessionId, attempted = [], confirmAuthentication = true, settleResumed = false) {
   const selection = launchSelection(op.settings, state.settings, attempted);
   if (selection.kind === "refused") return refuseThread(op, state, "provider_refused", selection.message);
   if (selection.kind === "set") {
     const plan = optionRequest(state, sessionId, selection.id, selection.value);
-    plan.state = { ...object4(plan.state), attempted: [...attempted, selection.category], confirmAuthentication };
+    plan.state = { ...object4(plan.state), attempted: [...attempted, selection.category], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
   }
   const entry = attempted.includes("mode") ? void 0 : launchMode(ctx, state);
   if (entry?.optionId) {
     const plan = optionRequest(state, sessionId, entry.optionId, entry.mode);
-    plan.state = { ...object4(plan.state), attempted: [...attempted, "mode"], confirmAuthentication };
+    plan.state = { ...object4(plan.state), attempted: [...attempted, "mode"], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
   }
   if (entry) {
     const plan = request("session/set_mode", { sessionId, modeId: entry.mode });
-    plan.state = { method: "session/set_mode", modeId: entry.mode, attempted: [...attempted, "mode"], confirmAuthentication };
+    plan.state = { method: "session/set_mode", modeId: entry.mode, attempted: [...attempted, "mode"], confirmAuthentication, settleResumed };
     return { kind: "continue", plan };
+  }
+  const events = confirmAuthentication ? sessionAuthentication(state) : [];
+  if (settleResumed && ctx.threadId === sessionId && state.projection !== void 0) {
+    const settled = settleResumedStream(ctx, state.projection);
+    state.projection = settled.state;
+    events.push(...settled.events);
   }
   return {
     kind: "complete",
     result: { kind: "threadLoaded", threadId: sessionId, settings: state.settings ?? {} },
-    ...threadNotices(state, sessionId, confirmAuthentication ? sessionAuthentication(state) : [])
+    ...threadNotices(state, sessionId, events)
   };
 }
 function modeContinuation(ctx, op, state, raw, mode) {
@@ -2705,7 +2828,7 @@ function modeContinuation(ctx, op, state, raw, mode) {
   if (!Array.isArray(attempted) || attempted.length > 3 || attempted[attempted.length - 1] !== "mode" || !attempted.every((value) => value === "model" || value === "thought_level" || value === "mode"))
     return refused("protocol_error", "Invalid session selection continuation");
   if (mode) applySettings(state, { mode });
-  return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true);
+  return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true, object4(raw).settleResumed === true);
 }
 function refuseThread(op, state, code, message) {
   if (op.kind === "openThread") {
@@ -2760,7 +2883,7 @@ function decodeListedSessions(raw) {
     const cwd = typeof item.cwd === "string" ? normalizeSessionCwd(item.cwd) : "";
     if (!sessionId || sessionId.length > 4096 || !cwd || cwd.length > 4096 || seen.has(sessionId)) continue;
     seen.add(sessionId);
-    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0, 256) : void 0;
+    const title = typeof item.title === "string" && item.title.trim() ? headUnits(item.title.trim(), 256) : void 0;
     const updatedAt = typeof item.updatedAt === "string" && item.updatedAt.trim() ? item.updatedAt.trim().slice(0, 64) : void 0;
     sessions.push({ sessionId, cwd, ...title ? { title } : {}, ...updatedAt ? { updatedAt } : {} });
   }
@@ -3010,7 +3133,7 @@ function promoteQueued(ctx, state) {
     state.projection = { ...object4(next.state), started: true };
     events.push({ kind: "turnState", threadId: sessionId, turnId: `${sessionId}:turn:${queued.prompt}`, state: "working" });
     if (!queued.completed) break;
-    const settledQueued = settleStream(ctx, state.projection, queued.completed.stopReason);
+    const settledQueued = settleStream(ctx, state.projection, queued.completed.stopReason, void 0, void 0, queued.completed.detail);
     state.projection = settledQueued.state;
     state.inFlight = false;
     if (queued.completed.usage) events.push({ kind: "usage", threadId: sessionId, usage: accountedUsage(queued.completed.usage, queued.sendId) });
@@ -3052,6 +3175,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     if (state2 && op.kind === "submitTurn" && method === methods.prompt) {
       const turn = object4(raw).prompt;
       state2.queued = state2.queued?.filter((queued) => queued.prompt !== turn || queued.sendId !== op.sendId);
+      const errorReason = rpcErrorReason(reply.error);
       if (state2.cursor.prompt === turn && state2.promptSend?.sendId === op.sendId) {
         const quotaSignal = classifyPromptQuotaError(reply.error);
         state2.inFlight = false;
@@ -3061,7 +3185,7 @@ function runtimeResponse(ctx, op, raw, reply) {
           const turnId = `${sessionId}:turn:${turn}`;
           const projected2 = reduceStream(ctx, state2.projection ?? null, [], state2.cursor);
           const settled = settleStream(ctx, projected2.state, "failed", {
-            content: reply.error.message || "Rate limit reached",
+            content: errorReason || "Rate limit reached",
             toolInput: quotaSignal
           });
           state2.projection = settled.state;
@@ -3108,9 +3232,9 @@ function runtimeResponse(ctx, op, raw, reply) {
         state3.authenticated = false;
         state3.required = true;
       }
-      return refused("authentication_required", reply.error.message);
+      return refused("authentication_required", firstLineBounded(typeof reply.error.message === "string" ? reply.error.message : ""));
     }
-    return refused("provider_refused", reply.error.message);
+    return refused("provider_refused", rpcErrorReason(reply.error));
   }
   const value = object4(reply.value);
   if (op.kind === "control" && op.action === "login" && method === "authenticate") {
@@ -3179,7 +3303,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     const attempted = object4(raw).attempted;
     if (!Array.isArray(attempted) || attempted.length > 3 || !attempted.every((value2) => value2 === "model" || value2 === "thought_level" || value2 === "mode"))
       return refused("protocol_error", "Invalid session selection continuation");
-    return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true);
+    return loadedThread(ctx, op, state, state.sessionId, attempted, object4(raw).confirmAuthentication === true, object4(raw).settleResumed === true);
   }
   if ((op.kind === "openThread" || op.kind === "resumeThread") && method === "session/set_mode") {
     if (typeof object4(raw).modeId !== "string") return refused("protocol_error", "Invalid session mode continuation");
@@ -3187,7 +3311,7 @@ function runtimeResponse(ctx, op, raw, reply) {
   }
   if (op.kind === "resumeThread" && method === "boundSession") {
     if (!state.sessionActive || state.sessionId !== op.threadId) return refused("binding_mismatch", "ACP session is not active in this runtime");
-    return loadedThread(ctx, op, state, ownSession(ctx, state), [], false);
+    return loadedThread(ctx, op, state, ownSession(ctx, state), [], false, false);
   }
   if (op.kind === "openThread" || op.kind === "resumeThread") {
     if (op.kind === "resumeThread") {
@@ -3204,7 +3328,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     state.cursor.loading = op.kind === "resumeThread";
     state.settings = { commands: [], configOptions: [], modes: [], ...sessionSettings(value) };
     state.modelStateId = sessionModel(value.models, configOptions(value.configOptions))?.id;
-    return loadedThread(ctx, op, state, sessionId);
+    return loadedThread(ctx, op, state, sessionId, [], true, op.kind === "resumeThread");
   }
   if (op.kind === "control" && ["config", "mode", "settings"].includes(op.action)) {
     const sessionId = ownSession(ctx, state);
@@ -3248,16 +3372,17 @@ function runtimeResponse(ctx, op, raw, reply) {
     const sessionId = ownSession(ctx, state);
     if (typeof value.stopReason !== "string") return refused("protocol_error", "ACP prompt response is missing stopReason");
     const turn = typeof object4(raw).prompt === "number" ? object4(raw).prompt : object4(state.projection).turn;
+    const stopDetail = promptStopDetail(value);
     if (turn !== state.cursor.prompt || !state.inFlight) {
       const queued = state.queued?.find((queued2) => queued2.prompt === turn);
-      if (queued && !queued.completed) queued.completed = { stopReason: value.stopReason, usage: usageFromReply(value) };
+      if (queued && !queued.completed) queued.completed = { stopReason: value.stopReason, ...stopDetail ? { detail: stopDetail } : {}, usage: usageFromReply(value) };
       return { kind: "complete", result: { kind: "turnAccepted", threadId: sessionId, sendId: op.sendId, turnId: `${sessionId}:turn:${turn}` }, events: queued ? sessionAuthentication(state) : [] };
     }
     state.inFlight = false;
     state.instructions = void 0;
     const projected = reduceStream(ctx, state.projection ?? null, [], state.cursor, { sendId: op.sendId, input: op.input }, true);
     const streamed = streamTurnUsage(projected.state);
-    const settled = settleStream(ctx, projected.state, value.stopReason);
+    const settled = settleStream(ctx, projected.state, value.stopReason, void 0, void 0, stopDetail);
     state.projection = settled.state;
     const mapped = usageFromReply(value) ?? streamed;
     const events = [...sessionAuthentication(state), ...mapped ? [{ kind: "usage", threadId: sessionId, usage: accountedUsage(mapped, op.sendId) }] : [], ...projected.events, ...settled.events];
@@ -3297,10 +3422,11 @@ function runtimeReduce(ctx, raw, frames) {
       "compaction_update",
       "compaction_summary_chunk"
     ].includes(String(updateKind))) continue;
+    const sameBinding = object4(projection).epoch === ctx.epoch && object4(projection).nonce === ctx.bindingNonce && object4(projection).sessionId === ctx.threadId;
     const cursor = attributable ? state.cursor : {
       ...state.cursor,
-      prompt: Number(object4(projection).prompt) || 0,
-      loading: state.cursor.loading || object4(projection).loading === true,
+      prompt: sameBinding ? Number(object4(projection).prompt) || 0 : 0,
+      loading: state.cursor.loading || sameBinding && object4(projection).loading === true,
       unattributed: true
     };
     if (liveCompaction) cursor.loading = false;

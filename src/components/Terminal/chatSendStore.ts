@@ -3,7 +3,7 @@ import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-c
 import { applyDeliveryStatus, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
-import { applyQueuedSendEdit, EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
+import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
 import { uid } from "../../lib/uid";
 import {
   createChatSendRepository,
@@ -450,7 +450,7 @@ export function readHostChatSendStatuses(tabId: string): ReadonlyMap<string, Cha
 }
 
 export function observeComposerQueue(tabId: string, queue: ComposerSendQueue): void {
-  queuesByTab.set(tabId, queue);
+  if (!sameComposerQueue(queuesByTab.get(tabId) ?? EMPTY_QUEUE, queue)) queuesByTab.set(tabId, queue);
   const edits = new Map(queue.edits.map(edit => [edit.correlationId, edit]));
   updateQueueEdits(tabId, edits);
   notifyIfLoadedSnapshotChanged(tabId);
@@ -475,7 +475,8 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
     .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status);
   updateHostStatus(status);
   const current = readChatSends(status.tab_id);
-  const next = current.map((send) => applyDeliveryStatus(send, status));
+  const observedAtMs = Date.now();
+  const next = current.map((send) => applyDeliveryStatus(send, status, observedAtMs));
   if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
   else notifyIfLoadedSnapshotChanged(status.tab_id);
 }

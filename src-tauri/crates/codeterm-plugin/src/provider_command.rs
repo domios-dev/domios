@@ -27,6 +27,7 @@ pub fn command(binary: &Path) -> Result<Command, String> {
         }
     }
     let mut command = Command::new(binary);
+    codeterm_util::process_util::no_window_std(&mut command);
     apply_scoped_environment(&mut command);
     Ok(command)
 }

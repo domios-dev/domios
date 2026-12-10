@@ -34,7 +34,7 @@ function makeActive(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstan
     icon: "sparkles",
     saved: true,
     source: { kind: "dir", path: "/apps/office" },
-    serve_url: "http://127.0.0.1:45000/index.html",
+    serve_url: "http://127.0.0.1:45000/index.html", frame_url: "http://127.0.0.1:45000/index.html",
     controller_tab_id: null,
     scope: { kind: "team", team_id: "team-1" },
     revision: 1,
@@ -295,7 +295,7 @@ describe("workspaceAppsSidebarModel", () => {
       controller_tab_id: "tab-gen",
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-b1" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
     });
 
     expect(isSurfaceWorkspaceApp(savedBrowser)).toBe(true);
@@ -349,7 +349,7 @@ describe("workspaceAppsSidebarModel", () => {
       controller_tab_id: null,
       bundled_by_plugin: "browser",
       source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "37f54881" },
-      serve_url: "",
+      serve_url: "", frame_url: "",
     });
     const regularApp = makeActive({
       app_id: "app-canvas-1",

@@ -1,6 +1,7 @@
 use super::*;
 use tokio::net::TcpListener;
 
+mod emulation;
 mod load;
 
 struct FakeChrome {
@@ -76,11 +77,7 @@ impl FakeChrome {
 async fn browser_cdp_completion_correlates_withheld_navigation_response_and_load() {
     let mut chrome = fake_chrome().await;
     let client = CdpClient::connect(&chrome.endpoint).await.unwrap();
-    let page = PageChannel {
-        client,
-        session_id: "session".into(),
-        target_id: "target".into(),
-    };
+    let page = PageChannel::new(client, "session".into(), "target".into());
     let observing = tokio::spawn({
         let page = page.clone();
         async move { crate::completion::ActionCompletion::observe(&page).await }
@@ -341,11 +338,7 @@ fn browser_cdp_websocket_reports_capacity_error_over_cap() {
 async fn browser_cdp_input_batch_sends_every_phase_before_any_reply() {
     let mut chrome = fake_chrome().await;
     let client = CdpClient::connect(&chrome.endpoint).await.unwrap();
-    let page = PageChannel {
-        client,
-        session_id: "input".into(),
-        target_id: "target".into(),
-    };
+    let page = PageChannel::new(client, "input".into(), "target".into());
     let sent = tokio::spawn(async move {
         page.send_batch(vec![
             ("Input.dispatchMouseEvent", json!({"type": "mousePressed"})),
@@ -369,7 +362,7 @@ async fn browser_cdp_input_batch_sends_every_phase_before_any_reply() {
     assert_eq!(sent.await.unwrap().unwrap().len(), 2);
 }
 
-fn batch_connection() -> (SocketConnection, mpsc::Receiver<Vec<Message>>) {
+fn batch_connection() -> (SocketConnection, mpsc::Receiver<Outbound>) {
     let (outgoing, receiver) = mpsc::channel(1);
     let (closed, _) = watch::channel(None);
     let connection = SocketConnection(Arc::new(Inner {
@@ -378,6 +371,7 @@ fn batch_connection() -> (SocketConnection, mpsc::Receiver<Vec<Message>>) {
         next_subscriber: AtomicU64::new(1),
         state: Mutex::new(State::default()),
         outgoing,
+        dialogs_changed: Arc::default(),
         closed,
     }));
     (connection, receiver)
@@ -413,7 +407,7 @@ async fn browser_cdp_batch_on_closed_socket_returns_close_reason() {
 #[tokio::test]
 async fn browser_cdp_batch_writer_loss_keeps_close_reason_for_every_pending_phase() {
     let (connection, receiver) = batch_connection();
-    connection.0.outgoing.try_send(vec![]).unwrap();
+    connection.0.outgoing.try_send(vec![].into()).unwrap();
     let batch = connection.send_batch_to(Some("page"), click_phases(), COMMAND_DEADLINE);
     tokio::pin!(batch);
     assert!(futures_util::poll!(&mut batch).is_pending());

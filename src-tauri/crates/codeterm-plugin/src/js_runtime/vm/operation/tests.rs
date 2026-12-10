@@ -66,13 +66,13 @@ fn agent_tasks_close_exec_jobs_even_when_the_start_receipt_arrives_after_revocat
     let admission = Arc::new(Admission::default());
     let call = admission.enter(None).unwrap();
     call.context.contain_exec_jobs();
-    let waiting = host_exec::start_json_job(plugin, || "{}".into()).unwrap();
+    let waiting = host_exec::start_json_job(plugin, None, || "{}".into()).unwrap();
     call.context.attach_exec_job(plugin, &waiting);
     assert!(host_exec::await_ticket_owned(plugin, &waiting));
 
     call.context.revoke();
     assert!(!host_exec::await_ticket_owned(plugin, &waiting));
-    let late = host_exec::start_json_job(plugin, || "{}".into()).unwrap();
+    let late = host_exec::start_json_job(plugin, None, || "{}".into()).unwrap();
     call.context.attach_exec_job(plugin, &late);
     assert!(!host_exec::await_ticket_owned(plugin, &late));
 }

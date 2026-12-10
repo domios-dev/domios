@@ -102,6 +102,9 @@ pub struct AppsRootStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_root: Option<String>,
     pub move_in_progress: bool,
+    /// Diagnostics for the Workspace App origin port (`apps.origin_port`).
+    #[serde(default)]
+    pub origin_port: super::app_server::OriginPortStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,6 +292,7 @@ impl WorkspaceAppsRegistry {
             runtime_dir: clean_display_path(&paths.ephemeral_apps_root()),
             previous_root,
             move_in_progress: self.move_in_progress.load(Ordering::Acquire),
+            origin_port: self.origin_port_status(svc),
         }
     }
 
@@ -471,10 +475,11 @@ impl WorkspaceAppsRegistry {
                         spec,
                         app_dir,
                         entry.backend_base_dir.clone(),
+                        entry.instance.serve_url.clone(),
                     ))
                 })
             };
-            let Some((slug, spec, app_dir, fallback_base)) = launch_info else {
+            let Some((slug, spec, app_dir, fallback_base, serve_url)) = launch_info else {
                 continue;
             };
             match start_backend_for_app(
@@ -484,6 +489,7 @@ impl WorkspaceAppsRegistry {
                 app_dir.as_deref(),
                 fallback_base.as_deref(),
                 apps_root,
+                Some(&serve_url),
             ) {
                 Ok((backend, resolved_base)) => {
                     let runtime = backend.runtime_info();

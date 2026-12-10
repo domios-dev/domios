@@ -445,3 +445,109 @@ fn copy_regular_file_enforces_runtime_dep_budget_independently_from_source_budge
         "source file count must not block runtime dependency copies"
     );
 }
+
+#[test]
+fn invalid_manifest_errors_name_path_and_missing_or_invalid_field() {
+    let data = tempfile::tempdir().unwrap();
+    let app_dir = global_saved_app_dir(data.path(), "stroika").unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+    let manifest_path = app_dir.join(MANIFEST_FILE);
+
+    // 1. Missing required `id` field.
+    let mut missing_id = serde_json::to_value(sample_manifest("stroika")).unwrap();
+    missing_id.as_object_mut().unwrap().remove("id");
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&missing_id).unwrap(),
+    )
+    .unwrap();
+    match load_saved_app_by_slug(data.path(), "stroika", None) {
+        Err(WorkspaceAppError::InvalidManifest {
+            path,
+            field,
+            message,
+        }) => {
+            assert!(path.ends_with(MANIFEST_FILE), "path: {path}");
+            assert_eq!(field.as_deref(), Some("id"));
+            assert!(
+                message.contains(MANIFEST_FILE) && message.contains("'id'"),
+                "message: {message}"
+            );
+        }
+        other => panic!("expected InvalidManifest for missing id, got {other:?}"),
+    }
+
+    // 2. Empty `id` field.
+    let mut empty_id = sample_manifest("stroika");
+    empty_id.id = "   ".into();
+    write_manifest(&app_dir, &empty_id).unwrap();
+    match load_saved_app_by_slug(data.path(), "stroika", None) {
+        Err(WorkspaceAppError::InvalidManifest { field, message, .. }) => {
+            assert_eq!(field.as_deref(), Some("id"));
+            assert!(message.contains("'id'"), "message: {message}");
+        }
+        other => panic!("expected InvalidManifest for empty id, got {other:?}"),
+    }
+
+    // 3. Invalid field type (`protocol_version` is a string instead of u32).
+    let mut bad_type = serde_json::to_value(sample_manifest("stroika")).unwrap();
+    bad_type["protocol_version"] = serde_json::json!("not-a-number");
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&bad_type).unwrap(),
+    )
+    .unwrap();
+    match load_saved_app_by_slug(data.path(), "stroika", None) {
+        Err(WorkspaceAppError::InvalidManifest { field, message, .. }) => {
+            assert_eq!(field.as_deref(), Some("protocol_version"));
+            assert!(
+                message.contains(MANIFEST_FILE) && message.contains("'protocol_version'"),
+                "message: {message}"
+            );
+        }
+        other => panic!("expected InvalidManifest for bad protocol_version, got {other:?}"),
+    }
+
+    // 4. Nested missing field (`cli.command`).
+    let mut bad_cli = serde_json::to_value(sample_manifest("stroika")).unwrap();
+    bad_cli["cli"] = serde_json::json!({ "entry": "cli/stroika.mjs" });
+    fs::write(&manifest_path, serde_json::to_vec_pretty(&bad_cli).unwrap()).unwrap();
+    match load_saved_app_by_slug(data.path(), "stroika", None) {
+        Err(WorkspaceAppError::InvalidManifest { field, message, .. }) => {
+            assert_eq!(field.as_deref(), Some("cli.command"));
+            assert!(
+                message.contains(MANIFEST_FILE) && message.contains("'cli.command'"),
+                "message: {message}"
+            );
+        }
+        other => panic!("expected InvalidManifest for missing cli.command, got {other:?}"),
+    }
+
+    // 5. Slug mismatch against storage directory.
+    write_manifest(&app_dir, &sample_manifest("other-slug")).unwrap();
+    match load_saved_app_by_slug(data.path(), "stroika", None) {
+        Err(WorkspaceAppError::InvalidManifest { field, message, .. }) => {
+            assert_eq!(field.as_deref(), Some("slug"));
+            assert!(
+                message.contains(MANIFEST_FILE) && message.contains("'slug'"),
+                "message: {message}"
+            );
+        }
+        other => panic!("expected InvalidManifest for slug mismatch, got {other:?}"),
+    }
+
+    // 6. Malformed JSON syntax.
+    fs::write(&manifest_path, "{ not valid json").unwrap();
+    match load_saved_app_by_slug(data.path(), "stroika", None) {
+        Err(WorkspaceAppError::InvalidManifest {
+            path,
+            field,
+            message,
+        }) => {
+            assert!(path.ends_with(MANIFEST_FILE));
+            assert_eq!(field, None);
+            assert!(message.contains(MANIFEST_FILE), "message: {message}");
+        }
+        other => panic!("expected InvalidManifest for malformed JSON, got {other:?}"),
+    }
+}

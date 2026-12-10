@@ -5,6 +5,7 @@ import {
   type HostIoResult,
   type HostIoSteps,
 } from "@codeterm/plugin-sdk";
+import { headUnits } from "../../provider-shared/textCut";
 
 type Usage = { input_tokens: number; cached_input_tokens: number; output_tokens: number };
 type ExecResult = HostIoResult<"execPoll">;
@@ -52,7 +53,7 @@ function readResult(result: ExecResult, maxTokens: number): AgentTaskResult {
   }
   if (result.truncated || result.outputTooLarge) return failed("Codex task transcript exceeded the capture limit");
   if (result.done !== true || result.code !== 0 || result.error) {
-    return failed(result.error?.slice(0, 512) ?? "Codex task process failed");
+    return failed(result.error != null ? headUnits(result.error, 512) : "Codex task process failed");
   }
 
   let threadId: string | undefined;
@@ -129,7 +130,7 @@ export function* runAgentTask(input: AgentTaskInput): HostIoSteps<AgentTaskResul
       if (run.job) yield* ioValue({ op: "execClose", job: run.job });
       return interrupted;
     }
-    if (!jobId) return failed(error?.slice(0, 512) ?? "Codex task could not start");
+    if (!jobId) return failed(error != null ? headUnits(error, 512) : "Codex task could not start");
     const result = yield* ioValue<ExecResult>({ op: "awaitJob", job: jobId });
     return stopped(run) ?? readResult(result, input.maxTokens);
   } catch {

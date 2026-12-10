@@ -302,7 +302,7 @@ pub(crate) fn exit_if_daemon_failure(value: &serde_json::Value) {
     }
 }
 
-fn is_cli_refusal(value: &serde_json::Value) -> bool {
+pub(crate) fn is_cli_refusal(value: &serde_json::Value) -> bool {
     if value.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
         return true;
     }
@@ -326,7 +326,7 @@ fn is_cli_refusal(value: &serde_json::Value) -> bool {
     })
 }
 
-fn refusal_message(value: &serde_json::Value) -> Option<&str> {
+pub(crate) fn refusal_message(value: &serde_json::Value) -> Option<&str> {
     [&value["error"], value, &value["data"]]
         .iter()
         .find_map(|object| {

@@ -1,10 +1,11 @@
 import { AudioLines } from "lucide-react";
+import { authoredCause } from "../../lib/describeError";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { composerAttachmentError } from "./composerAttachmentAdmission";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useConfig } from "../../hooks/useConfig";
 import { formatAttachmentMarker, type ChatSessionIntent } from "@codeterm/chat-core";
-import { canSendDelayedMessage, sendCurrentDelayedMessage } from "./delayedMessageModel";
+import { canSendDelayedMessage, keepHeldEmpty, sendCurrentDelayedMessage } from "./delayedMessageModel";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { onResync } from "../../lib/resync";
 import { createDelayedMessageFeed } from "./delayedMessageFeed";
@@ -41,7 +42,7 @@ import {
 } from "../../lib/slashCommands";
 import type { PendingPrompt } from "../../lib/types";
 import type { QueuedSendItem } from "./composerQueueModel";
-import { createPortal } from "react-dom";
+import { SlotContent } from "../shared/SlotContent";
 import { ComposerContextHeader } from "./ComposerContextHeader";
 import { DelayedMessageModal, type DelayedModalTarget } from "./DelayedMessageModal";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
@@ -55,7 +56,7 @@ import {
   endComposition,
   isImeKeyEvent,
 } from "./composerComposition";
-import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import { failChatSendRequest, readChatSends, setChatSendDraft } from "./chatSendStore";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
 import { attachmentHostTarget, composeAttachmentDraft, remoteOptimisticContent } from "./meshAttachmentHandoff";
@@ -93,6 +94,7 @@ import { tabActivity } from "../../lib/tabActivity";
 import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
+import { useComposerAutoFocus } from "./useComposerAutoFocus";
 
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
@@ -255,9 +257,9 @@ function ChatComposerImpl({
   const liveLocked = transcriptOwner && transcript?.locked === true;
   const sendPolicy = useStartupSend(tabId);
   const compact = useContext(TransientTabChatContext) !== null;
-  const secureInput = useTabSecureInput(tabId, isActive);
-  const hasPendingSecureInputRef = useRef(false);
-  hasPendingSecureInputRef.current = Boolean(secureInput.composerPlaceholder);
+  // refocusComposer is declared below; this stable forwarder only calls it after a secure card settles.
+  const returnFocusFromSecureInput = useLatestCallback(() => refocusComposer(), []);
+  const secureInput = useTabSecureInput(tabId, isActive, returnFocusFromSecureInput);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
 
@@ -518,12 +520,9 @@ function ChatComposerImpl({
     setPickerHighlight(0);
   }, [firstLine, suggestions.length]);
 
-  useEffect(() => {
-    const id = setTimeout(() => {
-      if (isActiveRef.current && !hasPendingSecureInputRef.current) textareaRef.current?.focus();
-    }, 0);
-    return () => clearTimeout(id);
-  }, []);
+  useComposerAutoFocus({
+    tabId, isActive, textareaRef, isPhoneDevice: composerDevice === "phone", muxStore,
+  });
 
   const delayedFeedRef = useRef<ReturnType<typeof createDelayedMessageFeed> | null>(null);
   const delayedTabRef = useRef<string | null>(null);
@@ -541,7 +540,7 @@ function ChatComposerImpl({
     const feed = createDelayedMessageFeed(tabId, {
       load: listDelayedMessages,
       publish: (messages) => {
-        setDelayedMessages(messages);
+        setDelayedMessages(keepHeldEmpty(messages));
         setDelayedModal((target) => target?.kind === "edit"
           ? (messages.some((message) => message.id === target.message.id && canSendDelayedMessage(message)) ? target : null)
           : target);
@@ -552,7 +551,7 @@ function ChatComposerImpl({
     });
     const heartbeatFeed = createDelayedMessageFeed(tabId, {
       load: listSystemHeartbeats,
-      publish: setSystemHeartbeats,
+      publish: (messages) => setSystemHeartbeats(keepHeldEmpty(messages)),
       subscribe: changed => listen<{ tabId?: string }>("delayed-send-changed", event => changed(event.payload?.tabId)),
     });
     const refresh = () => { void feed.wake(); void heartbeatFeed.wake(); };
@@ -622,8 +621,8 @@ function ChatComposerImpl({
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
-      recordedVoiceAttachments, capsules.registryRef.current, quoted);
-    if (tabProvider && attachmentError) { flagComposerError(attachmentError); return; }
+      recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
+    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
     const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
       text,
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
@@ -675,6 +674,7 @@ function ChatComposerImpl({
         ? remoteOptimisticContent(text, registry, allAttachments, quoted, keepReplyInline)
         : portable || allAttachments.join(" ") || replyPreview;
     const optimisticId = addOptimistic(initialOptimistic);
+    const releaseAdmission = holdChatSendAdmission(tabId, optimisticId);
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
       capsules: registry, reply: quoted, ...(keepReplyInline ? { inlineReply: true } : {}) };
@@ -697,12 +697,14 @@ function ChatComposerImpl({
       setChatSendDraft(tabId, optimisticId, readyDraft);
       composed = await prepareChatDelivery(tabId, { ...send, draft: readyDraft }, expandDsTasks);
       if (!composed.trim()) {
+        releaseAdmission();
         failChatSendRequest(tabId, optimisticId, "No message was sent because the prepared message is empty.");
         pendingDraftsRef.current.delete(dupKey);
         return;
       }
       updateOptimistic(optimisticId, composed);
     } catch (error) {
+      releaseAdmission();
       if (recordedVoiceAttachments.length) setChatSendDraft(tabId, optimisticId, { ...deliveryDraft, voiceTranscribing: false });
       failChatSendRequest(tabId, optimisticId, error);
       pendingDraftsRef.current.delete(dupKey);
@@ -717,6 +719,7 @@ function ChatComposerImpl({
         tabId, messageId: optimisticId, error: e instanceof Error ? e.message : String(e),
       });
     } finally {
+      releaseAdmission();
       pendingDraftsRef.current.delete(dupKey);
       refocusComposer();
     }
@@ -727,8 +730,8 @@ function ChatComposerImpl({
     const body = text.trim();
     if (!body && draft.allAttachments.length === 0 && !draft.quoted) return;
     const attachmentError = composerAttachmentError(provider?.attachments, body, draft.allAttachments,
-      draft.recordedVoiceAttachments, capsules.registryRef.current, draft.quoted);
-    if (tabProvider && attachmentError) { flagComposerError(attachmentError); return; }
+      draft.recordedVoiceAttachments, capsules.registryRef.current, draft.quoted, provider?.transport === "chat_backend");
+    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
     setScheduleBusy(true);
     setTranscriptionFailure(null);
     try {
@@ -1105,7 +1108,8 @@ function ChatComposerImpl({
   );
   return (
     <ComposerDock mode={composerLayout.mode} ref={shellRef}>
-      {contextSlot && createPortal(
+      {/* The slot sits inside this tab's chat tree, so a moved node replaces a per-tab portal container and its React listener set. */}
+      {contextSlot && <SlotContent target={contextSlot}>
         <ComposerContextHeader
           isActive={isActive}
           pluginError={pluginError}
@@ -1120,9 +1124,8 @@ function ChatComposerImpl({
           draftActive={input.length > 0}
           queueItems={queueItems}
           queueEditable={queueEditable}
-        />,
-        contextSlot,
-      )}
+        />
+      </SlotContent>}
       {delayedModal?.kind === "create" && (
         <DelayedMessageModal
           target={delayedModal}

@@ -22,7 +22,7 @@ function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance 
     title: "Video Studio",
     saved: true,
     source: { kind: "dir", path: "/apps/video-studio" },
-    serve_url: "http://127.0.0.1:45123/apps/app-video/index.html",
+    serve_url: "http://127.0.0.1:45123/apps/app-video/index.html", frame_url: "http://127.0.0.1:45123/apps/app-video/index.html",
     controller_tab_id: "tab-studio",
     controller_tab_title: "Studio",
     revision: 1,
@@ -237,6 +237,7 @@ describe("WorkspaceAppView area Ask", () => {
           window.dispatchEvent(
             new MessageEvent("message", {
               source: fakeFrameWindow as unknown as MessageEventSource,
+              origin: "http://127.0.0.1:45123",
               data: {
                 protocol: "domios.app/1",
                 type: "domios:inspect-result",
@@ -507,6 +508,7 @@ describe("WorkspaceAppView area Ask", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameA as unknown as MessageEventSource,
+          origin: "http://127.0.0.1:45123",
           data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
         }),
       );
@@ -518,6 +520,7 @@ describe("WorkspaceAppView area Ask", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: fakeFrameA as unknown as MessageEventSource,
+          origin: "http://127.0.0.1:45123",
           data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
         }),
       );

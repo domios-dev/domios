@@ -151,3 +151,38 @@ fn format_inspect_outline_renders_states_agent_id_folds_and_warnings() {
     assert_eq!(lines[5], "Warnings (1):");
     assert_eq!(lines[6], "- unnamed button at [84%,2% 3%x4%]");
 }
+
+fn desktop_frame(frame_id: &str, focused: bool, last_active_at: u64) -> InspectFrameRegistration {
+    InspectFrameRegistration {
+        frame_id: frame_id.into(),
+        client_kind: InspectClientKind::Desktop,
+        focused,
+        last_active_at,
+    }
+}
+
+#[test]
+fn a_frame_that_missed_a_deadline_stays_askable_behind_fresh_frames() {
+    let hub = InspectRelayHub::default();
+    hub.upsert_frame("app_1", desktop_frame("slow", true, 200))
+        .expect("upsert frame");
+    hub.mark_stale("app_1", "slow");
+    assert_eq!(
+        hub.select_frame("app_1").map(|frame| frame.frame_id),
+        Some("slow".to_string())
+    );
+
+    hub.upsert_frame("app_1", desktop_frame("other", false, 100))
+        .expect("upsert frame");
+    assert_eq!(
+        hub.select_frame("app_1").map(|frame| frame.frame_id),
+        Some("other".to_string())
+    );
+
+    hub.upsert_frame("app_1", desktop_frame("slow", true, 300))
+        .expect("upsert frame");
+    assert_eq!(
+        hub.select_frame("app_1").map(|frame| frame.frame_id),
+        Some("slow".to_string())
+    );
+}

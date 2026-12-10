@@ -1,28 +1,48 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { TAB_BAR_CONTROL_H } from "./tabBarConstants";
 
-function useHeaderOverflow(isActive: boolean) {
-  const [chips] = useState(() => document.createElement("div"));
+function useHeaderOverflow(isActive: boolean, isFocused: boolean) {
+  // One owned chips node moved into the in-tree panel; a portal container would cost every mounted tab a React listener set.
+  const chipsRef = useRef<HTMLDivElement>(null);
   const inlineSlot = useRef<HTMLDivElement>(null);
   const panelSlot = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [count, setCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [paneWidth, setPaneWidth] = useState(0);
-  const open = expanded && isActive;
+  const open = expanded && isActive && isFocused;
 
-  useEffect(() => { if (!isActive) setExpanded(false); }, [isActive]);
+  useEffect(() => { if (!isActive || !isFocused) setExpanded(false); }, [isActive, isFocused]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof Node && trigger.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-anchored-popover]") !== null) return;
+      setExpanded(false);
+    };
+    const onBlur = () => setExpanded(false);
+    document.addEventListener("focusin", onFocusIn, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [open]);
 
   useLayoutEffect(() => {
     const inline = inlineSlot.current;
+    const chips = chipsRef.current;
     const slot = open ? panelSlot.current : inline;
     const actions = inline?.parentElement;
-    if (!slot || !inline || !actions) return;
-    slot.append(chips);
-    if (!isActive) return () => { chips.remove(); };
+    if (!slot || !inline || !actions || !chips) return;
+    if (chips.parentElement !== slot) slot.append(chips);
+    const restore = () => { if (chips.parentElement !== inline) inline.append(chips); };
+    if (!isActive) return restore;
     if (open) panelSlot.current?.focus({ preventScroll: true });
 
     const bar = inline.closest(".ct-tab-top-bar");
@@ -40,17 +60,19 @@ function useHeaderOverflow(isActive: boolean) {
       const items = Array.from(chips.children);
       const boxes = items.map(item => item.getBoundingClientRect());
       const occupied = boxes.filter(box => box.width > 0);
+      const firstBox = occupied.find(box => box.height > 0);
       const gap = parseFloat(getComputedStyle(chips).columnGap) || 0;
       const required = occupied.reduce((width, box) => width + box.width, 0) + gap * Math.max(0, occupied.length - 1);
       const triggerSpace = trigger.current
         ? trigger.current.getBoundingClientRect().width + (parseFloat(getComputedStyle(actions).columnGap) || 0)
         : 0;
-      const allFit = required <= bounds.width + triggerSpace + 0.5;
+      const allFit = trigger.current !== null && required <= bounds.width + triggerSpace + 0.5;
       let clipped = 0;
       items.forEach((item, index) => {
         const box = boxes[index];
+        const wrapped = firstBox !== undefined && box.top >= firstBox.bottom - 0.5;
         const hidden = !allFit && box.width > 0
-          && (box.top - bounds.top >= TAB_BAR_CONTROL_H || box.right > bounds.right + 0.5);
+          && (wrapped || box.right > bounds.right + 0.5);
         if (item.hasAttribute("data-tab-chip-clipped") !== hidden) {
           item.toggleAttribute("data-tab-chip-clipped", hidden);
         }
@@ -58,13 +80,19 @@ function useHeaderOverflow(isActive: boolean) {
       });
       setCount(clipped);
     };
-    const sizes = new ResizeObserver(measure);
+    let observed = false;
+    const sizes = new ResizeObserver(() => {
+      // The first delivery after (re)observing replaces a synchronous measure; it still commits before paint.
+      if (observed) measure();
+      else flushSync(measure);
+      observed = true;
+    });
     const watch = () => {
       sizes.disconnect();
+      observed = false;
       if (bar) sizes.observe(bar);
       sizes.observe(inline);
       for (const item of chips.children) sizes.observe(item);
-      measure();
     };
     const mutations = new MutationObserver(watch);
     mutations.observe(chips, { childList: true, subtree: true, characterData: true });
@@ -72,20 +100,28 @@ function useHeaderOverflow(isActive: boolean) {
     return () => {
       sizes.disconnect();
       mutations.disconnect();
-      chips.remove();
+      restore();
     };
-  }, [chips, isActive, open]);
+  }, [isActive, open]);
 
-  return { chips, inlineSlot, panelSlot, trigger, count, open, paneWidth, setExpanded };
+  return { chipsRef, inlineSlot, panelSlot, trigger, count, open, paneWidth, setExpanded };
 }
 
-export function TabHeaderOverflow({ children, isActive }: { children: ReactNode; isActive: boolean }) {
-  const { chips, inlineSlot, panelSlot, trigger, count, open, paneWidth, setExpanded } = useHeaderOverflow(isActive);
+export function TabHeaderOverflow({
+  children,
+  isActive,
+  isFocused = isActive,
+}: {
+  children: ReactNode;
+  isActive: boolean;
+  isFocused?: boolean;
+}) {
+  const { chipsRef, inlineSlot, panelSlot, trigger, count, open, paneWidth, setExpanded } = useHeaderOverflow(isActive, isFocused);
   const panelId = useId();
   const label = open ? "Hide tab details" : `Show all ${count} hidden details`;
 
   return <>
-    <div ref={inlineSlot} className="ct-tab-top-bar__bubbles flex min-w-0 flex-1" />
+    <div ref={inlineSlot} className="ct-tab-top-bar__bubbles flex min-w-0 flex-1"><div ref={chipsRef}>{children}</div></div>
     {count > 0 && <>
       <button
         ref={trigger}
@@ -102,6 +138,7 @@ export function TabHeaderOverflow({ children, isActive }: { children: ReactNode;
         +{count}<ChevronDown size={12} aria-hidden />
       </button>
       <AnchoredPopover
+        inline
         open={open}
         anchor={trigger}
         placement="bottom-end"
@@ -120,6 +157,5 @@ export function TabHeaderOverflow({ children, isActive }: { children: ReactNode;
         />
       </AnchoredPopover>
     </>}
-    {createPortal(children, chips)}
   </>;
 }

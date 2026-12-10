@@ -51,7 +51,7 @@ function makeActive(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstan
     title: "Agent Office 3D",
     saved: true,
     source: { kind: "dir", path: "/apps/office" },
-    serve_url: "http://127.0.0.1:45000/index.html",
+    serve_url: "http://127.0.0.1:45000/index.html", frame_url: "http://127.0.0.1:45000/index.html",
     controller_tab_id: null,
     scope: team1,
     revision: 1,

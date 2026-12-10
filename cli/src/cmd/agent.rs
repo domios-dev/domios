@@ -696,18 +696,19 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
                     std::env::var("CODETERM_LANE_BASE").ok(),
                 )
             };
-            let (branch, sha, changed_files) = match crate::cmd::report_guard::enrich_ready_report(
-                task_scope.as_ref(),
-                status,
-                branch,
-                sha,
-                report_base,
-                changed_files,
-                acknowledge_dirty,
-            ) {
-                Ok(fields) => fields,
-                Err(refusal) => handle_report_refusal(client, json, body, refusal),
-            };
+            let (branch, sha, changed_files, resolved_base) =
+                match crate::cmd::report_guard::enrich_ready_report_with_base(
+                    task_scope.as_ref(),
+                    status,
+                    branch,
+                    sha,
+                    report_base,
+                    changed_files,
+                    acknowledge_dirty,
+                ) {
+                    Ok(fields) => fields,
+                    Err(refusal) => handle_report_refusal(client, json, body, refusal),
+                };
             if acknowledge_dirty && !canonical_writer {
                 if let Some(ref files) = changed_files {
                     if !files.is_empty() {
@@ -739,7 +740,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
             if let Some(s) = sha {
                 body["sha"] = serde_json::json!(s);
             }
-            if let Some(b) = base_for_report {
+            if let Some(b) = resolved_base.or(base_for_report) {
                 body["base"] = serde_json::json!(b);
             }
             if let Some(cf) = changed_files {

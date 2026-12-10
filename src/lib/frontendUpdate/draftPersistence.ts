@@ -16,13 +16,26 @@ export class DraftPersistence {
   private readonly errors = new Map<string, Error>();
   private readonly consecutiveFailures = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
+  private readonly scopedListeners = new Map<string, Set<() => void>>();
   private loading?: Promise<void>;
   private loaded = false;
   private pruneRevision = 0;
 
   constructor(private readonly storage: DraftStorage) {}
 
-  subscribe = (listener: () => void): (() => void) => {
+  subscribe = (listener: () => void, scope?: string): (() => void) => {
+    if (scope !== undefined) {
+      let bucket = this.scopedListeners.get(scope);
+      if (!bucket) {
+        bucket = new Set();
+        this.scopedListeners.set(scope, bucket);
+      }
+      bucket.add(listener);
+      return () => {
+        bucket!.delete(listener);
+        if (bucket!.size === 0) this.scopedListeners.delete(scope);
+      };
+    }
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
@@ -33,7 +46,17 @@ export class DraftPersistence {
 
   repeatedlyFailed(scope: string): boolean { return this.failureCount(scope) >= REPEATED_DRAFT_FAILURE_THRESHOLD; }
 
-  private emit(): void { for (const listener of this.listeners) listener(); }
+  private emit(scope?: string): void {
+    for (const listener of this.listeners) listener();
+    if (scope !== undefined) {
+      const bucket = this.scopedListeners.get(scope);
+      if (bucket) for (const listener of bucket) listener();
+      return;
+    }
+    for (const bucket of this.scopedListeners.values()) {
+      for (const listener of bucket) listener();
+    }
+  }
 
   initialize(): Promise<void> {
     this.loading ??= this.storage.read().then(records => {
@@ -54,7 +77,7 @@ export class DraftPersistence {
     if (this.records.get(scope) === value && !this.errors.has(scope)) return;
     this.records.set(scope, value);
     this.enqueue(scope, value);
-    this.emit();
+    this.emit(scope);
   }
 
   private enqueue(scope: string, value: string | null): void {
@@ -76,9 +99,9 @@ export class DraftPersistence {
         write.pending = false;
         try {
           await this.storage.write(scope, value);
-          this.errors.delete(scope);
-          this.consecutiveFailures.delete(scope);
-          this.emit();
+          const hadError = this.errors.delete(scope);
+          const hadFailures = this.consecutiveFailures.delete(scope);
+          if (hadError || hadFailures) this.emit(scope);
         } catch (error) {
           const failure = error instanceof Error ? error : new Error(String(error));
           this.errors.set(scope, failure);
@@ -87,7 +110,7 @@ export class DraftPersistence {
           if (DEV_BUILD) console.debug("[draft-persistence] Draft save failed", { scope, failures, error: failure });
           write.pending = true;
           failedRevision = revision;
-          this.emit();
+          this.emit(scope);
           if (write.revision !== revision) continue;
           break;
         }

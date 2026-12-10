@@ -137,6 +137,30 @@ pub struct ChatMsgEvent<'a> {
     pub offset: Option<u64>,
     pub source_session_id: Option<&'a str>,
     pub session_binding_nonce: Option<&'a str>,
+    /// In-place growth of rows this stream already sent in full; a client applies one only
+    /// when its stored field has exactly the stated base, otherwise it recovers the full row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub appends: Option<&'a [ChatRowAppend]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatRowAppendField {
+    Content,
+    ToolResult,
+}
+
+/// `base_len` counts UTF-16 code units and `base_hash` is the shared live-row hash of the
+/// field value the append extends; every other row field equals the previous emission.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+pub struct ChatRowAppend {
+    pub id: String,
+    pub seq: i64,
+    pub field: ChatRowAppendField,
+    pub base_len: u64,
+    pub base_hash: String,
+    pub append: String,
 }
 
 #[derive(serde::Serialize, ts_rs::TS)]

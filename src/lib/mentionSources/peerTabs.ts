@@ -43,7 +43,7 @@ export function peerMentionTabs(inventory: MentionPeerInventory, peerId: string)
 type MentionPeerIdentity = Pick<PairedGeneral, "peerId" | "name" | "instanceName" | "installation">;
 export type PeerMentionResult = PeerMentionTab | "Ambiguous peer" | "Ambiguous tab" | undefined;
 
-function matchingPeers(peers: readonly MentionPeerIdentity[], ref: string): MentionPeerIdentity[] {
+export function matchingPeers<T extends MentionPeerIdentity>(peers: readonly T[], ref: string): T[] {
   const needle = ref.toLowerCase();
   const exact = peers.filter(peer => peer.peerId === ref || peer.installation?.installation_id === ref);
   if (exact.length) return exact;

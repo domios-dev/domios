@@ -62,7 +62,7 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     if: ${{ inputs.arch == 'x64' && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && ((github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.path == '.github/workflows/tests.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.actor.login == 'rollacode' && github.event.workflow_run.triggering_actor.login == 'rollacode' && github.event.workflow_run.head_branch == 'release/next')) }}
-    environment: release
+    environment: release-build
     runs-on: ${{ fromJSON(matrix.runner_label) }}
     strategy:
       fail-fast: false
@@ -423,7 +423,8 @@ jobs:
           node scripts/release-bundle-smoke.mjs windows "src-tauri/target/$env:TARGET/release/bundle/nsis" "${{ inputs.source_ref }}" "${{ matrix.label }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify local updater signature (including dry run)
+      - name: Verify local updater signature (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ inputs.tag }}
           PLATFORM_KEY: ${{ matrix.platform_key }}

@@ -26,7 +26,8 @@ export interface ChatSendTarget {
   expectedRecipient?: ExpectedChatRecipient;
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
-  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState } };
+  wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
+  writtenAtMs?: number };
 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
@@ -93,17 +94,40 @@ export function deliveryState(send: DeliverySend): DeliveryState {
   return send.status?.state === "held" ? "queued" : "sending";
 }
 
-/** Echoes are recorded from the rendered projection, so a hidden chat stays live until its sends settle. */
+/** Echoes are recorded from the rendered projection once a send has been written; held/queued sends flush via host status events without keeping hidden tabs live. */
 export function awaitsTranscriptEcho(sends: readonly DeliverySend[]): boolean {
   return sends.some((send) => {
     const state = deliveryState(send);
-    return !send.dismissed && state !== "delivered" && state !== "failed";
+    return !send.dismissed && state !== "delivered" && state !== "failed" && state !== "queued";
   });
 }
 
-export function deliveryPresentation(send: DeliverySend, claimed = false): DeliveryState {
+/** The ledger settles a user send `submit_unconfirmed` when its submit cycle ends, normally milliseconds before the
+    transcript evidence; within the submit-key recovery bound after the live write it reads as awaiting confirmation. */
+export const UNCONFIRMED_GRACE_MS = 10_000;
+
+function unconfirmedGraceEndsAt(send: DeliverySend): number | null {
+  return send.status?.state === "submit_unconfirmed" && !send.status.error && send.writtenAtMs != null
+    ? send.writtenAtMs + UNCONFIRMED_GRACE_MS : null;
+}
+
+/** The earliest moment a live unconfirmed send turns uncertain, so the view can redraw exactly then. */
+export function nextUnconfirmedGraceEnd(sends: readonly DeliverySend[], nowMs: number): number | null {
+  let next: number | null = null;
+  for (const send of sends) {
+    const end = send.dismissed ? null : unconfirmedGraceEndsAt(send);
+    if (end !== null && end > nowMs && (next === null || end < next)) next = end;
+  }
+  return next;
+}
+
+export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?: number): DeliveryState {
   const state = deliveryState(send);
   if (state === "queued" && claimed) return "sending";
+  if (state === "uncertain" && nowMs !== undefined) {
+    const graceEnd = unconfirmedGraceEndsAt(send);
+    if (graceEnd !== null && nowMs < graceEnd) return "written";
+  }
   return state === "sending" && send.status?.state === "written" ? "written" : state;
 }
 
@@ -131,7 +155,9 @@ function matchesDeliveryStatus(send: DeliverySend, status: ChatSendStatus): bool
   return Boolean(send.status?.send_id && send.status.send_id === status.send_id);
 }
 
-export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus): DeliverySend {
+/** `observedAtMs` marks a status this window received live; only a live `written` stamps the write time that
+    bounds the unconfirmed grace, never a restored, snapshot-read or re-announced one. */
+export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, observedAtMs?: number): DeliverySend {
   if (!matchesDeliveryStatus(send, status)) return send;
   if (send.status?.ledger_id === status.ledger_id && send.status.sequence > status.sequence) return send;
   if (send.status?.state === "delivered" && status.state !== "delivered") return send;
@@ -143,6 +169,10 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus):
   const mergedSystemSend = mergeSystemSend(send.status?.system_send, status.system_send, send.status?.send_id === status.send_id);
   const nextStatus = mergedSystemSend === status.system_send ? status : { ...status, system_send: mergedSystemSend };
   if (sameDeliveryStatus(send.status, nextStatus)) return send;
+  const awaitingEvidence = (state?: ChatSendStatus["state"]) => state === "written" || state === "submit_unconfirmed";
+  const writtenAtMs = !awaitingEvidence(nextStatus.state) ? undefined
+    : awaitingEvidence(send.status?.state) ? send.writtenAtMs
+      : nextStatus.state === "written" ? observedAtMs : undefined;
   return {
     ...send,
     ...(nextStatus.state === "failed" && nextStatus.error === "user_cancelled_queued_send" ? { dismissed: true } : {}),
@@ -155,10 +185,17 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus):
     requestUncertain: false,
     remoteFailure: undefined,
     echo: nextStatus.state === "failed" ? undefined : send.echo,
+    ...(writtenAtMs !== undefined || send.writtenAtMs !== undefined ? { writtenAtMs } : {}),
   };
 }
 
 export type AdmissionEvidence = "present" | "absent" | "unknown" | "not_applicable";
+
+/** Only a send whose request this window no longer owns needs admission evidence; one still being prepared or
+    requested has sent nothing yet, so its absence from the ledger proves no uncertainty. */
+export function needsAdmissionEvidence(send: DeliverySend, ownedHere: boolean): boolean {
+  return !ownedHere && !send.dismissed && !send.status && !send.admissionSettled && Boolean(send.correlationId);
+}
 
 export function reconcileAdmissionEvidence(send: DeliverySend, evidence: AdmissionEvidence): DeliverySend {
   if (send.status || deliveryState(send) === "delivered" || deliveryState(send) === "failed") return send;
@@ -174,7 +211,10 @@ export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly
   if (!send.status || deliveryState(send) === "delivered"
     || statuses.some((status) => status.send_id === send.status?.send_id)) return send;
   if (send.status.state === "written") {
-    return { ...send, status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
+    // A ledger that no longer lists the write leaves no evidence to wait for, so no grace survives it.
+    const { writtenAtMs, ...unstamped } = send;
+    return { ...(writtenAtMs === undefined ? send : unstamped),
+      status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
   }
   return send.status.state === "failed" ? { ...send, status: undefined } : send;
 }
@@ -197,6 +237,12 @@ function ownsBubble(send: DeliverySend, row: NormalizedChatMessage): boolean {
 function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
   return (!send.matchedRow || outsideClaimedRecordSpace(row, send.matchedRow)) && deliveryState(send) !== "failed"
     && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
+}
+
+/** Zero-allocation single-send predicate matching `sendsForRow([send], row).length > 0`. */
+export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
+  if (row.type !== "user" && row.type !== "local_command") return false;
+  return ownsBubble(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row) || echoesRow(send, row);
 }
 
 /** Every send a row settles: one merged record can carry several, while a local bubble belongs to its send alone. */
@@ -298,6 +344,7 @@ export function canEditChatSend(send: DeliverySend): boolean {
 export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
+  if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
   return rows.flatMap((row) => {
     const settled = sendsForRow(reconciled, row);

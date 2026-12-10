@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatLayoutScrollTarget, chatScrollWriteTarget, shouldCaptureChatAnchor, shouldRevealNewerChatRows } from "./chatScrollDecisions";
+import { chatLayoutScrollTarget, chatScrollWriteTarget, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows } from "./chatScrollDecisions";
 import { chatViewportModeAfterScroll } from "./chatViewport";
 
 const before = { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 };
@@ -109,4 +109,19 @@ test("newer-page reveal waits until both active scrolling and gesture ownership 
   assert.equal(shouldRevealNewerChatRows({ ...settled, atBottom: false }), false);
   assert.equal(shouldRevealNewerChatRows({ ...settled, newerCount: 0 }), false);
   assert.equal(shouldRevealNewerChatRows({ ...settled, mode: "pinned" }), false);
+});
+
+test("a viewport write that moved nothing the window reads needs no new viewport read", () => {
+  const notice = { ...before, pinned: true };
+  assert.equal(shouldNotifyChatViewportChange(null, notice, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice }, false), false);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, scrollTop: 601 }, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, scrollHeight: 1100 }, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, clientHeight: 0 }, false), true);
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice, pinned: false }, false), true);
+});
+
+test("a write that restores the last notified geometry is still read: the window may have read other geometry since", () => {
+  const notice = { ...before, pinned: true };
+  assert.equal(shouldNotifyChatViewportChange(notice, { ...notice }, true), true);
 });

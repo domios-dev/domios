@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isByteResumeCursor, resumeChatCursor, type ChatResumeDelta } from "./chatResume";
+import { isByteResumeCursor, RESUME_TAIL_ROW_LIMIT, resumeChatCursor, type ChatResumeDelta } from "./chatResume";
 
 const delta = (cursor: string): ChatResumeDelta => ({ messages: [], start_offset: 1, offset: 2,
   source_session_id: "supplied-session", session_binding_nonce: "supplied-nonce", cursor });
@@ -91,4 +91,48 @@ test("a caught-up response at the replay budget keeps the existing lease", async
   }, () => {}, () => true);
   assert.equal(outcome, "caught_up");
   assert.equal(reads, 8);
+});
+
+test("large unseen backlog jumps to tail snapshot without flashing intermediate pages", async () => {
+  let reads = 0;
+  let adoptions = 0;
+  const rows = (count: number) => Array.from({ length: count }, (_, index) => ({
+    id: `m-${reads}-${index}`,
+    type: "assistant" as const,
+    content: `row-${index}`,
+  }));
+  const outcome = await resumeChatCursor(
+    "0",
+    async () => {
+      reads++;
+      return {
+        kind: "resumed",
+        deltas: [{ ...delta(String(reads)), messages: rows(RESUME_TAIL_ROW_LIMIT + 50) }],
+        caught_up: false,
+      };
+    },
+    () => { adoptions++; },
+    () => true,
+    { maxRows: RESUME_TAIL_ROW_LIMIT },
+  );
+  assert.equal(outcome, "attach");
+  assert.equal(reads, 1, "stops immediately once unseen rows exceed the tail window");
+  assert.equal(adoptions, 0, "no intermediate history page is adopted before falling back to tail snapshot");
+});
+
+test("multi-page replay that hits the page budget adopts zero intermediate pages", async () => {
+  let reads = 0;
+  let adoptions = 0;
+  const outcome = await resumeChatCursor(
+    "0",
+    async () => {
+      reads++;
+      return { kind: "resumed", deltas: [delta(String(reads))], caught_up: false };
+    },
+    () => { adoptions++; },
+    () => true,
+  );
+  assert.equal(outcome, "attach");
+  assert.equal(reads, 8);
+  assert.equal(adoptions, 0);
 });

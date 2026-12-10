@@ -3,8 +3,10 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
-import { TabItem } from "./TabItem";
-import type { Tab } from "../../lib/types";
+import { GeneralListContext, TabItem } from "./TabItem";
+import { setSidebarMachineFilter } from "./sidebarMachineFilter";
+import { setAgentDescriptors } from "../../lib/agentDescriptorCache";
+import type { ProviderDescriptor, Tab } from "../../lib/types";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -31,21 +33,33 @@ function tab(overrides: Partial<Tab>): Tab {
   };
 }
 
-async function renderTab(value: Tab) {
+async function renderTab(
+  value: Tab,
+  options: {
+    isActive?: boolean;
+    inGeneralList?: boolean;
+    observedMachine?: { peerId: string; name: string; availability: "online" };
+  } = {},
+) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
+  const item = (
+    <TabItem
+      tab={value}
+      index={0}
+      isActive={options.isActive ?? false}
+      onClick={() => {}}
+      onClose={() => {}}
+      canClose={false}
+      workspaceId="general"
+      hasAgent={Boolean(value.agent_type)}
+      observedMachine={options.observedMachine}
+    />
+  );
   await act(async () => {
     root.render(
-      <TabItem
-        tab={value}
-        index={0}
-        isActive={false}
-        onClick={() => {}}
-        onClose={() => {}}
-        canClose={false}
-        workspaceId="general"
-      />,
+      options.inGeneralList ? <GeneralListContext.Provider value>{item}</GeneralListContext.Provider> : item,
     );
   });
   return { host, root };
@@ -70,6 +84,42 @@ async function main() {
     "Team Orchestrator label uses normal title case",
   );
   await act(async () => orchestrator.root.unmount());
+
+  setSidebarMachineFilter("local");
+  setAgentDescriptors([
+    {
+      schema_version: 1,
+      id: "claude",
+      display_name: "Claude Code",
+      transport: "pty",
+      system_prompt_delivery: "cli_flag",
+      settings_schema: {},
+      notifications_schema: {},
+      supports_lazy_skills: false,
+      has_hooks: false,
+      available_models: [],
+      icon_svg: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>',
+    },
+  ] as unknown as ProviderDescriptor[]);
+  try {
+    const remoteGeneral = await renderTab(
+      tab({ id: "mesh:peer-air/main", title: "Domios", role: "Manager", role_profile: "general_agent", protected: true, agent_type: "claude" }),
+      { isActive: true, inGeneralList: true, observedMachine: { peerId: "peer-air", name: "air", availability: "online" } },
+    );
+    const row = remoteGeneral.host.querySelector<HTMLElement>('[data-testid="tab-item"]');
+    const button = remoteGeneral.host.querySelector<HTMLButtonElement>('button[aria-current="page"]');
+    const icon = remoteGeneral.host.querySelector<HTMLElement>('[data-testid="tab-tab-icon"] [role="img"]');
+    assert(row && !row.hidden, "active remote General row stays visible under the default local filter");
+    assert(button?.getAttribute("aria-description") === "General Agent", "remote General keeps General Agent description");
+    assert(button?.getAttribute("aria-label")?.includes("air"), "remote General accessible name includes its machine");
+    assert(remoteGeneral.host.querySelector('[data-testid="tab-subline"]')?.textContent === "air", "remote General subline names its machine");
+    assert(icon?.getAttribute("aria-label") === "Claude Code", "remote General icon exposes its own provider name");
+    assert(icon?.getAttribute("title") === null, "remote General icon keeps native title unset beside RemoteTabIcon tooltip");
+    await act(async () => remoteGeneral.root.unmount());
+  } finally {
+    setAgentDescriptors([]);
+    setSidebarMachineFilter("local");
+  }
 }
 
 void main();

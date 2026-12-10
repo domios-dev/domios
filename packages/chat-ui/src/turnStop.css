@@ -15,7 +15,21 @@
 .ct-turn-stop[data-tone="error"] { --stop-tone: var(--ct-red); }
 .ct-turn-stop__mark { flex: none; margin-top: 1px; color: color-mix(in srgb, var(--stop-tone) 80%, var(--ct-muted-fg)); }
 .ct-turn-stop__body { flex: 1; min-width: 0; }
-.ct-turn-stop__title { color: var(--ct-fg); font-size: 13px; font-weight: 600; line-height: 1.4; }
+.ct-turn-stop__header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ct-turn-stop__title { color: var(--ct-fg); font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.ct-turn-stop__count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  color: color-mix(in srgb, var(--stop-tone, var(--ct-yellow)) 85%, var(--ct-fg));
+  background: color-mix(in srgb, var(--stop-tone, var(--ct-yellow)) 14%, transparent);
+}
 .ct-turn-stop__hint { margin-top: 2px; color: var(--ct-muted-fg); font-size: 12px; line-height: 1.45; }
 .ct-turn-stop__details { margin-top: 6px; font-size: 11.5px; color: var(--ct-muted-fg); }
 .ct-turn-stop__details > summary { cursor: pointer; width: fit-content; list-style: none; }

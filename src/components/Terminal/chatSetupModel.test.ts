@@ -29,6 +29,19 @@ test("a chat launch that failed before any session reports failure instead of lo
   assert.equal(chatSetupView({ ...unbound, agent_booting: true }).kind, "starting");
 });
 
+test("a tab that booted successfully does not surface a previous boot_failure_reason on a later runtime failure", () => {
+  const degraded = { state: "degraded" as const, epoch: 3, failureCode: "provider_refused" as const, reason: "current-runtime-failure" };
+  const clearedAfterBoot = {
+    backing: { kind: "chat_backend" as const, plugin_id: "opaque", session_id: "" },
+    boot_stage: "shell_ready" as const,
+    boot_failure_reason: null,
+    agent_runtime_state: degraded,
+  };
+  assert.deepEqual(chatSetupView(clearedAfterBoot), { kind: "launch_failed", reason: "current-runtime-failure" });
+  const staleAfterBoot = { ...clearedAfterBoot, boot_failure_reason: "stale-old-boot-failure" };
+  assert.deepEqual(chatSetupView(staleAfterBoot), { kind: "launch_failed", reason: "current-runtime-failure" });
+});
+
 test("a pending runtime deadline keeps startup until a transcript attaches or runtime recovers", () => {
   const pending = { boot_stage: "agent_ready" as const, session_bound: true,
     agent_runtime_state: { state: "degraded" as const, epoch: 2, reason: "Deadline: opaque" } };

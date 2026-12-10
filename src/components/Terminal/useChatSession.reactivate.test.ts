@@ -621,6 +621,128 @@ async function main(): Promise<void> {
     }
   }
 
+  {
+    // Lock items-mode disjoint forward jump + buffered live event flush order while attaching.
+    const { readTranscriptWindow, transcriptWindowKey } = await import("./transcriptStore");
+    const { transcriptBackfillCursor } = await import("@codeterm/chat-core");
+    const tabId = `items-race-${(fakeServerSequence += 1)}`;
+    let handler: ChatHandler | null = null;
+    let startCall = 0;
+    let releaseSecondStart!: () => void;
+    const secondStartGate = new Promise<void>((resolve) => {
+      releaseSecondStart = resolve;
+    });
+    const observedFollowTails: Array<unknown> = [];
+    (bridge as unknown as {
+      __setListenForTest: (fn: unknown) => void;
+      __setInvokeForTest: (fn: unknown) => void;
+    }).__setListenForTest(async (_event: string, nextHandler: ChatHandler) => {
+      handler = nextHandler;
+      return () => {
+        if (handler === nextHandler) handler = null;
+      };
+    });
+    (bridge as unknown as {
+      __setInvokeForTest: (fn: unknown) => void;
+    }).__setInvokeForTest(async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_start") {
+        startCall += 1;
+        observedFollowTails.push(args.followTail);
+        if (startCall === 1) {
+          return {
+            text: "",
+            offset_kind: "items",
+            start_offset: 0,
+            offset: 200,
+            pending: false,
+            messages: [msg("old-0", "old-0", "1"), msg("old-199", "old-199", "2")],
+            source_session_id: "sid-items",
+            session_binding_nonce: "nonce-items",
+            subscription_id: args.subscriptionId,
+          };
+        }
+        await secondStartGate;
+        return {
+          text: "",
+          offset_kind: "items",
+          start_offset: 1800,
+          offset: 2000,
+          pending: false,
+          messages: [msg("tail-1800", "tail-1800", "1800"), msg("tail-1999", "tail-1999", "1999")],
+          source_session_id: "sid-items",
+          session_binding_nonce: "nonce-items",
+          subscription_id: args.subscriptionId,
+        };
+      }
+      if (command === "chat_resume") return { kind: "unsupported", source_kind: "items" };
+      return {};
+    });
+
+    let messagesView: NormalizedChatMessage[] = [];
+    const followRef = { current: true };
+    function ItemsHarness({ active }: { active: boolean }) {
+      const session = useChatSession({
+        tabId,
+        agentSessionId: "sid-items",
+        sessionBindingNonce: "nonce-items",
+        active,
+        followTailRef: followRef,
+      });
+      messagesView = session.allMessages;
+      return null;
+    }
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(ItemsHarness, { active: true })); });
+    await flush();
+    assert(messagesView.map((m) => m.id).join(",") === "old-0,old-199", "initial items window loaded");
+
+    // Deactivate and reactivate so a disjoint [1800..2000) snapshot is in flight.
+    await act(async () => { root.render(createElement(ItemsHarness, { active: false })); });
+    await flush();
+    await act(async () => { root.render(createElement(ItemsHarness, { active: true })); });
+    await flush();
+    assert(startCall === 2, "reactivation starts second items snapshot");
+
+    // Emit a racing live item while attaching before the disjoint snapshot resolves.
+    act(() => {
+      handler?.({
+        payload: {
+          tab_id: tabId,
+          messages: [msg("live-2000", "live-2000", "2000")],
+          source_session_id: "sid-items",
+          session_binding_nonce: "nonce-items",
+        },
+      });
+    });
+
+    // Release the disjoint snapshot: stale [0..200) drops, [1800..2000) + racing live-2000 survive.
+    releaseSecondStart();
+    await flush();
+    const ids = messagesView.map((m) => m.id);
+    assert(!ids.includes("old-0") && !ids.includes("old-199"), `stale pre-gap items dropped (${ids.join(",")})`);
+    assert(ids.includes("tail-1800") && ids.includes("tail-1999"), `tail snapshot items kept (${ids.join(",")})`);
+    assert(ids.includes("live-2000"), `racing live item buffered during attach survives disjoint items jump (${ids.join(",")})`);
+    assert(
+      ids.indexOf("tail-1999") < ids.indexOf("live-2000"),
+      `buffered live item flushes after the disjoint items snapshot (${ids.join(",")})`,
+    );
+    const cursor = transcriptBackfillCursor(readTranscriptWindow(transcriptWindowKey(tabId, "sid-items")).transcript);
+    assert(cursor === 1800, `items backfill cursor stays at 1800 (got ${cursor})`);
+
+    // Detached reactivation passes followTail: false on chat_start.
+    followRef.current = false;
+    await act(async () => { root.render(createElement(ItemsHarness, { active: false })); });
+    await flush();
+    await act(async () => { root.render(createElement(ItemsHarness, { active: true })); });
+    await flush();
+    assert(observedFollowTails[observedFollowTails.length - 1] === false, "detached chat_start sends followTail=false");
+
+    await act(async () => root.unmount());
+    host.remove();
+  }
+
   console.log("chat reactivation lifecycle checks passed");
 }
 

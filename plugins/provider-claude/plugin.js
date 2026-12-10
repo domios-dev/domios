@@ -829,9 +829,34 @@ function parseSwitchConfirmationPrompt(screen, selection) {
   return { question: before[questionIndex].trim(), options: [[first[3], "1"], [second[3], "2"]] };
 }
 
+// plugins/provider-claude/src/frameEdges.ts
+var patterns = /* @__PURE__ */ new Map();
+function trimFrameEdges(row, glyphs) {
+  const { leading, lastContent } = edgePatterns(glyphs);
+  leading.lastIndex = 0;
+  const lead = leading.exec(row);
+  const start = lead ? lead[0].length : 0;
+  if (start === row.length) return "";
+  const last = lastContent.exec(row);
+  const end = last ? last.index + 1 : row.length;
+  return start === 0 && end === row.length ? row : row.slice(start, end);
+}
+function edgePatterns(glyphs) {
+  let found = patterns.get(glyphs);
+  if (!found) {
+    found = {
+      leading: new RegExp(`[\\s${glyphs}]+`, "y"),
+      lastContent: new RegExp(`[^\\s${glyphs}][\\s${glyphs}]*$`)
+    };
+    patterns.set(glyphs, found);
+  }
+  return found;
+}
+
 // plugins/provider-claude/src/externalImports.ts
 function claudeExternalImportsPrompt(screen) {
-  const rows = String(screen || "").replace(/\r\n?/g, "\n").split("\n").map((row) => row.replace(/^[\s│┃║─━═]+|[\s│┃║─━═]+$/g, ""));
+  if (String(screen || "").toLowerCase().indexOf("claude.md") === -1) return null;
+  const rows = String(screen || "").replace(/\r\n?/g, "\n").split("\n").map((row) => trimFrameEdges(row, "\u2502\u2503\u2551\u2500\u2501\u2550"));
   while (rows.length && !rows[rows.length - 1]) rows.pop();
   const footer = rows.length - 1;
   if (!/^Enter\s+to\s+confirm\s*[·•]\s*Esc\s+to\s+cancel$/i.test(rows[footer] || "")) return null;
@@ -2175,7 +2200,8 @@ function extractCanonicalEdits(input) {
 function cleanToolText(value, fallback) {
   const text2 = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
   if (!text2) return fallback;
-  return text2.length > 120 ? text2.slice(0, 117) + "..." : text2;
+  const chars = [...text2];
+  return chars.length > 120 ? chars.slice(0, 117).join("") + "..." : text2;
 }
 
 // plugins/provider-claude/src/subagents.ts
@@ -2374,12 +2400,12 @@ function* subAgentUsageSources(sessionFilePath, sessionId) {
 }
 
 // plugins/provider-claude/src/folderTrust.ts
-var FRAME_EDGES = /^[\s│┃║╭╮╰╯┌┐└┘╔╗╚╝─━═]+|[\s│┃║╭╮╰╯┌┐└┘╔╗╚╝─━═]+$/g;
+var FRAME_GLYPHS = "\u2502\u2503\u2551\u256D\u256E\u2570\u256F\u250C\u2510\u2514\u2518\u2554\u2557\u255A\u255D\u2500\u2501\u2550";
 var ENTER = "DQ==";
 var MOVE_DOWN = "G1tC";
 var MOVE_UP = "G1tB";
 function frameContent(line) {
-  return line.replace(FRAME_EDGES, "");
+  return trimFrameEdges(line, FRAME_GLYPHS);
 }
 function liveDialogRows(screen) {
   const rawRows = String(screen || "").split("\n");
@@ -2424,8 +2450,9 @@ function optionRow(row) {
   const pointed = pointerLabel(row);
   return { focused: pointed !== null, label: stripIndex(pointed !== null ? pointed : row) };
 }
+var LEADING_WORD = { yes: /^yes(?:$|[, .])/i, no: /^no(?:$|[, .])/i };
 function leadsWith(label, word) {
-  return new RegExp("^" + word + "(?:$|[, .])", "i").test(label);
+  return LEADING_WORD[word].test(label);
 }
 function claudeFolderTrustResponse(screen) {
   const rows = liveDialogRows(screen);
@@ -2466,6 +2493,7 @@ function answer(options, hasPath) {
   return [yes > focused ? MOVE_DOWN : MOVE_UP];
 }
 function claudeFolderTrustPrompt(screen) {
+  if (!mayHoldPathlessTrustPrompt(screen)) return null;
   const rows = liveDialogRows(screen);
   if (!rows) return null;
   const prompt = pathlessPrompt(rows);
@@ -2479,12 +2507,17 @@ function claudeFolderTrustPrompt(screen) {
   };
 }
 function claudeFolderTrustHighlightedOptionIndex(screen) {
+  if (!mayHoldPathlessTrustPrompt(screen)) return null;
   const rows = liveDialogRows(screen);
   if (!rows) return null;
   const prompt = pathlessPrompt(rows);
   if (!prompt || prompt.hasPath || prompt.choices.options.length !== 2) return null;
   if (prompt.choices.options.filter((option) => option.focused).length !== 1 || !hasFolderTrustPromptChoices(prompt.choices.options)) return null;
   return prompt.choices.options.findIndex((option) => option.focused);
+}
+function mayHoldPathlessTrustPrompt(screen) {
+  const lower = String(screen || "").toLowerCase();
+  return lower.indexOf("trust") !== -1 && lower.indexOf("enter") !== -1 && lower.indexOf("esc") !== -1;
 }
 function pathlessPrompt(rows) {
   const header = findTrustHeader(rows);
@@ -3404,6 +3437,7 @@ var plugin = {
   authStatusProbe,
   accountIdentity,
   tracksBackgroundWork: () => true,
+  pureScreenParsers: () => true,
   parseBackgroundWork,
   parseBackgroundToolCalls,
   reasoningEffortLaunchArgsForModel,

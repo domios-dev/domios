@@ -10,11 +10,12 @@ pub(crate) fn project_root(project: Option<String>) -> Result<PathBuf, String> {
 }
 
 fn main_worktree_root(cwd: &Path) -> Option<PathBuf> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .current_dir(cwd)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .output()
-        .ok()?;
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    codeterm_util::process_util::no_window_std(&mut command);
+    let out = command.output().ok()?;
     if !out.status.success() {
         return None;
     }

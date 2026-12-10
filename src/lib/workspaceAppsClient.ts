@@ -16,6 +16,7 @@ import type {
   OpenAppLinkSuccess,
   RevealWorkspaceAppPathResult,
   SavedWorkspaceApp,
+  WorkspaceAppPlacementResultResponse,
   WorkspaceAppStateResponse,
   WorkspaceAppsClient,
   WorkspaceAppsClientOverride,
@@ -291,8 +292,25 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
       if (targetPeer) return;
       await localJson("POST", `/api/apps/${encodeURIComponent(appId)}/inspect-result`, payload);
     },
-    async localOrigin() {
-      const res = await localJson<{ origin: string }>("GET", "/api/apps/local-origin");
+    updatePlacementHost(payload) {
+      return requestVoid("POST", "/api/apps/placement-host", payload, targetPeer);
+    },
+    submitPlacementResult(appId, payload) {
+      return requestJson<WorkspaceAppPlacementResultResponse>(
+        "POST",
+        `/api/apps/${encodeURIComponent(appId)}/placement-result`,
+        payload,
+        targetPeer,
+      );
+    },
+    async releaseLocalOrigin(peerId, appId, frameId) {
+      const query = new URLSearchParams({ peer: peerId, app: appId, frame: frameId });
+      await localJson("DELETE", `/api/apps/local-origin?${query}`);
+    },
+    async localOrigin(peerId, appId, frameId) {
+      const query = new URLSearchParams({ peer: peerId, app: appId });
+      if (frameId) query.set("frame", frameId);
+      const res = await localJson<{ origin: string }>("GET", `/api/apps/local-origin?${query}`);
       if (!res || typeof res.origin !== "string" || !res.origin) {
         throw new Error("Local daemon did not return an isolated workspace app origin");
       }

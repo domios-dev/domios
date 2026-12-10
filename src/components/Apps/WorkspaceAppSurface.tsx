@@ -388,11 +388,18 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
       data-morph-restore={morphRestoring ? "true" : undefined}
       data-edge-anchor={mode === "floating" && edgeAnchor && !dragging ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
-      aria-hidden={mode === "docked" && !visible ? true : undefined}
+      aria-hidden={!visible ? true : undefined}
+      data-content-motion={!visible ? "paused" : undefined}
       className={`workspace-app-surface is-${mode}${mode === "docked" && !visible ? " is-dock-hidden" : ""}`}
       style={surfaceStyle}
       onPointerDown={() => {
         if (mode === "floating") onBringToFront(app.app_id);
+      }}
+      // A click inside a native child webview never reaches the host; its slot takes focus instead.
+      onFocusCapture={(event) => {
+        if (mode === "floating" && event.target instanceof HTMLElement && event.target.hasAttribute("data-native-app-surface")) {
+          onBringToFront(app.app_id);
+        }
       }}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && event.animationName === "app-surface-morph-restore") {

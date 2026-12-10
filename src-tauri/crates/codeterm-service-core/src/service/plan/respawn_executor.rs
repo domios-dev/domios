@@ -35,7 +35,7 @@ impl<'a> From<&'a TaskRespawnDraft> for ExecutorSource<'a> {
 impl ServiceContext {
     pub fn retire_respawn_executor(&self, draft: &TaskRespawnDraft) -> Result<(), String> {
         self.retire_executor_with(draft.into(), TabCloseReason::AgentRunEnded, |tabs| {
-            self.terminate_executor_tabs(tabs)
+            self.terminate_executor_tabs(tabs, true)
         })
     }
 
@@ -132,7 +132,7 @@ impl ServiceContext {
                 reserve(mux, id)
             },
             || {
-                self.terminate_executor_tabs(&tabs)?;
+                self.terminate_executor_tabs(&tabs, false)?;
                 validate(&self.mux.read(), tab_id)?;
                 self.record_owner_worker_termination(tab)
             },
@@ -314,7 +314,9 @@ impl ServiceContext {
                 .ok();
             executor_close_refusal(tab, source, status.as_ref())
         })?;
-        self.retire_executor_with(source, reason, |tabs| self.terminate_executor_tabs(tabs))
+        self.retire_executor_with(source, reason, |tabs| {
+            self.terminate_executor_tabs(tabs, false)
+        })
     }
 
     fn close_terminal_worker_executor(
@@ -406,7 +408,7 @@ impl ServiceContext {
             &tab.id,
             reason,
             validate,
-            || self.terminate_executor_tabs(&tabs),
+            || self.terminate_executor_tabs(&tabs, false),
             |mux, id| {
                 validate(mux, id)?;
                 let current = mux.get_tab_mut(id).ok_or("orphan executor disappeared")?;
@@ -417,13 +419,18 @@ impl ServiceContext {
         Ok(true)
     }
 
-    fn terminate_executor_tabs(&self, tabs: &[Tab]) -> Result<(), String> {
+    fn terminate_executor_tabs(&self, tabs: &[Tab], strict_chat_close: bool) -> Result<(), String> {
         for tab in tabs {
             if tab.is_chat_backend() {
-                let receipt = self.chatbackend_close_confirmed(&tab.id)?;
+                let receipt = if strict_chat_close {
+                    self.chatbackend_close_confirmed(&tab.id)?
+                } else {
+                    self.chatbackend_close_for_tab_close(&tab.id)?
+                };
                 if receipt.tab_id != tab.id
-                    || tab.agent_session_id.as_deref() != Some(receipt.session_id.as_str())
-                    || tab.session_binding_nonce != receipt.binding_nonce
+                    || (strict_chat_close
+                        && (tab.agent_session_id.as_deref() != Some(receipt.session_id.as_str())
+                            || tab.session_binding_nonce != receipt.binding_nonce))
                 {
                     return Err("chat backend retirement receipt identity changed".into());
                 }

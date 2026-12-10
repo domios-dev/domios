@@ -26,6 +26,11 @@ export function normalizedTimelineMarker(message: ChatMessage): ChatTimelineMark
   }
   if (marker.kind === "history_gap") {
     const sessionId = cleanIntentText(marker.session_id);
+    if (marker.source === "backend_log") {
+      const cursor = marker.cursor;
+      if (!sessionId || (cursor != null && (typeof cursor !== "string" || cursor.length === 0))) return null;
+      return { kind: "history_gap", source: "backend_log", session_id: sessionId, before_offset: 0, ...(cursor ? { cursor } : {}) };
+    }
     const source = marker.source === "provider_session" || marker.source === "chat_backend" ? marker.source : null;
     const before = marker.before_offset;
     if (!sessionId || !source || typeof before !== "number" || !Number.isSafeInteger(before) || before <= 0) return null;

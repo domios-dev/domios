@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.14.51",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.55",
+  "minCodeterm": "1.24.2",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -93,7 +93,10 @@
         "sonnet",
         "fable"
       ],
-      "commandRuleFormat": "Bash({command}:*)",
+      "commandRuleFormats": [
+        "Bash({command}:*)",
+        "PowerShell({command} *)"
+      ],
       "allowRuleArgsFormat": [
         "--allowedTools",
         "{rule}"

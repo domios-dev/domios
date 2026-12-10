@@ -322,6 +322,21 @@ impl MultiplexerState {
         Ok(team.clone())
     }
 
+    pub fn set_team_workspace(&mut self, id: &str, workspace_id: String) -> Result<Team, String> {
+        if let Some(refusal) = self.item_write_lock(codeterm_entitlements::LimitKey::Teams, id) {
+            return Err(refusal.to_string());
+        }
+        if !self.workspaces.iter().any(|ws| ws.id == workspace_id) {
+            return Err(format!("Destination workspace not found: {workspace_id}"));
+        }
+        let team = self
+            .teams
+            .get_mut(id)
+            .ok_or_else(|| format!("Team {id} not found"))?;
+        team.workspace_id = workspace_id;
+        Ok(team.clone())
+    }
+
     pub fn set_team_lifecycle(
         &mut self,
         id: &str,
@@ -428,6 +443,7 @@ impl MultiplexerState {
             spawned_by_tab_id: None,
             neighbor_authority: None,
             ownership: None,
+            remote_origin_peer_id: None,
             title_level: TitleLevel::Default,
             chat_view: false,
             pending_prompt: None,

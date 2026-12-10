@@ -12,35 +12,40 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, AskWorkspaceAppRequest, BindWorkspaceAppRequest, DockWorkspaceAppRequest,
-        DropError, ForkWorkspaceAppRequest, InspectAppQuery, InstallWorkspaceAppRequest,
-        LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
-        PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
-        SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
-        UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateInspectFrameRequest,
+        app_server, deep_link::emit_app_open, AskWorkspaceAppRequest, BindWorkspaceAppRequest,
+        DropError, ForkWorkspaceAppRequest, InspectAppQuery, LaunchWorkspaceAppRequest,
+        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
+        ResolveAppCliRequest, RevealPathError, SetWorkspaceAppOpenHandlesRequest,
+        SubmitInspectResultRequest, UnforkWorkspaceAppRequest, UpdateInspectFrameRequest,
         UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
         DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
+        MAX_PLACEMENT_RESULT_BODY_BYTES,
     },
 };
 
 mod browser_runtime;
 mod domapp;
+mod errors;
+mod focus;
+pub(crate) mod origin_port;
+pub(crate) mod placement;
 pub(crate) mod root;
 mod source;
+use errors::{map_error, Refusal, RouteResult};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
     routes::AppState,
 };
 
-type Refusal = (StatusCode, Json<Value>);
-type RouteResult = Result<Json<Value>, Refusal>;
-
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
-        .route("/api/apps/local-origin", get(local_origin))
+        .route(
+            "/api/apps/local-origin",
+            get(local_origin).delete(release_local_origin_frame),
+        )
         .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
         .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
         .route(
@@ -78,6 +83,15 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/apps/{app_id}/ask", post(ask_app))
         .route("/api/apps/{app_id}/bind", post(bind_app))
+        .route(
+            "/api/apps/placement-host",
+            post(placement::update_placement_host),
+        )
+        .route(
+            "/api/apps/{app_id}/placement-result",
+            post(placement::submit_placement_result)
+                .layer(DefaultBodyLimit::max(MAX_PLACEMENT_RESULT_BODY_BYTES)),
+        )
         .route("/api/apps/unfork", post(unfork_app))
         .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
         .route(
@@ -108,6 +122,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/saved/{slug}/embeds", get(get_saved_app_embeds))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
+        .route("/api/apps/resolve-cli", post(resolve_app_cli))
         .route("/api/apps/open-link", post(open_app_link))
         .route("/api/apps/fork", post(fork_app))
         .route("/api/apps/source", post(source::app_source))
@@ -124,9 +139,9 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/import",
             post(domapp::confirm_import).layer(DefaultBodyLimit::max(DOMAPP_MAX_UPLOAD_BODY_BYTES)),
         )
-        .route("/api/apps/install", post(install_app))
-        .route("/api/apps/uninstall", post(uninstall_app))
-        .route("/api/apps/{app_id}/save", post(save_app))
+        .route("/api/apps/install", post(domapp::install_app))
+        .route("/api/apps/uninstall", post(domapp::uninstall_app))
+        .route("/api/apps/{app_id}/save", post(domapp::save_app))
         .route("/api/apps/{app_id}/handles", post(set_app_handles))
         .route("/api/apps/{app_id}/post", post(post_app_message))
         .route(
@@ -140,9 +155,9 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/{app_id}/runtime/recheck",
             post(recheck_app_runtime),
         )
-        .route("/api/apps/{app_id}/dock", post(dock_app))
-        .route("/api/apps/{app_id}/undock", post(undock_app))
-        .route("/api/apps/{app_id}/focus", post(focus_app))
+        .route("/api/apps/{app_id}/dock", post(placement::dock_app))
+        .route("/api/apps/{app_id}/undock", post(placement::undock_app))
+        .route("/api/apps/{app_id}/focus", post(placement::focus_app))
         .route("/api/apps/{app_id}", delete(close_app))
         .route_layer(middleware::from_fn(local_or_owner_mesh_only))
 }
@@ -195,7 +210,7 @@ async fn local_or_owner_mesh_only(request: Request, next: Next) -> AxumResponse 
             StatusCode::FORBIDDEN,
             Json(json!({
                 "error": "local_only",
-                "message": "Workspace apps require a local caller or paired owner Mesh session"
+                "message": "Workspace apps require a local caller or paired Full-access owner Mesh session"
             })),
         )
             .into_response();
@@ -252,122 +267,9 @@ fn caller_tab_id(caller: &CallerIdentity, headers: &HeaderMap) -> Result<Option<
             StatusCode::FORBIDDEN,
             Json(json!({
                 "error": "local_only",
-                "message": "Workspace apps require a local caller or paired owner Mesh session"
+                "message": "Workspace apps require a local caller or paired Full-access owner Mesh session"
             })),
         )),
-    }
-}
-
-fn map_error(error: WorkspaceAppError) -> Refusal {
-    match error {
-        WorkspaceAppError::AppAlreadyRunning {
-            app_id,
-            controller_tab_id,
-            controller_tab_title,
-        } => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": "app_already_running",
-                "app_id": app_id,
-                "controller_tab_id": controller_tab_id,
-                "controller_tab_title": controller_tab_title,
-            })),
-        ),
-        WorkspaceAppError::ControlledByAnotherTab {
-            controller_tab_id,
-            controller_tab_title,
-        } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_controlled_by_another_tab",
-                "controller_tab_id": controller_tab_id,
-                "controller_tab_title": controller_tab_title,
-            })),
-        ),
-        WorkspaceAppError::AppBundledWithTeam {
-            bundled_by_team,
-            message,
-        } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_bundled_with_team",
-                "bundled_by_team": bundled_by_team,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::AppBundledWithPlugin {
-            bundled_by_plugin,
-            message,
-        } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_bundled_with_plugin",
-                "bundled_by_plugin": bundled_by_plugin,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::AppIsCore { slug, message } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "app_is_core",
-                "slug": slug,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::AppNotAvailable {
-            slug,
-            install_hint,
-            message,
-        } => (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "ok": false,
-                "error": "app_not_available",
-                "slug": slug,
-                "install_hint": install_hint,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::ConsentRequired { reasons, message } => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "consent_required",
-                "reasons": reasons,
-                "message": message,
-            })),
-        ),
-        WorkspaceAppError::InvalidPackage(message) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "error": "invalid_package", "message": message })),
-        ),
-        WorkspaceAppError::PayloadTooLarge(message) => (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({ "error": "payload_too_large", "message": message })),
-        ),
-        WorkspaceAppError::OwnerOnly(message) => (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "owner_only", "message": message })),
-        ),
-        WorkspaceAppError::Forbidden(message) => (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "forbidden", "message": message })),
-        ),
-        WorkspaceAppError::NotFound(message) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "not_found", "message": message })),
-        ),
-        WorkspaceAppError::BadRequest(message) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "invalid_request", "message": message })),
-        ),
-        WorkspaceAppError::BackendStartFailed(message) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": "backend_start_failed", "message": message })),
-        ),
-        WorkspaceAppError::Internal(message) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "internal_error", "message": message })),
-        ),
     }
 }
 
@@ -427,13 +329,18 @@ async fn open_app(
     Json(req): Json<OpenWorkspaceAppRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    if req.save || req.backend.is_some() {
+        domapp::check_install_caller(&state, tab_id.as_deref())?;
+    }
+    let should_focus =
+        focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::Open);
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
         let instance = svc
             .workspace_apps()
             .open(&svc, tab_id.as_deref(), req, api_port)?;
-        codeterm_service_core::service::workspace_apps::deep_link::emit_app_focus(&svc, &instance);
+        emit_app_open(&svc, &instance, should_focus);
         Ok(instance)
     })
     .await
@@ -446,6 +353,8 @@ async fn launch_app(
     Json(body): Json<LaunchAppBody>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    let should_focus =
+        focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::Launch);
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
@@ -453,9 +362,7 @@ async fn launch_app(
             svc.workspace_apps()
                 .launch(&svc, tab_id.as_deref(), body.request, api_port)?;
         if body.reveal {
-            codeterm_service_core::service::workspace_apps::deep_link::emit_app_focus(
-                &svc, &instance,
-            );
+            emit_app_open(&svc, &instance, should_focus);
         }
         Ok(instance)
     })
@@ -469,11 +376,18 @@ async fn open_app_link(
     Json(req): Json<OpenAppLinkRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
+    let should_focus =
+        focus::should_focus_app(&caller, tab_id.as_deref(), focus::AppOpenVerb::OpenLink);
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
-        svc.workspace_apps()
-            .open_link(&svc, tab_id.as_deref(), req, api_port)
+        svc.workspace_apps().open_link_with_focus(
+            &svc,
+            tab_id.as_deref(),
+            req,
+            api_port,
+            should_focus,
+        )
     })
     .await
 }
@@ -533,51 +447,6 @@ async fn unfork_app(
     let tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();
     run_blocking(move || svc.workspace_apps().unfork(&svc, tab_id.as_deref(), req)).await
-}
-
-async fn install_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Json(req): Json<InstallWorkspaceAppRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let svc = state.svc.clone();
-    run_blocking(move || {
-        let saved = svc.workspace_apps().install(&svc, tab_id.as_deref(), req)?;
-        if saved.bundled_by_plugin.is_some() {
-            codeterm_commands::commands::plugins::invalidate_plugin_snapshot();
-        }
-        Ok(saved)
-    })
-    .await
-}
-
-async fn uninstall_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Json(req): Json<UninstallWorkspaceAppRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let svc = state.svc.clone();
-    run_blocking(move || svc.workspace_apps().uninstall(&svc, tab_id.as_deref(), req)).await
-}
-
-async fn save_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Path(app_id): Path<String>,
-    Json(req): Json<SaveWorkspaceAppRequest>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let svc = state.svc.clone();
-    run_blocking(move || {
-        svc.workspace_apps()
-            .save(&svc, tab_id.as_deref(), &app_id, req)
-    })
-    .await
 }
 
 async fn ask_app(
@@ -808,49 +677,19 @@ fn parse_optional_json_body<T: serde::de::DeserializeOwned + Default>(
     })
 }
 
-async fn dock_app(
+async fn resolve_app_cli(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
     headers: HeaderMap,
-    Path(app_id): Path<String>,
-    body: Bytes,
+    Json(req): Json<ResolveAppCliRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
-    let req: DockWorkspaceAppRequest = parse_optional_json_body(body)?;
     let svc = state.svc.clone();
     run_blocking(move || {
         svc.workspace_apps()
-            .dock(&svc, tab_id.as_deref(), &app_id, req)
+            .resolve_cli_run(&svc, tab_id.as_deref(), req)
     })
     .await
-}
-
-async fn undock_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Path(app_id): Path<String>,
-    body: Bytes,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let req: UndockWorkspaceAppRequest = parse_optional_json_body(body)?;
-    let svc = state.svc.clone();
-    run_blocking(move || {
-        svc.workspace_apps()
-            .undock(&svc, tab_id.as_deref(), &app_id, req)
-    })
-    .await
-}
-
-async fn focus_app(
-    State(state): State<AppState>,
-    Extension(caller): Extension<CallerIdentity>,
-    headers: HeaderMap,
-    Path(app_id): Path<String>,
-) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
-    let svc = state.svc.clone();
-    run_blocking(move || svc.workspace_apps().focus(&svc, tab_id.as_deref(), &app_id)).await
 }
 
 async fn close_app(
@@ -902,14 +741,46 @@ async fn delete_saved_app(
     .await
 }
 
-async fn local_origin(State(state): State<AppState>) -> RouteResult {
+#[derive(Deserialize)]
+struct MeshAppOriginQuery {
+    peer: String,
+    app: String,
+    /// The frame showing the app; its site stays up until the frame releases it.
+    #[serde(default)]
+    frame: Option<String>,
+}
+
+/// Local origin under which a remote (Mesh) app is shown; each remote app is its own site.
+async fn local_origin(
+    State(state): State<AppState>,
+    Query(query): Query<MeshAppOriginQuery>,
+) -> RouteResult {
     let svc = state.svc.clone();
     let mesh = state.mesh.clone();
     run_blocking(move || {
-        let origin = svc
-            .workspace_apps()
-            .ensure_server_origin(&svc, Some(mesh))?;
+        let origin = svc.workspace_apps().ensure_mesh_app_origin(
+            &svc,
+            Some(mesh),
+            &query.peer,
+            &query.app,
+            query.frame.as_deref(),
+        )?;
         Ok(json!({ "origin": origin }))
+    })
+    .await
+}
+
+/// The frame no longer shows the remote app.
+async fn release_local_origin_frame(
+    State(state): State<AppState>,
+    Query(query): Query<MeshAppOriginQuery>,
+) -> RouteResult {
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        let frame = query.frame.as_deref().unwrap_or_default();
+        svc.workspace_apps()
+            .release_mesh_app_frame(&query.peer, &query.app, frame)?;
+        Ok(json!({ "ok": true }))
     })
     .await
 }

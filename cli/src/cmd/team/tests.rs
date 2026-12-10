@@ -333,3 +333,75 @@ fn specialization_revise_params_parse_stdin_profile_and_reject_unknown_fields() 
     );
     assert!(bad.is_err());
 }
+
+#[test]
+fn move_team_params_and_human_lines_carry_team_workspaces_and_counts() {
+    assert_eq!(
+        move_team_params("team_24eda595", "a8ccb3ef", Some("tab_ga")),
+        json!({
+            "team_id": "team_24eda595",
+            "workspace_id": "a8ccb3ef",
+            "caller_tab_id": "tab_ga",
+        })
+    );
+    let lines = move_team_lines(&json!({
+        "team": { "id": "team_24eda595", "name": "Rekap", "workspace_id": "a8ccb3ef" },
+        "from_workspace_id": "e3943f04",
+        "to_workspace_id": "a8ccb3ef",
+        "moved_tabs": ["t1", "t2", "t3"],
+        "updated_plans": ["pl_2l1cfo"],
+        "updated_crons": ["cron_1"],
+        "warnings": ["check custom worktree"],
+    }))
+    .expect("move result renders");
+    assert_eq!(
+        lines[0],
+        "Moved Team team_24eda595 (Rekap): e3943f04 -> a8ccb3ef (tabs=3, plans=1, crons=1)."
+    );
+    assert_eq!(lines[1], "Warning: check custom worktree");
+}
+
+#[test]
+fn team_pair_json_refusal_emits_structured_error_and_nonzero_exit() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let refusal = SocketCallError::Rpc(crate::client::RpcError {
+        code: -32000,
+        message: "Manager and Worker Tabs need an explicit declaration to create orchestration pairs: pass --acknowledge-leaf to create it attributed to this tab, e.g. `domios team pair --acknowledge-leaf ...`.".into(),
+        data: Some(json!({
+            "code": "refused",
+            "reason": "leaf_acknowledgement_required",
+            "hint": "pass --acknowledge-leaf to create the Team attributed to this tab",
+        })),
+    });
+    let exit = render_pair_outcome(true, Err(refusal), &mut out, &mut err);
+    assert_eq!(exit, Some(crate::cmd::print::CLI_ERROR_EXIT_CODE));
+    assert!(
+        err.is_empty(),
+        "json error must stay on stdout, got stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
+    let parsed: Value = serde_json::from_slice(&out).expect("valid json error envelope");
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["error"]["code"], "refused");
+    assert!(parsed["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("--acknowledge-leaf"));
+    assert!(parsed["error"]["hint"]
+        .as_str()
+        .unwrap_or("")
+        .contains("--acknowledge-leaf"));
+}
+
+#[test]
+fn team_pair_json_null_result_fails_with_structured_error_instead_of_silent_null() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let exit = render_pair_outcome(true, Ok(Value::Null), &mut out, &mut err);
+    assert_eq!(exit, Some(crate::cmd::print::CLI_ERROR_EXIT_CODE));
+    assert!(err.is_empty());
+    let parsed: Value = serde_json::from_slice(&out).expect("valid json error envelope");
+    assert_eq!(parsed["ok"], false);
+    assert!(parsed["error"]["message"].is_string());
+}

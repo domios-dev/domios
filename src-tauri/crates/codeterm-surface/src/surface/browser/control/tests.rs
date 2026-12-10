@@ -79,11 +79,12 @@ fn temporary_viewport_capture_never_authorizes_current_coordinates() {
     let mut lease = ControlLease::default();
     lease.observe("other");
     lease.invalidate_viewport();
-    let generation = lease.observe_temporary("agent");
+    lease.observe_temporary("agent");
     assert!(lease.admit_agent("other", true, None).is_err());
-    assert!(lease.admit_agent("agent", true, Some(generation)).is_err());
+    assert!(lease.admit_agent("agent", true, None).is_err());
+    assert!(lease.admit_agent("agent", true, Some(u64::MAX)).is_err());
     lease.set_current(size(800, 600));
-    assert!(lease.admit_agent("agent", true, Some(generation)).is_err());
+    assert!(lease.admit_agent("agent", true, None).is_err());
 }
 
 #[test]

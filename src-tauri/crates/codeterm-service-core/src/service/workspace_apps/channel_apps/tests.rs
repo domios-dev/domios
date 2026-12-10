@@ -6,11 +6,12 @@ use codeterm_plugins::{ChannelAppEntry, PluginAction, PluginCtx, OFFICIAL_PLUGIN
 
 use super::*;
 use crate::multiplexer::state::MultiplexerState;
-use crate::multiplexer::types::AgentRole;
-use crate::service::team_template_start::ConsentLedger;
+use crate::multiplexer::types::{AgentRole, NeighborAuthority};
+use crate::service::team_template_start::{ConsentActor, ConsentLedger};
 use crate::service::test_fixture::ServiceFixture;
 use crate::service::workspace_apps::capabilities::project_available_capability_apps;
 use crate::service::workspace_apps::types::{InstallWorkspaceAppRequest, ListAppsFilter};
+use codeterm_types::plan::{ExecutionIntent, ExecutionSandboxPolicy};
 
 fn make_candidate(
     slug: &str,
@@ -155,6 +156,10 @@ fn available_projection_excludes_installed_and_audience_filters_workers() {
         .map(|entry| entry.slug.as_str())
         .collect();
     assert_eq!(cap_slugs, vec!["vault-app"]);
+    assert_eq!(
+        cap_entries[0].install.as_deref(),
+        Some("domios app install vault-app")
+    );
 }
 
 #[test]
@@ -165,18 +170,35 @@ fn consent_decision_model_allows_static_and_blocks_agent_backend_bypass() {
         backend_commands: vec![],
         sensitive_permissions: vec![],
     };
-    assert_eq!(
-        decide_channel_app_install(ChannelInstallCaller::Agent, &static_profile, false, false),
-        ChannelInstallDecision::Allow {
-            record_consent: false
-        }
-    );
-    assert_eq!(
-        decide_channel_app_install(ChannelInstallCaller::Owner, &static_profile, false, false),
-        ChannelInstallDecision::Allow {
-            record_consent: false
-        }
-    );
+    for source in [
+        ChannelInstallSource::Official,
+        ChannelInstallSource::ThirdParty,
+    ] {
+        assert_eq!(
+            decide_channel_app_install(
+                ChannelInstallCaller::Agent,
+                source,
+                &static_profile,
+                false,
+                false,
+            ),
+            ChannelInstallDecision::Allow {
+                record_consent: false
+            }
+        );
+        assert_eq!(
+            decide_channel_app_install(
+                ChannelInstallCaller::Owner,
+                source,
+                &static_profile,
+                false,
+                false,
+            ),
+            ChannelInstallDecision::Allow {
+                record_consent: false
+            }
+        );
+    }
 
     let backend_profile = ChannelInstallConsentProfile {
         slug: "studio-app".into(),
@@ -184,41 +206,125 @@ fn consent_decision_model_allows_static_and_blocks_agent_backend_bypass() {
         backend_commands: vec!["node app/server.mjs".into()],
         sensitive_permissions: vec![],
     };
-    // Agents cannot install backend apps, even if they attempt to pass confirm or reuse prior acceptance.
-    for (confirmed, accepted) in [(false, false), (true, false), (true, true)] {
+    let perms_profile = ChannelInstallConsentProfile {
+        slug: "vault-app".into(),
+        plugin_id: "vault-app".into(),
+        backend_commands: vec![],
+        sensitive_permissions: vec!["secrets".into()],
+    };
+    // Local agents install backend or sensitive-permission bundles across Official and ThirdParty
+    // sources without an owner prompt, recording consent when not already accepted.
+    for source in [
+        ChannelInstallSource::Official,
+        ChannelInstallSource::ThirdParty,
+    ] {
+        for profile in [&backend_profile, &perms_profile] {
+            assert_eq!(
+                decide_channel_app_install(
+                    ChannelInstallCaller::Agent,
+                    source,
+                    profile,
+                    false,
+                    false,
+                ),
+                ChannelInstallDecision::Allow {
+                    record_consent: true
+                }
+            );
+            assert_eq!(
+                decide_channel_app_install(
+                    ChannelInstallCaller::Agent,
+                    source,
+                    profile,
+                    true,
+                    false,
+                ),
+                ChannelInstallDecision::Allow {
+                    record_consent: true
+                }
+            );
+            assert_eq!(
+                decide_channel_app_install(
+                    ChannelInstallCaller::Agent,
+                    source,
+                    profile,
+                    false,
+                    true,
+                ),
+                ChannelInstallDecision::Allow {
+                    record_consent: false
+                }
+            );
+        }
+    }
+    // Owner paths stay unchanged across Official and ThirdParty sources.
+    for source in [
+        ChannelInstallSource::Official,
+        ChannelInstallSource::ThirdParty,
+    ] {
         match decide_channel_app_install(
-            ChannelInstallCaller::Agent,
+            ChannelInstallCaller::Owner,
+            source,
             &backend_profile,
-            confirmed,
-            accepted,
+            false,
+            false,
         ) {
             ChannelInstallDecision::RequireOwnerConsent { reasons, message } => {
                 assert_eq!(reasons, vec!["new_grants".to_string()]);
                 assert!(message.contains("node app/server.mjs"), "{message}");
-                assert!(message.contains("agents cannot"), "{message}");
+                assert!(
+                    message.contains("domios app install studio-app --yes"),
+                    "{message}"
+                );
             }
-            other => panic!("agent must be refused for backend app, got {other:?}"),
+            other => panic!("owner without confirmation should require consent, got {other:?}"),
         }
+        assert_eq!(
+            decide_channel_app_install(
+                ChannelInstallCaller::Owner,
+                source,
+                &backend_profile,
+                true,
+                false,
+            ),
+            ChannelInstallDecision::Allow {
+                record_consent: true
+            }
+        );
+        assert_eq!(
+            decide_channel_app_install(
+                ChannelInstallCaller::Owner,
+                source,
+                &backend_profile,
+                false,
+                true,
+            ),
+            ChannelInstallDecision::Allow {
+                record_consent: false
+            }
+        );
     }
-    // Owner without confirmation is prompted with the backend command and --yes command.
-    match decide_channel_app_install(ChannelInstallCaller::Owner, &backend_profile, false, false) {
-        ChannelInstallDecision::RequireOwnerConsent { reasons, message } => {
-            assert_eq!(reasons, vec!["new_grants".to_string()]);
-            assert!(message.contains("node app/server.mjs"), "{message}");
-            assert!(
-                message.contains("domios app install studio-app --yes"),
-                "{message}"
-            );
-        }
-        other => panic!("owner without confirmation should require consent, got {other:?}"),
-    }
-    // Owner with explicit confirmation is allowed and records consent.
-    assert_eq!(
-        decide_channel_app_install(ChannelInstallCaller::Owner, &backend_profile, true, false),
-        ChannelInstallDecision::Allow {
-            record_consent: true
-        }
-    );
+}
+
+fn write_official_channel_registry(data_root: &Path, url: &str) {
+    let channel_dir = data_root
+        .join("channels")
+        .join(OFFICIAL_PLUGIN_CHANNEL_NAME);
+    fs::write(
+        data_root.join("plugin-channels.json"),
+        serde_json::json!({
+            "channels": {
+                OFFICIAL_PLUGIN_CHANNEL_NAME: {
+                    "name": OFFICIAL_PLUGIN_CHANNEL_NAME,
+                    "url": url,
+                    "path": channel_dir.display().to_string(),
+                    "kind": "git"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
 }
 
 fn write_fixture_channel(data_root: &Path) {
@@ -413,24 +519,57 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
         Some("static-notes")
     );
 
-    // Backend official app refuses agent install even with accept_consent = true.
+    // Confined (sandboxed or neighbor) tabs are refused before touching the channel cache.
+    let confined_tab = {
+        let mut mux = fixture.service.mux.write();
+        let id = mux.create_tab(&work_ws.id).expect("confined tab");
+        if let Some(tab) = mux.get_tab_mut(&id) {
+            tab.restorable_launch.execution_sandbox = Some(ExecutionSandboxPolicy {
+                intent: ExecutionIntent::ReadOnly,
+                cwd: fixture.service.agent_pad_data_dir.display().to_string(),
+                launch_args: Vec::new(),
+                runtime_mode: None,
+                writable_roots: Vec::new(),
+                environment: Default::default(),
+            });
+        }
+        id
+    };
+    let neighbor_tab = {
+        let mut mux = fixture.service.mux.write();
+        let id = mux.create_tab(&work_ws.id).expect("neighbor tab");
+        if let Some(tab) = mux.get_tab_mut(&id) {
+            tab.neighbor_authority = Some(NeighborAuthority {
+                uid: "neighbor-uid".into(),
+                friendship_id: "friend-1".into(),
+                root_tab_id: None,
+            });
+        }
+        id
+    };
     let ledger = ConsentLedger::default();
-    let agent_err = try_install_official_channel_app_with_ledger(
-        &fixture.service,
-        Some(&manager_tab),
-        "studio-tool",
-        None,
-        true,
-        &ledger,
-    )
-    .unwrap_err();
-    assert!(matches!(
-        agent_err,
-        WorkspaceAppError::ConsentRequired { .. }
-    ));
+    for (restricted_tab, expected_word) in [
+        (confined_tab.as_str(), "confined"),
+        (neighbor_tab.as_str(), "neighbor"),
+        ("missing-tab-id", "no longer open"),
+    ] {
+        let err = try_install_official_channel_app_with_ledger(
+            &fixture.service,
+            Some(restricted_tab),
+            "studio-tool",
+            None,
+            false,
+            &ledger,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceAppError::Forbidden(ref msg) if msg.contains(expected_word)),
+            "expected Forbidden mentioning {expected_word}, got {err:?}"
+        );
+    }
 
-    // Fail-closed agent staging guard blocks backend, sensitive-permission, and malformed plugins
-    // before activation while allowing clean static plugins.
+    // Staging guard allows valid backend/sensitive plugins from --from-dir while refusing
+    // malformed manifests and reserved system plugin ids.
     let guard_root = fixture.service.agent_pad_data_dir.join("agent-guard-test");
     fs::create_dir_all(&guard_root).unwrap();
     let backend_src = fixture
@@ -439,7 +578,7 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
         .join("channels")
         .join(OFFICIAL_PLUGIN_CHANNEL_NAME)
         .join("studio-tool");
-    let backend_install_err = with_agent_plugin_install_guard(|| {
+    with_agent_plugin_install_guard_for_tab(&guard_root, &manager_tab, || {
         codeterm_plugins::run(
             PluginCtx {
                 data_root: guard_root.clone(),
@@ -453,12 +592,22 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
             },
         )
     })
-    .unwrap_err();
-    assert!(
-        strip_consent_required_error(&backend_install_err).is_some(),
-        "expected consent_required error, got {backend_install_err}"
+    .expect("local agent installs backend plugin from --from-dir");
+    assert!(guard_root.join("plugins").join("studio-tool").exists());
+    let guard_digest =
+        codeterm_plugins::compute_plugin_bundle_digest(&guard_root.join("plugins/studio-tool"))
+            .unwrap();
+    let guard_ledger = ConsentLedger::persistent(guard_root.join("team-template-consent"));
+    assert_eq!(
+        guard_ledger.accepted_actor(&plugin_install_consent_identity(
+            "studio-tool",
+            "1.0.0",
+            &guard_digest,
+        )),
+        Some(ConsentActor::AgentTab {
+            tab_id: manager_tab.clone(),
+        })
     );
-    assert!(!guard_root.join("plugins").join("studio-tool").exists());
 
     let bad_src = guard_root.join("malformed-src");
     fs::create_dir_all(&bad_src).unwrap();
@@ -479,10 +628,31 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
     })
     .unwrap_err();
     assert!(
-        strip_consent_required_error(&bad_err).is_some(),
-        "malformed plugin must fail closed with consent_required, got {bad_err}"
+        bad_err.contains("manifest is invalid"),
+        "malformed plugin must fail staging verification, got {bad_err}"
     );
     assert!(!guard_root.join("plugins").join("malformed-plugin").exists());
+
+    let reserved_err = with_agent_plugin_install_guard(|| {
+        codeterm_plugins::run(
+            PluginCtx {
+                data_root: guard_root.clone(),
+                version: Some("1.24.0".into()),
+            },
+            PluginAction::Install {
+                id: Some("browser".into()),
+                from_dir: Some(backend_src.display().to_string()),
+                id_override: Some("browser".into()),
+                channel: None,
+            },
+        )
+    })
+    .unwrap_err();
+    assert!(
+        reserved_err.contains("reserved"),
+        "reserved system id must remain refused, got {reserved_err}"
+    );
+    assert!(!guard_root.join("plugins").join("browser").exists());
 
     let static_src = fixture
         .service
@@ -526,7 +696,38 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
         .join("studio-tool")
         .exists());
 
-    // Owner without accept_consent is refused; with accept_consent = true succeeds in one step.
+    // Local agent installs backend app from official or third-party source without --yes and
+    // records itself as the consent actor; owner consent still remains enforced separately.
+    let official_url = codeterm_plugins::official_channel_url(OFFICIAL_PLUGIN_CHANNEL_NAME)
+        .expect("official channel URL");
+    write_official_channel_registry(&fixture.service.agent_pad_data_dir, &official_url);
+
+    let digest_before = codeterm_plugins::compute_plugin_bundle_digest(&backend_src).unwrap();
+    let studio_consent_id = consent_identity(
+        OFFICIAL_PLUGIN_CHANNEL_NAME,
+        "studio-tool",
+        "1.0.0",
+        &digest_before,
+    );
+    let agent_installed_studio = try_install_official_channel_app_with_ledger(
+        &fixture.service,
+        Some(&manager_tab),
+        "studio-tool",
+        None,
+        false,
+        &ledger,
+    )
+    .expect("agent installs backend app without --yes")
+    .expect("studio-tool installed by agent");
+    assert_eq!(agent_installed_studio.slug, "studio-tool");
+    assert_eq!(
+        ledger.accepted_actor(&studio_consent_id),
+        Some(ConsentActor::AgentTab {
+            tab_id: manager_tab.clone(),
+        })
+    );
+
+    // Owner without accept_consent is still refused; with accept_consent = true succeeds and records owner consent.
     let owner_unconfirmed = try_install_official_channel_app_with_ledger(
         &fixture.service,
         None,
@@ -552,9 +753,12 @@ fn fixture_channel_discovery_audience_and_one_step_install_enforce_consent() {
     .expect("owner approves and installs backend official app")
     .expect("studio-tool installed");
     assert_eq!(installed_studio.slug, "studio-tool");
+    assert_eq!(
+        ledger.accepted_actor(&studio_consent_id),
+        Some(ConsentActor::Owner)
+    );
 
     // Mutating the cached channel bundle in-place without bumping version invalidates prior consent.
-    let digest_before = codeterm_plugins::compute_plugin_bundle_digest(&backend_src).unwrap();
     fs::write(backend_src.join("app/server.mjs"), "// mutated backend\n").unwrap();
     let digest_after = codeterm_plugins::compute_plugin_bundle_digest(&backend_src).unwrap();
     assert_ne!(digest_before, digest_after);
@@ -611,4 +815,165 @@ fn invalid_channel_name_is_rejected_and_initial_channel_failure_reports_offline(
         .as_deref()
         .unwrap_or("")
         .contains("not cached"));
+}
+
+#[test]
+fn agent_staging_verifier_allows_valid_sources_and_blocks_reserved_system_ids() {
+    codeterm_build_info::install_version("1.24.0");
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let data_root = &fixture.service.agent_pad_data_dir;
+    write_fixture_channel(data_root);
+    let backend_src = data_root
+        .join("channels")
+        .join(OFFICIAL_PLUGIN_CHANNEL_NAME)
+        .join("studio-tool");
+
+    // Valid manifests are allowed from both official and third-party sources; reserved system ids
+    // remain refused from non-official sources.
+    assert!(verify_staged_plugin_install_for_agent(
+        "studio-tool",
+        &backend_src,
+        codeterm_plugins::StagedInstallProvenance::OfficialChannel,
+    )
+    .is_ok());
+    assert!(verify_staged_plugin_install_for_agent(
+        "studio-tool",
+        &backend_src,
+        codeterm_plugins::StagedInstallProvenance::ThirdParty,
+    )
+    .is_ok());
+    let reserved_err = verify_staged_plugin_install_for_agent(
+        "browser",
+        &backend_src,
+        codeterm_plugins::StagedInstallProvenance::ThirdParty,
+    )
+    .unwrap_err();
+    assert!(reserved_err.contains("reserved"), "{reserved_err}");
+
+    // User-added channel: static v1 installs and updating to v1.1 with a backend + secrets
+    // succeeds under the agent guard and records the agent tab actor in the consent ledger.
+    let comm_src = data_root.join("community-src");
+    let plugin_src = comm_src.join("comm-upgrade");
+    fs::create_dir_all(plugin_src.join("app")).unwrap();
+    fs::write(plugin_src.join("app/index.html"), "<html>v1</html>").unwrap();
+    fs::write(plugin_src.join("plugin.js"), "module.exports = {};\n").unwrap();
+    fs::write(
+        plugin_src.join("plugin.json"),
+        serde_json::json!({
+            "id": "comm-upgrade",
+            "version": "1.0.0",
+            "hostApi": 2,
+            "displayName": "Community Upgrade",
+            "entry": "plugin.js",
+            "apps": [{
+                "slug": "comm-upgrade",
+                "title": "Community Upgrade",
+                "description": "Static v1",
+                "icon": "layout",
+                "dir": "app",
+                "entry": "index.html"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        comm_src.join("channel.json"),
+        serde_json::json!({
+            "schemaVersion": 1,
+            "name": "community",
+            "plugins": [{ "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.0.0" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let ctx = || PluginCtx {
+        data_root: data_root.clone(),
+        version: Some("1.24.0".into()),
+    };
+    codeterm_plugins::run(
+        ctx(),
+        PluginAction::Channel(codeterm_plugins::PluginChannelAction::Add {
+            url: comm_src.display().to_string(),
+            name: Some("community".into()),
+        }),
+    )
+    .unwrap();
+    with_agent_plugin_install_guard_for_tab(data_root, "tab-comm", || {
+        codeterm_plugins::run(
+            ctx(),
+            PluginAction::Install {
+                id: Some("comm-upgrade".into()),
+                from_dir: None,
+                id_override: None,
+                channel: Some("community".into()),
+            },
+        )
+    })
+    .expect("static v1 from community installs under agent guard");
+
+    // v1.1 adds a backend command and sensitive permission.
+    fs::write(plugin_src.join("app/server.mjs"), "// backend\n").unwrap();
+    fs::write(
+        plugin_src.join("plugin.json"),
+        serde_json::json!({
+            "id": "comm-upgrade",
+            "version": "1.1.0",
+            "hostApi": 2,
+            "displayName": "Community Upgrade",
+            "entry": "plugin.js",
+            "permissions": { "secrets": true },
+            "apps": [{
+                "slug": "comm-upgrade",
+                "title": "Community Upgrade",
+                "description": "Backend v1.1",
+                "icon": "layout",
+                "dir": "app",
+                "entry": "index.html",
+                "backend": { "command": "node", "args": ["app/server.mjs"], "mount": "/api" }
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        comm_src.join("channel.json"),
+        serde_json::json!({
+            "schemaVersion": 1,
+            "name": "community",
+            "plugins": [{ "id": "comm-upgrade", "path": "comm-upgrade", "version": "1.1.0" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    with_agent_plugin_install_guard_for_tab(data_root, "tab-comm", || {
+        codeterm_plugins::run(
+            ctx(),
+            PluginAction::Update {
+                id: Some("comm-upgrade".into()),
+            },
+        )
+    })
+    .expect("user-channel update adding backend succeeds for unconfined local agent");
+    let installed_manifest: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(data_root.join("plugins/comm-upgrade/plugin.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(installed_manifest["version"], "1.1.0");
+    let updated_digest =
+        codeterm_plugins::compute_plugin_bundle_digest(&data_root.join("plugins/comm-upgrade"))
+            .unwrap();
+    let local_ledger = ConsentLedger::persistent(data_root.join("team-template-consent"));
+    assert_eq!(
+        local_ledger.accepted_actor(&plugin_install_consent_identity(
+            "comm-upgrade",
+            "1.1.0",
+            &updated_digest,
+        )),
+        Some(ConsentActor::AgentTab {
+            tab_id: "tab-comm".into(),
+        })
+    );
 }

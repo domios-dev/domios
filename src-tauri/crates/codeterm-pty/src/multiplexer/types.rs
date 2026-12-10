@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ts_rs::TS;
 
 mod activity;
+mod boot_stage;
 mod runtime_state;
 mod shell;
 pub use shell::{CloseRestoreTabState, ShellActivity, ShellCommandState, ShellPurpose};
@@ -827,6 +828,10 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub ownership: Option<codeterm_types::pty::RemoteOwnership>,
+    /// Immutable mesh peer id that originated this tab or an ancestor; never cleared by ownership release.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub remote_origin_peer_id: Option<String>,
     /// Title naming priority level.
     #[serde(default)]
     pub title_level: TitleLevel,

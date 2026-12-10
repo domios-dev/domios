@@ -119,6 +119,7 @@ impl CronEndThreads {
     }
 
     /// True once no cron-run-end thread is alive; false when `deadline` passes first.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn wait_idle(&self, deadline: std::time::Duration) -> bool {
         let mut live = self.live.lock();
         !self

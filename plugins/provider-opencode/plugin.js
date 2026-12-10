@@ -1037,6 +1037,35 @@ function taskAgentFields(part) {
   return { summary: description ?? clean(input.subagent_type) ?? "Agent", input: { ...input, ...agent } };
 }
 
+// plugins/provider-shared/textCut.ts
+var isHigh = (unit) => unit >= 55296 && unit <= 56319;
+var isLow = (unit) => unit >= 56320 && unit <= 57343;
+function headUnits(text2, units) {
+  if (units >= text2.length) return text2;
+  const end = Math.max(0, units);
+  return end > 0 && isHigh(text2.charCodeAt(end - 1)) && isLow(text2.charCodeAt(end)) ? text2.slice(0, end - 1) : text2.slice(0, end);
+}
+function tailUnits(text2, units) {
+  if (units >= text2.length) return text2;
+  if (units <= 0) return "";
+  const start = text2.length - units;
+  return isLow(text2.charCodeAt(start)) && isHigh(text2.charCodeAt(start - 1)) ? text2.slice(start + 1) : text2.slice(start);
+}
+function clipCodePoints(text2, limit, marker = "\u2026") {
+  if (text2.length <= limit) return text2;
+  let kept = 0;
+  let count2 = 0;
+  for (const point of text2) {
+    if (++count2 > limit) break;
+    if (count2 <= limit - [...marker].length) kept += point.length;
+  }
+  return count2 > limit ? text2.slice(0, kept) + marker : text2;
+}
+function cleanToolText(value, fallback) {
+  const text2 = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
+  return text2 ? clipCodePoints(text2, 120, "...") : fallback;
+}
+
 // plugins/provider-opencode/src/helpers.ts
 var CODETERM_OPENCODE_PLUGIN_MARKER = "codeterm-opencode-session-binding-v9";
 var CODETERM_OPENCODE_PLUGIN_OWNERSHIP_PREFIX = "codeterm-opencode-session-binding-v";
@@ -1619,11 +1648,6 @@ function extractCanonicalEdits(input) {
   if (Array.isArray(input.edits)) return input.edits.map((edit) => pair(edit, parentPath)).filter((e) => e !== null);
   const single = pair(input, parentPath);
   return single ? [single] : [];
-}
-function cleanToolText(value, fallback) {
-  const text2 = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
-  if (!text2) return fallback;
-  return text2.length > 120 ? text2.slice(0, 117) + "..." : text2;
 }
 function opencodeDbPath() {
   const windows = host.platform() === "windows";
@@ -3258,7 +3282,7 @@ function retryStatusLine(status) {
   const attempt = typeof status.attempt === "number" && Number.isSafeInteger(status.attempt) && status.attempt > 0 ? ` (attempt ${status.attempt})` : "";
   const message = text(status.message)?.replace(/\s+/g, " ").trim();
   const line = `Retrying${attempt}${message ? `: ${message}` : ""}`;
-  return line.length > STATUS_LINE_CHARS ? `${line.slice(0, STATUS_LINE_CHARS - 1)}\u2026` : line;
+  return line.length > STATUS_LINE_CHARS ? `${headUnits(line, STATUS_LINE_CHARS - 1)}\u2026` : line;
 }
 function closed(prefix) {
   let closers = "", quoted = false, escaped = false;
@@ -3453,7 +3477,7 @@ function toolRow(message, part, seq, finished, timestamp2) {
 function storedPart(part) {
   const state = object2(part.state), metadata = object2(state.metadata);
   if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
-  return { ...part, state: { ...state, metadata: { ...metadata, output: metadata.output.slice(-STATE_OUTPUT_CHARS) } } };
+  return { ...part, state: { ...state, metadata: { ...metadata, output: tailUnits(metadata.output, STATE_OUTPUT_CHARS) } } };
 }
 function v2Reduce(ctx, raw, frames) {
   const loginEvents = v2LoginEvents(ctx, frames);
@@ -3728,7 +3752,7 @@ function copyAgents(state) {
 }
 function clip(value, limit) {
   const line = value.replace(/\s+/g, " ").trim();
-  return line.length > limit ? `${line.slice(0, limit - 1)}\u2026` : line;
+  return clipCodePoints(line, limit);
 }
 function withActions(row, actions) {
   if (!actions.length) return row;
@@ -4415,7 +4439,7 @@ var plugin = {
     const ENTER = "DQ==";
     const steps = [];
     const target = optionIndex > 0 ? optionIndex : 0;
-    const promptShape = screen && isVerticalPrompt(String(screen)) ? "vertical" : lastPromptShape;
+    const promptShape = screen ? isVerticalPrompt(String(screen)) ? "vertical" : "horizontal" : lastPromptShape;
     if (promptShape === "vertical") {
       const current2 = screen ? verticalPromptHighlightIndex(String(screen)) : -1;
       const start = current2 >= 0 ? current2 : 0;

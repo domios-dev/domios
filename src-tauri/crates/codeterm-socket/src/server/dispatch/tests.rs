@@ -124,6 +124,8 @@ fn system_capabilities_projects_scope_filtered_workspace_apps() {
                 when: Some(vec!["make a short video".into()]),
                 cli: Some(AppCliSpec {
                     command: "vs".into(),
+                    entry: None,
+                    runtime: None,
                     help: Some("vs --help".into()),
                 }),
                 skill: Some("video-studio".into()),

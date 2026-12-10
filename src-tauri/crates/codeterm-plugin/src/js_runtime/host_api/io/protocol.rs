@@ -27,11 +27,23 @@ pub(super) enum Request {
         path: String,
         max_bytes: u64,
     },
+    ReadFileRange {
+        path: String,
+        offset: u64,
+        max_bytes: u64,
+    },
+    FileSize {
+        path: String,
+    },
     WriteFile {
         path: String,
         contents: String,
     },
     WriteFileAtomic {
+        path: String,
+        contents: String,
+    },
+    AppendFile {
         path: String,
         contents: String,
     },
@@ -186,6 +198,8 @@ impl Request {
                 | Self::ReadFile { .. }
                 | Self::ReadFileHead { .. }
                 | Self::ReadFileTail { .. }
+                | Self::ReadFileRange { .. }
+                | Self::FileSize { .. }
                 | Self::CanonicalPath { .. }
                 | Self::ProjectWriteAllowed { .. }
                 | Self::ReadDir { .. }

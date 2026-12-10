@@ -1,5 +1,5 @@
 // addOptimistic reaches memoized rows: identity survives streaming, the send key is captured once.
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { transcriptRows, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -31,11 +31,13 @@ test("optimistic chat session preserves committed send identity across stream up
   const bridge = await import("../../lib/bridge");
   const sendStore = await import("./chatSendStore");
   const { useChatSession } = await import("./useChatSession");
+  const transcriptStore = await import("./transcriptStore");
   sendStore.__setChatSendRepositoryForTest(new MemoryChatSendRepository());
   await sendStore.ensureChatSendTabHydrated("tab");
 
   const listeners = new Map<string, Set<Handler>>();
   let confirmedStatuses: ChatSendStatus[] = [];
+  let ledgerReads = 0;
   (bridge as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
     async (event: string, handler: Handler) => {
       let set = listeners.get(event);
@@ -62,7 +64,10 @@ test("optimistic chat session preserves committed send identity across stream up
           session_binding_nonce: "nonce-1",
         };
       }
-      if (command === "chat_send_status") return confirmedStatuses;
+      if (command === "chat_send_status") {
+        ledgerReads++;
+        return confirmedStatuses;
+      }
       return {};
     },
   );
@@ -133,6 +138,10 @@ test("optimistic chat session preserves committed send identity across stream up
       ordinal: 1,
     },
   }];
+  // The host announces delivery before the chunk that carries the echo row.
+  await act(async () => { v().observeChatSendStatus(confirmedStatuses[0]!); });
+  await flush();
+  const ledgerReadsBeforeChunks = ledgerReads;
   await act(async () => {
     for (const handler of listeners.get("tab-chat-msg-tab") ?? []) {
       handler({
@@ -155,6 +164,9 @@ test("optimistic chat session preserves committed send identity across stream up
   const chipRows = v().allMessages.filter((row) => row.type === "user");
   assert(chipRows.length === 1, "chip-divergent optimistic and committed turns render one bubble");
   assert(chipRows[0]?.id === "chip-echo", "the committed item wins by its matched row identity");
+  const committedEcho = transcriptRows(transcriptStore.readTranscriptWindow(transcriptStore.transcriptWindowKey("tab", "sid-1")).transcript)
+    .find((row) => row.id === "chip-echo");
+  assert(committedEcho?.correlationId === chipToken, "the echo chunk's commit stamps the status announced before it");
 
   let firstId = "";
   await act(async () => {
@@ -181,6 +193,7 @@ test("optimistic chat session preserves committed send identity across stream up
     v().allMessages.some((row) => row.content === "streamed"),
     "the streamed delta landed (ordinal assertions below depend on it)",
   );
+  assert(ledgerReads === ledgerReadsBeforeChunks, "the echo and streamed chunks stamp locally without re-reading the send ledger");
   assert(
     v().allMessages.findIndex((row) => row.id === "a-1") < v().allMessages.findIndex((row) => row.id === "chip-echo"),
     "display chronology places the latest appended row before the prior echo",

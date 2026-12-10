@@ -212,6 +212,49 @@ async fn send(
     }
 }
 
+struct Chunks {
+    text: bool,
+    cap: usize,
+    credited: bool,
+    backpressure: bool,
+}
+
+impl Chunks {
+    /// Frames `input` in `cap`-sized parts; text frames end on a character boundary and
+    /// keep an incomplete trailing character in `tail` for the next part.
+    async fn send(&self, reservation: &Reservation, tail: &mut Vec<u8>, input: &[u8]) -> bool {
+        let cost = |len: usize| if self.credited { len as u64 } else { 0 };
+        for part in input.chunks(self.cap) {
+            tail.extend_from_slice(part);
+            let size = if self.text {
+                match std::str::from_utf8(tail.as_slice()) {
+                    Err(error) if error.error_len().is_none() => error.valid_up_to(),
+                    _ => tail.len(),
+                }
+            } else {
+                tail.len()
+            };
+            if size == 0 {
+                continue;
+            }
+            let frame = frames::encode_chunk(&reservation.id, &tail[..size], self.text, cost(size));
+            if !send(
+                reservation,
+                frame,
+                Kind::Data,
+                cost(size),
+                self.backpressure,
+            )
+            .await
+            {
+                return false;
+            }
+            tail.drain(..size);
+        }
+        true
+    }
+}
+
 async fn pump(reservation: &Reservation, response: Response, backpressure: bool) -> bool {
     if !send(
         reservation,
@@ -234,11 +277,18 @@ async fn pump(reservation: &Reservation, response: Response, backpressure: bool)
                 || v.contains("javascript")
                 || v.contains("xml")
         });
+    let cap = if text { 8 * 1024 } else { spool::IO_CHUNK };
+    let mut whole_json = frames::fits_one_json_frame(&response, cap);
     let mut upstream = response.into_body().into_data_stream();
     let mut tail = Vec::new();
-    let cap = if text { 8 * 1024 } else { spool::IO_CHUNK };
     let credited = reservation.entry.traffic == Traffic::Bulk && !reservation.entry.stream;
     let cost = |len: usize| if credited { len as u64 } else { 0 };
+    let chunks = Chunks {
+        text,
+        cap,
+        credited,
+        backpressure,
+    };
     while let Some(chunk) = upstream.next().await {
         let chunk = match chunk {
             Ok(chunk) => chunk,
@@ -254,24 +304,38 @@ async fn pump(reservation: &Reservation, response: Response, backpressure: bool)
                 .await;
             }
         };
-        for part in chunk.chunks(cap) {
-            tail.extend_from_slice(part);
-            let size = if text {
-                match std::str::from_utf8(&tail) {
-                    Err(error) if error.error_len().is_none() => error.valid_up_to(),
-                    _ => tail.len(),
-                }
-            } else {
-                tail.len()
-            };
-            if size == 0 {
+        if whole_json {
+            tail.extend_from_slice(&chunk);
+            if tail.len() <= cap {
                 continue;
             }
-            let frame = frames::encode_chunk(&reservation.id, &tail[..size], text, cost(size));
-            if !send(reservation, frame, Kind::Data, cost(size), backpressure).await {
+            // The body outgrew its declared length: frame what arrived as ordinary chunks.
+            whole_json = false;
+            let body = std::mem::take(&mut tail);
+            if !chunks.send(reservation, &mut tail, &body).await {
                 return false;
             }
-            tail.drain(..size);
+        } else if !chunks.send(reservation, &mut tail, &chunk).await {
+            return false;
+        }
+    }
+    if whole_json {
+        let body = std::mem::take(&mut tail);
+        let sent = match frames::encode_json(&reservation.id, &body, cost(body.len())) {
+            Some(frame) => {
+                send(
+                    reservation,
+                    frame,
+                    Kind::Data,
+                    cost(body.len()),
+                    backpressure,
+                )
+                .await
+            }
+            None => chunks.send(reservation, &mut tail, &body).await,
+        };
+        if !sent {
+            return false;
         }
     }
     if !tail.is_empty()

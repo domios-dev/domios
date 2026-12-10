@@ -81,6 +81,7 @@ pub(super) fn export_sdk(config: &Config) -> Result<(), Box<dyn std::error::Erro
     codeterm_secrets::SecretItem::export_all(config)?;
     codeterm_decision::TokenMode::export_all(config)?;
     codeterm_plugin::chatbackend_provider::ChatBackendCloseReceipt::export_all(config)?;
+    codeterm_plugin::chatbackend_provider::ChatBackendCompactReceipt::export_all(config)?;
     codeterm_local_recording::ReceiverStatusQuery::export_all(config)?;
     codeterm_plugin::js_runtime::manifest::WebhookReceiverCap::export_all(config)?;
     codeterm_plugin::js_runtime::manifest::ViewInputs::export_all(config)?;

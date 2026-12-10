@@ -72,9 +72,10 @@ pub(super) fn should_close(entry: &ExecOwnership, target: &CloseTarget) -> bool 
         } => {
             entry.plugin_id == *plugin_id
                 && (!entry.scoped || entry.detached)
+                // A per-VM drop closes only that VM's jobs; an unowned job is left to a plugin-wide close.
                 && match (vm_instance, &entry.vm_instance) {
-                    (Some(target_vm), Some(owner_vm)) => target_vm == owner_vm,
-                    _ => true,
+                    (None, _) => true,
+                    (Some(target_vm), owner_vm) => owner_vm.as_ref() == Some(target_vm),
                 }
         }
         CloseTarget::All => true,

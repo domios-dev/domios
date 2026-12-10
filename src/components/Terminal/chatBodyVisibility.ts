@@ -27,18 +27,21 @@ export interface ChatBodyInput {
   restoreLoadRefused?: boolean;
 }
 
+export const CHAT_BODY_NONE: ChatBodyView = { kind: "none" };
+const CHAT_BODY_LOCKED: ChatBodyView = { kind: "locked" };
+
 export function chatBodyView(input: ChatBodyInput): ChatBodyView {
-  if (input.locked) return { kind: "locked" };
-  if (input.restoreLoadRefused) return { kind: "none" };
+  if (input.locked) return CHAT_BODY_LOCKED;
+  if (input.restoreLoadRefused) return CHAT_BODY_NONE;
   if (input.bootView.kind === "launch_failed" || input.bootView.kind === "terminal_prompt" || input.bootView.kind === "exited") return input.bootView;
   if (input.attachmentError) return { kind: "attach_failed", reason: input.attachmentError };
-  if ((input.firstTurnReady || input.hasUndeliveredSends) && !input.unavailable) return { kind: "none" };
-  if (input.hasHeldWindow) return { kind: "none" };
+  if ((input.firstTurnReady || input.hasUndeliveredSends) && !input.unavailable) return CHAT_BODY_NONE;
+  if (input.hasHeldWindow) return CHAT_BODY_NONE;
   if (input.snapshotReady === false) {
     return input.unavailable ? { kind: "failed", reason: input.unavailable } : { kind: "starting", label: "Loading conversation" };
   }
-  if (input.snapshotReady === true) return { kind: "none" };
-  if (input.hasTranscript) return { kind: "none" };
+  if (input.snapshotReady === true) return CHAT_BODY_NONE;
+  if (input.hasTranscript) return CHAT_BODY_NONE;
   if (input.unavailable) return { kind: "failed", reason: input.unavailable };
   return input.bootView;
 }

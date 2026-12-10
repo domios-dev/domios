@@ -15,6 +15,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "_lib"))
+from chat_fold import ChatFold  # noqa: E402
+
 BASE = os.environ.get("CODETERM_API_URL", "")
 PARSED_BASE = urllib.parse.urlparse(BASE)
 if PARSED_BASE.scheme != "http" or PARSED_BASE.hostname != "127.0.0.1" or PARSED_BASE.port in (None, 7685) or PARSED_BASE.path:
@@ -196,11 +199,14 @@ def cmd_send_marker(deadline, tab_id, marker, prompt):
     api("POST", f"/api/tabs/{tab_id}/chat-raw/start", {"subscriptionId": f"restore-lifecycle-{tab_id}-{marker}"})
     api("POST", f"/api/tabs/{tab_id}/send", {"text": prompt, "enter": True})
     event_name = f"tab-chat-msg-{tab_id}"
+    fold = ChatFold()
 
     def replied(event):
         if event is None:
             return chat_has(tab_id, marker)
-        return event.get("event_type") == event_name and marker in json.dumps(event.get("data"), ensure_ascii=False)
+        if event.get("event_type") != event_name:
+            return False
+        return marker in json.dumps(fold.ingest(event.get("data")), ensure_ascii=False)
 
     wait.until(replied, f"marker {marker} from tab {tab_id}")
     print(f"marker {tab_id} {marker}")

@@ -96,11 +96,11 @@ pub enum PluginAction {
         #[arg(long, value_name = "FILE")]
         out: Option<String>,
     },
-    /// Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`).
+    /// Preview or install a portable `.dompl` plugin package (confirm with `--accept`).
     Import {
         /// Path to the `.dompl` package file.
         file: String,
-        /// Confirm and install the validated plugin (owner-only; agents can preview but never accept).
+        /// Confirm and install the validated plugin.
         #[arg(long)]
         accept: bool,
     },
