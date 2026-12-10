@@ -59,6 +59,8 @@ Grant outbound hosts with `domios plugin settings <id> --allow-host <host[:port]
 
 Plugin verbs accept `--from-pad PATH`, `--from-file PATH` or `--stdin` before `--` (`-` reads stdin). Text reaches `ctx.body` exactly, separate from args. Pad containment applies. The body limit is 1 MiB of UTF-8 bytes; the socket refuses larger bodies with `plugin_body_too_large`. Before `--`, these flags select the host body source. Pass plugin-owned `--from-file`/`--stdin` after `--`; args preserve the separator, e.g. `domios plugin <id> <verb> -- --from-file input.json`.
 
+`--mesh <peer>`, anywhere before `--`, runs a plugin verb on that peer's installed plugin; body sources are still read locally. The answer names the peer: `answered_by` under `--json`, an `answered by` line on stderr otherwise. It needs an owner credential and Full access, so agent-tab credentials are refused, as are cloud peers and peers on an older version. A refusal never falls back to the local machine. Plugin management commands refuse `--mesh`.
+
 ### Portable plugin packages (`.dompl`)
 
 Plugins share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`) with `.domapp` Workspace App packages:

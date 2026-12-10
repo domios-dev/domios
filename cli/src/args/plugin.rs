@@ -123,6 +123,41 @@ pub enum PluginAction {
     Pass(Vec<String>),
 }
 
+impl PluginAction {
+    // Clap hands the plugin every token after its id, global flags included, so a
+    // trailing `--mesh` must be reclaimed here or the verb silently runs locally.
+    pub(crate) fn lift_mesh_target(&mut self, mesh: &mut Option<String>) -> Result<(), String> {
+        let Self::Pass(parts) = self else {
+            return Ok(());
+        };
+        let mut kept = Vec::with_capacity(parts.len());
+        let mut tokens = std::mem::take(parts).into_iter();
+        while let Some(token) = tokens.next() {
+            if token == "--" {
+                kept.push(token);
+                kept.extend(tokens);
+                break;
+            }
+            let target = if token == "--mesh" {
+                tokens.next()
+            } else if let Some(value) = token.strip_prefix("--mesh=") {
+                Some(value.to_string())
+            } else {
+                kept.push(token);
+                continue;
+            };
+            let target = target
+                .filter(|target| !target.is_empty() && !target.starts_with('-'))
+                .ok_or("--mesh requires a peer name or id")?;
+            if mesh.replace(target).is_some() {
+                return Err("--mesh was given more than once; name one peer".into());
+            }
+        }
+        *parts = kept;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Subcommand)]
 pub enum PluginChannelAction {
     /// Add a local path or git URL channel.

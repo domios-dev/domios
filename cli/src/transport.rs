@@ -108,6 +108,13 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
         Commands::Pad { .. } => {
             socket_unsupported("pad is caller-local and cannot target a mesh peer")
         }
+        Commands::Plugin {
+            action: crate::PluginAction::Pass(_),
+        } => Transport {
+            local: Local::PreMesh,
+            mesh_relay: MeshRelay::SocketRpc,
+            api_verdict: ApiVerdict::Unsupported("plugin verbs are relayed through mesh RPC"),
+        },
         Commands::Plugin { .. } => Transport {
             local: Local::PreMesh,
             mesh_relay: MeshRelay::Fallthrough,
