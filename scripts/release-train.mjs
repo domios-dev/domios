@@ -17,9 +17,13 @@ import { sourceRepository } from './source-repository.mjs';
 const REPO = sourceRepository();
 const BRANCH = 'release/next';
 
+// npm is a .cmd shim on Windows, which spawnSync starts only through a shell; every other tool is a real executable.
+const SHELL_SHIMS = new Set(['npm']);
+
 function run(command, args, { input, allowFail = false, inherit = false, env } = {}) {
   if (process.env.RELEASE_TRAIN_TRACE === '1') console.error(`[release-train] ${command} ${args.join(' ')}`);
-  const result = spawnSync(command, args, { encoding: 'utf8', input, env: env ?? process.env, windowsHide: true,
+  const shell = process.platform === 'win32' && SHELL_SHIMS.has(command);
+  const result = spawnSync(command, args, { encoding: 'utf8', input, env: env ?? process.env, windowsHide: true, shell,
     maxBuffer: 64 * 1024 * 1024, stdio: inherit ? ['ignore', 'inherit', 'inherit'] : ['pipe', 'pipe', 'pipe'] });
   if (result.error) throw result.error;
   if (result.status !== 0 && !allowFail) {
@@ -199,16 +203,22 @@ const ACTIONS = {
     }
   },
   bump(state) {
-    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-    pkg.version = state.version;
-    writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-    run('npm', ['run', 'sync:versions'], { inherit: true });
-    const lock = readFileSync('src-tauri/Cargo.lock', 'utf8');
-    writeFileSync('src-tauri/Cargo.lock', lock.replace(/(\[\[package\]\]\r?\nname = "(?:codeterm|codeterm-cli)"\r?\nversion = ")[^"]+"/g, `$1${state.version}"`));
-    run('npm', ['run', 'check:versions'], { inherit: true });
-    run('node', ['scripts/check-release-locks.mjs'], { inherit: true });
-    git('add', '--update');
-    git('commit', '-m', `release: bump version to ${state.version}`);
+    // Preflight proved the tree clean, so a failed bump restores every tracked file and a rerun starts from the same state.
+    try {
+      const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+      pkg.version = state.version;
+      writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+      run('npm', ['run', 'sync:versions'], { inherit: true });
+      const lock = readFileSync('src-tauri/Cargo.lock', 'utf8');
+      writeFileSync('src-tauri/Cargo.lock', lock.replace(/(\[\[package\]\]\r?\nname = "(?:codeterm|codeterm-cli)"\r?\nversion = ")[^"]+"/g, `$1${state.version}"`));
+      run('npm', ['run', 'check:versions'], { inherit: true });
+      run('node', ['scripts/check-release-locks.mjs'], { inherit: true });
+      git('add', '--update');
+      git('commit', '-m', `release: bump version to ${state.version}`);
+    } catch (error) {
+      git('checkout', 'HEAD', '--', '.');
+      throw error;
+    }
   },
   push(state) {
     git('fetch', '--no-tags', 'origin', BRANCH);
