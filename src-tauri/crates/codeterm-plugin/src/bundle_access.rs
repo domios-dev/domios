@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 
@@ -14,6 +14,9 @@ thread_local! {
 pub struct BundleAccess {
     id: String,
     gate: RwLock<()>,
+    /// Signalled as a bounded reader starts waiting, so a test observes it blocked behind an install.
+    #[cfg(test)]
+    waits: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 struct Installing(String);
@@ -34,6 +37,8 @@ impl BundleAccess {
         let gate = Arc::new(Self {
             id: id.into(),
             gate: RwLock::new(()),
+            #[cfg(test)]
+            waits: Mutex::default(),
         });
         gates.insert(id.into(), Arc::downgrade(&gate));
         gate
@@ -53,6 +58,32 @@ impl BundleAccess {
                 .ok_or("plugin bundle access busy")
         }
     }
+
+    /// Waits out an install until `deadline`, for a caller that cannot drop its work midway.
+    pub(crate) fn read_until(
+        &self,
+        deadline: Instant,
+    ) -> Result<Option<RwLockReadGuard<'_, ()>>, &'static str> {
+        if INSTALLING.with(|ids| ids.borrow().contains(&self.id)) {
+            Ok(None)
+        } else {
+            self.signal_wait();
+            self.gate
+                .try_read_until(deadline)
+                .map(Some)
+                .ok_or("plugin bundle access busy")
+        }
+    }
+
+    #[cfg(test)]
+    fn signal_wait(&self) {
+        if let Some(waits) = self.waits.lock().as_ref() {
+            let _ = waits.send(());
+        }
+    }
+
+    #[cfg(not(test))]
+    fn signal_wait(&self) {}
 
     pub(crate) fn read_recursive(&self) -> Option<RwLockReadGuard<'_, ()>> {
         self.reader(true)

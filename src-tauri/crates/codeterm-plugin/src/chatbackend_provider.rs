@@ -73,17 +73,30 @@ pub struct HostTurn {
 /// Refusal a backend that does not own host context returns from `send_turn`.
 pub const CONTEXT_OWNER_UNSUPPORTED: &str = "this chatBackend does not own host context";
 
+/// Leads the text of [`ChatBackendError::Busy`], which the host classifies across its `String` boundary.
+pub const CHAT_BACKEND_BUSY: &str = "chat_backend_busy:";
+
 #[derive(Debug)]
 pub enum ChatBackendError {
     /// The plugin's exported function threw, returned an error field, or the
     /// adapter could not coerce its output.
     Call(String),
+    /// The plugin runtime refused the call before entering it; nothing ran and the session lives on.
+    Busy(String),
+}
+
+impl ChatBackendError {
+    /// Whether `reason` is the text of a [`Self::Busy`] refusal.
+    pub fn is_busy_reason(reason: &str) -> bool {
+        reason.starts_with(CHAT_BACKEND_BUSY)
+    }
 }
 
 impl std::fmt::Display for ChatBackendError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Call(e) => write!(f, "chatBackend call failed: {e}"),
+            Self::Busy(e) => write!(f, "{CHAT_BACKEND_BUSY} {e}"),
         }
     }
 }
@@ -263,6 +276,11 @@ pub trait ChatBackendProvider: Send + Sync {
     fn pump(&self, session_id: &str) -> Result<(), ChatBackendError> {
         let _ = session_id;
         Ok(())
+    }
+
+    /// An open session or an in-flight call, whose host jobs a plugin replacement must leave running.
+    fn holds_live_work(&self) -> bool {
+        false
     }
 
     /// Signalled when the session has new work for [`pump`](Self::pump)/[`poll`](Self::poll):

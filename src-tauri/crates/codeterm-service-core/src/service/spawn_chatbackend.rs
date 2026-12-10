@@ -856,7 +856,7 @@ impl ServiceContext {
                         delay_ms = tick.delay_ms;
                         last_signature = tick.signature;
                     }
-                    Ok(Err(e)) if e.contains("AdmissionBusy") => {
+                    Ok(Err(e)) if super::tab_transport_chat::is_admission_busy(&e) => {
                         log::debug!("[chatbackend] poll Tab {} transient busy: {}", tab_id, e);
                         delay_ms = admission_busy_delay_ms(delay_ms);
                         continue;

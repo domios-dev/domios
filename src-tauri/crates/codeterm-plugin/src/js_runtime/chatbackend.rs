@@ -367,7 +367,12 @@ struct PluginSessionInfo {
 }
 
 fn map_err(method: &str, e: super::vm::VmError) -> ChatBackendError {
-    ChatBackendError::Call(format!("plugin {method} failed: {e:?}"))
+    match e {
+        VmError::AdmissionBusy => {
+            ChatBackendError::Busy(format!("plugin {method} refused before entry"))
+        }
+        e => ChatBackendError::Call(format!("plugin {method} failed: {e:?}")),
+    }
 }
 
 fn chatbackend_host_exec_env(
@@ -594,6 +599,10 @@ impl ChatBackendProvider for JsChatBackend {
             self.session_cwd.lock().insert(session_id.clone(), cwd);
         }
         Ok(session_id)
+    }
+
+    fn holds_live_work(&self) -> bool {
+        !self.sessions.lock().is_empty() || self.vm.has_active_operations()
     }
 
     fn session_wake(&self, session_id: &str) -> Option<Arc<tokio::sync::Notify>> {

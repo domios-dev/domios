@@ -575,6 +575,11 @@ impl PluginVm {
         &self.runtime_identity
     }
 
+    /// Whether a call into this VM is admitted and not yet finished, including one awaiting host I/O.
+    pub(crate) fn has_active_operations(&self) -> bool {
+        self.admission.is_active()
+    }
+
     pub(super) fn dictation_generation(&self) -> u64 {
         self.dictation_generation
             .load(std::sync::atomic::Ordering::Acquire)
@@ -882,7 +887,7 @@ fn enter_call(
     operation: std::sync::Arc<operation::Context>,
     timing: Option<&mut timing::HookTiming<'_>>,
 ) -> Result<String, VmError> {
-    let inner = VmEntry::acquire(vm, method, &operation)?;
+    let inner = VmEntry::acquire(vm, method, &operation, false)?;
     if let Some(timing) = timing {
         timing.enter("execute");
     }
@@ -957,7 +962,7 @@ fn resume_call(
     strict: bool,
     operation: std::sync::Arc<operation::Context>,
 ) -> Result<String, VmError> {
-    let inner = VmEntry::acquire(vm, method, &operation)?;
+    let inner = VmEntry::acquire(vm, method, &operation, true)?;
     let result = inner._ctx.with(|ctx| -> Result<String, VmError> {
         let globals = ctx.globals();
         globals
@@ -1029,16 +1034,24 @@ struct VmEntry<'a> {
 }
 
 impl<'a> VmEntry<'a> {
+    /// A fresh call refuses an install pre-entry; a suspended frame waits it out, because
+    /// abandoning it would lose host I/O its earlier steps already started.
     fn acquire(
         vm: &'a PluginVm,
         method: &'a str,
         operation: &std::sync::Arc<operation::Context>,
+        suspended: bool,
     ) -> Result<Self, VmError> {
         operation.check()?;
-        let bundle_reader = vm
-            .bundle_access
-            .try_read()
-            .map_err(|_| VmError::AdmissionBusy)?;
+        let bundle_reader = if suspended {
+            vm.bundle_access
+                .read_until(operation.deadline)
+                .map_err(|_| operation.check().err().unwrap_or(VmError::IoUnconfirmed))?
+        } else {
+            vm.bundle_access
+                .try_read()
+                .map_err(|_| VmError::AdmissionBusy)?
+        };
         let started = std::time::Instant::now();
         let previous = vm.holder.lock().clone();
         let inner = vm.inner.enter(operation)?;

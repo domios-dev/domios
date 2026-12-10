@@ -80,6 +80,14 @@ pub(super) fn install(host: &Object<'_>, sandbox: &Arc<PluginSandbox>) -> Result
         super::host_exec::start_gated_job(sb.plugin_id(), move || wait(&name))
     });
 
+    // The same job owned like the plugin's own host I/O, so the owning VM's drop closes it.
+    let sb = sandbox.clone();
+    bind!("testGateStartOwned", move |name: String| -> String {
+        super::host_exec::start_owned_gated_job(sb.plugin_id(), sb.vm_instance(), move || {
+            wait(&name)
+        })
+    });
+
     bind!("testGateOpen", |name: String| { open(&name) });
 
     Ok(())

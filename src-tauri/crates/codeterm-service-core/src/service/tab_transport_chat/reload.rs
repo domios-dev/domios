@@ -276,12 +276,18 @@ impl ServiceContext {
         if !bound.begin_retire() {
             return busy("a message is being written to this tab; retry the restart");
         }
-        // A failed probe means the old session is already gone, so reopening it is the remedy.
-        if mode != (RebindMode::Restart { force: true })
-            && bound.preflight(&session_id) == Ok(false)
-        {
-            bound.abort_retire();
-            return busy("chat_backend_turn_active: the agent is working; wait for its turn to end or restart with --force");
+        // A failed probe means the old session is already gone, so reopening it is the remedy;
+        // a refused probe says nothing about the turn, which may still be running.
+        if mode != (RebindMode::Restart { force: true }) {
+            let reason = match bound.preflight(&session_id) {
+                Ok(false) => Some("chat_backend_turn_active: the agent is working; wait for its turn to end or restart with --force"),
+                Err(error) if super::is_admission_busy(&error) => Some("chat_backend_admission_busy: the plugin refused the turn probe; retry the restart"),
+                Ok(true) | Err(_) => None,
+            };
+            if let Some(reason) = reason {
+                bound.abort_retire();
+                return busy(reason);
+            }
         }
         if !self.mark_for_reopen(tab_id, &plugin_id, &session_id, nonce.as_deref()) {
             bound.abort_retire();

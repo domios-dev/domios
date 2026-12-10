@@ -169,6 +169,10 @@ impl Admission {
         })
     }
 
+    pub(in crate::js_runtime) fn is_active(&self) -> bool {
+        !self.state.lock().active.is_empty()
+    }
+
     pub(in crate::js_runtime) fn pause(self: &Arc<Self>) -> Pause {
         let mut state = self.state.lock();
         state.pauses += 1;
