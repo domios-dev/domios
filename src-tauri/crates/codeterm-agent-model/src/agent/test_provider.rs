@@ -60,6 +60,7 @@ pub struct MockProvider {
     task_delivery: TaskDelivery,
     starter_prompt_text: Option<String>,
     has_hooks: bool,
+    agent_state_status_reconciliation: bool,
     session_starts_on_first_user_turn: bool,
     provider_readiness_strategy: ProviderReadinessStrategy,
     input_attach_signal: super::provider::InputAttachSignal,
@@ -140,6 +141,7 @@ impl MockProvider {
             task_delivery: TaskDelivery::PtyInput,
             starter_prompt_text: None,
             has_hooks: false,
+            agent_state_status_reconciliation: false,
             session_starts_on_first_user_turn: false,
             provider_readiness_strategy: ProviderReadinessStrategy::default(),
             input_attach_signal: super::provider::InputAttachSignal::None,
@@ -317,6 +319,12 @@ impl MockProvider {
 
     pub fn with_hooks(mut self) -> Self {
         self.has_hooks = true;
+        self
+    }
+
+    /// Hook-owned turn state overrides raw screen status, as `reconcile_status` applies it.
+    pub fn with_agent_state_status_reconciliation(mut self) -> Self {
+        self.agent_state_status_reconciliation = true;
         self
     }
 
@@ -643,6 +651,9 @@ impl AgentProvider for MockProvider {
     }
     fn has_hooks(&self) -> bool {
         self.has_hooks
+    }
+    fn supports_agent_state_status_reconciliation(&self) -> bool {
+        self.agent_state_status_reconciliation
     }
     fn session_starts_on_first_user_turn(&self) -> bool {
         self.session_starts_on_first_user_turn

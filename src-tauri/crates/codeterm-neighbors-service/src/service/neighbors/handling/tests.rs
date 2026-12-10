@@ -343,13 +343,15 @@ async fn pty_raw_idle_flap_inside_an_open_hook_turn_never_publishes_no_reply() {
     let (fixture, metadata, friend, tab) = fixture(false).await;
     let svc = &fixture.service;
     svc.agent_registry.register_provider(Box::new(
-        codeterm_plugin::agent_claude::ClaudeProvider::new(),
+        crate::agent::test_provider::MockProvider::new("opaque-hook-turn")
+            .with_hooks()
+            .with_agent_state_status_reconciliation(),
     ));
     {
         let mut mux = svc.mux.write();
         assert!(mux.link_pty(&tab, "concierge-pty".into()).is_none());
         let target = mux.get_tab_mut(&tab).unwrap();
-        target.agent_type = Some("claude".into());
+        target.agent_type = Some("opaque-hook-turn".into());
         target.boot_stage = Some(codeterm_types::pty::BootStage::AgentReady);
     }
     let current_edge = || {
