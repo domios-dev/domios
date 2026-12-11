@@ -228,6 +228,12 @@ function claimsRowRecord(send: DeliverySend, row: NormalizedChatMessage): boolea
   return send.matchedRow != null && matchesMatchedRow(row, send.matchedRow);
 }
 
+/** The host keys the user row it writes for a send by the ledger's send id, whatever that row's text says. */
+function hostWroteRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
+  const hostSendId = send.status?.send_id;
+  return hostSendId != null && row.id === hostSendId && row.inheritedFromSessionId == null;
+}
+
 function ownsBubble(send: DeliverySend, row: NormalizedChatMessage): boolean {
   return row.id === send.id || (row.sourceMessageId === send.id && row.correlationId != null
     && row.correlationId === send.correlationId && row.inheritedFromSessionId == null);
@@ -242,7 +248,8 @@ function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
 /** Zero-allocation single-send predicate matching `sendsForRow([send], row).length > 0`. */
 export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
   if (row.type !== "user" && row.type !== "local_command") return false;
-  return ownsBubble(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row) || echoesRow(send, row);
+  return ownsBubble(send, row) || hostWroteRow(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row)
+    || echoesRow(send, row);
 }
 
 /** Every send a row settles: one merged record can carry several, while a local bubble belongs to its send alone. */
@@ -250,7 +257,8 @@ export function sendsForRow(sends: readonly DeliverySend[], row: NormalizedChatM
   if (row.type !== "user" && row.type !== "local_command") return [];
   const own = sends.find(send => ownsBubble(send, row));
   if (own) return [own];
-  return sends.filter(send => ownsRowToken(send, row) || claimsRowRecord(send, row) || echoesRow(send, row));
+  return sends.filter(send => hostWroteRow(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row)
+    || echoesRow(send, row));
 }
 
 /** The send whose identity a row carries; a merged record prefers a send the owner kept. */
@@ -258,7 +266,8 @@ export function sendForRow(sends: readonly DeliverySend[], row: NormalizedChatMe
   if (row.type !== "user" && row.type !== "local_command") return;
   const own = sends.find(send => ownsBubble(send, row));
   if (own) return own;
-  const owners = [...sends.filter(send => ownsRowToken(send, row)), ...sends.filter(send => claimsRowRecord(send, row))];
+  const owners = [...sends.filter(send => hostWroteRow(send, row)), ...sends.filter(send => ownsRowToken(send, row)),
+    ...sends.filter(send => claimsRowRecord(send, row))];
   return owners.find(send => !send.dismissed) ?? owners[0] ?? sends.find(send => echoesRow(send, row));
 }
 
@@ -310,6 +319,7 @@ export function deliveryProjectionSends(
       const state = deliveryState(send);
       return {
         ...send,
+        hostSendId: send.status?.send_id,
         segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,

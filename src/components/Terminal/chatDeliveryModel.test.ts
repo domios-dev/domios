@@ -65,6 +65,34 @@ test("own send ordering stays at send time through admission and delivery, and w
   }
 });
 
+test("one send keeps one bubble when the host's row renders its attachment differently, through status, echo and reload", () => {
+  const at = 1_800_000_000_000;
+  const local = `opaque <domios type="attachment" kind="image" path="local/shot.png" label="first" /> tail`;
+  const recorded = `opaque <domios type="attachment" kind="image" path="inbox/copy-shot.png" label="second" /> tail`;
+  const segments: MessageSegment[] = [{ type: "text", text: "opaque " },
+    { type: "attachment", kind: "image", path: "inbox/copy-shot.png", label: "second", body: null, status: null },
+    { type: "text", text: " tail" }];
+  const attachments = [{ id: "attachment:local/shot.png", mimeType: "image/png", path: "inbox/copy-shot.png" }];
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
+    rows: [
+      { id: "transaction", type: "user", content: recorded, segments, attachments, timestamp: String(at + 5) },
+      { id: "reply", type: "assistant", content: "later", timestamp: String(at + 1000) },
+    ],
+  }).state;
+  for (const state of ["written", "submit_unconfirmed", "delivered"] as const) {
+    const tracked = applyDeliveryStatus({ ...send(), content: local, sentAtMs: at }, status(state, 1));
+    for (const value of [tracked, JSON.parse(JSON.stringify(tracked)) as DeliverySend]) {
+      const projected = projectTranscript(transcript, deliveryProjectionSends([value]));
+      assert.deepEqual(projected.rows.map(row => row.id), ["transaction", "reply"], state);
+      assert.deepEqual(projected.pending, [], state);
+      const echoed = { ...value, echo: projected.echoes.get(value.id) };
+      assert.equal(sendForRow([echoed], projected.rows[0])?.id, value.id, state);
+      assert.deepEqual(visibleDeliveryRows(projected.rows, [{ ...echoed, dismissed: true }]).map(row => row.id), ["reply"], state);
+    }
+  }
+});
+
 test("sending becomes delivered without changing the bubble", () => {
   const initial = send();
   assert.equal(deliveryState(initial), "sending");
