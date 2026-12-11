@@ -1,5 +1,5 @@
 import { normalizeChatText, pendingSendPosition, timestampMs, type NormalizedChatMessage, type SendEcho } from "@codeterm/chat-core";
-import { ACTIVE_TURN_HOLD, deliveryState, sendForRow, sendMatchesRow, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { ACTIVE_TURN_HOLD, deliveryState, hostRowOfOtherSend, sendForRow, sendMatchesRow, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
 export interface DeliveryProjectionMemory {
@@ -66,10 +66,11 @@ export function queuedDeliveryIds(sends: readonly DeliverySend[], turnRunning: b
   return memory.queued;
 }
 
-export function rowMatchesSendOrEcho(row: NormalizedChatMessage, send: DeliverySend): boolean {
+export function rowMatchesSendOrEcho(row: NormalizedChatMessage, send: DeliverySend, sends: readonly DeliverySend[] = []): boolean {
   if (row.id === send.id || row.sourceMessageId === send.id) return true;
   if (row.type !== "user" && row.type !== "local_command") return false;
-  if (sendMatchesRow(send, row)) return true;
+  if (sendMatchesRow(send, row, sends)) return true;
+  if (hostRowOfOtherSend(sends, send, row)) return false;
   if (send.matchedRow || !send.echo || row.type !== "user" || row.inheritedFromSessionId != null) return false;
   const source = send.echoBoundary?.sourceSessionId;
   return source != null && row.sourceSessionId === source
@@ -87,7 +88,7 @@ export function outsideSliceSendIds(
   echoes: ReadonlyMap<string, SendEcho>,
   memory: DeliveryProjectionMemory,
   baseOutside: ReadonlySet<string>,
-  matchRow: (row: NormalizedChatMessage, send: DeliverySend) => boolean = rowMatchesSendOrEcho,
+  matchRow: (row: NormalizedChatMessage, send: DeliverySend, sends: readonly DeliverySend[]) => boolean = rowMatchesSendOrEcho,
 ): ReadonlySet<string> {
   if (memory.pending.size === 0 || (sliceStart <= 0 && sliceEnd >= messages.length)) {
     return baseOutside;
@@ -105,7 +106,7 @@ export function outsideSliceSendIds(
   for (let index = boundedStart; index < boundedEnd && pendingSends.length > 0; index += 1) {
     const row = messages[index];
     for (let s = pendingSends.length - 1; s >= 0; s -= 1) {
-      if (matchRow(row, pendingSends[s])) pendingSends.splice(s, 1);
+      if (matchRow(row, pendingSends[s], sends)) pendingSends.splice(s, 1);
     }
   }
   if (pendingSends.length === 0) return baseOutside;
@@ -114,7 +115,7 @@ export function outsideSliceSendIds(
     for (let index = from; index < to && pendingSends.length > 0; index += 1) {
       const row = messages[index];
       for (let s = pendingSends.length - 1; s >= 0; s -= 1) {
-        if (matchRow(row, pendingSends[s])) {
+        if (matchRow(row, pendingSends[s], sends)) {
           result ??= new Set(baseOutside);
           result.add(pendingSends[s].id);
           pendingSends.splice(s, 1);
@@ -177,7 +178,7 @@ export function stableDeliveryEntries(
     const send = byId.get(id);
     if (!send || send.dismissed || outside.has(id)) { memory.pending.delete(id); continue; }
     if (present.has(id)) continue;
-    if (echoes.has(id) && entries.some(entry => sendMatchesRow(send, entry.msg))) {
+    if (echoes.has(id) && entries.some(entry => sendMatchesRow(send, entry.msg, reconciled))) {
       memory.pending.delete(id);
       continue;
     }
