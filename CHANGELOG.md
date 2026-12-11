@@ -11,7 +11,8 @@ lives in `git log` with no aggregated narrative.
 
 ### Fixed
 
-- No product changes. This release carries release-pipeline fixes only: release qualification, release PR handling and fleet updates.
+- Opening Domios while an update is still installing no longer stops on a "could not start" page: the window waits until the install completes, then continues, or hands over to the newly installed version.
+- `domios update install --mesh PEER --json` reports a started installer hand-off as success with one JSON document, instead of exiting with an error and no output while the peer restarts.
 
 ### Known issues
 
