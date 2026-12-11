@@ -104,6 +104,11 @@ export function nextStage(state) {
   return planStages(state).find(row => row.status !== 'done') ?? null;
 }
 
+// One run serves one version: the publication GO it carries never extends to the next patch.
+export function runVersionEnded(runVersion, version) {
+  return Boolean(runVersion) && version !== runVersion;
+}
+
 // A published version whose train has not written its complete report still owns verify, develop and fleet.
 export function nextVersion(packageVersion, publishedVersions, trainComplete = true) {
   if (!/^\d+\.\d+\.\d+$/.test(packageVersion)) throw new Error(`Invalid package version ${packageVersion}`);

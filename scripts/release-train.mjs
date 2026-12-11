@@ -11,7 +11,7 @@ import { authorizeClosure } from './check-release-closure.mjs';
 import { pythonInterpreter } from './ci-runner-paths.mjs';
 import { assertPublicText } from './release-public-text.mjs';
 import { describeRunnerLoad, readRunnerLoad, sampleHost } from './release-runner-load.mjs';
-import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle, supersededPr } from './release-train-stages.mjs';
+import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle, runVersionEnded, supersededPr } from './release-train-stages.mjs';
 import { sourceRepository } from './source-repository.mjs';
 
 const REPO = sourceRepository();
@@ -422,9 +422,11 @@ export function main(argv) {
   if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('--version takes X.Y.Z');
   const log = [];
   let previous = null;
-  let repeats = 0;
+  let repeats = 0, runVersion = null;
   for (;;) {
     const state = collect({ version, dryRun, publish });
+    if (runVersionEnded(runVersion, state.version)) { console.log(`\nv${runVersion} is published, verified and on the fleet.`); return 0; }
+    runVersion ??= state.version;
     const plan = planStages(state);
     const next = plan.find(row => row.status !== 'done');
     console.log(`\nRelease train v${state.version}${dryRun ? ' (dry run: no writes)' : ''}${publish ? ' with publication GO' : ''}: ` +

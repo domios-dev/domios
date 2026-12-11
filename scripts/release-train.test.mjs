@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describePlan, nextStage, nextVersion, planStages, releasePrBody, STAGES, supersededPr } from './release-train-stages.mjs';
+import { describePlan, nextStage, nextVersion, planStages, releasePrBody, runVersionEnded, STAGES, supersededPr } from './release-train-stages.mjs';
 import { verifyRelease } from './release-train.mjs';
 
 const candidate = 'c'.repeat(40);
@@ -144,6 +144,12 @@ test('the version defaults to package.json unless it is already published', () =
   // Publication alone does not end a train: verify, develop and fleet still belong to the published version.
   assert.equal(nextVersion('1.24.3', ['1.24.3'], false), '1.24.3');
   assert.equal(nextVersion('1.24.3', ['1.24.3'], true), '1.24.4');
+});
+
+test('a run that completes its version stops instead of starting the next one under the same GO', () => {
+  assert.equal(runVersionEnded(null, '1.24.3'), false);
+  assert.equal(runVersionEnded('1.24.3', '1.24.3'), false);
+  assert.equal(runVersionEnded('1.24.3', '1.24.4'), true);
 });
 
 test('the generated PR body carries closing lines once and no operator chat', () => {
