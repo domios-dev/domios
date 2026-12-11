@@ -245,11 +245,16 @@ function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
     && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
 }
 
-/** Zero-allocation single-send predicate matching `sendsForRow([send], row).length > 0`. */
-export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
+/** A row the host wrote for one of `sends` belongs to it, so no other send's text echo may claim it. */
+export function hostRowOfOtherSend(sends: readonly DeliverySend[], send: DeliverySend, row: NormalizedChatMessage): boolean {
+  return sends.some(other => other !== send && other.id !== send.id && hostWroteRow(other, row));
+}
+
+/** Single-send predicate matching `sendsForRow(sends, row).includes(send)`; pass `sends` so host rows stay exclusive. */
+export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage, sends: readonly DeliverySend[] = []): boolean {
   if (row.type !== "user" && row.type !== "local_command") return false;
   return ownsBubble(send, row) || hostWroteRow(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row)
-    || echoesRow(send, row);
+    || (echoesRow(send, row) && !hostRowOfOtherSend(sends, send, row));
 }
 
 /** Every send a row settles: one merged record can carry several, while a local bubble belongs to its send alone. */
@@ -257,8 +262,9 @@ export function sendsForRow(sends: readonly DeliverySend[], row: NormalizedChatM
   if (row.type !== "user" && row.type !== "local_command") return [];
   const own = sends.find(send => ownsBubble(send, row));
   if (own) return [own];
+  const hostOwned = sends.some(send => hostWroteRow(send, row));
   return sends.filter(send => hostWroteRow(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row)
-    || echoesRow(send, row));
+    || (!hostOwned && echoesRow(send, row)));
 }
 
 /** The send whose identity a row carries; a merged record prefers a send the owner kept. */
