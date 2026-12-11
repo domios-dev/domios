@@ -63,7 +63,10 @@ impl OffTabEvidence {
         snap: &TabRestartSnapshot,
         session: &str,
     ) -> Self {
-        let history = snap.cwd.as_deref().and_then(|cwd| {
+        let cwd = svc.mux.read().get_tab(&snap.tab_id).and_then(|tab| {
+            crate::service::agent_restart::fresh::session_cwd(tab).map(str::to_owned)
+        });
+        let history = cwd.as_deref().and_then(|cwd| {
             svc.agent_registry
                 .with_provider(&snap.provider, |provider| {
                     provider.session_exists(cwd, session)

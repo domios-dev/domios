@@ -582,6 +582,14 @@ impl AgentRestartExt for ServiceContext {
             crate::service::orchestrator::supersede_tab_launch(&snap.tab_id);
             self.tear_down_restart_pty(&snap)
         };
+        // Fences programmatic key input to the empty session's process until it is reaped.
+        let input_retirement = match model_switch.filter(|launch| launch.retires_empty_session()) {
+            Some(_) => Some(
+                self.reserve_pty_input_retirement(&pty_claim)
+                    .map_err(AgentRestartError::BadRequest)?,
+            ),
+            None => None,
+        };
         let teardown_result =
             if let Some(launch) = model_switch.filter(|launch| launch.is_sessionless()) {
                 launch.teardown_sessionless_switch(self, &snap, teardown, || {
@@ -590,6 +598,7 @@ impl AgentRestartExt for ServiceContext {
             } else {
                 teardown().map_err(model_switch::SessionlessTeardownError::Teardown)
             };
+        drop(input_retirement);
         if let Err(error) = teardown_result {
             let reason = match error {
                 model_switch::SessionlessTeardownError::Admission(error) => {

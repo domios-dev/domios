@@ -70,7 +70,11 @@ impl ModelSwitchLaunch {
                 return Err(refused());
             }
             if empty.is_some() {
-                super::empty_session::retire_empty_session(tab);
+                // Permits issued to the old launch fail before their write; no new one issues.
+                let gate = svc.pty.lock().guarded_input_gate(&attempt.pty_id);
+                if let Some(gate) = gate {
+                    gate.invalidate();
+                }
             }
             // The send-id claim uses this same lock; retiring its nonce fences every old input path.
             tab.session_binding_nonce = Some(reservation.binding_nonce.clone());
@@ -96,8 +100,22 @@ impl ModelSwitchLaunch {
             fail_reservation(svc, &reservation, &reason);
             return Err(SessionlessTeardownError::Teardown(reason));
         }
+        // Only a reaped process gives up its empty session; a failed teardown keeps it.
+        if let Some(session) = self.retired_empty_session.as_deref() {
+            let mut mux = svc.mux.write();
+            if let Some(tab) = mux
+                .get_tab_mut(&snap.tab_id)
+                .filter(|tab| tab.agent_session_id.as_deref() == Some(session))
+            {
+                super::empty_session::retire_empty_session(tab);
+            }
+        }
         commit();
         Ok(())
+    }
+
+    pub(in crate::service::agent_restart) fn retires_empty_session(&self) -> bool {
+        self.retired_empty_session.is_some()
     }
 }
 

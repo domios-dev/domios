@@ -31,6 +31,32 @@ pub fn mark_pty_input(mux: &MuxState, pty_id: &str) {
     }
 }
 
+/// Records input for one launch, only while the tab still carries its nonce.
+pub fn mark_launch_input(mux: &MuxState, tab_id: &str, binding_nonce: &str) {
+    if let Some(tab) = mux.write().get_tab_mut(tab_id) {
+        if tab.session_binding_nonce.as_deref() == Some(binding_nonce) {
+            mark(tab);
+        }
+    }
+}
+
+/// A launch that writes its own first turn (a startup, assigned or fallback turn,
+/// or a task passed in argv) or resumes a conversation admits input by construction.
+pub(crate) fn launch_carries_turn(
+    registry: &crate::agent::registry::AgentRegistry,
+    provider: &str,
+    startup_turn: bool,
+    task: Option<&str>,
+    resumes_session: bool,
+) -> bool {
+    startup_turn
+        || resumes_session
+        || registry.with_provider(provider, |provider| {
+            let task = crate::service::launch_delivery::command_task(provider, task);
+            task.task_is_first_turn && task.text.is_some()
+        }) == Some(true)
+}
+
 // Keystrokes arrive per byte; the write lock is taken once per launch.
 fn needs_mark(tab: &Tab) -> bool {
     tab.agent_type.is_some()
