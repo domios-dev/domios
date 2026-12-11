@@ -42,5 +42,5 @@ test-support = ["codeterm-storage/test-support", "codeterm-plugin/test-support"]
 [dev-dependencies]
 codeterm-storage = { path = "../codeterm-storage", features = ["test-support"] }
 codeterm-plugin = { path = "../codeterm-plugin", features = ["test-support"] }
-vt100 = "0.16"
+vt100 = "0.18"
 

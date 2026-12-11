@@ -14,7 +14,7 @@ regex = "1"
 ignore = "0.4"
 log = "0.4"
 uuid = { version = "1", features = ["v4"] }
-vt100 = "0.16"
+vt100 = "0.18"
 # Same parser vt100 0.16 drives; bounds the rows a chunk can reach.
 vte = "0.15"
 socket2 = "0.6"
