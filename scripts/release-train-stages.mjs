@@ -104,9 +104,10 @@ export function nextStage(state) {
   return planStages(state).find(row => row.status !== 'done') ?? null;
 }
 
-export function nextVersion(packageVersion, publishedVersions) {
+// A published version whose train has not written its complete report still owns verify, develop and fleet.
+export function nextVersion(packageVersion, publishedVersions, trainComplete = true) {
   if (!/^\d+\.\d+\.\d+$/.test(packageVersion)) throw new Error(`Invalid package version ${packageVersion}`);
-  if (!publishedVersions.includes(packageVersion)) return packageVersion;
+  if (!publishedVersions.includes(packageVersion) || !trainComplete) return packageVersion;
   const [major, minor, patch] = packageVersion.split('.').map(Number);
   return `${major}.${minor}.${patch + 1}`;
 }

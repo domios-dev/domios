@@ -141,6 +141,9 @@ test('a re-cut retires a failed release PR at the old head before pushing, but n
 test('the version defaults to package.json unless it is already published', () => {
   assert.equal(nextVersion('1.24.3', ['1.24.2']), '1.24.3');
   assert.equal(nextVersion('1.24.2', ['1.24.2']), '1.24.3');
+  // Publication alone does not end a train: verify, develop and fleet still belong to the published version.
+  assert.equal(nextVersion('1.24.3', ['1.24.3'], false), '1.24.3');
+  assert.equal(nextVersion('1.24.3', ['1.24.3'], true), '1.24.4');
 });
 
 test('the generated PR body carries closing lines once and no operator chat', () => {

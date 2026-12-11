@@ -68,7 +68,7 @@ export function collect({ version: requested, dryRun, publish }) {
   const packageVersion = JSON.parse(git('show', 'HEAD:package.json')).version;
   const releases = ghJson('api', '--paginate', '--slurp', `repos/${REPO}/releases?per_page=100`).flat();
   const publishedVersions = releases.filter(row => !row.draft && /^v\d+\.\d+\.\d+$/.test(row.tag_name)).map(row => row.tag_name.slice(1));
-  const version = requested ?? nextVersion(packageVersion, publishedVersions);
+  const version = requested ?? nextVersion(packageVersion, publishedVersions, reportComplete(packageVersion));
   const tag = `v${version}`;
   const state = { version, tag, publishGo: publish === true, candidate: { sha: head, version: packageVersion } };
   const release = releases.find(row => row.tag_name === tag);
@@ -103,9 +103,13 @@ export function collect({ version: requested, dryRun, publish }) {
     state.develop = readDevelop(state);
     state.fleet = readFleet(version);
   }
-  const report = reportPath(version);
-  state.reportWritten = existsSync(report) && readFileSync(report, 'utf8').startsWith(`# Release train ${tag}: complete`);
+  state.reportWritten = reportComplete(version);
   return state;
+}
+
+function reportComplete(version) {
+  const report = reportPath(version);
+  return existsSync(report) && readFileSync(report, 'utf8').startsWith(`# Release train v${version}: complete`);
 }
 
 function preflightErrors({ status, version, head, published }) {
@@ -289,6 +293,12 @@ const ACTIONS = {
       '--title', releasePrTitle(state.version), '--body-file', file));
   },
   checks(state) {
+    // gh's watch returns once the checks it can see finish, so wait until every required check has reported.
+    waitFor(() => {
+      const rows = JSON.parse(run('gh', ['pr', 'checks', String(state.pr.number), '--repo', REPO, '--required', '--json', 'name'],
+        { allowFail: true }) || '[]');
+      return REQUIRED_CHECKS.every(name => rows.some(row => row.name === name));
+    }, { what: `every required check to report on PR #${state.pr.number}` });
     run('gh', ['pr', 'checks', String(state.pr.number), '--repo', REPO, '--required', '--watch', '--fail-fast', '--interval', '60'],
       { inherit: true, allowFail: true });
   },
