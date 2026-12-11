@@ -3,6 +3,8 @@ use peer::{validate_challenge, verify_native_peer};
 mod bootstrap;
 #[cfg(any(debug_assertions, test))]
 mod dev_diagnostics;
+mod install_skew;
+pub(crate) use install_skew::inventory_failure;
 mod output_flow;
 mod quit;
 pub(super) mod recovery;
@@ -119,6 +121,7 @@ struct NativeClientInstallInputs {
     manifest: ServerComponentManifest,
     trusted_resource_root: PathBuf,
     launch_options: LaunchOptions,
+    started_client: codeterm_types::server_bootstrap::ClientIdentity,
 }
 
 #[derive(Clone)]
@@ -331,6 +334,7 @@ pub(crate) async fn initialize_client(
     launch_options: LaunchOptions,
 ) -> Result<NativeClientInitialization, ClientStartupFailure> {
     let inputs = Arc::new(NativeClientInstallInputs {
+        started_client: manifest.client_identity.clone(),
         manifest,
         trusted_resource_root,
         launch_options,
@@ -370,7 +374,9 @@ pub(crate) async fn retry_initialize_client(
         .ok_or_else(|| "Native client initialization is already active".to_string())?;
     let updating = server_update::pending().await;
     let attempt = async {
-        let inputs = recovery::retry_inputs(gate.inputs.as_ref().clone()).await?;
+        let inputs = recovery::retry_inputs(gate.inputs.as_ref().clone())
+            .await
+            .map_err(|error| install_skew::startup_failure(&error))?;
         // A dead server leaves the attach "unavailable"; relaunching it is safe unless a swap owns the launch or the user is quitting.
         let allow_launch = (manual || !updating) && !crate::crash::exit::is_client_exit_pending();
         initialize_client_once(app, Arc::new(inputs), allow_launch).await
@@ -392,6 +398,7 @@ async fn initialize_client_once(
         manifest,
         trusted_resource_root,
         launch_options,
+        started_client,
     } = inputs.as_ref().clone();
     let verified = tokio::task::spawn_blocking(move || {
         bootstrap::verify_install(manifest, trusted_resource_root, launch_options)
@@ -400,8 +407,9 @@ async fn initialize_client_once(
     .map_err(|error| format!("Client install verification task failed: {error}"))?
     .map_err(|error| {
         startup_io_error(ClientStartupStage::Install, &error);
-        error.to_string()
+        install_skew::startup_failure(&error)
     })?;
+    install_skew::hand_over_if_replaced(&app, &verified.manifest, &started_client)?;
 
     let reply = bootstrap::attach_or_launch(&verified, allow_launch).await?;
     bootstrap::validate_ready(&verified, &reply.ready).map_err(|error| error.to_string())?;

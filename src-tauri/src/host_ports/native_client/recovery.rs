@@ -79,28 +79,30 @@ pub(super) enum ReattachOutcome {
     AlreadyInProgress,
 }
 
+/// Every attempt reads the inventory again: an installer may have swapped the pair since the last one.
 pub(super) async fn retry_inputs(
     inputs: NativeClientInstallInputs,
-) -> Result<NativeClientInstallInputs, String> {
-    #[cfg(debug_assertions)]
-    if matches!(
-        inputs.launch_options.instance,
-        codeterm_types::server_bootstrap::InstanceSelector::Development { .. }
-    ) {
-        return tokio::task::spawn_blocking(move || {
-            let bytes = std::fs::read(inputs.trusted_resource_root.join("server-component.json"))
-                .map_err(|error| error.to_string())?;
-            let manifest: codeterm_types::server_bootstrap::ServerComponentManifest =
-                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            if !same_client(&inputs.manifest, &manifest) {
-                return Err("DEV component changed the running native client identity".into());
-            }
-            Ok(NativeClientInstallInputs { manifest, ..inputs })
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-    }
-    Ok(inputs)
+) -> std::io::Result<NativeClientInstallInputs> {
+    tokio::task::spawn_blocking(move || {
+        let (manifest, _, _) = crate::run::load_client_components(
+            inputs.trusted_resource_root.clone(),
+            inputs.launch_options.instance.clone(),
+        )
+        .map_err(super::install_skew::unreadable)?;
+        #[cfg(debug_assertions)]
+        if matches!(
+            inputs.launch_options.instance,
+            codeterm_types::server_bootstrap::InstanceSelector::Development { .. }
+        ) && !same_client(&inputs.manifest, &manifest)
+        {
+            return Err(std::io::Error::other(
+                "DEV component changed the running native client identity",
+            ));
+        }
+        Ok(NativeClientInstallInputs { manifest, ..inputs })
+    })
+    .await
+    .map_err(std::io::Error::other)?
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -199,7 +201,9 @@ async fn reattach_live_server_inner(app: AppHandle) -> Result<ReattachOutcome, S
     let Some(_permit) = gate.acquire() else {
         return Ok(ReattachOutcome::AlreadyInProgress);
     };
-    let inputs = retry_inputs(gate.inputs.as_ref().clone()).await?;
+    let inputs = retry_inputs(gate.inputs.as_ref().clone())
+        .await
+        .map_err(|error| error.to_string())?;
     let initialized = initialize_client_once(app, Arc::new(inputs), false)
         .await
         .map_err(|error| error.message().to_owned())?;
@@ -243,7 +247,9 @@ pub(in crate::host_ports) async fn ensure_server_api_attachment(
         return Ok(api);
     }
     log::info!("[native-client] server API attachment missing; attempting automatic re-attach");
-    let inputs = retry_inputs(gate.inputs.as_ref().clone()).await?;
+    let inputs = retry_inputs(gate.inputs.as_ref().clone())
+        .await
+        .map_err(|error| format!("the server attachment is unavailable ({error})"))?;
     let verified = tokio::task::spawn_blocking(move || {
         bootstrap::verify_install(
             inputs.manifest,

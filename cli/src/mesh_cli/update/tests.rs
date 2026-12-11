@@ -32,16 +32,65 @@ fn legacy_peer_http_200_updating_triggers_status_observation_and_catches_attachm
 }
 
 #[test]
-fn confirmed_relaunching_handoff_is_never_reported_as_verified_success() {
+fn confirmed_relaunching_handoff_is_a_started_handoff_never_a_verified_success() {
     let handoff = serde_json::json!({
         "status": "updating",
         "handoff": "relaunching",
-        "message": "Installer handoff started; replacement version is not yet verified."
+        "message": "opaque hand-off text"
     });
-    assert!(matches!(
+    assert_eq!(
         classify_mesh_install_response(&handoff, Some("1.23.3")),
-        MeshInstallOutcome::RestartingUnverified { .. }
+        MeshInstallOutcome::HandoffStarted {
+            target_version: Some("1.23.3".into()),
+            message: "opaque hand-off text".into(),
+        }
+    );
+    let applying = serde_json::json!({ "phase": "applying" });
+    assert!(matches!(
+        classify_mesh_status_response(&applying, Some("1.23.3")),
+        MeshInstallOutcome::HandoffStarted { .. }
     ));
+}
+
+#[test]
+fn a_started_handoff_reports_one_successful_json_document_and_exit_zero() {
+    let check = serde_json::json!({ "current_version": "1.23.0", "latest_version": "1.23.3" });
+    let reply = serde_json::json!({ "status": "updating", "handoff": "relaunching" });
+    let outcome = MeshInstallOutcome::HandoffStarted {
+        target_version: Some("1.23.3".into()),
+        message: "opaque hand-off text".into(),
+    };
+    let (report, exit) = mesh_install_report("peer-a", &check, Some(&reply), &outcome);
+    assert_eq!(exit, 0);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["status"], "relaunching");
+    assert_eq!(report["verified"], false);
+    assert_eq!(report["target_version"], "1.23.3");
+    assert_eq!(report["peer"], "peer-a");
+    assert_eq!(report["check"], check);
+    assert_eq!(report["reply"], reply);
+}
+
+#[test]
+fn an_unverifiable_peer_ending_still_reports_failure_and_exit_two() {
+    let outcome = MeshInstallOutcome::RestartingUnverified {
+        target_version: Some("1.23.3".into()),
+        message: "opaque ending".into(),
+    };
+    let (report, exit) = mesh_install_report("peer-a", &serde_json::json!({}), None, &outcome);
+    assert_eq!(exit, 2);
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["status"], "unverified");
+    let (up_to_date, exit) = mesh_install_report(
+        "peer-a",
+        &serde_json::json!({}),
+        None,
+        &MeshInstallOutcome::UpToDate,
+    );
+    assert_eq!(
+        (up_to_date["ok"].clone(), exit),
+        (serde_json::json!(true), 0)
+    );
 }
 
 #[test]
