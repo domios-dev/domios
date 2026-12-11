@@ -68,7 +68,8 @@ wait for publication -> verify the public release, `releases/latest`, served `do
 the closure boundary (`check-release-closure.mjs` over the records `release-served-metadata.mjs` minted)
 -> confirm fixed issues closed -> sync develop through the master -> develop merge PR
 (`release: sync develop with the published Domios X.Y.Z`, `gh pr merge --merge --admin`) ->
-`domios update install --auto` on every reachable mesh peer -> report in
+`domios update install --auto` on every reachable mesh peer (an install whose reply the peer's restart
+cuts is judged by the version the peer reports afterwards, never reinstalled) -> report in
 `<git-common-dir>/release-train/vX.Y.Z.md`. The local machine updates last: the train writes the
 complete report first, starts the local install and exits, because that update restarts its host;
 confirm the local version with `domios identify` after the restart.
@@ -961,4 +962,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 46 -->
+<!-- revision: 47 -->

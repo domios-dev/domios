@@ -347,15 +347,26 @@ const ACTIONS = {
   },
   fleet(state, log) {
     const started = state.fleet.filter(row => !row.current && !row.unreachable && !row.local);
+    const lost = [];
     for (const peer of started) {
-      const result = domiosJson(['update', 'install', '--auto', '--mesh', peer.name]);
+      let result;
+      // The install restarts the peer's daemon, which can cut its reply; its reported version decides, never a second install.
+      try { result = domiosJson(['update', 'install', '--auto', '--mesh', peer.name]); } catch (error) {
+        lost.push(`${peer.name}: ${error.message.split('\n')[0]}`);
+        log.push(`domios update on ${peer.name} returned no answer (${lost.at(-1)}); waiting for it to report v${state.version}`);
+        continue;
+      }
       if (result.answered_by?.instance_name !== peer.name) throw new Error(`update for ${peer.name} answered by another machine`);
       log.push(`Started domios update on ${peer.name}`);
     }
     // A peer restarts into the new version; wait for it to report back rather than starting the install again.
     if (started.length) {
-      waitFor(() => readFleet(state.version).filter(row => started.some(peer => peer.name === row.name)).every(row => row.current),
-        { what: `${started.map(peer => peer.name).join(', ')} to report v${state.version}`, timeoutMs: 20 * 60_000 });
+      try {
+        waitFor(() => readFleet(state.version).filter(row => started.some(peer => peer.name === row.name)).every(row => row.current),
+          { what: `${started.map(peer => peer.name).join(', ')} to report v${state.version}`, timeoutMs: 20 * 60_000 });
+      } catch (error) {
+        throw new Error([error.message, ...lost].join('\n'));
+      }
     }
     // The local update restarts the host of this run, so it is the train's last action: report first, then install and exit.
     const local = state.fleet.find(row => row.local && !row.current);
