@@ -184,6 +184,7 @@ fn remove_lane_with_policy(
     if let Some(holder) = find_lane_holder(worktree, live_tabs) {
         return Err(holder_refusal(worktree, holder));
     }
+    let _claim = codeterm_util::worktree_cleanup::claim_removal(worktree);
     refuse_linked_lane_path(Path::new(worktree))?;
     let worktree_exists = match std::fs::symlink_metadata(strip_verbatim(worktree)) {
         Ok(_) => true,
@@ -281,11 +282,9 @@ fn remove_lane_with_policy(
         }
         if !cancelled {
             let tip = git_value(&canonical, ["rev-parse", "HEAD"])?;
-            let ancestry = git_output(
-                worktree,
-                ["merge-base", "--is-ancestor", "HEAD", tip.as_str()],
-            )?;
-            if !ancestry.status.success() {
+            let merged = is_ancestor(worktree, "HEAD", &tip)
+                .map_err(|error| format!("{error}; nothing was removed"))?;
+            if !merged {
                 return Err(format!("lane '{worktree}' has commits not merged into canonical '{canonical}'; worktree retained"));
             }
         }
@@ -478,19 +477,25 @@ fn branch_exists(canonical_cwd: &str, branch: &str) -> Result<bool, String> {
 }
 
 fn branch_is_ancestor(canonical_cwd: &str, branch: &str) -> Result<bool, String> {
-    let output = git_output(
-        canonical_cwd,
-        ["merge-base", "--is-ancestor", branch, "HEAD"],
-    )?;
-    if output.status.success() {
-        Ok(true)
-    } else if output.status.code() == Some(1) {
-        Ok(false)
-    } else {
-        Err(format!(
-            "cannot verify whether branch '{branch}' is merged into '{canonical_cwd}': {}",
+    is_ancestor(canonical_cwd, branch, "HEAD")
+}
+
+fn is_ancestor(cwd: &str, revision: &str, target: &str) -> Result<bool, String> {
+    let output = git_output(cwd, ["merge-base", "--is-ancestor", revision, target])?;
+    ancestry_answer(output.status.code()).ok_or_else(|| {
+        format!(
+            "cannot verify whether '{revision}' in '{cwd}' is merged into '{target}': {}",
             codeterm_util::process_util::git_diagnostics(&output.stderr)
-        ))
+        )
+    })
+}
+
+/// `merge-base --is-ancestor` says "no" with exit 1 alone; other failures answer nothing.
+fn ancestry_answer(exit_code: Option<i32>) -> Option<bool> {
+    match exit_code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
     }
 }
 
