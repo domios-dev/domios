@@ -79,7 +79,7 @@ jobs:
             const path = require('node:path');
             core.addPath(path.dirname(process.execPath));
             core.info('Using runner Node ' + process.version);
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: runner.environment == 'github-hosted'
         with:
           package-manager-cache: false
@@ -120,7 +120,7 @@ jobs:
           components: clippy,rustfmt
       - name: Hosted nextest
         if: runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6
         with:
           tool: cargo-nextest@0.9.148
       - name: Hosted sccache
