@@ -368,16 +368,14 @@ const ACTIONS = {
         throw new Error([error.message, ...lost].join('\n'));
       }
     }
-    // The local update restarts the host of this run, so it is the train's last action: report first, then install and exit.
+    // The local update restarts this run's host and cuts its own reply. The train exits here; Domios reports the lost
+    // command, and the resumed train's report stage writes "complete" once the local version reports the release.
     const local = state.fleet.find(row => row.local && !row.current);
     if (local) {
-      log.push(`Started the local domios update last (${local.version} -> ${state.version}); confirm with domios identify after its restart`);
-      writeReport(state, log, 'complete');
-      try { run('domios', ['update', 'install', '--auto'], { inherit: true }); } catch (error) {
-        log.push(`Local domios update failed: ${error.message.split('\n')[0]}`);
-        writeReport(state, log, 'local update failed');
-        throw error;
-      }
+      log.push(`Handed off the local domios update last (${local.version} -> ${state.version}); the resumed train confirms it`);
+      writeReport(state, log, 'local update handed off');
+      const result = spawnSync('domios', ['update', 'install', '--auto'], { stdio: 'inherit' });
+      if (result.status !== 0) console.log(`domios update install --auto exited ${result.status}; the version this machine reports decides`);
       return 'final';
     }
   },
@@ -448,7 +446,8 @@ export function main(argv) {
       throw new Error(`Stage ${next.id} made no observable progress; stopping instead of repeating it`);
     }
     if (ACTIONS[next.id](state, log) === 'final') {
-      console.log(`\nv${state.version} is published and verified; the local update is the last step.`);
+      console.log(`\nv${state.version} is published and verified; the local update is handed off. After its restart, ` +
+        'rerun the same command (the lost-command resume) to confirm the local version and write the report.');
       return 0;
     }
     previous = next.id;
