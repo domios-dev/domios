@@ -52,7 +52,9 @@ Without `--publish` the train stops (exit 0) before the merge and the `release-p
 says it awaits the owner's publication GO; pass `--publish` only with that word. A run started with
 `--publish` from the beginning goes straight through.
 
-The version defaults to package.json, or its next patch when that is already published. Stages:
+The version defaults to package.json, or its next patch once that version is published and its train
+report is complete (verify, develop and fleet still belong to a just-published version). The checks
+stage waits until every required check has reported before watching them. Stages:
 merge `origin/master` into the release line when it is not an ancestor (master requires an up-to-date
 release PR and the previous release's merge commit exists only there; a conflict stops the train) ->
 preflight (clean tree, unpublished version, gh as `rollacode`, an English `## [X.Y.Z]` CHANGELOG
@@ -66,10 +68,12 @@ wait for publication -> verify the public release, `releases/latest`, served `do
 the closure boundary (`check-release-closure.mjs` over the records `release-served-metadata.mjs` minted)
 -> confirm fixed issues closed -> sync develop through the master -> develop merge PR
 (`release: sync develop with the published Domios X.Y.Z`, `gh pr merge --merge --admin`) ->
-`domios update install --auto` on every reachable mesh peer -> report in
-`<git-common-dir>/release-train/vX.Y.Z.md`. The local machine updates last: the train writes the
-complete report first, starts the local install and exits, because that update restarts its host;
-confirm the local version with `domios identify` after the restart.
+`domios update install --auto` on every reachable mesh peer (an install whose reply the peer's restart
+cuts is judged by the version the peer reports afterwards, never reinstalled) -> report in
+`<git-common-dir>/release-train/vX.Y.Z.md`. The local machine updates last. The train records
+"local update handed off", starts the local install and exits, because that update restarts its host
+and cuts the install's reply. Domios then reports the lost command. Re-issuing the same command (the
+lost-command resume) confirms the local version and writes the complete report, which ends the train.
 
 Every run re-reads git, GitHub and the fleet, judges each stage from that state alone
 (`scripts/release-train-stages.mjs`) and executes only the first unfinished one, so a rerun after
@@ -959,4 +963,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 45 -->
+<!-- revision: 48 -->

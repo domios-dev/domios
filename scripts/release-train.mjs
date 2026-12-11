@@ -11,7 +11,7 @@ import { authorizeClosure } from './check-release-closure.mjs';
 import { pythonInterpreter } from './ci-runner-paths.mjs';
 import { assertPublicText } from './release-public-text.mjs';
 import { describeRunnerLoad, readRunnerLoad, sampleHost } from './release-runner-load.mjs';
-import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle, supersededPr } from './release-train-stages.mjs';
+import { REQUIRED_CHECKS, describePlan, developSyncTitle, nextVersion, planStages, releasePrBody, releasePrTitle, runVersionEnded, supersededPr } from './release-train-stages.mjs';
 import { sourceRepository } from './source-repository.mjs';
 
 const REPO = sourceRepository();
@@ -68,7 +68,7 @@ export function collect({ version: requested, dryRun, publish }) {
   const packageVersion = JSON.parse(git('show', 'HEAD:package.json')).version;
   const releases = ghJson('api', '--paginate', '--slurp', `repos/${REPO}/releases?per_page=100`).flat();
   const publishedVersions = releases.filter(row => !row.draft && /^v\d+\.\d+\.\d+$/.test(row.tag_name)).map(row => row.tag_name.slice(1));
-  const version = requested ?? nextVersion(packageVersion, publishedVersions);
+  const version = requested ?? nextVersion(packageVersion, publishedVersions, reportComplete(packageVersion));
   const tag = `v${version}`;
   const state = { version, tag, publishGo: publish === true, candidate: { sha: head, version: packageVersion } };
   const release = releases.find(row => row.tag_name === tag);
@@ -103,9 +103,13 @@ export function collect({ version: requested, dryRun, publish }) {
     state.develop = readDevelop(state);
     state.fleet = readFleet(version);
   }
-  const report = reportPath(version);
-  state.reportWritten = existsSync(report) && readFileSync(report, 'utf8').startsWith(`# Release train ${tag}: complete`);
+  state.reportWritten = reportComplete(version);
   return state;
+}
+
+function reportComplete(version) {
+  const report = reportPath(version);
+  return existsSync(report) && readFileSync(report, 'utf8').startsWith(`# Release train v${version}: complete`);
 }
 
 function preflightErrors({ status, version, head, published }) {
@@ -289,6 +293,12 @@ const ACTIONS = {
       '--title', releasePrTitle(state.version), '--body-file', file));
   },
   checks(state) {
+    // gh's watch returns once the checks it can see finish, so wait until every required check has reported.
+    waitFor(() => {
+      const rows = JSON.parse(run('gh', ['pr', 'checks', String(state.pr.number), '--repo', REPO, '--required', '--json', 'name'],
+        { allowFail: true }) || '[]');
+      return REQUIRED_CHECKS.every(name => rows.some(row => row.name === name));
+    }, { what: `every required check to report on PR #${state.pr.number}` });
     run('gh', ['pr', 'checks', String(state.pr.number), '--repo', REPO, '--required', '--watch', '--fail-fast', '--interval', '60'],
       { inherit: true, allowFail: true });
   },
@@ -337,26 +347,35 @@ const ACTIONS = {
   },
   fleet(state, log) {
     const started = state.fleet.filter(row => !row.current && !row.unreachable && !row.local);
+    const lost = [];
     for (const peer of started) {
-      const result = domiosJson(['update', 'install', '--auto', '--mesh', peer.name]);
+      let result;
+      // The install restarts the peer's daemon, which can cut its reply; its reported version decides, never a second install.
+      try { result = domiosJson(['update', 'install', '--auto', '--mesh', peer.name]); } catch (error) {
+        lost.push(`${peer.name}: ${error.message.split('\n')[0]}`);
+        log.push(`domios update on ${peer.name} returned no answer (${lost.at(-1)}); waiting for it to report v${state.version}`);
+        continue;
+      }
       if (result.answered_by?.instance_name !== peer.name) throw new Error(`update for ${peer.name} answered by another machine`);
       log.push(`Started domios update on ${peer.name}`);
     }
     // A peer restarts into the new version; wait for it to report back rather than starting the install again.
     if (started.length) {
-      waitFor(() => readFleet(state.version).filter(row => started.some(peer => peer.name === row.name)).every(row => row.current),
-        { what: `${started.map(peer => peer.name).join(', ')} to report v${state.version}`, timeoutMs: 20 * 60_000 });
+      try {
+        waitFor(() => readFleet(state.version).filter(row => started.some(peer => peer.name === row.name)).every(row => row.current),
+          { what: `${started.map(peer => peer.name).join(', ')} to report v${state.version}`, timeoutMs: 20 * 60_000 });
+      } catch (error) {
+        throw new Error([error.message, ...lost].join('\n'));
+      }
     }
-    // The local update restarts the host of this run, so it is the train's last action: report first, then install and exit.
+    // The local update restarts this run's host and cuts its own reply. The train exits here; Domios reports the lost
+    // command, and the resumed train's report stage writes "complete" once the local version reports the release.
     const local = state.fleet.find(row => row.local && !row.current);
     if (local) {
-      log.push(`Started the local domios update last (${local.version} -> ${state.version}); confirm with domios identify after its restart`);
-      writeReport(state, log, 'complete');
-      try { run('domios', ['update', 'install', '--auto'], { inherit: true }); } catch (error) {
-        log.push(`Local domios update failed: ${error.message.split('\n')[0]}`);
-        writeReport(state, log, 'local update failed');
-        throw error;
-      }
+      log.push(`Handed off the local domios update last (${local.version} -> ${state.version}); the resumed train confirms it`);
+      writeReport(state, log, 'local update handed off');
+      const result = spawnSync('domios', ['update', 'install', '--auto'], { stdio: 'inherit' });
+      if (result.status !== 0) console.log(`domios update install --auto exited ${result.status}; the version this machine reports decides`);
       return 'final';
     }
   },
@@ -403,9 +422,11 @@ export function main(argv) {
   if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('--version takes X.Y.Z');
   const log = [];
   let previous = null;
-  let repeats = 0;
+  let repeats = 0, runVersion = null;
   for (;;) {
     const state = collect({ version, dryRun, publish });
+    if (runVersionEnded(runVersion, state.version)) { console.log(`\nv${runVersion} is published, verified and on the fleet.`); return 0; }
+    runVersion ??= state.version;
     const plan = planStages(state);
     const next = plan.find(row => row.status !== 'done');
     console.log(`\nRelease train v${state.version}${dryRun ? ' (dry run: no writes)' : ''}${publish ? ' with publication GO' : ''}: ` +
@@ -427,7 +448,8 @@ export function main(argv) {
       throw new Error(`Stage ${next.id} made no observable progress; stopping instead of repeating it`);
     }
     if (ACTIONS[next.id](state, log) === 'final') {
-      console.log(`\nv${state.version} is published and verified; the local update is the last step.`);
+      console.log(`\nv${state.version} is published and verified; the local update is handed off. After its restart, ` +
+        'rerun the same command (the lost-command resume) to confirm the local version and write the report.');
       return 0;
     }
     previous = next.id;

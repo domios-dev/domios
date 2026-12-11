@@ -78,6 +78,12 @@ pub(crate) enum MeshInstallOutcome {
     ObserveStatus {
         after_phase: String,
     },
+    /// The peer started its installer; the replacement verifies itself after the restart.
+    HandoffStarted {
+        target_version: Option<String>,
+        message: String,
+    },
+    /// The peer ended without a hand-off or a verified replacement this command can name.
     RestartingUnverified {
         target_version: Option<String>,
         message: String,
@@ -123,7 +129,7 @@ pub(crate) fn classify_mesh_install_response(
         },
         "updating" | "scheduled" => {
             if body.get("handoff").and_then(|v| v.as_str()) == Some("relaunching") {
-                MeshInstallOutcome::RestartingUnverified {
+                MeshInstallOutcome::HandoffStarted {
                     target_version: target_version.map(str::to_owned),
                     message: body
                         .get("message")
@@ -187,7 +193,7 @@ pub(crate) fn classify_mesh_status_response(
         "checking" | "downloading" => MeshInstallOutcome::ObserveStatus {
             after_phase: phase.to_owned(),
         },
-        "applying" => MeshInstallOutcome::RestartingUnverified {
+        "applying" => MeshInstallOutcome::HandoffStarted {
             target_version: target_version.map(str::to_owned),
             message: "Installer handoff started; replacement version is not yet verified.".into(),
         },
@@ -265,17 +271,7 @@ pub(crate) fn run_update_apply_via_mesh(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    if json_mode {
-        println!(
-            "{}",
-            crate::cmd::output::encode(&serde_json::json!({
-                "step": "check",
-                "peer": target,
-                "data": info,
-            }))
-            .unwrap_or_default()
-        );
-    } else {
+    if !json_mode {
         println!(
             "[{}] checking…  current v{}, latest v{} — {}",
             target,
@@ -290,20 +286,24 @@ pub(crate) fn run_update_apply_via_mesh(
     }
 
     match mesh_install_step(&info, manifest_url.is_some()) {
-        MeshInstallStep::UpToDate => return,
+        MeshInstallStep::UpToDate => {
+            if json_mode {
+                let (report, _) =
+                    mesh_install_report(target, &info, None, &MeshInstallOutcome::UpToDate);
+                print_report(&report);
+            }
+            return;
+        }
         MeshInstallStep::RunCommand(command) => {
             if json_mode {
-                println!(
-                    "{}",
-                    crate::cmd::output::encode(&serde_json::json!({
-                        "ok": true,
-                        "step": "install",
-                        "peer": target,
-                        "status": "command",
-                        "command": command,
-                    }))
-                    .unwrap_or_default()
-                );
+                print_report(&serde_json::json!({
+                    "ok": true,
+                    "step": "install",
+                    "peer": target,
+                    "status": "command",
+                    "command": command,
+                    "check": info,
+                }));
             } else {
                 println!("[{target}] a package manager owns this install; run on that machine: {command}");
             }
@@ -330,81 +330,104 @@ pub(crate) fn run_update_apply_via_mesh(
         }
         other => other,
     };
-    match outcome {
+    if let MeshInstallOutcome::Failed(failure) = &outcome {
+        MeshSpawnFailure::refused_before_send(
+            target,
+            failure.code.as_str(),
+            format!("{}: {}", failure.code.as_str(), failure.message),
+            failure.recovery.clone(),
+        )
+        .print_and_exit(json_mode);
+    }
+    let (report, exit) = mesh_install_report(target, &info, Some(&inner), &outcome);
+    if json_mode {
+        print_report(&report);
+    } else {
+        print_human_outcome(target, &report);
+    }
+    if exit != 0 {
+        std::process::exit(exit);
+    }
+}
+
+fn print_report(report: &serde_json::Value) {
+    println!("{}", crate::cmd::output::encode(report).unwrap_or_default());
+}
+
+fn print_human_outcome(target: &str, report: &serde_json::Value) {
+    let text = |key: &str| report[key].as_str().unwrap_or_default().to_owned();
+    match report["status"].as_str() {
+        Some("up_to_date") => println!("[{target}] already up to date"),
+        Some("verified") => println!(
+            "[{target}] update verified: v{} is running",
+            text("version")
+        ),
+        Some("relaunching") => println!("[{target}] {}\nhint: {}", text("message"), text("hint")),
+        _ => eprintln!("[{target}] {}\nhint: {}", text("message"), text("hint")),
+    }
+}
+
+/// One document and exit code per peer install: a started installer hand-off is a success the replacement verifies.
+pub(crate) fn mesh_install_report(
+    target: &str,
+    check: &serde_json::Value,
+    reply: Option<&serde_json::Value>,
+    outcome: &MeshInstallOutcome,
+) -> (serde_json::Value, i32) {
+    let hint = format!(
+        "Run `{VERSION_CHECK_COMMAND} --mesh {target}` after restart to verify the new version."
+    );
+    let (mut report, exit) = match outcome {
         MeshInstallOutcome::UpToDate => {
-            if json_mode {
-                println!(
-                    "{}",
-                    crate::cmd::output::encode(&serde_json::json!({
-                        "ok": true,
-                        "step": "install",
-                        "peer": target,
-                        "status": "up_to_date",
-                        "data": inner,
-                    }))
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("[{}] already up to date", target);
-            }
+            (serde_json::json!({ "ok": true, "status": "up_to_date" }), 0)
         }
-        MeshInstallOutcome::Verified { version } => {
-            if json_mode {
-                println!(
-                    "{}",
-                    crate::cmd::output::encode(&serde_json::json!({
-                        "ok": true,
-                        "step": "install",
-                        "peer": target,
-                        "status": "verified",
-                        "verified": true,
-                        "version": version,
-                    }))
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("[{}] update verified: v{} is running", target, version);
-            }
-        }
-        MeshInstallOutcome::Failed(failure) => {
-            MeshSpawnFailure::refused_before_send(
-                target,
-                failure.code.as_str(),
-                format!("{}: {}", failure.code.as_str(), failure.message),
-                failure.recovery,
-            )
-            .print_and_exit(json_mode);
-        }
+        MeshInstallOutcome::Verified { version } => (
+            serde_json::json!({ "ok": true, "status": "verified", "verified": true, "version": version }),
+            0,
+        ),
+        MeshInstallOutcome::HandoffStarted {
+            target_version,
+            message,
+        } => (
+            serde_json::json!({
+                "ok": true, "status": "relaunching", "verified": false,
+                "target_version": target_version, "message": message, "hint": hint,
+            }),
+            0,
+        ),
         MeshInstallOutcome::RestartingUnverified {
             target_version,
             message,
-        } => {
-            let hint = format!(
-                "Run `{VERSION_CHECK_COMMAND} --mesh {target}` after restart to verify the new version."
-            );
-            if json_mode {
-                println!(
-                    "{}",
-                    crate::cmd::output::encode(&serde_json::json!({
-                        "ok": false,
-                        "step": "install",
-                        "peer": target,
-                        "status": "relaunching",
-                        "verified": false,
-                        "target_version": target_version,
-                        "message": message,
-                        "hint": hint,
-                        "data": inner,
-                    }))
-                    .unwrap_or_default()
-                );
-            } else {
-                eprintln!("[{}] {}\nhint: {}", target, message, hint);
-            }
-            std::process::exit(2);
-        }
-        MeshInstallOutcome::ObserveStatus { .. } => unreachable!(),
+        } => (
+            serde_json::json!({
+                "ok": false, "status": "unverified", "verified": false,
+                "target_version": target_version, "message": message, "hint": hint,
+            }),
+            2,
+        ),
+        MeshInstallOutcome::Failed(failure) => (
+            serde_json::json!({
+                "ok": false, "status": "failed", "code": failure.code.as_str(),
+                "message": failure.message, "hint": failure.recovery,
+            }),
+            1,
+        ),
+        MeshInstallOutcome::ObserveStatus { .. } => (
+            serde_json::json!({
+                "ok": false, "status": "unverified", "verified": false,
+                "message": "Peer update outcome was not observed.", "hint": hint,
+            }),
+            2,
+        ),
+    };
+    let object = report.as_object_mut().expect("report is an object");
+    object.insert("step".into(), "install".into());
+    object.insert("peer".into(), target.into());
+    object.insert("check".into(), check.clone());
+    if let Some(reply) = reply {
+        object.insert("reply".into(), reply.clone());
     }
+    (report, exit)
 }
 
 #[cfg(test)]

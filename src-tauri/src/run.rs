@@ -531,7 +531,7 @@ pub(crate) async fn initialize_client_installation(
     })
     .await
     .map_err(|_| "Installed client resource verification was interrupted".to_string())?
-    .map_err(|error| format!("Installed client resources refused: {error}"))?;
+    .map_err(crate::host_ports::native_client::inventory_failure)?;
     let (manifest, resources, options) = inputs;
     crate::host_ports::native_client::initialize_client(app, manifest, resources, options).await
 }
@@ -572,7 +572,7 @@ fn staged_dev_resource_root() -> Option<PathBuf> {
         .then_some(candidate)
 }
 
-fn load_client_components(
+pub(crate) fn load_client_components(
     resources: PathBuf,
     instance: InstanceSelector,
 ) -> io::Result<(ServerComponentManifest, PathBuf, LaunchOptions)> {
